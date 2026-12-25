@@ -23,6 +23,9 @@ pub struct NanoChoice {
     /// Whether its answers are read aloud by themselves, while its chat is open.
     #[default]
     pub reads_aloud: bool,
+    /// How much it may spend for them in a month, in dollars, and when they last heard that it did.
+    pub spending_limit: Option<f64>,
+    pub limit_told_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

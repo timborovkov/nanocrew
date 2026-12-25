@@ -189,11 +189,11 @@ struct Saved {
 
 impl Saved {
     /// Whether a page leaves it out: what the nano read about its subagents, which have lines of their own,
-    /// and a reply that says there's nothing to say yet.
-    fn is_quiet_report(&self, may_pass: &HashSet<u64>) -> bool {
-        self.trigger == Trigger::Report
+    /// and a reply to that or in a routine that says there's nothing to say.
+    fn is_left_out(&self, may_pass: &HashSet<u64>) -> bool {
+        (self.trigger == Trigger::Report || self.routine.is_some())
             && match self.message.role {
-                Role::User => true,
+                Role::User => self.trigger == Trigger::Report,
                 Role::Assistant => {
                     let text = self.message.text();
                     // Only one that broke off can be the beginning of a pass. "NO" may be all there is to say...
@@ -234,9 +234,9 @@ impl Saved {
         self.skill_with(&self.said)
     }
 
-    /// A mail never picks one, whatever it looks like.
+    /// A mail or a text message never picks one, whatever it looks like.
     fn skill_with(&self, said: &str) -> Option<String> {
-        if self.trigger == Trigger::Mail {
+        if self.trigger.is_unproven() {
             return None;
         }
 
@@ -384,13 +384,15 @@ static DRAFT_VERSION: AtomicU64 = AtomicU64::new(1);
 
 /// A skill is its owner's, so its steps are too. Only whoever was offered an app can connect it, and the
 /// answer to that may say what they have connected. The steps of a subagent are for its person.
-const PERSONAL_TOOLS: [&str; 6] = [
+const PERSONAL_TOOLS: [&str; 8] = [
     "use_skill",
     "save_skill",
     "change_skill",
     "offer_app",
     "look_at_subagents",
     "stop_subagent",
+    "join_meeting",
+    "leave_meeting",
 ];
 
 /// Whether everyone who uses a nano may see what one call was given and what came of it, and not only
@@ -570,7 +572,7 @@ impl Transcript {
                             SELECT latest.id FROM each CROSS JOIN runs AS latest ON latest.id IN (
                                 SELECT id FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine'
                                 AND COALESCE(routine_id, routine_name) = each.routine
-                                AND (prompt_saved OR status IN ('running', 'waiting'))
+                                AND (prompt_saved OR status IN ('running', 'waiting')) AND quiet = 0
                                 ORDER BY id DESC LIMIT {RUNS_PER_ROUTINE}
                             )
                         ) AS recent CROSS JOIN agent_conversation_messages AS messages
@@ -661,7 +663,7 @@ impl Transcript {
     async fn of(nano: &Nano, messages: Vec<Saved>) -> laravel::Result<Self> {
         let broke_off: Vec<u64> = messages
             .iter()
-            .filter(|saved| saved.cut_short && saved.trigger == Trigger::Report)
+            .filter(|saved| saved.cut_short && (saved.trigger == Trigger::Report || saved.routine.is_some()))
             .filter_map(|saved| saved.run_id)
             .collect();
         let may_pass = if broke_off.is_empty() {
@@ -863,7 +865,7 @@ impl Transcript {
         for saved in self
             .messages
             .iter()
-            .filter(|saved| !saved.set_aside && !saved.is_quiet_report(&self.may_pass))
+            .filter(|saved| !saved.set_aside && !saved.is_left_out(&self.may_pass))
         {
             while let Some(runs) = hidden.next_if(|runs| saved.asked_by().is_some_and(|run_id| run_id > runs.newest)) {
                 entries.push(runs.entry());
@@ -1227,9 +1229,9 @@ pub async fn started(nano: &Nano, call_id: &str) -> laravel::Result<()> {
     Ok(())
 }
 
-/// The exchange a nano started with `ask_nano`.
+/// The exchange a nano started with `ask_nano` or `tell_nano`.
 fn exchange_in(result: &ToolResult) -> Option<u64> {
-    if result.name != "ask_nano" {
+    if !matches!(result.name.as_str(), "ask_nano" | "tell_nano") {
         return None;
     }
 

@@ -1,3 +1,5 @@
+import type { ScreenKind } from '@/lib/screen';
+
 /** What the server shares with every signed-in page. */
 export interface SharedProps {
     [key: string]: unknown;
@@ -18,6 +20,16 @@ export interface SharedProps {
     timezone: string | null;
     /** Whether they may change what counts for everyone, like where computers run. */
     runsInstall: boolean;
+    /** What keeps all their nanos from working. */
+    onHold?: 'paused' | 'spent' | null;
+}
+
+/** What someone's nanos may spend, in dollars. */
+export interface Spending {
+    limit: number | null;
+    /** What they spent this month, as far as it's known. */
+    spent: number;
+    paused: boolean;
 }
 
 /** How someone wants to speak to their nanos. */
@@ -237,10 +249,24 @@ export interface Question {
     artifact?: string | null;
     /** What it would do to a list. */
     list?: ListChange | null;
+    /** What it would do to another nano. */
+    nano?: NanoChange | null;
     /** Whether it can't go ahead, whatever the answer is, because its tool changed or is gone. */
     outdated: boolean;
     /** Whether it uses a service for another nano that can't use it itself. */
     lent: boolean;
+}
+
+/** What a call would do to another nano. A nano wrote what comes after, and maybe what's there now. */
+export interface NanoChange {
+    /** Empty for a new one. */
+    nano: number | null;
+    name: string;
+    parts: {
+        what: 'name' | 'role' | 'instructions' | 'introduction' | 'color' | 'picture' | 'model';
+        before: string | null;
+        after: string;
+    }[];
 }
 
 /** What a call would do to a list, in words. Others may have written much of it. */
@@ -317,6 +343,12 @@ export interface Nano extends Look {
     job: string;
     /** How other nanos see it, in one line. */
     introduction: string;
+    /** The nano that wrote some of those texts, until a person says they look right. */
+    written_by_nano: string | null;
+    /** Stands for those texts as they are. */
+    text_version: string;
+    /** Whether it can make other nanos and change them. */
+    manages: boolean;
     /** When it asks first, or null to follow the account. */
     approval_mode: ApprovalMode | null;
     /** What you hear while you're not looking. */
@@ -330,6 +362,8 @@ export interface Nano extends Look {
     voice_model: string | null;
     /** Whether that happens by itself, while its chat is open. */
     reads_aloud: boolean;
+    /** What it may spend for you in a month, in dollars. */
+    spending_limit: number | null;
 }
 
 export interface Memory {
@@ -405,13 +439,16 @@ export interface Said {
     trigger:
         | 'message'
         | 'mail'
+        | 'sms'
         | 'recovery'
         | 'group'
         | 'request'
         | 'answer'
         | 'routine'
         | 'subagent'
-        | 'report';
+        | 'report'
+        | 'goal'
+        | 'meeting';
     /** The exchange with another nano that this is part of. */
     exchange_id?: number | null;
     /** The routine it belongs to. */
@@ -474,6 +511,8 @@ export interface Exchange {
     asked_id: number | null;
     asked_name: string;
     status: 'open' | 'answered' | 'failed' | 'stopped';
+    /** Whether an answer comes back. */
+    awaits_answer: boolean;
     request: string;
     answer: string | null;
     /** Why it failed, which the nano that asked isn't told. */
@@ -586,6 +625,29 @@ export interface Queue {
     messages: QueuedMessage[];
 }
 
+/** What a nano keeps at until it's done. */
+export interface Goal {
+    id: number;
+    text: string;
+    status: 'active' | 'needs_you' | 'paused';
+    /** What it waits for or needs. */
+    note: string | null;
+    wakes_at: string | null;
+    created_at: string;
+    /** What the nano used since then, in dollars. Null if there are no prices. */
+    cost: number | null;
+}
+
+/** A meeting that a nano is in, or still has to write up. */
+export interface Meeting {
+    id: number;
+    platform: string;
+    status: 'joining' | 'waiting' | 'listening' | 'leaving' | 'writing_up';
+    /** When it was let in. */
+    joined_at: string | null;
+    created_at: string;
+}
+
 export interface Chat {
     entries: Entry[];
     /** How the runs behind the entries went, by their ID. */
@@ -614,6 +676,9 @@ export interface Chat {
     /** Something to know about the latest run, though it did not fail. */
     note: string | null;
     queue: Queue;
+    goal: Goal | null;
+    /** Only what whoever is looking sent it to. */
+    meetings: Meeting[];
 }
 
 export interface Group {
@@ -667,7 +732,8 @@ export interface Server {
     name: string;
     address: string;
     host: string;
-    sign_in: ServerSignIn;
+    /** `managed` goes through Composio. */
+    sign_in: ServerSignIn | 'managed';
     header_name: string | null;
     needs_sign_in: boolean;
     problem: string | null;
@@ -742,6 +808,8 @@ export interface Computer {
     desktop: 'ready' | 'small' | 'missing';
     /** The name of someone else who has control of its browser or desktop. There’s no picture until they’re done. */
     used_by: string | null;
+    /** The screen the nano used last. */
+    last_used: ScreenKind;
     /** It lost its sign-ins, not long ago. */
     browser_moved: boolean;
     screenshot: { id: number; address: string; created_at: string } | null;
@@ -800,6 +868,8 @@ export interface RoutineRun {
     expired: boolean;
     /** It used all its steps, so there may be work left. */
     reached_limit: boolean;
+    /** It had nothing to report. */
+    quiet: boolean;
     started_at: string;
     webhook: boolean;
     /** What happened on GitHub, if that started it. */

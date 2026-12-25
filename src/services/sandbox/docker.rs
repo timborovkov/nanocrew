@@ -39,6 +39,8 @@ const NOT_INSTALLED: &str = "Docker isn't installed on this machine. Install it 
 
 /// Marks a container whose commands run as `NANO`, away from the browser.
 const APART: &str = "apart";
+/// Marks one that keeps `NANO`'s home folder in a volume. One from before that is replaced once.
+const KEEPS_HOME: &str = "home";
 /// The user that commands run as, where the image has one for them.
 const NANO: &str = "nano";
 /// Its ID in `docker/computer/Dockerfile`, which files keep under any image.
@@ -379,7 +381,7 @@ impl Docker {
         };
         let processes = config.processes.to_string();
         let kind = match processes.as_str() {
-            _ if apart => &format!("{processes} {APART}"),
+            _ if apart => &format!("{processes} {KEEPS_HOME} {APART}"),
             // As it was before there was a setting for that, so nothing has to be replaced...
             "256" => "profile",
             other => other,
@@ -466,11 +468,11 @@ impl Docker {
             open_browser_volume(name)
         };
         let browser = format!("{browser}:/home/browser");
-        let user = if apart {
-            ["--user", NANO, "--env", NANO_PATH].as_slice()
-        } else {
-            &[]
-        };
+        // Holds the tools a nano installed and what those are signed in to, also away from its files, which
+        // are in backups and which everyone can browse...
+        let home = format!("{}:/home/{NANO}", home_volume(name));
+        let as_nano = ["--volume", &home, "--user", NANO, "--env", NANO_PATH];
+        let user = if apart { as_nano.as_slice() } else { &[] };
         let settings = format!("nanocrew.settings={settings}");
         let browser_moved = format!("{BROWSER_MOVED}={browser_moved}");
 
@@ -555,7 +557,8 @@ impl Docker {
     }
 
     /// Whether a container only differs from today's settings in its image. A change to the others, like
-    /// its network, counts right away. So does a newer image if this one lets commands get to the browser.
+    /// its network, counts right away. So does a newer image if this one lets commands get to the browser,
+    /// or the computer would lose what it's signed in to.
     fn may_go_on(&self, made_with: &str) -> bool {
         let SandboxConfig {
             network,
@@ -566,7 +569,7 @@ impl Docker {
         } = &self.config;
         let rest = made_with.split_once(' ').map(|(_, rest)| rest);
 
-        rest == Some(&format!("{network} {memory} {cpus} {processes} {APART}"))
+        rest == Some(&format!("{network} {memory} {cpus} {processes} {KEEPS_HOME} {APART}"))
     }
 
     fn download_beside(&self, name: &str) {
@@ -897,6 +900,7 @@ impl Docker {
                 name,
                 &browser_volume(name),
                 &open_browser_volume(name),
+                &home_volume(name),
             ],
         )
         .await?;
@@ -1226,6 +1230,11 @@ pub(super) fn browser_volume(name: &str) -> String {
 /// The same for an image whose commands can get at its browser.
 pub(super) fn open_browser_volume(name: &str) -> String {
     format!("{name}-browser")
+}
+
+/// The home folder of a nano's commands, where the image has a user for them.
+pub(super) fn home_volume(name: &str) -> String {
+    format!("{name}-home")
 }
 
 /// A script whose files only their owner can change. In a container with an init, `docker exec` would let every

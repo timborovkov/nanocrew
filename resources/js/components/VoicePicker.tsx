@@ -8,7 +8,8 @@ import { Input } from '@/components/ui/input';
 import { stopReadingIn, useAloud } from '@/lib/aloud';
 import { chooseVoice, deviceVoices } from '@/lib/player';
 import type { Aloud } from '@/lib/types';
-import { voiceName } from '@/lib/voices';
+import type { KnownVoices } from '@/lib/voices';
+import { keepVoices, voiceName } from '@/lib/voices';
 
 interface Props {
     label: string;
@@ -36,8 +37,14 @@ export default function VoicePicker(props: Props) {
 
 /** The page has them in an optional prop `voices`. */
 function ModelVoices({ aloud, value, ...props }: Props) {
-    const { voices } = usePage<{ voices?: string[] }>().props;
+    const { voices: sent } = usePage<{ voices?: string[] }>().props;
     const model = aloud.speaker?.id;
+    const [known, setKnown] = useState<KnownVoices>({ model, voices: sent });
+    const { voices } = keepVoices(known, model, sent);
+
+    if (known.model !== model || known.voices !== voices) {
+        setKnown({ model, voices });
+    }
 
     // Another model has others...
     useEffect(() => {

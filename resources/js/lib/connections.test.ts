@@ -34,7 +34,7 @@ const app = (id: string, category: string, also: string[] = []): App => ({
     read_only: `https://${id}.test/readonly`,
     sign_in: 'oauth',
     token_page: null,
-    own_app: null,
+    registrar: null,
     also,
 });
 
@@ -42,7 +42,7 @@ const apps = [app('gcal', 'Time', ['calendar']), app('tasks', 'Work'), app('cal'
 
 test('appsFor finds apps by what people call them, in categories', () => {
     const ids = (search: string) =>
-        appsFor(apps, search).map(([category, group]) => [category, group.map(({ id }) => id)]);
+        appsFor(apps, search, []).map(([category, group]) => [category, group.map(({ id }) => id)]);
 
     expect(ids('')).toEqual([
         ['Time', ['gcal', 'cal']],
@@ -51,6 +51,28 @@ test('appsFor finds apps by what people call them, in categories', () => {
     expect(ids(' Calendar ')).toEqual([['Time', ['gcal']]]);
     expect(ids('work tasks')).toEqual([['Work', ['tasks']]]);
     expect(ids('tasks calendar')).toEqual([]);
+});
+
+test('appsFor puts the ones that only take a click first, in each category', () => {
+    const list = [
+        { ...app('gcal', 'Time'), registrar: 'google' },
+        { ...app('code', 'Work'), token_page: 'https://code.test' },
+        app('cal', 'Time'),
+        app('tasks', 'Work'),
+    ];
+    const ids = (ready: boolean) =>
+        appsFor(list, '', [{ id: 'google', name: 'Google', scopes: [], ready }]).map(([, group]) =>
+            group.map(({ id }) => id),
+        );
+
+    expect(ids(false)).toEqual([
+        ['cal', 'gcal'],
+        ['tasks', 'code'],
+    ]);
+    expect(ids(true)).toEqual([
+        ['gcal', 'cal'],
+        ['tasks', 'code'],
+    ]);
 });
 
 test('askedFor opens the form for an app from the list, and nothing else', () => {

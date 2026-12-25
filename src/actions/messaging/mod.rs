@@ -2,9 +2,16 @@ use crate::actions::backup_schedules::PAGE as BACKUPS;
 use crate::models::{ChatId, Nano, Page};
 use crate::services::apps::App;
 
+/// The page about usage.
+pub const USAGE: &str = "/settings/usage";
+
 pub mod answers;
 pub mod asked;
+
 mod emails;
+pub mod pick;
+pub mod stops;
+pub mod written;
 
 /// Where to go on in the app. It's sent as text, because Telegram refuses buttons to a local address.
 pub fn chat_address(chat: ChatId) -> String {
@@ -14,6 +21,11 @@ pub fn chat_address(chat: ChatId) -> String {
 /// Where whoever runs the install looks after its backups.
 pub fn backups_address() -> String {
     address(BACKUPS)
+}
+
+/// Where someone sees what their nanos cost, and sets what they may spend.
+pub fn usage_address() -> String {
+    address(USAGE)
 }
 
 /// Where people in its space read a page. Nobody else can open it there, so this is never the address that

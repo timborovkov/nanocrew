@@ -62,6 +62,9 @@ pub enum SignIn {
     Token,
     Header,
     Oauth,
+    /// Through Composio, with the key of this install. Nobody can choose it for an address of their own
+    /// (`read_way_in` refuses that), and `managed_apps::credential_at` sends the key nowhere else.
+    Managed,
 }
 
 pub struct McpServerPolicy;

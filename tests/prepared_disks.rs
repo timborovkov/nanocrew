@@ -39,6 +39,8 @@ struct Railway {
     downloads: Option<&'static str>,
     /// The step that fails.
     fails: &'static str,
+    /// The nanos' machines where Docker answered.
+    answered: Vec<String>,
     /// How many programs a container runs, and the shell that counts them.
     programs: usize,
 }
@@ -237,7 +239,7 @@ impl Railway {
                 id: format!("machine-{}", self.created.len()),
                 name,
                 status: match self.fails {
-                    "any failed" => "FAILED",
+                    "any failed" | "failed and kept" => "FAILED",
                     "disk failed" if is_from_disk => "FAILED",
                     "disk never on" if is_from_disk => "CREATING",
                     _ => "RUNNING",
@@ -257,7 +259,7 @@ impl Railway {
 
             json!({ "sandboxCreate": machine.shown() })
         } else if query.contains("sandboxDestroy(") {
-            if self.fails == "destroy" {
+            if matches!(self.fails, "destroy" | "failed and kept") {
                 return refused;
             }
 
@@ -285,7 +287,9 @@ impl Railway {
         };
 
         // Nothing answers there yet...
-        if machine.status != "RUNNING" && machine.status != "SLEEPING" {
+        let is_silent = self.fails == "disk silent" && machine.from_disk;
+
+        if is_silent || machine.status != "RUNNING" && machine.status != "SLEEPING" {
             return;
         }
 
@@ -302,10 +306,15 @@ impl Railway {
             let is_off = match self.fails {
                 "docker" => is_for_a_disk,
                 "disk docker" => machine.from_disk,
-                "disk used" => machine.from_disk && is_first,
+                "disk used" | "disk late" => machine.from_disk && is_first,
                 "any docker" => true,
                 _ => false,
             };
+
+            if !is_off && !is_for_a_disk {
+                self.answered.push(id.to_owned());
+            }
+
             (i32::from(is_off), String::new())
         } else if command.contains("'pull'") {
             if self.fails == "pull" && is_for_a_disk {
@@ -675,6 +684,35 @@ async fn a_new_machine_that_got_files_meanwhile_is_kept(_app: Application) -> la
 }
 
 #[laravel::test]
+async fn a_machine_that_never_answers_only_goes_if_this_start_made_it(_app: Application) -> laravel::Result<()> {
+    let railway = railway();
+    let _http = fake(&railway);
+    let computers = computers();
+    computers.prepare(true).await;
+    at(&railway).fails = "disk silent";
+
+    computers.start("nano-1").await?;
+
+    {
+        let mut railway = at(&railway);
+        assert_eq!(railway.names(), ["nano-1"]);
+        assert!(!railway.machines[0].from_disk);
+
+        // One from a disk that was there before can hold files...
+        railway.machines = vec![Machine {
+            name: "nano-2".to_owned(),
+            from_disk: true,
+            ..Machine::of_nano("", true)
+        }];
+    }
+
+    assert!(computers.start("nano-2").await.is_err());
+    assert_eq!(at(&railway).machines[0].id, "machine-of-nano");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_failed_machine_is_only_deleted_by_the_start_that_made_it(_app: Application) {
     for with_disk in [false, true] {
         let railway = railway();
@@ -702,6 +740,50 @@ async fn a_failed_machine_is_only_deleted_by_the_start_that_made_it(_app: Applic
 
         assert_eq!(at(&railway).names(), ["nano-1"]);
     }
+}
+
+#[laravel::test]
+async fn a_failed_machine_that_could_not_be_deleted_goes_with_the_next_start(_app: Application) -> laravel::Result<()> {
+    let railway = railway();
+    let _http = fake(&railway);
+    let computers = computers();
+
+    at(&railway).fails = "failed and kept";
+    assert!(computers.start("nano-1").await.is_err());
+    assert_eq!(at(&railway).machines.len(), 1);
+
+    at(&railway).fails = "";
+    computers.start("nano-1").await?;
+
+    let statuses: Vec<_> = at(&railway).machines.iter().map(|machine| machine.status).collect();
+    assert_eq!(statuses, ["RUNNING"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_start_never_deletes_what_another_one_uses(_app: Application) -> laravel::Result<()> {
+    let railway = railway();
+    let _http = fake(&railway);
+    let computers = computers();
+    computers.prepare(true).await;
+
+    // Docker says no to the first one who asks, and yes to whoever asks next...
+    at(&railway).fails = "disk late";
+    let (one, other) = tokio::join!(computers.start("nano-1"), computers.start("nano-1"));
+    one?;
+    other?;
+
+    let railway = at(&railway);
+    let kept: Vec<_> = railway.machines.iter().map(|machine| &machine.id).collect();
+    assert!(!railway.answered.is_empty());
+    assert!(
+        railway.answered.iter().all(|id| kept.contains(&id)),
+        "{:?}",
+        railway.answered
+    );
+
+    Ok(())
 }
 
 #[laravel::test]
@@ -740,7 +822,7 @@ async fn a_computer_with_files_is_never_replaced_by_a_disk(_app: Application) {
         railway.fails = "any docker";
         railway.machines.push(Machine {
             status: "SLEEPING",
-            ..Machine::of_nano("sha256:old none 1g 1 512 apart", true)
+            ..Machine::of_nano("sha256:old none 1g 1 512 home apart", true)
         });
     }
 
@@ -816,7 +898,7 @@ async fn a_new_image_gets_a_new_disk_and_only_our_old_ones_go(_app: Application)
 
 #[laravel::test]
 async fn a_working_computer_goes_on_while_its_new_image_downloads(_app: Application) -> laravel::Result<()> {
-    let old = "sha256:old none 1g 1 512 apart";
+    let old = "sha256:old none 1g 1 512 home apart";
     let railway = railway();
     at(&railway).machines.push(Machine::of_nano(old, false));
     let _http = fake(&railway);
@@ -843,7 +925,7 @@ async fn a_working_computer_goes_on_while_its_new_image_downloads(_app: Applicat
     computers.start("nano-1").await?;
 
     let railway = at(&railway);
-    let settings = "sha256:new none 1g 1 512 apart";
+    let settings = "sha256:new none 1g 1 512 home apart";
     assert_eq!(railway.machines[0].container, Some((true, settings.to_owned())));
     assert_eq!(railway.ran("nano-1", "'pull'"), 1);
 
@@ -854,8 +936,10 @@ async fn a_working_computer_goes_on_while_its_new_image_downloads(_app: Applicat
 async fn what_keeps_people_safe_does_not_wait_for_a_quiet_moment(_app: Application) -> laravel::Result<()> {
     for (made_with, has_image) in [
         // It had the internet, which was turned off...
-        ("sha256:old bridge 1g 1 512 apart", false),
-        ("sha256:old bridge 1g 1 512 apart", true),
+        ("sha256:old bridge 1g 1 512 home apart", false),
+        ("sha256:old bridge 1g 1 512 home apart", true),
+        // From before the home folder was kept, so a sign-in there would be lost...
+        ("sha256:old none 1g 1 512 apart", false),
         // Commands can get to its browser...
         ("sha256:old none 1g 1 512", false),
         ("sha256:old none 1g 1 512", true),
@@ -871,7 +955,7 @@ async fn what_keeps_people_safe_does_not_wait_for_a_quiet_moment(_app: Applicati
         computers().start("nano-1").await?;
 
         let railway = at(&railway);
-        let settings = "sha256:new none 1g 1 512 apart";
+        let settings = "sha256:new none 1g 1 512 home apart";
         assert_eq!(
             railway.machines[0].container,
             Some((true, settings.to_owned())),

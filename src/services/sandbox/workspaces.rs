@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use laravel::Error;
 use laravel::time::Timestamp;
 
-use super::docker::{browser_volume, open_browser_volume};
+use super::docker::{browser_volume, home_volume, open_browser_volume};
 use crate::config::services::SandboxConfig;
 
 /// The volumes with nanos' files, for backups. It never asks the database which place nanos use, because a
@@ -198,9 +198,14 @@ impl Workspaces {
         Ok(())
     }
 
-    /// A nano's volumes. Only its workspace goes into backups, not what its browser is signed in to.
-    pub fn volumes(name: &str) -> [String; 3] {
-        [name.to_owned(), open_browser_volume(name), browser_volume(name)]
+    /// A nano's volumes. Only its workspace goes into backups, not what its browser and its tools are signed in to.
+    pub fn volumes(name: &str) -> [String; 4] {
+        [
+            name.to_owned(),
+            open_browser_volume(name),
+            browser_volume(name),
+            home_volume(name),
+        ]
     }
 
     /// Delete a nano's volumes and every container that uses its files, if there are any. Besides the nano's own,
@@ -431,12 +436,7 @@ mod tests {
     impl<F: FnMut(&str)> Write for Meanwhile<F> {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
             if let Some(mut action) = self.action.take() {
-                action(&real(&[
-                    "ps",
-                    "--quiet",
-                    "--filter",
-                    &format!("volume={}", self.volume),
-                ]));
+                action(&self.container());
             }
             self.bytes += bytes.len();
 
@@ -445,6 +445,24 @@ mod tests {
 
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
+        }
+    }
+
+    impl<F: FnMut(&str)> Meanwhile<F> {
+        /// What a container says can come before Docker lists it. It can't end until this reads the rest...
+        fn container(&self) -> String {
+            let filter = format!("volume={}", self.volume);
+            let start = Instant::now();
+
+            loop {
+                let container = real(&["ps", "--quiet", "--filter", &filter]);
+
+                if !container.is_empty() || start.elapsed() > Duration::from_secs(10) {
+                    return container;
+                }
+
+                thread::sleep(Duration::from_millis(50));
+            }
         }
     }
 

@@ -6,7 +6,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::actions::devices::Login;
-use crate::actions::{apis, connection_names, sign_ins, spaces, tool_places, unread_tools};
+use crate::actions::{
+    apis, connection_names, managed_apps, registered_apps, sign_ins, spaces, tool_places, unread_tools,
+};
 use crate::config::services::Connections as Settings;
 use crate::models::{McpServer, McpTool, Nano, Person, Review, ServerKind, SignIn, ToolRule, User};
 use crate::services::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
@@ -356,7 +358,14 @@ pub fn connected_tool(server: &McpServer, tool: &McpTool) -> Connected {
 
 /// Read an address someone typed, held to where they may go today.
 pub async fn read_address(user_id: u64, address: &str) -> laravel::Result<Result<Address, &'static str>> {
-    read_with(user_id, |trusted| Address::parse_exact(address, trusted)).await
+    // Nobody typed in the addresses of a company in our own list...
+    let is_ours = registered_apps::registrar_at(address).await?.is_some() && allows_own_network();
+
+    read_with(user_id, |trusted| Address::parse_exact(address, trusted || is_ours)).await
+}
+
+fn allows_own_network() -> bool {
+    laravel::config().section::<Settings>().own_network
 }
 
 /// The same, for whoever reads the address. It hears whether their own network is allowed.
@@ -365,7 +374,7 @@ pub async fn read_with(
     read: impl FnOnce(bool) -> Result<Address, &'static str>,
 ) -> laravel::Result<Result<Address, &'static str>> {
     let is_owner = User::runs_install(user_id).await?;
-    let trusted = is_owner && laravel::config().section::<Settings>().own_network;
+    let trusted = is_owner && allows_own_network();
 
     Ok(read(trusted).map_err(|reason| advise(reason, is_owner, trusted)))
 }
@@ -388,7 +397,7 @@ pub async fn connect(
     match Session::open(address, credential).await {
         Err(Failure::Address(reason)) => {
             let is_owner = User::runs_install(user_id).await?;
-            let trusted = is_owner && laravel::config().section::<Settings>().own_network;
+            let trusted = is_owner && allows_own_network();
 
             Ok(Err(Failure::Address(advise(reason, is_owner, trusted))))
         }
@@ -440,6 +449,16 @@ pub async fn add(
 /// Use a new secret for a server, and start over with whether it works. Returns the server as it
 /// was, unless it's gone.
 pub async fn replace_secret(server: &McpServer, login: &Login, secret: &str) -> laravel::Result<Option<McpServer>> {
+    replace_way_in(server, login, None, secret).await
+}
+
+/// The same, for one that's at another address from now on.
+pub async fn replace_way_in(
+    server: &McpServer,
+    login: &Login,
+    address: Option<&str>,
+    secret: &str,
+) -> laravel::Result<Option<McpServer>> {
     let secret = laravel::crypt::encrypt_string(secret)?;
 
     let before = login
@@ -448,6 +467,7 @@ pub async fn replace_secret(server: &McpServer, login: &Login, secret: &str) -> 
             McpServer::query()
                 .filter(McpServer::id.eq(server.id))
                 .update()
+                .address(address.unwrap_or(&server.address))
                 .encrypted_secret(Some(secret.clone()))
                 .version(new_version())
                 .needs_sign_in(false)
@@ -462,6 +482,21 @@ pub async fn replace_secret(server: &McpServer, login: &Login, secret: &str) -> 
     tell(server).await?;
 
     Ok(before)
+}
+
+/// Take a server's sign-in away, and say why. Its caller saves this together with the reason for it.
+pub async fn sign_out(server: &McpServer, why: &str) -> laravel::Result<()> {
+    McpServer::query()
+        .filter(McpServer::id.eq(server.id))
+        .update()
+        .encrypted_secret(None::<String>)
+        // A check that's under way says nothing about this...
+        .version(new_version())
+        .needs_sign_in(true)
+        .problem(Some(why.to_owned()))
+        .await?;
+
+    Ok(())
 }
 
 fn new_version() -> String {
@@ -479,6 +514,15 @@ async fn open(server: &McpServer, rejected: Option<&str>) -> laravel::Result<Res
         Err(failure) => return Ok(Err(failure)),
     };
     let opened = connect(server.user_id, &address, &credential).await?;
+
+    if server.sign_in == SignIn::Managed {
+        return Ok(match opened {
+            // It lists the tools whether they work or not...
+            Ok(_) if managed_apps::has_ended(server).await? => Err(Failure::NeedsSignIn),
+            Err(Failure::Status(404)) => Err(Failure::NeedsSignIn),
+            opened => opened,
+        });
+    }
 
     // It may have ended early, or on another clock...
     if let (Err(Failure::NeedsSignIn), None, SignIn::Oauth, Credential::Bearer(rejected)) =

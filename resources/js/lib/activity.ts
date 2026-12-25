@@ -1,4 +1,5 @@
 import { cardOf } from '@/lib/approvals';
+import { nanoDeed } from '@/lib/managing';
 import { offeredApp } from '@/lib/offers';
 import { savedPage } from '@/lib/pages';
 import { describeTool } from '@/lib/tools';
@@ -237,7 +238,13 @@ function nanoOf(entry: Entry): number | null | undefined {
 }
 
 /** Work that others do. What comes of it is still open when the call itself is done. */
-const HANDS_OVER = new Set(['ask_nano', 'start_subagent', 'message_subagent', 'split_off']);
+const HANDS_OVER = new Set([
+    'ask_nano',
+    'tell_nano',
+    'start_subagent',
+    'message_subagent',
+    'split_off',
+]);
 
 /** Whether files went to another nano. A group shows them in a message of their own. */
 function gaveAnotherNano({ tool, output }: ToolUse): boolean {
@@ -257,6 +264,7 @@ function isPlain(use: ToolUse): boolean {
         HANDS_OVER.has(use.tool) ||
         gaveAnotherNano(use) ||
         savedPage(use) !== undefined ||
+        nanoDeed(use) !== undefined ||
         offeredApp(use) !== undefined ||
         use.offered
     ) {

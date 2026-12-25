@@ -5,16 +5,26 @@ use serde_json::{Value, json};
 
 use super::pages::{find_own, saved};
 use crate::actions::pages;
-use crate::actions::sources::{Replacement, Rewrite};
+use crate::actions::sources::{self, Replacement, Rewrite};
 use crate::ai::NanoAgent;
 use crate::models::PageKind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum, ai::Schema)]
 #[serde(rename_all = "snake_case")]
 pub enum ArtifactKind {
-    /// Something to read, in Markdown: a letter, a plan, an article.
+    /// A web page that your owner sees and uses right beside the chat, as one whole HTML file. Take this for
+    /// everything visual or interactive: slides or a presentation, an infographic, a landing page, a
+    /// mock-up, a game, a calculator, and whenever they ask for HTML. Scripts and styles run, but nothing
+    /// loads from another site, so no libraries, web fonts or pictures by address: write it all in the
+    /// file, and draw with CSS, SVG or a canvas. It can't send anything, download a file or remember
+    /// something for the next time, and localStorage and cookies throw an error. Links to other sites are
+    /// fine. Make it work on a phone and beside a chat, about 600 px wide.
+    Html,
+    /// Something to read, in Markdown: a letter, a plan, an article. It's only text, so not for slides or
+    /// anything that should look a certain way.
     Document,
-    /// A script or another file of code. Nothing runs it.
+    /// A script or another file of code. It's shown as text and nothing runs it, so HTML that someone wants
+    /// to look at goes in html.
     Code,
     /// A diagram, a logo or another picture, as one SVG element with an xmlns and a viewBox. It's shown on
     /// white as an image, so scripts, links, web fonts and pictures from elsewhere do nothing in it.
@@ -31,8 +41,10 @@ pub struct SourceEdit {
     pub replace: String,
 }
 
-/// Make something your owner will want to keep, use or work on with you: a document, code or a drawing.
-/// They see a card in the chat, and open it beside that. For figures, tables or lists use make_page, and
+/// Make something your owner will want to keep, use or work on with you: HTML, a document, code or a
+/// drawing. They see a card in the chat, and open it beside that. Write it straight into `source`. Don't
+/// build, serve or test it on your computer first unless they ask you to, because that only makes them wait
+/// and you can still change it here. For figures, tables or lists use make_page, and
 /// for a short answer just write it in the chat. Prefer changing one you already have to making another
 /// one about the same thing. Only people who use you see it, and only they can share it.
 #[ai::tool(sequential)]
@@ -52,13 +64,15 @@ pub async fn make_artifact(
     agent.check(&call, "make_artifact", json!({})).await?;
 
     let outside = agent.gate.has_outside();
-    let made = pages::make_source(&agent.nano, kind.into(), language.as_deref(), &title, source, outside).await;
+    let kind = kind_of(kind, language.as_deref());
+    let note = note(kind, &source);
+    let made = pages::make_source(&agent.nano, kind, language.as_deref(), &title, source, outside).await;
     let page = agent.used(made)?;
 
-    Ok(saved(&page))
+    Ok(with_note(saved(&page), note))
 }
 
-/// Change a document, code or a drawing of yours. Look at it first with look_at_page. The last
+/// Change HTML, a document, code or a drawing of yours. Look at it first with look_at_page. The last
 /// versions are kept, up to 50 of them or 5 MB, so your owner can go back.
 #[ai::tool(sequential)]
 pub async fn change_artifact(
@@ -91,16 +105,47 @@ pub async fn change_artifact(
         (Some(edits), None) => Rewrite::Edits(edits.into_iter().map(Replacement::from).collect()),
     };
 
+    let note = match &rewrite {
+        Rewrite::Whole(source) => note(page.kind, source),
+        Rewrite::Same | Rewrite::Edits(_) => None,
+    };
     let outside = agent.gate.has_outside();
     let changed = pages::change_source(&page, revision, title.as_deref(), rewrite, outside).await;
     let page = agent.used(changed)?;
 
-    Ok(saved(&page))
+    Ok(with_note(saved(&page), note))
+}
+
+/// Some models still call it code in HTML, and then its owner would only see the code.
+fn kind_of(kind: ArtifactKind, language: Option<&str>) -> PageKind {
+    let is_html = language.is_some_and(|language| language.trim().eq_ignore_ascii_case("html"));
+
+    match kind {
+        ArtifactKind::Code if is_html => PageKind::Html,
+        kind => kind.into(),
+    }
+}
+
+/// What its nano wouldn't notice otherwise, because it doesn't see what its owner sees.
+fn note(kind: PageKind, source: &str) -> Option<&'static str> {
+    (kind == PageKind::Html && sources::needs_other_sites(source)).then_some(
+        "It has a script or a stylesheet from another site, which doesn't load. If anything depends on it, write \
+         that into the source with change_artifact.",
+    )
+}
+
+fn with_note(mut saved: Value, note: Option<&str>) -> Value {
+    if let Some(note) = note {
+        saved["note"] = json!(note);
+    }
+
+    saved
 }
 
 impl From<ArtifactKind> for PageKind {
     fn from(kind: ArtifactKind) -> Self {
         match kind {
+            ArtifactKind::Html => Self::Html,
             ArtifactKind::Document => Self::Document,
             ArtifactKind::Code => Self::Code,
             ArtifactKind::Drawing => Self::Drawing,

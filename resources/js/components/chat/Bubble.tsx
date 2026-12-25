@@ -29,6 +29,12 @@ interface BubbleProps extends Actions {
     author?: string;
 }
 
+/** What a message says about how it got here, if it wasn't written in the app. */
+const SOURCES: Partial<Record<Said['trigger'], string>> = { mail: 'By email', sms: 'By SMS' };
+
+/** What Nanocrew says itself, so that the nano goes on. */
+const BY_ITSELF = new Set<Said['trigger']>(['goal', 'meeting', 'recovery']);
+
 /** Something that was said, by a person or the nano. */
 export function Bubble({ entry, author, ...actions }: BubbleProps) {
     const {
@@ -70,9 +76,11 @@ export function Bubble({ entry, author, ...actions }: BubbleProps) {
         return <RoutineStart name={routine} instruction={text} />;
     }
 
-    return trigger === 'recovery' ? (
-        <p className="chat-note">The server restarted, so it picked up where it left off.</p>
-    ) : (
+    if (BY_ITSELF.has(trigger)) {
+        return <SystemNote entry={entry} />;
+    }
+
+    return (
         <UserBubble
             {...actions}
             name={key}
@@ -81,9 +89,23 @@ export function Bubble({ entry, author, ...actions }: BubbleProps) {
             files={files}
             quote={quote}
             forwarded={forwarded}
-            mailed={trigger === 'mail'}
+            source={SOURCES[trigger]}
             skill={skill}
         />
+    );
+}
+
+/** Why a nano goes on though nobody wrote to it. */
+function SystemNote({ entry: { trigger, text, files } }: { entry: Said }) {
+    return (
+        <div className="grid w-full justify-items-center gap-2">
+            <p className="chat-note wrap-anywhere">
+                {trigger === 'recovery'
+                    ? 'The server restarted, so it picked up where it left off.'
+                    : text}
+            </p>
+            {files.length > 0 && <Files files={files} />}
+        </div>
     );
 }
 
@@ -135,7 +157,8 @@ interface UserBubbleProps extends Actions {
     quote: Quote | null;
     forwarded?: boolean;
     /** Whether it came by email. */
-    mailed?: boolean;
+    /** How it got here, if it wasn't written in the app. */
+    source?: string;
     /** Whether the nano hasn't read it yet. */
     queued?: boolean;
     /** The skill that went along with it. */
@@ -151,7 +174,7 @@ export function UserBubble({
     files,
     quote,
     forwarded = false,
-    mailed = false,
+    source,
     queued = false,
     skill,
     onReply,
@@ -166,7 +189,7 @@ export function UserBubble({
             text={text}
             label={writer ? `Message from ${writer}` : undefined}
             first={first}
-            heading={[first && writer, forwarded && 'Forwarded', mailed && 'By email']
+            heading={[first && writer, forwarded && 'Forwarded', source]
                 .filter(Boolean)
                 .join(' · ')}
             quote={quote && onJump && <QuoteLine quote={quote} nano={nano.name} onJump={onJump} />}

@@ -83,7 +83,7 @@ export function isUnchecked(routine?: Routine): routine is Routine {
 
 /** What it means for a routine's runs that another nano asked for it, or a mail led to it. */
 export function askedFor({ name, mode, by_mail }: Omit<OnBehalf, 'nano_id'>): string {
-    const why = by_mail ? 'An email led to this' : `${name} asked for this`;
+    const why = by_mail ? 'An email or text message led to this' : `${name} asked for this`;
 
     switch (mode) {
         case 'ask':
@@ -170,6 +170,19 @@ export const RUN_STATES: Record<RoutineRun['status'], string> = {
     failed: 'Failed',
     stopped: 'Stopped',
 };
+
+/** How a run went, in a few words. */
+export function howItWent({
+    status,
+    reached_limit: atLimit,
+    quiet,
+}: Pick<RoutineRun, 'status' | 'reached_limit' | 'quiet'>): string {
+    if (atLimit && status === 'completed') {
+        return 'Got stuck';
+    }
+
+    return quiet ? 'Nothing to report' : RUN_STATES[status];
+}
 
 /** Why an event didn't start a routine. */
 export const SKIPPED: Record<SkippedEvent['reason'], string> = {

@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::actions::routine_runs::MAX_FAILURES;
 use crate::actions::skipped_events::{self, Skipped};
-use crate::actions::{github_deliveries, previews, routines};
+use crate::actions::{github_deliveries, groups, previews, routines};
 use crate::models::{GithubEvents, Nano, OnBehalf, Person, RunStatus, User, When, Words};
 
 const MAX_RUNS: u64 = 10;
@@ -74,6 +74,8 @@ pub struct Past {
     expired: bool,
     /// It used all its steps, so there may be work left.
     reached_limit: bool,
+    /// It had nothing to report.
+    quiet: bool,
     started_at: Timestamp,
     /// Whether a webhook started it.
     webhook: bool,
@@ -90,6 +92,7 @@ struct Row {
     error: Option<String>,
     expired: bool,
     reached_limit: bool,
+    quiet: bool,
     webhook: bool,
     github_event: Option<String>,
     created_at: Timestamp,
@@ -163,7 +166,7 @@ async fn history(nano: &Nano, viewer: Person) -> laravel::Result<HashMap<u64, Ve
     let (nano_id, conversation_id) = (nano.id, nano.conversation_id.as_str());
 
     let rows: Vec<Row> = db::query!(
-        "SELECT runs.id, routine_id, runs.user_id, status, error, expired, reached_limit,
+        "SELECT runs.id, routine_id, runs.user_id, status, error, expired, reached_limit, quiet,
             webhook_bytes IS NOT NULL AS webhook, github_event, runs.created_at
         FROM routines CROSS JOIN runs ON runs.id IN (
             SELECT id FROM runs WHERE routine_id = routines.id ORDER BY id DESC LIMIT {MAX_RUNS}
@@ -193,7 +196,8 @@ async fn history(nano: &Nano, viewer: Person) -> laravel::Result<HashMap<u64, Ve
 
     for row in rows {
         let status = serde_json::from_value(row.status.into())?;
-        let reply = replies.remove(&row.id).map(|reply| shorten(&reply));
+        let reply = replies.remove(&row.id).filter(|reply| !groups::is_pass(reply));
+        let reply = reply.map(|reply| shorten(&reply));
         let is_theirs = row.user_id == viewer.id();
 
         history.entry(row.routine_id).or_default().push(Past {
@@ -208,6 +212,7 @@ async fn history(nano: &Nano, viewer: Person) -> laravel::Result<HashMap<u64, Ve
             status,
             expired: row.expired,
             reached_limit: row.reached_limit,
+            quiet: row.quiet,
             started_at: row.created_at,
             webhook: row.webhook,
             github_event: row.github_event,

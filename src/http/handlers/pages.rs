@@ -5,7 +5,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::images::inline;
-use crate::actions::drawings::Drawing;
+use crate::actions::drawings;
 use crate::actions::{self, page_links, page_lists, pages, spaces};
 use crate::models::{Nano, Page, PageKind, PagePicture, PagePolicy, PageRevision, User};
 
@@ -66,18 +66,16 @@ pub async fn open(user: &User, page: &Page, shown: &PageRevision) -> laravel::Re
             "saved_at": shown.created_at,
             "blocks": shown.blocks.0,
             "source": shown.source,
-            "drawing": drawing(page.kind, shown),
+            "can_show": can_show(page.kind, shown),
         }),
         versions: pages::versions(page).await?,
         may_manage,
     })
 }
 
-/// Whether a browser may show it by itself, if it's a drawing.
-pub fn drawing(kind: PageKind, shown: &PageRevision) -> Option<Drawing> {
-    let source = shown.source.as_deref().filter(|_| kind == PageKind::Drawing);
-
-    source.map(Drawing::of)
+/// Whether a browser can show it. Some drawings would freeze it.
+pub fn can_show(kind: PageKind, shown: &PageRevision) -> bool {
+    kind != PageKind::Drawing || shown.source.as_deref().is_none_or(drawings::can_show)
 }
 
 pub fn read_touched(ids: &str) -> Vec<u64> {

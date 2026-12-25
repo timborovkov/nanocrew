@@ -14,6 +14,8 @@ pub struct Choice {
     /// What has that voice: a model, or `device`.
     pub voice_model: Option<String>,
     pub reads_aloud: bool,
+    /// In dollars for each month.
+    pub spending_limit: Option<f64>,
 }
 
 /// A nano as one person has it.
@@ -23,12 +25,18 @@ pub struct Card<'a> {
     nano: &'a Nano,
     #[serde(flatten)]
     choice: Choice,
+    /// To say which texts someone looked at.
+    text_version: String,
 }
 
 pub async fn card(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Card<'_>> {
     let choice = of(nano, person).await?;
 
-    Ok(Card { nano, choice })
+    Ok(Card {
+        text_version: nano.text_version(),
+        nano,
+        choice,
+    })
 }
 
 pub async fn of(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Choice> {
@@ -46,6 +54,7 @@ pub async fn of(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Choic
         voice: row.voice,
         voice_model: row.voice_model,
         reads_aloud: row.reads_aloud,
+        spending_limit: row.spending_limit,
     }))
 }
 

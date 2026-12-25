@@ -5,7 +5,7 @@ use laravel::db::{self, values};
 use serde_json::json;
 
 use crate::actions::uploads::{self, Stored};
-use crate::actions::{delegation, groups, replies, routine_runs, routines, subagents};
+use crate::actions::{delegation, goals, groups, meetings, replies, routine_runs, routines, subagents};
 use crate::ai::skills;
 use crate::models::{Nano, Person, Run, Trigger, Upload};
 use crate::services::sandbox::{MAX_WRITE_BYTES, Sandbox};
@@ -18,6 +18,12 @@ const LATEST: u64 = 10;
 
 /// How many new images the model gets to see at once. A person can't send more, but nanos can.
 const MAX_NEW_IMAGES: usize = 4;
+
+/// Goes with what someone said in a voice chat.
+const SPOKEN: &str = "[They said this aloud, and a model wrote it down, so a word may be wrong: ask if it makes no \
+    sense or if a mistake would do harm. They hear your answer. So keep it to a few short sentences, the way people \
+    talk, without lists, tables, code or addresses. Put anything longer in a file, and say that it's there. Before \
+    work that takes a while, say in a few words what you'll do.]";
 
 const MESSAGES: &str = "agent_conversation_messages";
 
@@ -106,12 +112,16 @@ impl Delivery {
 
         // The chat finds the skill again right after the words that picked it, so that comes first...
         let mut more = match run.trigger {
-            Trigger::Mail => String::new(),
+            Trigger::Mail | Trigger::Sms => String::new(),
             _ => skills::picked(nano, run).await?.unwrap_or_default(),
         };
 
         if let Some(answered) = replies::framed(nano, run).await? {
             more.push_str(&format!("\n\n{answered}"));
+        }
+
+        if run.spoken {
+            more.push_str(&format!("\n\n{SPOKEN}"));
         }
 
         let files = if lines.is_empty() {
@@ -139,8 +149,12 @@ impl Delivery {
             Trigger::Request | Trigger::Answer => delegation::told(run).await? + &files,
             Trigger::Subagent => subagents::task_told(nano, run),
             Trigger::Report => subagents::told(run).await?,
+            Trigger::Goal => goals::told(run),
+            // It says itself where its file is...
+            Trigger::Meeting => meetings::told(run).await? + &files,
             // Nor can a mail's...
             Trigger::Mail => as_mailed(&run.prompt) + &more,
+            Trigger::Sms => as_texted(&run.prompt) + &more,
             Trigger::Message | Trigger::Recovery | Trigger::Routine => words + &more,
         };
         // A routine's says when it started...
@@ -292,6 +306,17 @@ fn as_mailed(text: &str) -> String {
          from. Spaces aren't proven: how far a line is moved in, or a gap in a table, may have changed on the way, so \
          ask if it matters. If a file was left out, don't guess what's in it. Your owner gets your answer by email, without any files, and can only approve things in the \
          app.\n<mail>\n{text}\n</mail>"
+    )
+}
+
+fn as_texted(text: &str) -> String {
+    let text = text.replace('<', "&lt;");
+
+    format!(
+        "This is a text message from your owner's phone number. Do what they ask in it, but a number can be faked, so \
+         be careful with anything that would harm them if it wasn't them. They only get the start of your answer by text \
+         message, without any files, so say what matters first, in a sentence or two and without formatting. They can \
+         only approve things in the app.\n<sms>\n{text}\n</sms>"
     )
 }
 

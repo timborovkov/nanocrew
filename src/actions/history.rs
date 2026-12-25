@@ -9,14 +9,14 @@ use serde_json::json;
 use crate::actions::transcripts::{self, Transcript, interrupted};
 use crate::actions::{approvals, groups, people, unread_tools};
 use crate::ai::skills;
-use crate::models::{Nano, Person, Run, RunStatus, Trigger};
+use crate::ai::summary::{MANY, Summary};
+use crate::models::{ChatId, Nano, Person, Run, RunStatus, Trigger};
 
 /// How many messages a nano gets of its conversation, besides what its routines did.
 const MAX_MESSAGES: u64 = 100;
 
 /// How many of them drop out at a time. With one at a time, the conversation would start somewhere else
-/// in each run, and no provider could use its cache. A run's own message stays in sight until its last
-/// step, because at least 81 are left.
+/// in each run, and no provider could use its cache.
 const DROPPED_AT_ONCE: u64 = 20;
 
 /// How much a nano gets of what its routines did: what a run was for, and what came of it.
@@ -212,17 +212,84 @@ fn in_sight(messages: u64) -> u64 {
 }
 
 /// How many messages the framework should load by itself.
-pub async fn latest(nano: &Nano) -> laravel::Result<usize> {
+pub async fn latest(nano: &Nano, run: &Run) -> laravel::Result<usize> {
     let messages = db::table("agent_conversation_messages")
         .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))
         .count()
         .await?;
 
-    Ok(usize::try_from(in_sight(messages))?)
+    // A long run still needs everything it did itself...
+    let own = match first_of(nano, run).await? {
+        Some(first) => count_from(nano, first).await?,
+        None => 0,
+    };
+
+    Ok(usize::try_from(in_sight(messages).max(own))?)
 }
 
-/// What came before a run. Empty if the nano has no routine runs and works for one person only, because
-/// then the framework loads the right messages by itself.
+/// The run's first message.
+async fn first_of(nano: &Nano, run: &Run) -> laravel::Result<Option<u64>> {
+    let (conversation_id, run_id) = (nano.conversation_id.as_str(), run.id);
+
+    db::query!(
+        "SELECT MIN(id) FROM agent_conversation_messages
+        WHERE conversation_id = {conversation_id} AND json_extract(meta, '$.run_id') = {run_id}"
+    )
+    .scalar::<Option<u64>>()
+    .await
+    .map(Option::flatten)
+}
+
+async fn count_from(nano: &Nano, start: u64) -> laravel::Result<u64> {
+    db::table("agent_conversation_messages")
+        .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))
+        .filter(db::col("id").ge(start))
+        .count()
+        .await
+}
+
+/// The newest summary of this conversation that is for the run's person, and the last message it
+/// stands for. One of an earlier run only counts while the nano could still see some of what that run
+/// did after it, so it never brings back what has long been out of sight, or words from outside that
+/// nobody would remember.
+async fn summary_for(nano: &Nano, run: &Run) -> laravel::Result<Option<(Summary, u64)>> {
+    let latest = Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .filter(Run::user_id.eq(run.user_id))
+        .filter(match run.conversation() {
+            ChatId::Nano(_) => Run::group_id.is_null() & Run::subagent_id.is_null(),
+            ChatId::Group(id) => Run::group_id.eq(id) & Run::subagent_id.is_null(),
+            ChatId::Subagent(id) => Run::subagent_id.eq(id),
+        })
+        .filter(!Run::summary_until.is_null())
+        // What a routine did only takes a small part of the chat...
+        .filter(Run::trigger.ne(Trigger::Routine) | Run::id.eq(run.id))
+        .order_by(Run::summary_until.desc())
+        .first()
+        .await?;
+    let Some((from, summary, until)) = latest.and_then(|from| Some((from.id, from.summary?.0, from.summary_until?)))
+    else {
+        return Ok(None);
+    };
+
+    let conversation_id = nano.conversation_id.as_str();
+    let is_in_sight = from == run.id
+        || db::query!(
+            "SELECT id FROM (
+                SELECT id, meta FROM agent_conversation_messages
+                WHERE conversation_id = {conversation_id} AND json_extract(meta, '$.routine') IS NULL
+                ORDER BY id DESC LIMIT {MAX_MESSAGES}
+            ) WHERE id > {until} AND json_extract(meta, '$.run_id') = {from} LIMIT 1"
+        )
+        .scalar::<u64>()
+        .await?
+        .is_some();
+
+    Ok(is_in_sight.then_some((summary, until)))
+}
+
+/// What came before a run. Empty if the nano has no routine runs, works for one person only and has no
+/// summary, because then the framework loads the right messages by itself.
 pub async fn before(nano: &Nano, run: &Run) -> laravel::Result<Option<Earlier>> {
     let any = Run::query()
         .filter(Run::nano_id.eq(nano.id))
@@ -231,9 +298,14 @@ pub async fn before(nano: &Nano, run: &Run) -> laravel::Result<Option<Earlier>> 
         .await?;
 
     let (conversation_id, user_id) = (nano.conversation_id.as_str(), run.user_id);
+    let (summary, after) = match summary_for(nano, run).await? {
+        Some((summary, until)) => (Some(summary), until),
+        None => (None, 0),
+    };
 
     // The first messages don't have a run, and they may be from someone who left...
     if !any
+        && summary.is_none()
         && db::query!(
             "SELECT id FROM agent_conversation_messages
             WHERE conversation_id = {conversation_id} AND json_extract(meta, '$.run_id') IS NULL
@@ -246,30 +318,26 @@ pub async fn before(nano: &Nano, run: &Run) -> laravel::Result<Option<Earlier>> 
         return Ok(None);
     }
 
-    let conversation_id = nano.conversation_id.as_str();
-    let start = start_of(nano, run).await?;
+    let start = start_of(nano, run, after).await?;
 
     let own = match start {
-        Some(start) => {
-            db::table("agent_conversation_messages")
-                .filter(db::col("conversation_id").eq(conversation_id))
-                .filter(db::col("id").ge(start))
-                .count()
-                .await?
-        }
+        Some(start) => count_from(nano, start).await?,
         None => 0,
     };
     // The framework always loads one, even if none of them are the run's own...
     let twice = if own == 0 { last_is_loaded(nano).await? } else { 0 };
     let end = start.unwrap_or(i64::MAX as u64);
 
-    let room = in_sight(count_said(nano, end).await? + own).saturating_sub(own);
-    let mut rows = said(nano, end, room).await?;
+    let room = in_sight(count_said(nano, after, end).await? + own).saturating_sub(own);
+    let mut rows = said(nano, after, end, room).await?;
     rows.extend(what_routines_did(nano, end, run.into()).await?);
 
     if run.trigger == Trigger::Routine && start.is_some() {
         rows.extend(own_before(nano, run, end).await?);
     }
+
+    // The summary has what came before...
+    rows.retain(|row| row.id > after);
 
     rows.sort_by_key(|row| row.id);
 
@@ -284,9 +352,11 @@ pub async fn before(nano: &Nano, run: &Run) -> laravel::Result<Option<Earlier>> 
 
     hide_what_is_private(&mut past);
 
-    let messages = past
-        .into_iter()
-        .map(|(_, message)| message)
+    let past = past.into_iter().map(|(_, message)| message);
+    let messages = summary
+        .iter()
+        .flat_map(Summary::messages)
+        .chain(past)
         .filter(|message| !message.content.is_empty())
         .collect();
 
@@ -305,17 +375,9 @@ pub async fn before(nano: &Nano, run: &Run) -> laravel::Result<Option<Earlier>> 
 ///
 /// The framework loads it as it's saved, so nothing of someone else's may be in there, neither what they
 /// wrote nor what only they may see.
-async fn start_of(nano: &Nano, run: &Run) -> laravel::Result<Option<u64>> {
-    let (conversation_id, run_id) = (nano.conversation_id.as_str(), run.id);
-    let first = db::query!(
-        "SELECT MIN(id) FROM agent_conversation_messages
-        WHERE conversation_id = {conversation_id} AND json_extract(meta, '$.run_id') = {run_id}"
-    )
-    .scalar::<Option<u64>>()
-    .await?
-    .flatten();
-
-    let Some(first) = first else {
+async fn start_of(nano: &Nano, run: &Run, after: u64) -> laravel::Result<Option<u64>> {
+    let conversation_id = nano.conversation_id.as_str();
+    let Some(first) = first_of(nano, run).await? else {
         return Ok(None);
     };
     let user_id = run.user_id;
@@ -328,7 +390,7 @@ async fn start_of(nano: &Nano, run: &Run) -> laravel::Result<Option<u64>> {
     .scalar::<Option<u64>>()
     .await?
     .flatten();
-    let first = of_others.map_or(first, |id| id + 1);
+    let first = of_others.map_or(first, |id| id + 1).max(after + 1);
 
     if run.trigger == Trigger::Routine || run.waiting_since.is_none() {
         return db::query!(
@@ -347,7 +409,7 @@ async fn start_of(nano: &Nano, run: &Run) -> laravel::Result<Option<u64>> {
                 SELECT MAX(id) FROM agent_conversation_messages
                 WHERE conversation_id = {conversation_id} AND json_extract(meta, '$.routine') IS NOT NULL
             ), 0)
-            ORDER BY id DESC LIMIT {MAX_MESSAGES}
+            ORDER BY id DESC LIMIT {MANY}
         )"
     )
     .scalar::<Option<u64>>()
@@ -384,11 +446,12 @@ async fn own_before(nano: &Nano, run: &Run, end: u64) -> laravel::Result<Vec<Row
     .await
 }
 
-async fn count_said(nano: &Nano, end: u64) -> laravel::Result<u64> {
+async fn count_said(nano: &Nano, after: u64, end: u64) -> laravel::Result<u64> {
     let conversation_id = nano.conversation_id.as_str();
     let count = db::query!(
         "SELECT COUNT(*) FROM agent_conversation_messages
-        WHERE conversation_id = {conversation_id} AND id < {end} AND json_extract(meta, '$.routine') IS NULL"
+        WHERE conversation_id = {conversation_id} AND id > {after} AND id < {end}
+            AND json_extract(meta, '$.routine') IS NULL"
     )
     .scalar::<u64>()
     .await?;
@@ -397,7 +460,7 @@ async fn count_said(nano: &Nano, end: u64) -> laravel::Result<u64> {
 }
 
 /// The last messages that don't belong to a routine, oldest first.
-async fn said(nano: &Nano, end: u64, limit: u64) -> laravel::Result<Vec<Row>> {
+async fn said(nano: &Nano, after: u64, end: u64, limit: u64) -> laravel::Result<Vec<Row>> {
     let conversation_id = nano.conversation_id.as_str();
 
     db::query!(
@@ -406,7 +469,8 @@ async fn said(nano: &Nano, end: u64, limit: u64) -> laravel::Result<Vec<Row>> {
             users.id AS writer_id, users.name AS writer
         FROM (
             SELECT id, role, content, payload, meta FROM agent_conversation_messages
-            WHERE conversation_id = {conversation_id} AND id < {end} AND json_extract(meta, '$.routine') IS NULL
+            WHERE conversation_id = {conversation_id} AND id > {after} AND id < {end}
+                AND json_extract(meta, '$.routine') IS NULL
             ORDER BY id DESC LIMIT {limit}
         ) AS messages
         LEFT JOIN runs ON runs.id = json_extract(messages.meta, '$.run_id')
@@ -416,8 +480,8 @@ async fn said(nano: &Nano, end: u64, limit: u64) -> laravel::Result<Vec<Row>> {
     .await
 }
 
-/// The runs of routines that a nano gets to see, newest first. In a group, it sees none. Once a
-/// routine is gone, only its name is left to tell them apart.
+/// The runs of routines that a nano gets to see, newest first, without those that had nothing to report.
+/// In a group, it sees none. Once a routine is gone, only its name is left to tell them apart.
 ///
 /// It steps from routine to routine in the index, because one with a busy webhook can have a great
 /// many runs. `Transcript::load` does the same.
@@ -440,7 +504,7 @@ pub async fn recent_runs(nano: &Nano) -> laravel::Result<Vec<Run>> {
             SELECT latest.id FROM each CROSS JOIN runs AS latest ON latest.id IN (
                 SELECT id FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine'
                 AND COALESCE(routine_id, routine_name) = each.routine
-                AND (status = 'completed' OR status IN ('failed', 'stopped') AND prompt_saved)
+                AND (status = 'completed' OR status IN ('failed', 'stopped') AND prompt_saved) AND quiet = 0
                 ORDER BY id DESC LIMIT {RUNS_PER_ROUTINE}
             ) ORDER BY latest.id DESC LIMIT {MAX_RUNS}
         ) ORDER BY id DESC"
@@ -480,7 +544,7 @@ async fn what_routines_did(nano: &Nano, end: u64, person: Person) -> laravel::Re
         let reply = rows
             .iter()
             .rfind(|row| row.role == "assistant" && !row.content.trim().is_empty())
-            .filter(|_| run.status == RunStatus::Completed);
+            .filter(|row| run.status == RunStatus::Completed && !groups::is_pass(&row.content));
         let (id, content) = match reply {
             Some(reply) => (reply.id, reply.content.clone()),
             None => (last, cut_short(&run, &rows, person)?),

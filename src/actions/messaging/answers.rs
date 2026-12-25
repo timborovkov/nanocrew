@@ -87,6 +87,12 @@ pub struct Made {
     pub apps: Vec<&'static App>,
 }
 
+impl Made {
+    pub fn is_empty(&self) -> bool {
+        self.pages.is_empty() && self.apps.is_empty()
+    }
+}
+
 /// What a run made after a message.
 pub async fn made(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<Made> {
     let results = returned(nano, run_id, after).await?;
@@ -122,6 +128,7 @@ pub enum Origin {
     /// Someone's account there, by its ID.
     Telegram(u64),
     Mail(u64),
+    Chat(u64),
 }
 
 /// The messages from one place that have no answer yet, or not all of it. A channel never gets another's,
@@ -129,6 +136,7 @@ pub enum Origin {
 pub async fn unanswered(origin: Origin) -> laravel::Result<Vec<MessageRequest>> {
     let from_there = match origin {
         Origin::Telegram(account_id) => MessageRequest::telegram_account_id.eq(Some(account_id)),
+        Origin::Chat(account_id) => MessageRequest::chat_account_id.eq(Some(account_id)),
         Origin::Mail(account_id) => {
             let mails = IncomingMail::query()
                 .filter(IncomingMail::mail_account_id.eq(Some(account_id)))

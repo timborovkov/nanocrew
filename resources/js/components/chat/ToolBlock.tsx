@@ -1,4 +1,5 @@
 import {
+    AppWindowIcon,
     BookmarkIcon,
     BookOpenIcon,
     CameraIcon,
@@ -9,6 +10,7 @@ import {
     GlobeIcon,
     HandIcon,
     ImageIcon,
+    InfinityIcon,
     ListIcon,
     PaperclipIcon,
     PlugIcon,
@@ -16,11 +18,13 @@ import {
     ShapesIcon,
     SplitIcon,
     SquareTerminalIcon,
+    UsersIcon,
     WrenchIcon,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 import ArtifactCard from '@/components/artifacts/ArtifactCard';
+import NanoLine from '@/components/chat/NanoLine';
 import OfferCard from '@/components/chat/OfferCard';
 import Sources from '@/components/chat/Sources';
 import EmailInput from '@/components/chat/EmailInput';
@@ -28,6 +32,7 @@ import ToolInput from '@/components/chat/ToolInput';
 import ToolLine, { ToolStatus, ToolText } from '@/components/chat/ToolLine';
 import Screenshot from '@/components/Screenshot';
 import { logoOf } from '@/lib/appLogos';
+import { nanoDeed } from '@/lib/managing';
 import { offeredApp } from '@/lib/offers';
 import { MAKING, savedPage } from '@/lib/pages';
 import {
@@ -54,6 +59,13 @@ const ICONS: Record<string, LucideIcon> = {
     read_page: GlobeIcon,
     click: GlobeIcon,
     type_text: GlobeIcon,
+    see_page: GlobeIcon,
+    scroll_page: GlobeIcon,
+    click_at: GlobeIcon,
+    see_desktop: AppWindowIcon,
+    use_desktop: AppWindowIcon,
+    drag_at: GlobeIcon,
+    press_keys: GlobeIcon,
     take_screenshot: CameraIcon,
     request_takeover: HandIcon,
     remember: BookmarkIcon,
@@ -80,12 +92,21 @@ const ICONS: Record<string, LucideIcon> = {
     use_skill: BookOpenIcon,
     save_skill: BookOpenIcon,
     change_skill: BookOpenIcon,
+    list_nanos: UsersIcon,
+    create_nano: UsersIcon,
+    change_nano: UsersIcon,
+    set_nano_aside: UsersIcon,
+    bring_back_nano: UsersIcon,
+    stop_nano: UsersIcon,
     offer_app: PlugIcon,
     start_subagent: SplitIcon,
     message_subagent: SplitIcon,
     look_at_subagents: SplitIcon,
     stop_subagent: SplitIcon,
     split_off: SplitIcon,
+    finish_goal: InfinityIcon,
+    wait_for: InfinityIcon,
+    ask_owner: InfinityIcon,
 };
 
 interface Props {
@@ -106,6 +127,11 @@ interface Props {
 export default function ToolBlock(props: Props) {
     const page = savedPage(props.use);
     const offer = offeredApp(props.use);
+    const deed = nanoDeed(props.use);
+
+    if (deed) {
+        return <NanoLine deed={deed} />;
+    }
 
     if (offer) {
         return <OfferCard nanoId={props.nanoId} offer={offer} services={props.services} />;
@@ -120,7 +146,7 @@ export default function ToolBlock(props: Props) {
 
 function Call({ nanoId, use, services, asked, held, working, startingComputer, onOpen }: Props) {
     const view = describeTool(use, services, asked);
-    const icon = view.call || view.email ? PlugIcon : (ICONS[use.tool] ?? WrenchIcon);
+    const icon = view.call ? PlugIcon : (ICONS[use.tool] ?? WrenchIcon);
     const isWaiting = Boolean(asked) || held;
     const note = isWaiting ? undefined : shortNote(use);
 
@@ -128,8 +154,8 @@ function Call({ nanoId, use, services, asked, held, working, startingComputer, o
         return <ToolLine icon={icon} title={note} onOpen={onOpen} />;
     }
 
-    const { command, input, email, output, screenshot, sources } = view;
-    const hasDetails = [input, email, output, screenshot, sources].some(Boolean);
+    const { command, input, email, output, screenshot, picture, sources } = view;
+    const hasDetails = [input, email, output, screenshot, picture, sources].some(Boolean);
 
     return (
         <ToolLine
@@ -177,10 +203,15 @@ interface DetailsProps {
 
 /** What went in and what came out. */
 function Details({ nanoId, view, waiting }: DetailsProps) {
-    const { input, inputLanguage, email, output, outputLanguage, screenshot, sources } = view;
+    const { call, input, inputLanguage, email, output, outputLanguage, screenshot, sources } = view;
+    const picture = view.picture ?? (screenshot && { id: screenshot, points: [] });
 
     return (
         <>
+            {/* While it waits, its name stands above. After that, only the title would... */}
+            {email && !waiting && (
+                <p className="font-mono text-label break-all text-muted-foreground">{call}</p>
+            )}
             {email && <EmailInput email={email} more={input} />}
             {/* What waits for an answer stays plain. A colour can make part of it look harmless. */}
             {input &&
@@ -190,10 +221,10 @@ function Details({ nanoId, view, waiting }: DetailsProps) {
                 ) : (
                     <ToolText language={inputLanguage}>{input}</ToolText>
                 ))}
-            {screenshot && (
+            {picture && (
                 <Screenshot
                     nanoId={nanoId}
-                    id={screenshot}
+                    {...picture}
                     className="max-h-96 rounded-lg border bg-chat-nano"
                 />
             )}

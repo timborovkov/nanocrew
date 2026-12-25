@@ -1,14 +1,21 @@
 import { Link, usePage } from '@inertiajs/react';
 
+import LimitField from '@/components/usage/LimitField';
 import type { Figures, Nano } from '@/lib/types';
 import { count, money, spend, tokens } from '@/lib/usage';
 
 /** What one nano used lately, with a way to see more. */
-export default function NanoUsage({ nano }: { nano: Nano }) {
-    const { nanoUsage } = usePage<{ nanoUsage: Figures }>().props;
+export default function NanoUsage({
+    nano,
+    onLimit,
+}: {
+    nano: Nano;
+    onLimit: (limit: number | null) => void;
+}) {
+    const { nanoUsage, nanoSpent } = usePage<{ nanoUsage: Figures; nanoSpent: number }>().props;
 
     return (
-        <section aria-label="Usage" className="space-y-1.5">
+        <section aria-label="Usage" className="space-y-3">
             <div className="flex items-baseline justify-between">
                 <h3 className="text-body-sm font-medium">Usage</h3>
                 <Link
@@ -23,6 +30,13 @@ export default function NanoUsage({ nano }: { nano: Nano }) {
                     ? 'Nothing in the last 30 days.'
                     : `${count(tokens(nanoUsage))} tokens in the last 30 days${worth(nanoUsage)}.`}
             </p>
+            <LimitField
+                label="Spending limit"
+                hint="The most it may spend for you in a month, in dollars."
+                limit={nano.spending_limit}
+                spent={nanoSpent}
+                onSave={onLimit}
+            />
         </section>
     );
 }

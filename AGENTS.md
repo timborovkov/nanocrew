@@ -98,6 +98,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - What a webhook or GitHub sent is only there while its run lasts. Whatever ends a run calls `routine_runs::forget_webhook`, as `finish` does.
 - Only an owner makes the key for a webhook or GitHub (`routines::make_key`). A nano can turn one on, and never gets to see its address or key.
 - Save a routine with its `Author`. Text a nano wrote reaches the model as its own note, never as its owner's message.
+- A run that nobody asked for (`Run::may_pass`) may say `groups::PASS` when there's nothing to report. `routine_runs::settle_down` makes it `quiet`, which keeps it out of the chat, the list of nanos, notices and what its nano sees. Its run history still has it. Never let that hide a failure, a reached limit or something it made.
 - Routine runs get a small, separate share of the chat page and of what the model sees, in `actions::transcripts` and `actions::history`.
 - Work counts as a routine's if one began its chain (`routine_runs::is_behind`), so nanos can't plan for each other without end.
 - Anyone in the space may pause, stop, delete or take over a routine. Only its own person may start or change it, also through the nano.
@@ -130,7 +131,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 
 ### Content from outside
 
-- A tool whose results may hold a stranger's words sets `brings_outside`, and a trigger whose message may has it in `Trigger::brings_outside`. After that, anything lasting (`Reach::Lasts`) needs a check, and no rule skips it. A nano's instructions always go to the owner on Ask and Auto.
+- A tool whose results may hold a stranger's words sets `brings_outside`, and a trigger whose message may has it in `Trigger::brings_outside`. After that, anything lasting (`Reach::Lasts`) needs a check, and no rule skips it. No nano can change its own instructions. Those of another count as managing (`Reach::Manages`), see below.
 - On Never ask, saves run unchecked, but the memory is marked `unchecked` until the owner keeps or edits it. Showing a marked one to a nano brings in outside content too (`Gate::saw_outside`).
 - The mark follows a nano's words to other nanos. Take it with `Mark::of` when one says something to another, save it with the words, and `marks::give` it to the run that reads them. For anything else that passes words on, there's `runs::enqueue_carrying`.
 - The mark always follows within one chain. Beyond that, a chat hands on everything it can still see: what it read itself, always, and what it only heard, for 30 days (`REPEATS_FOR`) from when the words were first read. Every copy keeps that first time (`outside_at`, and `told_at` for tools), and a repeat never renews it, or two nanos would keep each other marked forever.
@@ -171,6 +172,17 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Copying takes a while, so check everything again in the transaction that saves the files: Stop, whoever gets them, the limits and the room.
 - What a nano gives a group is limited for each request, over all runs of its `chain` (`shared_files::given_for`), and `groups::missed` counts it once, so nobody can push out what others said.
 
+- `tell_nano` is an exchange without `awaits_answer`. Nothing comes back, and what the other nano does is work of its own, so nothing waits for it. All other limits and rules are those of a request.
+- `MAX_ASKS`, `MAX_DEPTH` and `MAX_MADE` hold for a whole chain, or nanos could keep each other going for good. Whoever runs into one calls `delegation::reached_limit`, and the person reads it in the chat where the work began.
+
+### Nanos that manage others
+
+- `actions::managing` is the only way a nano touches another one. It looks at everything twice: when it's asked about, and in the transaction that saves it. A new kind of change goes through `prepare`, so both see it.
+- Never let a nano change these: when nanos ask, rules, connections and keys, who may use a nano, `manages`, or itself. Deleting for good is only for people too.
+- Such a call (`Reach::Manages`) goes by the mode, and to the owner in every mode once outside content is in sight. No "Always allow" covers it. A yes is for the exact `NanoChange` on the card.
+- A new nano gets its maker's mode if the account's is looser. New words for a nano that asks less often than its writer go to the owner on Auto too.
+- What a nano wrote about another is never a person's words. `written_by_nano` keeps that, for the prompt and the checking model, until someone presses "Looks right" for the text they saw (`nanos::vouch`).
+
 ### Subagents
 
 - They never start subagents, ask other nanos, save anything lasting or use the browser.
@@ -181,16 +193,17 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - A nano only finds a subagent through `subagents::find`, which looks in the chat it was started in and for the same person.
 - Everyone in the space may read a subagent's task and result, and only its person its steps (`subagents::open`, and `PERSONAL_TOOLS` for what the nano looked at). What it writes meanwhile is a step too (`Draft::is_subagents`).
 - A request isn't done while its subagents work. Whatever asks whether something is still busy, such as a routine or another nano that waits for an answer, looks at the whole chain (`delegation::goes_on`).
-- A report may be answered with `groups::PASS` (`Run::may_pass`), which no page, message or list of chats shows. Anything new that shows what a nano said must leave it out too. Only what broke off may be the beginning of one (`groups::may_be_a_pass`), since "NO" can be a whole answer.
+- A report may be answered with `groups::PASS` (`Run::may_pass`), and so may a run of a routine. No page, message or list of chats shows that. Anything new that shows what a nano said must leave it out too. Only what broke off may be the beginning of one (`groups::may_be_a_pass`), since "NO" can be a whole answer.
 - If the last subagent is stopped after such a pass, nothing else would bring the nano back, so it gets one more turn (`subagents::go_on`).
 - Whoever may delete or archive a nano, or take it out of a group, can do that while its subagents work for others, whom they can't stop in the chat. `subagents::make_way` ends those first, once nothing else can refuse it, and `subagents::hold` also keeps the nano then.
 - Their steps go 30 days after their last work (`subagents::forget_old_steps`). The task and the result stay.
 
 ### Artifacts
 
-- What people know as artifacts are `Page`s of several kinds (`PageKind`), which share their versions, links and rules. A page has blocks, and any other kind has a `source`. The kind never changes. What's said about a page here goes for all of them.
-- Whoever opens a chat must always get to its artifacts' menu. Nobody can tell what every SVG costs, so only one that `Plain` in `actions/drawings.rs` knows all of is drawn by itself, and that's decided whenever it's read. Everything else waits for a press, everywhere, and nothing remembers that press. A tab that froze may not even reload, so the words by the button say to close it and open the artifact again. Put something on its lists only if it can't draw anything twice, or if that's counted, and time the worst case in a browser.
-- Our own screens never draw a nano's markup. A document goes through `Markdown`, and a drawing is only ever shown as an image (`asImage`), also on a shared page. Nothing serves a source as a file, and nothing a nano wrote runs.
+- What people know as artifacts are `Page`s of several kinds (`PageKind`), which share their versions, links and rules. A page has blocks, and any other kind has a `source`. The kind never changes. Models call HTML code, so `make_artifact` makes that HTML too. What's said about a page here goes for all of them.
+- Whoever opens a chat must always get to its artifacts' menu. A drawing that would freeze the browser is refused when a nano makes it (`actions/drawings.rs`). Every other one just shows, without asking first.
+- Our own screens never draw a nano's markup. A document goes through `Markdown`, and a drawing is only ever shown as an image (`asImage`), also on a shared page. Nothing serves a source as a file, and nothing a nano wrote runs, except HTML in its frame.
+- HTML only runs in `HtmlFrame`, over `/p/frame`, which has an origin of its own and no way out ([why](docs/architecture.md#html)). Never give either `allow-same-origin`, `allow-popups` or a way to load something, and never take `frame-src` off a page, or a script could send what it knows elsewhere. What the frame says goes through `readFrame`. It runs once someone opens it, never in a chat.
 - A chat doesn't get the sources, only how long they are (`ToolUse::new`). The artifact has them.
 - What's on a page is data that our components draw (`models::Block`), never HTML. No part of one may hold markup, a style or an address that loads something. A new kind of block needs its limits in `NewBlock::check`.
 - A page belongs to its nano's space, and everyone there may read and pin it (`PagePolicy::view`). Only whoever hired the nano and the space's owners may share, rename, restore or delete it (`PagePolicy::manage`), because the public may be reading it.
@@ -231,14 +244,19 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 
 - A provider key never leaves the server. Props get `ConnectionCard`, and errors go through `ChosenModel::explain`, which drops the provider's own words.
 - Ask a model only through `ChosenModel::apply`, which writes down what it took in `usage_records` for the run's person. A run never waits for prices, which come later, in the `price-usage` tick. A record keeps its price, and outlives its nano. Use on a ChatGPT plan is never added to what someone spent.
+- What someone may spend, and whether they paused their nanos, is checked by `spending::before_asking` right before every request to a model: in `Meter::middleware`, `voice::hear` and `readings::read`. A new way to ask one calls it too. Both are one person's, and only hold back work for them.
+- A limit only holds back a provider that costs money (`prices::is_paid`), and a pause holds back everything. What starts by itself asks `spending::hold_on` first, as `routine_runs::queue` and `goals::go_on_due` do, so it doesn't fail each time.
+- `spending::pause` ends all of someone's work, and pauses what their nanos keep at (`goals::stop_all`), in the transaction that saves the pause. After that it has them leave their meetings. Setting a limit or letting nanos go on saves in `Login::transaction`.
 - What someone says goes only where they were told, and only through `voice::hear` in `actions/voice.rs`. If the model they picked is gone, never use another one. Sound is never kept or logged, and a provider's own words about it aren't shown.
-- What a nano wrote is only read aloud through `actions/readings.rs`, by the same rules. The browser sends a message's key and never its text. In the interface, everything that's heard goes through `lib/aloud.ts`, so only one thing is at a time.
+- What a nano wrote is only read aloud through `actions/readings.rs`, by the same rules. The browser sends a message's key and never its text. In the interface, everything that's heard goes through `lib/aloud.ts`, so only one thing is at a time, and nothing while the microphone listens.
 - A ChatGPT plan only takes requests shaped as in `ai/chatgpt.rs`, and only through OpenAI's sign-in for open-source apps. Never use the Codex client ID or ChatGPT's own endpoints. Its tokens change on every refresh, so get one with `actions::chatgpt::token` for each request, and hold `changing` when you save an account.
 
 ### The web and other people's servers
 
 - Requests to an address someone typed in must carry `Address::guard` or use the client from `Address::transport`, so they stay where that person may go. An address a server points to goes through `Address::follow` first.
 - What a nano gets from the web without its browser goes through `services::public_web`, which never leaves the public internet and asks the rules again about every redirect.
+- Nanocrew never pretends to be a person's browser to get at a page. Where a site turns programs away, use its own way in for them (`services::site_sources`), or have the nano go on elsewhere. Every other address that `actions::web_pages` tries goes by the rules like the page itself, and none is tried when the page's own may let someone in (`lets_someone_in`).
+- A PDF from outside is only ever taken apart by `services::pdf`, in a process of its own with limits and without our settings. What `serve` does there must need nothing but the file. Pictures of its pages go through `PagePictures`, which marks them as a stranger's, keeps them in the same place in every step and never saves them.
 - The only address of someone's own network that a search may reach is the one its install's owner saved (`actions::web_search`). A search goes to one service, once: when it fails the nano hears so, and no other service gets the words. Until whoever runs the install chooses a service, it's the SearXNG in Nanocrew's image (`services::search::built_in`), and off without that image. Never make one that sends the words to a single company the default. That SearXNG reads what strangers wrote, so it runs as a user of its own without Nanocrew's settings, and `docker/search/settings.yml` turns off its plugins, because one downloads lists at every start. Nothing about the install or who uses it goes along.
 - Whatever costs money is counted before it is asked for (`web_search::pay`), for all of a `chain` together, never tried twice, and only for whoever pays unless they share it (`web_search::current_for`).
 - A nano without a network never sends an address it chose where nobody looks: it has no `save_picture`, and on Never ask `Standing::decide` holds `fetch_page` back.
@@ -250,6 +268,8 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 
 - Tools from connected servers are named `slug__tool`. Never name one of ours with two underscores in a row.
 - What a connected server says is outside content: `ai::connections` marks it for the model, and nothing logs it. Its secrets only leave through `sign_ins::credential`.
+- An app someone registered at a company is a `RegisteredApp`, and only that keeps its secret: a sign-in has its ID, and `registered_apps::with_secret` adds the secret when it's needed. It's only for the addresses and the sign-in of its `Registrar`, because a stranger's server can send people to a company's sign-in too.
+- Composio's key is the whole install's, in `ComposioSetting`. It only goes to Composio (`Composio::may_get_key`), for people who may use it, and nobody can choose the sign-in `managed` for an address they type. Whether someone signed in is what Composio says when asked, never the address they come back with.
 - A connected tool goes through `Standing::decide` like any other, by its own rule in `mcp_tools`, which belongs to one server's tool at one `fingerprint`. A tool that's new or changed asks in every mode, and so does one set to ask. A block or an ask in `approval_rules` wins over it, and nothing allows one by its name alone. What a server says about a tool, such as that it only reads, changes nothing.
 - For an app that costs its owner money (`apps::is_costly`), every tool asks in every mode until they always allow it, except the ones known to be free, because a new or renamed one could spend too.
 - A run keeps to the connected tools the model was told about when it started (`Gate::tell_about`), and an owner's yes to the version they were asked about (`Reviewed::version`).
@@ -261,7 +281,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - A description can be anything, and many operations can share one huge part of it. So whatever `services::api::description` reads for each has a limit, and only one is read at a time for each person.
 - Known limit: a chat reply from a connected server has no size limit, only the 30 minutes a run may work (`MAX_TIME`).
 
-### Telegram and notices
+### Chat apps, mail and notices
 
 - Everything from Telegram goes through `actions::telegram::inbox`. The transaction that acts on an update also marks it as handled, and `telegram::accounts` alone decides who a sender is.
 - Files are fetched in a tick of their own, so `is_urgent` updates, a stop or an answer to a card, never wait for one.
@@ -269,6 +289,8 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Only a whole message counts as one of Telegram's commands. Any other `/name` is a message, so it picks a skill as in the app.
 - A forwarded message is a stranger's words: its run is `outside` and `forwarded`, so ask `Run::is_owners_words`, not only for the trigger. It never picks a skill. A file someone sends without forwarding it counts as their own, as in the app.
 - A Telegram card shows all of a call, with hidden characters spelled out, or it has no buttons. Pressing one goes through `runs::record_answer`, like an answer in the app. Work goes on while a card waits, so a message that joined a run goes with that run (`Run::joined`), not with whichever ends next.
+- Slack, WhatsApp, Teams, Lark, SMS and any app like them go through `actions::chat_apps` with tables that say which one a row is about (`ChatKind`). What's only true for one of them belongs in its service. Only `ChatAccount` decides who a sender is, and only with the workspace that's set up.
+- Nothing is approved there: whoever wrote gets a link to the app, and a word like "yes" is a message.
 - What people get outside the app has shared parts in `actions::messaging`, and each channel only draws and sends it. A message that waits for its answer there is a `MessageRequest`, saved with its run, with the link of the one channel it came from.
 - `answers` decides which of them a run answers and what's new since the last time. It returns something once, so queue that in the same transaction. One run can answer messages from several channels, so `notices` gives all of them their turn before it returns. `asked` puts into words what a run asks.
 - A page in Telegram is a link to it in the app (`messaging::page_address`), never the shared one. An app a nano offers is a link to its form in Settings.
@@ -306,6 +328,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Whatever reads a file on a computer to change it holds `Sandbox::hold_edits` until it's saved, and so does whatever replaces one for a nano. Commands don't wait for that.
 - Run a command that belongs to a run with `run_for`, or it can't be found. If the whole computer stops while it runs, it says so in what the nano reads.
 - A computer isn't replaced because of its image, memory or another setting while a command or a step is under way there, or someone controls it (`Sandbox::keep_on`). Who only watches holds back nothing, and a different network always replaces it, so one that's turned off is off.
+- The home folder of `nano` is a volume of its own, `{name}-home`, because tools keep their tokens there. Leave it out of the files people see, of backups and of what `actions::bringing` copies. A new volume of a computer goes into `Docker::remove` and `Workspaces::volumes`.
 - Known limit: a program that hides from that goes on until the computer stops. What a program that one run left there does later for another counts as the first one's, so stopping the other leaves it. A step of the browser or with a file that was under way may go on until its own time is up.
 - `docker exec` leaves out the umask that a container with an init has, so `Docker` puts one before every script and command (`with_umask`). Otherwise all users there could change each other's files.
 - `Host` in `services::sandbox::docker` is one place a nano's container can be: on this machine, or in a machine of its own at a provider. Everything else about a computer is the same for all, so keep it that way.
@@ -341,6 +364,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Any of its programs can still end the connections to it. So the page makes one again by itself, and control ends with it (`LOST`). The screen draws the pointer into the picture (`with_drawn_pointer`), because a program chooses its shape and size.
 - The nano's browser must never start anything of the desktop, or a stranger's document would be open next to its sign-ins. Every program and handler that the desktop's image adds is only for the group `nano`, and so is `xdg-open`, which Chromium hands every link and file to that it doesn't open itself.
 - Watching never opens the desktop (`NOT_OPEN`).
+- A nano uses it over the same connection as a page does (`hands.rs`), so its image needs nothing for that. There's a terminal on it: `use_desktop` counts as a command for every rule but a yes, and in `RUN_COMMANDS`.
 - When its packages or Xtigervnc are updated, run `tests/desktop.rs` again.
 
 ## Frontend
@@ -376,7 +400,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - `src/http/handlers/` — Request handlers organized by resource.
 - `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`).
 - `src/models/` — Database models and factories.
-- `src/actions/` — Spaces, their members and invites, hiring, archiving and retiring nanos, their memory, groups, work between nanos, connecting servers and signing in to them, making and sharing pages, lists, tasks and the board of them, doing runs, Telegram, mail and what they share, notifications, taking in messages and files, importing from other apps, reading chats and transcripts.
+- `src/actions/` — Spaces, their members and invites, hiring, archiving and retiring nanos, their memory, groups, work between nanos, connecting servers and signing in to them, making and sharing pages, lists, tasks and the board of them, doing runs, Telegram, Slack, WhatsApp, mail and what they share, notifications, taking in messages and files, importing from other apps, reading chats and transcripts.
 - `src/ai/` — The nano agent, its tools, and the model a run uses.
 - `src/services/` — The Docker sandbox and the places it can be, the runner, the feed, model providers, MCP servers, APIs, and mail.
 - `src/config/` — Application configuration structs.

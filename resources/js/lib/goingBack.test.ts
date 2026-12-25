@@ -2,7 +2,8 @@ import { expect, onTestFinished, test } from 'bun:test';
 
 import { ALOUD } from '@/lib/aloud.fake';
 import { fakeBrowser } from '@/lib/browser.fake';
-import { learnPlace, startDictation } from '@/lib/dictation';
+import { startDictation } from '@/lib/dictation';
+import { learnPlace } from '@/lib/transcribe';
 import { guardGoingBack, isForSomeoneElse, isMixed, isNewHere } from '@/lib/goingBack';
 import { fakeMicrophone } from '@/lib/microphone.fake';
 import { isSharing, receive, sharesAreFor } from '@/lib/share';

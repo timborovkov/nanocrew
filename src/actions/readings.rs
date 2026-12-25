@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use super::devices::{self, Login};
 use super::nano_choices;
+use super::spending;
 use super::voice::{self, VoiceModel};
 use crate::models::{Nano, Person, Purpose, Speaks, UsageRecord, User};
 use crate::services::voice::readings::{Next, Reading, Readings, Sound};
@@ -193,23 +194,16 @@ fn make(user: User, login: &Login, reading: Arc<Reading<Voice>>, text: String, s
     task::spawn(async move {
         let read = tokio::select! {
             read = read(&user, &reading.voice, &text, &sound) => read,
-            ended = logged_out => ended.map(|()| Err("You were signed out.".to_owned().into())),
+            ended = logged_out => ended.map(|()| (Err("You were signed out.".to_owned().into()), None)),
         };
         drop(turn);
 
-        let cost = match read {
-            Ok(Ok(cost)) => {
-                sound.finish(Ok(()));
+        let (end, cost) = read.unwrap_or_else(|error| {
+            laravel::report(error);
 
-                cost
-            }
-            Ok(Err(failure)) => return sound.finish(Err(failure)),
-            Err(error) => {
-                laravel::report(error);
-
-                return sound.finish(Err("That didn't work. Try again.".to_owned().into()));
-            }
-        };
+            (Err("That didn't work. Try again.".to_owned().into()), None)
+        });
+        sound.finish(end);
 
         if let Some(cost) = cost
             && let Err(error) = cost.look_up().await
@@ -227,24 +221,40 @@ struct Later {
     receipt: String,
 }
 
+/// How it ended, and what to ask about its cost. What broke off can cost too.
 async fn read(
     user: &User,
     voice: &Voice,
     text: &str,
     sound: &Sound,
-) -> laravel::Result<Result<Option<Later>, Failure>> {
+) -> laravel::Result<(Result<(), Failure>, Option<Later>)> {
     let choice = voice::saved(user.id).await?;
     let speaker = voice::model_for(Part::Speak, user, choice.as_ref()).await?;
     let Some(speaker) = speaker.filter(|speaker| speaker.id == voice.model) else {
-        return Ok(Err("What reads aloud was changed. Play it again.".to_owned().into()));
+        return Ok((
+            Err("What reads aloud was changed. Play it again.".to_owned().into()),
+            None,
+        ));
     };
+
+    if let Some(hold) = spending::before_asking(user.into(), None, Some(speaker.provider)).await? {
+        let failure = Failure {
+            reason: hold.reason().into_owned(),
+            in_settings: true,
+        };
+
+        return Ok((Err(failure), None));
+    }
+
     let (access, base) = match speaker.access().await? {
         Ok(access) => access,
         Err(reason) => {
-            return Ok(Err(Failure {
+            let failure = Failure {
                 reason,
                 in_settings: true,
-            }));
+            };
+
+            return Ok((Err(failure), None));
         }
     };
 
@@ -252,15 +262,15 @@ async fn read(
     let spoken = speak::speak(&access, &base, &speaker.model, voice.name.as_deref(), text, sound).await;
     tracing::debug!(
         model = %speaker.model,
-        worked = spoken.is_ok(),
-        first_sound_ms = spoken.as_ref().ok().map(|spoken| spoken.first_sound.as_millis()),
+        worked = spoken.as_ref().is_ok_and(|spoken| spoken.end.is_ok()),
+        first_sound_ms = spoken.as_ref().ok().and_then(|spoken| spoken.first_sound).map(|first| first.as_millis()),
         took_ms = started.elapsed().as_millis(),
         "read aloud"
     );
 
     let spoken = match spoken {
         Ok(spoken) => spoken,
-        Err(failure) => return Ok(Err(failure)),
+        Err(failure) => return Ok((Err(failure), None)),
     };
 
     let record = create!(UsageRecord {
@@ -284,12 +294,14 @@ async fn read(
     })
     .await?;
 
-    Ok(Ok(spoken.receipt.map(|receipt| Later {
+    let later = spoken.receipt.map(|receipt| Later {
         record,
         access,
         base,
         receipt,
-    })))
+    });
+
+    Ok((spoken.end, later))
 }
 
 impl Later {

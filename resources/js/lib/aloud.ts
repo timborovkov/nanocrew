@@ -14,6 +14,8 @@ export interface Reading {
     key: string;
     /** Set for a sample of a voice. Anything else is a message, which the server looks up itself. */
     sample?: { voice: string | null; onDevice: boolean };
+    /** Who they've just read gets the text, if nobody asks them here. */
+    told?: string;
 }
 
 /** One thing that's read aloud. There's only one at a time. */
@@ -47,6 +49,8 @@ interface Session {
     reading?: string;
 }
 
+/** Whoever comes back to more than this doesn't want to hear it all. */
+const MOST_WAITING = 5;
 const SAMPLE = 'Hello! This is how I sound when I read an answer to you. Shall we begin?';
 const FAILED = 'Reading it aloud didn’t work. Try again.';
 const UNREACHABLE = 'That didn’t go through. Check your connection and try again.';
@@ -58,6 +62,10 @@ const SIGNED_OUT = 'You were signed out. Sign in again to hear this.';
 
 let playing: Playing | undefined;
 let session: Session = {};
+/** New answers that are read once nothing else is. */
+let waiting: Reading[] = [];
+/** Whether the microphone listens, which would hear it too. */
+let isQuiet = false;
 const listeners = new Set<() => void>();
 
 function show(next: Playing | undefined): void {
@@ -75,7 +83,8 @@ export function currentReading(): Playing | undefined {
     return playing;
 }
 
-function subscribe(listener: () => void): () => void {
+/** Hear about it when something else is read, or nothing any more. */
+export function watchReading(listener: () => void): () => void {
     listeners.add(listener);
 
     return () => void listeners.delete(listener);
@@ -83,9 +92,30 @@ function subscribe(listener: () => void): () => void {
 
 /** How this one is doing, or nothing while it isn't read. */
 export function useAloud(place: string, key: string): Playing | undefined {
-    return useSyncExternalStore(subscribe, () =>
+    return useSyncExternalStore(watchReading, () =>
         playing?.place === place && playing.key === key ? playing : undefined,
     );
+}
+
+/** Whether nothing can be read now. */
+export function useQuiet(): boolean {
+    return useSyncExternalStore(watchReading, () => isQuiet);
+}
+
+/** Read nothing while the microphone listens. An answer that comes in meanwhile is read afterwards. */
+export function keepQuiet(shouldBeQuiet: boolean): void {
+    if (shouldBeQuiet === isQuiet) {
+        return;
+    }
+
+    isQuiet = shouldBeQuiet;
+    listeners.forEach((listener) => listener());
+
+    if (isQuiet) {
+        stopReading();
+    } else {
+        readNext();
+    }
 }
 
 /** Where this can be read aloud from. Until it's saved, the server doesn't have it. */
@@ -95,6 +125,10 @@ export function readableIn(place: string | undefined, { at, text }: Said): strin
 
 /** Read this instead of whatever is read now. Call it in the tap, or a phone stays silent. */
 export function readAloud(reading: Reading, { told, speaker }: Aloud): void {
+    if (isQuiet) {
+        return;
+    }
+
     stopReading();
     unlock();
 
@@ -109,15 +143,24 @@ export function readAloud(reading: Reading, { told, speaker }: Aloud): void {
     begin(reading);
 }
 
-/** Read what just came in, unless something else is being read. */
+/** Read what just came in, after whatever is read now. */
 export function readByItself(reading: Reading): void {
-    if (playing && playing.step !== 'problem') {
+    waiting = [...waiting, reading].slice(-MOST_WAITING);
+    readNext();
+}
+
+function readNext(): void {
+    const [next, ...others] = waiting;
+
+    if (!next || isQuiet || (playing && playing.step !== 'problem')) {
         return;
     }
 
-    stopReading();
+    close();
+    waiting = others;
     session.isByItself = true;
-    begin(reading);
+    session.told = next.told;
+    begin(next);
 }
 
 /** They've read who gets the text, and want to go on. */
@@ -171,7 +214,13 @@ export function resumeReading(): void {
     }
 }
 
+/** Stop, and forget what would come after it. */
 export function stopReading(): void {
+    waiting = [];
+    close();
+}
+
+function close(): void {
     const { track, reading } = session;
 
     session = {};
@@ -189,6 +238,8 @@ export function stopReading(): void {
 
 /** Stop once they leave the place that it's from. */
 export function stopReadingIn(place: string): void {
+    waiting = waiting.filter((reading) => reading.place !== place);
+
     if (playing?.place === place) {
         stopReading();
     }
@@ -305,7 +356,8 @@ async function readAll(
         }
     }
 
-    stopReading();
+    close();
+    readNext();
 }
 
 function started(mine: Session): void {
@@ -316,6 +368,8 @@ function started(mine: Session): void {
 
 function fail(problem: string, inSettings = false): void {
     session.track?.stop();
+    // The others would only fail too...
+    waiting = [];
     change({ step: 'problem', problem, inSettings, speaker: undefined });
 }
 

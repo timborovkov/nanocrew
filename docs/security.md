@@ -22,6 +22,12 @@ What's read once can come back later. So once a nano has read something from out
 
 On Never ask, they aren't. A page could then plant something for later chats and, through shared memory and skills, for your other nanos. Such memories are marked on the Memory page, such routines in their panel, and such skills in Settings, until you keep, edit or delete them.
 
+**Nanos that manage others** can make, change, stop and archive nanos in their own space. That goes by the same mode, with two exceptions: once a nano has read something from outside, you're always asked, also on Never ask, and "Always allow" doesn't cover it.
+
+- A nano can't change when nanos ask, your rules, connections, keys, who is in the space, or itself. It can't delete a nano for good.
+- A nano it makes never asks you less often than it does itself. It gets none of its maker's files, only the connections and skills you share with all your nanos.
+- What a nano wrote into another one's profile doesn't count as your words, until you press Looks right there.
+
 ## The web
 
 - Web pages are written by strangers, and one may try to talk a nano into something. Pages reach the model marked as untrusted, but that isn't a guarantee. So think twice before letting a nano work without asking.
@@ -32,6 +38,8 @@ On Never ask, they aren't. A page could then plant something for later chats and
 ## The browser
 
 - A nano can use every site its browser is signed in to, with its browser tools. On Never ask, nothing asks you first. Sign in only where you'd let it work, with an account made for it if you can.
+- When it clicks at a point on a picture, the page has to be scrolled as it was in the picture, and on the site it was approved for. If you were asked first, that spot also has to look the same as when you said yes. It never clicks in a frame, which can belong to another site, and never types in a password field by keyboard.
+- If its model can look at pictures, that model's provider gets a picture of the page each time the nano looks, clicks at a point or scrolls. The picture shows whatever is on the page then, also when you're signed in there.
 - Its commands can't use the browser, because they run as another user, unless [the image is an older one](computers.md#if-you-have-an-older-image).
 - Whatever you type on a page, its nano may be able to read.
 - Never sign in to Nanocrew itself in a nano's browser, because the nano could act as you. Nanocrew refuses that browser, but with an older image a command can interfere with it, so there that isn't a guarantee.
@@ -39,7 +47,17 @@ On Never ask, they aren't. A page could then plant something for later chats and
 - Sites can see that it's a nano's browser, and some may turn it away.
 - It runs without Chromium's own sandbox, which needs privileges the containers never get. It runs as its own user, and the container is what holds it.
 
+If a nano uses the desktop, its model's provider gets a picture of all of it each time. A yes to use the desktop is worth as much as one to a command, because there's a terminal on it. So a rule that blocks commands, or always asks before them, counts there too.
+
 [The desktop](computers.md#a-desktop) isn't kept from what a nano runs, as its browser is. Never type a password there.
+
+## Tools that are signed in
+
+- A tool such as [the GitHub CLI](computers.md#github-gitlab-and-other-tools) keeps its access in a file on the nano's computer. Unlike the browser's sign-ins, everything the nano runs can read that file, including code from a repository it cloned.
+- So a nano can do whatever that access allows. The GitHub CLI's usual sign-in covers all your repositories, private ones too. If that's too much, make the nano a GitHub account of its own and invite it only to the repositories it should work in.
+- On Ask you see each command first, and on Auto a model checks it. On Never ask, nothing looks at a push.
+- Everyone in the space can use the account through the nano.
+- To end the access, revoke it at the service. On GitHub, that's in Settings, under Applications. Resetting the computer only deletes the nano's copy.
 
 ## Skills and connected services
 
@@ -62,11 +80,16 @@ On Never ask, they aren't. A page could then plant something for later chats and
 - If there's something from outside in the chat, a yes for the rest only covers deleting. What's deleted can come back for 30 days, but a changed record can't go back to what it said.
 - The count starts anew with each message and each run of a routine. A message you send while the nano is still at work joins that work, so it doesn't start a new count. It does end your yes, and so does a no.
 
+## HTML that nanos make
+
+Slides, games and other HTML from a nano run in a frame of their own, in the app and behind a shared link. They can't read your sign-in, use Nanocrew as you, load anything, or send anything out. A link in one opens only after you've seen where it goes. Still, don't type a password into one. One limit: a script written to get around this can still send out a little over WebRTC, which browsers use for calls and have no rule against.
+
 ## Other people
 
 - [What people in your space can see](sharing.md#what-others-can-see), and [what an artifact's link shows](sharing.md#artifacts).
-- [What Telegram can see](telegram.md#good-to-know), and [who can read mail to your nanos](mail.md#good-to-know).
+- [What Telegram can see](telegram.md#good-to-know), [what Slack can see](slack.md#good-to-know), [what Meta can see on WhatsApp](whatsapp.md#good-to-know), [what your company can see in Teams](teams.md#good-to-know), [how far Lark's messages are trusted](lark.md#good-to-know), [how far a text message is trusted](sms.md#good-to-know), and [who can read mail to your nanos](mail.md#good-to-know).
 - [Who gets your voice](voice.md#where-your-voice-goes) when you dictate, and [who gets the text](voice.md#where-the-text-goes) when an answer is read aloud.
+- [Who hears a meeting](meetings.md#who-hears-it) that a nano joins. What people say there reaches it marked as untrusted, like web pages.
 
 ## Keys and sign-ins
 
@@ -75,4 +98,4 @@ On Never ask, they aren't. A page could then plant something for later chats and
 - Changing your password, adding or removing a passkey and logging out everywhere else ask for your password or a passkey again.
 - If a passkey seems to have a copy, that login is refused, and the list in Settings, under Login, warns you.
 - With [single sign-on](single-sign-on.md), whoever controls the provider can log in as anyone who connected it. The same email address there is never enough to get into an account here.
-- **Known limit:** logging out everywhere else doesn't undo what someone did with your login before. Look at your connections, routines, queued messages, Telegram and open invites too.
+- **Known limit:** logging out everywhere else doesn't undo what someone did with your login before. Look at your connections, routines, queued messages, Telegram, Slack, WhatsApp, Teams, Lark, SMS and open invites too.

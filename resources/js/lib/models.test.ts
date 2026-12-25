@@ -55,6 +55,9 @@ test('a nano with its own model needs no main one', () => {
         job: '',
         role: '',
         introduction: '',
+        written_by_nano: null,
+        text_version: '',
+        manages: true,
         color: '#4a5fd0',
         picture: null,
         glyph: 1,
@@ -66,6 +69,7 @@ test('a nano with its own model needs no main one', () => {
         voice: null,
         voice_model: null,
         reads_aloud: false,
+        spending_limit: null,
     };
 
     expect(hasModel(none)).toBe(false);

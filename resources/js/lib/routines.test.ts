@@ -5,6 +5,7 @@ import {
     asksMore,
     changes,
     currentRun,
+    howItWent,
     isUnchecked,
     listEvents,
     newKey,
@@ -23,6 +24,7 @@ const run = (status: RoutineRun['status']): RoutineRun => ({
     result: '',
     expired: false,
     reached_limit: false,
+    quiet: false,
     started_at: '2027-01-08T08:00:00Z',
     webhook: false,
     github_event: null,
@@ -161,7 +163,9 @@ test('a routine says whose request it goes by', () => {
         'Pip asked for this, so its runs ask you',
     );
     expect(askedFor({ name: 'Pip', mode: 'auto' })).toContain('a model checks');
-    expect(askedFor({ name: 'Pip', mode: 'auto', by_mail: true })).toContain('An email led to');
+    expect(askedFor({ name: 'Pip', mode: 'auto', by_mail: true })).toContain(
+        'An email or text message led to',
+    );
     expect(runMode('never', { on_behalf: { nano_id: 1, name: 'Pip', mode: 'ask' } })).toBe('ask');
     expect(runMode('auto', routine)).toBe('auto');
     expect(isUnchecked(routine)).toBe(false);
@@ -169,4 +173,11 @@ test('a routine says whose request it goes by', () => {
         true,
     );
     expect(askedFor({ name: 'Pip', mode: 'never' })).toContain('a connection that Pip can’t');
+});
+
+test('a run says how it went', () => {
+    expect(howItWent(run('completed'))).toBe('Done');
+    expect(howItWent({ ...run('completed'), quiet: true })).toBe('Nothing to report');
+    expect(howItWent({ ...run('completed'), reached_limit: true })).toBe('Got stuck');
+    expect(howItWent({ ...run('failed'), reached_limit: true })).toBe('Failed');
 });

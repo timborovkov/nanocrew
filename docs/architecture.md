@@ -21,9 +21,11 @@ A run is one piece of work for one nano and one person. A message starts one, an
 - **Several chats at once.** A nano has a conversation of its own, one per group (`Seat`) and one per `Subagent`. `Run::conversation` says which one a run is in, and `groups::present` loads the nano for it. `Run::chat` says where people see the run, so a subagent's gives the chat it was started in.
 - **A call that needs an answer.** Blocked calls are refused, the checking model answers on Auto, and the rest make the run `waiting`. It doesn't hold up the others: `actions::waiting` sets its open step aside while the nano does something else in that chat, and brings it back once it's answered.
 - **Messages meanwhile.** Between steps, `actions::steering` adds what the owner sent. Those messages' runs become `steered`, and go back to `queued` if the run ends before it says something to the owner.
-- **The last step.** A run gets `MAX_STEPS` steps. On the last one no calls run, so the nano can say how far it got, and the run has `reached_limit`.
+- **No limit.** A run takes as many steps and as long as it needs. `ai::repeats` only stops one that keeps making the same calls and getting the same answers. It gets a last turn without tools to say how far it got, and has `reached_limit`.
+- **Long conversations.** Once a conversation is too long to send, `ai::summary` has the model write down what its older part came to. What people wrote stays word for word. The run keeps the summary, only for its own person, and later runs start from it. Nothing in the chat is deleted.
 - **Work for others.** `actions::delegation` carries requests and answers between nanos, as runs of their own, so nobody waits inside a run. Every run remembers its `chain`: all that one message from the owner, or one run of a routine, set off.
-- **Subagents.** A nano starts them with its tools in `ai/team.rs`, and `actions::subagents` does the rest. Each works in the background, as a run with `Trigger::Subagent`. What it found comes back in a run with `Trigger::Report`. If the nano needs a result first, it ends its turn and goes on then. A subagent can't ask anyone, so it isn't offered a tool that would ask. On Auto that means the checking model never sees its calls. So on Ask and Auto it can search the web and look at files, and the rest needs a rule that always allows the tool. A search that could carry something private is turned down. Its nano is told what a subagent can use, so it doesn't hand out work that can't be done.
+- **Keep at it.** A `Goal` says that a message isn't over when the nano stops talking. The work stays ordinary runs in the nano's own chat. When one ends, `goals::run_ended` decides in the same transaction what's next: another run (`Trigger::Goal`), a wait, a retry or its person. A timer starts what waited and picks up what a crash left. Only `finish_goal` ends one, after `ai/checker.rs` had a nano with no memory of the work look at it, with the tools that need no yes. The words the goal began with count as its owner's for the checking model on Auto.
+- **Subagents.** A nano starts them with its tools in `ai/team.rs`, and `actions::subagents` does the rest. Each works in the background, as a run with `Trigger::Subagent`. What it found comes back in a run with `Trigger::Report`. If the nano needs a result first, it ends its turn and goes on then. A subagent can't ask anyone, so it isn't offered a tool that would ask. On Auto that means the checking model never sees its calls. So on Ask and Auto it can search the web and look at files, and the rest needs a rule that always allows the tool. A search with an address, a number, a key or a long passage in it is turned down. Its nano is told what a subagent can use, so it doesn't hand out work that can't be done.
 - **After a crash.** The `recover-runs` tick queues whatever was cut off. `services::server_lock` keeps a second server out when `serve` starts, and any server while `restore` runs.
 
 A provider refuses a whole chat when a call in it has no result. Anthropic also refuses thinking that comes back after something before it changed. Both would leave a chat broken for good, so the rules about unfinished steps and `Thinking::keep_valid` have no exceptions.
@@ -40,6 +42,8 @@ Nobody may be watching what a routine started. That's why its questions expire, 
 
 GitHub sends an event once, so it waits while the routine is busy. Whoever calls a webhook can try again, so that is refused with a 409.
 
+A run that nobody asked for may end with `groups::PASS` when there's nothing to report. `routine_runs::settle_down` then sets `runs.quiet`, and `quiet` in the `meta` of its messages. A chat and a nano only get the last few runs of each routine, so without that, a check every hour would push out the one run that found something. Two partial indexes skip quiet runs, because there can be thousands in a row.
+
 ## Approvals
 
 The owner chooses Ask, Auto or Never ask, and rules for single tools and sites. `Standing::decide` puts them together.
@@ -48,6 +52,13 @@ The owner chooses Ask, Auto or Never ask, and rules for single tools and sites. 
 - A click is bound to what the owner saw. A page can change between the question and the answer, and then the same button may do something else.
 - While a nano waits for its owner to take over the browser, the page stays as it is, so they never type a password on a page they didn't expect.
 - Work for another nano follows the strictest mode of everyone who asked. Otherwise a nano that must ask first could get around that by asking a trusted one.
+- A nano that manages others can't make one with looser approvals than its own. What it writes into another's instructions stays marked as a nano's words, so it never passes for something the owner said.
+
+## Limits on spending
+
+`actions::spending` keeps what one person lets their nanos spend, and the switch that pauses them. Every model request goes through the `Meter`, so that's where both are checked, right before the request. Nothing that asks a model can forget it.
+
+A run never waits for the price list. Before each request with a limit, `before_asking` prices what's already written down with the list the server has. `tell_reached` finds who reached a limit in a tick of its own, because their routines stop without a run that could say so.
 
 ## Content from outside
 
@@ -61,7 +72,17 @@ A skill is the longest-lasting way to steer a nano, and its files can hold scrip
 
 ## Artifacts and lists
 
-Everything a nano makes to look at is an artifact, and the code calls all of them pages, because those came first. Nothing in one can run or load something in the browser of whoever opens it: a page is data, a document is Markdown that we draw, code is text, and a drawing is only shown as an image. Artifacts can be public. A list never is.
+Everything a nano makes to look at is an artifact, and the code calls all of them pages, because those came first. Nothing in one can get to the app or load something in the browser of whoever opens it: a page is data, a document is Markdown that we draw, code is text, and a drawing is only shown as an image. HTML does run, in a frame that keeps it apart. Artifacts can be public. A list never is.
+
+### HTML
+
+A nano may have read something from a stranger before it wrote HTML, so its scripts count as a stranger's, and may know private things. What they mustn't do is act as the person who looks, or send anything out.
+
+- `/p/frame` is an empty page. It has a `Content-Security-Policy` with a sandbox, so what runs there has an origin of its own, and gets to no cookie, storage or page of ours. The same policy lets nothing load or leave. The page around it hands over the source with `postMessage`, and the frame writes that into itself, so no address has a nano's markup.
+- That policy can't keep a frame from going to another address, which could carry anything in it. `frame-src 'self'` on the page around it does, so every page of the app has that.
+- For the same reason, a link in it doesn't open. The page around it shows the whole address, and the person decides.
+- A script can go on for ever, and in some browsers that freezes the tab. So HTML only runs once someone opens it, never in the chat. If a tab never got to say that it stopped, it asks before it runs that again (`lib/frames.ts`).
+- Known limit: no browser has a policy against WebRTC, which can reach any server. The frame takes it away from the HTML, but a script made for it can get it back from a frame of its own (`srcdoc`), and send out a little that way.
 
 Several people work in a list at once. A version on each record keeps one from overwriting what another just wrote. Deleting can be undone and changing can't, so the rules are stricter for changes.
 
@@ -71,11 +92,33 @@ A connected server can change its tools at any time, and can call a tool anythin
 
 An address can point anywhere, also at your own network. That's why every address goes through `Address` or `services::public_web`, and why redirects are checked again.
 
-## Telegram and notices
+Some sites turn programs away and have an official way in for them, so a page isn't always read from its own address (`services::site_sources`, `llms.txt`, a Markdown version). Every one of those requests goes through the same rules as the page. When the address may let someone in, none is made, because it would go to more places than its owner meant.
+
+A PDF is read by a second process of Nanocrew itself (`services::pdf`), which has limits on time and memory and none of the server's settings. A stranger can make one that breaks what reads it, and then only that process ends. A nano gets the text and pictures of the pages (`ai::page_pictures`), because text alone loses charts and scans. What a tool returns only reaches a model as text, so the pictures go in a message of their own right after it. That message is never saved. `ChosenModel::can_see` decides whether there are any, as for pictures of the browser. If a provider turns it down, the run goes on without pictures.
+
+## Chat apps, mail and notices
 
 Telegram may send an update twice, so what it did and that it was handled are saved together. A file can take minutes to arrive, and someone who writes "stop" can't wait for that, so files come in a tick of their own.
 
+Slack is asked for a line that this server opens, so nobody needs a public address. An event is saved before Slack hears that it arrived. Slack doesn't promise to keep what comes while no line is open, so each time one opens, the server reads what linked people wrote since their last message.
+
+Lark has such a line too, but only describes it through its own libraries, so `services::lark` speaks its form of it. What both share is in `services::chat_line`.
+
+Meta calls this server for WhatsApp, and signs what it sends with the app's secret. A message is saved before Meta hears that it arrived, so Meta sends it again if that fails. People are known by Meta's ID for them, because their number can be hidden or go to someone else.
+
+Microsoft calls this server for Teams, with a token that it signs for this one bot. The key has to be one for Teams, because others vouch for less. A chat is known by its whole address, and the bot's token only goes to Teams' own hosts. People are known by their ID in the company, and nobody from another company gets in.
+
+For SMS, the server asks Twilio for new messages, because Twilio only calls once and doesn't bring back what was missed. What comes in is treated like a mail: it's from outside, and what it leads to is always checked.
+
 Anyone can write a mail in someone else's name, so only its signature (DKIM) counts. Most providers sign who wrote it, to whom, about what and the text, but not how it's laid out, and they let spaces change. Someone who passes a mail on could use that to have it read in another way. So a mail only counts if every way to read it says the same. It can also come back days later with fewer lines or signatures, which is why everything that was proven of it is remembered until it's too old. One case stays open: if a copy without the line that says a program wrote it comes before the original, it looks like a person's.
+
+## Meetings
+
+A nano can't sit in a video call itself, so a service sends a bot there. `services::meetings` speaks to Vexa and Recall.ai, and both look the same from outside it: joining, waiting, listening, over.
+
+A `Meeting` is saved before the service is asked, with a number that the service is told too. If the server stops in between, or never hears back, `meetings::follow` can still find the bot and take it out. It looks at every open meeting every ten seconds, because the services can't call a server without a public address.
+
+When a meeting is over, what was said becomes a file and a run of its own (`Trigger::Meeting`), in one transaction with the meeting's end. Such a run counts as from outside, because anyone there could have said anything. After that, `follow` deletes at the service what it kept, and tries again until that worked.
 
 ## Voice
 
@@ -102,6 +145,8 @@ A run is saved before its file gets a name, so a crash in between doesn't lead t
 
 A nano's container is the wall between what a model wrote and everything else. Files on it are in a volume, `/workspace`, so the container itself can be replaced.
 
+The home folder of its commands is a volume too, `{name}-home`, so tools stay installed and signed in. It's not part of `/workspace`, because everyone in the space can browse and download that, and it's in backups. Tokens belong in neither.
+
 - Without a umask of our own, everyone in a container could change each other's files.
 - Switching places keeps all computers from starting. One that started meanwhile could stay on in an account nobody has a key for any more.
 - After a reset, files from an old computer don't come back. Otherwise anyone could undo it.
@@ -119,6 +164,12 @@ Its owner signs in there, and types there while they have control. If a nano's o
 - its screen gets a random number, because a nano's programs could take the first ones and wait there,
 - everyone else's picture ends while someone has control, because codes and messages can be read while they're typed,
 - only our own pages can open the live screen, because a browser lets any site open a WebSocket.
+
+A model that takes pictures can also look at the page and point at it (`ai/tools/seeing.rs`):
+
+- Most providers take no picture in a tool's result, so each one goes in a message right after it (`ai/pictures.rs`). That message is never saved, and old pictures drop out several at a time, so a provider's cache of the conversation holds.
+- A point only counts on the last picture the nano got in the same run. `services/sandbox/pointing.rs` checks the site, how far the page is scrolled and what lies at the point right before the click, because the page can change while its owner thinks about the card.
+- Clicks and drags are real ones from the mouse. Scrolling is done in the page, because the browser's own wheel always turns in the top left corner.
 
 ### The desktop
 

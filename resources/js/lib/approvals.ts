@@ -22,7 +22,7 @@ export const MODE_IDS: ApprovalMode[] = ['ask', 'auto', 'never'];
 export const MODES: Record<ApprovalMode, Choice> = {
     ask: {
         label: 'Ask',
-        detail: 'You say yes before a nano runs a command, changes a file, or uses the web or a connected tool. Plain searches go ahead without asking. Once it has read something from outside, or has a connected tool you haven’t looked at, you also say yes to what it saves to memory and to changes in lists, its routines and its skills.',
+        detail: 'You say yes before a nano runs a command, changes a file, or uses the web or a connected tool. Plain searches go ahead without asking. Once it has read something from outside, or has a connected tool you haven’t looked at, you also say yes to what it saves to memory and to changes in lists, its routines and its skills. You say yes before it makes or changes another nano too.',
     },
     auto: {
         label: 'Auto',
@@ -30,7 +30,7 @@ export const MODES: Record<ApprovalMode, Choice> = {
     },
     never: {
         label: 'Never ask',
-        detail: 'Nanos act without asking. What they save to memory and the routines and skills they set up aren’t checked either, even after reading a web page, and shared ones carry it to all your nanos. Blocks still count. A connected tool still asks if you set it to, if it’s new or changed, or if it’s for a nano that can’t use it itself.',
+        detail: 'Nanos act without asking. What they save to memory and the routines and skills they set up aren’t checked either, even after reading a web page, and shared ones carry it to all your nanos. Only making or changing another nano still asks then. Blocks still count. A connected tool still asks if you set it to, if it’s new or changed, or if it’s for a nano that can’t use it itself.',
     },
 };
 
@@ -48,9 +48,16 @@ const TOOLS: Record<string, string> = {
     fetch_page: 'Read web pages without its browser',
     click: 'Click on web pages',
     type_text: 'Type on web pages',
+    click_at: 'Click at a point on web pages',
+    drag_at: 'Drag things on web pages',
+    press_keys: 'Type and press keys on web pages',
     list_files: 'List files',
     read_file: 'Read files',
     read_page: 'Read the open page',
+    see_page: 'Look at the open page',
+    scroll_page: 'Scroll the open page',
+    see_desktop: 'Look at its desktop',
+    use_desktop: 'Use its desktop',
     take_screenshot: 'Take screenshots',
     request_takeover: 'Ask you to use its browser',
     remember: 'Save to memory',
@@ -62,13 +69,25 @@ const TOOLS: Record<string, string> = {
     delete_routine: 'Delete its routines',
     list_routines: 'Look at its routines',
     ask_nano: 'Ask other nanos',
+    tell_nano: 'Tell other nanos something',
+    list_nanos: 'Look at the other nanos',
+    create_nano: 'Make other nanos',
+    change_nano: 'Change other nanos',
+    set_nano_aside: 'Archive other nanos',
+    bring_back_nano: 'Restore other nanos',
+    stop_nano: 'Stop other nanos',
     give_files: 'Give files to other nanos and groups',
     start_subagent: 'Start subagents',
     message_subagent: 'Give its subagents more to do',
     look_at_subagents: 'Check on its subagents',
     stop_subagent: 'Stop its subagents',
-    make_artifact: 'Make documents, code and drawings',
-    change_artifact: 'Change its documents, code and drawings',
+    finish_goal: 'Say that it’s done with what it keeps at',
+    wait_for: 'Wait before it goes on',
+    ask_owner: 'Say that it needs you',
+    join_meeting: 'Join meetings and hear what’s said',
+    leave_meeting: 'Leave meetings',
+    make_artifact: 'Make HTML, documents, code and drawings',
+    change_artifact: 'Change its HTML, documents, code and drawings',
     make_page: 'Make pages',
     change_page: 'Change its pages',
     list_pages: 'List artifacts',
@@ -157,6 +176,8 @@ export function ruleScope({ kind, value, effect }: RuleTarget & Pick<Rule, 'effe
     switch (value) {
         case 'run_command':
             return 'Every nano can run any command without asking. That includes commands that delete its files or send data to the internet.';
+        case 'use_desktop':
+            return 'Every nano can do anything on its desktop without asking. It has a terminal, so that includes any command.';
         case 'write_file':
         case 'edit_file':
             return 'Every nano can change any file on its computer without asking.';
@@ -204,6 +225,10 @@ export function question(asked: Question[], services: Service[] = []): string {
             : `Allow these ${count} changes to memory?`;
     }
 
+    if (count > 1 && asked.every(({ tool }) => tool === 'create_nano')) {
+        return `Make these ${count} nanos?`;
+    }
+
     const [only] = asked;
 
     if (count > 1 || !only) {
@@ -228,10 +253,15 @@ const QUESTIONS: Record<string, string> = {
     edit_file: 'Change this file?',
     read_file: 'Read this file?',
     web_search: 'Search for this?',
+    join_meeting: 'Join this meeting?',
     open_page: 'Open this page?',
     fetch_page: 'Read this page?',
     click: 'Click this?',
     type_text: 'Type this?',
+    click_at: 'Click here?',
+    drag_at: 'Drag this?',
+    press_keys: 'Type this?',
+    use_desktop: 'Do this on its desktop?',
     create_routine: 'Set up this routine?',
     change_routine: 'Change this routine?',
     delete_routine: 'Delete this routine?',
@@ -246,6 +276,11 @@ const QUESTIONS: Record<string, string> = {
     delete_records: 'Delete this from a list?',
     save_skill: 'Save this skill?',
     change_skill: 'Change this skill?',
+    create_nano: 'Make this nano?',
+    change_nano: 'Change this nano?',
+    set_nano_aside: 'Archive this nano?',
+    bring_back_nano: 'Restore this nano?',
+    stop_nano: 'Stop this nano?',
 };
 
 const MEMORY = new Set(['remember', 'correct_memory', 'forget_memory']);

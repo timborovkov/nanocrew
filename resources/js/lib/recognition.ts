@@ -27,14 +27,21 @@ const PROBLEMS: Record<string, string> = {
     'service-not-allowed': 'This browser doesn’t turn speech into text here.',
 };
 
-/** Have the browser listen. It may stop by itself in a pause, so it's started again until they're done. */
-export function recognise(events: Listening<string>): Ear {
+/** How long someone may pause in a conversation. The browser has waited a moment already by then. */
+const PAUSE = 700;
+
+/**
+ * Have the browser listen. It may stop by itself in a pause, so it's started again until they're done.
+ * With `onSpeaking` they're done as soon as they pause.
+ */
+export function recognise(events: Listening<string> & { onSpeaking?: () => void }): Ear {
     const recogniser = newRecogniser();
     const startedAt = performance.now();
     const words: string[] = [];
     let isOver = false;
     let isWanted = true;
     let problem: string | undefined;
+    let pause: ReturnType<typeof setTimeout> | undefined;
 
     const timer = setInterval(() => {
         const seconds = (performance.now() - startedAt) / 1000;
@@ -63,6 +70,7 @@ export function recognise(events: Listening<string>): Ear {
 
     function end() {
         clearInterval(timer);
+        clearTimeout(pause);
 
         const said = words.filter(Boolean).join(' ');
 
@@ -82,6 +90,12 @@ export function recognise(events: Listening<string>): Ear {
     recogniser.addEventListener('start', events.onStart, { once: true });
     recogniser.addEventListener('result', (event) => {
         const { results, resultIndex } = event as Heard;
+
+        if (events.onSpeaking) {
+            events.onSpeaking();
+            clearTimeout(pause);
+            pause = setTimeout(finish, PAUSE);
+        }
 
         for (let index = resultIndex; index < results.length; index++) {
             const result = results[index];

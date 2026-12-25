@@ -7,6 +7,7 @@ use crate::actions::connections::{self, NewServer};
 use crate::actions::devices::Login;
 use crate::actions::sign_ins::{self, Failed, Purpose, TypedClient};
 use crate::http::handlers::connections::{self as pages, no_way_in, refused};
+use crate::http::handlers::managed_apps;
 use crate::models::{McpServer, McpServerPolicy, ServerKind, SignIn, User};
 use crate::services::addresses::Address;
 use crate::services::mcp::Credential;
@@ -42,6 +43,10 @@ pub async fn store(
     let address = connections::read_address(user.id, &mcp_server.address)
         .await?
         .map_err(|reason| refused("secret", reason))?;
+
+    if mcp_server.sign_in == SignIn::Managed {
+        return managed_apps::sign_in_again(&session, &user, &mcp_server).await;
+    }
 
     if mcp_server.sign_in == SignIn::Oauth {
         let purpose = Purpose::Again {
@@ -148,7 +153,7 @@ pub async fn document() -> Json<serde_json::Value> {
     Json(about)
 }
 
-async fn check_again(server_id: u64) -> laravel::Result<Response> {
+pub async fn check_again(server_id: u64) -> laravel::Result<Response> {
     let server = McpServer::find_or_fail(server_id).await?;
     // The page says how it went...
     let _ = connections::check(&server).await?;
@@ -179,7 +184,7 @@ pub async fn send_away(
         Ok(page) => Ok(inertia::location(page)?.into_response()),
         Err(Problem::NeedsClient) => Err(refused(
             "client_id",
-            "This server doesn't take new apps by itself. Enter the details of one you made there.",
+            "This one only lets in apps that someone registered there. Enter the details of yours.",
         )),
         Err(problem) => Err(refused("address", explain(problem))),
     }
@@ -199,10 +204,15 @@ fn host(address: &str) -> Option<String> {
 fn explain(problem: Problem) -> String {
     match problem {
         Problem::NeedsClient => "This server doesn't take new apps by itself.".to_owned(),
-        Problem::RefusedClient { typed: true } => {
+        Problem::RefusedClient { registered: true, .. } => {
+            "The service doesn't accept the app that's registered for signing in any more. Whoever set that \
+             up can enter a new client secret, under Apps you registered."
+                .to_owned()
+        }
+        Problem::RefusedClient { typed: true, .. } => {
             "The server doesn't accept that client ID or secret. Sign in again with the right ones.".to_owned()
         }
-        Problem::RefusedClient { typed: false } => {
+        Problem::RefusedClient { typed: false, .. } => {
             "The server doesn't know Nanocrew any more. Sign in again, and it's added as a new app.".to_owned()
         }
         Problem::Other(reason) => reason,

@@ -38,12 +38,17 @@ const TEXT = [
 /** What makes a draft, together with that word. */
 const SAVES = ['create', 'save', 'write', 'make', 'update', 'compose', 'new'];
 
+/** What says that a tool is for email, whoever it writes to. */
+const MAIL = ['mail', 'email', 'emails', 'mails', 'gmail'];
+
 /**
  * Nothing if a call isn't plainly one. Then the card shows it as it is. `src/actions/messaging/emails.rs`
  * goes by the same rules, and `tests/fixtures/emails.json` holds both to the same answers.
  */
 export function emailOf(tool: string, input: Record<string, unknown>): Email | undefined {
-    const does = whatItDoes(tool);
+    const at = tool.indexOf('__');
+    const name = at < 1 ? [] : words(tool.slice(at + 2));
+    const does = whatItDoes(name, input);
     const rest = new Map(Object.entries(input));
 
     /** Take the first of these inputs that can be read as what it should be. */
@@ -72,6 +77,11 @@ export function emailOf(tool: string, input: Record<string, unknown>): Email | u
         return undefined;
     }
 
+    // A payment can go to someone about something, too...
+    if (!name.some((word) => MAIL.includes(word)) && !to.split(',').every(isAddress)) {
+        return undefined;
+    }
+
     const lines = Object.entries({ To: to, ...copies, Subject: subject }).flatMap(
         ([label, value]): [string, string][] => (value === undefined ? [] : [[label, value]]),
     );
@@ -86,18 +96,17 @@ export function emailOf(tool: string, input: Record<string, unknown>): Email | u
     };
 }
 
-/** Going by the words in the tool's name, because its owner says yes to exactly this. */
-function whatItDoes(tool: string): Email['does'] | undefined {
-    const at = tool.indexOf('__');
-    const words = tool
-        .slice(at + 2)
-        .replace(/([a-z0-9])(?=[A-Z])/g, '$1 ')
-        .toLowerCase()
-        .split(/[^a-z0-9]+/)
-        .filter(Boolean);
-    const [sends, drafts] = [words.includes('send'), words.includes('draft')];
+/**
+ * Going by the words in the tool's name, because its owner says yes to exactly this. Nothing if an input says
+ * something else, such as `send` for a draft.
+ */
+function whatItDoes(name: string[], input: Record<string, unknown>): Email['does'] | undefined {
+    const [sends, drafts] = [name.includes('send'), name.includes('draft')];
+    const on = new Set(
+        Object.entries(input).flatMap(([key, value]) => (isOff(value) ? [] : words(key))),
+    );
 
-    if (at < 1 || sends === drafts) {
+    if (sends === drafts || on.has(sends ? 'draft' : 'send')) {
         return undefined;
     }
 
@@ -105,7 +114,28 @@ function whatItDoes(tool: string): Email['does'] | undefined {
         return 'send';
     }
 
-    return words[0] === 'draft' || SAVES.some((word) => words.includes(word)) ? 'draft' : undefined;
+    return name[0] === 'draft' || SAVES.some((word) => name.includes(word)) ? 'draft' : undefined;
+}
+
+/** The words of a name such as `create_draft` or `sendMail`. */
+function words(name: string): string[] {
+    return name
+        .replace(/([a-z0-9])(?=[A-Z])/g, '$1 ')
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter(Boolean);
+}
+
+/** Whether it's `name@domain`, or that in angle brackets after a name. */
+function isAddress(text: string): boolean {
+    const whole = text.trim();
+    const address = /^[^]*<([^<]*)>$/.exec(whole)?.[1] ?? whole;
+
+    return /^[^\s@<>]+@[^\s@<>.]+\.[^\s@<>]+$/.test(address);
+}
+
+function isOff(value: unknown): boolean {
+    return isEmpty(value) || value === false || value === 0 || value === 'false';
 }
 
 function plain(name: string): string {

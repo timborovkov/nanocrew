@@ -1,0 +1,101 @@
+use laravel::prelude::*;
+
+/// Hands itself over to the HTML it gets from the page around it. There's nothing of any artifact in here,
+/// so its address tells nobody anything.
+const FRAME: &str = r#"<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>Artifact</title>
+        <script>
+            (() => {
+                const app = window.parent;
+                const isFromApp = (event) => app !== window && event.source === app;
+
+                // Following a link in here is blocked, so the page around this one offers to open it...
+                const follow = (event) => {
+                    const link = event
+                        .composedPath()
+                        .find((part) => part.localName === 'a' && part.href);
+
+                    if (!link || event.defaultPrevented) {
+                        return;
+                    }
+
+                    // One that can't be read stays as it is, and the app ignores it...
+                    const address = link.href.baseVal ?? link.href;
+                    const href = URL.canParse(address, document.baseURI)
+                        ? new URL(address, document.baseURI).href
+                        : address;
+
+                    // Browsers don't run these in a sandbox, though any other script in here may do the same...
+                    if (href.startsWith('javascript:')) {
+                        event.preventDefault();
+                        (0, eval)(decodeURIComponent(href.slice('javascript:'.length)));
+                    } else if (href.split('#')[0] !== location.href.split('#')[0]) {
+                        event.preventDefault();
+                        app.postMessage({ link: href }, '*');
+                    }
+                };
+
+                // Only scripts handle a form. Sending it is blocked too, and would leave an empty page...
+                const stay = (event) => {
+                    const method =
+                        event.submitter?.getAttribute('formmethod') ?? event.target.getAttribute('method');
+
+                    // This kind only closes a dialog...
+                    if (method?.toLowerCase() !== 'dialog') {
+                        event.preventDefault();
+                    }
+                };
+
+                const print = (event) => {
+                    if (isFromApp(event) && event.data?.print) {
+                        window.print();
+                    }
+                };
+
+                // No policy covers a call to another browser, which can reach any server...
+                delete window.RTCPeerConnection;
+                delete window.webkitRTCPeerConnection;
+
+                addEventListener('message', (event) => {
+                    if (!isFromApp(event) || typeof event.data?.source !== 'string') {
+                        return;
+                    }
+
+                    // This takes away every listener, so the ones that stay come after it...
+                    document.open();
+                    addEventListener('click', follow);
+                    addEventListener('submit', stay);
+                    addEventListener('message', print);
+                    document.write(event.data.source);
+                    document.close();
+                });
+
+                app.postMessage({ ready: true }, '*');
+            })();
+        </script>
+    </head>
+    <body></body>
+</html>
+"#;
+
+/// What HTML that a nano made may do. `sandbox` without `allow-same-origin` gives it an origin of its own, so
+/// it never gets to the app, its cookies or what it keeps. Nothing loads from anywhere, and what gets out
+/// is in docs/architecture.md, under HTML.
+/// Where it may go is up to the page around it (`frame-src` in `http::middleware`). `form-action` lets a
+/// script handle a form that never gets sent.
+const POLICY: &str = "sandbox allow-scripts allow-forms allow-modals; default-src 'none'; \
+                      script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; \
+                      img-src data: blob:; media-src data: blob:; font-src data:; \
+                      base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+
+/// The empty frame that shows HTML, in the app and on a shared page alike.
+pub async fn show() -> Response {
+    FRAME.with_headers([
+        ("content-type", "text/html; charset=utf-8"),
+        ("content-security-policy", POLICY),
+        ("x-dns-prefetch-control", "off"),
+    ])
+}

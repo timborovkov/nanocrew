@@ -7,6 +7,8 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::ai::summary::Summary;
+
 use super::{GithubEvent, Nano, OnBehalf, User};
 
 /// One piece of work for a nano, from the message that asked for it to the final reply.
@@ -55,9 +57,13 @@ pub struct Run {
     pub subagent_id: Option<u64>,
     /// The message in the group that asked for it.
     pub group_message_id: Option<u64>,
-    /// Whether the nano may leave a group's message to the others.
+    /// Whether the nano may answer that it has nothing to say: it can leave a group's message to the others,
+    /// more reports are coming, or nobody asked for this run of a routine.
     #[default]
     pub may_pass: bool,
+    /// It was a routine's, and there was nothing to report.
+    #[default]
+    pub quiet: bool,
     /// The other nano's request this works on.
     pub exchange_id: Option<u64>,
     /// The nano's own request whose answer this brings.
@@ -80,6 +86,9 @@ pub struct Run {
     /// The owner passed on a message that someone else wrote.
     #[default]
     pub forwarded: bool,
+    /// They said it in a voice chat, and a model wrote it down.
+    #[default]
+    pub spoken: bool,
     pub attempts: u32,
     /// How many records it changed or deleted that were there already. See `Standing::changed`.
     #[default]
@@ -121,9 +130,17 @@ pub struct Run {
     pub expired: bool,
     /// Why it failed. On a completed run, something its owner should know besides the answer.
     pub error: Option<String>,
-    /// It used all the steps a run gets, so there may be work left.
+    /// It went round in circles or was cut off, so there may be work left.
     #[default]
     pub reached_limit: bool,
+    /// What its owner should know about a limit on work between nanos that it ran into.
+    pub limit_note: Option<String>,
+    /// What stands in for all messages of its conversation up to `summary_until`, once it got long. Only for
+    /// the run's person, because it can say what others may not see.
+    #[serde(skip)]
+    pub summary: Option<Json<Summary>>,
+    #[serde(skip)]
+    pub summary_until: Option<u64>,
     /// How many searches and pages this run asked a service for that costs money.
     #[default]
     pub paid_lookups: u32,
@@ -211,6 +228,8 @@ pub enum Trigger {
     Group,
     /// Someone's linked address sent a mail. It's proven to be from there, but it can hold anyone's words.
     Mail,
+    /// Someone's linked number sent a text message, or someone who made it look like that.
+    Sms,
     /// Another nano asked for something.
     Request,
     /// Another nano answered.
@@ -221,9 +240,21 @@ pub enum Trigger {
     Subagent,
     /// Subagents have ended, and the nano reads what came of it.
     Report,
+    /// The nano goes on with what it keeps at. See `Goal`.
+    Goal,
+    /// A meeting it was in is over. See `Meeting`.
+    Meeting,
 }
 
 impl Trigger {
+    /// What someone wrote in a nano's own chat, from wherever that was.
+    pub const WRITTEN: [Self; 3] = [Self::Message, Self::Mail, Self::Sms];
+
+    /// Whether it came some way that doesn't prove who wrote it as well as signing in here does.
+    pub const fn is_unproven(self) -> bool {
+        matches!(self, Self::Mail | Self::Sms)
+    }
+
     /// Whether the owner wrote the message themselves. Only their own words count when a model
     /// judges what a nano does.
     pub fn is_owner(self) -> bool {
@@ -231,11 +262,14 @@ impl Trigger {
             Self::Message | Self::Group => true,
             Self::Recovery
             | Self::Mail
+            | Self::Sms
             | Self::Request
             | Self::Answer
             | Self::Routine
             | Self::Subagent
-            | Self::Report => false,
+            | Self::Report
+            | Self::Goal
+            | Self::Meeting => false,
         }
     }
 
@@ -243,7 +277,7 @@ impl Trigger {
     /// depends on who sent it, say so with `marks::give` instead.
     pub fn brings_outside(self) -> bool {
         match self {
-            Self::Mail => true,
+            Self::Mail | Self::Sms | Self::Meeting => true,
             Self::Message
             | Self::Recovery
             | Self::Group
@@ -251,7 +285,8 @@ impl Trigger {
             | Self::Answer
             | Self::Routine
             | Self::Subagent
-            | Self::Report => false,
+            | Self::Report
+            | Self::Goal => false,
         }
     }
 }
@@ -277,6 +312,48 @@ pub struct Reviewed {
     /// What it would do to a list.
     #[serde(default)]
     pub list: Option<ListChange>,
+    /// What it would do to another nano.
+    #[serde(default)]
+    pub nano: Option<NanoChange>,
+}
+
+/// What a call would do to another nano, as it's shown to whoever says yes to it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NanoChange {
+    /// Empty for a new one.
+    pub nano: Option<u64>,
+    /// What it's called before the change.
+    pub name: String,
+    pub parts: Vec<NanoPart>,
+    /// Why its owner has to answer for this themselves, even on Auto.
+    pub for_owner: Option<String>,
+}
+
+/// One part of a nano that would change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NanoPart {
+    pub what: PartName,
+    /// Empty for a new nano.
+    pub before: Option<String>,
+    pub after: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartName {
+    Name,
+    Role,
+    Instructions,
+    Introduction,
+    Color,
+    Picture,
+    Model,
+}
+
+impl PartName {
+    pub fn is_text(self) -> bool {
+        matches!(self, Self::Name | Self::Role | Self::Instructions | Self::Introduction)
+    }
 }
 
 /// What a call would do to a list, in words. Much of it may be a stranger's.

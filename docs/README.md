@@ -14,14 +14,21 @@
 - [Speak to your nanos, and listen to them](voice.md)
 - [On your phone and computer](phone.md)
 - [Telegram](telegram.md)
+- [Slack](slack.md)
+- [WhatsApp](whatsapp.md)
+- [Microsoft Teams](teams.md)
+- [Lark and Feishu](lark.md)
+- [SMS](sms.md)
 - [Email](mail.md)
 - [Notifications](notifications.md)
+- [Have a nano join your meetings](meetings.md)
 - [Share a space with others](sharing.md)
 - [Start routines from other apps](routines.md)
 - [Bring bots over from another app](import.md)
 
 ## Give nanos more
 
+- [Connect other services](connections.md)
 - [Computers: more tools, internet, a browser and a desktop](computers.md)
 - [Where computers run: Docker, E2B or Daytona](places.md)
 - [Web search and reading pages](web-search.md)

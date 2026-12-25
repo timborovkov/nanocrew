@@ -544,8 +544,8 @@ pub async fn restore(
         warnings.push(if *place == stored(Place::Local) {
             format!(
                 "These computers were in use here, and no nano in the backup has them. Once you're sure, delete them \
-                 with `docker volume rm`: {names}. What a nano's browser is signed in to is in another volume, with \
-                 `-profile` or `-browser` after the name."
+                 with `docker volume rm`: {names}. What a nano's browser and tools are signed in to is in other volumes, \
+                 with `-profile`, `-browser` or `-home` after the name."
             )
         } else {
             format!(
@@ -2043,7 +2043,7 @@ mod tests {
 
         assert!(
             said.contains(&format!(
-                "docker volume rm --force {gone} {gone}-browser {gone}-profile`"
+                "docker volume rm --force {gone} {gone}-browser {gone}-profile {gone}-home`"
             )),
             "{said}"
         );

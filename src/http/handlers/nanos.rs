@@ -56,6 +56,10 @@ pub struct EditNano {
     /// Only for whoever sends it. Null follows their account.
     pub approval_mode: Sometimes<Option<ApprovalMode>>,
     pub notify: Sometimes<Notify>,
+    /// Whether it can make other nanos and change them.
+    pub manages: Sometimes<bool>,
+    /// What `Nano::text_version` was when they said that all of what a nano wrote looks right.
+    pub looks_right: Sometimes<String>,
     /// What reads its answers to them, or null for the voice they picked for every nano.
     #[validate(max_length(200))]
     pub voice: Sometimes<Option<String>>,
@@ -63,6 +67,9 @@ pub struct EditNano {
     #[validate(max_length(200))]
     pub voice_model: Option<String>,
     pub reads_aloud: Sometimes<bool>,
+    /// What it may spend for them in a month, in dollars. Null takes the limit away.
+    #[validate(between(0.01, 1000000.0))]
+    pub spending_limit: Sometimes<Option<f64>>,
     /// Where they just read that its answers go, now that it reads them aloud.
     #[validate(max_length(2300))]
     pub told: Option<String>,
@@ -254,6 +261,7 @@ pub async fn show(
             mayDelete => may_delete,
             isShared => spaces::is_shared(nano.space_id).await?,
             nanoUsage => actions::usage::of_nano(&nano, &user).await?,
+            nanoSpent => actions::spending::spent(&user, Some(nano.id)).await?,
             accountApprovalMode => user.approval_mode,
             voices => inertia::optional(async move || actions::voice::voices(&hearer).await),
             modelGroups => inertia::optional(async move || actions::models::groups(user.id).await),
@@ -291,12 +299,19 @@ pub async fn update(
         color: input.color.present().cloned(),
         glyph: input.glyph.present().copied(),
         picture: input.picture.present().cloned(),
+        manages: input.manages.present().copied(),
         seen: input.seen.unwrap_or_default(),
     };
 
     let saved = actions::devices::Login::of(&session)
         .transaction(async || {
             if !actions::nanos::edit(&nano, &user, &edit).await? {
+                return Ok(false);
+            }
+
+            if let Some(seen) = input.looks_right.present()
+                && !actions::nanos::vouch(&nano, &user, seen).await?
+            {
                 return Ok(false);
             }
 
@@ -311,6 +326,10 @@ pub async fn update(
             if let Some(voice) = input.voice.present() {
                 let voice = voice.clone().zip(input.voice_model.clone());
                 actions::nano_choices::set_voice(&nano, &user, voice).await?;
+            }
+
+            if let Some(limit) = input.spending_limit.present() {
+                actions::spending::limit_nano(&nano, &user, *limit).await?;
             }
 
             if let Some(reads) = input.reads_aloud.present() {

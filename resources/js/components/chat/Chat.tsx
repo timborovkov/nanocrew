@@ -5,13 +5,20 @@ import ChatHeader from '@/components/chat/ChatHeader';
 import Composer from '@/components/chat/Composer';
 import Conversation from '@/components/chat/Conversation';
 import DropZone from '@/components/chat/DropZone';
+import GoalCard from '@/components/chat/GoalCard';
+import { KeepAtItButton } from '@/components/chat/KeepAtIt';
+import MeetingCard from '@/components/chat/MeetingCard';
 import MessageQueue from '@/components/chat/MessageQueue';
+import VoiceChatBar, { useTalking } from '@/components/chat/VoiceChatBar';
 import ModelHint from '@/components/models/ModelHint';
-import { newestOwn } from '@/lib/chat';
+import { newestOwn, ownCards } from '@/lib/chat';
 import { useMessage } from '@/lib/message';
+import type { Command } from '@/lib/commands';
 import { hasOwnAtWork } from '@/lib/subagents';
 import type { Answered } from '@/lib/replies';
+import { useVoiceChat } from '@/lib/voice-chat';
 import type { Chat as ChatData, Nano, Service } from '@/lib/types';
+import { PANELS } from '@/panels';
 
 interface Props {
     nano: Nano;
@@ -27,6 +34,47 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
     const message = useMessage(`/nanos/${nano.id}`, newestOwn(chat.entries, chat.queued), () =>
         scroller.current?.scrollTo({ top: scroller.current.scrollHeight }),
     );
+
+    const talk = useVoiceChat(`/nanos/${nano.id}`);
+    const startTalking = useTalking(`/nanos/${nano.id}`, nano.name);
+
+    const canKeepAt = !chat.goal || message.keepsAt;
+
+    function toggleKeepAt() {
+        message.keepAt(!message.keepsAt);
+        box.current?.focus();
+    }
+
+    const commands: Command[] = [
+        {
+            name: 'keep-at-it',
+            description: message.keepsAt
+                ? 'Don’t keep at the next message after all'
+                : 'Go on with your next message until it’s done',
+            run: toggleKeepAt,
+            unavailable: canKeepAt
+                ? undefined
+                : `${nano.name} already keeps at something for you. End that first, above the message box.`,
+        },
+        {
+            name: 'voice',
+            description: 'Talk instead of typing',
+            run: () => startTalking?.(),
+            unavailable: startTalking
+                ? undefined
+                : 'You can’t start a voice chat now. Finish speaking your message first, or turn on listening and reading aloud in Settings, under Voice.',
+        },
+        ...PANELS.map(({ id, about }) => ({
+            name: id,
+            description: about,
+            run: () => onOpenPanel(id),
+        })),
+        {
+            name: 'model',
+            description: 'Choose its model, in its profile',
+            run: () => onOpenPanel('profile'),
+        },
+    ];
 
     function reply(answer: Answered) {
         message.reply(answer);
@@ -54,22 +102,45 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
             ) : (
                 <>
                     <ModelHint nano={nano} />
+                    {chat.meetings.map((meeting) => (
+                        <MeetingCard key={meeting.id} meeting={meeting} />
+                    ))}
+                    {chat.goal && <GoalCard key={chat.goal.id} goal={chat.goal} />}
                     <MessageQueue
                         chat={`/nanos/${nano.id}`}
                         who={nano.name}
                         queue={chat.queue}
                         onLeave={() => box.current?.focus()}
                     />
-                    <Composer
-                        name={nano.name}
-                        chat={`/nanos/${nano.id}`}
-                        working={
-                            chat.working || chat.teamwork.is_own || hasOwnAtWork(chat.subagents)
-                        }
-                        canQueue={chat.queue.is_busy}
-                        message={message}
-                        box={box}
-                    />
+                    {talk ? (
+                        <VoiceChatBar
+                            talk={talk}
+                            chat={chat}
+                            needsAnswer={ownCards(chat.cards).length > 0}
+                        />
+                    ) : (
+                        <Composer
+                            name={nano.name}
+                            chat={`/nanos/${nano.id}`}
+                            working={
+                                chat.working || chat.teamwork.is_own || hasOwnAtWork(chat.subagents)
+                            }
+                            // It has all the time it needs, so there's nothing to wait for...
+                            canQueue={chat.queue.is_busy && !message.keepsAt}
+                            tools={
+                                canKeepAt && (
+                                    <KeepAtItButton
+                                        isOn={message.keepsAt}
+                                        onToggle={toggleKeepAt}
+                                    />
+                                )
+                            }
+                            commands={commands}
+                            onTalk={startTalking}
+                            message={message}
+                            box={box}
+                        />
+                    )}
                 </>
             )}
         </DropZone>

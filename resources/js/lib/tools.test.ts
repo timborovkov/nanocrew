@@ -35,6 +35,43 @@ test('says when a call waits for the computer', () => {
 });
 
 describe('describeTool', () => {
+    test('a click shows the picture it goes by, with the point on it', () => {
+        const at = { site: 'https://shop.test', picture: 7, x: 10, y: 20, what: 'Pay\u202E' };
+        const click = describeTool(use('click_at', at));
+
+        expect(click.title).toBe('On https://shop.test: click at a point');
+        expect(click.input).not.toContain('\u202E');
+        expect(click.picture).toEqual({ id: 7, points: [[10, 20]] });
+        expect(describeTool(use('drag_at', { ...at, to_x: 30, to_y: 40 })).picture?.points).toEqual(
+            [
+                [10, 20],
+                [30, 40],
+            ],
+        );
+        // A model can write anything there...
+        expect(describeTool(use('click_at', { ...at, picture: '7' })).picture).toBeUndefined();
+        expect(describeTool(use('click_at', { ...at, x: 'left' })).picture?.points).toEqual([]);
+    });
+
+    test('what a nano does on its desktop says all that it types, presses or opens', () => {
+        const at = { picture: 7, x: 10, y: 20, what: 'Save it' };
+        const click = describeTool(use('use_desktop', { ...at, action: 'click', text: 'rm' }));
+        const typed = describeTool(
+            use('use_desktop', { ...at, action: 'type', text: 'rm -r \u202E/' }),
+        );
+
+        expect(click.title).toBe('On its desktop: click');
+        expect(click.input).toBe('Save it');
+        expect(click.picture).toEqual({ id: 7, points: [[10, 20]] });
+        expect(typed.input).toBe('Text: rm -r ⟨U+202E⟩/\n\nSave it');
+        expect(typed.picture?.points).toEqual([]);
+        expect(
+            describeTool(
+                use('use_desktop', { ...at, action: 'press', keys: ['Control+a', 'Delete'] }),
+            ).input,
+        ).toContain('Keys: Control+a, Delete');
+    });
+
     test('files name who got them, and hide nothing in their names', () => {
         const give = (value: unknown) =>
             describeTool(use('give_files', { files: ['a\u202Eb.md', 5] }, value));
@@ -137,13 +174,10 @@ describe('describeTool', () => {
         const view = describeTool(call, [mail]);
 
         expect(view.title).toBe('Send an email with Work mail');
-        expect(view.call).toBeUndefined();
+        // The title doesn't say which tool it is...
+        expect(view.call).toBe('mail__send_email');
         expect(view.email?.text).toBe('Hi');
         expect(view.input).toBe('send_at: noon');
-
-        // Until its owner looked at the tool, they see its exact name...
-        const unseen = { ...mail, to_review: { mail__send_email: 'new' as const } };
-        expect(describeTool(call, [unseen]).call).toBe('mail__send_email');
     });
 
     test('shows what a call asks of an API', () => {
@@ -391,6 +425,29 @@ describe('describeTool', () => {
             title: 'Read https://a.test/o',
             output: 'They keep.\n…',
             sources: [{ title: 'Oats', address: 'https://a.test/oats' }],
+        });
+
+        const passages = [
+            { from: 0, text: 'They keep' },
+            { from: 900, text: 'keep\u202E' },
+        ];
+        const pdf = {
+            address: 'https://a.test/o.pdf',
+            title: '',
+            text: 'They keep',
+            pages: '1 to 5 of 7',
+        };
+        expect(
+            describeTool(use('fetch_page', { address: pdf.address }, { page: pdf })).output,
+        ).toBe('Pages 1 to 5 of 7.\nThey keep');
+        const looked = { address: 'https://a.test/oats', title: 'Oats', passages, more: true };
+        expect(
+            describeTool(
+                use('fetch_page', { address: 'https://a.test/o', find: 'keep' }, { page: looked }),
+            ),
+        ).toMatchObject({
+            title: 'Look for “keep” on https://a.test/o',
+            output: 'They keep\n…\nkeep⟨U+202E⟩\n…',
         });
     });
 
