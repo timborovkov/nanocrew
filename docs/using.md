@@ -55,6 +55,8 @@ Give a nano work to do by itself, on up to five schedules each, or [when another
 
 ## Tasks
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/tasks-dark.webp"><img src="images/tasks-light.webp" alt="The board of Halden Coffee, with the columns To do, Doing, Review and Done. Each card says what to do and who does it, and some have a date." width="980"></picture>
+
 - Everyone in a space works from one board, under Tasks. Write a title in a column, and add a description, a priority, a date and who does it when you need them.
 - Drag a card to another column, with a finger after a long press, or use the menu on the card. You can also look at all of them as a table.
 - Everyone sees a change at once. Each task keeps its comments and what happened to it, and a deleted one can come back for 30 days.

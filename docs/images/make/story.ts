@@ -42,6 +42,25 @@ export const ASKED = {
     text: 'Love it! @Pip can you write a line for the shop?',
 } as const;
 
+/** What there's to do at the roastery. */
+export const TASKS: {
+    title: string;
+    status: 'todo' | 'doing' | 'review' | 'done';
+    who: 'Mara' | 'Jonas';
+    priority?: 'high';
+    /** In how many days it's due. */
+    days?: number;
+}[] = [
+    { title: 'Order boxes for the gift set', status: 'todo', who: 'Mara', days: 4 },
+    { title: 'Call Café Lind about 6 kg a week', status: 'todo', who: 'Jonas', priority: 'high' },
+    { title: 'Clean the roaster’s chimney', status: 'todo', who: 'Jonas' },
+    { title: 'Roast profile for the new Ethiopian', status: 'doing', who: 'Jonas' },
+    { title: 'Photos of the gift box', status: 'doing', who: 'Mara', days: 2 },
+    { title: 'Label text for the gift box', status: 'review', who: 'Mara' },
+    { title: 'Pay the November invoices', status: 'done', who: 'Mara' },
+    { title: 'Fix the grinder in the shop', status: 'done', who: 'Jonas' },
+];
+
 export const ROUTINE = {
     name: 'Morning round',
     instruction: 'Look through the new mail and tell me what matters today.',

@@ -41,6 +41,8 @@ They also:
 
 You and the people you share a space with also have a board for what there is to do. Nanos don't see it yet.
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/tasks-dark.webp"><img src="docs/images/tasks-light.webp" alt="The board of Halden Coffee, with the columns To do, Doing, Review and Done. Each card says what to do and who does it, and some have a date." width="980"></picture>
+
 Install it as an app [on your phone and computer](docs/phone.md), from the browser.
 
 Use a model from Anthropic, OpenAI, OpenRouter, Gemini or xAI, one of your own with Ollama, or your ChatGPT plan.
