@@ -188,11 +188,11 @@ async fn open(nano: &Nano) -> laravel::Result<Vec<Run>> {
         .await
 }
 
-/// Those in the chat the nano is loaded for.
+/// Those in the conversation the nano is loaded for.
 async fn open_here(nano: &Nano) -> laravel::Result<Vec<Run>> {
-    let group_id = groups::chat_of(nano).await?;
+    let chat = groups::chat_of(nano).await?;
     let mut runs = open(nano).await?;
-    runs.retain(|run| run.group_id == group_id);
+    runs.retain(|run| run.conversation() == chat);
 
     Ok(runs)
 }
@@ -202,7 +202,7 @@ async fn step_of(nano: &Nano, run: &Run) -> laravel::Result<Option<(Nano, Step)>
     let Some(message_id) = run.waits_in else {
         return Ok(None);
     };
-    let Some(nano) = groups::present(nano, run.group_id).await? else {
+    let Some(nano) = groups::present(nano, run.conversation()).await? else {
         return Ok(None);
     };
 
@@ -250,7 +250,9 @@ pub async fn make_way(nano: &Nano, run: &Run) -> laravel::Result<Moved> {
         let moved =
             if run.browser_taken || hands_over || called_since(nano, message_id, &Declared::MOVE_THE_BROWSER).await? {
                 Moved::Yes
-            } else if called_since(nano, message_id, &Declared::RUN_COMMANDS).await? {
+            } else if called_since(nano, message_id, &Declared::RUN_COMMANDS).await?
+                || subagents_worked_since(nano, message_id).await?
+            {
                 Moved::IfCommandsCan
             } else {
                 Moved::No
@@ -281,6 +283,23 @@ pub async fn browser_taken(nano: &Nano) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Whether one of a nano's subagents is at work, or was since a question. A command of it may have begun
+/// before that, and then its call comes before the question too.
+async fn subagents_worked_since(nano: &Nano, message_id: u64) -> laravel::Result<bool> {
+    let nano_id = nano.id;
+    let found = db::query!(
+        "SELECT COUNT(*) FROM runs WHERE nano_id = {nano_id} AND subagent_id IS NOT NULL AND (
+            status = 'running' OR attempts > 0 AND unixepoch(updated_at) >= (
+                SELECT unixepoch(created_at) FROM agent_conversation_messages WHERE id = {message_id}
+            )
+        )"
+    )
+    .scalar::<i64>()
+    .await?;
+
+    Ok(found.unwrap_or_default() > 0)
+}
+
 async fn called_since(nano: &Nano, message_id: u64, tools: &[&str]) -> laravel::Result<bool> {
     let nano_id = nano.id;
     // A call has its tool's name in quotes. Text can't, because the quotes would be escaped there...
@@ -291,6 +310,7 @@ async fn called_since(nano: &Nano, message_id: u64, tools: &[&str]) -> laravel::
         WHERE messages.conversation_id IN (
             SELECT conversation_id FROM nanos WHERE id = {nano_id}
             UNION ALL SELECT conversation_id FROM seats WHERE nano_id = {nano_id}
+            UNION ALL SELECT conversation_id FROM subagents WHERE nano_id = {nano_id}
         ) AND messages.id > {message_id}
         AND messages.role = 'assistant' AND instr(messages.payload, tools.value) > 0"
     )

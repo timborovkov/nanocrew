@@ -191,6 +191,24 @@ fn fake_with_a_screen() -> client::HttpFake {
 }
 
 #[laravel::test]
+async fn a_command_says_which_run_it_belongs_to(_app: Application) -> laravel::Result<()> {
+    let http = fake_with("RUNNING", |_: &Request| {
+        client::response()
+            .body("{\"type\":\"stdout\",\"seq\":1,\"data\":\"YWJj\"}\n{\"type\":\"exit\",\"exitCode\":0}\n")
+    });
+
+    railway().run_for("nano-1", "make noise", Some(7)).await?;
+
+    http.assert_sent(|request| {
+        request.data()["command"]
+            .as_str()
+            .is_some_and(|command| command.contains("--env") && command.contains("NANOCREW_RUN=[7]"))
+    });
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_machine_whose_screen_is_watched_is_on(app: Application) -> laravel::Result<()> {
     let _http = fake_with_a_screen();
     let sandbox = railway_on("bridge");

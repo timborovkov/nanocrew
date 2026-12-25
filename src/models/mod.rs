@@ -5,7 +5,7 @@ pub mod computer;
 pub mod exchange;
 pub mod github_event;
 pub mod group;
-pub mod helper;
+
 pub mod list;
 pub mod list_block;
 pub mod mcp_server;
@@ -25,6 +25,7 @@ pub mod screenshot;
 pub mod search_setting;
 pub mod skill;
 pub mod space;
+pub mod subagent;
 pub mod task;
 pub mod telegram;
 pub mod timer;
@@ -40,7 +41,6 @@ pub use computer::{Brought, Computer, ComputerPlace, Place};
 pub use exchange::{Exchange, ExchangeStatus};
 pub use github_event::{GithubEvent, GithubEvents};
 pub use group::{Group, GroupMessage, GroupPolicy, Seat};
-pub use helper::{Helper, HelperStatus};
 pub use list::{Field, FieldKind, List, ListPolicy, Record};
 pub use list_block::{BreakdownPart, Can, Measure, Period, RecordsPart, RecordsView, Total, TotalsPart};
 pub use mcp_server::{McpServer, McpServerPolicy, ServerKind, SignIn};
@@ -60,6 +60,7 @@ pub use screenshot::Screenshot;
 pub use search_setting::{SearchService, SearchSetting};
 pub use skill::{Skill, SkillFile, SkillPolicy};
 pub use space::{Role, Space, SpaceInvite, SpaceInvitePolicy, SpaceMember, SpaceMemberPolicy, SpacePolicy};
+pub use subagent::{Outcome, Subagent, SubagentKind};
 pub use task::{
     Byline, NanoName, Task, TaskChange, TaskComment, TaskCommentPolicy, TaskPart, TaskPolicy, TaskPriority, TaskStatus,
 };

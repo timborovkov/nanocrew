@@ -3,9 +3,14 @@ use serde_json::{Value, json};
 
 use super::NanoAgent;
 use crate::actions::delegation::{self, Peer, plain};
-use crate::actions::helpers::{self, MAX_AT_ONCE, Part};
-use crate::actions::{shared_files, spaces};
-use crate::models::{Group, Nano, Run};
+use crate::actions::{shared_files, spaces, subagents};
+use crate::models::{Group, Nano, Run, SubagentKind};
+
+const GUIDE: &str = "For a big task, or one with parts that don't depend on each other, start_subagent hands work to a \
+    subagent that goes on by itself while you do something else or answer your owner. Use one when that saves time or \
+    keeps a lot of reading out of this chat, not for what takes you a few steps. Give each its own files, because they \
+    share your computer. When you need what they find, say in a few words what is under way and end your turn: each \
+    report arrives as a new message. Never say that their work is done before it is.";
 
 /// Who a nano works with during one run.
 #[derive(Clone)]
@@ -57,12 +62,9 @@ impl Team {
         self.run.group_id.is_some() || self.run.exchange_id.is_some()
     }
 
-    /// What the system prompt says about working together.
-    pub fn guide(&self) -> String {
-        let mut guide = format!(
-            "For a big job whose parts don't depend on each other, split_off gives up to {MAX_AT_ONCE} of \
-             them to helpers that work at the same time and report back to you."
-        );
+    /// What the system prompt says about working together, with what a subagent can do.
+    pub fn guide(&self, subagents: &str) -> String {
+        let mut guide = format!("{GUIDE} {subagents}");
 
         if !self.peers.is_empty() {
             guide.push_str(
@@ -142,7 +144,7 @@ pub async fn ask_nano(
 pub async fn give_files(
     agent: &NanoAgent,
     call: ToolContext,
-    /// The paths of the files in /workspace. In one turn, you can give up to 10 of 25 MB each and 100 MB together.
+    /// The paths of the files in /workspace. For one request, you can give up to 10 of 25 MB each and 100 MB together.
     /// Pack a folder into one file first.
     files: Vec<String>,
     /// In a group, a short message to go with them, such as what they are.
@@ -156,42 +158,85 @@ pub async fn give_files(
     Ok(json!({ "given": given.names, "to": given.to, "note": given.note }))
 }
 
-/// One part of a job, for one helper.
-#[derive(serde::Deserialize, ai::Schema)]
-pub struct HelperTask {
-    /// Two or three words that say which part this is.
-    pub name: String,
-    /// Everything the helper needs to know. It can't see this chat, but it shares your computer.
-    pub task: String,
-}
-
-/// Split a job into parts that helpers do at the same time. They report back to you, and then they're
-/// gone. They can't ask your owner for approval, so they only get tools you may use freely.
+/// Give a task to a subagent: a copy of you that works on it by itself, on your computer, while you go on. It reports
+/// back in a new message, so don't wait for it. It can't ask your owner for approval, so it only gets tools that you
+/// may use freely, and it can't use your browser, your memory or your connections.
 #[ai::tool(sequential)]
-pub async fn split_off(
+pub async fn start_subagent(
     agent: &NanoAgent,
     call: ToolContext,
-    /// Between one and four parts that don't depend on each other.
-    parts: Vec<HelperTask>,
+    /// One to three words that say what it does. People see it.
+    #[validate(min_length = 1, max_length = 80)]
+    name: String,
+    /// Everything it needs to know, with what to report back. It can't see this chat.
+    #[validate(min_length = 1, max_length = 8_000)]
+    task: String,
+    /// What kind of subagent. There's only "general" for now, which is also what you get without this.
+    kind: Option<SubagentKind>,
 ) -> laravel::Result<Value> {
-    agent.check(&call, "split_off", json!({})).await?;
+    agent.check(&call, "start_subagent", json!({})).await?;
 
-    if parts.is_empty() || parts.len() > MAX_AT_ONCE {
-        return Err(laravel::abort_with(
-            422,
-            format!("Split off between 1 and {MAX_AT_ONCE} parts at a time."),
-        ));
+    let kind = kind.unwrap_or_default();
+    let run = &team(agent)?.run;
+    let subagent = subagents::start(&agent.nano, run.id, &call.tool_call_id, &name, kind, &task).await?;
+
+    Ok(json!({
+        "id": subagent.id,
+        "note": format!(
+            "It's on its own now. Its report will arrive as a new message, so don't wait for it in this turn. {}",
+            agent.what_subagents_can()
+        ),
+    }))
+}
+
+/// Tell one of your subagents something more. It goes on in the same conversation once it's done with what it's doing
+/// now, also after it reported or was stopped, and then reports back again.
+#[ai::tool(sequential)]
+pub async fn message_subagent(
+    agent: &NanoAgent,
+    call: ToolContext,
+    /// The subagent's id.
+    id: u64,
+    #[validate(min_length = 1, max_length = 8_000)] text: String,
+) -> laravel::Result<Value> {
+    agent.check(&call, "message_subagent", json!({})).await?;
+
+    let subagent = subagents::message(&agent.nano, team(agent)?.run.id, id, &text).await?;
+
+    Ok(json!({ "id": subagent.id, "name": subagent.name, "note": "Sent. It will report back in a new message." }))
+}
+
+/// See how your subagents in this chat are doing, or everything about one of them: its state, how long it worked, its
+/// last steps and what it says. You don't need this to get their reports, which arrive by themselves.
+#[ai::tool(sequential)]
+pub async fn look_at_subagents(
+    agent: &NanoAgent,
+    call: ToolContext,
+    /// The id of the one to look at. Leave it out for a list of all.
+    id: Option<u64>,
+) -> laravel::Result<Value> {
+    agent.check(&call, "look_at_subagents", json!({})).await?;
+
+    let run_id = team(agent)?.run.id;
+
+    match id {
+        Some(id) => subagents::look(&agent.nano, run_id, id).await,
+        None => subagents::look_at_all(run_id).await,
     }
+}
 
-    let parts = parts
-        .into_iter()
-        .map(|part| Part {
-            name: part.name.chars().take(80).collect(),
-            task: part.task.chars().take(8_000).collect(),
-        })
-        .collect();
+/// Stop one of your subagents, with what it runs on your computer. Returns what it had done, and what may have gone
+/// through or only partly.
+#[ai::tool(sequential)]
+pub async fn stop_subagent(
+    agent: &NanoAgent,
+    call: ToolContext,
+    /// The subagent's id.
+    id: u64,
+) -> laravel::Result<Value> {
+    agent.check(&call, "stop_subagent", json!({})).await?;
 
-    helpers::split(agent, &team(agent)?.run, &call.tool_call_id, parts).await
+    subagents::stop_for(&agent.nano, team(agent)?.run.id, id).await
 }
 
 fn team(agent: &NanoAgent) -> laravel::Result<&Team> {

@@ -8,8 +8,12 @@ use crate::actions::marks::{self, Mark};
 use crate::actions::runs::{self, Ending, Place};
 use crate::actions::shared_files::{self, Exchanged};
 use crate::actions::uploads::Sent;
-use crate::actions::{approvals, github_deliveries, groups, routine_runs, spaces, steering, unread_tools, waiting};
-use crate::models::{ApprovalMode, Exchange, ExchangeStatus, Group, Nano, OnBehalf, Person, Run, RunStatus, Trigger};
+use crate::actions::{
+    approvals, github_deliveries, groups, routine_runs, spaces, steering, subagents, unread_tools, waiting,
+};
+use crate::models::{
+    ApprovalMode, ChatId, Exchange, ExchangeStatus, Group, Nano, OnBehalf, Person, Run, RunStatus, Trigger,
+};
 use crate::services::runner::Runner;
 
 /// How many nanos a request from the owner can pass through, one asking the next.
@@ -59,6 +63,13 @@ impl Aftermath {
         self.wake.clear();
 
         self.carry_out().await
+    }
+
+    pub fn waking(nano: Nano) -> Self {
+        Self {
+            wake: vec![nano],
+            ..Self::default()
+        }
     }
 
     pub fn add(&mut self, other: Self) {
@@ -269,7 +280,10 @@ pub async fn settle(run: &Run, nano: &Nano, status: RunStatus, ending: &Ending) 
     }
 
     let name = &exchange.asked_name;
-    let said = ending.said.trim();
+    // Nothing to say yet is no answer...
+    let said = Some(ending.said.trim())
+        .filter(|said| !groups::is_pass(said))
+        .unwrap_or_default();
     let gave_files = !shared_files::of_answer(exchange.id).await?.is_empty();
     // Why it failed is written for its owner, who's the only one who can do something about it. The
     // page shows it with this answer. See `Mentioned`...
@@ -305,6 +319,19 @@ fn at_the_limit(name: &str, said: &str, is_blocked: bool) -> String {
     } else {
         format!("{limit}, so this may not be all of it:\n\n{said}")
     }
+}
+
+/// Whether another nano still waits for what a run works on.
+pub async fn is_open(run: &Run) -> laravel::Result<bool> {
+    Ok(open(run.exchange_id).await?.is_some())
+}
+
+/// Whether another nano waits for that, and nothing is left that would end with an answer. `run` is over.
+pub async fn is_stuck(run: &Run) -> laravel::Result<bool> {
+    Ok(match open(run.exchange_id).await? {
+        Some(exchange) => !has_more_to_do(&exchange, run).await?,
+        None => false,
+    })
 }
 
 /// Whether the nano that was asked is itself waiting for an answer, or about to read one.
@@ -361,7 +388,10 @@ async fn close(exchange: &Exchange, status: ExchangeStatus, answer: &str, mark: 
     };
 
     // It may have left the group it asked from...
-    if groups::present(&asker, exchange.group_id).await?.is_none() {
+    if groups::present(&asker, ChatId::shared(asker.id, exchange.group_id))
+        .await?
+        .is_none()
+    {
         return Ok(aftermath);
     }
 
@@ -405,6 +435,7 @@ pub async fn stop(mut chains: Vec<String>) -> laravel::Result<Aftermath> {
     chains.retain(|chain| !chain.is_empty());
     // What waits behind a routine would start right after it...
     github_deliveries::forget_behind(&chains).await?;
+    subagents::hush(&chains).await?;
 
     Exchange::query()
         .filter(Exchange::chain.is_in(chains.clone()))
@@ -457,6 +488,8 @@ pub async fn end(runs: Vec<Run>) -> laravel::Result<Aftermath> {
             .update()
             .status(RunStatus::Stopped)
             .await?;
+
+        subagents::called_off(&run).await?;
 
         if steering::takes_in(&run) {
             steering::let_go_of(&nano, Person::from(&run)).await?;

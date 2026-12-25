@@ -7,8 +7,8 @@ use serde_json::json;
 
 use crate::actions::telegram::{inbox, outbox};
 use crate::actions::{
-    backup_schedules, bringing, github_deliveries, lists, members, nanos, places, push, routine_runs, tasks, uploads,
-    usage,
+    backup_schedules, bringing, github_deliveries, lists, members, nanos, places, push, routine_runs, subagents, tasks,
+    uploads, usage,
 };
 use crate::config::services::{Proxies, TrustedProxies};
 use crate::http::middleware::{HandleInertiaRequests, encrypt_history, guard_shared_pages, refuse_nanos_browser};
@@ -112,6 +112,11 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(1.day(), tasks::forget_deleted)
                 .name("forget-deleted-tasks")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
+                .every(1.day(), subagents::forget_old_steps)
+                .name("forget-steps-of-subagents")
                 .immediately()
                 .when(|host| host.is_server());
             ticks

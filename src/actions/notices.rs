@@ -6,7 +6,7 @@ use crate::actions::backup_schedules::PAGE as BACKUPS;
 use crate::actions::delegation::Errand;
 use crate::actions::messaging::{self, answers, asked};
 use crate::actions::telegram::{accounts, cards, replies};
-use crate::actions::{delegation, nano_choices, previews, push};
+use crate::actions::{delegation, nano_choices, previews, push, subagents};
 use crate::models::{
     ChatId, Group, GroupMessage, Nano, Notify, Person, Routine, Run, RunStatus, TelegramAccount, Trigger, User,
 };
@@ -113,6 +113,11 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
         return Ok(());
     }
 
+    // How a subagent ends is for its nano, which tells what came of it...
+    if run.subagent_id.is_some() {
+        return Ok(());
+    }
+
     if status == RunStatus::Stopped || run.exchange_id.is_some() || delegation::goes_on(&run.chain).await? {
         return Ok(());
     }
@@ -123,6 +128,11 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
         (error, None)
     };
     let first = delegation::beginning(run).await?;
+    let speaker = match status {
+        RunStatus::Completed => subagents::speaker(run).await?,
+        _ => None,
+    };
+    let run = speaker.as_ref().unwrap_or(run);
 
     match run.group_id {
         Some(group_id) => group_done(&first, group_id, nano, account, failure).await,
@@ -271,6 +281,7 @@ async fn at_their_limit(first: &Run, group_id: u64) -> laravel::Result<Vec<u64>>
     let runs = Run::query()
         .filter(Run::chain.eq(first.chain.as_str()))
         .filter(Run::group_id.eq(group_id))
+        .filter(Run::subagent_id.is_null())
         .order_by(Run::id.asc())
         .get()
         .await?;
