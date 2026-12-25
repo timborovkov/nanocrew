@@ -90,10 +90,10 @@ impl Railway {
         let digest = registry::digest(image, &self.client).await?;
         let disk = format!("{kind}{}", short(Sha256::digest(&digest)));
 
-        if there.iter().all(|there| there.key != disk) {
-            if !self.make_disk(image, &digest, &disk).await? {
-                return Ok(Build::Going);
-            }
+        let is_there = there.iter().any(|there| there.key == disk);
+
+        if !is_there && !self.make_disk(image, &digest, &disk).await? {
+            return Ok(Build::Going);
         }
 
         self.disks.choose(&disk);
