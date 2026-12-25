@@ -6,8 +6,9 @@ use sha2::{Digest, Sha256};
 
 use crate::actions::devices::Login;
 use crate::models::{ChatAccount, ChatCode, ChatKind, ChatOutgoing, Nano, Person, User};
+use crate::services::chat_apps::Incoming;
 use crate::services::feed::Feed;
-use crate::services::slack::incoming::Incoming;
+use crate::services::whatsapp;
 
 /// How long a code works.
 const CODE_LASTS: SignedDuration = SignedDuration::from_mins(10);
@@ -54,6 +55,17 @@ pub async fn by_sender(kind: ChatKind, sender: &str) -> laravel::Result<Option<C
         .filter(ChatAccount::sender.eq(sender.to_owned()))
         .first()
         .await
+}
+
+/// Whether they can be written to right now. WhatsApp only allows it for a while after they wrote.
+pub fn is_open(account: &ChatAccount) -> bool {
+    account.kind != ChatKind::Whatsapp
+        || account
+            .read_up_to
+            .parse()
+            .ok()
+            .and_then(|seconds| Timestamp::from_second(seconds).ok())
+            .is_some_and(|wrote| laravel::now().timestamp().duration_since(wrote) < whatsapp::WINDOW)
 }
 
 /// Make a code that links whoever sends it to this user, with this nano to answer them. Any older one stops
@@ -114,7 +126,8 @@ pub async fn link(kind: ChatKind, code: &str, sent: &Incoming, name: &str) -> la
             unlink(account).await?;
             notices
         }
-        None => true,
+        // Each text message costs...
+        None => kind != ChatKind::Sms,
     };
 
     create!(ChatAccount {
@@ -125,7 +138,7 @@ pub async fn link(kind: ChatKind, code: &str, sent: &Incoming, name: &str) -> la
         name: name,
         nano_id: Some(nano.id),
         notices: notices,
-        read_up_to: sent.message.as_str(),
+        read_up_to: sent.moment.as_str(),
     })
     .await?;
     code.delete().await?;

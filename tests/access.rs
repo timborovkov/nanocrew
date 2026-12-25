@@ -7,11 +7,11 @@ use app::actions::tasks::Change;
 use app::actions::{groups, invites, lists, members, readings, spaces, tasks, voice};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
-    ApprovalRule, Block, Can, ChatAccount, ChatKind, Effect, FieldKind, Goal, GroupMessage, IncomingMail, MailAccount,
-    McpServer, Memory, ModelConnection, Nano, NanoPicture, Page, PagePicture, PageRevision, Passkey, Pause, Provider,
-    PushSubscription, QueuedMessage, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, Screenshot,
-    SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus,
-    TelegramAccount, Trigger, Upload, User, WaitingMail,
+    ApprovalRule, Block, Can, ChatAccount, ChatApp, ChatKind, Effect, FieldKind, Goal, GroupMessage, IncomingMail,
+    MailAccount, McpServer, Memory, ModelConnection, Nano, NanoPicture, Page, PagePicture, PageRevision, Passkey,
+    Pause, Provider, PushSubscription, QueuedMessage, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run,
+    Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart,
+    TaskStatus, TelegramAccount, Trigger, Upload, User, WaitingMail,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -229,11 +229,16 @@ const ROUTES: &[(&str, Who)] = &[
     ("DELETE /settings/messaging/account", Theirs),
     ("PUT /settings/messaging/bot", Installer),
     ("DELETE /settings/messaging/bot", Installer),
-    ("PUT /settings/messaging/slack", Installer),
-    ("DELETE /settings/messaging/slack", Installer),
-    ("POST /settings/messaging/slack/code", SignedIn),
-    ("PATCH /settings/messaging/slack/account", Theirs),
-    ("DELETE /settings/messaging/slack/account", Theirs),
+    ("PUT /settings/messaging/apps/slack", Installer),
+    ("PUT /settings/messaging/apps/whatsapp", Installer),
+    ("PUT /settings/messaging/apps/teams", Installer),
+    ("PUT /settings/messaging/apps/lark", Installer),
+    ("GET /settings/messaging/apps/teams/package", Installer),
+    ("PUT /settings/messaging/apps/sms", Installer),
+    ("DELETE /settings/messaging/apps/{chat_app}", Installer),
+    ("POST /settings/messaging/apps/{chat_app}/code", SignedIn),
+    ("PATCH /settings/messaging/apps/{chat_app}/account", Theirs),
+    ("DELETE /settings/messaging/apps/{chat_app}/account", Theirs),
     ("PUT /settings/messaging/mailbox", Installer),
     ("DELETE /settings/messaging/mailbox", Installer),
     ("POST /settings/messaging/address/code", SignedIn),
@@ -267,6 +272,9 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /settings/notifications/devices", SignedIn),
     ("DELETE /settings/notifications/devices/{push_subscription}", Theirs),
     ("POST /api/telegram", Anyone),
+    ("GET /api/whatsapp", Anyone),
+    ("POST /api/whatsapp", Anyone),
+    ("POST /api/teams", Anyone),
     ("POST /spaces", SignedIn),
     ("POST /spaces/{space}/memories", Members),
     ("POST /spaces/{space}/open", Members),
@@ -726,6 +734,7 @@ impl World {
             .replace("{reading}/{piece}", &format!("{}/0", self.reading))
             .replace("{reading}", &self.reading)
             .replace("{place}", "railway")
+            .replace("{chat_app}", "slack")
             .replace("{backup}", "nanocrew-0.1.0-20261230-030000.tar")
             .replace("starters/{name}", "starters/weekly-report");
         let path = if path.contains("/files") {
@@ -849,6 +858,16 @@ async fn whoever_runs_the_install_gets_in(app: Application) -> laravel::Result<(
     let world = World::new().await?;
     // They can only share an app of their own...
     RegisteredApp::query().update().user_id(Some(first.id)).await?;
+    // There's only something to download once it's set up...
+    create!(ChatApp {
+        kind: ChatKind::Teams,
+        workspace: "crew",
+        workspace_name: "Crew",
+        app: "crew",
+        bot: "crew",
+        encrypted_tokens: "",
+    })
+    .await?;
     let mut wrong = Vec::new();
 
     for (route, _) in ROUTES.iter().filter(|(_, who)| *who == Installer) {

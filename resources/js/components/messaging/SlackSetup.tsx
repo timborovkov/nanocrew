@@ -4,11 +4,11 @@ import type { FormEvent } from 'react';
 
 import ConfirmButton from '@/components/ConfirmButton';
 import { SecretField } from '@/components/connections/SecretFields';
-import type { SlackApp } from '@/components/messaging/types';
+import type { ChatApp } from '@/components/messaging/types';
 import { Button } from '@/components/ui/button';
 import { ifOffline, inBackground } from '@/lib/saves';
 
-const URL = '/settings/messaging/slack';
+const URL = '/settings/messaging/apps/slack';
 
 /** What the app may do in Slack, so nobody has to click it together there. */
 const MANIFEST = {
@@ -37,7 +37,7 @@ const MANIFEST = {
 const NEW_APP = `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(MANIFEST))}`;
 
 /** Only for whoever installed Nanocrew. */
-export default function SlackSetup({ app }: { app: SlackApp | null }) {
+export default function SlackSetup({ app }: { app: ChatApp | null }) {
     const [offline, setOffline] = useState<string>();
     const { data, setData, put, processing, errors, reset } = useForm({
         app_token: '',
@@ -51,10 +51,7 @@ export default function SlackSetup({ app }: { app: SlackApp | null }) {
     }
 
     return (
-        <section aria-labelledby="slack-app">
-            <h2 id="slack-app" className="mb-1 text-heading3 font-medium">
-                Slack app
-            </h2>
+        <>
             <p className="mb-4 text-body text-muted-foreground">
                 Everyone on this install shares one, in your own workspace. It works without a
                 public address. Only you see this part.
@@ -134,6 +131,6 @@ export default function SlackSetup({ app }: { app: SlackApp | null }) {
                     )}
                 </div>
             </form>
-        </section>
+        </>
     );
 }

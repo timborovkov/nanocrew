@@ -163,7 +163,9 @@ test('a routine says whose request it goes by', () => {
         'Pip asked for this, so its runs ask you',
     );
     expect(askedFor({ name: 'Pip', mode: 'auto' })).toContain('a model checks');
-    expect(askedFor({ name: 'Pip', mode: 'auto', by_mail: true })).toContain('An email led to');
+    expect(askedFor({ name: 'Pip', mode: 'auto', by_mail: true })).toContain(
+        'An email or text message led to',
+    );
     expect(runMode('never', { on_behalf: { nano_id: 1, name: 'Pip', mode: 'ask' } })).toBe('ask');
     expect(runMode('auto', routine)).toBe('auto');
     expect(isUnchecked(routine)).toBe(false);

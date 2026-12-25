@@ -234,9 +234,9 @@ impl Saved {
         self.skill_with(&self.said)
     }
 
-    /// A mail never picks one, whatever it looks like.
+    /// A mail or a text message never picks one, whatever it looks like.
     fn skill_with(&self, said: &str) -> Option<String> {
-        if self.trigger == Trigger::Mail {
+        if self.trigger.is_unproven() {
             return None;
         }
 

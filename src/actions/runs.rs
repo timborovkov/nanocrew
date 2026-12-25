@@ -528,7 +528,7 @@ pub async fn record_stop(nano: &Nano, person: Person, spared: Option<&str>) -> l
             .filter(Run::nano_id.eq(nano.id))
             .filter(Run::user_id.eq(person.id()))
             .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Waiting]))
-            .filter(Run::trigger.is_in([Trigger::Message, Trigger::Mail]))
+            .filter(Run::trigger.is_in(Trigger::WRITTEN))
             .update()
             .status(RunStatus::Stopped)
             .await?;
@@ -599,7 +599,7 @@ pub async fn stop_group(group: &Group, person: impl Into<Person>) -> laravel::Re
 
 /// Whether its person wrote to the nano's own chat, from wherever that was.
 fn is_message(run: &Run) -> bool {
-    matches!(run.trigger, Trigger::Message | Trigger::Mail)
+    Trigger::WRITTEN.contains(&run.trigger)
 }
 
 /// Whether a run waits with a question about what its owner asked for in the nano's own chat, so a stop
@@ -617,7 +617,7 @@ pub async fn held(nano: &Nano) -> laravel::Result<Vec<Run>> {
     Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::status.is_in([RunStatus::Stopped, RunStatus::Failed]))
-        .filter(Run::trigger.is_in([Trigger::Message, Trigger::Mail]))
+        .filter(Run::trigger.is_in(Trigger::WRITTEN))
         .filter(Run::subagent_id.is_null())
         .filter(Run::prompt_saved.eq(false))
         .order_by(Run::id.asc())

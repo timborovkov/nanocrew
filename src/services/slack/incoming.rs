@@ -1,29 +1,7 @@
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::Api;
-
-/// What someone wrote to the bot, with only what's needed of it. Strangers can write anything.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Incoming {
-    pub sender: String,
-    pub chat: String,
-    /// Its number there, which also says when it's from.
-    pub message: String,
-    pub words: String,
-    /// Whether it holds what someone else wrote.
-    pub forwarded: bool,
-    pub files: Vec<Attached>,
-}
-
-/// A file someone sent, which still has to be fetched.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Attached {
-    pub name: String,
-    /// Nothing if it isn't at Slack, or can't be read yet.
-    pub address: Option<String>,
-    pub size: Option<u64>,
-}
+use crate::services::chat_apps::{Attached, Incoming};
 
 /// Read a message from what came in on the line, if someone from this workspace wrote it to the bot.
 pub fn from_line(payload: &Value, workspace: &str) -> Option<Incoming> {
@@ -50,6 +28,8 @@ pub fn from_chat(message: &Value, chat: &str) -> Option<Incoming> {
         return None;
     }
 
+    // Slack calls a message by when it was sent...
+    let moment = message["ts"].as_str().filter(|ts| is_number(ts))?;
     let list = |name: &str| message[name].as_array().cloned().unwrap_or_default();
     // When someone passes on a message, that's attached to theirs...
     let passed_on = list("attachments");
@@ -63,10 +43,12 @@ pub fn from_chat(message: &Value, chat: &str) -> Option<Incoming> {
     Some(Incoming {
         sender: message["user"].as_str()?.to_owned(),
         chat: chat.to_owned(),
-        message: message["ts"].as_str().filter(|ts| is_number(ts))?.to_owned(),
+        message: moment.to_owned(),
         words: words.join("\n\n"),
         forwarded: !passed_on.is_empty(),
-        files: list("files").iter().map(Attached::read).collect(),
+        files: list("files").iter().map(attached).collect(),
+        moment: moment.to_owned(),
+        name: None,
     })
 }
 
@@ -80,18 +62,16 @@ fn is_number(text: &str) -> bool {
     })
 }
 
-impl Attached {
-    fn read(file: &Value) -> Self {
-        let address = ["url_private_download", "url_private"]
-            .into_iter()
-            .find_map(|name| file[name].as_str())
-            .filter(|address| Api::may_fetch(address));
+fn attached(file: &Value) -> Attached {
+    let address = ["url_private_download", "url_private"]
+        .into_iter()
+        .find_map(|name| file[name].as_str())
+        .filter(|address| Api::may_fetch(address));
 
-        Self {
-            name: file["name"].as_str().unwrap_or("file").to_owned(),
-            address: address.map(ToOwned::to_owned),
-            size: file["size"].as_u64(),
-        }
+    Attached {
+        name: file["name"].as_str().unwrap_or("file").to_owned(),
+        address: address.map(ToOwned::to_owned),
+        size: file["size"].as_u64(),
     }
 }
 

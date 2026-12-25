@@ -6,9 +6,9 @@ use laravel::validation::{Sometimes, invalid};
 use serde_json::json;
 
 use crate::actions::devices::Login;
+use crate::actions::mail;
 use crate::actions::telegram::{accounts, bots};
-use crate::actions::{chat_apps, mail};
-use crate::http::handlers::{chat_accounts, mail_accounts, mailboxes};
+use crate::http::handlers::{chat_accounts, chat_apps, mail_accounts, mailboxes};
 use crate::models::{ChatKind, Nano, NanoPolicy, TelegramBotPolicy, User};
 
 /// The Messaging page. Everyone sees which bot and address to write to, and only the install's owner can change it.
@@ -22,13 +22,6 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         })
     });
 
-    let slack = chat_apps::setup::current(ChatKind::Slack).await?.map(|app| {
-        json!({
-            "workspace": app.workspace_name,
-            "address": format!("https://slack.com/app_redirect?app={}&team={}", app.app, app.workspace),
-            "problem": app.problem.filter(|_| manages_bot),
-        })
-    });
     let mailbox = mail::mailbox::current().await?;
 
     Ok(inertia::render(
@@ -41,8 +34,16 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
                 "notices": account.notices,
                 "blocked": account.blocked,
             })),
-            slackApp => slack,
+            slackApp => chat_apps::shown(ChatKind::Slack, manages_bot).await?,
+            whatsappApp => chat_apps::shown(ChatKind::Whatsapp, manages_bot).await?,
+            whatsappAccount => chat_accounts::shown(&user, ChatKind::Whatsapp).await?,
             slackAccount => chat_accounts::shown(&user, ChatKind::Slack).await?,
+            teamsApp => chat_apps::shown(ChatKind::Teams, manages_bot).await?,
+            teamsAccount => chat_accounts::shown(&user, ChatKind::Teams).await?,
+            larkApp => chat_apps::shown(ChatKind::Lark, manages_bot).await?,
+            larkAccount => chat_accounts::shown(&user, ChatKind::Lark).await?,
+            smsApp => chat_apps::shown(ChatKind::Sms, manages_bot).await?,
+            smsAccount => chat_accounts::shown(&user, ChatKind::Sms).await?,
             mailbox => mailbox.as_ref().map(|mailbox| mailboxes::shown(mailbox, manages_bot)),
             mailAccount => mail_accounts::shown(&user, mailbox.as_ref()).await?,
             mailCode => mail::accounts::pending(user.id).await?.map(|code| json!({

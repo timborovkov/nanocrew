@@ -1,12 +1,64 @@
+use laravel::http::Download;
 use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::validation::invalid;
+use serde_json::{Value, json};
 
 use crate::actions::chat_apps::setup;
 use crate::actions::devices::Login;
-use crate::http::handlers::telegram_accounts;
-use crate::models::{ChatAppPolicy, ChatKind, User};
+use crate::actions::telegram::bots;
+use crate::http::handlers::{teams, telegram_accounts, whatsapp};
+use crate::models::{ChatApp, ChatAppPolicy, ChatKind, User};
+use crate::services::chat_apps::Keys;
+use crate::services::lark::{Keys as LarkKeys, Place};
 use crate::services::slack::Tokens;
+use crate::services::teams::{Keys as TeamsKeys, package};
+use crate::services::twilio::Keys as TwilioKeys;
+use crate::services::whatsapp::Keys as WhatsappKeys;
+
+/// What the page shows of an app. Only whoever manages it sees what's wrong, and how to set it up.
+pub async fn shown(kind: ChatKind, manages: bool) -> laravel::Result<Option<Value>> {
+    let Some(app) = setup::current(kind).await? else {
+        return Ok(None);
+    };
+    let address = match kind {
+        ChatKind::Slack => format!("https://slack.com/app_redirect?app={}&team={}", app.app, app.workspace),
+        ChatKind::Whatsapp => format!("https://wa.me/{}", app.app),
+        ChatKind::Teams => format!("https://teams.microsoft.com/l/chat/0/0?users=28:{}", app.app),
+        ChatKind::Lark => match setup::keys(&app) {
+            Some(Keys::Lark(keys)) => keys.chat(),
+            _ => String::new(),
+        },
+        ChatKind::Sms => format!("sms:{}", app.app),
+    };
+
+    Ok(Some(json!({
+        "workspace": app.workspace_name,
+        "address": address,
+        "number": match kind {
+            ChatKind::Slack | ChatKind::Teams | ChatKind::Lark => None,
+            ChatKind::Whatsapp => Some(format!("+{}", app.app)),
+            ChatKind::Sms => Some(app.app.clone()),
+        },
+        "callback": if manages { callback(&app) } else { None },
+        "heard": manages && app.heard_at.is_some(),
+        "problem": app.problem.filter(|_| manages),
+    })))
+}
+
+/// What Meta or Microsoft has to be told so that it calls us.
+fn callback(app: &ChatApp) -> Option<Value> {
+    let (address, token) = match setup::keys(app)? {
+        Keys::WhatsApp(keys) => (whatsapp::address(), Some(keys.greeting)),
+        Keys::Teams(_) => (teams::address(), None),
+        _ => return None,
+    };
+
+    Some(json!({
+        "address": address,
+        "token": token,
+    }))
+}
 
 #[laravel::input]
 #[validate(authorize(ChatAppPolicy::manage))]
@@ -17,23 +69,171 @@ pub struct SlackTokens {
     pub bot_token: String,
 }
 
-pub async fn update(session: Session, Valid(input): Valid<SlackTokens>) -> laravel::Result<Redirect> {
+pub async fn slack(session: Session, Valid(input): Valid<SlackTokens>) -> laravel::Result<Redirect> {
     let tokens = Tokens {
         app: input.app_token.trim().to_owned(),
         bot: input.bot_token.trim().to_owned(),
     };
 
-    if let Err(problem) = setup::save(&Login::of(&session), ChatKind::Slack, tokens).await? {
+    if let Err(problem) = setup::save(&Login::of(&session), Keys::Slack(tokens)).await? {
         invalid!("bot_token" => problem);
     }
 
     Ok(redirect!(telegram_accounts::index))
 }
 
-pub async fn destroy(Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
+#[laravel::input]
+#[validate(authorize(ChatAppPolicy::manage))]
+pub struct WhatsappSetup {
+    #[validate(required, max_length(40))]
+    pub phone_id: String,
+    #[validate(required, max_length(40))]
+    pub account_id: String,
+    #[validate(required, max_length(1_000))]
+    pub access_token: String,
+    #[validate(required, max_length(100))]
+    pub app_secret: String,
+}
+
+pub async fn whatsapp(session: Session, Valid(input): Valid<WhatsappSetup>) -> laravel::Result<Redirect> {
+    if !bots::can_be_called() {
+        invalid!("app_secret" => "WhatsApp only calls public https addresses, and APP_URL isn’t one.");
+    }
+
+    // Meta knows the one there is, so it stays...
+    let old = setup::current(ChatKind::Whatsapp)
+        .await?
+        .and_then(|app| match setup::keys(&app) {
+            Some(Keys::WhatsApp(keys)) => Some(keys.greeting),
+            _ => None,
+        });
+    let keys = WhatsappKeys {
+        phone: input.phone_id.trim().to_owned(),
+        account: input.account_id.trim().to_owned(),
+        token: input.access_token.trim().to_owned(),
+        secret: input.app_secret.trim().to_owned(),
+        greeting: old.unwrap_or_else(|| laravel::str::random(40)),
+    };
+
+    if let Err(problem) = setup::save(&Login::of(&session), Keys::WhatsApp(keys)).await? {
+        invalid!("app_secret" => problem);
+    }
+
+    Ok(redirect!(telegram_accounts::index))
+}
+
+#[laravel::input]
+#[validate(authorize(ChatAppPolicy::manage))]
+pub struct TeamsSetup {
+    #[validate(required, max_length(60))]
+    pub app_id: String,
+    #[validate(required, max_length(60))]
+    pub tenant_id: String,
+    #[validate(required, max_length(200))]
+    pub client_secret: String,
+}
+
+pub async fn teams(session: Session, Valid(input): Valid<TeamsSetup>) -> laravel::Result<Redirect> {
+    if !bots::can_be_called() {
+        invalid!("client_secret" => "Teams only calls public https addresses, and APP_URL isn’t one.");
+    }
+
+    let keys = TeamsKeys {
+        app: input.app_id.trim().to_lowercase(),
+        tenant: input.tenant_id.trim().to_lowercase(),
+        secret: input.client_secret.trim().to_owned(),
+    };
+
+    if let Err(problem) = setup::save(&Login::of(&session), Keys::Teams(keys)).await? {
+        invalid!("client_secret" => problem);
+    }
+
+    Ok(redirect!(telegram_accounts::index))
+}
+
+/// The app to upload in Teams.
+pub async fn teams_package(Authenticated(user): Authenticated<User>) -> laravel::Result<Download> {
+    user.authorize(ChatAppPolicy::manage, ()).await?;
+    let app = setup::current(ChatKind::Teams)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+
+    Ok(Download::new(
+        "nanocrew-teams.zip",
+        package::build(&app.app, &laravel::config().app.url),
+    ))
+}
+
+#[laravel::input]
+#[validate(authorize(ChatAppPolicy::manage))]
+pub struct LarkSetup {
+    pub place: Place,
+    #[validate(required, max_length(60))]
+    pub app_id: String,
+    #[validate(required, max_length(100))]
+    pub app_secret: String,
+}
+
+pub async fn lark(session: Session, Valid(input): Valid<LarkSetup>) -> laravel::Result<Redirect> {
+    let keys = LarkKeys {
+        place: input.place,
+        app: input.app_id.trim().to_owned(),
+        secret: input.app_secret.trim().to_owned(),
+    };
+
+    if let Err(problem) = setup::save(&Login::of(&session), Keys::Lark(keys)).await? {
+        invalid!("app_secret" => problem);
+    }
+
+    Ok(redirect!(telegram_accounts::index))
+}
+
+#[laravel::input]
+#[validate(authorize(ChatAppPolicy::manage))]
+pub struct TwilioSetup {
+    #[validate(required, max_length(60))]
+    pub account_sid: String,
+    #[validate(required, max_length(100))]
+    pub auth_token: String,
+    #[validate(required, max_length(40))]
+    pub number: String,
+}
+
+pub async fn sms(session: Session, Valid(input): Valid<TwilioSetup>) -> laravel::Result<Redirect> {
+    // People write a number with all sorts of things between the digits...
+    let number: String = input
+        .number
+        .chars()
+        .filter(|char| !char.is_whitespace() && !"-()./".contains(*char))
+        .collect();
+    // What came while the token was wrong still counts, but nothing from before a number was ours...
+    let old = setup::current(ChatKind::Sms)
+        .await?
+        .and_then(|app| match setup::keys(&app) {
+            Some(Keys::Twilio(keys)) if keys.number == number => Some(keys.since),
+            _ => None,
+        });
+    let keys = TwilioKeys {
+        account: input.account_sid.trim().to_owned(),
+        token: input.auth_token.trim().to_owned(),
+        number,
+        since: old.unwrap_or_else(|| laravel::now().timestamp().as_second()),
+    };
+
+    if let Err(problem) = setup::save(&Login::of(&session), Keys::Twilio(keys)).await? {
+        invalid!("number" => problem);
+    }
+
+    Ok(redirect!(telegram_accounts::index))
+}
+
+pub async fn destroy(
+    Authenticated(user): Authenticated<User>,
+    Params(kind): Params<ChatKind>,
+) -> laravel::Result<Redirect> {
     user.authorize(ChatAppPolicy::manage, ()).await?;
 
-    if let Some(app) = setup::current(ChatKind::Slack).await? {
+    if let Some(app) = setup::current(kind).await? {
         setup::remove(app).await?;
     }
 

@@ -122,7 +122,7 @@ pub async fn set(nano: &Nano, person: Person, text: &str) -> laravel::Result<()>
 fn is_theirs(run: &Run) -> bool {
     run.conversation() == ChatId::Nano(run.nano_id)
         && run.exchange_id.is_none()
-        && !matches!(run.trigger, Trigger::Routine | Trigger::Mail)
+        && !matches!(run.trigger, Trigger::Routine | Trigger::Mail | Trigger::Sms)
 }
 
 /// What a run works on, if its nano keeps at something. One that needed its person goes on once they wrote.

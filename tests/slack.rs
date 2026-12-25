@@ -8,6 +8,7 @@ use app::actions::nanos::open_conversation;
 use app::actions::runs;
 use app::ai::NanoAgent;
 use app::models::{ChatAccount, ChatApp, ChatKind, ChatOutgoing, Nano, Run, RunStatus, Skill, Trigger, User};
+use app::services::chat_apps::Api;
 use app::services::runner::Runner;
 use app::services::slack::incoming;
 use app::services::slack::socket::Line;
@@ -279,7 +280,7 @@ async fn whoever_installed_it_sets_up_slack(app: Application) -> laravel::Result
     let _slack = Slack::start();
     let user = User::factory().create().await?;
 
-    app.put("/settings/messaging/slack")
+    app.put("/settings/messaging/apps/slack")
         .acting_as(&user)
         .form(tokens())
         .await
@@ -297,7 +298,7 @@ async fn whoever_installed_it_sets_up_slack(app: Application) -> laravel::Result
         .equals("slackApp.workspace", "Crew HQ")
         .equals("slackApp.address", "https://slack.com/app_redirect?app=A0001&team=T1");
 
-    app.delete("/settings/messaging/slack")
+    app.delete("/settings/messaging/apps/slack")
         .acting_as(&user)
         .await
         .assert_redirect_to("/settings/messaging");
@@ -311,7 +312,7 @@ async fn tokens_that_do_not_work_are_not_saved(app: Application) -> laravel::Res
     let slack = Slack::start();
     let user = User::factory().create().await?;
     let save = async |tokens: Value| {
-        app.put("/settings/messaging/slack")
+        app.put("/settings/messaging/apps/slack")
             .acting_as(&user)
             .form(&tokens)
             .await
@@ -349,7 +350,7 @@ async fn another_workspace_starts_over(app: Application) -> laravel::Result<()> 
     link(&nano).await?;
 
     // New tokens of the same app change nothing for anyone...
-    app.put("/settings/messaging/slack")
+    app.put("/settings/messaging/apps/slack")
         .acting_as(&user)
         .form(tokens())
         .await
@@ -361,7 +362,7 @@ async fn another_workspace_starts_over(app: Application) -> laravel::Result<()> 
         200,
         json!({ "ok": true, "team_id": "T2", "team": "Else", "user_id": "UBOT", "bot_id": "B1" }),
     );
-    app.put("/settings/messaging/slack")
+    app.put("/settings/messaging/apps/slack")
         .acting_as(&user)
         .form(tokens())
         .await
@@ -377,7 +378,7 @@ async fn someone_links_with_a_code_that_works_once(app: Application) -> laravel:
     let (user, nano) = install(true).await?;
 
     let offered: Value = app
-        .post("/settings/messaging/slack/code")
+        .post("/settings/messaging/apps/slack/code")
         .acting_as(&user)
         .json(json!({ "nano_id": nano.id }))
         .await
@@ -667,7 +668,7 @@ async fn work_from_the_app_is_told_there_if_wanted(app: Application) -> laravel:
     link(&ada).await?;
 
     for (nano, notices) in [(&ada, true), (&bo, false)] {
-        app.patch("/settings/messaging/slack/account")
+        app.patch("/settings/messaging/apps/slack/account")
             .acting_as(&user)
             .json(json!({ "notices": notices }))
             .await;
@@ -729,7 +730,7 @@ async fn trouble_with_opening_the_line_is_shown(app: Application) -> laravel::Re
     );
 
     for _ in 0..200 {
-        app.tick("open-slack").await?;
+        app.tick("listen-to-chat-apps").await?;
 
         if app_here().await?.listen_after.is_some() {
             break;
@@ -739,7 +740,7 @@ async fn trouble_with_opening_the_line_is_shown(app: Application) -> laravel::Re
     }
 
     assert!(app_here().await?.problem.is_some());
-    app.tick("open-slack").await?;
+    app.tick("listen-to-chat-apps").await?;
     assert_eq!(slack.calls("apps.connections.open").len(), 1);
 
     Ok(())
@@ -765,7 +766,9 @@ async fn it_hears_messages_and_says_they_arrived(_app: Application) -> laravel::
     let (_, nano) = install(true).await?;
     link(&nano).await?;
     let app = app_here().await?;
-    let api = setup::api(&app).await?.expect("tokens");
+    let Some(Api::Slack(api)) = setup::api(&app).await? else {
+        panic!("Slack's tokens can't be read");
+    };
     let (mut theirs, mut ours) = line().await;
 
     // It was sent while nobody listened...
@@ -821,7 +824,9 @@ async fn it_says_when_slack_turned_the_line_off(_app: Application) -> laravel::R
     let _slack = Slack::start();
     install(true).await?;
     let app = app_here().await?;
-    let api = setup::api(&app).await?.expect("tokens");
+    let Some(Api::Slack(api)) = setup::api(&app).await? else {
+        panic!("Slack's tokens can't be read");
+    };
     let (mut theirs, mut ours) = line().await;
 
     say(&mut theirs, json!({ "type": "disconnect", "reason": "link_disabled" })).await;
@@ -841,7 +846,7 @@ async fn nothing_from_an_old_line_counts_after_a_change(app: Application) -> lar
     link(&nano).await?;
     let old = app_here().await?;
 
-    app.put("/settings/messaging/slack")
+    app.put("/settings/messaging/apps/slack")
         .acting_as(&user)
         .form(tokens())
         .await

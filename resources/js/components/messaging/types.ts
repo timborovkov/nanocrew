@@ -6,13 +6,25 @@ export interface Bot {
     problem: string | null;
 }
 
-/** The app in a Slack workspace that nanos answer through. */
-export interface SlackApp {
+/** The app in a Slack workspace or the phone number that nanos answer through. */
+export interface ChatApp {
+    /** What the workspace or business is called there. */
     workspace: string;
     /** Opens the chat with it. */
     address: string;
+    number: string | null;
+    callback: Callback | null;
+    /** Whether anything came from there yet, for whoever set it up. */
+    heard: boolean;
     /** Why it doesn't work, for whoever set it up. */
     problem: string | null;
+}
+
+/** How an app that calls this server gets here, for whoever set it up. */
+export interface Callback {
+    address: string;
+    /** What it says to prove that it's this server, for an app that wants that. */
+    token: string | null;
 }
 
 export interface Account {

@@ -239,6 +239,46 @@ fn crc(bytes: &[u8]) -> u32 {
     crc.sum()
 }
 
+/// Put files in an archive, as they are. For a few small ones of ours.
+pub fn pack(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let long = |number: usize| u32::try_from(number).expect("a small file").to_le_bytes();
+    let short = |number: usize| u16::try_from(number).expect("a short name").to_le_bytes();
+    let (mut archive, mut list) = (Vec::new(), Vec::new());
+
+    for (name, contents) in files {
+        let offset = archive.len();
+        // What it takes to read it, no flags, not made smaller, and 1 January 1980...
+        let mut about = vec![20, 0, 0, 0, 0, 0, 0, 0, 0x21, 0];
+        about.extend(crc(contents).to_le_bytes());
+        about.extend(long(contents.len()));
+        about.extend(long(contents.len()));
+        about.extend(short(name.len()));
+        about.extend([0, 0]);
+
+        archive.extend(LOCAL);
+        archive.extend(&about);
+        archive.extend(name.as_bytes());
+        archive.extend(*contents);
+        list.extend(LISTED);
+        list.extend([20, 0]);
+        list.extend(&about);
+        list.extend([0; 10]);
+        list.extend(long(offset));
+        list.extend(name.as_bytes());
+    }
+
+    let start = archive.len();
+    archive.extend(&list);
+    archive.extend(b"PK\x05\x06\0\0\0\0");
+    archive.extend(short(files.len()));
+    archive.extend(short(files.len()));
+    archive.extend(long(list.len()));
+    archive.extend(long(start));
+    archive.extend([0, 0]);
+
+    archive
+}
+
 #[cfg(test)]
 pub mod tests {
     use std::io::Write;

@@ -7,12 +7,12 @@ use laravel::time::{SignedDuration, Timestamp};
 
 use super::accounts::{self, CODE_CHARS, Linked};
 use super::{outbox, setup};
+use crate::actions::approvals::Sight;
 use crate::actions::messaging::written::escaped;
 use crate::actions::messaging::{pick, stops};
 use crate::actions::{runs, uploads};
 use crate::models::{ChatAccount, ChatApp, ChatKind, MessageRequest, Nano, Trigger};
-use crate::services::slack::incoming::Incoming;
-use crate::services::slack::{Api, Refusal};
+use crate::services::chat_apps::{Api, Incoming, Refusal};
 
 const INCOMING: &str = "chat_incoming";
 
@@ -31,11 +31,13 @@ const MAX_CHARS: usize = 20_000;
 
 const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
 
+/// How old a message can be. Whoever couldn't reach us for longer doesn't expect an answer any more.
+const TOO_OLD: SignedDuration = SignedDuration::from_hours(24);
+
 const HELP: &str = "Write to your nano here, or send files. It’s the same chat as in the app.\n\n\
     - **switch**: see who can answer you here. With a name after it, that nano does.\n\
     - **stop**: stop what it’s doing\n\
     - **unlink**: unlink this account\n\n\
-    To use a skill, type a space before the slash. \
     When a nano needs a yes or no from you, you get a link to the app.";
 const NOT_LINKED: &str =
     "This bot only answers people who linked their account. In Nanocrew, open Settings, then Messaging, to get a code.";
@@ -46,10 +48,26 @@ const TOO_LARGE: &str = "I can only take files up to 10 MB, so your nano didn’
 const NO_ROOM: &str = "This chat has no room for more files, so your nano didn’t get this message. All the files in \
     it can be up to 1 GB together.";
 const ELSEWHERE: &str = "I can only take files that are uploaded here, so your nano didn’t get this message.";
+const ONLY_PICTURES: &str =
+    "I can only take pictures here, so your nano didn’t get this message. Send other files in the app.";
+const NO_PICTURES: &str = "I can’t take pictures by text message, so your nano didn’t get this one.";
 const UNREADABLE: &str = "I can’t read this kind of message yet. Send text or files.";
 const TOO_LONG: &str =
     "That’s too long for one message, so your nano didn’t get it. Split it up, or send it as a file.";
 const NO_NANOS: &str = "You have no nanos yet. Hire one in the app first.";
+
+/// How to use it there.
+fn help(kind: ChatKind) -> String {
+    match kind {
+        ChatKind::Slack => format!("{HELP} To use a skill, type a space before the slash."),
+        ChatKind::Whatsapp | ChatKind::Lark => HELP.to_owned(),
+        ChatKind::Teams => HELP.replace("files", "pictures"),
+        // Each character costs, and `stop` and `help` belong to the carriers...
+        ChatKind::Sms => "Text your nano here. “switch” shows who can answer, “halt” stops the work, “commands” \
+            shows this. It can only be unlinked in the app."
+            .to_owned(),
+    }
+}
 
 /// Something to do instead of a message for the nano. These apps keep messages that start with a slash to
 /// themselves, so it's plain words, and only if there's nothing else in the message.
@@ -64,7 +82,7 @@ enum Command<'a> {
 }
 
 impl<'a> Command<'a> {
-    fn read(text: &'a str) -> Option<Self> {
+    fn read(kind: ChatKind, text: &'a str) -> Option<Self> {
         let text = text.trim();
         let (command, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
         let rest = rest.trim();
@@ -75,8 +93,11 @@ impl<'a> Command<'a> {
             }
             ("switch", name) => Some(Self::Switch(name)),
             ("stop", "") => Some(Self::Stop),
-            ("unlink", "") => Some(Self::Unlink),
-            ("help", "") => Some(Self::Help),
+            ("halt", "") if kind == ChatKind::Sms => Some(Self::Stop),
+            // Anyone can write from someone else's number...
+            ("unlink", "") if kind != ChatKind::Sms => Some(Self::Unlink),
+            ("help", "") if kind != ChatKind::Sms => Some(Self::Help),
+            ("commands", "") if kind == ChatKind::Sms => Some(Self::Help),
             _ => None,
         }
     }
@@ -102,6 +123,10 @@ impl Row {
 pub async fn receive(app: &ChatApp, message: &Incoming) -> laravel::Result<()> {
     let kind = app.kind;
 
+    if kind != ChatKind::Slack && is_old(&message.moment) {
+        return Ok(());
+    }
+
     db::transaction(async |_tx| {
         // Whoever it was for isn't there any more...
         if !setup::is_current(app).await? {
@@ -120,11 +145,13 @@ pub async fn receive(app: &ChatApp, message: &Incoming) -> laravel::Result<()> {
             .await?;
 
         if let Some(mut account) = accounts::by_sender(kind, &message.sender).await?
-            && account.chat == message.chat
-            && is_later(&message.message, &account.read_up_to)
+            && (account.chat == message.chat || matches!(kind, ChatKind::Whatsapp | ChatKind::Teams))
+            && !is_later(&account.read_up_to, &message.moment)
         {
             update!(account {
-                read_up_to: message.message.clone()
+                // WhatsApp lets people hide their number later, and Teams moves chats to other servers...
+                chat: message.chat.clone(),
+                read_up_to: message.moment.clone(),
             })
             .await?;
         }
@@ -134,9 +161,30 @@ pub async fn receive(app: &ChatApp, message: &Incoming) -> laravel::Result<()> {
     .await
 }
 
+/// The messages that came already, by what they're called there.
+pub async fn known(kind: ChatKind) -> laravel::Result<HashSet<String>> {
+    let keys: Vec<String> = db::table(INCOMING)
+        .filter(db::col("kind").eq(kind))
+        .pluck("key")
+        .await?;
+
+    Ok(keys
+        .iter()
+        .filter_map(|key| Some(key.rsplit_once(':')?.1.to_owned()))
+        .collect())
+}
+
 /// Whether one message came after another. Their numbers are seconds, all equally long for centuries.
 fn is_later(one: &str, other: &str) -> bool {
     (one.len(), one) > (other.len(), other)
+}
+
+fn is_old(moment: &str) -> bool {
+    moment
+        .parse()
+        .ok()
+        .and_then(|seconds| Timestamp::from_second(seconds).ok())
+        .is_none_or(|sent| laravel::now().timestamp().duration_since(sent) > TOO_OLD)
 }
 
 /// Handle what came in, in order for each person, except files. A tick calls it once a second.
@@ -248,7 +296,7 @@ async fn stops_in(kind: ChatKind) -> laravel::Result<Vec<Row>> {
             continue;
         };
 
-        match order(&message) {
+        match order(kind, &message) {
             Some(Command::Switch(_)) => {
                 switched.insert(row.sender);
             }
@@ -262,8 +310,8 @@ async fn stops_in(kind: ChatKind) -> laravel::Result<Vec<Row>> {
 
 /// What someone wants done instead of telling their nano something. Only what they typed themselves can be
 /// an order.
-fn order(message: &Incoming) -> Option<Command<'_>> {
-    Command::read(&message.words).filter(|_| !message.forwarded && message.files.is_empty())
+fn order(kind: ChatKind, message: &Incoming) -> Option<Command<'_>> {
+    Command::read(kind, &message.words).filter(|_| !message.forwarded && message.files.is_empty())
 }
 
 /// Returns whether it worked. If not, it's tried again later, and after a few times they hear that it didn't
@@ -334,7 +382,7 @@ async fn take(desk: &Desk<'_>, row: &Row) -> laravel::Result<()> {
     let Some(message) = row.message() else {
         return mark(&[row.id]).await.map(drop);
     };
-    let command = order(&message);
+    let command = order(desk.app.kind, &message);
 
     if let Some(Command::Link(code)) = command {
         return link(desk, row, code, &message).await;
@@ -363,7 +411,7 @@ async fn take(desk: &Desk<'_>, row: &Row) -> laravel::Result<()> {
             })
             .await
         }
-        Some(Command::Help) => only_tell(desk, row, &account.chat, HELP).await,
+        Some(Command::Help) => only_tell(desk, row, &account.chat, &help(desk.app.kind)).await,
         Some(Command::Switch("")) => {
             let names = names(&account).await?;
 
@@ -389,9 +437,9 @@ async fn link(desk: &Desk<'_>, row: &Row, code: &str, message: &Incoming) -> lar
     // Only to show, so it can do without...
     let name = desk
         .api
-        .name_of(&message.sender)
+        .name_of(message)
         .await
-        .unwrap_or_else(|_| format!("{} account", kind.name()));
+        .unwrap_or_else(|| format!("{} account", kind.name()));
 
     db::transaction(async |_tx| {
         if !mark(&[row.id]).await? {
@@ -404,11 +452,14 @@ async fn link(desk: &Desk<'_>, row: &Row, code: &str, message: &Incoming) -> lar
                 accounts::tell(&user).await?;
 
                 format!(
-                    "Linked to {}’s account. {} answers you here from now on.\n\n{HELP}",
+                    "Linked to {}’s account. {} answers you here from now on.\n\n{}",
                     escaped(&user.name),
-                    escaped(&nano.name)
+                    escaped(&nano.name),
+                    help(kind)
                 )
             }
+            // Strangers don't get to spend anyone's money...
+            Linked::NoSuchCode | Linked::Taken if kind == ChatKind::Sms => return Ok(()),
             Linked::NoSuchCode => BAD_CODE.to_owned(),
             Linked::Taken => TAKEN.to_owned(),
         };
@@ -422,7 +473,8 @@ async fn link(desk: &Desk<'_>, row: &Row, code: &str, message: &Incoming) -> lar
 async fn turn_away(desk: &Desk<'_>, row: &Row, message: &Incoming) -> laravel::Result<()> {
     let stranger = format!("chat-strangers:{}:{}", desk.app.kind.name(), message.sender);
 
-    if rate_limit::attempt(&stranger, Limit::per_day(1)).await?.is_err() {
+    // Each answer costs, and anyone could have many numbers...
+    if desk.app.kind == ChatKind::Sms || rate_limit::attempt(&stranger, Limit::per_day(1)).await?.is_err() {
         return mark(&[row.id]).await.map(drop);
     }
 
@@ -529,7 +581,7 @@ async fn drop_earlier(kind: ChatKind, stop: &Row) -> laravel::Result<bool> {
     .await?;
     let ids: Vec<_> = earlier
         .iter()
-        .filter(|row| row.message().is_some_and(|message| order(&message).is_none()))
+        .filter(|row| row.message().is_some_and(|message| order(kind, &message).is_none()))
         .map(|row| row.id)
         .collect();
 
@@ -568,7 +620,12 @@ async fn deliver(desk: &Desk<'_>, row: &Row, account: &ChatAccount, message: &In
 
     for file in &message.files {
         let Some(address) = &file.address else {
-            return refuse(ELSEWHERE).await;
+            return refuse(match desk.app.kind {
+                ChatKind::Sms => NO_PICTURES,
+                ChatKind::Teams => ONLY_PICTURES,
+                _ => ELSEWHERE,
+            })
+            .await;
         };
 
         match desk.api.download(address, MAX_FILE_BYTES).await {
@@ -606,6 +663,11 @@ async fn deliver(desk: &Desk<'_>, row: &Row, account: &ChatAccount, message: &In
         }
     }
 
+    let trigger = if desk.app.kind == ChatKind::Sms {
+        Trigger::Sms
+    } else {
+        Trigger::Message
+    };
     let saved = db::transaction(async |_tx| {
         if !mark(&[row.id]).await? {
             return Ok(false);
@@ -613,7 +675,11 @@ async fn deliver(desk: &Desk<'_>, row: &Row, account: &ChatAccount, message: &In
 
         let work = runs::Work {
             forwarded: message.forwarded,
-            ..runs::Work::new(account, Trigger::Message, words)
+            seen: Sight {
+                outside: trigger.brings_outside(),
+                ..Sight::default()
+            },
+            ..runs::Work::new(account, trigger, words)
         };
         let run = runs::save(&nano, &work, &kept).await?;
 
@@ -669,8 +735,16 @@ mod tests {
             ("help me with this", None),
             ("unlink", Some(Command::Unlink)),
         ] {
-            assert_eq!(Command::read(text), command, "{text}");
+            assert_eq!(Command::read(ChatKind::Slack, text), command, "{text}");
         }
+
+        // Carriers have words of their own...
+        let text = |text| Command::read(ChatKind::Sms, text);
+        assert_eq!(
+            (text("halt"), text("commands")),
+            (Some(Command::Stop), Some(Command::Help))
+        );
+        assert_eq!((text("unlink"), text("help")), (None, None));
     }
 
     #[test]
