@@ -36,7 +36,7 @@ export default function UncheckedRoutine({ routine, mode }: Props) {
                 <p className="text-muted-foreground">
                     {routine.by_nano
                         ? 'Nobody checked this. The nano wrote it after reading something from outside, such as a web page, or from someone else.'
-                        : 'You haven’t checked this. Someone else wrote it before you took it over.'}{' '}
+                        : 'You haven’t checked this. It came with an import, or from someone else before you took it over.'}{' '}
                     {UNTIL_CHECKED[mode]}
                 </p>
             )}

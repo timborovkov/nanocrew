@@ -12,15 +12,16 @@ interface Props {
     fingerprint: string;
 }
 
-/** What a nano wrote that may be a stranger's idea, for its owner to read and vouch for. */
+/** What may be a stranger's idea, for its owner to read and vouch for. */
 export default function UncheckedSkill({ id, contents, fingerprint }: Props) {
     const { post, processing, errors, setError } = useForm({ seen: fingerprint });
 
     return (
         <section aria-label="Not checked" className="space-y-4 rounded-xl bg-muted p-4">
             <p className="text-body">
-                Nobody checked this. A nano wrote it after reading something from outside, such as a
-                web page. Read it, then keep it, change it below, or delete it.
+                Nobody checked this. It came with an import, or a nano wrote it after reading
+                something from outside, such as a web page. Read it, then keep it, change it below,
+                or delete it.
             </p>
             <SkillText contents={contents} />
             <Problem text={errors.seen} />

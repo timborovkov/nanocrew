@@ -18,9 +18,17 @@ export default function Index() {
             <p className="max-w-sm text-body text-muted-foreground">
                 Each nano has one job, its own memory and its own computer.
             </p>
-            <Link href="/nanos/new" className={buttonVariants({ size: 'lg' })}>
-                New nano
-            </Link>
+            <div className="flex flex-wrap justify-center gap-2">
+                <Link href="/nanos/new" className={buttonVariants({ size: 'lg' })}>
+                    New nano
+                </Link>
+                <Link
+                    href="/import"
+                    className={buttonVariants({ size: 'lg', variant: 'secondary' })}
+                >
+                    Import
+                </Link>
+            </div>
             <ModelHint />
         </div>
     );

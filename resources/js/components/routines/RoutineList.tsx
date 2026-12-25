@@ -78,7 +78,7 @@ function RoutineRow({ routine, canRun, onOpen }: RowProps) {
                             Not checked.{' '}
                             {routine.by_nano
                                 ? 'Written after reading something from outside.'
-                                : 'Written by someone else.'}
+                                : 'It came with an import or from someone else.'}
                         </span>
                     )}
                 </button>

@@ -33,6 +33,8 @@ pub enum Author {
         /// Because another nano asked for it.
         on_behalf: Option<OnBehalf>,
     },
+    /// It comes from another app, so its owner still has to read it. It starts paused.
+    Import,
 }
 
 impl Author {
@@ -43,11 +45,12 @@ impl Author {
     fn is_marked(&self) -> bool {
         matches!(
             self,
-            Self::Nano {
-                after_outside: true,
-                approved: false,
-                ..
-            }
+            Self::Import
+                | Self::Nano {
+                    after_outside: true,
+                    approved: false,
+                    ..
+                }
         )
     }
 
@@ -60,7 +63,7 @@ impl Author {
     /// Who a routine is for once they've changed it. The owner makes it their own with new words.
     fn keeps(self, on_behalf: Option<Json<OnBehalf>>, is_rewritten: bool) -> Option<Json<OnBehalf>> {
         match self {
-            Self::Owner => on_behalf.filter(|_| !is_rewritten),
+            Self::Owner | Self::Import => on_behalf.filter(|_| !is_rewritten),
             Self::Nano { on_behalf: now, .. } => match (now, on_behalf) {
                 // Whoever asked last shaped it last, but nobody makes it freer than it was...
                 (Some(now), Some(before)) => Some(Json(OnBehalf {
@@ -209,8 +212,9 @@ pub async fn add(
             Err(message) => return Ok(Saved::Refused(Refused::field("only_when", message))),
         };
         let archived = Nano::find_or_fail(nano.id).await?.archived_at.is_some();
+        let active = by != Author::Import;
 
-        if let Err(refused) = set_times(&mut timers, &zone, now, &by, nano.id, None).await? {
+        if active && let Err(refused) = set_times(&mut timers, &zone, now, &by, nano.id, None).await? {
             return Ok(Saved::Refused(refused));
         }
 
@@ -232,11 +236,11 @@ pub async fn add(
             github_id: (!starts.github.is_empty()).then(webhooks::address),
             github_events: GithubEvents::from(&*starts.github),
             events_after_outside: by.is_marked() && !starts.github.is_empty(),
-            next_run_at: timers.first().filter(|_| !archived),
+            next_run_at: timers.first().filter(|_| active && !archived),
             planned_by_run: by.in_routine(),
             on_behalf: by.keeps(None, true),
             timers: timers,
-            active: true,
+            active: active,
         })
         .await?;
 
