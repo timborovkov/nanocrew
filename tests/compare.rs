@@ -263,12 +263,14 @@ async fn a_model_uses_the_computer(app: Application) -> laravel::Result<()> {
             .iter()
             .filter_map(|record| record.cost)
             .fold(0.0, |sum, cost| sum + cost);
+        let run = Run::find_or_fail(run.id).await?;
         let result = json!({
             "task": task.name,
             "done": done,
             "came": came,
             "ended": ended,
-            "status": Run::find_or_fail(run.id).await?.status,
+            "status": run.status,
+            "error": run.error,
             "seconds": seconds,
             "answers": records.len(),
             "input_tokens": records.iter().map(|record| record.input_tokens).sum::<u64>(),

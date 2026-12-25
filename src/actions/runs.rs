@@ -23,8 +23,8 @@ use crate::actions::steering::{self, Steering};
 use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::waiting::{self, Step};
 use crate::actions::{
-    call_settings, computers, connections, delegation, goals, groups, meeting_settings, message_queue, people,
-    subagents, tailnets, unread_tools, uploads, web_search,
+    awaited_commands, call_settings, computers, connections, delegation, goals, groups, meeting_settings,
+    message_queue, people, subagents, tailnets, unread_tools, uploads, web_search,
 };
 use crate::ai::memory::Shown;
 use crate::ai::nano_agent::ANSWER_TIME;
@@ -523,6 +523,7 @@ pub async fn record_stop(nano: &Nano, person: Person, spared: Option<&str>) -> l
         steering::let_go_of(nano, person).await?;
         message_queue::pause(ChatId::Nano(nano.id), Some(person), Pause::Stopped).await?;
         goals::stopped(nano, person).await?;
+        let mut aftermath = awaited_commands::stopped(nano, person, spared).await?;
 
         for run in unfinished(vec![nano.id]).await? {
             if Person::from(&run) == person && is_message(&run) && run.status != RunStatus::Running {
@@ -556,13 +557,19 @@ pub async fn record_stop(nano: &Nano, person: Person, spared: Option<&str>) -> l
                 RunStatus::Running => true,
                 _ if Person::from(run) != person => false,
                 RunStatus::Waiting => asks_for_owner(run),
-                _ => matches!(run.trigger, Trigger::Answer | Trigger::Report | Trigger::Goal),
+                _ => matches!(
+                    run.trigger,
+                    Trigger::Answer | Trigger::Report | Trigger::Goal | Trigger::Command
+                ),
             })
             .map(|run| run.chain);
 
         let chains = chains.chain(asked.into_iter().map(|exchange| exchange.chain));
 
-        delegation::stop(chains.filter(|chain| spared != Some(chain.as_str())).collect()).await
+        let chains = chains.filter(|chain| spared != Some(chain.as_str())).collect();
+        aftermath.add(delegation::stop(chains).await?);
+
+        Ok(aftermath)
     })
     .await
 }

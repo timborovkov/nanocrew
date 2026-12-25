@@ -4,6 +4,7 @@ import { useRef } from 'react';
 import ArchivedNotice from '@/components/chat/ArchivedNotice';
 import CallCard from '@/components/chat/CallCard';
 import ChatHeader from '@/components/chat/ChatHeader';
+import CommandCard from '@/components/chat/CommandCard';
 import Composer from '@/components/chat/Composer';
 import Conversation from '@/components/chat/Conversation';
 import DropZone from '@/components/chat/DropZone';
@@ -110,6 +111,13 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
                     ))}
                     {chat.calls.map((call) => (
                         <CallCard key={call.id} call={call} name={nano.name} />
+                    ))}
+                    {chat.commands.map((command) => (
+                        <CommandCard
+                            key={command.id}
+                            command={command}
+                            chat={`/nanos/${nano.id}`}
+                        />
                     ))}
                     {chat.goal && <GoalCard key={chat.goal.id} goal={chat.goal} />}
                     <MessageQueue

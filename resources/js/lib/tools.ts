@@ -182,7 +182,12 @@ export function describeTool(
                 ...ofCommand(result, plain),
             };
         case 'check_command':
-            return { title: 'Check on a running command', ...ofCommand(result, plain) };
+            return {
+                title: text('wake_me')
+                    ? `Go on once it’s over: ${text('wake_me')}`
+                    : 'Check on a running command',
+                ...ofCommand(result, plain),
+            };
         case 'stop_command':
             return {
                 title: 'Stop a running command',
