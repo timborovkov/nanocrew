@@ -1248,7 +1248,7 @@ async fn a_restore_that_fails_says_why_and_cleans_up() -> laravel::Result<()> {
     for volume in made {
         assert!(
             calls.contains(&format!(
-                "volume rm --force {volume} {volume}-browser {volume}-profile\n"
+                "volume rm --force {volume} {volume}-browser {volume}-profile {volume}-home\n"
             )),
             "{calls}"
         );
@@ -1313,7 +1313,7 @@ async fn computers_of_nanos_that_are_not_in_the_backup_stay() -> laravel::Result
     assert!(!docker.calls().contains(&later.sandbox), "{}", docker.calls());
     assert!(
         docker.calls().contains(&format!(
-            "volume rm --force {0} {0}-browser {0}-profile\n",
+            "volume rm --force {0} {0}-browser {0}-profile {0}-home\n",
             nano.sandbox
         )),
         "{}",
@@ -1776,6 +1776,7 @@ impl Drop for Volume {
                 &self.0,
                 &format!("{}-browser", self.0),
                 &format!("{}-profile", self.0),
+                &format!("{}-home", self.0),
             ])
             .output();
     }

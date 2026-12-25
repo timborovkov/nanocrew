@@ -59,9 +59,9 @@ export default function WayOut({ space, members, hasOthers }: Props) {
                         }
                     >
                         Your messages and nanos stay here, and your routines are paused and pass to
-                        an owner. A nano’s browser stays signed in to your accounts, and the others
-                        can still read any password you typed in a chat. Sign out there or reset the
-                        nano’s computer first.
+                        an owner. A nano’s browser and tools stay signed in to your accounts, and
+                        the others can still read any password you typed in a chat. Sign out there
+                        or reset the nano’s computer first.
                     </ConfirmButton>
                 )}
                 {space.role === 'owner' && (hasOthers || members.length > 1) && (

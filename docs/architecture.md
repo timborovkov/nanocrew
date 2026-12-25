@@ -145,6 +145,8 @@ A run is saved before its file gets a name, so a crash in between doesn't lead t
 
 A nano's container is the wall between what a model wrote and everything else. Files on it are in a volume, `/workspace`, so the container itself can be replaced.
 
+The home folder of its commands is a volume too, `{name}-home`, so tools stay installed and signed in. It's not part of `/workspace`, because everyone in the space can browse and download that, and it's in backups. Tokens belong in neither.
+
 - Without a umask of our own, everyone in a container could change each other's files.
 - Switching places keeps all computers from starting. One that started meanwhile could stay on in an account nobody has a key for any more.
 - After a reset, files from an old computer don't come back. Otherwise anyone could undo it.
