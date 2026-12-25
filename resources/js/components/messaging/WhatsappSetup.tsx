@@ -5,6 +5,7 @@ import type { FormEvent } from 'react';
 import ConfirmButton from '@/components/ConfirmButton';
 import { SecretField } from '@/components/connections/SecretFields';
 import CopyLine from '@/components/CopyLine';
+import OutLink from '@/components/messaging/OutLink';
 import TextField from '@/components/messaging/TextField';
 import type { Callback, ChatApp } from '@/components/messaging/types';
 import { Button } from '@/components/ui/button';
@@ -112,14 +113,16 @@ function Steps() {
         <>
             <p className="mb-4 text-body">
                 Meta doesn’t allow every use of AI on WhatsApp, and can close an account. Read{' '}
-                <Link to="https://www.whatsapp.com/legal/business-solution-terms">its terms</Link>{' '}
+                <OutLink to="https://www.whatsapp.com/legal/business-solution-terms">
+                    its terms
+                </OutLink>{' '}
                 before you use a number that matters to you.
             </p>
             <ol className="mb-4 list-decimal space-y-2 pl-5 text-body">
                 <li>
-                    <Link to="https://developers.facebook.com/apps/creation/">
+                    <OutLink to="https://developers.facebook.com/apps/creation/">
                         Create an app at Meta
-                    </Link>{' '}
+                    </OutLink>{' '}
                     and add WhatsApp to it. It shows you both ids and gives you a number to try it
                     with.
                 </li>
@@ -151,20 +154,7 @@ function CallHere({ callback }: { callback: Callback }) {
                     : 'Nothing has come from Meta yet. In the app there, under WhatsApp, Configuration, paste these two and subscribe to “messages”. Then publish the app, and send the number a message.'}
             </p>
             <CopyLine label="Callback URL" text={callback.address} />
-            <CopyLine label="Verify token" text={callback.token} />
+            {callback.token && <CopyLine label="Verify token" text={callback.token} />}
         </div>
-    );
-}
-
-function Link({ to, children }: { to: string; children: string }) {
-    return (
-        <a
-            href={to}
-            target="_blank"
-            rel="noreferrer"
-            className="font-medium text-link hover:underline"
-        >
-            {children}
-        </a>
     );
 }

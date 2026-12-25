@@ -10,6 +10,7 @@ import LinkTelegram from '@/components/messaging/LinkTelegram';
 import Setup from '@/components/messaging/Setup';
 import SlackSetup from '@/components/messaging/SlackSetup';
 import SmsSetup from '@/components/messaging/SmsSetup';
+import TeamsSetup from '@/components/messaging/TeamsSetup';
 import TelegramBot from '@/components/messaging/TelegramBot';
 import type {
     Account,
@@ -30,6 +31,8 @@ interface Props {
     slackAccount: Account | null;
     whatsappApp: ChatApp | null;
     whatsappAccount: Account | null;
+    teamsApp: ChatApp | null;
+    teamsAccount: Account | null;
     smsApp: ChatApp | null;
     smsAccount: Account | null;
     mailbox: Mailbox | null;
@@ -47,6 +50,7 @@ export default function Messaging(props: Props) {
             <Telegram {...props} />
             <Slack {...props} />
             <Whatsapp {...props} />
+            <Teams {...props} />
             <Sms {...props} />
             <Email {...props} />
         </div>
@@ -152,6 +156,43 @@ function Whatsapp({ whatsappApp: app, whatsappAccount, managesBot }: Props) {
                     open={app !== null && (app.problem !== null || app.callback?.works === false)}
                 >
                     <WhatsappSetup key={app?.number ?? 'none'} app={app} />
+                </Setup>
+            )}
+        </Channel>
+    );
+}
+
+function Teams({ teamsApp: app, teamsAccount, managesBot }: Props) {
+    return (
+        <Channel
+            name="Microsoft Teams"
+            about="Write to a nano in Teams at work. It’s the same chat as here. When it needs a yes or no, you get a link back to the app. What you write goes through Microsoft’s servers, and your company may be able to read it."
+            isSetUp={app !== null}
+            managed={managesBot}
+        >
+            {app && teamsAccount && (
+                <LinkedAccount
+                    where="in Teams"
+                    url="/settings/messaging/apps/teams/account"
+                    address={app.address}
+                    bot="Nanocrew"
+                    account={teamsAccount}
+                />
+            )}
+            {app && !teamsAccount && (
+                <LinkChat
+                    url="/settings/messaging/apps/teams/code"
+                    open={(message) => `${app.address}&message=${encodeURIComponent(message)}`}
+                    label="Open the chat in Teams"
+                    owner="Nanocrew"
+                />
+            )}
+            {managesBot && (
+                <Setup
+                    title={app ? 'Teams app' : 'Set up Teams'}
+                    open={Boolean(app?.problem || app?.callback?.works === false)}
+                >
+                    <TeamsSetup key={app ? 'set-up' : 'new'} app={app} />
                 </Setup>
             )}
         </Channel>

@@ -48,6 +48,8 @@ const TOO_LARGE: &str = "I can only take files up to 10 MB, so your nano didn’
 const NO_ROOM: &str = "This chat has no room for more files, so your nano didn’t get this message. All the files in \
     it can be up to 1 GB together.";
 const ELSEWHERE: &str = "I can only take files that are uploaded here, so your nano didn’t get this message.";
+const ONLY_PICTURES: &str =
+    "I can only take pictures here, so your nano didn’t get this message. Send other files in the app.";
 const NO_PICTURES: &str = "I can’t take pictures by text message, so your nano didn’t get this one.";
 const UNREADABLE: &str = "I can’t read this kind of message yet. Send text or files.";
 const TOO_LONG: &str =
@@ -59,6 +61,7 @@ fn help(kind: ChatKind) -> String {
     match kind {
         ChatKind::Slack => format!("{HELP} To use a skill, type a space before the slash."),
         ChatKind::Whatsapp => HELP.to_owned(),
+        ChatKind::Teams => HELP.replace("files", "pictures"),
         // Each character costs, and `stop` and `help` belong to the carriers...
         ChatKind::Sms => "Text your nano here. “switch” shows who can answer, “halt” stops the work, “commands” \
             shows this. It can only be unlinked in the app."
@@ -142,11 +145,11 @@ pub async fn receive(app: &ChatApp, message: &Incoming) -> laravel::Result<()> {
             .await?;
 
         if let Some(mut account) = accounts::by_sender(kind, &message.sender).await?
-            && (account.chat == message.chat || kind == ChatKind::Whatsapp)
+            && (account.chat == message.chat || matches!(kind, ChatKind::Whatsapp | ChatKind::Teams))
             && !is_later(&account.read_up_to, &message.moment)
         {
             update!(account {
-                // Someone can hide their number later, and is written to by another name then...
+                // WhatsApp lets people hide their number later, and Teams moves chats to other servers...
                 chat: message.chat.clone(),
                 read_up_to: message.moment.clone(),
             })
@@ -617,10 +620,10 @@ async fn deliver(desk: &Desk<'_>, row: &Row, account: &ChatAccount, message: &In
 
     for file in &message.files {
         let Some(address) = &file.address else {
-            return refuse(if desk.app.kind == ChatKind::Sms {
-                NO_PICTURES
-            } else {
-                ELSEWHERE
+            return refuse(match desk.app.kind {
+                ChatKind::Sms => NO_PICTURES,
+                ChatKind::Teams => ONLY_PICTURES,
+                _ => ELSEWHERE,
             })
             .await;
         };

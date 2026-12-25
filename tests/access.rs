@@ -7,11 +7,11 @@ use app::actions::tasks::Change;
 use app::actions::{groups, invites, lists, members, readings, spaces, tasks, voice};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
-    ApprovalRule, Block, Can, ChatAccount, ChatKind, Effect, FieldKind, Goal, GroupMessage, IncomingMail, MailAccount,
-    McpServer, Memory, ModelConnection, Nano, NanoPicture, Page, PagePicture, PageRevision, Passkey, Pause, Provider,
-    PushSubscription, QueuedMessage, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, Screenshot,
-    SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus,
-    TelegramAccount, Trigger, Upload, User, WaitingMail,
+    ApprovalRule, Block, Can, ChatAccount, ChatApp, ChatKind, Effect, FieldKind, Goal, GroupMessage, IncomingMail,
+    MailAccount, McpServer, Memory, ModelConnection, Nano, NanoPicture, Page, PagePicture, PageRevision, Passkey,
+    Pause, Provider, PushSubscription, QueuedMessage, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run,
+    Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart,
+    TaskStatus, TelegramAccount, Trigger, Upload, User, WaitingMail,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -228,6 +228,8 @@ const ROUTES: &[(&str, Who)] = &[
     ("DELETE /settings/messaging/bot", Installer),
     ("PUT /settings/messaging/apps/slack", Installer),
     ("PUT /settings/messaging/apps/whatsapp", Installer),
+    ("PUT /settings/messaging/apps/teams", Installer),
+    ("GET /settings/messaging/apps/teams/package", Installer),
     ("PUT /settings/messaging/apps/sms", Installer),
     ("DELETE /settings/messaging/apps/{chat_app}", Installer),
     ("POST /settings/messaging/apps/{chat_app}/code", SignedIn),
@@ -268,6 +270,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /api/telegram", Anyone),
     ("GET /api/whatsapp", Anyone),
     ("POST /api/whatsapp", Anyone),
+    ("POST /api/teams", Anyone),
     ("POST /spaces", SignedIn),
     ("POST /spaces/{space}/memories", Members),
     ("POST /spaces/{space}/open", Members),
@@ -851,6 +854,16 @@ async fn whoever_runs_the_install_gets_in(app: Application) -> laravel::Result<(
     let world = World::new().await?;
     // They can only share an app of their own...
     RegisteredApp::query().update().user_id(Some(first.id)).await?;
+    // There's only something to download once it's set up...
+    create!(ChatApp {
+        kind: ChatKind::Teams,
+        workspace: "crew",
+        workspace_name: "Crew",
+        app: "crew",
+        bot: "crew",
+        encrypted_tokens: "",
+    })
+    .await?;
     let mut wrong = Vec::new();
 
     for (route, _) in ROUTES.iter().filter(|(_, who)| *who == Installer) {

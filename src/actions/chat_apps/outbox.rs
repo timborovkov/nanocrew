@@ -83,7 +83,7 @@ async fn deliver(app: &ChatApp, api: &Api, mut message: ChatOutgoing, now: Times
             message.delete().await?;
 
             // Slack says on its line whether all is well. Here, only this does...
-            if app.kind == ChatKind::Whatsapp && app.problem.is_some() {
+            if matches!(app.kind, ChatKind::Whatsapp | ChatKind::Teams) && app.problem.is_some() {
                 setup::note(app.kind, None).await?;
             }
         }

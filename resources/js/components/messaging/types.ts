@@ -21,7 +21,8 @@ export interface ChatApp {
 /** How an app that calls this server gets here, for whoever set it up. */
 export interface Callback {
     address: string;
-    token: string;
+    /** What it says to prove that it's this server, for an app that wants that. */
+    token: string | null;
     /** Whether anything came from there yet. */
     works: boolean;
 }
