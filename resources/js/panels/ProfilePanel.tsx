@@ -193,7 +193,7 @@ function Notifications({ nano }: { nano: Nano }) {
     return (
         <Field
             label="Notifications"
-            hint="Never about a chat you’re looking at. Turn them on in Settings, under Notifications."
+            hint="Never about a chat you’re looking at. Turn them on in Settings, under General."
         >
             {(control) => (
                 <Select

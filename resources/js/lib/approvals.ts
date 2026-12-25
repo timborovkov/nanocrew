@@ -214,7 +214,7 @@ export function offered(offer: Offer, services: Service[]): { name: string; scop
 
     return {
         name: `${tool} on ${name}`,
-        scope: `Every nano that can use ${name} can use this tool (${call}) without asking, with any inputs. That also counts when a nano that can’t use it asks one that can. It asks again if the tool changes. You can undo this in Settings, under Connections.`,
+        scope: `Every nano that can use ${name} can use this tool (${call}) without asking, with any inputs. That also counts when a nano that can’t use it asks one that can. It asks again if the tool changes. You can undo this in Settings, under Apps.`,
     };
 }
 

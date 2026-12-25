@@ -21,7 +21,7 @@ export default function NewApi() {
                 href="/settings/connections"
                 className={buttonVariants({ variant: 'ghost', size: 'sm', className: '-ml-2.5' })}
             >
-                <ArrowLeftIcon /> Connections
+                <ArrowLeftIcon /> Apps
             </Link>
             <h2 id="new-api" className="text-heading3 font-medium">
                 Add an API

@@ -1,5 +1,5 @@
 import { Combobox } from '@base-ui/react/combobox';
-import { Head, router, usePage } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import { CheckIcon, ChevronDownIcon } from 'lucide-react';
 import { useState } from 'react';
 
@@ -36,7 +36,6 @@ export default function Timezone() {
 
     return (
         <section aria-labelledby="timezone">
-            <Head title="Timezone" />
             <h2 id="timezone" className="mb-1 text-heading3 font-medium">
                 Timezone
             </h2>

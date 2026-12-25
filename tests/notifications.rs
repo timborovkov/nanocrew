@@ -383,9 +383,32 @@ async fn nothing_is_sent_about_a_deleted_nano(app: Application) -> laravel::Resu
 }
 
 #[laravel::test]
+async fn links_to_what_is_in_the_general_settings_now_still_work(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    for (old, new) in [
+        ("/settings/appearance", "/settings/general"),
+        ("/settings/timezone", "/settings/general#timezone"),
+        ("/settings/notifications", "/settings/general#notifications"),
+    ] {
+        app.get(old).acting_as(&user).await.assert_redirect_to(new);
+    }
+
+    for page in ["/settings", "/settings/general"] {
+        app.get(page)
+            .acting_as(&user)
+            .await
+            .assert_inertia()
+            .component("Settings/General");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn keys_from_another_app_key_are_replaced(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    app.get("/settings/notifications").acting_as(&user).await.assert_ok();
+    app.get("/settings/general").acting_as(&user).await.assert_ok();
     subscribe(&app, &user).await?;
     let mut key = PushKey::query().first_or_fail().await?;
     update!(key {
@@ -393,7 +416,7 @@ async fn keys_from_another_app_key_are_replaced(app: Application) -> laravel::Re
     })
     .await?;
 
-    app.get("/settings/notifications")
+    app.get("/settings/general")
         .acting_as(&user)
         .await
         .assert_ok()
@@ -484,12 +507,12 @@ async fn people_only_reach_their_own_browsers(app: Application) -> laravel::Resu
     let url = format!("/settings/notifications/devices/{}", device.id);
 
     app.delete(&url).acting_as(&other).await.assert_not_found();
-    app.get("/settings/notifications")
+    app.get("/settings/general")
         .acting_as(&other)
         .await
         .assert_dont_see("Firefox on Linux");
     // The address is all it takes to reach the browser, so the page never has it...
-    app.get("/settings/notifications")
+    app.get("/settings/general")
         .acting_as(&user)
         .await
         .assert_see("Firefox on Linux")

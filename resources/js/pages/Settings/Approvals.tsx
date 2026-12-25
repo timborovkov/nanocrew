@@ -50,13 +50,23 @@ export default function Approvals({
                 <h2 id="checking-model" className="mb-1 text-heading3 font-medium">
                     Checking model
                 </h2>
-                <p className="mb-4 text-body text-muted-foreground">
-                    Checks actions on Auto. It gets what you wrote, the action, any memory entry it
-                    changes, and the nano’s name, role and instructions, even if it’s from another
-                    provider. For a routine, it also gets its instruction and what a webhook sent.
-                    The nano may have put things it read in the action. Without a checking model,
-                    you’re asked.
+                <p className="mb-2 text-body text-muted-foreground">
+                    Checks actions on Auto, so you aren’t asked about each. Without one, you are.
                 </p>
+                <details className="mb-4 text-body-sm text-muted-foreground">
+                    <summary className="w-fit cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                        What’s sent to it, also if it’s from another provider
+                    </summary>
+                    <ul className="mt-2 list-disc space-y-1 pl-5">
+                        <li>What you wrote.</li>
+                        <li>
+                            The action, and any memory entry it changes. The nano may have put
+                            things it read in the action.
+                        </li>
+                        <li>The nano’s name, role and instructions.</li>
+                        <li>For a routine, its instruction and what a webhook sent.</li>
+                    </ul>
+                </details>
                 <ModelPicker
                     label="Model"
                     url="/settings/approval-model"
@@ -74,7 +84,7 @@ export default function Approvals({
                     These count for all your nanos. A block wins in every mode. Tools of connected
                     services have their rules in{' '}
                     <Link href="/settings/connections" className="text-link hover:underline">
-                        Connections
+                        Apps
                     </Link>
                     .
                 </p>

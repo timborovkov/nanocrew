@@ -3,6 +3,9 @@ import { useId } from 'react';
 import { MonitorIcon, MoonIcon, SunIcon } from 'lucide-react';
 
 import InstallApp from '@/components/InstallApp';
+import Notifications from '@/components/settings/Notifications';
+import type { NotificationsProps } from '@/components/settings/Notifications';
+import Timezone from '@/components/settings/Timezone';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useFolding } from '@/lib/folding';
@@ -15,16 +18,20 @@ const LOOKS = {
     dark: { label: 'Dark', Icon: MoonIcon },
 };
 
-export default function Appearance() {
+export default function General(props: NotificationsProps) {
     const [theme, setTheme] = useTheme();
 
     return (
         <div className="space-y-8">
-            <Head title="Appearance" />
+            <Head title="General" />
             <Theme theme={theme} onChange={setTheme} />
             <Folding />
-            <section>
-                <h2 className="mb-1 text-heading3 font-medium">On this device</h2>
+            <Timezone />
+            <Notifications {...props} />
+            <section aria-labelledby="install">
+                <h2 id="install" className="mb-1 text-heading3 font-medium">
+                    On this device
+                </h2>
                 <p className="mb-3 text-body text-muted-foreground">
                     Install Nanocrew to open it like any other app, in a window of its own.
                 </p>

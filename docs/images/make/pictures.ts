@@ -389,7 +389,7 @@ async function plan(mara: Person, path: string, task: (typeof TASKS)[number]) {
 /** Wait until every nano is done or needs an answer. */
 async function settle(person: Person) {
     for (let quiet = 0, tries = 0; quiet < 3; tries++) {
-        const { crew, groups } = await person.props<Crew>('/settings/appearance');
+        const { crew, groups } = await person.props<Crew>('/settings/general');
         const isBusy =
             crew.some(({ status }) => status === 'working') ||
             groups.some(({ working }) => working);

@@ -1,6 +1,6 @@
 # Choose where computers run
 
-Settings, under Computers, says where every nano on the install has its computer: in Docker on this machine, which is the default and costs nothing extra, or at a provider. Only the first account sees that page. Until something is chosen there, the server's configuration decides.
+Settings, under Server, says where every nano on the install has its computer: in Docker on this machine, which is the default and costs nothing extra, or at a provider. Only the first account sees that page. Until something is chosen there, the server's configuration decides.
 
 | Place                  | Good for                                    | Sleeps after    | What it costs                                                   |
 | ---------------------- | ------------------------------------------- | --------------- | --------------------------------------------------------------- |
@@ -27,13 +27,13 @@ Remove the old computers on the same page when you don't need them. A provider m
 
 ## E2B
 
-Enter an API key from [E2B](https://e2b.dev) in Settings, under Computers. Connecting makes a template called `nanocrew-docker-1` in your E2B account, which takes a few minutes the first time. It stays there when you disconnect, and you can delete it once no nano has a computer at E2B.
+Enter an API key from [E2B](https://e2b.dev) in Settings, under Server. Connecting makes a template called `nanocrew-docker-1` in your E2B account, which takes a few minutes the first time. It stays there when you disconnect, and you can delete it once no nano has a computer at E2B.
 
 E2B also pauses a machine that has been awake for an hour on the free plan, or a day on others, even in the middle of a command.
 
 ## Daytona
 
-At [Daytona](https://www.daytona.io), make an API key that may write and delete sandboxes and snapshots, and enter it in Settings, under Computers. Connecting makes a snapshot called `nanocrew-docker-1` in your Daytona account, which can take a few minutes. It stays there when you disconnect, and you can delete it once no nano has a computer at Daytona.
+At [Daytona](https://www.daytona.io), make an API key that may write and delete sandboxes and snapshots, and enter it in Settings, under Server. Connecting makes a snapshot called `nanocrew-docker-1` in your Daytona account, which can take a few minutes. It stays there when you disconnect, and you can delete it once no nano has a computer at Daytona.
 
 Each machine has 2 processors, 4 GB of memory and a 10 GB disk. The tier of your account limits how many can be awake at once. Below tier 3, machines only reach the sites on [Daytona's list](https://www.daytona.io/docs/en/network-limits), also when `SANDBOX_NETWORK` gives nanos the internet.
 

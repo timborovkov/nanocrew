@@ -739,7 +739,7 @@ impl Refused {
 
         match self.status {
             0 => "Couldn't reach Daytona. Try again.".to_owned(),
-            401 => "Daytona doesn't take the key any more. Replace it in Settings, under Computers.".to_owned(),
+            401 => "Daytona doesn't take the key any more. Replace it in Settings, under Server.".to_owned(),
             429 => "Daytona wants fewer requests. Try again in a few minutes.".to_owned(),
             _ if self.is_over_limit() => {
                 format!("The account has as much going as its tier at Daytona allows. It said: {said}")
@@ -759,7 +759,7 @@ impl Refused {
 
 fn no_snapshot() -> laravel::Error {
     unavailable(
-        "the snapshot Nanocrew made at Daytona is gone. Enter the key again in Settings, under Computers, to make a \
+        "the snapshot Nanocrew made at Daytona is gone. Enter the key again in Settings, under Server, to make a \
          new one",
     )
 }

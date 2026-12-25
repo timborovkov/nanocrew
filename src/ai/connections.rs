@@ -148,7 +148,7 @@ impl Connections {
         } else {
             format!(
                 " There are more tools than you have room for, so some were left out: {}. If you need one of \
-                 those, tell your owner. They can block tools you don't need, in Settings under Connections.",
+                 those, tell your owner. They can block tools you don't need, in Settings under Apps.",
                 left_out.join(", ")
             )
         };
@@ -346,7 +346,7 @@ impl Line {
 fn explain(failure: &Failure, name: &str) -> String {
     match failure {
         Failure::NeedsSignIn => {
-            format!("{name} needs your owner to sign in again, in Settings under Connections. Tell them.")
+            format!("{name} needs your owner to sign in again, in Settings under Apps. Tell them.")
         }
         Failure::TimedOut | Failure::BrokeOff | Failure::TooLarge => format!(
             "{} It may still have done what you asked, so check before you try again.",

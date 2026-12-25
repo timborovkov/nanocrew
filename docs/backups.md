@@ -2,7 +2,7 @@
 
 ## Automatic backups
 
-Whoever runs the install, which is the first account, has a page for them: Settings, under Backups. They're off until you turn them on there. Choose the days, the time and how many to keep. The time goes by your timezone, and moves with it when you change that.
+Whoever runs the install, which is the first account, has a page for them: Settings, under Server > Backups. They're off until you turn them on there. Choose the days, the time and how many to keep. The time goes by your timezone, and moves with it when you change that.
 
 - **Back up now** makes one right away. Nanocrew and your nanos go on working.
 - If one was due while the server was off, it's made once after the start, however many were missed. If the server stops in the middle of one, it starts that over once.

@@ -825,7 +825,7 @@ impl Refused {
 
         match self.status {
             0 => "Couldn't reach E2B. Try again.".to_owned(),
-            401 => "E2B doesn't take the key any more. Replace it in Settings, under Computers.".to_owned(),
+            401 => "E2B doesn't take the key any more. Replace it in Settings, under Server.".to_owned(),
             402 | 403 => "E2B has blocked the account. Its credit may have run out, so look at the billing page \
                           there."
                 .to_owned(),
@@ -859,7 +859,7 @@ fn mark(name: &str) -> String {
 
 fn no_template() -> laravel::Error {
     unavailable(
-        "the template Nanocrew made at E2B is gone. Enter the key again in Settings, under Computers, to make a new \
+        "the template Nanocrew made at E2B is gone. Enter the key again in Settings, under Server, to make a new \
          one",
     )
 }

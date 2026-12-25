@@ -5,13 +5,20 @@ import type { ReactNode } from 'react';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { cn } from '@/lib/utils';
 
-/** The bar at the top of a page, with a way back to the sidebar on a phone. */
-export default function PageHeader({ children }: { children: ReactNode }) {
+interface Props {
+    children: ReactNode;
+    back?: { href: string; label: string };
+}
+
+const CREW = { href: '/', label: 'Back to your crew' };
+
+/** The bar at the top of a page. On a phone it has a way back, which is to the sidebar if nothing is closer. */
+export default function PageHeader({ children, back = CREW }: Props) {
     return (
         <header className="app-bar @container/header flex shrink-0 items-center gap-3 border-b px-4">
             <Link
-                href="/"
-                aria-label="Back to your crew"
+                href={back.href}
+                aria-label={back.label}
                 className={cn(
                     buttonVariants({ variant: 'ghost', size: 'icon' }),
                     '-ml-2 md:hidden',

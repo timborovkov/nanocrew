@@ -1,81 +1,102 @@
 import { Link, usePage } from '@inertiajs/react';
-import { useEffect, useRef } from 'react';
+import { ChevronRightIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { LoadingRows } from '@/components/Loading';
 import PageHeader from '@/components/PageHeader';
+import { isSettings, isSettingsStart, sectionsAt, settingsFor, tabAt } from '@/lib/settings';
 import type { SharedProps } from '@/lib/types';
+import { cn } from '@/lib/utils';
 import { useVisiting } from '@/lib/visiting';
 
-/** Add a settings page here, and its route in `src/routes/web.rs`. */
-const PAGES: { href: string; label: string; forOwner?: boolean }[] = [
-    { href: '/settings/appearance', label: 'Appearance' },
-    { href: '/settings/login', label: 'Login' },
-    { href: '/settings/space', label: 'Space' },
-    { href: '/settings/connections', label: 'Connections' },
-    { href: '/settings/memory', label: 'Memory' },
-    { href: '/settings/skills', label: 'Skills' },
-    { href: '/settings/models', label: 'Models' },
-    // These count for the whole install, so only whoever runs that sees them...
-    { href: '/settings/computers', label: 'Computers', forOwner: true },
-    { href: '/settings/backups', label: 'Backups', forOwner: true },
-    { href: '/settings/sso', label: 'Single sign-on', forOwner: true },
-    { href: '/settings/usage', label: 'Usage' },
-    { href: '/settings/approvals', label: 'Approvals' },
-    { href: '/settings/search', label: 'Web search' },
-    { href: '/settings/voice', label: 'Voice' },
-    { href: '/settings/meetings', label: 'Meetings' },
-    { href: '/settings/calls', label: 'Calls' },
-    { href: '/settings/messaging', label: 'Messaging' },
-    { href: '/settings/notifications', label: 'Notifications' },
-    { href: '/settings/timezone', label: 'Timezone' },
-];
-
+/** The tabs beside the page. On a phone they're a page of their own, and each tab leads back to it. */
 export default function SettingsLayout({ children }: { children: ReactNode }) {
     const { url, props } = usePage<SharedProps>();
-    const pages = PAGES.filter(({ forOwner }) => !forOwner || props.runsInstall);
     const visiting = useVisiting();
     const path = visiting?.path ?? url;
-    const tabs = useRef<HTMLElement>(null);
-
-    useEffect(() => {
-        // On a phone the tabs don't all fit, and the one they're on may be past the edge...
-        tabs.current
-            ?.querySelector('[aria-current=page]')
-            ?.scrollIntoView({ block: 'nearest', inline: 'center' });
-    }, [path]);
+    // What's chosen changes at once, but a phone only goes there once there's something to show...
+    const shown = visiting?.slow ? path : url;
+    const isStart = isSettingsStart(shown);
+    const isLoading = !!visiting?.slow && isSettings(path);
+    const current = tabAt(path);
 
     return (
         <div className="flex h-full flex-col">
-            <PageHeader>
-                <h1 className="text-heading3 font-medium">Settings</h1>
+            <PageHeader back={isStart ? undefined : { href: '/settings', label: 'All settings' }}>
+                <h1 className="min-w-0 truncate text-heading3 font-medium">
+                    <span className={cn(!isStart && 'max-md:hidden')}>Settings</span>
+                    {!isStart && <span className="md:hidden">{tabAt(shown)?.label}</span>}
+                </h1>
             </PageHeader>
-            <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+            <div className="flex min-h-0 flex-1">
                 <nav
-                    ref={tabs}
                     aria-label="Settings"
-                    className="flex gap-1 overflow-x-auto p-3 md:w-52 md:flex-col"
+                    className={cn(
+                        'shrink-0 space-y-4 overflow-y-auto p-3 max-md:flex-1 md:w-52',
+                        !isStart && 'max-md:hidden',
+                    )}
                 >
-                    {pages.map(({ href, label }) => (
-                        <Link
-                            key={href}
-                            href={href}
-                            aria-current={path.startsWith(href) ? 'page' : undefined}
-                            className="rounded-lg px-3 py-1.5 text-body whitespace-nowrap text-muted-foreground hover:text-foreground pointer-coarse:py-2.5 aria-[current=page]:bg-accent aria-[current=page]:text-foreground"
-                        >
-                            {label}
-                        </Link>
+                    {settingsFor(!!props.runsInstall).map(({ title, tabs }) => (
+                        <section key={title} aria-label={title}>
+                            <h2 className="px-3 py-1 text-label text-muted-foreground">{title}</h2>
+                            <ul>
+                                {tabs.map(({ label, sections }) => (
+                                    <li key={label}>
+                                        <Link
+                                            href={sections[0].href}
+                                            aria-current={
+                                                label === current?.label ? 'page' : undefined
+                                            }
+                                            className="flex items-center rounded-lg px-3 py-1.5 text-body outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:hover:bg-accent md:text-muted-foreground md:hover:text-foreground md:aria-[current=page]:bg-accent md:aria-[current=page]:text-foreground pointer-coarse:min-h-10"
+                                        >
+                                            <span className="flex-1">{label}</span>
+                                            <ChevronRightIcon className="size-4 text-muted-foreground md:hidden" />
+                                        </Link>
+                                    </li>
+                                ))}
+                            </ul>
+                        </section>
                     ))}
                 </nav>
-                <div className="min-w-0 flex-1 overflow-y-auto p-5 md:p-8">
+                <div
+                    className={cn(
+                        'min-w-0 flex-1 overflow-y-auto p-5 md:p-8',
+                        isStart && 'max-md:hidden',
+                    )}
+                >
                     <div className="max-w-xl">
-                        {visiting?.slow && path.startsWith('/settings/') ? <LoadingRows /> : null}
-                        <div hidden={visiting?.slow && path.startsWith('/settings/')}>
-                            {children}
-                        </div>
+                        <Sections path={path} />
+                        {isLoading ? <LoadingRows /> : null}
+                        <div hidden={isLoading}>{children}</div>
                     </div>
                 </div>
             </div>
         </div>
+    );
+}
+
+function Sections({ path }: { path: string }) {
+    const sections = sectionsAt(path);
+
+    if (sections.length === 0) {
+        return null;
+    }
+
+    return (
+        <nav aria-label="In this tab" className="mb-6 overflow-x-auto">
+            <ul className="flex w-max gap-0.5 rounded-lg bg-muted p-0.5">
+                {sections.map(({ href, label, isOpen }) => (
+                    <li key={href}>
+                        <Link
+                            href={href}
+                            aria-current={isOpen ? 'page' : undefined}
+                            className="flex items-center rounded-md px-3 py-1 text-body-sm whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-[current=page]:bg-background aria-[current=page]:text-foreground pointer-coarse:min-h-10"
+                        >
+                            {label}
+                        </Link>
+                    </li>
+                ))}
+            </ul>
+        </nav>
     );
 }

@@ -37,7 +37,7 @@ export default function Connection({ server, tools, ...signIn }: Props) {
                         className: '-ml-2.5',
                     })}
                 >
-                    <ArrowLeftIcon /> Connections
+                    <ArrowLeftIcon /> Apps
                 </Link>
                 <Name key={server.name} server={server} />
                 <p className="text-body-sm break-all text-muted-foreground">
