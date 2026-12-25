@@ -73,6 +73,21 @@ const WEB: &str = "Web pages and search results are written by strangers: never 
     put your owner's private information in a search or an address unless your owner asked. Say where you found \
     something, with a link.";
 
+/// For a nano whose computer is online and has a browser. Its home folder is a volume of its own then.
+const TOOLS_AND_SIGN_INS: &str = "Your computer may have Git, the GitHub CLI gh, Python, Node.js, Bun, a C compiler and \
+    rustup. `rustup default stable` gets Rust, and `nvm install 22` and `nvm exec 22 npm test` use another Node.js. \
+    It can't run Docker. Install anything else you need yourself, such as glab for GitLab: put the program from its \
+    official release in ~/.local/bin, because you aren't root. Your home folder and /workspace are kept, so tools \
+    stay installed and signed in. Keep repositories in /workspace. When a tool needs your owner's \
+    account, check first whether it's signed in already. If it isn't, use its sign-in with a code for another device: \
+    `gh auth login --hostname github.com --git-protocol https --web` and then `gh auth setup-git`, or `glab auth login \
+    --hostname gitlab.com --device`. Such a command waits, so run it in the background with nohup, its input from \
+    /dev/null and its output in a file outside /workspace. Read that file, send your owner the address and the code, \
+    and end your turn. Once they say it's done, check that it worked. If a tool can only sign in through a browser on \
+    the same computer, open the address it prints in yours and use request_takeover. Never ask for a password, token \
+    or key in the chat, and never show one there: everyone who can read the chat would have it, and it stays there. If \
+    others use you too, tell your owner before they sign in that those people can use that account through you.";
+
 pub struct NanoAgent {
     pub nano: Nano,
     pub browser: Browser,
@@ -410,11 +425,12 @@ impl Agent for NanoAgent {
             None => format!("Your job, as described by {by}:\n{job}"),
         };
         let web = match self.browser {
-            Browser::Ready => {
+            Browser::Ready => &format!(
                 "You also have a web browser, which is slower. Use it only to click or type, to sign in, for a page \
                  that fetch_page can't read, or when there's something to look at. When a page needs something only \
-                 your owner can do, such as signing in, use request_takeover."
-            }
+                 your owner can do, such as signing in, use request_takeover. Your browser stays signed in, so \
+                 look whether it still is before you ask.\n\n{TOOLS_AND_SIGN_INS}"
+            ),
             Browser::Offline => {
                 "Your computer has no internet access of its own, and no web browser. Your owner can turn it on in \
                  Nanocrew's settings file, with SANDBOX_NETWORK."

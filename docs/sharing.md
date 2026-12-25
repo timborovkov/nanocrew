@@ -4,7 +4,7 @@ Everyone has a space of their own, with its nanos, groups, chats and memory. In 
 
 ## What others can see
 
-- Everyone in a space can use its nanos, and see their chats, files and what their browsers are signed in to.
+- Everyone in a space can use its nanos, and see their chats, files and what their browsers and tools are signed in to.
 - Everyone keeps their own keys, connected services, skills and rules. A nano works with those of the person who wrote to it, and only that person can answer what it asks.
 - What someone writes goes to the AI provider of whoever the nano works for next.
 - Memory is per space. What a nano saves for one person, it also sees when it works for the others, marked as someone else's.
