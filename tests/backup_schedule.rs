@@ -977,7 +977,8 @@ async fn a_restored_install_goes_on_backing_up() -> laravel::Result<()> {
     let inside = Command::new("tar").arg("--list").arg("--file").arg(&newest).output()?;
     let inside = String::from_utf8_lossy(&inside.stdout).into_owned();
     assert!(!inside.contains("nanocrew-") && !inside.contains("backups"), "{inside}");
-    assert!(size < 2 * fs::metadata(install.at("app/database.sqlite"))?.len() + 1_000_000);
+    // With an older one inside, it would hold the database twice...
+    assert!(size < 2 * fs::metadata(unpacked.join("database.sqlite"))?.len());
 
     let mut new = Install::empty().await?;
     new.app
