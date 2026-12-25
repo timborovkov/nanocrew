@@ -14,12 +14,14 @@ use crate::actions::marks::Mark;
 use crate::actions::places;
 use crate::actions::uploads::{self, Kept, Sent};
 use crate::actions::{deliveries, groups};
-use crate::models::{Exchange, ExchangeStatus, GroupMessage, Nano, Run, RunStatus, SharedFile, Trigger, Upload};
+use crate::models::{
+    ChatId, Exchange, ExchangeStatus, GroupMessage, Nano, Run, RunStatus, SharedFile, Trigger, Upload,
+};
 use crate::services::feed::Feed;
 use crate::services::hidden;
 use crate::services::sandbox::{Sandbox, plain_path};
 
-/// How many files go along with one request or answer, and how many one run gives a group.
+/// How many files go along with one request or answer, and how many a nano gives a group for one request.
 pub const MAX_FILES: usize = 10;
 
 /// How large they may be together. One can be as large as whatever a nano can save.
@@ -326,7 +328,7 @@ async fn give_to_group(
     message: Option<&str>,
 ) -> laravel::Result<Given> {
     let mut copies = copy(nano, paths, &Shelf::of_group(group_id).await?).await?;
-    let again = given_before(run_id, &copies).await?;
+    let again = given_before(&Run::find_or_fail(run_id).await?, &copies).await?;
 
     // After a restart it may not know that it did...
     for copy in copies.0.extract_if(.., |copy| again.contains(&copy.source)) {
@@ -344,20 +346,20 @@ async fn give_to_group(
     let saved = db::transaction(async |_tx| {
         let run = still_running(run_id).await?;
 
-        if groups::present(nano, Some(group_id)).await?.is_none() {
+        if groups::present(nano, ChatId::Group(group_id)).await?.is_none() {
             return Err(laravel::abort_with(410, "You aren't in this group any more."));
         }
 
         // Counted here, where no other call can come in between...
-        let before = given_in(run_id).await?;
+        let before = given_for(&run).await?;
         let bytes: u64 = before.iter().map(|file| file.size).sum();
 
         if before.len() + copies.0.len() > MAX_FILES || bytes + copies.bytes() > MAX_TOGETHER {
             return Err(laravel::abort_with(
                 422,
                 format!(
-                    "In one turn, you can give a group at most {MAX_FILES} files and {} MB together. You gave {} so \
-                     far, with {} MB. Pack the rest into one file if it fits, or leave it for your next turn.",
+                    "For one request, you can give a group at most {MAX_FILES} files and {} MB together. You gave {} so \
+                     far, with {} MB. Pack the rest into one file if it fits, or leave it for the next request.",
                     MAX_TOGETHER >> 20,
                     before.len(),
                     bytes.div_ceil(1 << 20)
@@ -414,21 +416,53 @@ pub fn listed<'a>(names: impl Iterator<Item = &'a str>) -> String {
     names.collect::<Vec<_>>().join(", ")
 }
 
-/// What a run gave its group so far.
-async fn given_in(run_id: u64) -> laravel::Result<Vec<SharedFile>> {
+/// What a nano gave its group so far for the request that a run belongs to. Each report of a subagent is a run of
+/// its own, so starting some doesn't get around the limit.
+async fn given_for(run: &Run) -> laravel::Result<Vec<SharedFile>> {
+    let mut run_ids = vec![run.id];
+
+    if !run.chain.is_empty() {
+        run_ids = Run::query()
+            .filter(Run::nano_id.eq(run.nano_id))
+            .filter(Run::chain.eq(run.chain.clone()))
+            .filter(Run::group_id.eq(run.group_id))
+            .pluck(Run::id)
+            .await?;
+    }
+
     SharedFile::query()
-        .filter(SharedFile::run_id.eq(run_id))
+        .filter(SharedFile::run_id.is_in(run_ids))
         .filter(SharedFile::group_message_id.is_not_null())
         .order_by(SharedFile::id.asc())
         .get()
         .await
 }
 
-/// Which of these a run already gave the group as they are.
-async fn given_before(run_id: u64, copies: &Copies) -> laravel::Result<HashSet<String>> {
+/// Which nano gave the files of these messages in a group, and for which request, by run.
+pub async fn requests_of(messages: Vec<u64>) -> laravel::Result<HashMap<u64, (u64, String)>> {
+    let files = of_messages(messages).await?;
+    let ids: Vec<u64> = files.iter().filter_map(|file| file.run_id).collect();
+    let runs = Run::query().filter(Run::id.is_in(ids)).get().await?;
+
+    Ok(runs
+        .into_iter()
+        .map(|run| {
+            let chain = if run.chain.is_empty() {
+                run.id.to_string()
+            } else {
+                run.chain
+            };
+
+            (run.id, (run.nano_id, chain))
+        })
+        .collect())
+}
+
+/// Which of these a nano already gave the group as they are, for this request.
+async fn given_before(run: &Run, copies: &Copies) -> laravel::Result<HashSet<String>> {
     let mut latest: HashMap<String, SharedFile> = HashMap::new();
 
-    for file in given_in(run_id).await? {
+    for file in given_for(run).await? {
         latest.insert(file.source.clone(), file);
     }
 

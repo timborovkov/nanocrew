@@ -96,13 +96,14 @@ Look here before you make one. Controls are in `components/ui/`, the others besi
 
 ### A chat
 
-| Part       | What it's for                                             |
-| ---------- | --------------------------------------------------------- |
-| `Message`  | One message, its bubbles and its copy button              |
-| `ToolLine` | One line for something done, which opens to show the rest |
-| `ChatCard` | Something that waits for its owner, or an artifact        |
-| `Speaker`  | Whose words follow, where more than one nano talks        |
-| `Timeline` | The part that scrolls                                     |
+| Part           | What it's for                                                              |
+| -------------- | -------------------------------------------------------------------------- |
+| `Message`      | One message, its bubbles and its copy button                               |
+| `ToolLine`     | One line for something done, which opens to show the rest                  |
+| `ChatCard`     | Something that waits for its owner, or an artifact                         |
+| `SubagentLine` | A subagent, what it does now, and how to stop it. It opens beside the chat |
+| `Speaker`      | Whose words follow, where more than one nano talks                         |
+| `Timeline`     | The part that scrolls                                                      |
 
 The card of an artifact shows how it starts. While that artifact is open beside the chat, it's only its title and a line, so nothing is there twice.
 

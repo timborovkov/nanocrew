@@ -4,15 +4,18 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, group_chats, groups, memories, nano_choices, routine_cards, routine_runs, routines, runs};
+use app::actions::{
+    approvals, chats, group_chats, groups, memories, nano_choices, routine_cards, routine_runs, routines, runs,
+    subagents,
+};
 use app::ai::{MAX_STEPS, NanoAgent};
 use app::models::{
-    Exchange, ExchangeStatus, GroupMessage, MessageRequest, ModelConnection, Nano, Provider, PushMessage, Run,
-    RunStatus, TelegramAccount, TelegramOutgoing, Trigger, UsageRecord, User,
+    ApprovalMode, Effect, Exchange, ExchangeStatus, GroupMessage, MessageRequest, ModelConnection, Nano, Provider,
+    PushMessage, RuleKind, Run, RunStatus, Subagent, TelegramAccount, TelegramOutgoing, Trigger, UsageRecord, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{join, owner, space_of};
+use app::testing::{hand_off, join, owner, space_of};
 use laravel::ai::{Agent, AgentFake, Reply, Usage};
 use laravel::db;
 use laravel::http::client::{self, Request};
@@ -949,6 +952,57 @@ async fn a_member_of_a_group_answers_at_its_limit(app: Application) -> laravel::
 }
 
 #[laravel::test]
+async fn a_subagents_limit_is_not_the_nanos_in_a_group(app: Application) -> laravel::Result<()> {
+    let (mut user, ada) = nano(true).await?;
+    let scout = scout(&user).await?;
+    notify(&app, &mut user).await?;
+    let group = groups::start(space_of(&user), &user, "Launch", &[ada.id, scout.id])
+        .await?
+        .expect("a group");
+    let runner = laravel::resolve::<Runner>().await?;
+    let _fake = NanoAgent::fake().reply("All sorted.").prevent_stray_prompts();
+
+    let held = runner.reserve(ada.id);
+    groups::post(&group, &user, "@Ada sort my files", &[ada.id])
+        .await?
+        .expect("sent");
+    let asked = Run::query().order_by(Run::id.desc()).first_or_fail().await?;
+    let subagent = create!(Subagent {
+        nano_id: ada.id,
+        user_id: user.id,
+        group_id: group.id,
+        conversation_id: "its own",
+        name: "Research",
+    })
+    .await?;
+    create!(Run {
+        nano: &ada,
+        user_id: user.id,
+        group_id: group.id,
+        subagent_id: subagent.id,
+        trigger: Trigger::Subagent,
+        status: RunStatus::Completed,
+        prompt: "Look",
+        prompt_saved: true,
+        attempts: 1_u32,
+        chain: asked.chain,
+        reached_limit: true,
+    })
+    .await?;
+    app.travel(2.minutes());
+    drop(held);
+    runs::start(&ada).await?;
+    settle(&ada).await?;
+
+    assert_eq!(
+        notices().await?.last().expect("a notice")["title"],
+        json!("Ada in Launch: done")
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn words_that_broke_off_at_the_limit_show_in_a_group(app: Application) -> laravel::Result<()> {
     let (user, ada) = nano(true).await?;
     let scout = scout(&user).await?;
@@ -1170,7 +1224,89 @@ async fn the_note_for_the_owner_never_goes_to_the_asker(app: Application) -> lar
 }
 
 #[laravel::test]
-async fn a_helper_at_its_limit_is_unfinished(app: Application) -> laravel::Result<()> {
+async fn a_subagent_is_only_told_about_tools_it_has(app: Application) -> laravel::Result<()> {
+    let rule = |tool| (RuleKind::Tool, tool, Effect::Allow);
+
+    for (rules, has, says_so) in [
+        (
+            vec![],
+            vec!["list_files", "read_file", "web_search"],
+            "You can't open pages",
+        ),
+        (
+            vec![rule("run_command"), rule("fetch_page")],
+            vec!["list_files", "read_file", "run_command", "web_search", "fetch_page"],
+            "fetch_page to read a page",
+        ),
+        (
+            vec![(RuleKind::Tool, "web_search", Effect::Ask)],
+            vec!["list_files", "read_file"],
+            "You can't look anything up",
+        ),
+    ] {
+        let (user, nano) = nano(false).await?;
+        nano_choices::set_mode(&nano, &user, Some(ApprovalMode::Ask)).await?;
+        for (kind, value, effect) in rules {
+            approvals::set_rule(&user, kind, value, effect).await?;
+        }
+        connect(&user, &nano).await?;
+        app.swap(Sandbox::fake_with_browser());
+        let start = json!({ "name": "One", "task": "Look" });
+        let (_provider, requests) = provider(vec![
+            calls(1, "start_subagent", &start),
+            says("On it."),
+            says("Nothing."),
+            says("Nothing found."),
+        ]);
+        runs::enqueue(&nano, &user, Trigger::Message, "Go").await?;
+        settle(&nano).await?;
+
+        let requests = requests.lock().expect("lock").clone();
+        let of_subagent = |request: &&Value| request["system"].to_string().contains("You are a subagent of");
+        let own = requests.iter().find(of_subagent).expect("its request");
+        let mut names: Vec<_> = own["tools"]
+            .as_array()
+            .expect("tools")
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        let mut has = has.clone();
+        names.sort_unstable();
+        has.sort_unstable();
+        assert_eq!(names, has);
+        let system = own["system"].to_string();
+        assert!(system.contains(says_so), "{system}");
+        assert!(
+            has.contains(&"fetch_page") || !system.contains("fetch_page"),
+            "{system}"
+        );
+
+        // So the nano doesn't hand out what can't be done, and hears it again once it did...
+        let said = requests
+            .iter()
+            .filter(|request| !of_subagent(request))
+            .map(|request| (request["system"].to_string(), request["messages"].to_string()))
+            .collect::<Vec<_>>();
+        assert!(
+            said[0].0.contains("A subagent's tools now: list_files, read_file"),
+            "{}",
+            said[0].0
+        );
+        assert!(
+            said.iter()
+                .any(|(_, messages)| messages.contains("A subagent's tools now"))
+        );
+        assert_eq!(
+            said[0].0.contains("It can't use run_command"),
+            !has.contains(&"run_command")
+        );
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_subagent_at_its_limit_is_unfinished(app: Application) -> laravel::Result<()> {
     let steps = |last: Vec<Value>| {
         let mut steps: Vec<_> = (1..MAX_STEPS).map(calls_ls).collect();
         steps.push(last);
@@ -1192,33 +1328,33 @@ async fn a_helper_at_its_limit_is_unfinished(app: Application) -> laravel::Resul
         connect(&user, &nano).await?;
         app.swap(Sandbox::fake());
         let asked = work.len();
-        let split = json!({ "parts": [{ "name": "files", "task": "Sort the files" }] });
-        let mut answers = vec![calls(0, "split_off", &split)];
-        answers.extend(work);
-        answers.push(says("My helper worked on it."));
+        let mut answers = work;
+        answers.push(says("My subagent worked on it."));
         let (_provider, requests) = provider(answers);
 
-        runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
+        let started = hand_off(&nano, "files", "Sort the files").await?;
         settle(&nano).await?;
 
         // The owner sees it, and so does the nano...
-        let shown = chat(&nano).await?;
-        assert_eq!(shown["helpers"][0]["status"], json!(status));
-        let found = shown["helpers"][0]["result"].as_str().expect("a result");
+        let shown = subagents::open(started.id, &[nano.id], None, &user).await?;
+        let shown = serde_json::to_value(shown)?;
+        assert_eq!(shown["state"], json!(status));
+        let found = shown["result"].as_str().expect("a result");
         assert!(found.contains(result), "{found}");
         let requests = requests.lock().expect("lock").clone();
-        assert_eq!(requests.len(), asked + 2);
-        let read = requests[asked + 1]["messages"].to_string();
-        assert!(read.contains(&format!("\\\"status\\\":\\\"{status}\\\"")), "{read}");
+        assert_eq!(requests.len(), asked + 1);
+        let read = requests[asked]["messages"].to_string();
+        assert!(read.contains(result), "{read}");
+        assert_eq!(read.contains("reached the limit"), status == "unfinished", "{read}");
 
         if asked == MAX_STEPS {
-            let messages = requests[asked]["messages"].as_array().expect("messages");
+            let messages = requests[asked - 1]["messages"].as_array().expect("messages");
             let note = messages.last().expect("a message").to_string();
             assert!(note.contains("The nano that gave you this work"), "{note}");
             assert_is_for_a_nano(&note);
             // Its provider only keeps the start of its conversation where it's marked...
-            assert!(requests[asked].to_string().contains("cache_control"));
-            assert_eq!(requests[asked]["tool_choice"], requests[asked - 1]["tool_choice"]);
+            assert!(requests[asked - 1].to_string().contains("cache_control"));
+            assert_eq!(requests[asked - 1]["tool_choice"], requests[asked - 2]["tool_choice"]);
         }
     }
 

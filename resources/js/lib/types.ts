@@ -326,7 +326,8 @@ export interface Said {
     /** Who wrote it, if that's someone else. */
     writer?: string | null;
     text: string;
-    trigger: 'message' | 'recovery' | 'group' | 'request' | 'answer' | 'routine';
+    trigger:
+        'message' | 'recovery' | 'group' | 'request' | 'answer' | 'routine' | 'subagent' | 'report';
     /** The exchange with another nano that this is part of. */
     exchange_id?: number | null;
     /** The routine it belongs to. */
@@ -398,15 +399,34 @@ export interface Exchange {
     answer_files: SentFile[];
 }
 
-/** A short-lived copy of a nano that does one part of a job. */
-export interface Helper {
+/** A copy of a nano that works on one task by itself. */
+export interface Subagent {
     id: number;
-    run_id: number;
+    nano_id: number;
+    /** The run that started it, and the call. */
+    run_id: number | null;
     call_id: string;
     name: string;
     task: string;
-    status: 'running' | 'done' | 'unfinished' | 'failed' | 'stopped';
+    state: 'in_line' | 'working' | 'done' | 'unfinished' | 'failed' | 'stopped';
     result: string | null;
+    error: string | null;
+    /** Whether it works for whoever is looking, so they can stop it. */
+    is_own: boolean;
+    /** What it's doing right now, if it's theirs. */
+    now: ToolUse | null;
+    /** How long it has worked so far. */
+    worked_ms: number;
+}
+
+/** One with all it did, for the panel beside a chat. */
+export interface OpenedSubagent extends Subagent {
+    /** Empty if it isn't theirs, or once its steps are deleted. */
+    entries: Entry[];
+    runs: Record<string, Work>;
+    draft: Draft;
+    /** Why its steps aren't there: they were too old, or it's from before they were kept. */
+    gone: 'deleted' | 'never_saved' | null;
 }
 
 export interface Teamwork {
@@ -468,7 +488,10 @@ export interface Chat {
     /** What waits for an answer, oldest first. The nano may have moved on to something else. */
     cards: Card[];
     teamwork: Teamwork;
-    helpers: Helper[];
+    /** The ones that calls in it started, and all that are still at work. */
+    subagents: Subagent[];
+    /** What a nano writes when it has nothing to say. */
+    pass: string;
     queued: {
         id: number;
         key: string;
@@ -518,7 +541,7 @@ export interface GroupChat {
     runs: Record<string, Work>;
     members: Seated[];
     teamwork: Teamwork;
-    helpers: Helper[];
+    subagents: Subagent[];
     /** The nano whose question the next message answers. */
     asking: number | null;
     quiet: boolean;
@@ -792,7 +815,13 @@ export type FeedEvent =
     | { type: 'list_changed'; list_id: number }
     | { type: 'page_changed'; page_id: number }
     | { type: 'moved' }
-    | { type: 'draft'; nano_id: number; group_id: number | null; draft: Draft };
+    | {
+          type: 'draft';
+          nano_id: number;
+          group_id: number | null;
+          subagent_id: number | null;
+          draft: Draft;
+      };
 
 /** What some calls to models took. */
 export interface Figures {

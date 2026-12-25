@@ -48,7 +48,10 @@ const FOR_OTHERS: Record<string, string> = {
     ask_nano: 'Message another nano',
     give_files: 'Give files',
     request_takeover: 'Ask for help in its browser',
-    split_off: 'Split off helpers',
+    start_subagent: 'Start a subagent',
+    message_subagent: 'Write to a subagent',
+    stop_subagent: 'Stop a subagent',
+    split_off: 'Split off work',
 };
 
 /** Describe a tool call for the chat. A model writes the arguments, so they can be anything. */
@@ -211,8 +214,24 @@ export function describeTool(
                 output: given.length > 0 ? '' : asText(result.note) || plain,
             };
         }
+        case 'start_subagent':
+            return {
+                title: `Gave ${text('name') || 'a subagent'} a task`,
+                input: text('task'),
+                output: result.id === undefined ? plain : '',
+            };
+        case 'message_subagent':
+            return {
+                title: `Wrote to ${asText(result.name) || 'a subagent'}`,
+                input: text('text'),
+                output: result.id === undefined ? plain : '',
+            };
+        case 'look_at_subagents':
+            return { title: 'Check on its subagents', output: plain };
+        case 'stop_subagent':
+            return { title: `Stop ${asText(result.name) || 'a subagent'}`, output: plain };
         case 'split_off':
-            return { title: 'Split off helpers', output: plain };
+            return { title: 'Split off work', output: plain };
         case 'request_takeover':
             return { title: 'Ask you to use its browser', input: text('reason'), output: plain };
         case 'create_routine':

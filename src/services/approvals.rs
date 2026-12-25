@@ -51,7 +51,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 41] = [
+const TOOLS: [&str; 44] = [
     "run_command",
     "write_file",
     "edit_file",
@@ -75,7 +75,10 @@ const TOOLS: [&str; 41] = [
     "list_routines",
     "ask_nano",
     "give_files",
-    "split_off",
+    "start_subagent",
+    "message_subagent",
+    "look_at_subagents",
+    "stop_subagent",
     "make_page",
     "change_page",
     "make_artifact",
@@ -160,7 +163,9 @@ impl Declared {
             "make_list" | "change_list" | "save_records" | "delete_records" => Self::new(Reach::Keeps, false),
             // It only shows its owner a card, about an app from our own list...
             "offer_app" => Self::LOOKS,
-            // Helpers only get tools that need no yes, but they do read files...
+            // Subagents only get tools that need no yes, and what shows their words hands on their mark...
+            "start_subagent" | "message_subagent" | "look_at_subagents" | "stop_subagent" => Self::LOOKS,
+            // The last one is in chats from before there were subagents...
             "list_files" | "read_file" | "read_page" | "split_off" => Self::READS,
             "run_command" => Self::new(Reach::Acts, true),
             "write_file" | "edit_file" => Self::new(Reach::Acts, false),
@@ -181,7 +186,7 @@ impl Declared {
     /// The tools that can leave the browser on another page, or change the one it's on. The owner
     /// can too, when they take over. So can `RUN_COMMANDS`, but only where those get to the browser.
     pub const MOVE_THE_BROWSER: [&'static str; 4] = ["open_page", "click", "type_text", "request_takeover"];
-    /// The tools that run commands, or have a helper that may.
+    /// The tools that run commands, or did in chats from before there were subagents.
     pub const RUN_COMMANDS: [&'static str; 2] = ["run_command", "split_off"];
 
     /// Whether a call uses something on the page that's open, so it means nothing on another one.

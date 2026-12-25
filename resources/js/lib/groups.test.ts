@@ -6,13 +6,13 @@ import {
     goesTo,
     groupStatus,
     isBusy,
-    isPassing,
     nanosOf,
     reseat,
     seatedAfter,
     sentTo,
     thinking,
 } from '@/lib/groups';
+import { isPassing } from '@/lib/chat';
 import { linesOf } from '@/lib/activity';
 import type { Card, GroupChat, Line, Seated } from '@/lib/types';
 
@@ -76,7 +76,7 @@ const chat = (members: Seated[], lines: Line[] = []): GroupChat => ({
     runs: {},
     members,
     teamwork: { exchanges: [], waiting_for: [], is_own: false, stuck: null },
-    helpers: [],
+    subagents: [],
     asking: null,
     quiet: false,
     pass: 'NO_RESPONSE',

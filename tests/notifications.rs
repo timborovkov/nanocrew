@@ -5,8 +5,8 @@ use app::actions::nanos::open_conversation;
 use app::actions::{groups, members, nano_choices, nanos, routine_runs, routines, runs};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, ChatId, Nano, Notify, Person, PushKey, PushMessage, PushSubscription, Routine, SpaceMember,
-    TelegramAccount, TelegramOutgoing, Trigger, User,
+    ApprovalMode, ChatId, Nano, Notify, Person, PushKey, PushMessage, PushSubscription, Routine, Run, RunStatus,
+    SpaceMember, Subagent, TelegramAccount, TelegramOutgoing, Trigger, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -762,6 +762,112 @@ async fn a_question_in_a_group_leads_there(app: Application) -> laravel::Result<
     assert_eq!(told[0]["title"], json!("Ada in Launch: needs your answer"));
     assert_eq!(told[0]["body"], json!("Run a command"));
     assert_eq!(told[0]["url"], json!(format!("/groups/{}", group.id)));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn how_a_subagent_ends_is_not_told_as_the_nanos_answer(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(true).await?;
+    subscribe(&app, &user).await?;
+    app.put("/settings/notifications")
+        .acting_as(&user)
+        .json(json!({ "private": false }))
+        .await
+        .assert_redirect();
+
+    let mut told = Vec::new();
+
+    for fails in [true, false] {
+        let conversation_id = laravel::str::uuid7().to_string();
+        open_conversation(&Nano {
+            conversation_id: conversation_id.clone(),
+            ..nano.clone()
+        })
+        .await?;
+        let subagent = create!(Subagent {
+            nano_id: nano.id,
+            user_id: nano.creator_id,
+            conversation_id: conversation_id,
+            name: "Research",
+        })
+        .await?;
+        let chain = laravel::str::uuid7().to_string();
+        let long_ago = laravel::now().timestamp() - laravel::time::SignedDuration::from_mins(30);
+        let mut own = create!(Run {
+            nano: &nano,
+            user_id: nano.creator_id,
+            trigger: Trigger::Message,
+            status: RunStatus::Completed,
+            prompt: "Look into it",
+            prompt_saved: true,
+            chain: chain.as_str(),
+            attempts: 1_u32,
+        })
+        .await?;
+        update!(own { created_at: long_ago }).await?;
+        create!(Run {
+            nano: &nano,
+            user_id: nano.creator_id,
+            subagent_id: subagent.id,
+            trigger: Trigger::Recovery,
+            status: RunStatus::Queued,
+            prompt: "Research",
+            prompt_saved: false,
+            chain: chain.as_str(),
+            attempts: 0_u32,
+        })
+        .await?;
+        let _model = if fails {
+            NanoAgent::fake().prevent_stray_prompts()
+        } else {
+            NanoAgent::fake().reply("What it found.").prevent_stray_prompts()
+        };
+        runs::start(&nano).await?;
+        settle(&nano).await?;
+        told.extend(
+            queued()
+                .await?
+                .into_iter()
+                .map(|notice| (fails, notice["title"].clone(), notice["body"].clone())),
+        );
+        PushMessage::query().delete().await?;
+    }
+
+    assert_eq!(told, []);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_routine_is_done_when_its_last_subagent_is(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(true).await?;
+    let user = show_words(user).await?;
+    subscribe(&app, &user).await?;
+    app.post(format!("/nanos/{}/routines", nano.id))
+        .acting_as(&user)
+        .json(json!({ "name": "Orders", "instruction": "Look at the orders.", "when": { "kind": "manual" } }))
+        .await
+        .assert_redirect();
+    let routine = routines::of(nano.id).await?.remove(0);
+    let start = Reply::call("start_subagent", json!({ "name": "Research", "task": "Look" }));
+    let _model = NanoAgent::fake()
+        .script([start, Reply::text("On it.")])
+        .reply("Two are late.")
+        .reply("Two orders are late.")
+        .prevent_stray_prompts();
+
+    let held = laravel::resolve::<Runner>().await?.reserve(nano.id);
+    routine_runs::start(&routine).await?;
+    app.travel(2.minutes());
+    drop(held);
+    runs::start(&nano).await?;
+    settle(&nano).await?;
+
+    // Once, and with what came of it...
+    let told = queued().await?;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["body"], json!("Two orders are late."));
 
     Ok(())
 }

@@ -11,7 +11,7 @@ use app::actions::nanos;
 use app::config::services::SandboxConfig;
 use app::models::{ApprovalMode, Effect, Nano, RuleKind, User};
 use app::services::approvals::{Rule, Standing};
-use app::services::sandbox::{Act, BROWSER_MARK, Kind, PageMark, Sandbox, Screen, Target};
+use app::services::sandbox::{Act, BROWSER_MARK, Halt, Kind, PageMark, Sandbox, Screen, Target};
 use laravel::stream::{StreamExt, TryStreamExt};
 use laravel::testing::prelude::*;
 
@@ -171,6 +171,159 @@ async fn an_interrupted_command_really_ends() -> laravel::Result<()> {
     sandbox.destroy(&name).await?;
 
     assert_eq!(files.output, "before.txt\n");
+
+    Ok(())
+}
+
+/// What still ticks: each program writes to a file of its own for as long as it runs.
+async fn ticking(sandbox: &Sandbox, name: &str) -> laravel::Result<String> {
+    let ran = sandbox
+        .run(name, "rm -f *.tick; sleep 1; ls | grep tick | tr '\\n' ' '")
+        .await?;
+
+    Ok(ran.output.trim().to_owned())
+}
+
+/// Programs that go on in the background, in all the ways a command can leave them behind.
+fn left_behind(run: &str) -> String {
+    let tick = |file: &str| format!("while :; do : > {run}-{file}.tick; sleep 0.1; done");
+
+    format!(
+        "(setsid nohup sh -c '{}' >/dev/null 2>&1 </dev/null &)
+        (sh -c '{}' >/dev/null 2>&1 &)
+        setsid sh -c 'env -i PATH=$PATH sh -c \"{}\" & wait' >/dev/null 2>&1 </dev/null &
+        echo started",
+        tick("detached"),
+        tick("background"),
+        tick("unmarked"),
+    )
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn one_runs_commands_end_without_the_others() -> laravel::Result<()> {
+    for image in ["debian:trixie-slim".to_owned(), computer_image()] {
+        let sandbox = Sandbox::docker(config(&image, "256m", 60));
+        let name = new_name();
+
+        // The number of one is the start of the other's...
+        sandbox.run_for(&name, &left_behind("one"), Some(1)).await?;
+        sandbox.run_for(&name, &left_behind("twelve"), Some(12)).await?;
+        let all = "one-background.tick one-detached.tick one-unmarked.tick \
+                   twelve-background.tick twelve-detached.tick twelve-unmarked.tick";
+        assert_eq!(ticking(&sandbox, &name).await?, all, "{image}");
+
+        // It's in the middle of one too, which nobody waits for any more...
+        let going = sandbox.run_for(&name, "while :; do : > one-going.tick; sleep 0.1; done", Some(1));
+        assert!(tokio::time::timeout(Duration::from_secs(2), going).await.is_err());
+
+        sandbox.interrupt_run(&name, 1, Halt::ForNow).await?;
+        let left = "twelve-background.tick twelve-detached.tick twelve-unmarked.tick";
+        assert_eq!(ticking(&sandbox, &name).await?, left, "{image}");
+
+        // A run that goes on later may start more. One that's over may not...
+        let again = sandbox.run_for(&name, "echo again", Some(1)).await?;
+        sandbox.interrupt_run(&name, 1, Halt::ForGood).await?;
+        let late = sandbox.run_for(&name, "echo late", Some(1)).await?;
+        let other = sandbox.run_for(&name, "echo other", Some(12)).await?;
+        assert_eq!((again.output.as_str(), late.output.as_str()), ("again\n", ""));
+        assert_eq!(other.output, "other\n");
+
+        sandbox.interrupt_run(&name, 12, Halt::ForGood).await?;
+        assert_eq!(ticking(&sandbox, &name).await?, "", "{image}");
+        assert!(sandbox.is_running(&name).await?);
+
+        // One that's off stays off...
+        sandbox.interrupt(&name).await?;
+        sandbox.interrupt_run(&name, 12, Halt::ForGood).await?;
+        assert!(!sandbox.is_running(&name).await?);
+        sandbox.destroy(&name).await?;
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn a_program_that_keeps_starting_others_ends_too() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox(20);
+    let restless = "cat > again.sh <<'END'
+: > again.tick
+sleep 0.02
+setsid sh again.sh >/dev/null 2>&1 </dev/null &
+END
+        setsid sh again.sh >/dev/null 2>&1 </dev/null &
+        echo started";
+
+    sandbox.run_for(&name, restless, Some(1)).await?;
+    assert_eq!(ticking(&sandbox, &name).await?, "again.tick");
+
+    sandbox.interrupt_run(&name, 1, Halt::ForGood).await?;
+    let left = ticking(&sandbox, &name).await?;
+    sandbox.destroy(&name).await?;
+
+    assert_eq!(left, "");
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn a_newer_image_waits_until_nothing_runs() -> laravel::Result<()> {
+    let name = new_name();
+    let sandbox = Sandbox::docker(config("debian:trixie-slim", "128m", 20));
+    sandbox.run(&name, "true").await?;
+    // Another server has other settings, as after an update...
+    let newer = Sandbox::docker(config("debian:trixie-slim", "160m", 20));
+    let memory = "cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null";
+
+    let seen = newer.keep_as_it_is(&name);
+    let before = newer.run(&name, memory).await?;
+    drop(seen);
+    let after = newer.run(&name, memory).await?;
+    newer.destroy(&name).await?;
+
+    assert_eq!(before.output.trim(), "134217728");
+    assert_eq!(after.output.trim(), "167772160");
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn another_network_never_waits_and_a_stop_says_so() -> laravel::Result<()> {
+    let name = new_name();
+    let open = Sandbox::docker(SandboxConfig {
+        network: "bridge".to_owned(),
+        ..config("debian:trixie-slim", "128m", 20)
+    });
+    let interfaces = "ls /sys/class/net | tr '\\n' ' '";
+    let before = open.run(&name, interfaces).await?;
+
+    // Whatever is under way there, turned off is off...
+    let closed = Sandbox::docker(config("debian:trixie-slim", "128m", 20));
+    let used = closed.keep_as_it_is(&name);
+    let after = closed.run(&name, interfaces).await?;
+    drop(used);
+
+    // One that ends because of something else says so...
+    let (cut_off, stopped) = tokio::join!(closed.run(&name, "echo begun; sleep 30"), async {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        closed.interrupt(&name).await
+    });
+    let failed = closed.run(&name, "echo no; exit 3").await?;
+    closed.destroy(&name).await?;
+    stopped?;
+
+    assert!(before.output.contains("eth0"), "{before:?}");
+    assert!(!after.output.contains("eth0"), "{after:?}");
+    let cut_off = cut_off?;
+    assert_eq!(cut_off.exit_code, None);
+    assert!(
+        cut_off.output.starts_with("begun\n[The whole computer was stopped"),
+        "{cut_off:?}"
+    );
+    assert_eq!((failed.exit_code, failed.output.as_str()), (Some(3), "no\n"));
 
     Ok(())
 }
@@ -1994,4 +2147,106 @@ async fn what_a_command_left_behind_ends_with_the_older_image() -> laravel::Resu
     assert_eq!(left, "");
 
     Ok(())
+}
+
+/// How many of a computer's programs Docker sees, which works also when nothing can start in it any more.
+fn seen_from_outside(name: &str, what: &str) -> usize {
+    let top = std::process::Command::new("docker")
+        .args(["top", name, "-eo", "pid,args"])
+        .output()
+        .expect("docker");
+
+    String::from_utf8_lossy(&top.stdout)
+        .lines()
+        .filter(|line| line.contains(what))
+        .count()
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn a_program_cannot_keep_later_runs_from_doing_anything() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox(20);
+    let guess = "for i in $(seq 100); do : > /tmp/.nanocrew-over-$i; done";
+    sandbox.run_for(&name, guess, Some(1)).await?;
+    sandbox.interrupt_run(&name, 1, Halt::ForGood).await?;
+    let over = sandbox.run_for(&name, "echo hello", Some(1)).await?;
+    let later = sandbox.run_for(&name, "echo hello", Some(57)).await?;
+    sandbox.destroy(&name).await?;
+
+    assert_eq!((over.exit_code, over.output.as_str()), (Some(137), ""));
+    assert_eq!((later.exit_code, later.output.as_str()), (Some(0), "hello\n"));
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn it_says_so_if_a_runs_commands_cannot_be_ended() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox(20);
+    let fills_it = "(while :; do sleep 7000 & done) >/dev/null 2>&1 & sleep 3";
+    sandbox.run_for(&name, fills_it, Some(1)).await?;
+
+    let ended = sandbox.interrupt_run(&name, 1, Halt::ForGood).await;
+    sandbox.interrupt(&name).await?;
+    let is_on = sandbox.is_running(&name).await?;
+    sandbox.destroy(&name).await?;
+
+    assert!(ended.is_err());
+    assert!(!is_on);
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_programs_name_cannot_pass_for_another_program() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config(&computer_image(), "256m", 20));
+    let name = new_name();
+    sandbox
+        .run_for(&name, "setsid sleep 7005 >/dev/null 2>&1 & echo ok", Some(2))
+        .await?;
+    // A line of its own that says the other one is its child...
+    let named = "victim=$(pgrep -xf 'sleep 7005')
+        cat > name.py <<'END'
+import ctypes, sys, time
+ctypes.CDLL(None).prctl(15, ('\\n' + sys.argv[1] + ' (x').encode(), 0, 0, 0)
+time.sleep(60)
+END
+        setsid sh -c \"python3 name.py $victim; :\" >/dev/null 2>&1 & sleep 1";
+    sandbox.run_for(&name, named, Some(1)).await?;
+    let before = seen_from_outside(&name, "sleep 7005");
+    sandbox.interrupt_run(&name, 1, Halt::ForGood).await?;
+    let left = seen_from_outside(&name, "sleep 7005");
+    let own = seen_from_outside(&name, "name.py");
+    sandbox.destroy(&name).await?;
+
+    assert_eq!((before, left, own), (1, 1, 0));
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn a_computer_is_not_replaced_in_the_middle_of_a_step_with_a_file() -> laravel::Result<()> {
+    let name = new_name();
+    let old = Sandbox::docker(config("debian:trixie-slim", "128m", 20));
+    let newer = Sandbox::docker(config("debian:trixie-slim", "160m", 20));
+    let bytes = vec![b'x'; 6 << 20];
+
+    for delay in [60, 120, 180, 250] {
+        old.run(&name, "true").await?;
+        // Someone's command kept the old one, and it's over by the time the next begins...
+        let kept = newer.keep_as_it_is(&name);
+        newer.start(&name).await?;
+        let goes_on = async {
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            drop(kept);
+            newer.run(&name, "true").await
+        };
+        let (wrote, _) = tokio::join!(newer.write_file(&name, "a.bin", &bytes), goes_on);
+
+        wrote.unwrap_or_else(|error| panic!("after {delay} ms: {error}"));
+    }
+
+    newer.destroy(&name).await
 }

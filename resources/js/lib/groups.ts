@@ -1,6 +1,7 @@
 import type { Line as Shown } from '@/lib/activity';
-import { cardStatus, currentEntries, newestDraft, ownCards } from '@/lib/chat';
+import { cardStatus, currentEntries, isPassing, newestDraft, ownCards } from '@/lib/chat';
 import { addressed } from '@/lib/mentions';
+import { hasOwnAtWork, subagentStatus } from '@/lib/subagents';
 import { listNames } from '@/lib/teamwork';
 import type { Card, Draft, GroupChat, Line, Seated } from '@/lib/types';
 
@@ -39,17 +40,6 @@ export function currentLines(
     }
 
     return [...lines.values()];
-}
-
-/**
- * Whether what's written so far may turn out to be a nano staying out of it. Only ask it about a run
- * that may pass. `may_be_a_pass` on the server has the same rule, for words that broke off.
- */
-export function isPassing(text: string, pass: string): boolean {
-    const started = text.replace(/^[\s*_`~#>]+/, '');
-    const whole = text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
-
-    return whole === pass || (started !== '' && pass.startsWith(started));
 }
 
 /** Everything a group needs someone for, oldest first. */
@@ -163,14 +153,15 @@ export function reseat(members: number[], wanted: number[]): Reseating {
 }
 
 /** Whether something is going on that you can stop, here or elsewhere for this group. */
-export function isBusy({ members, teamwork }: GroupChat): boolean {
+export function isBusy({ members, teamwork, subagents }: GroupChat): boolean {
     return (
         teamwork.is_own ||
+        hasOwnAtWork(subagents) ||
         members.some(({ working, cards }) => working || ownCards(cards).length > 0)
     );
 }
 
-export function groupStatus({ members, teamwork }: GroupChat): string {
+export function groupStatus({ members, teamwork, subagents }: GroupChat): string {
     const cards = ownCards(cardsOf(members));
 
     if (cards.length > 0) {
@@ -185,5 +176,5 @@ export function groupStatus({ members, teamwork }: GroupChat): string {
             : `${listNames(working.map(({ name }) => name))} ${working.length === 1 ? 'is' : 'are'} working`;
     }
 
-    return teamwork.waiting_for.length > 0 ? 'Waiting' : 'Ready';
+    return subagentStatus(subagents) ?? (teamwork.waiting_for.length > 0 ? 'Waiting' : 'Ready');
 }

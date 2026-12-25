@@ -3,9 +3,9 @@ use laravel::db;
 use laravel::model::update;
 
 use crate::actions::app_offers::offered_app;
-use crate::actions::delegation;
 use crate::actions::transcripts::{self, page_in};
-use crate::models::{MessageRequest, Nano, Page, Run, RunStatus};
+use crate::actions::{delegation, groups};
+use crate::models::{ChatId, MessageRequest, Nano, Page, Run, RunStatus};
 use crate::services::apps::App;
 
 /// Something the nano said, exactly as it is. Whoever shows it spells out hidden characters
@@ -26,13 +26,31 @@ struct Step {
 pub async fn said(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<Vec<Said>> {
     let conversation_id = nano.conversation_id.as_str();
 
-    db::query!(
+    let mut said: Vec<Said> = db::query!(
         "SELECT id, content FROM agent_conversation_messages
         WHERE conversation_id = {conversation_id} AND id > {after} AND role = 'assistant' AND content != ''
         AND json_extract(meta, '$.run_id') = {run_id} ORDER BY id"
     )
     .select_as()
-    .await
+    .await?;
+    // With that it says that there's nothing to say yet...
+    said.retain(|said| !groups::is_pass(&said.content));
+
+    Ok(said)
+}
+
+/// The last thing a nano said in a run, also if that's only that there's nothing to say yet.
+pub async fn last_words(nano: &Nano, run_id: u64) -> laravel::Result<Option<String>> {
+    let conversation_id = nano.conversation_id.as_str();
+    let said: Vec<Said> = db::query!(
+        "SELECT id, content FROM agent_conversation_messages
+        WHERE conversation_id = {conversation_id} AND role = 'assistant' AND content != ''
+        AND json_extract(meta, '$.run_id') = {run_id} ORDER BY id DESC LIMIT 1"
+    )
+    .select_as()
+    .await?;
+
+    Ok(said.into_iter().next().map(|said| said.content))
 }
 
 /// What a run's tools returned after a message.
@@ -149,7 +167,8 @@ impl Open {
     /// Whether this run answers it: its own, the one it joined, or one that brings what the nano
     /// asked another for.
     fn is_answered_by(&self, run: &Run) -> bool {
-        let is_reply = run.nano_id == self.run.nano_id && run.group_id.is_none() && run.exchange_id.is_none();
+        let own = ChatId::Nano(self.run.nano_id);
+        let is_reply = run.conversation() == own && run.exchange_id.is_none();
 
         self.run.id == run.id || is_reply && self.led_to(run)
     }
