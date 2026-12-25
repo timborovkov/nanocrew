@@ -30,6 +30,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.string("address").unique();
             table.foreign_id("nano_id").nullable().constrained().null_on_delete();
             table.text("problem").nullable();
+            table.json("lost").default("[]");
             table.timestamps();
         })
         .await?;
@@ -67,6 +68,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.json("tagged").nullable();
             table.integer("attempts").default(0);
             table.timestamp("not_before").nullable();
+            table.boolean("holds_others").default(false);
             table.boolean("handled").default(false);
             table.timestamps();
             table.index(["handled", "id"]);

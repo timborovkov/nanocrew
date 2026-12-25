@@ -321,7 +321,9 @@ fn imap_answer(command: &str, pieces: &[String], state: &Arc<Mutex<Behaviour>>) 
             for line in head.split_inclusive("\r\n") {
                 if !line.starts_with([' ', '\t']) {
                     let line = line.to_ascii_lowercase();
-                    counts = line.starts_with("from:") || line.starts_with("subject:");
+                    counts = ["from:", "subject:", "dkim-signature:"]
+                        .iter()
+                        .any(|name| line.starts_with(name));
                 }
 
                 if counts {
@@ -329,10 +331,12 @@ fn imap_answer(command: &str, pieces: &[String], state: &Arc<Mutex<Behaviour>>) 
                 }
             }
 
-            (
-                "BODY[HEADER.FIELDS (\"FROM\" \"SUBJECT\")]",
-                format!("{lines}\r\n").into_bytes(),
-            )
+            ("BODY[HEADER.FIELDS (\"FROM\" \"SUBJECT\" \"DKIM-SIGNATURE\")]<0>", {
+                // Only as much as was asked for...
+                let mut lines = format!("{lines}\r\n").into_bytes();
+                lines.truncate(64 * 1024);
+                lines
+            })
         };
 
         answer.extend_from_slice(

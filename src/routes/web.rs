@@ -305,6 +305,7 @@ pub fn routes(route: &mut Router) {
             .middleware(Throttle::per_minute(10).bucket("mail-codes"));
         route.patch("/settings/messaging/address", mail_accounts::update);
         route.delete("/settings/messaging/address", mail_accounts::destroy);
+        route.delete("/settings/messaging/address/notes", mail_accounts::read);
         route.post("/settings/messaging/mails/{waiting_mail}", waiting_mails::update);
         route.delete("/settings/messaging/mails/{waiting_mail}", waiting_mails::destroy);
         route.get("/settings/notifications", notifications::index);

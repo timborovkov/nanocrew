@@ -5,6 +5,8 @@ import ConfirmButton from '@/components/ConfirmButton';
 import CopyLine from '@/components/CopyLine';
 import NanoSelect from '@/components/messaging/NanoSelect';
 import type { MailAccount, Mailbox } from '@/components/messaging/types';
+import Problem from '@/components/Problem';
+import { Button } from '@/components/ui/button';
 import { ifOffline, inBackground, inTurn } from '@/lib/saves';
 import type { SharedProps } from '@/lib/types';
 
@@ -13,6 +15,44 @@ const URL = '/settings/messaging/address';
 interface Props {
     mailbox: Mailbox;
     account: MailAccount;
+}
+
+/** What they have to hear, so it stays until they say that they've read it. */
+function LostMails({ notes }: { notes: string[] }) {
+    const [error, setError] = useState<string>();
+    const [busy, setBusy] = useState(false);
+
+    if (notes.length === 0) {
+        return null;
+    }
+
+    function forget() {
+        setError(undefined);
+        router.delete(`${URL}/notes`, {
+            data: { notes },
+            ...inBackground,
+            ...ifOffline(setError),
+            onStart: () => setBusy(true),
+            onFinish: () => setBusy(false),
+        });
+    }
+
+    return (
+        <div role="status" className="space-y-3 rounded-xl bg-card p-4">
+            <p className="text-body font-medium text-warning">
+                A mail of yours wasn’t passed on, or may be missing
+            </p>
+            <ul className="space-y-2 text-body-sm wrap-anywhere">
+                {notes.map((note) => (
+                    <li key={note}>{note}</li>
+                ))}
+            </ul>
+            <Problem text={error} />
+            <Button variant="secondary" size="sm" disabled={busy} onClick={forget}>
+                Got it
+            </Button>
+        </div>
+    );
 }
 
 export default function LinkedEmail({ mailbox, account }: Props) {
@@ -36,7 +76,8 @@ export default function LinkedEmail({ mailbox, account }: Props) {
     }
 
     return (
-        <div className="space-y-5 rounded-xl border p-4">
+        <div className="space-y-5">
+            <LostMails key={account.lost.join()} notes={account.lost} />
             <p className="text-body wrap-anywhere">
                 Linked to <span className="font-medium">{account.address}</span>. Write from there
                 to:

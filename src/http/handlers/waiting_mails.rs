@@ -1,14 +1,20 @@
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::validation::invalid;
 
+use crate::actions::devices::Login;
 use crate::actions::mail::waiting;
 use crate::models::{MailAccount, User, WaitingMail, WaitingMailPolicy};
 
 /// Pass a mail on that its sender looked at.
-pub async fn update(Authenticated(user): Authenticated<User>, mail: WaitingMail) -> laravel::Result<Redirect> {
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    session: Session,
+    mail: WaitingMail,
+) -> laravel::Result<Redirect> {
     let account = account(&user, &mail).await?;
 
-    if !waiting::pass_on(&account, mail).await? {
+    if !waiting::pass_on(&account, &Login::of(&session), mail).await? {
         invalid!("mail" => "The nano it’s for isn’t there any more. Copy it, and write to another one.");
     }
 

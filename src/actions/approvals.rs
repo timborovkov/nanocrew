@@ -362,7 +362,7 @@ pub async fn mode(nano: &Nano, person: Person, run: Option<&Run>) -> laravel::Re
 
 /// Whether a mail set this off, through however many nanos. Someone always looks at what a nano does then,
 /// because whoever gets into a mail account isn't signed in here.
-async fn came_by_mail(run: &Run) -> laravel::Result<bool> {
+pub async fn came_by_mail(run: &Run) -> laravel::Result<bool> {
     if run.trigger == Trigger::Mail || run.chain.is_empty() {
         return Ok(run.trigger == Trigger::Mail);
     }

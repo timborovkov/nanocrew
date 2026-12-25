@@ -34,6 +34,8 @@ export interface MailAccount {
     nano_id: number | null;
     /** Why the last mail that says it's from them wasn't passed on. */
     problem: string | null;
+    /** Why mails that are theirs, or may be, weren't passed on, until they've read it. */
+    lost: string[];
     /** Where to write to each nano. */
     nanos: { id: number; name: string; address: string }[];
     waiting: WaitingMail[];

@@ -2,6 +2,9 @@
 
 #[path = "support/browser.rs"]
 mod browser;
+#[path = "support/mail.rs"]
+#[expect(dead_code, reason = "most of it is for mails")]
+mod provider;
 #[expect(dead_code, reason = "most of it is for connections")]
 mod support;
 
@@ -17,14 +20,16 @@ use app::actions::skills::Contents;
 use app::actions::{chats, groups, imports, invites, members, memories, pages, runs, spaces, starter_skills};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, ModelConnection, Nano, NanoChoice, NanoPicture,
-    PushSubscription, Routine, RuleKind, Run, RunStatus, SignIn, Skill, Space, SpaceMember, TelegramAccount,
-    TelegramBot, TelegramCode, ToolRule, Trigger, User,
+    ApprovalMode, ApprovalRule, Device, Effect, IncomingMail, MailAccount, MailCode, Mailbox, McpServer, McpTool,
+    ModelConnection, Nano, NanoChoice, NanoPicture, PushSubscription, Routine, RuleKind, Run, RunStatus, SignIn, Skill,
+    Space, SpaceMember, TelegramAccount, TelegramBot, TelegramCode, ToolRule, Trigger, User, WaitingMail,
 };
 use app::services::imports::{File, Source};
+use app::services::mail::room::Mailroom;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::login;
+use base64::prelude::{BASE64_STANDARD, Engine};
 use browser::{Browser, Unfinished};
 use image::{ImageFormat, RgbImage};
 use laravel::ai::{Agent, Reply};
@@ -37,7 +42,9 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::testing::prelude::*;
+use provider::{BOX, PASSWORD, Provider, certificate};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use support::FakeServer;
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
@@ -202,6 +209,116 @@ async fn nothing_that_lets_something_in_is_saved_for_someone_who_is_logged_out_m
         assert_eq!(TelegramCode::query().count().await?, 0);
 
         someone_here(app, &user, &all).await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn no_way_in_by_mail_is_saved_for_someone_who_is_logged_out_meanwhile() -> laravel::Result<()> {
+    let disk = OnDisk::new();
+    let app = disk.app();
+    app.command("migrate --force").await.assert_successful();
+    let provider = Provider::start().await;
+    app.swap(Mailroom::fake(certificate(), [])?);
+    app.swap(Sandbox::fake());
+    let app = &app;
+
+    app.scope(async || {
+        let _model = NanoAgent::fake().reply("Hello.");
+        let user = User::factory().create().await?;
+        let nano = Nano::factory().of(&user).create().await?;
+        open_conversation(&nano).await?;
+        create!(Mailbox {
+            address: "other@example.net",
+            imap_host: "localhost",
+            imap_port: provider.imap_port,
+            smtp_host: "localhost",
+            smtp_port: provider.smtp_port,
+            username: "other",
+            encrypted_password: encrypt_string("password")?,
+            at_home: true,
+        })
+        .await?;
+        let account = create!(MailAccount {
+            user_id: user.id,
+            address: "ada@example.com",
+            nano_id: None::<u64>,
+        })
+        .await?;
+        let mail = create!(IncomingMail {
+            mail_account_id: Some(account.id),
+            number: 1,
+            handled: true,
+        })
+        .await?;
+        let waiting = create!(WaitingMail {
+            mail_account_id: account.id,
+            mail_id: mail.id,
+            nano_ids: db::Json(vec![nano.id]),
+            sent_at: laravel::now().timestamp(),
+            text: "Hi",
+        })
+        .await?;
+        create!(MailCode {
+            user_id: user.id,
+            nano_id: nano.id,
+            hash: "hash",
+            address: Some("new@example.com".to_owned()),
+            // Of the code below...
+            reply_hash: Some(BASE64_STANDARD.encode(Sha256::digest("ABCDEFGHIJ"))),
+            expires_at: laravel::now().timestamp() + 10.minutes(),
+        })
+        .await?;
+
+        let all = [
+            ("POST", format!("/settings/messaging/mails/{}", waiting.id), Value::Null),
+            (
+                "PATCH",
+                "/settings/messaging/address".to_owned(),
+                json!({ "nano_id": nano.id }),
+            ),
+            (
+                "POST",
+                "/settings/messaging/address".to_owned(),
+                json!({ "code": "ABCDEFGHIJ" }),
+            ),
+            (
+                "POST",
+                "/settings/messaging/address/code".to_owned(),
+                json!({ "nano_id": nano.id }),
+            ),
+            (
+                "PUT",
+                "/settings/messaging/mailbox".to_owned(),
+                json!({
+                    "address": BOX,
+                    "imap_host": "localhost",
+                    "imap_port": provider.imap_port,
+                    "smtp_host": "localhost",
+                    "smtp_port": provider.smtp_port,
+                    "username": null,
+                    "password": PASSWORD,
+                    "at_home": true,
+                }),
+            ),
+        ];
+
+        nobody_logged_out(app, &user, &all).await?;
+
+        assert_eq!(WaitingMail::query().count().await?, 1);
+        assert_eq!(Run::query().count().await?, 0);
+        let same = MailAccount::query().first_or_fail().await?;
+        assert_eq!((same.address, same.nano_id), (account.address, None));
+        assert_eq!(MailCode::query().first_or_fail().await?.hash, "hash");
+        assert_eq!(Mailbox::query().first_or_fail().await?.address, "other@example.net");
+
+        someone_here(app, &user, &all).await?;
+
+        assert_eq!(WaitingMail::query().count().await?, 0);
+        assert_eq!(MailAccount::query().first_or_fail().await?.address, "new@example.com");
+        assert_eq!(Mailbox::query().first_or_fail().await?.address, BOX);
+
+        Ok(())
     })
     .await
 }

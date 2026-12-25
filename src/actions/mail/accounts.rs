@@ -1,10 +1,11 @@
 use base64::prelude::{BASE64_STANDARD, Engine};
-use laravel::db;
+use laravel::db::{self, Json};
 use laravel::model::{create, update};
 use laravel::time::{SignedDuration, Timestamp};
 use sha2::{Digest, Sha256};
 
 use super::{mailbox, outbox};
+use crate::actions::devices::Login;
 use crate::actions::spaces;
 use crate::models::{MailAccount, MailCode, Mailbox, Nano, OutgoingMail, Person, User};
 use crate::services::feed::Feed;
@@ -13,6 +14,9 @@ use crate::services::feed::Feed;
 const CODE_LASTS: SignedDuration = SignedDuration::from_mins(30);
 
 pub const CODE_CHARS: usize = 10;
+
+/// How many notes about lost mails are kept.
+const MAX_LOST: usize = 10;
 
 /// How often the second code may be typed wrong.
 const MAX_TRIES: u32 = 5;
@@ -71,22 +75,23 @@ pub async fn pending(user_id: u64) -> laravel::Result<Option<MailCode>> {
 
 /// Make a code that this user sends from the address they want to link, with this nano to answer them.
 /// Any older one stops working.
-pub async fn offer(user: &User, nano: &Nano) -> laravel::Result<Offered> {
+pub async fn offer(user: &User, login: &Login, nano: &Nano) -> laravel::Result<Offered> {
     let code = laravel::str::random(CODE_CHARS).to_uppercase();
     let expires_at = laravel::now().timestamp() + CODE_LASTS;
 
-    db::transaction(async |_tx| {
-        MailCode::query().filter(MailCode::user_id.eq(user.id)).delete().await?;
+    login
+        .transaction(async || {
+            MailCode::query().filter(MailCode::user_id.eq(user.id)).delete().await?;
 
-        create!(MailCode {
-            user_id: user.id,
-            nano_id: nano.id,
-            hash: hash(&code),
-            expires_at: expires_at,
+            create!(MailCode {
+                user_id: user.id,
+                nano_id: nano.id,
+                hash: hash(&code),
+                expires_at: expires_at,
+            })
+            .await
         })
-        .await
-    })
-    .await?;
+        .await?;
     tell(user).await?;
 
     Ok(Offered { code, expires_at })
@@ -150,52 +155,53 @@ pub async fn refuse(mut code: MailCode, problem: &str) -> laravel::Result<()> {
 
 /// Link the address that someone typed the second code for. An address they had linked before doesn't
 /// count any more.
-pub async fn link(user: &User, typed: &str) -> laravel::Result<Linked> {
-    let linked = db::transaction(async |_tx| {
-        let Some(mut code) = pending(user.id).await? else {
-            return Ok(Linked::Over);
-        };
-        let (Some(address), Some(reply)) = (code.address.clone(), code.reply_hash.clone()) else {
-            return Ok(Linked::Wrong);
-        };
+pub async fn link(user: &User, login: &Login, typed: &str) -> laravel::Result<Linked> {
+    let linked = login
+        .transaction(async || {
+            let Some(mut code) = pending(user.id).await? else {
+                return Ok(Linked::Over);
+            };
+            let (Some(address), Some(reply)) = (code.address.clone(), code.reply_hash.clone()) else {
+                return Ok(Linked::Wrong);
+            };
 
-        if hash(&typed.trim().to_uppercase()) != reply {
-            if code.tries + 1 >= MAX_TRIES {
+            if hash(&typed.trim().to_uppercase()) != reply {
+                if code.tries + 1 >= MAX_TRIES {
+                    code.delete().await?;
+
+                    return Ok(Linked::Over);
+                }
+
+                update!(code { tries: code.tries + 1 }).await?;
+
+                return Ok(Linked::Wrong);
+            }
+
+            // Someone else may have been faster...
+            if by_address(&address)
+                .await?
+                .is_some_and(|account| account.user_id != user.id)
+            {
                 code.delete().await?;
 
                 return Ok(Linked::Over);
             }
 
-            update!(code { tries: code.tries + 1 }).await?;
-
-            return Ok(Linked::Wrong);
-        }
-
-        // Someone else may have been faster...
-        if by_address(&address)
-            .await?
-            .is_some_and(|account| account.user_id != user.id)
-        {
+            MailAccount::query()
+                .filter(MailAccount::user_id.eq(user.id))
+                .delete()
+                .await?;
+            create!(MailAccount {
+                user_id: user.id,
+                address: address,
+                nano_id: Some(code.nano_id),
+            })
+            .await?;
             code.delete().await?;
 
-            return Ok(Linked::Over);
-        }
-
-        MailAccount::query()
-            .filter(MailAccount::user_id.eq(user.id))
-            .delete()
-            .await?;
-        create!(MailAccount {
-            user_id: user.id,
-            address: address,
-            nano_id: Some(code.nano_id),
+            Ok(Linked::Done)
         })
         .await?;
-        code.delete().await?;
-
-        Ok(Linked::Done)
-    })
-    .await?;
     tell(user).await?;
 
     Ok(linked)
@@ -261,6 +267,39 @@ pub async fn note(account: &MailAccount, problem: Option<&str>) -> laravel::Resu
     tell(account).await
 }
 
+/// Say in the app that a mail of theirs wasn't passed on, until they've read it. Another mail may come before
+/// they do, and anyone can send one in their name.
+pub async fn note_lost(account: &MailAccount, why: &str) -> laravel::Result<()> {
+    let Some(mut account) = MailAccount::find(account.id).await? else {
+        return Ok(());
+    };
+
+    if account.lost.iter().any(|known| known == why) {
+        return Ok(());
+    }
+
+    let mut lost = account.lost.0.clone();
+    lost.push(why.to_owned());
+    let lost = lost.split_off(lost.len().saturating_sub(MAX_LOST));
+    update!(account { lost: Json(lost) }).await?;
+
+    tell(&account).await
+}
+
+/// Forget the notes they've read. One that came meanwhile stays.
+pub async fn forget_lost(account: &MailAccount, read: &[String]) -> laravel::Result<()> {
+    db::transaction(async |_tx| {
+        let Some(mut account) = MailAccount::find(account.id).await? else {
+            return Ok(());
+        };
+        let lost = account.lost.iter().filter(|why| !read.contains(why)).cloned().collect();
+        update!(account { lost: Json(lost) }).await
+    })
+    .await?;
+
+    tell(account).await
+}
+
 /// Forget codes that nobody can use any more.
 pub async fn sweep() -> laravel::Result<()> {
     MailCode::query()
@@ -272,9 +311,14 @@ pub async fn sweep() -> laravel::Result<()> {
 }
 
 pub async fn tell(person: impl Into<Person>) -> laravel::Result<()> {
-    laravel::resolve::<Feed>().await?.person_changed(person);
+    let person = person.into();
 
-    Ok(())
+    db::after_commit(async move || {
+        laravel::resolve::<Feed>().await?.person_changed(person);
+
+        Ok(())
+    })
+    .await
 }
 
 async fn tell_id(user_id: u64) -> laravel::Result<()> {

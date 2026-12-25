@@ -6,6 +6,7 @@ import CopyLine from '@/components/CopyLine';
 import Field from '@/components/Field';
 import NanoSelect from '@/components/messaging/NanoSelect';
 import type { Mailbox, MailCode } from '@/components/messaging/types';
+import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ifOffline } from '@/lib/saves';
@@ -41,7 +42,7 @@ export default function LinkEmail({ mailbox, code }: { mailbox: Mailbox; code: M
     }
 
     return (
-        <div className="space-y-4 rounded-xl border p-4">
+        <div className="space-y-4">
             {code?.address && <TypeCode address={code.address} />}
             {!code?.address && (
                 <NanoSelect
@@ -63,11 +64,7 @@ export default function LinkEmail({ mailbox, code }: { mailbox: Mailbox; code: M
             >
                 {offerLabel(code)}
             </Button>
-            {error && (
-                <p role="alert" className="text-body-sm text-destructive">
-                    {error}
-                </p>
-            )}
+            <Problem text={error} />
         </div>
     );
 }

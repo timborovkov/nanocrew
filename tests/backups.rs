@@ -2308,6 +2308,14 @@ async fn a_restored_mailbox_starts_after_the_newest_mail() -> laravel::Result<()
         rows[0].try_get(3)?,
     ];
     assert_eq!(counts, [1, 1, 1, 0]);
+    // What was read since the backup would count again otherwise...
+    let marks = db::query!(
+        new.database().await?,
+        "SELECT count(*) FROM mail_fingerprints WHERE fingerprint = 'restored'"
+    )
+    .select()
+    .await?;
+    assert_eq!(marks[0].try_get::<i64>(0)?, 1);
 
     Ok(())
 }

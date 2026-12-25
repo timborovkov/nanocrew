@@ -28,7 +28,8 @@ pub struct Mailroom {
 enum Names {
     /// Asking this machine's DNS servers, from the first time that's needed.
     System(Box<OnceCell<SystemDns>>),
-    Known(HashMap<String, String>),
+    /// Without a record, nobody answers for that name.
+    Known(HashMap<String, Option<String>>),
 }
 
 struct Reading {
@@ -45,10 +46,11 @@ impl Mailroom {
         }
     }
 
-    /// For a test: it trusts one certificate, and knows only these names. Others have no records.
+    /// For a test: it trusts one certificate, and knows only these names. Others have no records, and for one
+    /// without a record nobody answers.
     pub fn fake(
         certificate: CertificateDer<'static>,
-        names: impl IntoIterator<Item = (String, String)>,
+        names: impl IntoIterator<Item = (String, Option<String>)>,
     ) -> laravel::Result<Self> {
         Ok(Self {
             tls: Tls::trusting(certificate)?,
@@ -198,7 +200,10 @@ impl Dns for Mailroom {
                 .txt(name)
                 .await
             }
-            Names::Known(names) => Ok(names.get(name).cloned().into_iter().collect()),
+            Names::Known(names) => match names.get(name) {
+                Some(record) => record.clone().map(|record| vec![record]).ok_or(Unreachable),
+                None => Ok(Vec::new()),
+            },
         }
     }
 }

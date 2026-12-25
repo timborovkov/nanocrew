@@ -78,7 +78,7 @@ To look around first, add `--pause-routines` to `restore`. It switches every rou
 
 Automatic backups stay on if they were, also with `--pause-routines`. They only write to this machine, and it's worse to believe you have some. They go on at the next time you chose, and don't make up for what was missed. Backups are never inside a backup, so the new machine starts without any. The automatic ones that are in the folder when you restore are never deleted by themselves after that, because you may still need one of them. `restore` says where they are, and you delete them on the page.
 
-A Telegram bot should also only be used by one, or each misses some of your messages. The same goes for a mailbox, where both would answer the same mail. A restored Nanocrew starts after the newest mail that's there then. Only one Nanocrew can use a ChatGPT sign-in, because it changes whenever it's used. If nanos can't use it after a restore, sign in again in Settings, under Models.
+A Telegram bot should also only be used by one, or each misses some of your messages. The same goes for a mailbox, where both would answer the same mail. A restored Nanocrew starts after the newest mail that's there then, and refuses older ones that come again. Only one Nanocrew can use a ChatGPT sign-in, because it changes whenever it's used. If nanos can't use it after a restore, sign in again in Settings, under Models.
 
 ### Over an install that has data
 

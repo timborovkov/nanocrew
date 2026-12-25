@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use laravel::db::{self, Json, values};
 use laravel::model::{create, update};
@@ -18,8 +18,12 @@ use crate::services::mail::verify::{self, Proof, Verdict};
 
 const FINGERPRINTS: &str = "mail_fingerprints";
 
+/// Stands among the fingerprints after a restore, and expires once every mail from before it is too old. It
+/// has to outlive the mailbox too.
+pub const RESTORED: &str = "restored";
+
 /// How old a mail may be. Someone who got hold of an old one can't use it later.
-const MAX_AGE: SignedDuration = SignedDuration::from_hours(3 * 24);
+pub const MAX_AGE: SignedDuration = SignedDuration::from_hours(3 * 24);
 
 /// How many mails a person can send their nanos in an hour.
 const PER_HOUR: u32 = 30;
@@ -27,10 +31,16 @@ const PER_HOUR: u32 = 30;
 /// How many nanos one mail can go to.
 const MAX_NANOS: usize = 5;
 
-/// How many mails of one person wait to be read at most. Anyone can send some in their name.
-const MAX_WAITING: usize = 100;
+/// How many mails that may be from one person wait to be read at most. Anyone can sign one with a key that
+/// isn't there, and only a look at the whole mail and at the key shows that.
+const MAX_WAITING: u64 = 2000;
 
-/// How often a mail is tried. The pauses in between double, so this is about an hour.
+/// How many of those one round reads for each person, and how many of their keys it may ask for in vain. The
+/// next round goes on.
+const MAX_A_ROUND: usize = 100;
+const MAX_IN_VAIN: usize = 3;
+
+/// How often a mail is tried. The pauses in between double, so this is about half an hour.
 const MAX_ATTEMPTS: u32 = 7;
 const FIRST_PAUSE_SECONDS: i64 = 30;
 
@@ -54,7 +64,10 @@ const TOO_OLD: &str = "It’s older than three days. Send it again.";
 const NOT_NAMED: &str = "The mailbox isn’t among its recipients. Put it in To or Cc, not in Bcc.";
 const NOT_WORKING: &str = "Something went wrong while it was read. Send it again.";
 const NO_KEY_NOW: &str = "Its signature couldn’t be checked, because the name servers didn’t answer.";
-const TOO_MANY: &str = "You’ve sent too many mails within an hour.";
+const BEFORE_RESTORE: &str = "It’s from before Nanocrew was restored from a backup, so your nanos may have read it \
+    already. Send it again if they haven’t.";
+const TOO_MANY: &str = "So many mails came that say they’re from you that some weren’t read. If your nano hasn’t \
+    answered one of yours, send it again.";
 
 const IN_DOUBT: &str = "It couldn’t be read safely. Send the code again, without anything else in the mail.";
 
@@ -218,6 +231,18 @@ async fn keep_one(mailbox: &Mailbox, listed: &Listed) -> laravel::Result<()> {
         };
     }
 
+    // Most of what others send in someone's name ends here, and takes no place from their own mail. Whether a
+    // program wrote it hardly matters for a note in the app...
+    if listed.has_all_lines()
+        && let Some(why) = verify::hopeless(&head)
+    {
+        return match (code, account) {
+            (Some(code), _) => accounts::refuse(code, &why.to_string()).await,
+            (None, Some(account)) => accounts::note(&account, Some(&not_passed_on(&why.to_string()))).await,
+            (None, None) => Ok(()),
+        };
+    }
+
     // A code says more than who it's from: the address may be linked already, and be linked anew...
     let account = account.filter(|_| code.is_none());
 
@@ -228,8 +253,8 @@ async fn keep_one(mailbox: &Mailbox, listed: &Listed) -> laravel::Result<()> {
             .count()
             .await?;
 
-        if usize::try_from(waiting)? >= MAX_WAITING {
-            return accounts::note(account, Some(&not_passed_on(TOO_MANY))).await;
+        if waiting >= MAX_WAITING {
+            return accounts::note_lost(account, TOO_MANY).await;
         }
     }
 
@@ -252,55 +277,90 @@ enum Whose {
 
 /// Handle what's waiting, one mail from each person at a time.
 async fn handle(room: &Mailroom, mailbox: &Mailbox, login: &Login) -> laravel::Result<()> {
-    let mut held = HashSet::new();
+    let waiting = IncomingMail::query()
+        .filter(IncomingMail::handled.eq(false))
+        // One that was tried before is less likely to be theirs than a new one...
+        .order_by(IncomingMail::holds_others.desc())
+        .order_by(IncomingMail::attempts.asc())
+        .order_by(IncomingMail::id.asc())
+        .get()
+        .await?;
+    let now = laravel::now().timestamp();
+    let whose = |mail: &IncomingMail| (mail.mail_account_id, mail.mail_code_id);
+    let is_early = |mail: &IncomingMail| mail.not_before.is_some_and(|after| after > now);
+    // What someone sent later waits for what they sent first...
+    let held: HashSet<_> = waiting
+        .iter()
+        .filter(|mail| mail.holds_others && is_early(mail))
+        .map(whose)
+        .collect();
+    let mut queues: HashMap<_, VecDeque<IncomingMail>> = HashMap::new();
+    let mut turns = Vec::new();
 
-    loop {
-        let waiting = IncomingMail::query()
-            .filter(IncomingMail::handled.eq(false))
-            .order_by(IncomingMail::id.asc())
-            .get()
-            .await?;
-        let mut turns = HashSet::new();
-        let next: Vec<_> = waiting
-            .into_iter()
-            .filter(|mail| !held.contains(&(mail.mail_account_id, mail.mail_code_id)))
-            .filter(|mail| turns.insert((mail.mail_account_id, mail.mail_code_id)))
-            .collect();
-
-        if next.is_empty() {
-            return Ok(());
+    for mail in waiting {
+        if held.contains(&whose(&mail)) || is_early(&mail) {
+            continue;
         }
 
-        for mail in next {
-            let whose = (mail.mail_account_id, mail.mail_code_id);
-            let is_early = mail.not_before.is_some_and(|after| after > laravel::now().timestamp());
+        let queue = queues.entry(whose(&mail)).or_insert_with(|| {
+            turns.push(whose(&mail));
+            VecDeque::new()
+        });
 
-            // What someone sent later waits for what they sent first...
-            if is_early {
-                held.insert(whose);
+        if queue.len() < MAX_A_ROUND {
+            queue.push_back(mail);
+        }
+    }
+
+    let mut in_vain: HashMap<_, usize> = HashMap::new();
+
+    while !turns.is_empty() {
+        let mut next = Vec::with_capacity(turns.len());
+
+        for whose in turns {
+            let Some(mail) = queues.get_mut(&whose).and_then(VecDeque::pop_front) else {
                 continue;
-            }
+            };
+            let goes_on = match take(room, mailbox, login, &mail).await {
+                Ok(Took::Done) => true,
+                // It may not be theirs at all, so it can't hold up what is...
+                Ok(Took::Unclear) => {
+                    put_off(&mail, NO_KEY_NOW, false).await?;
+                    let times = in_vain.entry(whose).or_default();
+                    *times += 1;
 
-            match take(room, mailbox, login, &mail).await {
-                Ok(Took::Done) => {}
-                Ok(Took::Later(why)) => {
-                    put_off(&mail, why).await?;
-                    held.insert(whose);
+                    *times < MAX_IN_VAIN
+                }
+                Ok(Took::Later) => {
+                    put_off(&mail, NOT_WORKING, true).await?;
+
+                    false
                 }
                 Err(error) => {
                     laravel::report(error);
-                    put_off(&mail, NOT_WORKING).await?;
-                    held.insert(whose);
+                    put_off(&mail, NOT_WORKING, true).await?;
+
+                    false
                 }
+            };
+
+            if goes_on {
+                next.push(whose);
             }
         }
+
+        turns = next;
     }
+
+    Ok(())
 }
 
 enum Took {
     Done,
-    /// Try again later, and say this if it never works.
-    Later(&'static str),
+    /// Something went wrong, so try it again later.
+    Later,
+    /// Nobody could say whose it is. Ask again later.
+    Unclear,
 }
 
 async fn take(room: &Mailroom, mailbox: &Mailbox, login: &Login, row: &IncomingMail) -> laravel::Result<Took> {
@@ -311,18 +371,35 @@ async fn take(room: &Mailroom, mailbox: &Mailbox, login: &Login, row: &IncomingM
         Ok(Some(raw)) => raw,
         // Someone deleted or moved it before its turn...
         Ok(None) => return finish(row).await,
-        Err(_) => return Ok(Took::Later(NOT_WORKING)),
+        Err(_) => return Ok(Took::Later),
     };
     let received = row.received_at.unwrap_or(row.created_at);
-    let mail = match task::spawn_blocking(move || Mail::read(raw)).await? {
-        Ok(mail) => mail,
-        Err(unreadable) => return refuse(row, &whose, &unreadable.to_string()).await,
+    let mail = match task::spawn_blocking(move || Mail::read(raw)).await {
+        Ok(Ok(mail)) => mail,
+        Ok(Err(unreadable)) => return refuse(row, &whose, &unreadable.to_string()).await,
+        // One that breaks our own reader would do so again, and hold up what comes after it...
+        Err(error) => {
+            if !error.is_panic() {
+                return Ok(Took::Later);
+            }
+
+            laravel::report(error);
+
+            return refuse(row, &whose, NOT_WORKING).await;
+        }
     };
     // The server's clock can be behind, but it was here at the latest when we saw it...
     let received = received.max(row.created_at);
     let verdict = verify::sender(&mail, room, received).await;
 
-    match judge(mailbox, &whose, &mail, verdict) {
+    let judged = match judge(mailbox, &whose, &mail, verdict) {
+        Judged::Counts(proof) | Judged::InDoubt(proof) if is_before_restore(&proof).await? => {
+            Judged::Refused(BEFORE_RESTORE.to_owned(), Some(proof))
+        }
+        judged => judged,
+    };
+
+    match judged {
         Judged::Counts(proof) => match whose {
             Whose::Account(account) => pass_on(mailbox, row, &account, mail, &proof, true).await,
             Whose::Code(code) => confirm(mailbox, row, code, &mail, &proof).await,
@@ -333,7 +410,7 @@ async fn take(room: &Mailroom, mailbox: &Mailbox, login: &Login, row: &IncomingM
         },
         Judged::Ignored(proof) => close(row, &whose, None, proof.as_deref()).await,
         Judged::Refused(why, proof) => close(row, &whose, Some(&why), proof.as_deref()).await,
-        Judged::Unclear => Ok(Took::Later(NO_KEY_NOW)),
+        Judged::Unclear => Ok(Took::Unclear),
     }
 }
 
@@ -404,6 +481,18 @@ fn judge(mailbox: &Mailbox, whose: &Whose, mail: &Mail, verdict: Verdict) -> Jud
     }
 }
 
+/// Whether a mail is from before the last restore. What was read since that backup isn't known any more, and
+/// someone who has such a mail could send it again.
+async fn is_before_restore(proof: &Proof) -> laravel::Result<bool> {
+    let too_old_at = proof.made_at.checked_add(MAX_AGE).unwrap_or(Timestamp::MAX);
+
+    db::table(FINGERPRINTS)
+        .filter(db::col("fingerprint").eq(RESTORED))
+        .filter(db::col("expires_at").ge(too_old_at))
+        .exists()
+        .await
+}
+
 async fn is_known(proof: &Proof) -> laravel::Result<bool> {
     db::table(FINGERPRINTS)
         .filter(db::col("fingerprint").is_in(proof.fingerprints.iter().map(String::as_str)))
@@ -472,6 +561,7 @@ async fn close(row: &IncomingMail, whose: &Whose, why: Option<&str>, proof: Opti
 
         match (whose, why.filter(|_| is_new)) {
             (_, None) => {}
+            (Whose::Account(account), Some(why)) if proof.is_some() => accounts::note_lost(account, why).await?,
             (Whose::Account(account), Some(why)) => accounts::note(account, Some(&not_passed_on(why))).await?,
             (Whose::Code(code), Some(why)) => accounts::refuse(code.clone(), why).await?,
         }
@@ -486,7 +576,7 @@ fn not_passed_on(why: &str) -> String {
 }
 
 /// Try again later, or give up after a few times.
-async fn put_off(row: &IncomingMail, why: &'static str) -> laravel::Result<()> {
+async fn put_off(row: &IncomingMail, why: &'static str, holds_others: bool) -> laravel::Result<()> {
     if row.attempts + 1 >= MAX_ATTEMPTS {
         return match whose(row).await? {
             Some(whose) => refuse(row, &whose, why).await.map(|_| ()),
@@ -496,6 +586,7 @@ async fn put_off(row: &IncomingMail, why: &'static str) -> laravel::Result<()> {
 
     update!(IncomingMail::query().filter(IncomingMail::id.eq(row.id)) {
         attempts: row.attempts + 1,
+        holds_others: holds_others,
         not_before: Some(laravel::now().timestamp() + SignedDuration::from_secs(FIRST_PAUSE_SECONDS << row.attempts)),
     })
     .await?;

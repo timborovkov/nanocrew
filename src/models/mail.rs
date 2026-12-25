@@ -82,6 +82,9 @@ pub struct MailAccount {
     /// Why the last mail that says it's from them wasn't passed on. Anyone can send one like that, so
     /// it's never answered.
     pub problem: Option<String>,
+    /// Why mails that are theirs, or may be, weren't passed on. Each stays until they've read it.
+    #[default]
+    pub lost: Json<Vec<String>>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[belongs_to]
@@ -132,6 +135,10 @@ pub struct IncomingMail {
     #[default]
     pub attempts: u32,
     pub not_before: Option<Timestamp>,
+    /// Whether later mails of the same person wait until this one is through. Never because of one that
+    /// may not be theirs.
+    #[default]
+    pub holds_others: bool,
     #[default]
     pub handled: bool,
     pub created_at: Timestamp,

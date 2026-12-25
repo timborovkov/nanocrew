@@ -3,8 +3,8 @@ use laravel::time::tz::TimeZone;
 use serde_json::{Value, json};
 
 use super::super::NanoAgent;
-use crate::actions::delegation;
 use crate::actions::routines::{self, Author, Change, MAX_ROUTINES, Saved, Starts};
+use crate::actions::{approvals, delegation};
 use crate::models::{GithubEvent, OnBehalf, Person, Routine, Whens};
 
 /// Set up a routine: something you do by yourself later, once or again and again. Use it for
@@ -184,7 +184,25 @@ fn written(text: &str) -> laravel::Result<&str> {
 /// Those runs come later, when nobody can tell any more who asked, so that's saved with it.
 async fn author(agent: &NanoAgent, approved: bool) -> laravel::Result<Author> {
     let on_behalf = match &agent.team {
-        Some(team) => delegation::on_behalf(&team.run).await?,
+        Some(team) => {
+            let by_mail = approvals::came_by_mail(&team.run).await?;
+
+            match delegation::on_behalf(&team.run).await? {
+                Some(on_behalf) => Some(OnBehalf {
+                    by_mail: by_mail || on_behalf.by_mail,
+                    ..on_behalf
+                }),
+                // Later nobody looks at the mail any more, so this nano is held to it too. Its owner's yes to
+                // one card doesn't end that, like when another nano asked...
+                None if by_mail => Some(OnBehalf {
+                    nano_id: Some(agent.nano.id),
+                    name: agent.nano.name.clone(),
+                    mode: agent.gate.mode(),
+                    by_mail,
+                }),
+                None => None,
+            }
+        }
         None => None,
     };
 

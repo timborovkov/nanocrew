@@ -1,8 +1,9 @@
-use laravel::db::{self, Json};
+use laravel::db::Json;
 use laravel::model::create;
 use laravel::time::{SignedDuration, Timestamp};
 
 use super::{accounts, inbox};
+use crate::actions::devices::Login;
 use crate::actions::runs;
 use crate::models::{IncomingMail, MailAccount, Nano, WaitingMail};
 
@@ -64,28 +65,29 @@ pub async fn nanos(account: &MailAccount, mail: &WaitingMail) -> laravel::Result
 
 /// Hand a mail to its nanos, because its sender looked at it in the app. It stays outside content like any
 /// other. Returns false if none of them is left.
-pub async fn pass_on(account: &MailAccount, mail: WaitingMail) -> laravel::Result<bool> {
+pub async fn pass_on(account: &MailAccount, login: &Login, mail: WaitingMail) -> laravel::Result<bool> {
     let nanos = nanos(account, &mail).await?;
 
     if nanos.is_empty() {
         return Ok(false);
     }
 
-    let is_first = db::transaction(async |_tx| {
-        // Pressed twice...
-        if !remove(&mail).await? {
-            return Ok(false);
-        }
+    let is_first = login
+        .transaction(async || {
+            // Pressed twice...
+            if !remove(&mail).await? {
+                return Ok(false);
+            }
 
-        for nano in &nanos {
-            inbox::save_run(account, mail.mail_id, nano, &mail.text, &[]).await?;
-        }
+            for nano in &nanos {
+                inbox::save_run(account, mail.mail_id, nano, &mail.text, &[]).await?;
+            }
 
-        accounts::tell(account).await?;
+            accounts::tell(account).await?;
 
-        Ok(true)
-    })
-    .await?;
+            Ok(true)
+        })
+        .await?;
 
     if is_first {
         for nano in &nanos {

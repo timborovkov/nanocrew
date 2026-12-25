@@ -1,7 +1,9 @@
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::validation::invalid;
 use serde_json::{Value, json};
 
+use crate::actions::devices::Login;
 use crate::actions::mail::mailbox::{self, Settings};
 use crate::http::handlers::telegram_accounts;
 use crate::models::{Mailbox, MailboxPolicy, User};
@@ -30,7 +32,7 @@ pub struct Typed {
     pub at_home: bool,
 }
 
-pub async fn update(Valid(input): Valid<Typed>) -> laravel::Result<Redirect> {
+pub async fn update(session: Session, Valid(input): Valid<Typed>) -> laravel::Result<Redirect> {
     let server = |host: &str, port: u32| -> laravel::Result<Server> {
         Ok(Server {
             host: host.trim().to_ascii_lowercase(),
@@ -46,7 +48,7 @@ pub async fn update(Valid(input): Valid<Typed>) -> laravel::Result<Redirect> {
         password: input.password,
     };
 
-    if let Err(wrong) = mailbox::save(settings).await? {
+    if let Err(wrong) = mailbox::save(&Login::of(&session), settings).await? {
         invalid!(wrong.field => wrong.why);
     }
 

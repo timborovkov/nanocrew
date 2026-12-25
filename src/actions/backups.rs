@@ -13,6 +13,7 @@ use laravel::time::tz::TimeZone;
 use laravel::time::{Dates, Timestamp};
 use laravel::{Error, storage, task};
 
+use crate::actions::mail::inbox;
 use crate::actions::{nanos, places};
 use crate::models::{Computer, NanoFiles, Place};
 use crate::services::archive::{self, About, DATABASE, KEY, UPLOADS};
@@ -1352,6 +1353,15 @@ async fn adjust(
         database.query("DELETE FROM mails WHERE NOT handled").delete().await?;
         database.query("DELETE FROM mail_outgoing").delete().await?;
         database.query("DELETE FROM mail_codes").delete().await?;
+
+        // And someone who has one of those could send it again...
+        let (mark, expires_at) = (inbox::RESTORED, laravel::now().timestamp() + inbox::MAX_AGE);
+        db::query!(
+            database,
+            "INSERT OR REPLACE INTO mail_fingerprints (fingerprint, expires_at) VALUES ({mark}, {expires_at})"
+        )
+        .statement()
+        .await?;
     }
 
     if pause_routines {

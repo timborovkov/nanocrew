@@ -464,8 +464,33 @@ struct ToCheck<'m> {
     signatures: Vec<Result<Signature<'m>, Why>>,
 }
 
-/// Everything that can be said without a signature.
+/// Why a mail surely won't count, going by the lines that say who it's from and who signed it. So it needs
+/// neither to be fetched nor any lookup.
+pub fn hopeless(mail: &Mail) -> Option<Why> {
+    match signatures(mail) {
+        Ok((_, signatures)) if signatures.iter().any(Result::is_ok) => None,
+        Ok((_, signatures)) => signatures.into_iter().find_map(Result::err),
+        // The mailbox may have written those lines in its own way...
+        Err(Why::Damaged) => None,
+        Err(why) => Some(why),
+    }
+}
+
+/// Everything that can be said without a key.
 fn to_check(mail: &Mail) -> Result<ToCheck<'_>, Why> {
+    let (domain, signatures) = signatures(mail)?;
+
+    Ok(ToCheck {
+        domain,
+        sent_at: mail.sent_at.ok_or(Why::NoDate)?,
+        signatures,
+    })
+}
+
+type Signatures<'m> = Vec<Result<Signature<'m>, Why>>;
+
+/// The sender's domain with its signatures, of which there's at least one.
+fn signatures(mail: &Mail) -> Result<(&str, Signatures<'_>), Why> {
     let raw = mail.raw();
 
     if !mail.head.is_sound {
@@ -502,11 +527,7 @@ fn to_check(mail: &Mail) -> Result<ToCheck<'_>, Why> {
     }
 
     if !signatures.is_empty() {
-        return Ok(ToCheck {
-            domain,
-            sent_at: mail.sent_at.ok_or(Why::NoDate)?,
-            signatures,
-        });
+        return Ok((domain, signatures));
     }
 
     let domain = domain.to_owned();

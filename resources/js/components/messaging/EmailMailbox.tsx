@@ -42,7 +42,7 @@ function fieldsOf(mailbox: Mailbox | null) {
     };
 }
 
-function Problem({ what, why }: { what: string; why?: string | null }) {
+function Trouble({ what, why }: { what: string; why?: string | null }) {
     return why ? (
         <p role="status" className="mb-4 text-body-sm text-warning">
             {what} mail doesn’t work. {why}
@@ -81,8 +81,8 @@ export default function EmailMailbox({ mailbox }: { mailbox: Mailbox | null }) {
                 provider that offers IMAP and SMTP. Nothing in it is changed or deleted, and only
                 mail that arrives from now on counts. Only you see this part.
             </p>
-            <Problem what="Reading" why={mailbox?.reading_problem} />
-            <Problem what="Sending" why={mailbox?.sending_problem} />
+            <Trouble what="Reading" why={mailbox?.reading_problem} />
+            <Trouble what="Sending" why={mailbox?.sending_problem} />
             <form autoComplete="off" onSubmit={save} className="space-y-4">
                 <TextField
                     label="Address"
@@ -149,7 +149,11 @@ export default function EmailMailbox({ mailbox }: { mailbox: Mailbox | null }) {
                     onChange={(at_home) => setData('at_home', at_home)}
                 />
                 <div className="flex flex-wrap gap-2">
-                    <Button type="submit" disabled={processing}>
+                    <Button
+                        type="submit"
+                        variant={mailbox ? 'outline' : 'default'}
+                        disabled={processing}
+                    >
                         {processing ? 'Signing in…' : 'Save'}
                     </Button>
                     {mailbox && (

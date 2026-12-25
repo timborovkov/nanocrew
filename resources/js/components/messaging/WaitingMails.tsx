@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import ConfirmButton from '@/components/ConfirmButton';
 import type { MailAccount, WaitingMail } from '@/components/messaging/types';
+import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { reveal } from '@/lib/reveal';
 import { ifOffline, inBackground } from '@/lib/saves';
@@ -49,7 +50,7 @@ function Mail({ mail, from }: { mail: WaitingMail; from: string }) {
     };
 
     return (
-        <li className="space-y-3 rounded-xl border p-4">
+        <li className="space-y-3 rounded-xl bg-card p-4">
             <p className="text-body-sm wrap-anywhere text-muted-foreground">
                 From {from}, <time dateTime={mail.sent_at}>{date}</time>
             </p>
@@ -63,14 +64,11 @@ function Mail({ mail, from }: { mail: WaitingMail; from: string }) {
             {mail.nanos.length === 0 && (
                 <p className="text-body-sm text-warning">The nano it’s for isn’t there any more.</p>
             )}
-            {error && (
-                <p role="alert" className="text-body-sm text-destructive">
-                    {error}
-                </p>
-            )}
+            <Problem text={error} />
             <div className="flex flex-wrap gap-2">
                 {mail.nanos.length > 0 && (
                     <Button
+                        variant="secondary"
                         size="sm"
                         disabled={busy}
                         className="h-auto max-w-full whitespace-normal"

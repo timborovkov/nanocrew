@@ -204,6 +204,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /settings/messaging/address", SignedIn),
     ("PATCH /settings/messaging/address", Theirs),
     ("DELETE /settings/messaging/address", Theirs),
+    ("DELETE /settings/messaging/address/notes", Theirs),
     ("POST /settings/messaging/mails/{waiting_mail}", Theirs),
     ("DELETE /settings/messaging/mails/{waiting_mail}", Theirs),
     ("GET /settings/login", SignedIn),

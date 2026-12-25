@@ -48,8 +48,16 @@ pub struct Listed {
     /// When it reached the mailbox. The server says so, and not the mail.
     pub received: Option<Timestamp>,
     pub size: usize,
-    /// The lines that say who it's from and what it's about, as they are. Nothing in them is proven.
+    /// The lines that say who it's from, what it's about and who signed it, as they are. Nothing in them is
+    /// proven.
     pub lines: Vec<u8>,
+}
+
+impl Listed {
+    /// Whether these can be all of those lines. Anyone can make them longer than we take.
+    pub const fn has_all_lines(&self) -> bool {
+        self.lines.len() < MAX_LINES
+    }
 }
 
 /// An open mailbox.
@@ -193,7 +201,10 @@ impl Session {
         let list = numbers.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
         let answers = self
             .ask(
-                &format!("UID FETCH {list} (UID RFC822.SIZE INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])"),
+                &format!(
+                    "UID FETCH {list} (UID RFC822.SIZE INTERNALDATE \
+                     BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DKIM-SIGNATURE)]<0.{MAX_LINES}>)"
+                ),
                 ANSWER_FOR,
                 MAX_LINES,
             )

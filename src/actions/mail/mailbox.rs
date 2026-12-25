@@ -4,6 +4,7 @@ use laravel::model::{create, update};
 use laravel::str::Str;
 use laravel::time::SignedDuration;
 
+use crate::actions::devices;
 use crate::models::{IncomingMail, MailCode, Mailbox, Nano, OutgoingMail, User};
 use crate::services::feed::Feed;
 use crate::services::mail::message::{self, Mail};
@@ -76,10 +77,10 @@ pub async fn login(mailbox: &Mailbox, side: Side) -> laravel::Result<Option<Logi
     }))
 }
 
-/// Set up the mailbox, or change it. Both servers have to let us in first. Nothing is sent.
+/// Set up the mailbox, or change it, for whoever is logged in like this. Both servers have to let us in first. Nothing is sent.
 ///
 /// Only mail that comes from now on counts, unless it's still the same mailbox.
-pub async fn save(settings: Settings) -> laravel::Result<Result<(), Wrong>> {
+pub async fn save(by: &devices::Login, settings: Settings) -> laravel::Result<Result<(), Wrong>> {
     let Some(address) = message::normalize(&settings.address).filter(|address| address.is_ascii()) else {
         return Ok(Err(Wrong::new("address", "This isn’t an email address.")));
     };
@@ -141,7 +142,7 @@ pub async fn save(settings: Settings) -> laravel::Result<Result<(), Wrong>> {
     };
     let encrypted_password = encrypt_string(&password)?;
 
-    db::transaction(async |_tx| {
+    by.transaction(async || {
         // It may have been changed while the servers were asked...
         let now = self::current().await?;
         let is_same_mailbox = now.as_ref().is_some_and(|now| {

@@ -18,7 +18,7 @@ use tokio::time::timeout;
 use crate::actions::confirmations::Confirmation;
 use crate::actions::invites::hash;
 use crate::actions::sso;
-use crate::models::{Device, Person, PushSubscription, SsoSetting, TelegramCode, User};
+use crate::models::{Device, MailCode, Person, PushSubscription, SsoSetting, TelegramCode, User};
 use crate::services::feed::{Audience, Feed, FeedEvent};
 
 /// Which device a session belongs to.
@@ -505,11 +505,12 @@ pub async fn end_logins(
         .delete()
         .await?;
 
-    // With one of these, someone's Telegram account would be linked after all...
+    // With one of these, someone's Telegram account or address would be linked after all...
     TelegramCode::query()
         .filter(TelegramCode::user_id.eq(user_id))
         .delete()
         .await?;
+    MailCode::query().filter(MailCode::user_id.eq(user_id)).delete().await?;
 
     let remember_token = laravel::str::random(60);
     db::query!(
