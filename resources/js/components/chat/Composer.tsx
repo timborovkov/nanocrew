@@ -33,6 +33,8 @@ interface Props {
     nanos?: NonNullable<Choice['nano']>[];
     /** Shown above the box, unless there's a list there. */
     note?: ReactNode;
+    /** Starts a voice chat, where there can be one. */
+    onTalk?: () => void;
     message: MessageForm;
     /** Where the text goes, for whatever else wants to put the focus there. */
     box: RefObject<HTMLTextAreaElement | null>;
@@ -48,6 +50,7 @@ export default function Composer({
     tools,
     nanos,
     note,
+    onTalk,
     message: written,
     box,
 }: Props) {
@@ -155,6 +158,7 @@ export default function Composer({
                             working={working}
                             canQueue={canQueue}
                             onSend={() => box.current?.focus()}
+                            onTalk={onTalk}
                         />
                     </div>
                 </div>

@@ -6,7 +6,7 @@ import Field from '@/components/Field';
 import ModelPicker from '@/components/models/ModelPicker';
 import SwitchField from '@/components/SwitchField';
 import VoicePicker from '@/components/VoicePicker';
-import { learnPlace } from '@/lib/dictation';
+import { learnPlace } from '@/lib/transcribe';
 import { inBackground, inTurn, orSay } from '@/lib/saves';
 import type { Aloud, SharedProps, Voice as VoiceCard } from '@/lib/types';
 import { whereSoundGoes, whereTextGoes } from '@/lib/voices';

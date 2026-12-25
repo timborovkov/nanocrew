@@ -1,15 +1,24 @@
-import { http, HttpResponseError, router } from '@inertiajs/core';
+import { router } from '@inertiajs/core';
 import { useSyncExternalStore } from 'react';
 
 import { keepQuiet, stopReading } from '@/lib/aloud';
 import { changeDraft, readDraft } from '@/lib/drafts';
-import { keep, kept } from '@/lib/kept';
 import { keepMentions } from '@/lib/mentions';
 import { recognise } from '@/lib/recognition';
 import { record } from '@/lib/recorder';
 import type { Recording } from '@/lib/recorder';
 import { insertWords, isSilence, wayToListen } from '@/lib/speech';
-import type { Browser } from '@/lib/speech';
+import {
+    BROWSER,
+    forgetPlace,
+    knowsPlace,
+    rememberPlace,
+    thisBrowser,
+    whoListensNow,
+    whyNot,
+    WHY_NO_EAR,
+    writeDown,
+} from '@/lib/transcribe';
 import type { VoiceModel, Voice } from '@/lib/types';
 
 /** Someone speaking into one chat. There's one microphone, so only one at a time. */
@@ -52,22 +61,7 @@ interface Session {
 }
 
 const LEVELS = 32;
-/** Where someone last agreed that their voice goes, after who they are: a listener's ID, or this. */
-const PLACE = 'voice-place';
-const BROWSER = 'browser';
-
-const WHY_NOT = {
-    insecure:
-        'Browsers only allow the microphone over HTTPS or on this computer itself. The microphone on your phone’s keyboard works here too.',
-    keyboard:
-        'Nothing here can turn your speech into text yet. Use the microphone on your keyboard, or connect a model that listens.',
-    gone: 'The model you picked for dictation is gone. Pick another one.',
-};
 const NOTHING = 'Nothing was heard. Check that the microphone is on, and try again.';
-const UNREACHABLE = 'That didn’t go through. Check your connection and try again.';
-const FAILED = 'That didn’t work. Try again.';
-const UNUSABLE = 'That recording couldn’t be used. Speak again, and keep it shorter.';
-const SIGNED_OUT = 'You were signed out. Sign in again, your recording waits here.';
 const NOT_SENT = 'What you said wasn’t sent anywhere yet.';
 const LEFT_UNSENT = 'You left before this was sent. Read it and send it.';
 
@@ -193,39 +187,13 @@ export function startDictation(
     };
 
     if (way === 'insecure' || way === 'keyboard' || way === 'gone') {
-        show({ ...base, step: 'problem', problem: WHY_NOT[way] });
-    } else if (knows(person, voice, listener)) {
+        show({ ...base, step: 'problem', problem: WHY_NO_EAR[way] });
+    } else if (knowsPlace(person, voice, listener)) {
         rememberPlace(person, listener?.id ?? BROWSER);
         show({ ...base, step: 'asking' });
         void listen();
     } else {
         show({ ...base, step: 'notice' });
-    }
-}
-
-/** Whether they know where their voice goes. The server knows what they agreed to on other devices. */
-function knows(person: number, { told }: Voice, listener: VoiceModel | undefined): boolean {
-    const place = lastPlace(person);
-
-    return listener ? place === listener.id || (told && place !== BROWSER) : place === BROWSER;
-}
-
-function lastPlace(person: number | undefined): string | undefined {
-    const [whose, place] = (kept('localStorage', PLACE) ?? '').split('\n');
-
-    return whose === String(person) ? place : undefined;
-}
-
-function rememberPlace(person: number, place: string): void {
-    keep('localStorage', PLACE, `${person}\n${place}`);
-}
-
-/** Settings said where their voice goes, so that's the last place they know of. */
-export function learnPlace(person: number, { listens, listener, told }: Voice): void {
-    if (listens === 'browser') {
-        rememberPlace(person, BROWSER);
-    } else if (listener && told) {
-        rememberPlace(person, listener.id);
     }
 }
 
@@ -340,28 +308,10 @@ async function write(): Promise<void> {
         advance('writing');
     }
 
-    const form = new FormData();
-    form.set('sound', recording.sound, 'speech');
-    form.set('seconds', String(Math.max(1, Math.ceil(recording.seconds))));
-
-    const place = lastPlace(mine.person);
-
-    if (place && place !== BROWSER) {
-        form.set('told', place);
-    }
-
     try {
-        const { data } = await http.getClient().request({
-            method: 'post',
-            url: '/dictation',
-            data: form,
-            headers: { Accept: 'application/json' },
-            signal: mine.request.signal,
-        });
+        const text = await writeDown(recording, mine.person, mine.request.signal);
 
         if (mine === session) {
-            const { text } = JSON.parse(data) as { text: string };
-
             if (text) {
                 deliver(text);
             } else {
@@ -377,54 +327,10 @@ async function write(): Promise<void> {
                 change({ step: 'notice', listener, canRetry: true });
                 router.reload({ only: ['voice'] });
             } else {
-                fail(...whyNot(error));
+                const { problem, canRetry: again, inSettings } = whyNot(error);
+                fail(problem, again, inSettings);
             }
         }
-    }
-}
-
-/** Who would get the sound, if that's someone else than they were told. */
-function whoListensNow(error: unknown): VoiceModel | undefined {
-    return error instanceof HttpResponseError && error.response.status === 409
-        ? readAnswer(error.response.data).listener
-        : undefined;
-}
-
-/** What went wrong, whether trying again may help, and whether Settings may. */
-function whyNot(error: unknown): [problem: string, canRetry: boolean, inSettings: boolean] {
-    if (!(error instanceof HttpResponseError)) {
-        return [UNREACHABLE, true, false];
-    }
-
-    const { status, data } = error.response;
-
-    // It would only be refused again...
-    if (status === 413 || status === 422) {
-        return [UNUSABLE, false, false];
-    }
-
-    if (status === 401 || status === 419) {
-        return [SIGNED_OUT, true, false];
-    }
-
-    const { message = FAILED, in_settings: inSettings = false } = readAnswer(data);
-
-    return [message, true, inSettings];
-}
-
-interface Answer {
-    message?: string;
-    listener?: VoiceModel;
-    /** Whether Settings has a way out. */
-    in_settings?: boolean;
-}
-
-/** What the server says about it, if this comes from Nanocrew at all. */
-function readAnswer(data: string): Answer {
-    try {
-        return JSON.parse(data) as Answer;
-    } catch {
-        return {};
     }
 }
 
@@ -465,19 +371,5 @@ function deliver(words: string): void {
 export function forgetDictation(): void {
     cancelDictation();
     stopReading();
-    keep('localStorage', PLACE, '');
-}
-
-function thisBrowser(): Browser {
-    const { userAgent, maxTouchPoints } = navigator;
-
-    return {
-        isSecure: window.isSecureContext,
-        records: 'MediaRecorder' in window && 'mediaDevices' in navigator,
-        recognises: 'SpeechRecognition' in window || 'webkitSpeechRecognition' in window,
-        // An iPad says it's a Mac, but no Mac has a touch screen...
-        isIPhone:
-            /iPhone|iPad|iPod/.test(userAgent) ||
-            (userAgent.includes('Macintosh') && maxTouchPoints > 1),
-    };
+    forgetPlace();
 }

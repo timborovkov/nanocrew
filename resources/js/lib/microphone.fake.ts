@@ -10,6 +10,10 @@ export interface FakeMicrophone {
     microphone: { answer?: () => Promise<void> };
     /** How long anything said takes, in seconds. */
     speech: { seconds: number };
+    /** How loud it is. */
+    room: { level: number };
+    /** Let time go by, in milliseconds. */
+    pass: (time: number) => void;
     /** Whether closing the tab would be held up. */
     holdsTab: () => boolean;
     remove: () => void;
@@ -87,12 +91,13 @@ export function fakeMicrophone(): FakeMicrophone {
     const tracks = new Set<object>();
     const microphone: FakeMicrophone['microphone'] = {};
     const speech = { seconds: 2 };
+    const room = { level: 0.2 };
     let now = 0;
     const kept = new Map<string, string>();
     const window = new EventTarget();
     const analyser = {
         fftSize: 4,
-        getFloatTimeDomainData: (samples: Float32Array) => samples.fill(0.2),
+        getFloatTimeDomainData: (samples: Float32Array) => samples.fill(room.level),
     };
 
     const globals = {
@@ -114,7 +119,10 @@ export function fakeMicrophone(): FakeMicrophone {
                 getUserMedia: async () => {
                     await microphone.answer?.();
 
-                    const track = { stop: () => tracks.delete(track) };
+                    const track = Object.assign(new EventTarget(), {
+                        enabled: true,
+                        stop: () => void tracks.delete(track),
+                    });
                     tracks.add(track);
 
                     return { getTracks: () => [track] };
@@ -158,6 +166,10 @@ export function fakeMicrophone(): FakeMicrophone {
         recognisers,
         microphone,
         speech,
+        room,
+        pass: (time) => {
+            now += time;
+        },
         isListening: () => tracks.size > 0,
         holdsTab: () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
         remove: () => {

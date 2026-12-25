@@ -5,6 +5,7 @@ import { cancelDictation, forgetDictation } from '@/lib/dictation';
 import { forgetDrafts } from '@/lib/drafts';
 import { keep, kept } from '@/lib/kept';
 import { shareAgain, sharesAreFor } from '@/lib/share';
+import { forgetVoiceChat } from '@/lib/voice-chat';
 
 /**
  * In the browser: whoever the server last answered, in any tab. Empty for a guest.
@@ -69,6 +70,7 @@ export function guardGoingBack(): boolean {
             router.clearHistory();
             forgetDrafts();
             forgetDictation();
+            forgetVoiceChat();
         }
 
         if (!wentBack) {
@@ -98,6 +100,7 @@ export function guardGoingBack(): boolean {
             page.clearHistory = true;
             forgetDrafts();
             forgetDictation();
+            forgetVoiceChat();
         }
 
         remember(person);
@@ -182,6 +185,7 @@ function leave(): void {
     leaving = true;
     // Or it goes on listening behind this, and holds up the reload...
     cancelDictation();
+    forgetVoiceChat();
     stopReading();
     document.body.style.display = 'none';
     document.documentElement.append(line);

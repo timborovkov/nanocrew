@@ -29,6 +29,8 @@ pub struct NewMessage {
     pub queued: Option<bool>,
     /// The nano keeps at it until it's done, however long that takes.
     pub keep_at_it: Option<bool>,
+    /// They said it in a voice chat, so there are only words.
+    pub spoken: Option<bool>,
 }
 
 pub async fn store(
@@ -49,6 +51,10 @@ pub async fn store(
 
     if input.reply_to.is_some() && original.is_none() {
         invalid!("reply_to" => "The message you answered isn’t in this chat any more.");
+    }
+
+    if input.spoken == Some(true) && message.trim().is_empty() {
+        invalid!("message" => "Say something first.");
     }
 
     if input.keep_at_it == Some(true) {
@@ -72,6 +78,8 @@ pub async fn store(
         if let Err(refusal) = message_queue::add(ChatId::Nano(nano.id), &user, &Login::of(&session), &words).await? {
             invalid!("message" => refusal);
         }
+    } else if input.spoken == Some(true) {
+        runs::enqueue_spoken(&nano, &user, &message).await?;
     } else if let Some(original) = original {
         runs::enqueue_reply(&nano, &user, &message, &input.files, &original).await?;
     } else {
