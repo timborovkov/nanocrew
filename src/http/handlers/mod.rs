@@ -71,6 +71,7 @@ pub mod space_members;
 pub mod spaces;
 pub mod starter_skills;
 pub mod stops;
+pub mod subagent_stops;
 pub mod telegram;
 pub mod telegram_accounts;
 pub mod telegram_bots;

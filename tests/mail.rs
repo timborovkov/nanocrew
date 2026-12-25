@@ -5,11 +5,11 @@ use std::time::Duration;
 
 use app::actions::mail::{accounts, inbox, mailbox};
 use app::actions::nanos::open_conversation;
-use app::actions::{approvals, chats, members, runs, uploads};
+use app::actions::{approvals, chats, members, runs, subagents, uploads};
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, IncomingMail, MailAccount, MailCode, Mailbox, MessageRequest, Nano, OutgoingMail, Run, RunStatus,
-    Skill, Space, SpaceMember, Trigger, User, WaitingMail,
+    Skill, Space, SpaceMember, SubagentKind, Trigger, User, WaitingMail,
 };
 use app::services::mail::message::Mail;
 use app::services::mail::room::Mailroom;
@@ -1099,6 +1099,67 @@ async fn a_refused_mail_cant_come_back_as_another(app: Application) -> laravel::
         let again = signed.replace(&more, "");
         assert!(home.hear(&app, &again).await?.is_empty(), "{more}");
         assert_eq!(count_runs().await?, 0, "{more}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_subagent_of_a_mail_goes_by_the_same_rules(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).trusted().create().await?;
+    open_conversation(&nano).await?;
+    // Nothing starts for as long as that's held...
+    let runner = laravel::resolve::<Runner>().await?;
+    let _held = runner.reserve(nano.id).expect("a free nano");
+
+    for (trigger, is_mail) in [(Trigger::Message, false), (Trigger::Mail, true)] {
+        let run = create!(Run {
+            nano: &nano,
+            user_id: user.id,
+            trigger: trigger,
+            status: RunStatus::Running,
+            prompt: "Look this up",
+            prompt_saved: true,
+            attempts: 0_u32,
+            outside: is_mail,
+            chain: format!("chain-{is_mail}"),
+        })
+        .await?;
+        let subagent = subagents::start(&nano, run.id, "call", "Research", SubagentKind::General, "Look").await?;
+        let work = Run::query()
+            .filter(Run::subagent_id.eq(subagent.id))
+            .first_or_fail()
+            .await?;
+        // What it says comes back in a run like this...
+        let report = create!(Run {
+            nano: &nano,
+            user_id: user.id,
+            trigger: Trigger::Report,
+            status: RunStatus::Queued,
+            prompt: "",
+            prompt_saved: false,
+            attempts: 0_u32,
+            chain: run.chain.as_str(),
+        })
+        .await?;
+        let expected = if is_mail {
+            ApprovalMode::Auto
+        } else {
+            ApprovalMode::Never
+        };
+
+        assert_eq!(work.outside, is_mail);
+
+        for run in [&run, &work, &report] {
+            assert_eq!(
+                approvals::mode(&nano, (&user).into(), Some(run)).await?,
+                expected,
+                "{:?}",
+                run.trigger
+            );
+        }
     }
 
     Ok(())

@@ -6,21 +6,33 @@ import GroupConversation from '@/components/groups/GroupConversation';
 import GroupHeader from '@/components/groups/GroupHeader';
 import GroupSettings from '@/components/groups/GroupSettings';
 import SentTo from '@/components/groups/SentTo';
+import SubagentPanel from '@/components/chat/SubagentPanel';
 import SidePanel from '@/components/SidePanel';
 import { goesTo, isBusy } from '@/lib/groups';
 import { useMessage } from '@/lib/message';
 import { useWatching } from '@/lib/watching';
-import type { Group, GroupChat, Service, SharedProps } from '@/lib/types';
+import { useSubagent } from '@/lib/subagent-panel';
+import type { Group, GroupChat, OpenedSubagent, Service, SharedProps } from '@/lib/types';
 
 interface Props {
     group: Group;
     groupChat: GroupChat;
     services: Service[];
+    /** The one that's open beside the chat. */
+    subagent: OpenedSubagent | null;
 }
 
-export default function Show({ group, groupChat: chat, services }: Props) {
+export default function Show({ group, groupChat: chat, services, subagent }: Props) {
     const [settingsOpen, setSettingsOpen] = useState(false);
     useWatching(`/groups/${group.id}`);
+    const closeSubagent = useSubagent(subagent);
+    const nano = chat.members.find(({ id }) => id === subagent?.nano_id);
+    const showsSettings = settingsOpen && !subagent;
+
+    function toggleSettings() {
+        closeSubagent();
+        setSettingsOpen(!showsSettings);
+    }
 
     return (
         <div className="flex h-full">
@@ -30,10 +42,19 @@ export default function Show({ group, groupChat: chat, services }: Props) {
                 group={group}
                 chat={chat}
                 services={services}
-                settingsOpen={settingsOpen}
-                onToggleSettings={() => setSettingsOpen(!settingsOpen)}
+                settingsOpen={showsSettings}
+                onToggleSettings={toggleSettings}
             />
-            {settingsOpen && (
+            {subagent && nano && (
+                <SubagentPanel
+                    key={subagent.id}
+                    subagent={subagent}
+                    nano={nano}
+                    services={services}
+                    onClose={closeSubagent}
+                />
+            )}
+            {showsSettings && (
                 <SidePanel label="Group settings" onClose={() => setSettingsOpen(false)}>
                     <GroupSettings key={group.id} group={group} chat={chat} />
                 </SidePanel>

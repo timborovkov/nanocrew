@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use laravel::ai::{Agent, Decisions, Event, ForUser, PendingPrompt, StoppedBy, Stream};
+use laravel::ai::{Agent, Decisions, Event, FinishReason, ForUser, PendingPrompt, StoppedBy, Stream};
 use laravel::db::{self, Json};
 use laravel::http::UploadedFile;
 use laravel::model::{create, update};
@@ -22,15 +22,15 @@ use crate::actions::spaces;
 use crate::actions::steering::{self, Steering};
 use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::waiting::{self, Step};
-use crate::actions::{connections, delegation, groups, helpers, people, unread_tools, uploads};
+use crate::actions::{connections, delegation, groups, people, subagents, unread_tools, uploads};
 use crate::ai::memory::Shown;
 use crate::ai::thinking::Thinking;
 use crate::ai::{ChosenModel, Connections, MAX_STEPS, NanoAgent, RunFailure, Team};
-use crate::models::{Group, Nano, Person, Purpose, Reviewed, Run, RunStatus, Trigger, User};
+use crate::models::{ChatId, Group, Nano, Person, Purpose, Reviewed, Run, RunStatus, Trigger, User};
 use crate::services::approvals::Declared;
 use crate::services::feed::Feed;
 use crate::services::runner::{Progress, Runner};
-use crate::services::sandbox::Sandbox;
+use crate::services::sandbox::{Halt, Sandbox};
 
 const DRAFT_INTERVAL: Duration = Duration::from_millis(60);
 
@@ -95,6 +95,8 @@ pub struct Place {
     pub depth: u32,
     pub group_id: Option<u64>,
     pub group_message_id: Option<u64>,
+    /// The nano's subagent that it's for.
+    pub subagent_id: Option<u64>,
     pub may_pass: bool,
     pub exchange_id: Option<u64>,
     pub answer_to: Option<u64>,
@@ -106,7 +108,7 @@ pub struct Ending {
     /// The last thing the nano said.
     pub said: String,
     /// For its owner: why it failed, or what they should know about the answer.
-    note: Option<String>,
+    pub note: Option<String>,
     /// Whether most of what it tried wasn't allowed.
     pub is_blocked: bool,
 }
@@ -298,6 +300,7 @@ pub async fn add(
         depth: place.depth,
         group_id: place.group_id,
         group_message_id: place.group_message_id,
+        subagent_id: place.subagent_id,
         may_pass: place.may_pass,
         exchange_id: place.exchange_id,
         answer_to: place.answer_to,
@@ -354,7 +357,7 @@ pub async fn record_answer(
             return Ok(false);
         };
         // It may have asked in a group...
-        let Some(nano) = groups::present(nano, run.group_id).await? else {
+        let Some(nano) = groups::present(nano, run.conversation()).await? else {
             return Ok(false);
         };
         let Some(step) = Step::load(&nano, message_id).await? else {
@@ -415,8 +418,8 @@ pub async fn unfinished(nano_ids: Vec<u64>) -> laravel::Result<Vec<Run>> {
         .await
 }
 
-/// The nano's latest run in one chat, leaving out messages that joined an earlier one.
-pub async fn latest(nano: &Nano, group_id: Option<u64>) -> laravel::Result<Option<Run>> {
+/// The nano's latest run in one conversation, leaving out messages that joined an earlier one.
+pub async fn latest(nano: &Nano, chat: ChatId) -> laravel::Result<Option<Run>> {
     let runs = Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::status.ne(RunStatus::Steered))
@@ -424,10 +427,13 @@ pub async fn latest(nano: &Nano, group_id: Option<u64>) -> laravel::Result<Optio
         .order_by(Run::updated_at.desc())
         .order_by(Run::id.desc());
 
-    match group_id {
-        Some(id) => runs.filter(Run::group_id.eq(id)).first().await,
-        None => runs.filter(Run::group_id.is_null()).first().await,
-    }
+    let runs = match chat {
+        ChatId::Nano(_) => runs.filter(Run::group_id.is_null()).filter(Run::subagent_id.is_null()),
+        ChatId::Group(id) => runs.filter(Run::group_id.eq(id)).filter(Run::subagent_id.is_null()),
+        ChatId::Subagent(id) => runs.filter(Run::subagent_id.eq(id)),
+    };
+
+    runs.first().await
 }
 
 /// Stop what a nano is doing in its own chat, everything that set off, and everything this person asked
@@ -471,14 +477,16 @@ pub async fn record_stop(nano: &Nano, person: Person) -> laravel::Result<Afterma
             .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running, RunStatus::Waiting]))
             .get()
             .await?;
-        // An answer carries on with what the owner asked for...
+        // An answer or a report carries on with what the owner asked for...
         let chains = own
             .into_iter()
             .filter(|run| match run.status {
+                // Others' may go on, because they don't keep the nano busy...
+                _ if run.subagent_id.is_some() => Person::from(run) == person,
                 RunStatus::Running => true,
                 _ if Person::from(run) != person => false,
                 RunStatus::Waiting => asks_for_owner(run),
-                _ => run.trigger == Trigger::Answer,
+                _ => matches!(run.trigger, Trigger::Answer | Trigger::Report),
             })
             .map(|run| run.chain);
 
@@ -502,7 +510,7 @@ pub async fn stop_group(group: &Group, person: impl Into<Person>) -> laravel::Re
         let mut chains: Vec<_> = groups::unfinished(group)
             .await?
             .into_iter()
-            .filter(|run| run.status == RunStatus::Running || Person::from(run) == person)
+            .filter(|run| Person::from(run) == person || run.status == RunStatus::Running && run.subagent_id.is_none())
             .map(|run| run.chain)
             .collect();
 
@@ -531,7 +539,7 @@ fn is_message(run: &Run) -> bool {
 pub fn asks_for_owner(run: &Run) -> bool {
     run.status == RunStatus::Waiting
         && run.trigger != Trigger::Routine
-        && run.group_id.is_none()
+        && run.conversation() == ChatId::Nano(run.nano_id)
         && run.exchange_id.is_none()
 }
 
@@ -542,6 +550,7 @@ pub async fn held(nano: &Nano) -> laravel::Result<Vec<Run>> {
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::status.is_in([RunStatus::Stopped, RunStatus::Failed]))
         .filter(Run::trigger.is_in([Trigger::Message, Trigger::Mail]))
+        .filter(Run::subagent_id.is_null())
         .filter(Run::prompt_saved.eq(false))
         .order_by(Run::id.asc())
         .get()
@@ -557,14 +566,12 @@ pub async fn held_for(nano: &Nano, person: impl Into<Person>) -> laravel::Result
     Ok(held)
 }
 
-/// Queue a run that was cut off, or give up on it if it keeps happening.
+/// Queue a run that was cut off, or give up on it if it keeps happening. Whatever command it was on has
+/// ended by now.
 pub async fn recover(mut run: Run, retry: bool) -> laravel::Result<()> {
     let Some(nano) = Nano::find(run.nano_id).await? else {
         return Ok(());
     };
-
-    // The command it was on may have outlived the server...
-    interrupt_command(&nano.sandbox).await;
 
     if run.stopping {
         return finish(&run, &nano, RunStatus::Stopped, Ending::default()).await;
@@ -591,8 +598,6 @@ pub async fn recover(mut run: Run, retry: bool) -> laravel::Result<()> {
     }
 
     if retry {
-        helpers::end_with(&run, RunStatus::Failed).await?;
-
         return update!(run {
             status: RunStatus::Queued
         })
@@ -648,13 +653,28 @@ async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> 
             }
         }
 
-        helpers::end_with(run, status).await?;
+        if let Some(run) = &latest {
+            subagents::give_back(run).await?;
+        }
 
-        if status == RunStatus::Completed {
+        // How a subagent ends is no answer to anyone the nano works for...
+        let is_nanos = run.subagent_id.is_none();
+
+        if is_nanos && status == RunStatus::Completed {
             groups::reply(run, nano, &ending.said).await?;
         }
 
-        let aftermath = delegation::settle(run, nano, status, &ending).await?;
+        let aftermath = if is_nanos {
+            let mut aftermath = match &latest {
+                Some(run) => subagents::go_on(run, nano).await?,
+                None => Aftermath::default(),
+            };
+            aftermath.add(delegation::settle(run, nano, status, &ending).await?);
+
+            aftermath
+        } else {
+            subagents::ended(run, nano, status, &ending).await?
+        };
 
         // Last, because by now it's clear which messages this run has answered, and what it led to...
         notices::ended(run, nano, status, error).await?;
@@ -664,9 +684,28 @@ async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> 
     .await
 }
 
-/// End the command a run was on. A Docker problem is only reported, so the run still ends.
-async fn interrupt_command(sandbox: &str) {
-    let interrupted = async { laravel::resolve::<Sandbox>().await?.interrupt(sandbox).await };
+/// End what runs that are over were doing on the nano's computer. If nothing else of the nano is at
+/// work, `is_alone`, that's everything there, and so it is if one run's commands can't be told apart or
+/// ended by themselves. A Docker problem is only reported, so a run still ends.
+pub async fn interrupt_commands(sandbox: &str, run_ids: &[u64], is_alone: bool, halt: Halt) {
+    let interrupted = async {
+        let computer = laravel::resolve::<Sandbox>().await?;
+
+        if is_alone {
+            return computer.interrupt(sandbox).await;
+        }
+
+        for run_id in run_ids {
+            if let Err(error) = computer.interrupt_run(sandbox, *run_id, halt).await {
+                laravel::report(error);
+
+                // The others lose a command, but none goes on that its owner stopped...
+                return computer.interrupt(sandbox).await;
+            }
+        }
+
+        Ok(())
+    };
 
     if let Err(error) = interrupted.await {
         laravel::report(error);
@@ -675,8 +714,12 @@ async fn interrupt_command(sandbox: &str) {
 
 /// Get a nano going on what's in its queue. Not in a transaction, because it can't see that yet.
 pub async fn start(nano: &Nano) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+
     laravel::resolve::<Feed>().await?.changed(nano);
-    laravel::resolve::<Runner>().await?.wake(nano.id)
+    runner.wake(nano.id)?;
+    // The nano may be busy with something long, which its subagents don't wait for...
+    runner.wake_subagents(nano.id).await
 }
 
 /// Do one claimed run. A failure is saved on the run rather than returned, so the next one starts.
@@ -747,7 +790,7 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
             finish(&run, &nano, RunStatus::Failed, Ending::failed(reason)).await?;
         }
         None => {
-            interrupt_command(&nano.sandbox).await;
+            progress.end_commands().await;
             finish(&run, &nano, RunStatus::Stopped, Ending::default()).await?;
         }
     }
@@ -759,19 +802,31 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
 }
 
 async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Result<Outcome> {
-    let nano = groups::present(&nano, run.group_id)
+    let nano = groups::present(&nano, run.conversation())
         .await?
-        .ok_or_else(|| laravel::abort_with(410, "the nano left the group"))?;
+        .ok_or_else(|| laravel::abort_with(410, "the nano isn't in this chat any more"))?;
 
     let left = MAX_TIME.saturating_sub(Duration::from_millis(run.worked_ms));
     let least = run.approved.map_or(Duration::ZERO, |_| TIME_AFTER_ANSWER);
     let until = Instant::now() + left.max(least);
+
+    let is_subagents = run.subagent_id.is_some();
+
+    if is_subagents {
+        subagents::begins(run).await?;
+    }
+
+    // Something else may have read them first, and then there's nothing to say...
+    if !is_subagents && !subagents::take(run).await? {
+        return Ok(Outcome::Finished(String::new()));
+    }
 
     // Chosen once, so changing a model or key never disturbs a run that already started...
     let model = ChosenModel::of(&nano, &*run).await?;
     let browser = laravel::resolve::<Sandbox>().await?.browser().await;
     let (approved, reviewed) = (run.approved, run.review.take());
     let (shown, thinking, gate) = (Shown::default(), Thinking::default(), Gate::of(run));
+    let gate = if is_subagents { gate.apart() } else { gate };
 
     // An answer counts once. If this stops partway, asking again beats running something twice...
     let moved = db::transaction(async |_tx| {
@@ -797,7 +852,9 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let asked_about = asked_about.filter_map(|item| Some((item.tool.clone(), item.version.clone()?)));
     let connections = Connections::of(&nano, &gate, &asked_about.collect()).await?;
 
+    // Nothing for a subagent, whose work isn't about a message there...
     groups::hear(run, &nano).await?;
+
     history::note_outside(&nano, run).await?;
 
     let working_for = working_for(&nano, run, &transcript).await?;
@@ -814,6 +871,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .working_on(in_routine, earlier.clone())
             .working_with(team.clone())
             .working_for(working_for.clone())
+            .as_subagent(is_subagents)
     };
     let tools = agent().tools();
     let begin = || {
@@ -1087,6 +1145,11 @@ async fn follow(
             Event::Finished(response) => {
                 if response.is_awaiting_approval() {
                     return Ok(Outcome::NeedsApproval);
+                }
+
+                // Its nano has to know that there's more to it. A person sees that for themselves...
+                if run.subagent_id.is_some() && response.finish_reason == FinishReason::Length {
+                    return Ok(so_far.reached_limit(response.text, Some(CUT_OFF_AT_LIMIT)));
                 }
 
                 if so_far.steps < MAX_STEPS {

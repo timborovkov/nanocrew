@@ -43,7 +43,7 @@ pub async fn update(
     } else {
         // The nano would turn it straight back on for its next command...
         let Some(worker) = runner.reserve(nano.id) else {
-            return Err(busy());
+            return Err(busy(&nano, &user).await?);
         };
         let done = sandbox.interrupt(&nano.sandbox).await;
 
@@ -72,7 +72,7 @@ pub async fn destroy(
     user.authorize(NanoPolicy::manage, &nano).await?;
 
     let Some(worker) = runner.reserve(nano.id) else {
-        return Err(busy());
+        return Err(busy(&nano, &user).await?);
     };
     takes_work(&nano).await?;
     let reset = actions::computers::reset(&nano, &sandbox).await;
@@ -99,10 +99,14 @@ pub async fn takes_work(nano: &Nano) -> laravel::Result<()> {
     Ok(())
 }
 
-fn busy() -> laravel::Error {
-    InvalidInput::new()
-        .with("computer", "Stop this nano first. It’s using its computer.")
-        .into()
+async fn busy(nano: &Nano, user: &User) -> laravel::Result<laravel::Error> {
+    // Stop doesn't end what a subagent does for someone else...
+    let message = match actions::subagents::only_works_for(nano, user).await? {
+        Some(name) => format!("A subagent is still using it for {name}. Try again when it’s done."),
+        None => "Stop this nano first. It’s using its computer.".to_owned(),
+    };
+
+    Ok(InvalidInput::new().with("computer", message).into())
 }
 
 /// Show what went wrong in the panel, instead of on an error page.

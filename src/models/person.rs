@@ -1,6 +1,6 @@
 use super::{
     ApprovalRule, Exchange, MailAccount, McpServer, ModelConnection, PushSubscription, Routine, Run, SpaceMember,
-    TelegramAccount, UsageRecord, User,
+    Subagent, TelegramAccount, UsageRecord, User,
 };
 
 /// Whose models, keys, connections, rules and timezone count, and whose yes.
@@ -32,6 +32,13 @@ impl From<&Run> for Person {
 impl From<&SpaceMember> for Person {
     fn from(member: &SpaceMember) -> Self {
         Self(member.user_id)
+    }
+}
+
+/// Who it works for, which is whoever its nano worked for when it started it.
+impl From<&Subagent> for Person {
+    fn from(subagent: &Subagent) -> Self {
+        Self(subagent.user_id)
     }
 }
 
