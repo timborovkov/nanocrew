@@ -1,15 +1,17 @@
 use laravel::http::Response;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::session::Session;
 
 use crate::actions::apis::{self, Preview, Source};
 use crate::actions::connection_names;
 use crate::actions::connections::{self, NewServer};
+use crate::actions::devices::Login;
 use crate::actions::spaces;
 use crate::http::handlers::connections::{self as pages, NAME_IS_TAKEN, read_way_in, refused};
 use crate::models::{ServerKind, SignIn, User};
 use crate::services::api::Api;
-use crate::services::mcp::{Credential, Failure, Session};
+use crate::services::mcp::{self, Credential, Failure};
 
 /// Room for a pasted description, in whatever way it's written down.
 pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
@@ -68,7 +70,11 @@ pub async fn preview(
 }
 
 /// Connect an API. It's asked nothing yet, because no operation is sure to change nothing.
-pub async fn store(Authenticated(user): Authenticated<User>, Valid(input): Valid<NewApi>) -> laravel::Result<Response> {
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    session: Session,
+    Valid(input): Valid<NewApi>,
+) -> laravel::Result<Response> {
     let address = connections::read_address(user.id, &input.address)
         .await?
         .map_err(|reason| refused("address", reason))?;
@@ -94,8 +100,8 @@ pub async fn store(Authenticated(user): Authenticated<User>, Valid(input): Valid
         .await?
         .map_err(|failure| unreadable(&source, &failure))?;
     // Its secret only goes along when a nano uses a tool...
-    let session = Api::new(address.clone(), Credential::None)
-        .map(|api| Session::of_api(api, description.tools))
+    let opened = Api::new(address.clone(), Credential::None)
+        .map(|api| mcp::Session::of_api(api, description.tools))
         .map_err(|failure| refused("address", failure.explain_unnamed()))?;
     let new = NewServer {
         name,
@@ -110,7 +116,7 @@ pub async fn store(Authenticated(user): Authenticated<User>, Valid(input): Valid
         secret: way_in.secret,
         nano_ids: input.nano_ids,
     };
-    let server = connections::add(&user, new, Ok(&session)).await?;
+    let server = connections::add(&user, &Login::of(&session), new, Ok(&opened)).await?;
 
     Ok(redirect!(pages::show, &server).into_response())
 }

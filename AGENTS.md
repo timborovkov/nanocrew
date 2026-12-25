@@ -35,6 +35,20 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - What costs money or opens an account stays with one person, never the space: connections, keys, sign-ins, usage, rules and modes. Routines are one person's too.
 - The model in `.env` is only for whoever set the server up, unless `SHARE_SERVER_MODEL` is on. Ask `chosen_model::server_model_for`.
 - What counts for the whole install, like where computers run, is behind `InstallPolicy::manage`. Nothing else decides who runs the install.
+- Every login is a `Device`. `know_device` writes it down after the handler that logged someone in, whichever way, and ends a session whose device is gone. A login from before there were devices gets one with its next request. The cookie that names a device logs nobody in.
+- `devices::end_others` is the one way to log out elsewhere, which changing the password does too. It ends this browser's device too and gives it a new one, or a copy of its cookies would stay logged in. What lets something in from outside later, such as a code for Telegram, is deleted there.
+- What was on its way with the old cookies is answered later than the new ones come, so `keep_new_cookies` lets no late answer touch cookies and has the browser ask again.
+- Only someone who shows who they are pushes out another device when there are too many (`Came`), never a browser that was remembered.
+- Whatever keeps a connection open for someone ends with `devices::until_logged_out`.
+- Sessions are never kept in cookies alone (`config::session`), because a late answer would bring one back after logging out.
+- A request can go on for long after `know_device` let it in, and its sender may be logged out meanwhile. So whatever lets someone or something in, such as an invite, a shared page, a key, a connection or a code for Telegram, says what nanos may do without asking, or answers a card, takes the request's `devices::Login` and saves in `Login::transaction`, which looks again under the lock that logging out takes.
+- `watch_body` covers everything else until all of a body is there. The few milliseconds after that are fine for the rest, such as routines, skills and joining a space with an invite. A handler that waits for another server after that calls `Login::ensure` before it saves. A sign-in somewhere else only ends in the login that began it (`Login::device_id`).
+- Whatever changes how someone logs in takes a `Confirmation` and saves in its `transaction`, which checks it and the `Login` once more. That goes by a cookie only the browser that confirmed gets, never by the session alone, because whoever copied its cookies before is in the same one. It counts for one `Purpose`, and downloading a backup is another.
+- Never keep in a session what someone may do because they showed who they are.
+- Where passkeys work comes from `APP_URL` alone (`Site::here`), never from a request. `passkeys::owner` is the one place that says whose passkey answered.
+- What a device sends is a stranger's until `services::passkeys` has checked all of it. Every refusal says the same, so nobody learns who has an account, also when its count went back, which only warns its owner.
+- A passkey's challenge is for one reason, one session and five minutes, and `challenges::use_up` lets it count once. It isn't kept in the session, because requests at the same time overwrite each other there.
+- The password stays a way in, so nothing may leave someone with only a passkey, which stops working when the address changes.
 
 ### Whose work it is
 

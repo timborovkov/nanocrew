@@ -1,10 +1,11 @@
 use laravel::http::client::Client;
 use laravel::prelude::*;
+use laravel::session::Session;
 
+use crate::actions::devices::Login;
 use crate::actions::places::{self, KeyRefusal, Refusal};
 use crate::http::handlers::computer_places::{self, refused};
 use crate::models::{InstallPolicy, Place, User};
-use crate::services::feed::Feed;
 use crate::services::runner::Runner;
 use crate::services::sandbox::{Key, Sandbox};
 
@@ -24,7 +25,7 @@ pub async fn update(
     sandbox: Inject<Sandbox>,
     client: Inject<Client>,
     runner: Inject<Runner>,
-    feed: Inject<Feed>,
+    session: Session,
     Valid(input): Valid<NewKey>,
 ) -> laravel::Result<Redirect> {
     let key = input.key.trim().to_owned();
@@ -43,10 +44,10 @@ pub async fn update(
         key,
         input.forget.unwrap_or_default(),
         &user,
+        &Login::of(&session),
         &sandbox,
         &client,
         &runner,
-        &feed,
     )
     .await?
     .map_err(|refusal| match refusal {

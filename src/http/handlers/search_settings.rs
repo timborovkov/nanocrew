@@ -1,7 +1,9 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::validation::invalid;
 
+use crate::actions::devices::Login;
 use crate::actions::web_search::{self, BadChoice};
 use crate::models::{InstallPolicy, Person, SearchService, User};
 
@@ -41,8 +43,9 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
     ))
 }
 
-pub async fn update(Valid(input): Valid<SearchSettings>) -> laravel::Result<Redirect> {
+pub async fn update(session: Session, Valid(input): Valid<SearchSettings>) -> laravel::Result<Redirect> {
     match web_search::choose(
+        &Login::of(&session),
         input.service,
         input.address.as_deref(),
         input.key.as_deref(),

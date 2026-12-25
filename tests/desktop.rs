@@ -363,7 +363,7 @@ for path in ('/home/browser/.screen/socket', '/home/screen/.screen/socket'):
     try: socket.socket(socket.AF_UNIX).connect(path); print('connects')
     except PermissionError: print('refused')
 END
-python3 /tmp/look.py 2>/dev/null"#,
+python3 /tmp/look.py 2>/tmp/errors || cat /tmp/errors"#,
             ),
         )
         .await?;
