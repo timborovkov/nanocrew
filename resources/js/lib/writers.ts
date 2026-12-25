@@ -34,7 +34,11 @@ function writerOf(line: Line): string | null | undefined {
 
     const { routine, trigger, writer } = line.entry;
 
-    return routine || trigger === 'recovery' || trigger === 'goal' || trigger === 'meeting'
+    return routine ||
+        trigger === 'recovery' ||
+        trigger === 'goal' ||
+        trigger === 'meeting' ||
+        trigger === 'call'
         ? undefined
         : (writer ?? null);
 }

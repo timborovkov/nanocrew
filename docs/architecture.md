@@ -120,6 +120,16 @@ A `Meeting` is saved before the service is asked, with a number that the service
 
 When a meeting is over, what was said becomes a file and a run of its own (`Trigger::Meeting`), in one transaction with the meeting's end. Such a run counts as from outside, because anyone there could have said anything. After that, `follow` deletes at the service what it kept, and tries again until that worked.
 
+## Phone calls
+
+Twilio rings the number, and once someone answers it opens a WebSocket to `/api/calls/line`. Anyone can open one there, so Twilio's has to name a call that's ringing, with a token that's good for one time. `services::calls::talk` then carries the sound between that line and a voice model at OpenRouter. It's one loop without a database, so it's tested with both sides made up.
+
+What the model said counts once Twilio says that it was played. Until then someone may have spoken over it, and the text says so. On hold nothing is played at all.
+
+A `PhoneCall` is saved before Twilio is asked. `LiveCalls` knows which ones this server is on, to pass on what their owner writes. `phone_calls::follow` looks after the others every five seconds: those that nobody answered, and those that a restart cut off. Like a meeting, a call that's over becomes a run of its own (`Trigger::Call`) with a file, and counts as from outside.
+
+`place_call` is the only tool with `Reach::SpeaksFor`, so its owner answers for each call, in every approval mode.
+
 ## Voice
 
 - What listens is worked out for every recording: the model someone picked, or else the first of their connections that can. If their pick is gone, nothing listens, because the sound would go to someone they didn't choose.
@@ -151,6 +161,7 @@ The home folder of its commands is a volume too, `{name}-home`, so tools stay in
 - Switching places keeps all computers from starting. One that started meanwhile could stay on in an account nobody has a key for any more.
 - After a reset, files from an old computer don't come back. Otherwise anyone could undo it.
 - A nano and its subagents share one computer. What one run started is found by `NANOCREW_RUN` in its environment, so stopping that run leaves the others' commands alone. A program that clears or overwrites its environment, as some servers do, and outlives its command goes on until the computer stops. So does one that keeps replacing itself faster than it can be found. And a program that one run left there, such as a server or a queue, keeps that run's mark. What it does later for another run isn't found when that other one is stopped.
+- Of a long output, a nano gets the start and the end, with the command's exit code, because a build says what went wrong last. The first 10 MB, and the end, stay in a file in `/tmp`, for the last ten commands that needed one. It's outside `/workspace`, so it's not in backups or among the nano's files.
 - Changes to files with the nano's file tools wait for each other (`Sandbox::hold_edits`), or two at once could lose one. That's one lock for the whole computer, because a file can have many paths. A command that changes a file doesn't wait for it.
 - A provider charges while a machine is awake, so looking at one never wakes it or keeps it on.
 - A copy of a disk has everything that was on it. So the one that new machines on Railway start from is only made on a machine nobody used, or one nano's files and sign-ins would end up with all others.

@@ -2,8 +2,9 @@ use laravel::http::middleware::{LimitBody, LimitUploads};
 use laravel::prelude::*;
 use serde_json::json;
 
+use crate::actions::call_settings;
 use crate::actions::telegram::bots;
-use crate::http::handlers::{github_deliveries, teams, telegram, webhooks, whatsapp};
+use crate::http::handlers::{github_deliveries, phone_calls, teams, telegram, webhooks, whatsapp};
 
 pub fn routes(route: &mut Router) {
     route.get("/version", async || Json(json!({ "laravel": laravel::VERSION })));
@@ -13,6 +14,8 @@ pub fn routes(route: &mut Router) {
         .post(bots::WEBHOOK_ROUTE, telegram::store)
         .middleware(LimitBody::bytes(telegram::MAX_BODY_BYTES))
         .middleware(LimitUploads::bytes(telegram::MAX_BODY_BYTES));
+
+    route.get(call_settings::LINE, phone_calls::line);
 
     route.get(whatsapp::ROUTE, whatsapp::show);
     route

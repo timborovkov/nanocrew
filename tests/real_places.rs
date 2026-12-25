@@ -88,12 +88,12 @@ async fn a_computer_keeps_its_promises(sandbox: &Sandbox, name: &str) -> laravel
     assert_eq!(run("ls /sys/class/net").await?, "lo");
     assert_eq!(run("grep CapEff /proc/self/status").await?, "CapEff:\t0000000000000000");
 
-    // Commands say how they ended, and get cut off when they take too long or say too much...
+    // Commands say how they ended, and get cut off when they take too long. Of a long output, the middle is left out...
     let failed = sandbox.run(name, "echo out; echo err >&2; exit 7").await?;
     assert_eq!((failed.exit_code, failed.output.as_str()), (Some(7), "out\nerr\n"));
     assert_eq!(sandbox.run(name, "sleep 60").await?.exit_code, None);
     let loud = sandbox.run(name, "yes").await?;
-    assert!(loud.truncated && loud.output.len() == 16 * 1024);
+    assert!(loud.truncated && loud.exit_code.is_none() && loud.output.ends_with("y\n"));
 
     // Files arrive whole, in both directions...
     let bytes: Vec<u8> = (0..=255).cycle().take(5 * 1024 * 1024 + 7).collect();

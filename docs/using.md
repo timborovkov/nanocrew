@@ -21,6 +21,8 @@
 - Each thing a nano did is one line. Open it for every step.
 - A nano keeps working if you close the tab, and picks up again if the server restarts.
 - Archive a nano you don't need now, and restore it later with everything it had.
+- **Pin** a nano or a group to keep it on top of the list. Point at it, or look at its right side on a phone, and press the pin. Others in the space don't see your pins.
+- **Search the list** once you have six or more nanos and groups. It looks at names, roles and who is in a group, and finds archived nanos too. Enter opens the first one.
 
 ## How a nano looks
 
@@ -63,6 +65,10 @@ Give a nano work to do by itself, on up to five schedules each, or [when another
 ## Meetings
 
 Give a nano the link to a Zoom, Google Meet or Microsoft Teams meeting, and say what you want from it. It joins, listens, and writes the meeting up in your chat. Whoever installed Nanocrew has to [set this up](meetings.md) first.
+
+## Phone calls
+
+Say whom to call and what for, such as booking a table. The nano asks you before every call. Then you can read along, answer its questions and hang up. Whoever installed Nanocrew has to [set this up](calls.md) first.
 
 ## Artifacts
 
