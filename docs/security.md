@@ -70,7 +70,7 @@ Slides, games and other HTML from a nano run in a frame of their own, in the app
 
 - [What people in your space can see](sharing.md#what-others-can-see), and [what an artifact's link shows](sharing.md#artifacts).
 - [What Telegram can see](telegram.md#good-to-know), and [who can read mail to your nanos](mail.md#good-to-know).
-- [Who gets your voice](voice.md#where-your-voice-goes) when you dictate.
+- [Who gets your voice](voice.md#where-your-voice-goes) when you dictate, and [who gets the text](voice.md#where-the-text-goes) when an answer is read aloud.
 
 ## Keys and sign-ins
 

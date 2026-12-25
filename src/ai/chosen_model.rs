@@ -128,7 +128,7 @@ impl ChosenModel {
         // A check is one request that nothing follows, so there's nothing to gain...
         let prompt = match purpose {
             Purpose::Work => self.caching().ask(prompt),
-            Purpose::Check | Purpose::Listen => prompt,
+            Purpose::Check | Purpose::Listen | Purpose::Speak => prompt,
         };
 
         match &self.connected {

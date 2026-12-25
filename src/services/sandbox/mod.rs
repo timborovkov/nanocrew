@@ -15,6 +15,7 @@ mod files;
 mod from_page;
 mod places;
 mod railway;
+mod registry;
 mod remote;
 mod screen;
 mod starting;
@@ -416,6 +417,16 @@ impl Sandbox {
         }
 
         Ok(mode)
+    }
+
+    /// Get what new computers need where nanos have them now, before one waits for it. This can take minutes,
+    /// and starts no computer. Without `with_disks`, new machines at Railway download the image themselves.
+    pub async fn prepare(&self, with_disks: bool) {
+        if let Ok(mode) = self.here()
+            && let Mode::Docker(docker) = &*mode
+        {
+            docker.prepare(with_disks).await;
+        }
     }
 
     fn in_use<'a>(&'a self, name: &'a str) -> InUse<'a> {

@@ -12,12 +12,12 @@ use crate::http::handlers::{
     mailboxes, memories, messages, model_choices, model_connections, nano_pictures, nanos, notifications, old_files,
     open_spaces, page_frames, page_links, page_records, page_versions, pages, passkey_logins, passkeys, passwords,
     place_computers, place_files, place_keys, place_tests, push_subscriptions, queued_messages, queued_places, queues,
-    registrations, restored_records, restored_tasks, routine_github, routine_owners, routine_runs, routine_webhooks,
-    routines, screens, screenshots, search_settings, sent_messages, sessions, settings, shared_memories, shares,
-    skill_imports, skill_settings, skill_updates, skill_vouches, skills, space_invites, space_members, spaces,
-    sso_accounts, sso_confirmations, sso_logins, sso_settings, starter_skills, stops, subagent_stops, task_comments,
-    task_moves, tasks, telegram_accounts, telegram_bots, telegram_codes, timezones, uploads, usage, voice_settings,
-    vouches, waiting_mails, watches,
+    readings, registrations, restored_records, restored_tasks, routine_github, routine_owners, routine_runs,
+    routine_webhooks, routines, screens, screenshots, search_settings, sent_messages, sessions, settings,
+    shared_memories, shares, skill_imports, skill_settings, skill_updates, skill_vouches, skills, space_invites,
+    space_members, spaces, sso_accounts, sso_confirmations, sso_logins, sso_settings, starter_skills, stops,
+    subagent_stops, task_comments, task_moves, tasks, telegram_accounts, telegram_bots, telegram_codes, timezones,
+    uploads, usage, voice_settings, vouches, waiting_mails, watches,
 };
 use crate::http::middleware::{
     limit_challenges, limit_confirmations, limit_pictures, limit_visits, refuse_nanos_browser,
@@ -100,6 +100,21 @@ pub fn routes(route: &mut Router) {
             .middleware(LimitUploads::megabytes(MAX_MEGABYTES))
             .middleware(Timeout::after(3.minutes()))
             .middleware(Throttle::per_minute(20).bucket("dictation"));
+
+        // Reading aloud costs whoever listens, and a provider gets a minute for each piece...
+        route
+            .post("/nanos/{nano}/readings", readings::store)
+            .middleware(Throttle::per_minute(30).bucket("readings"));
+        route
+            .post("/groups/{group}/readings", readings::group)
+            .middleware(Throttle::per_minute(30).bucket("readings"));
+        route
+            .post("/settings/voice/sample", readings::sample)
+            .middleware(Throttle::per_minute(30).bucket("readings"));
+        route
+            .get("/readings/{reading}/{piece}", readings::show)
+            .middleware(Timeout::after(2.minutes()));
+        route.delete("/readings/{reading}", readings::destroy);
 
         // The first start may have to download the image...
         route
@@ -310,6 +325,7 @@ pub fn routes(route: &mut Router) {
         route.get("/settings/voice", voice_settings::show);
         route.patch("/settings/voice", voice_settings::update);
         route.put("/settings/voice/model", voice_settings::model);
+        route.put("/settings/voice/speaker", voice_settings::speaker);
         route.get("/settings/messaging", telegram_accounts::index);
         route.patch("/settings/messaging/account", telegram_accounts::update);
         route.delete("/settings/messaging/account", telegram_accounts::destroy);

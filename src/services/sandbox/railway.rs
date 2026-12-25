@@ -5,6 +5,8 @@
 //!
 //! See <https://docs.railway.com/sandboxes/http-api>.
 
+mod disks;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -14,17 +16,21 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use futures_util::StreamExt;
 use laravel::http::client::{Client, PendingRequest, Response};
 use laravel::task;
+use laravel::time::Timestamp;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::sync::oneshot;
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, sleep, timeout};
 
 use super::docker::{Exit, Input, MAX_ERROR_BYTES, Process, unavailable};
 use super::remote::{InUse, Looks, docker_line, fits, quote};
+use super::starting::Start;
+use disks::{Disks, ROOT_FILE};
 
 const API: &str = "https://backboard.railway.com";
+const ANSWERS_WITHIN: Duration = Duration::from_secs(30);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 
 const SLEEP_AFTER_MINUTES: u32 = 5;
@@ -32,6 +38,10 @@ const SLEEP_AFTER_MINUTES: u32 = 5;
 const AWAKE_FOR: Duration = Duration::from_mins(3);
 /// A new machine has to start, and a sleeping one wakes up for its first command.
 const START_TIMEOUT: Duration = Duration::from_mins(3);
+/// The same for one from a prepared disk, Docker and all. It can still start without, so nobody waits long.
+const DISK_START_TIMEOUT: Duration = Duration::from_secs(45);
+/// How often to try to delete what costs money.
+const DELETE_TRIES: u32 = 3;
 const POLL_EVERY: Duration = Duration::from_secs(1);
 
 /// How long output may be quiet before the connection is checked by opening it again.
@@ -52,14 +62,39 @@ pub struct Railway {
     client: Client,
     machines: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Machine>>>>,
     looks: Arc<Looks>,
+    disks: Disks,
 }
 
 /// What's known about a nano's machine.
 #[derive(Default)]
 struct Machine {
     id: Option<String>,
+    /// Whether Docker answered on it since the server started.
+    was_ready: bool,
     awake_until: Option<Instant>,
     gateway: Option<(Gateway, Instant)>,
+}
+
+impl Machine {
+    /// Docker has to answer again before the machine is used, once it was off.
+    fn saw(&mut self, status: Status) {
+        self.was_ready &= status == Status::Running;
+    }
+
+    /// Nothing answers there any more.
+    fn lost(&mut self) {
+        self.awake_until = None;
+        self.gateway = None;
+        self.was_ready = false;
+    }
+}
+
+/// What came of a prepared disk, for a machine that was started from it.
+#[derive(Default)]
+struct FromDisk {
+    was_tried: bool,
+    /// The machine that was made from it just now.
+    machine: Option<String>,
 }
 
 /// Where to send commands for one machine.
@@ -78,6 +113,7 @@ struct Found {
     name: Option<String>,
     status: Status,
     failure_reason: Option<String>,
+    created_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -119,6 +155,7 @@ impl Railway {
             client,
             machines: Mutex::default(),
             looks: Looks::new(Duration::from_mins(SLEEP_AFTER_MINUTES.into())),
+            disks: Disks::default(),
         }
     }
 
@@ -184,37 +221,173 @@ impl Railway {
         Ok(found.is_some_and(|found| found.status == Status::Running))
     }
 
+    /// The same, and whether Docker answered there. A server that stopped in the middle of a start can have
+    /// left a machine where it doesn't.
+    pub async fn is_ready(&self, name: &str) -> laravel::Result<bool> {
+        Ok(self.is_awake(name, true).await? && self.machine(name).lock().await.was_ready)
+    }
+
     /// Turn the machine on, creating it if there isn't one, and wait until Docker is ready.
-    pub async fn wake(self: &Arc<Self>, name: &str) -> laravel::Result<()> {
-        self.wake_up(name, true).await.map(drop)
+    pub async fn wake(self: &Arc<Self>, name: &str, start: &Start<'_>) -> laravel::Result<()> {
+        if self.is_ready(name).await? {
+            return Ok(());
+        }
+
+        let mut from_disk = FromDisk::default();
+        let result = match self.disks.current() {
+            Ok(disk) => {
+                let result = self.wake_from(&disk, name, &mut from_disk, start).await;
+
+                if from_disk.was_tried
+                    && let Err(error) = &result
+                {
+                    self.disks.failed(&disk);
+                    start.disk(format!("not used, because it didn't start: {error}"));
+                } else if from_disk.was_tried {
+                    self.disks.worked(&disk);
+                }
+
+                result
+            }
+            Err(reason) => self.wake_up(name, true, None, Some((start, reason))).await.map(drop),
+        };
+        let Err(error) = result else {
+            return Ok(());
+        };
+
+        // Only a machine that surely has no files of a nano is thrown away...
+        let unused = self.unused(name, from_disk.machine.as_deref()).await;
+
+        if unused.is_none() && !from_disk.was_tried {
+            return Err(error);
+        }
+
+        tracing::warn!(%error, "a machine from the prepared disk didn't start, so this one starts without");
+
+        if let Some(id) = unused {
+            self.delete_surely(&id).await?;
+        }
+
+        self.forget(name).await;
+        start.did("a try with the prepared disk");
+        let reason = "not used, because it didn't start";
+
+        self.wake_up(name, true, None, Some((start, reason))).await.map(drop)
+    }
+
+    /// Start a machine, from this disk if it's a new one, and give up soon in that case.
+    async fn wake_from(
+        self: &Arc<Self>,
+        disk: &str,
+        name: &str,
+        from_disk: &mut FromDisk,
+        start: &Start<'_>,
+    ) -> laravel::Result<()> {
+        let machine = self.machine(name);
+        let there = self.find(name, &mut *machine.lock().await).await?;
+
+        if there.is_some() {
+            return self
+                .wake_up(name, false, None, Some((start, "not needed")))
+                .await
+                .map(drop);
+        }
+
+        timeout(
+            DISK_START_TIMEOUT,
+            self.wake_up(name, true, Some((disk, from_disk)), Some((start, "used"))),
+        )
+        .await
+        .map_err(|_| unavailable("it took too long"))?
+        .map(drop)
+    }
+
+    /// The machine with this name, if it was made from a prepared disk and no nano has had files on it. Those
+    /// are in one of Docker's volumes, and the disk says where Docker keeps them. Any doubt means none. The
+    /// one `made` in this start has none either as long as it was never on.
+    async fn unused(self: &Arc<Self>, name: &str, made: Option<&str>) -> Option<String> {
+        let machine = self.machine(name);
+        let Found { id, status, .. } = self.find(name, &mut *machine.lock().await).await.ok()??;
+
+        if matches!(status, Status::Creating | Status::Failed) && made == Some(&id) {
+            return Some(id);
+        }
+
+        let look = format!(
+            r#"root=$(cat {ROOT_FILE}) && [ -d "$root/volumes" ] && [ -z "$(find "$root/volumes" -mindepth 1 -type d || echo unsure)" ]"#
+        );
+        let looked = timeout(CHECK_TIMEOUT, async {
+            self.execute(name, &look, None, true).await?.end.await
+        })
+        .await;
+
+        matches!(looked, Ok(Ok(exit)) if exit.code == Some(0)).then_some(id)
+    }
+
+    /// Delete a machine that costs money and is no use.
+    async fn delete_surely(&self, id: &str) -> laravel::Result<()> {
+        let mut tries = 1;
+
+        while let Err(error) = self.destroy(id).await {
+            if tries == DELETE_TRIES {
+                return Err(error);
+            }
+
+            tries += 1;
+            sleep(POLL_EVERY).await;
+        }
+
+        Ok(())
     }
 
     /// `wake`, unless there's no machine. Then it returns false and makes none.
     pub async fn wake_existing(self: &Arc<Self>, name: &str) -> laravel::Result<bool> {
-        self.wake_up(name, false).await
-    }
-
-    async fn wake_up(self: &Arc<Self>, name: &str, may_create: bool) -> laravel::Result<bool> {
         if self.is_awake(name, true).await? {
             return Ok(true);
         }
 
+        self.wake_up(name, false, None, None).await
+    }
+
+    async fn wake_up(
+        self: &Arc<Self>,
+        name: &str,
+        may_create: bool,
+        mut disk: Option<(&str, &mut FromDisk)>,
+        start: Option<(&Start<'_>, &str)>,
+    ) -> laravel::Result<bool> {
+        let mut is_new = false;
+
         {
             let machine = self.machine(name);
             let mut machine = machine.lock().await;
-            let deadline = Instant::now() + START_TIMEOUT;
-
-            let mut found = match self.find(name, &mut machine).await? {
-                Some(found) if found.status != Status::Failed => found,
-                Some(_) if !may_create => return Err(unavailable("Railway says it failed")),
-                None if !may_create => return Ok(false),
-                Some(failed) => {
-                    self.destroy(&failed.id).await?;
-                    self.create(name).await?
+            let there = match self.find(name, &mut machine).await? {
+                // It can hold a nano's files, so only a person may give it up...
+                Some(found) if found.status == Status::Failed => {
+                    return Err(unavailable(
+                        "Railway says its machine failed. Look at it there, or reset the computer, which deletes its \
+                         files",
+                    ));
                 }
-                None => self.create(name).await?,
+                None if !may_create => return Ok(false),
+                there => there,
+            };
+            let mut found = match (there, &mut disk) {
+                (Some(there), _) => there,
+                (None, Some((disk, from_disk))) => {
+                    is_new = true;
+                    from_disk.was_tried = true;
+                    let made = self.create(name, Some(disk)).await?;
+                    from_disk.machine = Some(made.id.clone());
+                    made
+                }
+                (None, None) => {
+                    is_new = true;
+                    self.create(name, None).await?
+                }
             };
             machine.id = Some(found.id.clone());
+            let deadline = Instant::now() + START_TIMEOUT;
 
             while found.status == Status::Creating {
                 if Instant::now() > deadline {
@@ -229,6 +402,12 @@ impl Railway {
             }
 
             if found.status == Status::Failed {
+                // It was never on, and would only be in the way of the next try...
+                if is_new {
+                    self.delete_surely(&found.id).await?;
+                    *machine = Machine::default();
+                }
+
                 let reason = found.failure_reason.unwrap_or_default();
                 return Err(unavailable(format!("Railway couldn't start it. {reason}")));
             }
@@ -236,16 +415,36 @@ impl Railway {
             machine.gateway = None;
         }
 
+        if let Some((start, disk)) = start.filter(|_| is_new) {
+            start.disk(disk);
+            start.did("new machine");
+        }
+
         // The first command wakes a sleeping machine. Docker needs a moment longer...
         let ready = "for _ in $(seq 120); do docker info >/dev/null 2>&1 && exit; sleep 0.5; done; exit 1";
-        let exit = self.execute(name, ready, None, true).await?.end.await?;
+        // Docker can also say nothing at all...
+        let exit = timeout(START_TIMEOUT, async {
+            self.execute(name, ready, None, true).await?.end.await
+        })
+        .await
+        .unwrap_or_else(|_| Err(unavailable("Docker doesn't answer on it")));
 
-        if exit.code == Some(0) {
-            Ok(true)
-        } else {
+        if exit.is_err() {
             self.forget_awake(name).await;
-            Err(unavailable("Docker didn't start on it"))
         }
+
+        if exit?.code != Some(0) {
+            self.forget_awake(name).await;
+            return Err(unavailable("Docker didn't start on it"));
+        }
+
+        self.machine(name).lock().await.was_ready = true;
+
+        if let Some((start, _)) = start {
+            start.did(if is_new { "Docker" } else { "waking up" });
+        }
+
+        Ok(true)
     }
 
     /// Delete the machine with everything on it.
@@ -364,11 +563,12 @@ impl Railway {
         Arc::clone(machines.entry(name.to_owned()).or_default())
     }
 
+    async fn forget(&self, name: &str) {
+        *self.machine(name).lock().await = Machine::default();
+    }
+
     async fn forget_awake(&self, name: &str) {
-        let machine = self.machine(name);
-        let mut machine = machine.lock().await;
-        machine.awake_until = None;
-        machine.gateway = None;
+        self.machine(name).lock().await.lost();
     }
 
     async fn find(&self, name: &str, machine: &mut Machine) -> laravel::Result<Option<Found>> {
@@ -376,13 +576,14 @@ impl Railway {
 
         if let Some(id) = &machine.id {
             let query = "query($environment: String!, $id: String!) {
-                sandbox(environmentId: $environment, id: $id) { id name status failureReason }
+                sandbox(environmentId: $environment, id: $id) { id name status failureReason createdAt }
             }";
             let found: Option<Found> = self
                 .ask(query, json!({ "environment": self.environment, "id": id }), "sandbox")
                 .await?;
 
             if let Some(found) = found.filter(|found| found.status != Status::Gone) {
+                machine.saw(found.status);
                 return Ok(Some(found));
             }
 
@@ -391,7 +592,7 @@ impl Railway {
 
         let query = "query($environment: String!, $after: String) {
             sandboxes(environmentId: $environment, active: true, first: 100, after: $after) {
-                edges { node { id name status failureReason } }
+                edges { node { id name status failureReason createdAt } }
                 pageInfo { hasNextPage endCursor }
             }
         }";
@@ -419,19 +620,29 @@ impl Railway {
         }
     }
 
-    async fn create(&self, name: &str) -> laravel::Result<Found> {
-        let query = "mutation($input: SandboxCreateInput!) {
-            sandboxCreate(input: $input) { id name status failureReason }
-        }";
+    /// Make a nano's machine, from a prepared disk if there is one. That takes nothing over but its files.
+    async fn create(&self, name: &str, disk: Option<&str>) -> laravel::Result<Found> {
         // Its files only live here, so it must never be deleted for being idle. And it's kept off the
         // project's private network, where the app itself is...
-        let input = json!({
+        let mut input = json!({
             "environmentId": self.environment,
             "name": name,
             "networkIsolation": "ISOLATED",
             "sleepAfterIdleMinutes": SLEEP_AFTER_MINUTES,
             "destroyAfterIdleMinutes": 0,
         });
+
+        if let Some(disk) = disk {
+            input["template"] = json!({ "name": disk });
+        }
+
+        self.create_with(input).await
+    }
+
+    async fn create_with(&self, input: Value) -> laravel::Result<Found> {
+        let query = "mutation($input: SandboxCreateInput!) {
+            sandboxCreate(input: $input) { id name status failureReason createdAt }
+        }";
 
         self.ask(query, json!({ "input": input }), "sandboxCreate").await
     }
@@ -452,11 +663,22 @@ impl Railway {
     }
 
     async fn ask<T: DeserializeOwned>(&self, query: &str, variables: Value, field: &str) -> laravel::Result<T> {
+        self.ask_within(ANSWERS_WITHIN, query, variables, field).await
+    }
+
+    async fn ask_within<T: DeserializeOwned>(
+        &self,
+        limit: Duration,
+        query: &str,
+        variables: Value,
+        field: &str,
+    ) -> laravel::Result<T> {
         let answer: Value = self
             .client
             .base_url(API)
             .post("graphql/v2")
             .header("Project-Access-Token", &self.token)
+            .timeout(limit)
             .json(json!({ "query": query, "variables": variables }))
             .await
             .map_err(unavailable)?
@@ -778,6 +1000,29 @@ fn docker_script(arguments: &[&str], has_input: bool, limit: Option<Duration>, m
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn docker_has_to_answer_again_once_a_machine_was_off() {
+        let ready = || Machine {
+            was_ready: true,
+            ..Machine::default()
+        };
+
+        for (status, was_ready) in [
+            (Status::Running, true),
+            (Status::Sleeping, false),
+            (Status::Creating, false),
+            (Status::Failed, false),
+        ] {
+            let mut machine = ready();
+            machine.saw(status);
+            assert_eq!(machine.was_ready, was_ready, "{status:?}");
+        }
+
+        let mut machine = ready();
+        machine.lost();
+        assert!(!machine.was_ready);
+    }
 
     #[test]
     fn a_command_too_long_for_railway_is_refused() {

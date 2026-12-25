@@ -63,6 +63,9 @@ test('a nano with its own model needs no main one', () => {
         notify: 'everything' as const,
         model_connection_id: 1,
         model_name: 'm',
+        voice: null,
+        voice_model: null,
+        reads_aloud: false,
     };
 
     expect(hasModel(none)).toBe(false);

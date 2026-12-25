@@ -233,6 +233,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - A provider key never leaves the server. Props get `ConnectionCard`, and errors go through `ChosenModel::explain`, which drops the provider's own words.
 - Ask a model only through `ChosenModel::apply`, which writes down what it took in `usage_records` for the run's person. A run never waits for prices, which come later, in the `price-usage` tick. A record keeps its price, and outlives its nano. Use on a ChatGPT plan is never added to what someone spent.
 - What someone says goes only where they were told, and only through `voice::hear` in `actions/voice.rs`. If the model they picked is gone, never use another one. Sound is never kept or logged, and a provider's own words about it aren't shown.
+- What a nano wrote is only read aloud through `actions/readings.rs`, by the same rules. The browser sends a message's key and never its text. In the interface, everything that's heard goes through `lib/aloud.ts`, so only one thing is at a time.
 - A ChatGPT plan only takes requests shaped as in `ai/chatgpt.rs`, and only through OpenAI's sign-in for open-source apps. Never use the Codex client ID or ChatGPT's own endpoints. Its tokens change on every refresh, so get one with `actions::chatgpt::token` for each request, and hold `changing` when you save an account.
 
 ### The web and other people's servers
@@ -316,6 +317,8 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - `actions::bringing` copies files from an old computer, only when someone in the nano's space asks, or whoever runs the install does for all of them. Meanwhile no place changes and no old computer goes away. The archive is only ever unpacked inside the new container. A reset doesn't let them in again (`start_over_for`), or anyone could undo it.
 - A computer is written down in `computers` before it's made, and crossed out once it's gone. `Sandbox` does both, so removing one always goes through it.
 - A place its provider still has to prepare (`setup` in `computer_places`) is blocked until the `follow-place-setups` tick sees it's done.
+- The disks that new machines on Railway start from (`railway/disks.rs`) are only ever made from the machine that was created for it in the same call, never from a nano's. An install only uses and deletes its own, which it knows by their names. Whatever goes wrong with one, a nano starts without it. Only a machine that was never on, or one from a disk without a single Docker volume, may be thrown away for that. One that Railway says failed can hold files, so only Reset deletes it.
+- A computer goes on with an old image only if that's all that changed (`Docker::may_go_on`). A setting like the network, or an image that newly keeps commands from the browser, replaces it at once.
 - Only whoever runs the install reads what a provider said, and only on a page (`places::told`). A nano never hears it (`told_in_chat`).
 
 ### The live screen and the browser
