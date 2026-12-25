@@ -8,8 +8,9 @@ use app::actions::telegram::{accounts, bots, inbox};
 use app::actions::{chats, groups, members, nano_choices, page_links, routine_runs, routines, runs, skills};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, Exchange, ExchangeStatus, FieldKind, McpServer, McpTool, MessageRequest, Nano, Page, Record, Run,
-    RunStatus, ServerKind, Skill, SpaceMember, TelegramAccount, TelegramBot, TelegramOutgoing, Trigger, User,
+    ApprovalMode, Exchange, ExchangeStatus, FieldKind, McpServer, McpTool, MessageRequest, ModelConnection, Nano, Page,
+    Provider, Record, Run, RunStatus, ServerKind, Skill, SpaceMember, TelegramAccount, TelegramBot, TelegramOutgoing,
+    Trigger, User,
 };
 use app::services::api::Operation;
 use app::services::runner::Runner;
@@ -50,11 +51,16 @@ impl Telegram {
         let calls = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
         let answers = Arc::new(Mutex::new(Answers::new()));
         let (seen, planned) = (calls.clone(), answers.clone());
+        let (heard, listens) = (calls.clone(), answers.clone());
 
         let http = client::fake()
             .with("telegram.test/*", move |request: &Request| {
                 let path = request.url().to_string();
                 let method = path.rsplit('/').next().unwrap_or_default().to_owned();
+
+                if path.contains("/file/") && path.contains("/voice/") {
+                    return client::response().body(b"OggS\0\x02 a voice".to_vec());
+                }
 
                 if path.contains("/file/") {
                     return client::response().body(vec![b'x'; 12]);
@@ -83,6 +89,20 @@ impl Telegram {
                 };
 
                 client::response().json(json!({ "ok": true, "result": result }))
+            })
+            .with("openrouter.ai/*", move |request: &Request| {
+                let mut calls = heard.lock().expect("lock");
+                calls.push(("listen".to_owned(), request.json().unwrap_or_default()));
+
+                match listens
+                    .lock()
+                    .expect("lock")
+                    .get_mut("listen")
+                    .and_then(VecDeque::pop_front)
+                {
+                    Some((status, answer)) => client::response().status(status).json(answer),
+                    None => client::response().json(json!({ "text": "Book a table for two." })),
+                }
             })
             .prevent_stray_requests();
 
@@ -316,13 +336,21 @@ async fn someone_links_with_a_code_that_works_once(app: Application) -> laravel:
     )
     .await?;
 
-    assert!(telegram.last_text().contains("Ada answers you here from now on."));
+    assert!(
+        telegram.last_text().contains("Ada answers you here from now on."),
+        "{}",
+        telegram.last_text()
+    );
     let account = accounts::of(user.id).await?.expect("an account");
     assert_eq!((account.telegram_id, account.nano_id), (ADA, Some(nano.id)));
 
     // Nobody else gets in with it...
     hear(&app, &nano, telegram.text(STRANGER, &format!("/start {code}"))).await?;
-    assert!(telegram.last_text().contains("That code doesn’t work."));
+    assert!(
+        telegram.last_text().contains("That code doesn’t work."),
+        "{}",
+        telegram.last_text()
+    );
     assert!(accounts::by_telegram(STRANGER).await?.is_none());
 
     app.get("/settings/messaging")
@@ -385,7 +413,11 @@ async fn a_linked_account_cannot_be_taken_over(app: Application) -> laravel::Res
 
     hear(&app, &nano, telegram.text(ADA, &format!("/start {code}"))).await?;
 
-    assert!(telegram.last_text().contains("linked to someone else"));
+    assert!(
+        telegram.last_text().contains("linked to someone else"),
+        "{}",
+        telegram.last_text()
+    );
     assert!(accounts::of(user.id).await?.is_some());
     assert!(accounts::of(other.id).await?.is_none());
 
@@ -409,7 +441,11 @@ async fn strangers_get_one_note_and_nothing_else(app: Application) -> laravel::R
     hear(&app, &nano, group).await?;
 
     assert_eq!(telegram.texts().len(), 1);
-    assert!(telegram.last_text().contains("only answers people who linked"));
+    assert!(
+        telegram.last_text().contains("only answers people who linked"),
+        "{}",
+        telegram.last_text()
+    );
     assert!(runs_of(&nano).await?.is_empty());
 
     Ok(())
@@ -688,7 +724,7 @@ async fn a_file_that_is_too_large_is_refused(app: Application) -> laravel::Resul
     hear(
         &app,
         &nano,
-        telegram.message(ADA, json!({ "voice": { "file_id": "v" } })),
+        telegram.message(ADA, json!({ "sticker": { "file_id": "v" } })),
     )
     .await?;
 
@@ -696,6 +732,132 @@ async fn a_file_that_is_too_large_is_refused(app: Application) -> laravel::Resul
     assert!(texts[0].contains("up to 10 MB"), "{texts:?}");
     assert!(texts[1].contains("can’t read this kind"), "{texts:?}");
     assert!(telegram.calls("getFile").is_empty());
+    assert!(runs_of(&nano).await?.is_empty());
+
+    Ok(())
+}
+
+/// A voice message, which Telegram has ready.
+fn spoken(telegram: &Telegram, parts: Value) -> Value {
+    telegram.answer(
+        "getFile",
+        200,
+        json!({ "ok": true, "result": { "file_path": "voice/file_2.oga" } }),
+    );
+    let mut message = json!({ "voice": { "file_id": "v", "duration": 4, "file_size": 15 } });
+
+    for (name, value) in parts.as_object().cloned().unwrap_or_default() {
+        message[name] = value;
+    }
+
+    telegram.message(ADA, message)
+}
+
+#[laravel::test]
+async fn a_voice_message_is_written_down_once_they_agreed(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let _sandbox = app.swap(Sandbox::fake());
+    let _model = NanoAgent::fake()
+        .reply("Booked.")
+        .reply("Sure.")
+        .prevent_stray_prompts();
+    let (user, nano) = install(true).await?;
+    link(&nano, ADA).await?;
+    ModelConnection::factory()
+        .state(move |made, _| made.user_id(user.id).provider(Provider::OpenRouter))
+        .create()
+        .await?;
+
+    // Nobody gets their voice before they said yes...
+    hear(&app, &nano, spoken(&telegram, json!({}))).await?;
+    assert!(
+        telegram.last_text().contains("sends them to OpenRouter"),
+        "{}",
+        telegram.last_text()
+    );
+    assert!(telegram.calls("listen").is_empty() && runs_of(&nano).await?.is_empty());
+
+    hear(&app, &nano, telegram.press(ADA, "v:something-else")).await?;
+    assert!(
+        telegram.last_text().contains("Something else listens"),
+        "{}",
+        telegram.last_text()
+    );
+    let yes = telegram.button("That’s fine");
+    assert!(yes.len() <= 64, "Telegram takes no more");
+    hear(&app, &nano, telegram.press(ADA, &yes)).await?;
+    assert!(
+        telegram.last_text().contains("Send your voice message again"),
+        "{}",
+        telegram.last_text()
+    );
+
+    hear(&app, &nano, spoken(&telegram, json!({ "caption": "For Friday" }))).await?;
+    hear(
+        &app,
+        &nano,
+        spoken(&telegram, json!({ "forward_origin": { "type": "hidden_user" } })),
+    )
+    .await?;
+
+    let runs = runs_of(&nano).await?;
+    assert_eq!(runs[0].prompt, "For Friday\n\nBook a table for two.");
+    assert!(!runs[0].forwarded && runs[1].forwarded, "a stranger's voice");
+    assert_eq!(telegram.calls("listen").len(), 2);
+    assert_eq!(telegram.texts().iter().filter(|text| *text == "Booked.").count(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_voice_message_that_cannot_be_heard_says_why_once(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let _model = NanoAgent::fake().prevent_stray_prompts();
+    let (user, nano) = install(true).await?;
+    link(&nano, ADA).await?;
+
+    hear(&app, &nano, spoken(&telegram, json!({}))).await?;
+    assert!(
+        telegram.last_text().contains("Nothing you connected can listen"),
+        "{}",
+        telegram.last_text()
+    );
+
+    ModelConnection::factory()
+        .state(move |made, _| made.user_id(user.id).provider(Provider::OpenRouter))
+        .create()
+        .await?;
+    hear(&app, &nano, spoken(&telegram, json!({}))).await?;
+    let yes = telegram.button("That’s fine");
+    hear(&app, &nano, telegram.press(ADA, &yes)).await?;
+
+    let long = json!({ "voice": { "file_id": "v", "duration": 601 } });
+    hear(&app, &nano, telegram.message(ADA, long)).await?;
+    assert!(
+        telegram.last_text().contains("up to 10 minutes"),
+        "{}",
+        telegram.last_text()
+    );
+
+    telegram.answer("listen", 200, json!({ "text": " . " }));
+    hear(&app, &nano, spoken(&telegram, json!({}))).await?;
+    assert!(
+        telegram.last_text().contains("couldn’t make out any words"),
+        "{}",
+        telegram.last_text()
+    );
+
+    telegram.answer("listen", 500, json!({ "error": { "message": "Down" } }));
+    hear(&app, &nano, spoken(&telegram, json!({}))).await?;
+    assert!(
+        telegram.last_text().contains("Send it again, or write."),
+        "{}",
+        telegram.last_text()
+    );
+
+    app.travel(2.minutes());
+    take_in(&app).await?;
+    assert_eq!(telegram.calls("listen").len(), 2, "nobody pays twice");
     assert!(runs_of(&nano).await?.is_empty());
 
     Ok(())
@@ -730,7 +892,11 @@ async fn a_file_is_fetched_again_when_telegram_is_down(app: Application) -> lara
         app.travel(70.seconds());
     }
     send_all(&app).await?;
-    assert!(telegram.last_text().contains("Send it again."));
+    assert!(
+        telegram.last_text().contains("Send it again."),
+        "{}",
+        telegram.last_text()
+    );
     assert_eq!(runs_of(&nano).await?.len(), 2);
 
     Ok(())
@@ -1187,8 +1353,12 @@ async fn a_message_can_start_with_a_skill(app: Application) -> laravel::Result<(
 
     // And Telegram's own commands come first...
     hear(&app, &nano, telegram.text(ADA, "/help")).await?;
-    assert!(telegram.last_text().contains("/switch"));
-    assert!(telegram.last_text().contains("start a message with / and its name"));
+    assert!(telegram.last_text().contains("/switch"), "{}", telegram.last_text());
+    assert!(
+        telegram.last_text().contains("start a message with / and its name"),
+        "{}",
+        telegram.last_text()
+    );
     assert_eq!(runs_of(&nano).await?.len(), 2);
 
     Ok(())

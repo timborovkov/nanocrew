@@ -12,11 +12,14 @@ use super::cards::{self, Pressed};
 use super::commands::{self, Command, HELP};
 use super::{bots, replies};
 use crate::actions::messaging::{pick, stops};
+use crate::actions::voice::{self, Unheard, VoiceModel};
 use crate::actions::{runs, uploads};
-use crate::models::{MessageRequest, TelegramAccount, TelegramBot, Trigger};
+use crate::models::{MessageRequest, TelegramAccount, TelegramBot, Trigger, User};
 use crate::services::hidden::reveal;
-use crate::services::telegram::updates::{Attached, Message, Person, Press, Update};
+use crate::services::telegram::format::Rich;
+use crate::services::telegram::updates::{Attached, Message, Person, Press, Update, Voice};
 use crate::services::telegram::{Api, Refusal};
+use crate::services::voice::listen::{MAX_SECONDS, Sound};
 
 const UPDATES: &str = "telegram_updates";
 
@@ -47,7 +50,11 @@ const FAILED: &str = "Something went wrong with your last message, so your nano 
 const TOO_LARGE: &str = "I can only take files up to 10 MB, so your nano didn’t get this message.";
 const NO_ROOM: &str = "This chat has no room for more files, so your nano didn’t get this message. All the files in \
     it can be up to 1 GB together.";
-const UNREADABLE: &str = "I can’t read this kind of message yet. Send text, photos or files.";
+const UNREADABLE: &str = "I can’t read this kind of message yet. Send text, voice messages, photos or \
+    files.";
+const TOO_LONG: &str = "I can only listen to voice messages of up to 10 minutes, so your nano didn’t get this one.";
+const SILENT: &str = "I couldn’t make out any words in that voice message, so your nano didn’t get it.";
+const NO_SOUND: &str = "I can’t read that voice message. Send it again, or write.";
 
 /// What Telegram sent, on its way to being handled.
 #[derive(db::FromRow)]
@@ -306,7 +313,10 @@ impl Row {
 fn brings_files(rows: &[&Row]) -> bool {
     let messages: Vec<_> = rows.iter().filter_map(|row| row.message()).collect();
 
-    order(&messages, &said(&messages)).is_none() && messages.iter().any(|message| message.file().is_some())
+    order(&messages, &said(&messages)).is_none()
+        && messages
+            .iter()
+            .any(|message| message.file().is_some() || message.voice().is_some())
 }
 
 /// What someone wants done instead of telling their nano something. Only what they typed themselves
@@ -422,7 +432,10 @@ async fn wrote(api: &Api, rows: &[&Row], messages: &[Message], sender: &Person) 
         None => {
             let files: Vec<_> = messages.iter().filter_map(Message::file).collect();
 
-            deliver(api, rows, &account, &words, &files, is_forwarded).await
+            match messages.iter().find_map(Message::voice) {
+                Some(voice) => listen(api, rows, &account, &words, voice, is_forwarded).await,
+                None => deliver(api, rows, &account, &words, &files, is_forwarded).await,
+            }
         }
     }
 }
@@ -593,6 +606,103 @@ async fn ask_who(rows: &[&Row], account: &TelegramAccount) -> laravel::Result<()
     .await
 }
 
+/// Have a voice message written down, and hand the nano what it says. If that doesn't work, they hear why
+/// and it's not tried again, because the provider may have charged for it.
+async fn listen(
+    api: &Api,
+    rows: &[&Row],
+    account: &TelegramAccount,
+    caption: &str,
+    voice: &Voice,
+    forwarded: bool,
+) -> laravel::Result<()> {
+    // Before anyone pays for it...
+    if commands::chosen(account).await?.is_none() {
+        return ask_who(rows, account).await;
+    }
+
+    if voice.duration > MAX_SECONDS {
+        return refuse(rows, account, TOO_LONG).await;
+    }
+
+    if voice.file_size.is_some_and(|size| size > MAX_FILE_BYTES as u64) {
+        return refuse(rows, account, TOO_LARGE).await;
+    }
+
+    let Some(bytes) = download(api, &voice.file_id).await? else {
+        return refuse(rows, account, TOO_LARGE).await;
+    };
+    let Some(sound) = Sound::read(bytes, Some(voice.duration)) else {
+        return refuse(rows, account, NO_SOUND).await;
+    };
+    let user = User::find_or_fail(account.user_id).await?;
+
+    match voice::hear_from_afar(&user, sound).await? {
+        Ok(text) if text.is_empty() => refuse(rows, account, SILENT).await,
+        Ok(text) => {
+            let words = [caption.trim(), &text].join("\n\n");
+
+            deliver(api, rows, account, words.trim(), &[], forwarded).await
+        }
+        Err(Unheard::Moved(listener)) => ask_to_listen(rows, account, &listener).await,
+        Err(Unheard::NotSetUp(reason)) => refuse(rows, account, &reason).await,
+        Err(Unheard::Failed(failure)) => {
+            refuse(rows, account, &format!("{} Send it again, or write.", failure.reason)).await
+        }
+    }
+}
+
+/// Ask before their voice goes somewhere for the first time, as the app does.
+async fn ask_to_listen(rows: &[&Row], account: &TelegramAccount, listener: &VoiceModel) -> laravel::Result<()> {
+    let question = format!(
+        "To write down voice messages, Nanocrew sends them to {}, where {} listens. Is that fine? You can pick \
+         something else in the app, in Settings, under Voice.",
+        listener.label, listener.name
+    );
+    let mut body = replies::message(account.telegram_id, &Rich::plain(&question));
+    body["reply_markup"] = json!({
+        "inline_keyboard": [[{ "text": "That’s fine", "callback_data": format!("v:{}", listener.mark()) }]],
+    });
+
+    db::transaction(async |_tx| {
+        if mark(rows).await? {
+            replies::put(account.telegram_id, "sendMessage", &body, None, None).await?;
+        }
+
+        Ok(())
+    })
+    .await
+}
+
+/// Tell them why their nano didn't get something.
+async fn refuse(rows: &[&Row], account: &TelegramAccount, why: &str) -> laravel::Result<()> {
+    db::transaction(async |_tx| {
+        if mark(rows).await? {
+            replies::tell(account.telegram_id, why).await?;
+        }
+
+        Ok(())
+    })
+    .await
+}
+
+/// Nothing if it's too large.
+async fn download(api: &Api, id: &str) -> laravel::Result<Option<Vec<u8>>> {
+    match api.download(id, MAX_FILE_BYTES).await {
+        Ok(bytes) => Ok(bytes),
+        Err(refusal) => {
+            if let Refusal::TooFast { seconds } = refusal {
+                bots::pause(seconds).await?;
+            }
+
+            Err(laravel::abort_with(
+                502,
+                format!("couldn't read a file from Telegram: {refusal:?}"),
+            ))
+        }
+    }
+}
+
 /// Hand a message to the nano. The run and the mark on its update are saved together, so neither a
 /// restart nor Telegram sending it again can start it twice.
 async fn deliver(
@@ -603,53 +713,32 @@ async fn deliver(
     files: &[Attached],
     forwarded: bool,
 ) -> laravel::Result<()> {
-    let refuse = async |why: &str| {
-        db::transaction(async |_tx| {
-            if mark(rows).await? {
-                replies::tell(account.telegram_id, why).await?;
-            }
-
-            Ok(())
-        })
-        .await
-    };
-
     let Some(nano) = commands::chosen(account).await? else {
         return ask_who(rows, account).await;
     };
 
     if words.trim().is_empty() && files.is_empty() {
-        return refuse(UNREADABLE).await;
+        return refuse(rows, account, UNREADABLE).await;
     }
 
     if files
         .iter()
         .any(|file| file.size.is_some_and(|size| size > MAX_FILE_BYTES as u64))
     {
-        return refuse(TOO_LARGE).await;
+        return refuse(rows, account, TOO_LARGE).await;
     }
 
     let mut read = Vec::with_capacity(files.len());
 
     for file in files {
-        match api.download(&file.id, MAX_FILE_BYTES).await {
-            Ok(Some(bytes)) => read.push((file.name.as_str(), bytes)),
-            Ok(None) => return refuse(TOO_LARGE).await,
-            Err(refusal) => {
-                if let Refusal::TooFast { seconds } = refusal {
-                    bots::pause(seconds).await?;
-                }
-
-                return Err(laravel::abort_with(
-                    502,
-                    format!("couldn't read a file from Telegram: {refusal:?}"),
-                ));
-            }
+        match download(api, &file.id).await? {
+            Some(bytes) => read.push((file.name.as_str(), bytes)),
+            None => return refuse(rows, account, TOO_LARGE).await,
         }
     }
 
     if !read.is_empty() && !uploads::has_room(&nano, read.iter().map(|(_, bytes)| bytes.len() as u64).sum()).await? {
-        return refuse(NO_ROOM).await;
+        return refuse(rows, account, NO_ROOM).await;
     }
 
     let mut kept = Vec::with_capacity(read.len());
@@ -743,6 +832,21 @@ async fn pressed(api: &Api, rows: &[&Row], press: &Press) -> laravel::Result<()>
                 },
                 Err(_) => "",
             },
+            "v" => {
+                let user = User::find_or_fail(account.user_id).await?;
+                let is_agreed = voice::agree_from_afar(&user, value).await?;
+
+                replies::tell(
+                    account.telegram_id,
+                    if is_agreed {
+                        "Good. Send your voice message again."
+                    } else {
+                        "Something else listens by now. Send your voice message again to see what."
+                    },
+                )
+                .await?;
+                ""
+            }
             _ => "",
         })
     })

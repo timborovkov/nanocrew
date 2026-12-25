@@ -51,6 +51,7 @@ pub struct Message {
     document: Option<Sent>,
     video: Option<Sent>,
     audio: Option<Sent>,
+    voice: Option<Voice>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -67,6 +68,16 @@ struct Sent {
     file_id: String,
     file_size: Option<u64>,
     file_name: Option<String>,
+}
+
+/// Something someone said into their phone, which still has to be fetched.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct Voice {
+    pub file_id: String,
+    pub file_size: Option<u64>,
+    /// How many seconds it takes.
+    #[serde(default)]
+    pub duration: u32,
 }
 
 /// A file someone sent, which still has to be fetched.
@@ -110,6 +121,10 @@ impl Message {
             (None, Some(caption)) => with_addresses(caption, &self.caption_entities),
             (None, None) => String::new(),
         }
+    }
+
+    pub fn voice(&self) -> Option<&Voice> {
+        self.voice.as_ref()
     }
 
     pub fn file(&self) -> Option<Attached> {

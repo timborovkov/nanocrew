@@ -41,6 +41,8 @@ Your server sends the sound to the provider and gets the text back. While the so
 
 If the model you picked is gone, nothing listens until you pick another one. Nanocrew never sends your voice to someone else instead.
 
+Voice messages you send from [Telegram](telegram.md) go to the same place. There, the bot asks you first. Your browser's own speech recognition can't write those down, so they need a model.
+
 Shared pages, and whatever is embedded in a page, can't use the microphone.
 
 ## Talk with a nano
