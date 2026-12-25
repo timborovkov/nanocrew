@@ -26,6 +26,7 @@ use crate::actions::{
     connections, delegation, groups, message_queue, people, subagents, unread_tools, uploads, web_search,
 };
 use crate::ai::memory::Shown;
+use crate::ai::page_pictures::PagePictures;
 use crate::ai::thinking::Thinking;
 use crate::ai::{ChosenModel, Connections, MAX_STEPS, NanoAgent, RunFailure, Team};
 use crate::models::{ChatId, Group, Nano, Pause, Person, Purpose, Reviewed, Run, RunStatus, Trigger, User};
@@ -37,6 +38,10 @@ use crate::services::sandbox::{Halt, Sandbox};
 const DRAFT_INTERVAL: Duration = Duration::from_millis(60);
 
 const INTERRUPTED: &str = "The server restarted while you were working. Check what you had finished, then carry on.";
+
+/// What a nano hears once its model turned the pictures of pages down.
+const NO_PICTURES: &str = "Your model can't take the pictures of the pages you just read. Carry on with their text, \
+    and say so if something you need is only in a picture.";
 
 /// What a nano hears when a routine's question has waited too long.
 const NOBODY_ANSWERED: &str = "Nobody answered within 30 minutes, so this wasn't done. Don't ask again now. Say in \
@@ -871,6 +876,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let working_for = working_for(&nano, run, &transcript).await?;
 
     let earlier = history::Slot::default();
+    let pictures = PagePictures::for_model(model.id());
     let team = Team::of(&nano, run).await?;
     let in_routine = routine_runs::is_behind(run).await?;
     let can_search = web_search::is_on_for((&*run).into()).await?;
@@ -880,6 +886,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .cached_by(model.caching())
             .taking_in(steering(run, progress))
             .continuing(shown.clone(), thinking.clone())
+            .seeing(pictures.clone())
             .working_on(in_routine, earlier.clone())
             .working_with(team.clone())
             .working_for(working_for.clone())
@@ -975,6 +982,15 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
                 laravel::report(model.explain(error));
 
                 return Ok(so_far.reached_limit(String::new(), Some(NO_ANSWER_AT_LIMIT)));
+            }
+            // They were only ever in the request, so the run goes on from what it has...
+            Err(error)
+                if RunFailure::may_be_its_contents(&error) && pictures.give_up(RunFailure::may_be_an_image(&error)) =>
+            {
+                laravel::report(error);
+                Transcript::load(&nano).await?.settle_interrupted_calls(&nano).await?;
+                prompt = begin().prompt(NO_PICTURES).meta(meta(run, Trigger::Recovery));
+                continue;
             }
             // Read from the provider's own error, before that's turned into words for the owner...
             Err(error)

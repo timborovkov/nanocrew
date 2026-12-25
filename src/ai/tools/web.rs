@@ -1,8 +1,10 @@
 use laravel::ai::{self, ToolContext};
 use serde_json::{Value, json};
 
+use crate::actions::web_pages::PdfPages;
 use crate::actions::{web_pages, web_search as searches};
 use crate::ai::NanoAgent;
+use crate::services::pdf;
 use crate::services::sandbox::UNTRUSTED;
 
 /// Search the web. Returns the title and address of each page found, with a few lines from it. To
@@ -28,7 +30,8 @@ pub async fn web_search(
     Ok(answer)
 }
 
-/// Read a page on the web as text, without your browser. It can't run scripts or sign in. To get around
+/// Read a page or a PDF on the web as text, without your browser. If you can see, you also get pictures of
+/// a PDF's pages, five at a time. It can't run scripts or sign in. To get around
 /// a site, try its /llms.txt: many list their pages for you there.
 #[ai::tool(sequential)]
 pub async fn fetch_page(
@@ -53,6 +56,17 @@ pub async fn fetch_page(
     }
 
     let page = web_pages::read(&agent.gate, &address, from.unwrap_or(0) as usize).await?;
+
+    if let Some(PdfPages { file, pages }) = page.pdf.clone() {
+        let missing = agent.pictures.missing(&page.address, pages);
+
+        // Without them, the text is still there...
+        if !missing.is_empty()
+            && let Some(pictures) = pdf::pictures(file, &missing).await
+        {
+            agent.pictures.show(&call.tool_call_id, &page.address, pictures);
+        }
+    }
 
     Ok(json!({ "warning": UNTRUSTED, "page": page }))
 }

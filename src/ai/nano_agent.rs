@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::caching::Caching;
 use super::connections::Connections;
 use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, remember};
+use super::page_pictures::PagePictures;
 use super::skills as skill_list;
 use super::team::{self, Team};
 use super::thinking::Thinking;
@@ -81,6 +82,7 @@ pub struct NanoAgent {
     /// The conversation so far, when the framework can't tell which part to load.
     earlier: Slot,
     thinking: Thinking,
+    pub(super) pictures: PagePictures,
     /// Whether a routine started this work, here or with another nano, so nobody asked for it just now.
     pub(super) in_routine: bool,
     /// Whether searches go anywhere for whoever it works for.
@@ -108,6 +110,7 @@ impl NanoAgent {
             caching: Caching::default(),
             earlier: Slot::default(),
             thinking: Thinking::default(),
+            pictures: PagePictures::default(),
             in_routine: false,
             can_search: true,
             team: None,
@@ -161,6 +164,11 @@ impl NanoAgent {
             thinking,
             ..self
         }
+    }
+
+    /// The pictures of pages it has seen in this run.
+    pub fn seeing(self, pictures: PagePictures) -> Self {
+        Self { pictures, ..self }
     }
 
     /// Whether a routine is behind the run, and the slot its conversation will be in.
@@ -379,6 +387,8 @@ impl Agent for NanoAgent {
             step = skill_list::include(self, step).await?;
             step = subagents::include(self, step).await?;
         }
+
+        step = self.pictures.include(step);
 
         // A subagent has a last turn too...
         if is_last {

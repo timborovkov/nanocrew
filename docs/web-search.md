@@ -67,8 +67,16 @@ If you've set a budget or limit at Monid and it's used up, nanos hear that Monid
 Nanocrew reads pages as itself and never pretends to be a person's browser. So some sites turn it away. Nanos then hear that, and go on with another page instead of trying again. To still read as much as it can, Nanocrew:
 
 - **Asks for Markdown.** Many sites with documentation have every page in it, without menus.
-- **Uses a site's own API or feed** where it's open to everyone: npm, PyPI, crates.io, Stack Overflow and the other Stack Exchange sites, and Medium. Stack Exchange answers about 150 questions a day for one server. Files on GitHub come as plain text, and papers on arXiv as a page.
+- **Uses a site's own API or feed** where it's open to everyone: npm, PyPI, crates.io, Stack Overflow and the other Stack Exchange sites, and Medium. Stack Exchange answers about 150 questions a day for one server. Files on GitHub come as plain text.
 - **Looks at `llms.txt`,** where a site lists its pages for programs, when a page is missing or can't be read.
+
+### PDFs
+
+Nanos read PDFs of up to 20 MB, five pages at a time. They get the text, and pictures of the pages for a model that can see. So charts, drawings and scanned pages count too. A model that can't see goes by the text alone. The pictures are only sent while the nano works on that message, and are never saved. Each costs about as much as a page of text or two, depending on the model.
+
+Nanocrew reads PDFs itself, so no other service gets them, only your model.
+
+### Long pages and scripts
 
 Nanos can look for words in a long page, instead of reading all of it. What a page only shows with scripts, they need [their browser](computers.md#a-web-browser) for.
 

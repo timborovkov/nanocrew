@@ -11,6 +11,7 @@ use app::models::{
     User,
 };
 use app::services::apps::APPS;
+use app::services::pdf;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::{join, owner, space_of};
@@ -26,6 +27,8 @@ use serde_json::{Value, json};
 const KEENABLE: &str = "api.keenable.ai/v1/search/public";
 
 async fn nano(mode: ApprovalMode) -> laravel::Result<(User, Nano)> {
+    pdf::read_with(env!("CARGO_BIN_EXE_nanocrew"));
+
     let mut user = User::factory().create().await?;
     update!(user {
         approval_mode: mode,
@@ -338,8 +341,8 @@ async fn reading_a_page_follows_the_rules_for_opening_one(app: Application) -> l
         ("https://sends.test/inside", ""),
         ("https://sends.test/own", ""),
         ("https://sends.test/round", "keeps sending us on"),
-        ("https://sends.test/file", "such as a PDF"),
-        ("https://sends.test/binary", "such as a PDF"),
+        ("https://sends.test/file", "PDF can't be read here"),
+        ("https://sends.test/binary", "such as a picture"),
         ("https://sends.test/empty", "no text without running its scripts"),
         ("https://sends.test/large", "over 5 MB"),
         ("https://sends.test/no", "may not let programs read it"),
@@ -1347,7 +1350,7 @@ async fn a_page_can_be_in_two_bytes_a_letter(app: Application) -> laravel::Resul
         assert_eq!(answer["page"]["text"], "Hält Jahre. 燕麦", "{page}");
         assert_eq!(answer["page"]["title"], "Hafer", "{page}");
     }
-    assert!(answers[5].to_string().contains("such as a PDF"), "{chat}");
+    assert!(answers[5].to_string().contains("such as a picture"), "{chat}");
 
     Ok(())
 }

@@ -73,6 +73,8 @@ An address can point anywhere, also at your own network. That's why every addres
 
 Some sites turn programs away and have an official way in for them, so a page isn't always read from its own address (`services::site_sources`, `llms.txt`, a Markdown version). Every one of those requests goes through the same rules as the page. When the address may let someone in, none is made, because it would go to more places than its owner meant.
 
+A PDF is read by a second process of Nanocrew itself (`services::pdf`), which has limits on time and memory and none of the server's settings. A stranger can make one that breaks what reads it, and then only that process ends. A nano gets the text and pictures of the pages (`ai::page_pictures`), because text alone loses charts and scans. What a tool returns only reaches a model as text, so the pictures go in a message of their own right after it. That message is never saved. If a provider turns it down, the run goes on without pictures.
+
 ## Telegram and notices
 
 Telegram may send an update twice, so what it did and that it was handled are saved together. A file can take minutes to arrive, and someone who writes "stop" can't wait for that, so files come in a tick of their own.

@@ -40,7 +40,7 @@ pub async fn read(page: &Url, get: impl Get<'_>) -> Option<PageText> {
     }
 }
 
-/// Where the same page is to be had as plain text, or as a page and not as a PDF.
+/// Where the same page is to be had as plain text.
 pub fn elsewhere(page: &Url) -> Option<String> {
     let host = page.host_str()?.trim_start_matches("www.");
     let path: Vec<&str> = page.path_segments()?.collect();
@@ -50,11 +50,6 @@ pub fn elsewhere(page: &Url) -> Option<String> {
             "https://github.com/{owner}/{repository}/raw/{}",
             file.join("/")
         )),
-        ("arxiv.org", ["pdf", paper @ ..]) if !paper.is_empty() => {
-            let paper = paper.join("/");
-
-            Some(format!("https://arxiv.org/html/{}", paper.trim_end_matches(".pdf")))
-        }
         _ => None,
     }
 }
@@ -329,11 +324,6 @@ mod tests {
             ),
             ("https://github.com/a/b", None),
             ("https://github.com/a/b/blob/main", None),
-            (
-                "https://arxiv.org/pdf/1706.03762v7.pdf",
-                Some("https://arxiv.org/html/1706.03762v7"),
-            ),
-            ("https://arxiv.org/abs/1706.03762", None),
             ("https://example.com/a/b/blob/main/c", None),
         ] {
             let url = Url::parse(page).expect("an address");

@@ -187,6 +187,7 @@ export function describeTool(
                 output:
                     [
                         read.service ? `Read by ${by(read)}.` : '',
+                        read.pages ? `Pages ${asText(read.pages)}.` : '',
                         reveal(found),
                         typeof next === 'number' || read.more === true ? '…' : '',
                     ]

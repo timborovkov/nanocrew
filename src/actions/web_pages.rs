@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -14,7 +15,7 @@ use crate::services::page_text::{self, PageText};
 use crate::services::public_web::{self, Download, Failure, Wanted};
 use crate::services::sandbox::BROWSER_MARK;
 use crate::services::search::{Lookup, ServicePage};
-use crate::services::{search_words, site_sources};
+use crate::services::{pdf, search_words, site_sources};
 
 /// How much of a page a nano gets at once, in characters.
 pub const PART_CHARS: usize = 16_000;
@@ -59,6 +60,15 @@ const MAX_CHECK_CHARS: usize = 1_500;
 const TRY_ANOTHER: &str = "Trying again won't help. Read another page instead, such as another search result. If \
     only this one has it and you have a browser, try it there.";
 
+/// How much of a PDF is read, and of how many pages a nano gets pictures at once.
+const MAX_PDF_CHARS: usize = 2_000_000;
+const MAX_PDF_BYTES: usize = 20 * 1024 * 1024;
+const PDF_PAGES: usize = 5;
+/// How much memory PDFs may take that are kept for reading on.
+const KEPT_PDF_BYTES: usize = 64 * 1024 * 1024;
+
+const NO_WORDS: &str = "(This page has no text, only pictures.)";
+
 /// How much of a page around what was looked for a nano gets, how many times, in characters.
 const AROUND: usize = 350;
 const MAX_PASSAGES: usize = 8;
@@ -98,6 +108,23 @@ struct ReadPage {
     /// Who read it, if that wasn't Nanocrew itself, and what that cost.
     service: Option<&'static str>,
     cost: Option<String>,
+    pdf: Option<Pdf>,
+}
+
+/// What a page was read from, if that was a PDF.
+struct Pdf {
+    file: Arc<Vec<u8>>,
+    /// Where each of its pages begins in the text.
+    starts: Vec<usize>,
+    /// How many there are, also those that weren't read.
+    count: usize,
+}
+
+/// The pages of a PDF that a part has something of, counted from 0.
+#[derive(Debug, Clone)]
+pub struct PdfPages {
+    pub file: Arc<Vec<u8>>,
+    pub pages: Range<usize>,
 }
 
 /// Part of a page, as a nano gets it.
@@ -109,6 +136,11 @@ pub struct Part {
     /// Where to read on, if there's more.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next: Option<usize>,
+    /// Which pages of a PDF this is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pages: Option<String>,
+    #[serde(skip)]
+    pub pdf: Option<PdfPages>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub service: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -134,6 +166,12 @@ pub struct Passage {
     /// Where it begins, to read on from.
     pub from: usize,
     pub text: String,
+    /// Where in it the words are.
+    #[serde(skip)]
+    at: usize,
+    /// The page of a PDF it's on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<usize>,
 }
 
 /// Read a page of the public internet as text, from this character on. If the site only lets browsers
@@ -163,6 +201,12 @@ pub async fn find(gate: &Gate, address: &str, words: &str) -> laravel::Result<Fo
 
     let more = passages.len() > MAX_PASSAGES;
     passages.truncate(MAX_PASSAGES);
+
+    if let Some(pdf) = &page.pdf {
+        for passage in &mut passages {
+            passage.page = Some(pdf.page_at(passage.at) + 1);
+        }
+    }
 
     Ok(Found {
         address: page.address.clone(),
@@ -303,8 +347,13 @@ async fn get(gate: &Gate, address: &str, accept: &'static str, within: Duration)
         accept,
         // Nanocrew knows its nanos by this, and never lets them in...
         user_agent: Some(format!("Mozilla/5.0 (compatible; {BROWSER_MARK})")),
-        max_bytes: MAX_BYTES,
-        too_large: "That page is over 5 MB, which is too much to read this way.",
+        limit: |media_type| match media_type {
+            Some(kind) if kind.to_ascii_lowercase().starts_with("application/pdf") => (
+                MAX_PDF_BYTES,
+                "That PDF is over 20 MB, which is too much to read this way.",
+            ),
+            _ => (MAX_BYTES, "That page is over 5 MB, which is too much to read this way."),
+        },
     };
     let download = public_web::download(address, &wanted, |address| gate.refuses_address(address));
 
@@ -462,6 +511,10 @@ fn of_service(
 }
 
 async fn extract(download: Download) -> laravel::Result<ReadPage> {
+    if pdf::is_one(&download.bytes) {
+        return extract_pdf(download).await;
+    }
+
     let until = Instant::now() + EXTRACT_FOR;
     let turn = tokio::time::timeout_at(until.into(), AT_ONCE.acquire())
         .await
@@ -497,6 +550,72 @@ async fn extract(download: Download) -> laravel::Result<ReadPage> {
 
     page.map_err(|reason: &str| laravel::abort_with(422, reason))
 }
+
+async fn extract_pdf(download: Download) -> laravel::Result<ReadPage> {
+    let file = Arc::new(download.bytes);
+    let pages = pdf::text(Arc::clone(&file)).await.unwrap_or_default();
+
+    if pages.is_empty() {
+        return Err(laravel::abort_with(422, BROKEN_PDF));
+    }
+
+    let mut text = String::new();
+    let mut chars = 0;
+    let mut starts = Vec::new();
+
+    for (number, page) in (1..).zip(&pages) {
+        let page = page.trim();
+        let page = if page.is_empty() { NO_WORDS } else { page };
+        let page = format!("[Page {number}]\n{page}\n\n");
+        let length = page.chars().count();
+
+        // At least one, however long it is...
+        if chars + length > MAX_PDF_CHARS && number > 1 {
+            break;
+        }
+
+        starts.push(chars);
+        chars += length;
+        text.push_str(&page);
+    }
+
+    let name = Url::parse(&download.address).ok();
+    let name = name.as_ref().and_then(|url| url.path_segments()?.next_back());
+
+    Ok(ReadPage {
+        title: cut(name.unwrap_or_default(), MAX_TITLE_CHARS),
+        address: download.address,
+        text: cut(text.trim_end(), MAX_PDF_CHARS),
+        pdf: Some(Pdf {
+            file,
+            starts,
+            count: pages.len(),
+        }),
+        ..ReadPage::default()
+    })
+}
+
+impl Pdf {
+    /// The page that a place in the text is on, counted from 0.
+    fn page_at(&self, at: usize) -> usize {
+        self.starts.partition_point(|start| *start <= at).saturating_sub(1)
+    }
+
+    /// Where a part that begins here ends, and its pages. It ends with a page wherever it can.
+    fn part_from(&self, from: usize, length: usize) -> (usize, Range<usize>) {
+        let first = self.page_at(from);
+        let ends = (first + 1..=self.starts.len())
+            .take(PDF_PAGES)
+            .map(|next| (self.starts.get(next).copied().unwrap_or(length), next));
+        let whole = ends.take_while(|(end, _)| end - from <= PART_CHARS).last();
+        let (end, next) = whole.unwrap_or((from + PART_CHARS, first + 1));
+
+        (end, first..next)
+    }
+}
+
+const BROKEN_PDF: &str = "That PDF can't be read here. It may be broken, need a password or be too much. If your \
+    computer has internet access, download it there.";
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -535,7 +654,7 @@ impl Kind {
     }
 }
 
-const NOT_TEXT: &str = "That's a file, such as a PDF or a picture, and not a page with text. If your computer has \
+const NOT_TEXT: &str = "That's a file, such as a picture or a program, and not a page with text. If your computer has \
     internet access, download it there.";
 
 /// Older pages aren't always in UTF-8. The mark that some start with says more than their site does.
@@ -596,6 +715,8 @@ fn passages(text: &str, words: &str) -> Vec<Passage> {
         found.push(Passage {
             from: start,
             text: chars[start..end].iter().collect(),
+            at,
+            page: None,
         });
 
         found.len() > MAX_PASSAGES
@@ -640,13 +761,28 @@ fn position(text: &[char], wanted: &[char], from: usize) -> Option<usize> {
 
 fn part(page: &ReadPage, from: usize) -> Option<Part> {
     let mut rest = page.text.chars().skip(from);
-    let text: String = rest.by_ref().take(PART_CHARS).collect();
+    let (until, pages) = match &page.pdf {
+        Some(pdf) => {
+            let (until, pages) = pdf.part_from(from, page.text.chars().count().max(from));
+
+            (until, Some((pdf, pages)))
+        }
+        None => (from + PART_CHARS, None),
+    };
+    let text: String = rest.by_ref().take(until - from).collect();
 
     (!text.is_empty()).then(|| Part {
         address: page.address.clone(),
         title: page.title.clone(),
         text,
-        next: rest.next().map(|_| from + PART_CHARS),
+        next: rest.next().map(|_| until),
+        pages: pages
+            .as_ref()
+            .map(|(pdf, pages)| format!("{} to {} of {}", pages.start + 1, pages.end, pdf.count)),
+        pdf: pages.map(|(pdf, pages)| PdfPages {
+            file: Arc::clone(&pdf.file),
+            pages,
+        }),
         service: page.service,
         cost: page.cost.clone(),
     })
@@ -739,6 +875,15 @@ fn keep(run_id: u64, asked: &str, page: &Arc<ReadPage>) {
         page: Arc::clone(page),
         at: Instant::now(),
     });
+
+    // The newest stays, whatever it takes...
+    let mut bytes = 0;
+    let fits = read.iter().take_while(|kept| {
+        bytes += kept.page.pdf.as_ref().map_or(0, |pdf| pdf.file.len());
+        bytes <= KEPT_PDF_BYTES
+    });
+    let fits = fits.count().max(1);
+    read.truncate(fits);
 }
 
 fn kept(run_id: u64, asked: &str) -> Option<Arc<ReadPage>> {

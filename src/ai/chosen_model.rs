@@ -142,6 +142,14 @@ impl ChosenModel {
         }
     }
 
+    /// Tells it from any other model, and changes with its key.
+    pub fn id(&self) -> String {
+        match &self.connected {
+            Some(to) => format!("{} {}", to.name, to.model),
+            None => "server".to_owned(),
+        }
+    }
+
     /// How to have its provider keep the start of a conversation.
     pub fn caching(&self) -> Caching {
         match &self.connected {
@@ -331,6 +339,14 @@ impl RunFailure {
             Some(404 | 422) => names_it,
             _ => false,
         }
+    }
+
+    /// Whether a request may have been turned down because of what was in it. A model that can't see
+    /// pictures often doesn't say so, and some servers of one's own only break.
+    pub fn may_be_its_contents(error: &laravel::Error) -> bool {
+        error
+            .downcast_ref::<ProviderError>()
+            .is_some_and(|error| matches!(error.status, Some(400 | 404 | 413 | 415 | 422 | 500 | 501)))
     }
 
     pub fn no_longer_here() -> Self {

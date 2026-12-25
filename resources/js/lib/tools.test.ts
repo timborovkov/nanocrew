@@ -397,6 +397,15 @@ describe('describeTool', () => {
             { from: 0, text: 'They keep' },
             { from: 900, text: 'keep\u202E' },
         ];
+        const pdf = {
+            address: 'https://a.test/o.pdf',
+            title: '',
+            text: 'They keep',
+            pages: '1 to 5 of 7',
+        };
+        expect(
+            describeTool(use('fetch_page', { address: pdf.address }, { page: pdf })).output,
+        ).toBe('Pages 1 to 5 of 7.\nThey keep');
         const looked = { address: 'https://a.test/oats', title: 'Oats', passages, more: true };
         expect(
             describeTool(
