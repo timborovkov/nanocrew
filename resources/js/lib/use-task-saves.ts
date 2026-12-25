@@ -47,8 +47,7 @@ export function createTaskSaves(
     onMoves: (moves: readonly WaitingMove[]) => void,
 ) {
     let moves: readonly WaitingMove[] = [];
-    /** What each text that waits may replace, because whoever typed it saw that or wrote it. */
-    const texts = new Set<{ task: number; known: Record<TextPart, string[]> }>();
+    const texts = new Set<WaitingText>();
 
     function send(
         start: (visit: Visit) => void,
@@ -71,6 +70,8 @@ export function createTaskSaves(
             start({
                 ...inBackground,
                 only: TASK_PROPS,
+                // They may have gone on to another task by the time it's answered...
+                preserveUrl: true,
                 ...orSay(onProblem),
                 onStart: () => onProblem(undefined),
                 onSuccess: onSaved,
@@ -94,8 +95,28 @@ export function createTaskSaves(
     // The one on screen by then, because the saves before it changed that...
     const versionOf = (task: TaskCard) =>
         shown().tasks.find(({ id }) => id === task.id)?.version ?? task.version;
-    const patch = (task: TaskCard, edit: TaskEdit, visit: Visit) =>
-        router.patch(`/tasks/${task.id}`, { ...edit, version: versionOf(task) }, visit);
+    const patch = (
+        task: TaskCard,
+        edit: TaskEdit,
+        { onSuccess, ...visit }: Visit,
+        version = versionOf(task),
+    ) =>
+        router.patch(
+            `/tasks/${task.id}`,
+            { ...edit, version },
+            {
+                ...visit,
+                onSuccess: (page) => {
+                    for (const text of texts) {
+                        if (text.task === task.id && text.version === version) {
+                            text.version += 1;
+                        }
+                    }
+
+                    return onSuccess?.(page);
+                },
+            },
+        );
 
     return {
         /** `onSaved` gets their move, unless someone else had put it there already. */
@@ -122,7 +143,7 @@ export function createTaskSaves(
         },
         /**
          * Save texts, unless someone else changed the same ones before it's their turn. Then the
-         * page shows both, and nothing is lost.
+         * page shows both, and nothing is lost. With another task open by then, the server tells.
          */
         write: (task: TaskDetail, drafts: TextDrafts, onSaved?: () => void) => {
             const parts = (['title', 'description'] as const).filter((part) => drafts[part]);
@@ -130,13 +151,18 @@ export function createTaskSaves(
             const known = (part: TextPart) => [task[part], drafts[part]?.base ?? task[part]];
             const mine = {
                 task: task.id,
+                version: task.version,
                 known: { title: known('title'), description: known('description') },
             };
 
             texts.add(mine);
             send(
-                (visit) =>
-                    patch(task, Object.fromEntries(parts.map((part) => [part, text(part)])), visit),
+                (visit) => {
+                    const isOpen = shown().open?.id === task.id;
+                    const edit = Object.fromEntries(parts.map((part) => [part, text(part)]));
+
+                    patch(task, edit, visit, isOpen ? undefined : mine.version);
+                },
                 () => {
                     // Whatever they typed on top of this knows it...
                     for (const other of texts) {
@@ -156,7 +182,7 @@ export function createTaskSaves(
                     texts.delete(mine);
 
                     return (
-                        open?.id === task.id &&
+                        open?.id !== task.id ||
                         parts.every((part) => mine.known[part].includes(open[part]))
                     );
                 },
@@ -178,6 +204,15 @@ export function createTaskSaves(
             send((visit) => router.post(`/tasks/${id}/restore`, {}, visit), onSaved),
         removeComment: (id: number) => send((visit) => router.delete(`/comments/${id}`, visit)),
     };
+}
+
+/** A text that waits for its turn. */
+interface WaitingText {
+    task: number;
+    /** The one they saw, with what they saved themselves since. */
+    version: number;
+    /** What each part may replace, because whoever typed it saw that or wrote it. */
+    known: Record<TextPart, string[]>;
 }
 
 export type TaskSaves = ReturnType<typeof useTaskSaves>;

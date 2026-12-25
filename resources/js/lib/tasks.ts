@@ -387,6 +387,11 @@ export function clashes(draft: TextDraft | undefined, saved: string): boolean {
     return isChanged(draft, saved) && draft.base !== saved;
 }
 
+/** The answer to a save can be about the task that was open before. */
+export function taskAt(task: TaskDetail | null, number: number | undefined): TaskDetail | null {
+    return task?.number === number ? task : null;
+}
+
 export type View = 'board' | 'table' | 'deleted';
 
 /** What someone looks at. It's in the address, so it stays when the page reloads. */

@@ -133,16 +133,27 @@ test('a text goes on top of what else changed, and of what they saved themselves
     await finish(1);
 });
 
-test('a text waits for its task to come back', async () => {
+test('a text goes to its task when another one is open by then', async () => {
     const saves = saving();
     const task = show({ version: 4 });
+    const drafts = { title: typed(undefined, 'Order flour', 'Order rye') };
 
     saves.change(task, { priority: 'high' });
-    saves.write(task, { title: typed(undefined, 'Order flour', 'Order rye') });
+    saves.write(task, drafts);
+    saves.write(task, { description: typed(undefined, 'Rye', 'Oats') });
     await Bun.sleep(1);
-    shown = { tasks: [], open: null, moved: null };
-    await finish(0);
-    expect(sent).toHaveLength(1);
+
+    // Someone else changed it meanwhile, and nobody showed them. The server sees that by the version...
+    show({ id: 8, number: 8, title: 'Bake', version: 2 });
+    shown = { ...shown, tasks: [...shown.tasks, { ...card, version: 9 }] };
+    await answer(0);
+    expect(sent[1]).toMatchObject({ url: '/tasks/7', body: { title: 'Order rye', version: 5 } });
+    await finish(1);
+    expect(sent[2]?.body).toEqual({ description: 'Oats', version: 5 });
+    await finish(2);
+
+    // And no answer takes them back to the task they left...
+    expect(sent.map(({ visit }) => visit.preserveUrl)).toEqual([true, true, true]);
 });
 
 test('a move shows while it waits, and until it was answered', async () => {

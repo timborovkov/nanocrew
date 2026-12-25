@@ -14,6 +14,7 @@ import {
     sinceSaved,
     statusIn,
     statusOf,
+    taskAt,
     typed,
     withMoves,
     writerOf,
@@ -199,6 +200,13 @@ describe('a card that is moved', () => {
         ]);
         expect(moveTask(board, 7, 'todo')).toBe(board);
         expect(moveTask(board, 99, 'done')).toBe(board);
+
+        // An answer about the task they left opens nothing...
+        const sent = { ...card(7), description: '', as_of: '' };
+
+        expect(taskAt(sent, 7)).toBe(sent);
+        expect(taskAt(sent, 8)).toBeNull();
+        expect(taskAt(sent, undefined)).toBeNull();
 
         // It goes by where it is now, whatever it was when someone picked it up...
         expect(statusIn(moved.columns, card(7))).toBe('done');

@@ -41,6 +41,7 @@ export function otherSite(words: string, href: string): string | undefined {
     const [, address, name] =
         words
             .normalize('NFKC')
+            .replaceAll('\u3002', '.')
             .replace(/\p{Cf}/gu, '')
             .match(NAMED_SITE) ?? [];
     const named = address ?? (name && !FILE.test(name) ? name : undefined);

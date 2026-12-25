@@ -50,6 +50,7 @@ describe('otherSite', () => {
             ['bank.example', 'https://bank.example.evil.test', 'bank.example.evil.test'],
             ['docs.bank.example', 'https://bank.example', 'bank.example'],
             ['https://bank\u200B．example', 'https://evil.example', 'evil.example'],
+            ['https://bank。example', 'https://evil.example', 'evil.example'],
             ['https://bаnk.example', 'https://bank.example', 'bank.example'],
             ['https://bank.example', 'https://bank.example@evil.example/', 'evil.example'],
             ['ann@bank.example', 'mailto:ann@evil.example', 'evil.example'],

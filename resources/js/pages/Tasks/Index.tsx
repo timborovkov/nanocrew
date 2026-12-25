@@ -32,6 +32,7 @@ import {
     statusIn,
     statusOf,
     TASK_PROPS,
+    taskAt,
     withMoves,
 } from '@/lib/tasks';
 import type {
@@ -125,7 +126,7 @@ export default function Index({ task, entries, deleted, people, asked, ...rest }
                 offer: { kind: 'restore', id: one.id },
             });
 
-            if (look.task) {
+            if (readLook(window.location.href).task === one.number) {
                 show({ task: undefined }, true);
             }
 
@@ -262,7 +263,8 @@ export default function Index({ task, entries, deleted, people, asked, ...rest }
 }
 
 /** The task that's open. It stays when someone else deletes it, with whatever was typed there. */
-function useOpenTask(task: TaskDetail | null, number: number | undefined) {
+function useOpenTask(sent: TaskDetail | null, number: number | undefined) {
+    const task = taskAt(sent, number);
     const [last, setLast] = useState(task);
     // What they delete themselves is gone from here at once...
     const [removed, setRemoved] = useState<number>();
@@ -275,7 +277,7 @@ function useOpenTask(task: TaskDetail | null, number: number | undefined) {
 
     const kept = last?.number === number && last?.id !== removed ? last : null;
 
-    const isMissing = number !== undefined && !task && last?.number !== number;
+    const isMissing = number !== undefined && !sent && last?.number !== number;
 
     return { open: task ?? kept, isGone: !task, isMissing, setRemoved };
 }
