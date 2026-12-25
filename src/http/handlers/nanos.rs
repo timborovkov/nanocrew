@@ -8,7 +8,6 @@ use crate::actions::nanos::{Edit, Profile};
 use crate::actions::{self, spaces};
 use crate::models::{ApprovalMode, Color, Nano, NanoPolicy, Notify, User};
 use crate::services::feed::Feed;
-use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
 
 #[laravel::input]
@@ -96,6 +95,8 @@ pub struct Place {
     pub file: Option<String>,
     /// The key of an earlier message to show the chat around.
     pub around: Option<String>,
+    /// The subagent that's open beside the chat.
+    pub subagent: Option<u64>,
 }
 
 pub async fn show(
@@ -103,6 +104,7 @@ pub async fn show(
     nano: Nano,
     sandbox: Inject<Sandbox>,
     Query(place): Query<Place>,
+    request: Request,
 ) -> laravel::Result<Page> {
     user.authorize(NanoPolicy::manage, &nano).await?;
 
@@ -110,6 +112,15 @@ pub async fn show(
 
     let chat = actions::chats::load(&nano, &user).await?;
     let carded = chat.pages();
+    let subagent = match place.subagent {
+        Some(id) => actions::subagents::open(id, &[nano.id], None, &user).await?,
+        None => None,
+    };
+    // An open page only reads again, and its subagent may be gone by now, so its panel just closes...
+    laravel::abort_if(
+        place.subagent.is_some() && subagent.is_none() && request.header("x-inertia-partial-data").is_none(),
+        404,
+    )?;
     let (looked_at, scrolled, planned) = (nano.clone(), nano.clone(), nano.clone());
     let (viewer, reader, looker) = (user.clone(), user.clone(), user.clone());
     let memories = actions::memories::cards(actions::memories::own(&nano).await?, &user).await?;
@@ -123,6 +134,7 @@ pub async fn show(
         props! {
             nano => actions::nano_choices::card(&nano, &user).await?,
             chat => chat,
+            subagent => subagent,
             services => services,
             skills => skills,
             // Asks Docker, so only for a page with the panel open...
@@ -196,13 +208,13 @@ pub async fn update(
 }
 
 pub async fn destroy(
+    Authenticated(user): Authenticated<User>,
     nano: Nano,
-    runner: Inject<Runner>,
     sandbox: Inject<Sandbox>,
     feed: Inject<Feed>,
     Valid(input): Valid<DeleteNano>,
 ) -> laravel::Result<Redirect> {
-    let Some(worker) = runner.reserve(nano.id) else {
+    let Some(worker) = actions::subagents::hold(&nano, &user).await? else {
         return Err(laravel::abort_with(409, "Stop this nano before you delete it."));
     };
     let gone = nano.clone();

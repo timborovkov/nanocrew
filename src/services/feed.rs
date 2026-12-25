@@ -52,6 +52,8 @@ pub enum FeedEvent {
         nano_id: u64,
         /// The group it writes in, or None for its own chat.
         group_id: Option<u64>,
+        /// Its subagent that writes it, or None for the nano itself.
+        subagent_id: Option<u64>,
         draft: Draft,
     },
 }
@@ -162,10 +164,12 @@ impl Following {
                 FeedEvent::Draft {
                     nano_id,
                     group_id,
+                    subagent_id,
                     draft,
                 } => FeedEvent::Draft {
                     nano_id,
                     group_id,
+                    subagent_id,
                     draft: draft.seen_by(self.person),
                 },
                 event => event,
