@@ -47,27 +47,48 @@ export default function TakeControl({
     }
 
     return (
+        <ControlDialog
+            open={open}
+            onChange={change}
+            trigger={<DialogTrigger render={<Button variant={variant} />}>{label}</DialogTrigger>}
+        >
+            <Controls
+                nano={nano}
+                kind={screen}
+                request={request}
+                actions={actions}
+                onClose={() => change(false)}
+            />
+        </ControlDialog>
+    );
+}
+
+interface ControlDialogProps {
+    open: boolean;
+    onChange: (open: boolean) => void;
+    trigger: ReactNode;
+    children: ReactNode;
+}
+
+/** It covers everything. Only its own buttons and Back on a phone close it. */
+export function ControlDialog({ open, onChange, trigger, children }: ControlDialogProps) {
+    return (
         <Dialog
             open={open}
             onOpenChange={(next, { reason }) => {
                 // Escape and clicks belong to the page on the screen...
                 if (reason === 'trigger-press') {
-                    change(next);
+                    onChange(next);
                 }
             }}
         >
-            <DialogTrigger render={<Button variant={variant} />}>{label}</DialogTrigger>
+            {trigger}
             <DialogContent
                 showCloseButton={false}
-                className="inset-0 flex h-dvh max-h-none max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 sm:max-w-none"
+                onBack={() => onChange(false)}
+                className="inset-0 flex h-dvh max-h-none max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) sm:max-w-none"
             >
-                <Controls
-                    nano={nano}
-                    kind={screen}
-                    request={request}
-                    actions={actions}
-                    onClose={() => change(false)}
-                />
+                {children}
             </DialogContent>
         </Dialog>
     );

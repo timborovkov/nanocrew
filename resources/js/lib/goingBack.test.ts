@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 
-import { isForSomeoneElse, isMixed, isNewHere } from '@/lib/goingBack';
+import { fakeBrowser } from '@/lib/browser.fake';
+import { guardGoingBack, isForSomeoneElse, isMixed, isNewHere } from '@/lib/goingBack';
+import { isSharing, receive, sharesAreFor } from '@/lib/share';
 
 const entry = (userId?: number | null) => ({
     page: { props: userId === undefined ? {} : { userId } },
@@ -48,4 +50,42 @@ test('a tab stays theirs while they are logged out', () => {
     expect(isNewHere('1', '1')).toBe(false);
     expect(isNewHere('', '1')).toBe(false);
     expect(isNewHere('1', null)).toBe(false);
+});
+
+test('what was shared is gone before a page of anyone else is shown', () => {
+    const browser = fakeBrowser();
+    const page = (userId: number | null) => ({ props: { userId } });
+    const share = () => receive([{ id: crypto.randomUUID(), text: 'My payslip', files: [] }]);
+
+    try {
+        // Another tab says it was someone else, or they came in some other way...
+        sharesAreFor('1');
+        share();
+        browser.parts.set('script[data-page="app"]', { textContent: JSON.stringify(page(2)) });
+        expect(guardGoingBack()).toBe(true);
+        expect(isSharing()).toBe(false);
+        expect(browser.told.at(-1)).toEqual({ person: '2' });
+
+        share();
+        browser.say('beforeUpdate', { page: page(2) });
+        expect(isSharing()).toBe(true);
+        const shown = (persisted: boolean) =>
+            browser.window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted }));
+        shown(false);
+        expect(isSharing()).toBe(true);
+        // It's from before, and may be in a chat by now...
+        shown(true);
+        expect(isSharing()).toBe(false);
+        share();
+        browser.say('beforeUpdate', { page: page(null) });
+        expect(isSharing()).toBe(false);
+        expect(browser.told.at(-1)).toEqual({ person: '' });
+
+        browser.say('navigate', { page: page(null) });
+        browser.say('beforeUpdate', { page: page(3) });
+        expect(browser.told.at(-1)).toEqual({ person: '3' });
+    } finally {
+        sharesAreFor('');
+        browser.close();
+    }
 });

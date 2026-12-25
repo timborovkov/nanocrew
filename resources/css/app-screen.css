@@ -1,0 +1,29 @@
+/*
+ * The app fills the screen, also in a window of its own. Each part keeps clear of a notch and of the
+ * bar at the bottom of a phone, and paints what's behind them.
+ */
+@utility app-screen {
+    @apply flex flex-col overflow-hidden;
+
+    height: var(--visible);
+}
+
+@utility app-body {
+    @apply relative flex min-h-0 flex-1 overflow-hidden;
+
+    /* A notice above it is under the notch already... */
+    [role='status']:not(:empty) + & {
+        --safe-top: 0px;
+    }
+}
+
+/* The bar at the top of a page or a panel. */
+@utility app-bar {
+    height: calc(3.5rem + var(--safe-top));
+    padding-top: var(--safe-top);
+}
+
+/* Beside a page, or over all of it on a small screen. A notice above the page stays in sight. */
+@utility app-cover {
+    @apply absolute inset-0 z-20 bg-background pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) lg:static lg:shrink-0 lg:border-l lg:p-0;
+}

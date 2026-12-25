@@ -2,6 +2,7 @@ import { Head, Link, router } from '@inertiajs/react';
 import { ChevronLeftIcon, MessageCircleIcon, PinIcon, PrinterIcon, XIcon } from 'lucide-react';
 import { useState } from 'react';
 
+import BackCloses from '@/components/BackCloses';
 import Glyph from '@/components/Glyph';
 import PageArticle from '@/components/pages/PageArticle';
 import PageChat from '@/components/pages/PageChat';
@@ -46,7 +47,7 @@ export default function Show(props: Props) {
         <>
             <Head title={reveal(page.title)} />
             <div className="flex min-w-0 flex-1 flex-col print:block">
-                <header className="flex h-14 shrink-0 items-center gap-1 border-b px-3 print:hidden">
+                <header className="app-bar flex shrink-0 items-center gap-1 border-b px-3 print:hidden">
                     <Link
                         href={`/nanos/${nano.id}`}
                         aria-label={`Back to ${nano.name}`}
@@ -139,11 +140,12 @@ export default function Show(props: Props) {
             <aside
                 aria-label="Chat"
                 className={cn(
-                    'fixed inset-0 z-20 flex-col bg-background lg:static lg:flex lg:w-[26rem] lg:shrink-0 lg:border-l print:hidden',
+                    'app-cover flex-col lg:flex lg:w-[26rem] print:hidden',
                     chatOpen ? 'flex' : 'hidden',
                 )}
             >
-                <header className="flex h-14 shrink-0 items-center gap-2 border-b px-4">
+                {chatOpen && <BackCloses onBack={() => setChatOpen(false)} />}
+                <header className="app-bar flex shrink-0 items-center gap-2 border-b px-4">
                     <Glyph
                         seed={nano.glyph}
                         color={nano.color}
