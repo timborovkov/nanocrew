@@ -13,3 +13,47 @@ export interface Account {
     /** They blocked the bot in Telegram. */
     blocked: boolean;
 }
+
+/** The mailbox nanos get mail in. Only whoever installed Nanocrew gets more than its address. */
+export interface Mailbox {
+    address: string;
+    imap_host?: string;
+    imap_port?: number;
+    smtp_host?: string;
+    smtp_port?: number;
+    username?: string;
+    /** Whether its servers are on this server's own network. */
+    at_home?: boolean;
+    /** Why mail can't be read or sent. */
+    reading_problem?: string | null;
+    sending_problem?: string | null;
+}
+
+export interface MailAccount {
+    address: string;
+    nano_id: number | null;
+    /** Why the last mail that says it's from them wasn't passed on. */
+    problem: string | null;
+    /** Why mails that are theirs, or may be, weren't passed on, until they've read it. */
+    lost: string[];
+    /** Where to write to each nano. */
+    nanos: { id: number; name: string; address: string }[];
+    waiting: WaitingMail[];
+}
+
+/** A mail of theirs that no nano gets before they looked at it. */
+export interface WaitingMail {
+    id: number;
+    sent_at: string;
+    /** Who gets it. Empty if they can't write to any of them now. */
+    nanos: string[];
+    /** Exactly what those will read. */
+    text: string;
+}
+
+/** An address on its way to be linked. */
+export interface MailCode {
+    /** Where the first code came from. The second one was sent there. */
+    address: string | null;
+    problem: string | null;
+}

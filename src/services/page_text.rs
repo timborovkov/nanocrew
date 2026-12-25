@@ -19,6 +19,9 @@ const MAX_ADDRESS: usize = 2_000;
 /// How many links say where they lead. Working that out is what takes longest.
 const MAX_LINKS: usize = 20_000;
 
+/// The address of what has none.
+const NOWHERE: &str = "about:blank";
+
 /// A web page as someone would read it: no menus, scripts or anything that's hidden.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct PageText {
@@ -29,11 +32,54 @@ pub struct PageText {
 /// Read a page's HTML. It goes through the page once and never builds a tree of it, so a hostile page
 /// can't make this slow or run out of stack. None if it isn't done by then.
 pub fn read(html: &str, address: &Url, until: Instant) -> Option<PageText> {
+    let Reader {
+        title, main, body, all, ..
+    } = go_through(html, Some(address), MAX_LINKS, until)?;
+    let enough = |text: &Text| text.out.len() >= MIN_CHARS;
+    let text = if enough(&main) && main.out.len() >= body.out.len() / 4 {
+        main
+    } else if enough(&body) {
+        body
+    } else {
+        all
+    };
+
+    Some(PageText {
+        title: title.out,
+        text: text.out,
+    })
+}
+
+/// Read HTML that isn't a page, such as a mail's, where every part someone would see counts. It has
+/// no address of its own, so only links with a whole one say where they lead.
+pub fn read_all(html: &str, until: Instant) -> Option<String> {
+    let nowhere = Url::parse(NOWHERE).ok()?;
+
+    go_through(html, Some(&nowhere), MAX_LINKS, until).map(|reader| reader.all.out)
+}
+
+/// The same as mail programs write it when they send HTML as plain text too, to compare the two:
+/// nothing marks a heading, list or table, every link that doesn't lead where its words say has its
+/// target after them, and a picture is there with what it says about itself. None if it's too much.
+pub fn read_plainly(html: &str, until: Instant) -> Option<String> {
+    let reader = go_through(html, None, usize::MAX, until)?;
+
+    (!reader.is_too_deep && !reader.all.is_full()).then_some(reader.all.out)
+}
+
+/// Without an address it's read plainly.
+fn go_through(html: &str, address: Option<&Url>, max_links: usize, until: Instant) -> Option<Reader> {
+    let base = match address {
+        Some(address) => address.clone(),
+        None => Url::parse(NOWHERE).ok()?,
+    };
     let mut reader = Reader {
-        base: address.clone(),
+        base,
+        is_plain: address.is_none(),
         open: Vec::new(),
         too_deep: 0,
-        links: 0,
+        is_too_deep: false,
+        links_left: max_links,
         title: Text::default(),
         main: Text::default(),
         body: Text::default(),
@@ -53,22 +99,12 @@ pub fn read(html: &str, address: &Url, until: Instant) -> Option<PageText> {
         }
     }
 
-    let Reader {
-        title, main, body, all, ..
-    } = reader;
-    let enough = |text: &Text| text.out.len() >= MIN_CHARS;
-    let text = if enough(&main) && main.out.len() >= body.out.len() / 4 {
-        main
-    } else if enough(&body) {
-        body
-    } else {
-        all
-    };
+    // Browsers close what's still open...
+    if reader.is_plain {
+        reader.close(0);
+    }
 
-    Some(PageText {
-        title: title.out,
-        text: text.out,
-    })
+    Some(reader)
 }
 
 fn tokens(html: &str) -> impl Iterator<Item = Token> {
@@ -99,10 +135,12 @@ impl ForwardingEmitter for WithoutErrors {
 
 struct Reader {
     base: Url,
+    is_plain: bool,
     open: Vec<Open>,
     /// How many are open beyond `MAX_DEPTH`.
     too_deep: usize,
-    links: usize,
+    is_too_deep: bool,
+    links_left: usize,
     title: Text,
     /// What the page itself calls its main part.
     main: Text,
@@ -158,8 +196,25 @@ impl Reader {
             self.base = base;
         }
 
-        if !before.hidden && !is_hidden {
+        if !before.hidden && !is_hidden && !self.is_plain {
             self.each(|text| text.start(name));
+        }
+
+        if self.is_plain && !before.hidden && !is_hidden {
+            self.all.leave(match name {
+                b"td" | b"th" => Gap::Space,
+                _ => gap_around(name),
+            });
+
+            if let Some(says) = attribute(b"alt").filter(|says| name == b"img" && !says.is_empty()) {
+                // One without words is an emoji, and goes as it is...
+                let says = if says.contains(char::is_alphanumeric) {
+                    format!("[image: {says}]")
+                } else {
+                    says
+                };
+                self.all.push(&says, false);
+            }
         }
 
         // The ones that need no end tag would stay open...
@@ -172,19 +227,28 @@ impl Reader {
 
         if self.open.len() == MAX_DEPTH {
             self.too_deep += 1;
+            self.is_too_deep = true;
             return;
         }
 
         let link = attribute(b"href")
             // One on the same page leads nowhere new...
             .filter(|to| name == b"a" && !before.hidden && !is_hidden && !to.starts_with('#'))
-            .filter(|_| self.links < MAX_LINKS)
-            .and_then(|to| self.resolve(&to))
-            .filter(|to| ["http", "https"].contains(&to.scheme()))
-            .map(String::from);
+            .filter(|_| self.links_left > 0)
+            .and_then(|to| {
+                let known = self.resolve(&to);
+
+                if self.is_plain {
+                    return Some(known.map_or(to, String::from));
+                }
+
+                known
+                    .filter(|to| ["http", "https"].contains(&to.scheme()))
+                    .map(String::from)
+            });
 
         if link.is_some() {
-            self.links += 1;
+            self.links_left -= 1;
             self.each(Text::start_link);
         }
 
@@ -223,9 +287,17 @@ impl Reader {
             return;
         };
 
+        self.close(at);
+    }
+
+    fn close(&mut self, at: usize) {
         while self.open.len() > at {
             if let Some(link) = self.open.last().and_then(|open| open.link.clone()) {
-                self.each(|text| text.end_link(&link));
+                if self.is_plain {
+                    self.all.end_plain_link(&link);
+                } else {
+                    self.each(|text| text.end_link(&link));
+                }
             }
 
             self.open.pop();
@@ -369,6 +441,29 @@ impl Text {
 
     fn start_link(&mut self) {
         self.link = Some(self.out.len());
+    }
+
+    /// Say where a link leads, unless its words do.
+    fn end_plain_link(&mut self, to: &str) {
+        let bare = |text: &str| {
+            let text = text.trim().to_ascii_lowercase();
+            let bare = ["https://", "http://", "mailto:", "tel:"]
+                .iter()
+                .find_map(|scheme| text.strip_prefix(scheme))
+                .unwrap_or(&text);
+
+            bare.trim_end_matches('/').to_owned()
+        };
+        let words = self
+            .link
+            .take()
+            .and_then(|from| self.out.get(from..))
+            .unwrap_or_default();
+
+        if bare(words) != bare(to) {
+            self.leave(Gap::Space);
+            self.push(&format!("<{to}>"), false);
+        }
     }
 
     /// Say where a link leads, if it has any words.
@@ -546,6 +641,21 @@ mod tests {
         ] {
             assert_eq!(text(&format!("{hidden}<p>Seen</p>")).text, "Seen", "{hidden}");
         }
+    }
+
+    #[test]
+    fn a_mail_keeps_all_that_can_be_seen() {
+        let long = "Words and more words. ".repeat(20);
+        let html = format!(
+            "<header>Hi</header><main>{long}</main><p hidden>secret</p><footer>Bye <a href=/x>here</a> \
+             <a href=https://example.com/y>there</a></footer>"
+        );
+        let text = read_all(&html, Instant::now() + Duration::from_secs(3600)).expect("in time");
+
+        assert_eq!(
+            text,
+            format!("Hi\n{}\nBye here [there](https://example.com/y)", long.trim())
+        );
     }
 
     #[test]

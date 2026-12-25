@@ -273,6 +273,14 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - `answers` decides which of them a run answers and what's new since the last time. It returns something once, so queue that in the same transaction. One run can answer messages from several channels, so `notices` gives all of them their turn before it returns. `asked` puts into words what a run asks.
 - A page in Telegram is a link to it in the app (`messaging::page_address`), never the shared one. An app a nano offers is a link to its form in Settings.
 - `actions::notices` is the one place that decides who hears about a run, and what the text gives away. A chain is told once, by whoever it began with and when all of it is done (`delegation::goes_on`). A run for another nano tells nothing of its own, except a question. A message from Telegram stays open until then too.
+- Mail reaches a nano only through `actions::mail::inbox`, and only with `Verdict::Verified`, or once its sender passed it on in the app, which never counts for more than `Mail` and `Proof` say: a file only if `Proof::covers` it. `services::mail` decides that by what stays the same however the unsigned parts are read, so refuse what's in doubt.
+- `Verdict::TextInDoubt` is for a mail whose sender, recipients and subject are proven but not how its text reads. It starts nothing: it waits in `actions::mail::waiting` until its sender, signed in, saw exactly the text its nanos will read. It's outside content after that too.
+- Whatever a mail starts is outside content, never picks a skill, and runs at least on Auto, along its whole chain (`approvals::mode`). A routine it sets up keeps that (`OnBehalf::by_mail`) until its owner says it looks right or rewrites it, which a yes to the card that made it is not. An answer by mail is never one to a card, and a notice about a card has a link and nothing of what's asked.
+- A stranger never gets an answer, whatever they send, or we'd send mail to whoever they name. Only a code someone got in the app makes one exception, once.
+- A mail is written down before it's acted on, and what acts on it marks it in the same transaction. Fingerprints of all that's proven are saved then, also of what's refused or ignored, because it can come back changed. Reading starts after the newest mail whenever the mailbox's numbering isn't the one it was, and after a restore nothing older than that counts (`inbox::RESTORED`).
+- Anyone can send mail in someone's name, so none that isn't proven may cost them one of theirs. `verify::hopeless` settles most from the list alone. One whose key can't be looked up (`Took::Unclear`) holds up no other. What a round reads and looks up for one person has a limit. A note about a mail that's surely theirs goes in `MailAccount::lost`, which stays until they've read it, and never in `problem`, which the next forgery replaces.
+- Mail leaves through `mail::outbox`, which keeps the finished letter, so trying again sends the same one with the same Message-ID.
+- A mail server is an address the first account typed in. `Mailroom` looks it up, checks where it may be, and connects to exactly that, over TLS with a certificate this machine trusts. What the server says never reaches a page or the log, and neither does the password.
 
 ### Backups and the server lock
 
@@ -366,9 +374,9 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - `src/http/handlers/` — Request handlers organized by resource.
 - `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`).
 - `src/models/` — Database models and factories.
-- `src/actions/` — Spaces, their members and invites, hiring, archiving and retiring nanos, their memory, groups, work between nanos, connecting servers and signing in to them, making and sharing pages, lists, tasks and the board of them, doing runs, Telegram and what other channels share with it, notifications, taking in messages and files, importing from other apps, reading chats and transcripts.
+- `src/actions/` — Spaces, their members and invites, hiring, archiving and retiring nanos, their memory, groups, work between nanos, connecting servers and signing in to them, making and sharing pages, lists, tasks and the board of them, doing runs, Telegram, mail and what they share, notifications, taking in messages and files, importing from other apps, reading chats and transcripts.
 - `src/ai/` — The nano agent, its tools, and the model a run uses.
-- `src/services/` — The Docker sandbox and the places it can be, the runner, the feed, model providers, MCP servers, and APIs.
+- `src/services/` — The Docker sandbox and the places it can be, the runner, the feed, model providers, MCP servers, APIs, and mail.
 - `src/config/` — Application configuration structs.
 - `src/console/` — Console commands.
 - `src/events/` & `src/listeners/` — Application events and listeners.

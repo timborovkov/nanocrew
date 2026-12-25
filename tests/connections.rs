@@ -3421,6 +3421,7 @@ async fn a_routine_another_nano_asked_for_does_not_lend_a_connection(app: Applic
             nano_id: Some(pip.id),
             name: "Pip".to_owned(),
             mode: ApprovalMode::Never,
+            by_mail: false,
         });
         let by = Author::Nano {
             in_routine: false,
@@ -3489,6 +3490,7 @@ async fn work_that_a_borrowed_routine_led_to_is_still_for_who_asked(app: Applica
                 nano_id: Some(pip.id),
                 name: "Pip".to_owned(),
                 mode: ApprovalMode::Never,
+                by_mail: false,
             }),
         };
         let routine = routine(&scout, by).await?;

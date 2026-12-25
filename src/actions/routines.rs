@@ -69,6 +69,7 @@ impl Author {
                 // Whoever asked last shaped it last, but nobody makes it freer than it was...
                 (Some(now), Some(before)) => Some(Json(OnBehalf {
                     mode: now.mode.stricter(before.mode),
+                    by_mail: now.by_mail || before.by_mail,
                     ..now
                 })),
                 (now, before) => now.map(Json).or(before),

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use app::actions::{devices, invites, page_links};
 use app::models::{
-    Device, Nano, Page, PageRevision, PushSubscription, SearchSetting, Space, SpaceInvite, TelegramCode, User,
+    Device, MailCode, Nano, Page, PageRevision, PushSubscription, SearchSetting, Space, SpaceInvite, TelegramCode, User,
 };
 use browser::Browser;
 use laravel::db::Json;
@@ -606,15 +606,23 @@ async fn a_thief_cannot_use_up_what_confirms(app: Application) -> laravel::Resul
     Ok(())
 }
 
-/// A code made with copied cookies would let someone in through Telegram later.
+/// A code made with copied cookies would let someone in through Telegram or by email later.
 #[laravel::test]
-async fn a_code_for_telegram_ends_too(app: Application) -> laravel::Result<()> {
+async fn a_code_for_telegram_or_email_ends_too(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
     let mut here = Browser::new(&app);
     here.log_in(&user).await;
     create!(TelegramCode {
         user_id: user.id,
-        nano_id: Nano::factory().of(&user).create().await?.id,
+        nano_id: nano.id,
+        hash: "hash",
+        expires_at: laravel::now().timestamp() + 10.minutes(),
+    })
+    .await?;
+    create!(MailCode {
+        user_id: user.id,
+        nano_id: nano.id,
         hash: "hash",
         expires_at: laravel::now().timestamp() + 10.minutes(),
     })
@@ -622,6 +630,7 @@ async fn a_code_for_telegram_ends_too(app: Application) -> laravel::Result<()> {
     confirm(&mut here).await;
     here.delete(OTHERS).await.assert_redirect();
     assert_eq!(TelegramCode::query().count().await?, 0);
+    assert_eq!(MailCode::query().count().await?, 0);
 
     Ok(())
 }
