@@ -140,7 +140,12 @@ fn listed(page: Page, carded: &HashSet<u64>) -> Listed {
     let preview = carded.contains(&page.id).then(|| match page.kind {
         PageKind::Page => Block::preview(&page.preview.0),
         // A source was cut to size when it was saved...
-        PageKind::Document | PageKind::Code | PageKind::Drawing => page.preview.0,
+        PageKind::Document | PageKind::Code => page.preview.0,
+        // It may have come from a backup, and nobody asked for it yet...
+        PageKind::Drawing => match page.preview.0.as_slice() {
+            [Block::Text { text }] => sources::preview(page.kind, text),
+            _ => Vec::new(),
+        },
     });
 
     Listed {
@@ -364,7 +369,11 @@ pub async fn restore(page: &Page, number: u32) -> laravel::Result<()> {
         }
 
         let body = match old.source {
-            Some(source) => Body::Source(source),
+            Some(source) => {
+                sources::check(page.kind, &source).map_err(refused)?;
+
+                Body::Source(source)
+            }
             None => Body::Blocks(old.blocks.0.into_iter().map(Drawn::Ready).collect()),
         };
 

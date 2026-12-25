@@ -1,11 +1,10 @@
+import DrawingImage from '@/components/artifacts/DrawingImage';
 import SourceText from '@/components/artifacts/SourceText';
 import PageArticle from '@/components/pages/PageArticle';
 import PageHeading from '@/components/pages/PageHeading';
 import PageText from '@/components/pages/PageText';
-import { asImage } from '@/lib/artifacts';
 import type { Kind, Shown } from '@/lib/artifacts';
 import type { PageLists } from '@/lib/records';
-import { reveal } from '@/lib/reveal';
 
 interface Props {
     kind: Kind;
@@ -62,17 +61,7 @@ export default function ArtifactView(props: Props) {
         return (
             <div className="mx-auto flex min-h-full max-w-5xl flex-col gap-7 p-5 md:p-8 print:p-0">
                 {heading}
-                {/* Most drawings are made for paper, and black lines are gone on a dark page... */}
-                <div
-                    data-theme="light"
-                    className="my-auto rounded-xl bg-background p-5 md:p-8 print:p-0"
-                >
-                    <img
-                        src={asImage(text)}
-                        alt={reveal(title)}
-                        className="max-h-[70dvh] w-full object-contain print:max-h-none"
-                    />
-                </div>
+                <DrawingImage source={text} title={title} cost={shown.drawing} />
             </div>
         );
     }

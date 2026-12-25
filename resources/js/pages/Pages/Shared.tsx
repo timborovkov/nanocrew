@@ -14,11 +14,12 @@ interface Props {
     language: string | null;
     blocks: Shown['blocks'];
     source: Shown['source'];
+    drawing: Shown['drawing'];
     savedAt: string;
 }
 
 /** What someone with the link sees. They have no account, so there's nothing here but the page. */
-export default function Shared({ title, kind, language, blocks, source, savedAt }: Props) {
+export default function Shared({ title, kind, language, blocks, source, drawing, savedAt }: Props) {
     const { url } = usePage();
 
     useTheme();
@@ -33,7 +34,7 @@ export default function Shared({ title, kind, language, blocks, source, savedAt 
                     kind={kind}
                     title={title}
                     language={language}
-                    shown={{ blocks, source, saved_at: savedAt }}
+                    shown={{ blocks, source, drawing, saved_at: savedAt }}
                     pictures={`${url.split(/[?#]/)[0]}/pictures/`}
                 />
             </div>

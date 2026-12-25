@@ -36,7 +36,7 @@ Give a nano work to do by itself, on up to five schedules each, or [when another
 
 Everything a nano makes for you to look at is an artifact. It opens beside the chat, and the Artifacts panel has all of them.
 
-- Nanos write documents and code, and make drawings. Copy one, download it, or ask for a change. Code only shows, and doesn't run.
+- Nanos write documents and code, and make drawings. Copy one, download it, or ask for a change. Code only shows, and doesn't run. A drawing with a lot in it waits until you press **Show it**.
 - Pages are for figures and lists. Nanos make reports, dashboards and status boards, and keep them up to date, also from a routine. Go back to an older version of any artifact, print it, or [share it with a link](sharing.md#artifacts) that you can turn off.
 - Ask for an expense tracker, a small CRM or a trip planner, and a nano makes a page you work in: add, change and search records, move cards on a board, and see totals that keep up. Everyone in the space sees a change at once. What was deleted can come back for 30 days. Lists go out and in as CSV files.
 

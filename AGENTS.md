@@ -142,6 +142,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 ### Artifacts
 
 - What people know as artifacts are `Page`s of several kinds (`PageKind`), which share their versions, links and rules. A page has blocks, and any other kind has a `source`. The kind never changes. What's said about a page here goes for all of them.
+- Whoever opens a chat must always get to its artifacts' menu. `actions/drawings.rs` counts what an SVG expands to, when it's saved and again when it's read, because an old one or one from a backup wasn't counted. A chat only draws one that's `Easy`, a `Slow` one waits for a press, and `TooMuch` is never drawn. Whatever new way SVG has to draw something twice has to be counted there.
 - Our own screens never draw a nano's markup. A document goes through `Markdown`, and a drawing is only ever shown as an image (`asImage`), also on a shared page. Nothing serves a source as a file, and nothing a nano wrote runs.
 - A chat doesn't get the sources, only how long they are (`ToolUse::new`). The artifact has them.
 - What's on a page is data that our components draw (`models::Block`), never HTML. No part of one may hold markup, a style or an address that loads something. A new kind of block needs its limits in `NewBlock::check`.

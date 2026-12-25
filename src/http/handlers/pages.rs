@@ -5,8 +5,9 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::images::inline;
+use crate::actions::drawings::Drawing;
 use crate::actions::{self, page_links, page_lists, pages, spaces};
-use crate::models::{Nano, Page, PagePicture, PagePolicy, PageRevision, User};
+use crate::models::{Nano, Page, PageKind, PagePicture, PagePolicy, PageRevision, User};
 
 #[laravel::input]
 #[validate(authorize(PagePolicy::view, route))]
@@ -65,10 +66,18 @@ pub async fn open(user: &User, page: &Page, shown: &PageRevision) -> laravel::Re
             "saved_at": shown.created_at,
             "blocks": shown.blocks.0,
             "source": shown.source,
+            "drawing": drawing(page.kind, shown),
         }),
         versions: pages::versions(page).await?,
         may_manage,
     })
+}
+
+/// Whether a browser may show it by itself, if it's a drawing.
+pub fn drawing(kind: PageKind, shown: &PageRevision) -> Option<Drawing> {
+    let source = shown.source.as_deref().filter(|_| kind == PageKind::Drawing);
+
+    source.map(Drawing::of)
 }
 
 pub fn read_touched(ids: &str) -> Vec<u64> {

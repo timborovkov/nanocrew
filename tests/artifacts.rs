@@ -4,17 +4,30 @@ use app::actions::nanos::open_conversation;
 use app::actions::sources::{Replacement, Rewrite};
 use app::actions::{chats, pages, runs};
 use app::ai::NanoAgent;
-use app::models::{Nano, Page, PageKind, PageRevision, Run, Trigger, User};
+use app::models::{Block, Nano, Page, PageKind, PageRevision, Run, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::owner;
 use laravel::ai::{Agent, Reply};
-use laravel::db;
+use laravel::db::{self, Json};
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
 const LETTER: &str = "# Heating\n\nDear Ms Okonkwo,\n\nPlease come by **Tuesday**.\n";
 const CUP: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9\"/></svg>";
+
+/// A few hundred characters that stand for 2^levels shapes.
+fn doubled(levels: usize) -> String {
+    let groups: String = (1..=levels)
+        .map(|level| {
+            let one = format!("<use href=\"#a{}\"/>", level - 1);
+            format!("<g id=\"a{level}\">{one}{one}</g>")
+        })
+        .collect();
+
+    CUP.replace("<path", "<path id=\"a0\"")
+        .replace("</svg>", &format!("{groups}</svg>"))
+}
 
 async fn nano() -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;
@@ -459,8 +472,7 @@ async fn a_link_shows_only_what_was_shared(app: Application) -> laravel::Result<
 async fn a_hostile_source_is_only_ever_data(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano().await?;
     let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"alert(1)\"><script>alert(2)</script>\
-               <image href=\"https://evil.test/a.png\"/><foreignObject><img xmlns=\"http://www.w3.org/1999/xhtml\" \
-               src=\"x\"/></foreignObject></svg>";
+               <a href=\"javascript:alert(5)\"><text>Press</text></a></svg>";
     let markdown = "</script><script>alert(3)</script>\n\n[a](javascript:alert(4))\n\n![b](https://evil.test/b.png)";
 
     for (kind, source) in [
@@ -478,7 +490,7 @@ async fn a_hostile_source_is_only_ever_data(app: Application) -> laravel::Result
         ] {
             let html = app.get(&path).acting_as(&user).await.assert_ok().text();
 
-            for markup in ["<script>alert", "<svg xmlns", "<image", "<img", "<foreignObject"] {
+            for markup in ["<script>alert", "<svg xmlns", "<text", "<img"] {
                 assert!(!html.contains(markup), "{path} has {markup}");
             }
 
@@ -496,6 +508,63 @@ async fn a_hostile_source_is_only_ever_data(app: Application) -> laravel::Result
             app.get(path).acting_as(&user).await.assert_not_found();
         }
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_drawing_that_would_freeze_a_browser_is_never_shown(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+    let frozen = doubled(26);
+    let refused = call(
+        &nano,
+        "make_artifact",
+        json!({ "title": "Tree", "kind": "drawing", "source": frozen }),
+    )
+    .await?;
+    assert!(refused.to_string().contains("too much for a browser"), "{refused}");
+    assert_eq!(Page::query().count().await?, 0);
+
+    // One that takes a while waits until someone asks for it, so the chat doesn't bring it...
+    let made = call(
+        &nano,
+        "make_artifact",
+        json!({ "title": "Tree", "kind": "drawing", "source": doubled(8) }),
+    )
+    .await?;
+    let page = Page::find_or_fail(made["page"].as_u64().expect("an id")).await?;
+    let chat = format!("/nanos/{}", nano.id);
+    let address = format!("/pages/{}", page.id);
+    assert_eq!(open(&app, &user, &chat).await["pages"][0]["preview"], json!([]));
+    assert_eq!(open(&app, &user, &address).await["shown"]["drawing"], "slow");
+
+    // One from a backup or from before wasn't counted when it was saved...
+    pages::change_source(&page, 1, None, Rewrite::Whole(CUP.to_owned()), false).await?;
+    assert_eq!(open(&app, &user, &address).await["shown"]["drawing"], "easy");
+    let link = share(&app, &user, &page, true).await?;
+    PageRevision::query()
+        .filter(PageRevision::page_id.eq(page.id))
+        .update()
+        .source(Some(frozen.clone()))
+        .await?;
+    Page::query()
+        .filter(Page::id.eq(page.id))
+        .update()
+        .preview(Json(vec![Block::Text { text: frozen.clone() }]))
+        .await?;
+
+    assert_eq!(open(&app, &user, &chat).await["pages"][0]["preview"], json!([]));
+    assert_eq!(open(&app, &user, &address).await["shown"]["drawing"], "too_much");
+    let shared = props(&app.get(&link).await.assert_ok().text());
+    assert_eq!(shared["drawing"], "too_much");
+    app.post(format!("{address}/versions"))
+        .acting_as(&user)
+        .json(json!({ "revision": 1 }))
+        .await
+        .assert_status(422);
+    app.delete(&address).acting_as(&user).await.assert_redirect_to(&chat);
+    assert_eq!(Page::query().count().await?, 0);
 
     Ok(())
 }

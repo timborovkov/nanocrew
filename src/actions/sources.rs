@@ -2,6 +2,7 @@
 
 use roxmltree::{Document, Error};
 
+use crate::actions::drawings::{self, Drawing};
 use crate::models::{Block, PageKind};
 
 pub const MAX_BYTES: usize = 200 * 1024;
@@ -49,8 +50,8 @@ pub fn check(kind: PageKind, source: &str) -> Result<(), String> {
     }
 }
 
-/// Browsers show nothing of a drawing with a mistake in it, so its nano has to know. This doesn't make it
-/// safe: that's because it's only ever shown as an image.
+/// Browsers show nothing of a drawing with a mistake in it, so its nano has to know. That it's only ever
+/// shown as an image is why it can't do anything, and that it's counted is why it can't freeze a browser.
 fn check_drawing(source: &str) -> Result<(), String> {
     let document = Document::parse(source.trim()).map_err(|error| match error {
         Error::DtdDetected => "Leave out the DOCTYPE. A drawing can't have one.".to_owned(),
@@ -64,7 +65,7 @@ fn check_drawing(source: &str) -> Result<(), String> {
         ));
     }
 
-    Ok(())
+    drawings::count(&document).map(|_| ())
 }
 
 /// What code is written in, as people and the highlighter would call it.
@@ -116,7 +117,9 @@ pub fn edit(mut source: String, edits: &[Replacement]) -> Result<String, String>
 /// The start of it, as the one text of a preview.
 pub fn preview(kind: PageKind, source: &str) -> Vec<Block> {
     let text = match kind {
-        PageKind::Drawing if source.len() > PREVIEW_DRAWING => return Vec::new(),
+        PageKind::Drawing if source.len() > PREVIEW_DRAWING || Drawing::of(source) != Drawing::Easy => {
+            return Vec::new();
+        }
         PageKind::Drawing => source.to_owned(),
         PageKind::Page | PageKind::Document | PageKind::Code => source.chars().take(PREVIEW_CHARS).collect(),
     };
