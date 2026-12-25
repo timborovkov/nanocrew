@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -14,7 +15,7 @@ use crate::services::page_text::{self, PageText};
 use crate::services::public_web::{self, Download, Failure, Wanted};
 use crate::services::sandbox::BROWSER_MARK;
 use crate::services::search::{Lookup, ServicePage};
-use crate::services::search_words;
+use crate::services::{pdf, search_words, site_sources};
 
 /// How much of a page a nano gets at once, in characters.
 pub const PART_CHARS: usize = 16_000;
@@ -31,10 +32,50 @@ const EXTRACT_FOR: Duration = Duration::from_secs(10);
 const KEPT: usize = 16;
 const KEPT_FOR: Duration = Duration::from_secs(15 * 60);
 
-const ACCEPT: &str =
-    "text/html, application/xhtml+xml, text/plain;q=0.9, application/json;q=0.9, application/xml;q=0.8, */*;q=0.1";
+/// How long another way to a page may take, when there may be one.
+const TIMEOUT_ELSEWHERE: Duration = Duration::from_secs(8);
+
+/// Many sites have their pages in Markdown for whoever asks for it.
+const ACCEPT: &str = "text/markdown, text/html;q=0.9, application/xhtml+xml;q=0.9, text/plain;q=0.8, \
+    application/json;q=0.8, application/xml;q=0.7, */*;q=0.1";
+
+/// What pages are called that only let people through, and how long the text of one is at most.
+const CHECKS: [&str; 13] = [
+    "access denied",
+    "access to this page has been denied",
+    "are you a robot",
+    "attention required",
+    "bot verification",
+    "checking your browser",
+    "client challenge",
+    "human verification",
+    "just a moment",
+    "pardon our interruption",
+    "robot check",
+    "security check",
+    "verifying you are human",
+];
+const MAX_CHECK_CHARS: usize = 1_500;
+
+const TRY_ANOTHER: &str = "Trying again won't help. Read another page instead, such as another search result. If \
+    only this one has it and you have a browser, try it there.";
+
+/// How much of a PDF is read, and of how many pages a nano gets pictures at once.
+const MAX_PDF_CHARS: usize = 2_000_000;
+const MAX_PDF_BYTES: usize = 20 * 1024 * 1024;
+const PDF_PAGES: usize = 5;
+/// How much memory PDFs may take that are kept for reading on.
+const KEPT_PDF_BYTES: usize = 64 * 1024 * 1024;
+
+const NO_WORDS: &str = "(This page has no text, only pictures.)";
+
+/// How much of a page around what was looked for a nano gets, how many times, in characters.
+const AROUND: usize = 350;
+const MAX_PASSAGES: usize = 8;
 
 const NO_TEXT: &str = "That page has no text without running its scripts. If you have a browser, open it there.";
+
+const ONLY_SUMMARY: &str = "(This page has no text without running its scripts. It says this about itself.)";
 
 const TOO_LONG: &str = "That page takes too long to read this way.";
 
@@ -52,14 +93,38 @@ struct Kept {
 }
 
 /// A page's text, before it's cut in parts.
+#[derive(Default)]
 struct ReadPage {
     /// Where it was in the end.
     address: String,
     title: String,
     text: String,
+    /// What it says about itself, for search engines.
+    summary: String,
+    /// Where its site has it in Markdown.
+    markdown: Option<String>,
+    /// Whether it was text already, which Markdown is too.
+    is_markdown: bool,
     /// Who read it, if that wasn't Nanocrew itself, and what that cost.
     service: Option<&'static str>,
     cost: Option<String>,
+    pdf: Option<Pdf>,
+}
+
+/// What a page was read from, if that was a PDF.
+struct Pdf {
+    file: Arc<Vec<u8>>,
+    /// Where each of its pages begins in the text.
+    starts: Vec<usize>,
+    /// How many there are, also those that weren't read.
+    count: usize,
+}
+
+/// The pages of a PDF that a part has something of, counted from 0.
+#[derive(Debug, Clone)]
+pub struct PdfPages {
+    pub file: Arc<Vec<u8>>,
+    pub pages: Range<usize>,
 }
 
 /// Part of a page, as a nano gets it.
@@ -71,22 +136,97 @@ pub struct Part {
     /// Where to read on, if there's more.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next: Option<usize>,
+    /// Which pages of a PDF this is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pages: Option<String>,
+    #[serde(skip)]
+    pub pdf: Option<PdfPages>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub service: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<String>,
 }
 
+/// Where a page says what someone looked for.
+#[derive(Debug, Serialize)]
+pub struct Found {
+    pub address: String,
+    pub title: String,
+    pub passages: Vec<Passage>,
+    /// Whether there are more.
+    pub more: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Passage {
+    /// Where it begins, to read on from.
+    pub from: usize,
+    pub text: String,
+    /// Where in it the words are.
+    #[serde(skip)]
+    at: usize,
+    /// The page of a PDF it's on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<usize>,
+}
+
 /// Read a page of the public internet as text, from this character on. If the site only lets browsers
 /// in, the search service may read it, when it's one that does that.
 pub async fn read(gate: &Gate, address: &str, from: usize) -> laravel::Result<Part> {
+    let (page, is_new) = open(gate, address, from > 0).await?;
+    let mut part = part(&page, from).ok_or_else(|| laravel::abort_with(422, "The page ends before that."))?;
+
+    if !is_new {
+        part.cost = None;
+    }
+
+    Ok(part)
+}
+
+/// Look for words on a page, instead of reading all of it.
+pub async fn find(gate: &Gate, address: &str, words: &str) -> laravel::Result<Found> {
+    let (page, is_new) = open(gate, address, true).await?;
+    let mut passages = passages(&page.text, words);
+
+    if passages.is_empty() {
+        return Err(laravel::abort_with(
+            422,
+            "The page doesn't have that. Look for fewer or other words, or read it from the start.",
+        ));
+    }
+
+    let more = passages.len() > MAX_PASSAGES;
+    passages.truncate(MAX_PASSAGES);
+
+    if let Some(pdf) = &page.pdf {
+        for passage in &mut passages {
+            passage.page = Some(pdf.page_at(passage.at) + 1);
+        }
+    }
+
+    Ok(Found {
+        address: page.address.clone(),
+        title: page.title.clone(),
+        passages,
+        more,
+        service: page.service,
+        cost: page.cost.clone().filter(|_| is_new),
+    })
+}
+
+/// A page, and whether it was only read now. Unless it's to read on, a page is always read again.
+async fn open(gate: &Gate, address: &str, reads_on: bool) -> laravel::Result<(Arc<ReadPage>, bool)> {
     // What comes after the # is for whoever has the page, and some keep a key there...
     let address = with_encryption(address.trim().split('#').next().unwrap_or_default());
     let kept = gate
         .run_id()
         .and_then(|run_id| kept(run_id, &address))
         // What a service read isn't paid for twice...
-        .filter(|page| from > 0 || page.service.is_some());
+        .filter(|page| reads_on || page.service.is_some());
     let is_new = kept.is_none();
 
     let page = match kept {
@@ -106,55 +246,235 @@ pub async fn read(gate: &Gate, address: &str, from: usize) -> laravel::Result<Pa
         }
     };
 
-    let mut part = part(&page, from).ok_or_else(|| laravel::abort_with(422, "The page ends before that."))?;
-
-    if !is_new {
-        part.cost = None;
-    }
-
-    Ok(part)
+    Ok((page, is_new))
 }
 
 async fn fetch(gate: &Gate, address: &str) -> laravel::Result<ReadPage> {
-    let wanted = Wanted {
-        accept: ACCEPT,
-        // Nanocrew knows its nanos by this, and never lets them in...
-        user_agent: Some(format!("Mozilla/5.0 (compatible; {BROWSER_MARK})")),
-        max_bytes: MAX_BYTES,
-        too_large: "That page is over 5 MB, which is too much to read this way.",
-    };
-    let answer = tokio::time::timeout(
-        TIMEOUT,
-        public_web::download(address, &wanted, |address| gate.refuses_address(address)),
-    )
-    .await
-    .map_err(|_| laravel::abort_with(422, "That site took too long to answer."))?;
+    let url = Url::parse(address).ok();
+    // The address may be what lets someone in, so nothing else is tried with it...
+    let is_open = !lets_someone_in(address);
 
-    // Where someone has to sign in, no service gets further, and the address may be what lets them in...
-    let stays_here = matches!(answer, Err(Failure::Status(401))) || lets_someone_in(address);
-    let reason = match answer {
+    if let Some(url) = url.as_ref().filter(|_| is_open)
+        && let Some(page) = from_source(gate, url).await
+    {
+        return Ok(page);
+    }
+
+    let mut is_busy = false;
+    let (reason, page) = match get(gate, address, ACCEPT, TIMEOUT).await {
         Ok(download) => {
             let page = extract(download).await?;
 
-            if !page.text.is_empty() {
-                return Ok(page);
+            if is_check(&page) {
+                (
+                    format!("That site only lets people read this page. {TRY_ANOTHER}"),
+                    None,
+                )
+            } else if page.text.is_empty() {
+                (NO_TEXT.to_owned(), Some(page))
+            } else {
+                return Ok(in_markdown(gate, &page).await.unwrap_or(page));
             }
-
-            NO_TEXT.to_owned()
         }
-        Err(Failure::Status(status)) if matches!(status, 401 | 403 | 429 | 503) => format!(
-            "That site answered with error {status}, so it may not let programs read it. If you have a browser, try it there."
-        ),
+        // Where someone has to sign in, nobody gets further...
+        Err(Failure::Status(401)) => {
+            return Err(laravel::abort_with(
+                422,
+                format!("That site wants someone to sign in there (error 401). {TRY_ANOTHER}"),
+            ));
+        }
+        // Some say with 202 that they check who's there first...
+        Err(Failure::Status(status @ (202 | 403 | 429 | 503))) => {
+            // A site that has had too much of us gets nothing more...
+            is_busy = matches!(status, 429 | 503);
+
+            (
+                format!("That site answered with error {status}, so it may not let programs read it. {TRY_ANOTHER}"),
+                None,
+            )
+        }
+        Err(Failure::Status(status @ (404 | 410))) => {
+            let reason = format!("That site answered with error {status}.");
+            let list = match url.filter(|_| is_open) {
+                Some(url) => PageList::of(gate, &url).await,
+                None => None,
+            };
+
+            return Err(laravel::abort_with(422, with_list(reason, list.as_ref())));
+        }
         Err(failure) => return Err(failure.into()),
     };
 
-    if stays_here {
+    if !is_open {
         return Err(laravel::abort_with(422, reason));
     }
 
-    match web_search::read_page(gate, address).await? {
-        Some((service, page)) => of_service(gate, address, service, page),
-        None => Err(laravel::abort_with(422, reason)),
+    let mut list = None;
+
+    if let Some(url) = url.as_ref().filter(|_| !is_busy) {
+        if let Some(page) = page.as_ref()
+            && let Some(page) = in_markdown(gate, page).await
+        {
+            return Ok(page);
+        }
+
+        list = PageList::of(gate, url).await;
+
+        if let Some(address) = list.as_ref().and_then(|list| list.has(url))
+            && let Some(page) = other(gate, &address).await
+        {
+            return Ok(page);
+        }
+    }
+
+    if let Some((service, page)) = web_search::read_page(gate, address).await? {
+        return of_service(gate, address, service, page);
+    }
+
+    // It's little, but often what the page is about...
+    match page.filter(|page| !page.summary.is_empty()) {
+        Some(page) => Ok(ReadPage {
+            text: format!("{ONLY_SUMMARY}\n\n{}", page.summary),
+            ..page
+        }),
+        None => Err(laravel::abort_with(422, with_list(reason, list.as_ref()))),
+    }
+}
+
+/// Download something as Nanocrew, wherever the rules allow.
+async fn get(gate: &Gate, address: &str, accept: &'static str, within: Duration) -> Result<Download, Failure> {
+    let wanted = Wanted {
+        accept,
+        // Nanocrew knows its nanos by this, and never lets them in...
+        user_agent: Some(format!("Mozilla/5.0 (compatible; {BROWSER_MARK})")),
+        limit: |media_type| match media_type {
+            Some(kind) if kind.to_ascii_lowercase().starts_with("application/pdf") => (
+                MAX_PDF_BYTES,
+                "That PDF is over 20 MB, which is too much to read this way.",
+            ),
+            _ => (MAX_BYTES, "That page is over 5 MB, which is too much to read this way."),
+        },
+    };
+    let download = public_web::download(address, &wanted, |address| gate.refuses_address(address));
+
+    tokio::time::timeout(within, download)
+        .await
+        .unwrap_or(Err(Failure::Other("That site took too long to answer.")))
+}
+
+/// The page from its site's API or feed, or from where the site has it as plain text.
+async fn from_source(gate: &Gate, url: &Url) -> Option<ReadPage> {
+    // The rules for the page itself come first...
+    if gate.refuses_address(url.as_str()).is_some() {
+        return None;
+    }
+
+    if let Some(address) = site_sources::elsewhere(url) {
+        return other(gate, &address).await;
+    }
+
+    let page = site_sources::read(url, |address| {
+        Box::pin(async move {
+            let download = get(gate, &address, "*/*", TIMEOUT_ELSEWHERE).await.ok()?;
+
+            Some(download.bytes)
+        })
+    });
+    let PageText { title, text, .. } = page.await?;
+
+    Some(ReadPage {
+        address: url.to_string(),
+        title: cut(&title, MAX_TITLE_CHARS),
+        text: cut(text.trim(), MAX_CHARS),
+        ..ReadPage::default()
+    })
+}
+
+/// The Markdown version that a page names, or one where many sites have it.
+async fn in_markdown(gate: &Gate, page: &ReadPage) -> Option<ReadPage> {
+    let url = Url::parse(&page.address)
+        .ok()
+        .filter(|_| !lets_someone_in(&page.address))?;
+    let address = match &page.markdown {
+        // Its own site's, or a page could have us read any other in its name...
+        Some(address) => Url::parse(address).ok().filter(|to| to.origin() == url.origin())?,
+        None if page.text.is_empty() => {
+            let path = url.path().trim_end_matches('/');
+            let mut url = url.clone();
+
+            if path.is_empty() || path.ends_with(".md") {
+                return None;
+            }
+
+            url.set_path(&format!("{path}.md"));
+            url
+        }
+        None => return None,
+    };
+
+    other(gate, address.as_str()).await.filter(|other| other.is_markdown)
+}
+
+/// Read a page somewhere else, if it's really there.
+async fn other(gate: &Gate, address: &str) -> Option<ReadPage> {
+    let download = get(gate, address, ACCEPT, TIMEOUT_ELSEWHERE).await.ok()?;
+    let page = extract(download).await.ok()?;
+
+    (!page.text.is_empty() && !is_check(&page)).then_some(page)
+}
+
+/// Whether this isn't the page but a check for people, which some sites send without an error.
+fn is_check(page: &ReadPage) -> bool {
+    let title = page.title.to_lowercase();
+
+    CHECKS.iter().any(|check| title.starts_with(check)) && page.text.chars().count() <= MAX_CHECK_CHARS
+}
+
+/// A site's `llms.txt`, where it lists its pages for programs.
+struct PageList {
+    address: Url,
+    text: String,
+}
+
+impl PageList {
+    async fn of(gate: &Gate, page: &Url) -> Option<Self> {
+        let address = page.join("/llms.txt").ok().filter(|address| address != page)?;
+        let list = other(gate, address.as_str()).await?;
+
+        // Some sites answer everything with a page...
+        list.is_markdown.then_some(Self {
+            address,
+            text: list.text,
+        })
+    }
+
+    /// Where it says this page is, if that's another address.
+    fn has(&self, page: &Url) -> Option<String> {
+        let same = |url: &Url| {
+            let path = url.path().trim_end_matches('/');
+            let path = [".md", ".html", "/index"]
+                .iter()
+                .fold(path, |path, end| path.strip_suffix(end).unwrap_or(path));
+
+            (url.host_str().map(str::to_owned), path.to_owned())
+        };
+
+        self.text
+            .split("](")
+            .skip(1)
+            .filter_map(|rest| self.address.join(rest.split([')', ' ']).next()?).ok())
+            .find(|link| same(link) == same(page) && link.path() != page.path())
+            .map(String::from)
+    }
+}
+
+fn with_list(reason: String, list: Option<&PageList>) -> String {
+    match list {
+        Some(list) => format!(
+            "{reason} The site lists pages for programs at {}. fetch_page can read that.",
+            list.address
+        ),
+        None => reason,
     }
 }
 
@@ -186,10 +506,15 @@ fn of_service(
         text: cut(found.text.trim(), MAX_CHARS),
         service: Some(service),
         cost,
+        ..ReadPage::default()
     })
 }
 
 async fn extract(download: Download) -> laravel::Result<ReadPage> {
+    if pdf::is_one(&download.bytes) {
+        return extract_pdf(download).await;
+    }
+
     let until = Instant::now() + EXTRACT_FOR;
     let turn = tokio::time::timeout_at(until.into(), AT_ONCE.acquire())
         .await
@@ -201,26 +526,96 @@ async fn extract(download: Download) -> laravel::Result<ReadPage> {
         let _turn = turn;
         let text = decode(&download);
         let kind = Kind::of(download.media_type.as_deref(), &text).ok_or(NOT_TEXT)?;
-        let PageText { title, text } = match (kind, Url::parse(&download.address)) {
+        let is_markdown = matches!(kind, Kind::Plain);
+        let page = match (kind, Url::parse(&download.address)) {
             (Kind::Html, Ok(address)) => page_text::read(&text, &address, until).ok_or(TOO_LONG)?,
             _ => PageText {
-                title: String::new(),
+                title: heading(&text).to_owned(),
                 text,
+                ..PageText::default()
             },
         };
 
         Ok(ReadPage {
             address: download.address,
-            title: cut(&title, MAX_TITLE_CHARS),
-            text: cut(text.trim(), MAX_CHARS),
-            service: None,
-            cost: None,
+            title: cut(&page.title, MAX_TITLE_CHARS),
+            text: cut(page.text.trim(), MAX_CHARS),
+            summary: page.summary,
+            markdown: page.markdown,
+            is_markdown,
+            ..ReadPage::default()
         })
     })
     .await?;
 
     page.map_err(|reason: &str| laravel::abort_with(422, reason))
 }
+
+async fn extract_pdf(download: Download) -> laravel::Result<ReadPage> {
+    let file = Arc::new(download.bytes);
+    let pages = pdf::text(Arc::clone(&file)).await.unwrap_or_default();
+
+    if pages.is_empty() {
+        return Err(laravel::abort_with(422, BROKEN_PDF));
+    }
+
+    let mut text = String::new();
+    let mut chars = 0;
+    let mut starts = Vec::new();
+
+    for (number, page) in (1..).zip(&pages) {
+        let page = page.trim();
+        let page = if page.is_empty() { NO_WORDS } else { page };
+        let page = format!("[Page {number}]\n{page}\n\n");
+        let length = page.chars().count();
+
+        // At least one, however long it is...
+        if chars + length > MAX_PDF_CHARS && number > 1 {
+            break;
+        }
+
+        starts.push(chars);
+        chars += length;
+        text.push_str(&page);
+    }
+
+    let name = Url::parse(&download.address).ok();
+    let name = name.as_ref().and_then(|url| url.path_segments()?.next_back());
+
+    Ok(ReadPage {
+        title: cut(name.unwrap_or_default(), MAX_TITLE_CHARS),
+        address: download.address,
+        text: cut(text.trim_end(), MAX_PDF_CHARS),
+        pdf: Some(Pdf {
+            file,
+            starts,
+            count: pages.len(),
+        }),
+        ..ReadPage::default()
+    })
+}
+
+impl Pdf {
+    /// The page that a place in the text is on, counted from 0.
+    fn page_at(&self, at: usize) -> usize {
+        self.starts.partition_point(|start| *start <= at).saturating_sub(1)
+    }
+
+    /// Where a part that begins here ends, and its pages. It ends with a page wherever it can.
+    fn part_from(&self, from: usize, length: usize) -> (usize, Range<usize>) {
+        let first = self.page_at(from);
+        let ends = (first + 1..=self.starts.len())
+            .take(PDF_PAGES)
+            .map(|next| (self.starts.get(next).copied().unwrap_or(length), next));
+        let whole = ends.take_while(|(end, _)| end - from <= PART_CHARS).last();
+        let (end, next) = whole.unwrap_or((from + PART_CHARS, first + 1));
+
+        (end, first..next)
+    }
+}
+
+const BROKEN_PDF: &str = "That PDF can't be read here. It may be broken, need a password or be too much. If your \
+    computer has internet access, download it there.";
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -243,7 +638,12 @@ impl Kind {
             return None;
         }
 
+        // Whatever they call it, nobody writes Markdown like that...
+        let start = text.trim_start().get(..14).unwrap_or_default().to_ascii_lowercase();
+        let is_page = start.starts_with("<!doctype html") || start.starts_with("<html");
+
         match media_type.as_str() {
+            "text/markdown" if is_page => Some(Self::Html),
             "text/html" | "application/xhtml+xml" => Some(Self::Html),
             "" if text.trim_start().starts_with('<') => Some(Self::Html),
             "" => Some(Self::Plain),
@@ -254,7 +654,7 @@ impl Kind {
     }
 }
 
-const NOT_TEXT: &str = "That's a file, such as a PDF or a picture, and not a page with text. If your computer has \
+const NOT_TEXT: &str = "That's a file, such as a picture or a program, and not a page with text. If your computer has \
     internet access, download it there.";
 
 /// Older pages aren't always in UTF-8. The mark that some start with says more than their site does.
@@ -283,15 +683,106 @@ fn charset(text: &str) -> Option<String> {
     Some(rest[..end.unwrap_or(rest.len())].to_owned())
 }
 
+/// What a text in Markdown calls itself.
+fn heading(text: &str) -> &str {
+    let mut lines = text.lines().map(str::trim).take(40);
+
+    lines
+        .find_map(|line| line.strip_prefix("# ").or_else(|| line.strip_prefix("title: ")))
+        .map(|title| title.trim_matches(['"', '\'']))
+        .unwrap_or_default()
+}
+
+/// Where a text has these words, best all in a row. One more than fits, so whoever asks can tell.
+fn passages(text: &str, words: &str) -> Vec<Passage> {
+    // As long as the text itself, so places in one are places in the other...
+    let lower = |text: &str| -> Vec<char> { text.chars().map(|c| c.to_lowercase().next().unwrap_or(c)).collect() };
+    let chars: Vec<char> = text.chars().collect();
+    let lowered = lower(text);
+    let words: Vec<Vec<char>> = words.split_whitespace().map(lower).collect();
+    let phrase = words.join(&' ');
+
+    if phrase.is_empty() {
+        return Vec::new();
+    }
+
+    let mut from = 0;
+    let mut found = Vec::new();
+    let mut add = |at: usize, until: usize| {
+        let start = at.saturating_sub(AROUND);
+        let end = (until + AROUND).min(chars.len());
+
+        found.push(Passage {
+            from: start,
+            text: chars[start..end].iter().collect(),
+            at,
+            page: None,
+        });
+
+        found.len() > MAX_PASSAGES
+    };
+
+    while let Some(at) = position(&lowered, &phrase, from) {
+        from = at + phrase.len() + AROUND;
+
+        if add(at, at + phrase.len()) {
+            break;
+        }
+    }
+
+    // Then all of them close to each other...
+    if from == 0 && words.len() > 1 {
+        while let Some(at) = position(&lowered, &words[0], from) {
+            let start = at.saturating_sub(AROUND);
+            let near = &lowered[start..(at + AROUND).min(lowered.len())];
+
+            if words[1..].iter().all(|word| position(near, word, 0).is_some()) {
+                from = at + AROUND;
+
+                if add(at, at + words[0].len()) {
+                    break;
+                }
+            } else {
+                from = at + words[0].len();
+            }
+        }
+    }
+
+    found
+}
+
+fn position(text: &[char], wanted: &[char], from: usize) -> Option<usize> {
+    let rest = text.get(from..)?;
+
+    rest.windows(wanted.len())
+        .position(|window| window == wanted)
+        .map(|at| from + at)
+}
+
 fn part(page: &ReadPage, from: usize) -> Option<Part> {
     let mut rest = page.text.chars().skip(from);
-    let text: String = rest.by_ref().take(PART_CHARS).collect();
+    let (until, pages) = match &page.pdf {
+        Some(pdf) => {
+            let (until, pages) = pdf.part_from(from, page.text.chars().count().max(from));
+
+            (until, Some((pdf, pages)))
+        }
+        None => (from + PART_CHARS, None),
+    };
+    let text: String = rest.by_ref().take(until - from).collect();
 
     (!text.is_empty()).then(|| Part {
         address: page.address.clone(),
         title: page.title.clone(),
         text,
-        next: rest.next().map(|_| from + PART_CHARS),
+        next: rest.next().map(|_| until),
+        pages: pages
+            .as_ref()
+            .map(|(pdf, pages)| format!("{} to {} of {}", pages.start + 1, pages.end, pdf.count)),
+        pdf: pages.map(|(pdf, pages)| PdfPages {
+            file: Arc::clone(&pdf.file),
+            pages,
+        }),
         service: page.service,
         cost: page.cost.clone(),
     })
@@ -384,6 +875,15 @@ fn keep(run_id: u64, asked: &str, page: &Arc<ReadPage>) {
         page: Arc::clone(page),
         at: Instant::now(),
     });
+
+    // The newest stays, whatever it takes...
+    let mut bytes = 0;
+    let fits = read.iter().take_while(|kept| {
+        bytes += kept.page.pdf.as_ref().map_or(0, |pdf| pdf.file.len());
+        bytes <= KEPT_PDF_BYTES
+    });
+    let fits = fits.count().max(1);
+    read.truncate(fits);
 }
 
 fn kept(run_id: u64, asked: &str) -> Option<Arc<ReadPage>> {

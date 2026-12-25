@@ -398,7 +398,7 @@ async fn a_paid_app_asks_even_for_what_is_free_once_someone_else_was_there(app: 
 async fn a_tool_that_costs_money_asks_until_it_is_always_allowed(_app: Application) -> laravel::Result<()> {
     let paid = APPS
         .iter()
-        .find(|app| app.is_costly(app.address, "anything"))
+        .find(|app| app.is_costly(app.address, "anything") && !app.is_costly(app.address, "balance"))
         .expect("an app that costs money");
     // Someone may type it in another way...
     let address = paid.address.to_uppercase().replacen("HTTPS", "https", 1);

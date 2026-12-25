@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use app::actions::backups;
 use app::config::{ai, session};
 use app::http::handlers::registrations;
-use app::services::server_lock;
+use app::services::{pdf, server_lock};
 use laravel::task;
 
 // mimalloc handles a server's many small, short-lived allocations across threads faster than the system allocator...
@@ -13,6 +13,12 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() -> ExitCode {
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
+
+    // Before anything reads a setting, because what's in a PDF gets none of them...
+    if let Some(code) = pdf::serve(&arguments) {
+        return code;
+    }
+
     let mut app = app::configure();
 
     // Other commands work beside a running server, so only this one takes the lock...

@@ -1,5 +1,6 @@
 //! Searching the web and reading pages without a nano's computer.
 
+use std::io::Write as _;
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
@@ -10,9 +11,12 @@ use app::models::{
     User,
 };
 use app::services::apps::APPS;
+use app::services::pdf;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::{join, owner, space_of};
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use laravel::ai::{Agent, Reply};
 use laravel::crypt::{decrypt_string, encrypt_string};
 use laravel::http::client::{self, Request};
@@ -24,6 +28,8 @@ use serde_json::{Value, json};
 const KEENABLE: &str = "api.keenable.ai/v1/search/public";
 
 async fn nano(mode: ApprovalMode) -> laravel::Result<(User, Nano)> {
+    pdf::read_with(env!("CARGO_BIN_EXE_nanocrew"));
+
     let mut user = User::factory().create().await?;
     update!(user {
         approval_mode: mode,
@@ -338,8 +344,8 @@ async fn reading_a_page_follows_the_rules_for_opening_one(app: Application) -> l
         ("https://sends.test/inside", ""),
         ("https://sends.test/own", ""),
         ("https://sends.test/round", "keeps sending us on"),
-        ("https://sends.test/file", "such as a PDF"),
-        ("https://sends.test/binary", "such as a PDF"),
+        ("https://sends.test/file", "PDF can't be read here"),
+        ("https://sends.test/binary", "such as a picture"),
         ("https://sends.test/empty", "no text without running its scripts"),
         ("https://sends.test/large", "over 5 MB"),
         ("https://sends.test/no", "may not let programs read it"),
@@ -413,6 +419,305 @@ async fn a_long_page_is_read_in_parts(app: Application) -> laravel::Result<()> {
     // Another run looks again...
     work(&nano, vec![from(16_000)]).await?;
     http.assert_sent_count(2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_packed_page_is_unpacked_within_limits(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (_, nano) = nano(ApprovalMode::Never).await?;
+    let packed = |text: &[u8]| -> std::io::Result<client::FakeResponse> {
+        let mut packed = GzEncoder::new(Vec::new(), Compression::fast());
+        packed.write_all(text)?;
+
+        Ok(client::response()
+            .header("content-encoding", "gzip")
+            .body(packed.finish()?))
+    };
+    let _http = client::fake()
+        .with("packed.test/a", packed(b"They keep.")?)
+        .with("packed.test/bomb", packed(&vec![b'a'; 6 * 1024 * 1024])?)
+        .with(
+            "packed.test/broken",
+            client::response()
+                .header("content-encoding", "gzip")
+                .body("oats".to_owned()),
+        );
+    let addresses = ["a", "bomb", "broken"].map(|page| fetch(&format!("https://packed.test/{page}")));
+    let read = answers(&work(&nano, addresses.into()).await?);
+
+    assert_eq!(read[0]["page"]["text"], "They keep.");
+    assert!(read[1].as_str().is_some_and(|says| says.contains("over 5 MB")));
+    assert_eq!(read[2], "That site sent something broken.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_page_is_read_in_markdown_where_its_site_has_it(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(ApprovalMode::Never).await?;
+    approvals::set_rule(&user, RuleKind::Site, "blocked.test", Effect::Block).await?;
+    let markdown = |body: &str| {
+        client::response()
+            .header("content-type", "text/markdown; charset=utf-8")
+            .body(body.to_owned())
+    };
+    let names = |href: &str| {
+        html(&format!(
+            "<link rel=alternate type=text/markdown href='{href}'><p>With menus</p>"
+        ))
+    };
+    let http = client::fake()
+        .with("asked.test/oats", markdown("---\ntitle: \"Oats\"\n---\nThey keep."))
+        .with(
+            "liar.test/oats",
+            markdown("<!DOCTYPE html><title>Oats</title><p>A <b>page</b>"),
+        )
+        .with("named.test/oats", names("/oats.md"))
+        .with("named.test/oats.md", markdown("# Oats\n\nWithout menus"))
+        .with("gone.test/oats", names("/oats.md"))
+        .with("gone.test/oats.md", 404)
+        .with("far.test/oats", names("https://blocked.test/oats.md"))
+        .with("near.test/oats", names("https://other.test/oats.md"))
+        .with("scripts.test/oats/", html("<div id=app></div>"))
+        .with("scripts.test/oats.md", markdown("# Oats\n\nWithout scripts"));
+
+    for (address, title, text) in [
+        ("https://asked.test/oats", "Oats", "They keep."),
+        ("https://liar.test/oats", "Oats", "A page"),
+        ("https://named.test/oats", "Oats", "Without menus"),
+        ("https://gone.test/oats", "", "With menus"),
+        ("https://far.test/oats", "", "With menus"),
+        ("https://near.test/oats", "", "With menus"),
+        ("https://scripts.test/oats/", "Oats", "Without scripts"),
+    ] {
+        let chat = work(&nano, vec![fetch(address)]).await?;
+        let page = &answers(&chat).pop().expect("an answer")["page"];
+
+        assert_eq!(page["title"], title, "{address}: {page}");
+        assert!(
+            page["text"].as_str().is_some_and(|read| read.contains(text)),
+            "{address}: {page}"
+        );
+    }
+
+    http.assert_sent(|request| {
+        request
+            .header("accept")
+            .is_some_and(|accept| accept.starts_with("text/markdown"))
+    });
+    http.assert_not_sent(|request| request.url().contains("blocked.test") || request.url().contains("other.test"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_sites_list_for_programs_helps_with_what_cannot_be_read(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (_, nano) = nano(ApprovalMode::Never).await?;
+    let list = "# Oats\n\n- [Keep](https://list.test/docs/keep.md): how long\n- [Other](/docs/other.md)";
+    let http = client::fake()
+        .with("list.test/docs/keep", 403)
+        .with(
+            "list.test/docs/keep.md",
+            client::response().body("They keep.".to_owned()),
+        )
+        .with("list.test/docs/gone*", 404)
+        .with("list.test/llms.txt", client::response().body(list.to_owned()))
+        .with("fake.test/docs/gone", 404)
+        .with("fake.test/llms.txt", html("<p>Welcome</p>"))
+        .with("closed.test/docs", 401)
+        .with("busy.test/docs", 429);
+    let chat = work(
+        &nano,
+        vec![
+            fetch("https://list.test/docs/keep"),
+            fetch("https://list.test/docs/gone"),
+            fetch("https://fake.test/docs/gone"),
+            fetch("https://closed.test/docs"),
+            fetch("https://list.test/docs/gone?token=abc"),
+            fetch("https://busy.test/docs"),
+        ],
+    )
+    .await?;
+    let read = answers(&chat);
+
+    assert_eq!(read[0]["page"]["text"], "They keep.");
+    let says = |at: usize| read[at].as_str().expect("words").to_owned();
+    assert!(
+        says(1).contains("error 404") && says(1).contains("https://list.test/llms.txt"),
+        "{}",
+        says(1)
+    );
+    assert_eq!(says(2), "That site answered with error 404.");
+    assert!(says(3).contains("sign in"), "{}", says(3));
+    // What may let someone in is only for the page itself...
+    assert_eq!(says(4), "That site answered with error 404.");
+    assert!(says(5).contains("error 429"), "{}", says(5));
+
+    for site in ["closed.test", "busy.test"] {
+        http.assert_not_sent(|request| request.url().contains(&format!("{site}/llms.txt")));
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_check_for_people_is_not_the_page(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (_, nano) = nano(ApprovalMode::Never).await?;
+    let post = format!(
+        "<title>Just a moment</title><p>{}",
+        "A post about patience. ".repeat(100)
+    );
+    let _http = client::fake()
+        .with(
+            "check.test/a",
+            html("<title>Client Challenge</title><p>JavaScript is disabled"),
+        )
+        .with("check.test/b", 202)
+        .with("check.test/c", html(&post))
+        .with(
+            "check.test/d",
+            html("<title>Tea</title><meta name=description content='All about tea'><div id=app>"),
+        );
+    let addresses = ["a", "b", "c", "d"].map(|page| fetch(&format!("https://check.test/{page}")));
+    let read = answers(&work(&nano, addresses.into()).await?);
+
+    for answer in &read[..2] {
+        assert!(
+            answer
+                .as_str()
+                .is_some_and(|says| says.contains("another search result")),
+            "{answer}"
+        );
+    }
+
+    assert_eq!(read[2]["page"]["title"], "Just a moment");
+    let little = read[3]["page"]["text"].as_str().expect("text");
+    assert!(little.contains("All about tea") && little.contains("without running its scripts"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn known_sites_are_read_through_their_own_way_in(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(ApprovalMode::Never).await?;
+    approvals::set_rule(&user, RuleKind::Site, "crates.io", Effect::Block).await?;
+    let feed = "<rss xmlns:content='http://purl.org/rss/1.0/modules/content/'><channel><title>Ada</title><item>\
+                <title>Oats</title><guid>https://medium.com/p/62edea66ffa4</guid>\
+                <content:encoded><![CDATA[<p>They <b>keep</b>.</p>]]></content:encoded></item></channel></rss>";
+    let http = client::fake()
+        .with(
+            "registry.npmjs.org/@oats/rolled",
+            json!({
+                "readme": "Roll them.",
+                "dist-tags": { "latest": "2.0.0" },
+                "versions": { "2.0.0": {
+                    "name": "@oats/rolled", "version": "2.0.0", "description": "Oats", "license": "MIT",
+                    "dependencies": { "water": "^1" },
+                } },
+            }),
+        )
+        .with(
+            "pypi.org/pypi/oats/json",
+            json!({ "info": { "name": "oats", "version": "1.0", "summary": "Oats", "description": "Cook them." } }),
+        )
+        .with(
+            "api.stackexchange.com/2.3/questions/7/answers*",
+            json!({ "items": [
+            { "score": 12, "is_accepted": true, "body": "<p>A <em>year</em>" },
+        ] }),
+        )
+        .with(
+            "api.stackexchange.com/2.3/questions/7?*",
+            json!({ "items": [
+            { "title": "How long &amp; why?", "body": "<p>Oats", "answer_count": 3 },
+        ] }),
+        )
+        .with(
+            "medium.com/feed/@ada",
+            client::response()
+                .header("content-type", "text/xml")
+                .body(feed.to_owned()),
+        )
+        .with(
+            "github.com/a/b/raw/main/oats.rs",
+            client::response().body("fn cook() {}".to_owned()),
+        )
+        .with("www.npmjs.com/package/gone", html("<p>The page itself"))
+        .with("registry.npmjs.org/gone*", 404);
+
+    for (address, parts) in [
+        (
+            "https://www.npmjs.com/package/@oats/rolled",
+            &["# @oats/rolled 2.0.0", "water ^1", "Roll them."][..],
+        ),
+        ("https://pypi.org/project/oats/", &["# oats 1.0", "Cook them."]),
+        (
+            "https://stackoverflow.com/questions/7/how-long",
+            &["# How long & why?", "12 votes, accepted", "A year", "of 3 answers"],
+        ),
+        ("https://medium.com/@ada/oats-62edea66ffa4", &["# Oats", "They keep."]),
+        ("https://github.com/a/b/blob/main/oats.rs", &["fn cook() {}"]),
+        ("https://www.npmjs.com/package/gone", &["The page itself"]),
+    ] {
+        let page = answers(&work(&nano, vec![fetch(address)]).await?)
+            .pop()
+            .expect("an answer")["page"]
+            .take();
+        let text = page["text"].as_str().unwrap_or_else(|| panic!("{address}: {page}"));
+
+        assert!(parts.iter().all(|part| text.contains(part)), "{address}: {text}");
+    }
+
+    // The rules count for them too...
+    let blocked = answers(&work(&nano, vec![fetch("https://crates.io/crates/oats")]).await?).pop();
+    assert!(blocked.is_some_and(|says| says.to_string().contains("Your owner blocked crates.io")));
+    http.assert_not_sent(|request| request.url().contains("crates.io"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_finds_words_in_a_long_page(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (_, nano) = nano(ApprovalMode::Never).await?;
+    let filler = "ü ".repeat(10_000);
+    let page = format!("{filler}Rolled OATS keep for a year.{filler}Cook the oats, rolled or not.");
+    let http = client::fake().with("words.test", client::response().body(page));
+    let find = |words: &str| Reply::call("fetch_page", json!({ "address": "https://words.test/", "find": words }));
+    let chat = work(
+        &nano,
+        vec![find("rolled oats"), find("oats"), find("oats cook"), find("tea")],
+    )
+    .await?;
+    let found = answers(&chat);
+    let passages = |at: usize| {
+        let passages = found[at]["page"]["passages"].as_array();
+
+        passages.cloned().unwrap_or_else(|| panic!("{}", found[at]))
+    };
+
+    assert_eq!(passages(0).len(), 1);
+    assert_eq!(passages(0)[0]["from"], 19_650);
+    assert!(
+        passages(0)[0]["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("keep for a year"))
+    );
+    assert_eq!(passages(1).len(), 2);
+    assert!(
+        passages(2)[0]["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("Cook the oats"))
+    );
+    assert!(found[3].as_str().is_some_and(|says| says.contains("doesn't have that")));
+    // It's read once for all of them...
+    http.assert_sent_count(1);
 
     Ok(())
 }
@@ -1048,7 +1353,7 @@ async fn a_page_can_be_in_two_bytes_a_letter(app: Application) -> laravel::Resul
         assert_eq!(answer["page"]["text"], "Hält Jahre. 燕麦", "{page}");
         assert_eq!(answer["page"]["title"], "Hafer", "{page}");
     }
-    assert!(answers[5].to_string().contains("such as a PDF"), "{chat}");
+    assert!(answers[5].to_string().contains("such as a picture"), "{chat}");
 
     Ok(())
 }
@@ -1378,7 +1683,7 @@ async fn treg_searches_and_reads_and_says_what_it_cost(app: Application) -> lara
     assert_eq!(Run::query().first_or_fail().await?.paid_lookups, 5);
 
     // Nothing else of what it offers, and always with a limit...
-    http.assert_sent_count(6);
+    http.assert_sent_count(7);
     http.assert_not_sent(|request| {
         request.url().contains("treg.to")
             && !(request.has_header("x-treg-token", "treg-not-a-real-key")
