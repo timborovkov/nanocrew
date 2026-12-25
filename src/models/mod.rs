@@ -14,6 +14,7 @@ pub mod list_block;
 pub mod mail;
 pub mod mcp_server;
 pub mod mcp_tool;
+mod meeting;
 pub mod memory;
 pub mod message_request;
 pub mod model_connection;
@@ -62,6 +63,7 @@ pub use mail::{
 };
 pub use mcp_server::{McpServer, McpServerPolicy, ServerKind, SignIn};
 pub use mcp_tool::{McpTool, Review, ToolRule};
+pub use meeting::{Meeting, MeetingPolicy, MeetingService, MeetingSetting, MeetingStatus, Platform};
 pub use memory::{Memory, MemoryPolicy};
 pub use message_request::MessageRequest;
 pub use model_connection::{ListedModel, ModelConnection, ModelConnectionPolicy, Provider};

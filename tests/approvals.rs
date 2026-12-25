@@ -9,8 +9,8 @@ use app::actions::{
 };
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ApprovalRule, ChatId, Effect, Memory, ModelConnection, Nano, PageKind, Person, Provider, Routine,
-    RuleKind, Run, RunStatus, Trigger, User, When,
+    ApprovalMode, ApprovalRule, ChatId, Effect, MeetingService, MeetingSetting, Memory, ModelConnection, Nano,
+    PageKind, Person, Provider, Routine, RuleKind, Run, RunStatus, Trigger, User, When,
 };
 use app::services::approvals::{Declared, Reach, tools};
 use app::services::runner::Runner;
@@ -1347,6 +1347,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "ask_nano" => json!({ "id": 1, "request": "Say tea." }),
             "tell_nano" => json!({ "id": 1, "message": "Say tea." }),
             "list_nanos" => json!({}),
+            "leave_meeting" => json!({ "meeting": 1 }),
             "create_nano" => json!({ "name": "Tea", "role": "", "instructions": "Say tea." }),
             "change_nano" => json!({ "id": 1, "role": "Tea" }),
             "set_nano_aside" | "bring_back_nano" | "stop_nano" => json!({ "id": 1 }),
@@ -1358,6 +1359,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "finish_goal" => json!({ "proof": "There is tea." }),
             "wait_for" => json!({ "minutes": 5, "reason": "Tea" }),
             "ask_owner" => json!({ "question": "Tea?" }),
+            "join_meeting" => json!({ "link": "https://zoom.us/j/81234567890", "purpose": "" }),
             "make_page" => json!({ "title": "Tea", "blocks": [{ "kind": "text", "text": "Tea" }] }),
             "change_page" => json!({ "id": 1, "revision": 1, "title": "Tea" }),
             "make_artifact" => json!({ "title": "Tea", "kind": "document", "source": "Tea" }),
@@ -1383,6 +1385,16 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
         // Someone to ask...
         let other = Nano::factory().of(&user).create().await?;
         let keeps_at = matches!(tool, "finish_goal" | "wait_for" | "ask_owner");
+
+        if matches!(tool, "join_meeting" | "leave_meeting") {
+            create!(MeetingSetting {
+                service: MeetingService::Vexa,
+                address: "https://meetings.test",
+                encrypted_key: laravel::crypt::encrypt_string("a key for it")?,
+                shared: true,
+            })
+            .await?;
+        }
 
         if keeps_at {
             goals::set(&nano, (&user).into(), "Tea").await?;
