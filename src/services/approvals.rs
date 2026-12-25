@@ -56,7 +56,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 70] = [
+const TOOLS: [&str; 72] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -127,6 +127,8 @@ const TOOLS: [&str; 70] = [
     "join_meeting",
     "leave_meeting",
     "place_call",
+    "read_mail",
+    "answer_mail",
 ];
 
 #[derive(Serialize)]
@@ -206,7 +208,8 @@ impl Declared {
             // Everyone there sees it come in, and a service that costs money hears them...
             "join_meeting" => Self::new(Reach::Acts, false),
             "leave_meeting" => Self::LOOKS,
-            "place_call" => Self::new(Reach::SpeaksFor, false),
+            "read_mail" => Self::READS,
+            "place_call" | "answer_mail" => Self::new(Reach::SpeaksFor, false),
             // They only see to what had its yes...
             "check_command" | "stop_command" => Self::READS,
             // The last one is in chats from before there were subagents...

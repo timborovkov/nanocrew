@@ -112,6 +112,8 @@ For SMS, the server asks Twilio for new messages, because Twilio only calls once
 
 Anyone can write a mail in someone else's name, so only its signature (DKIM) counts. Most providers sign who wrote it, to whom, about what and the text, but not how it's laid out, and they let spaces change. Someone who passes a mail on could use that to have it read in another way. So a mail only counts if every way to read it says the same. It can also come back days later with fewer lines or signatures, which is why everything that was proven of it is remembered until it's too old. One case stays open: if a copy without the line that says a program wrote it comes before the original, it looks like a person's.
 
+What strangers send to a nano's own address goes another way, through `mail::others`. It's kept as a `KeptMail` whether or not its sender is proven, because the nano is told which. Only a proven one can start a run (`Trigger::Inbox`), and that counts as unproven like a mail does, so whatever it leads to is checked in every approval mode. Files stay in the mailbox until the nano wants them, and count only if the mail there is still the same, byte for byte.
+
 ## Meetings
 
 A nano can't sit in a video call itself, so a service sends a bot there. `services::meetings` speaks to Vexa and Recall.ai, and both look the same from outside it: joining, waiting, listening, over.
@@ -128,7 +130,7 @@ What the model said counts once Twilio says that it was played. Until then someo
 
 A `PhoneCall` is saved before Twilio is asked. `LiveCalls` knows which ones this server is on, to pass on what their owner writes. `phone_calls::follow` looks after the others every five seconds: those that nobody answered, and those that a restart cut off. Like a meeting, a call that's over becomes a run of its own (`Trigger::Call`) with a file, and counts as from outside.
 
-`place_call` is the only tool with `Reach::SpeaksFor`, so its owner answers for each call, in every approval mode.
+`place_call` and `answer_mail` have `Reach::SpeaksFor`, so its owner answers for each call and each mail, in every approval mode.
 
 ## Voice
 

@@ -203,7 +203,7 @@ impl Session {
             .ask(
                 &format!(
                     "UID FETCH {list} (UID RFC822.SIZE INTERNALDATE \
-                     BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DKIM-SIGNATURE)]<0.{MAX_LINES}>)"
+                     BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DKIM-SIGNATURE)]<0.{MAX_LINES}>)"
                 ),
                 ANSWER_FOR,
                 MAX_LINES,

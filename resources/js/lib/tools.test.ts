@@ -310,6 +310,12 @@ describe('describeTool', () => {
         ).toContain('Downloaded /workspace/Downloads/a.csv');
     });
 
+    test('shows an answer to a mail as it goes out', () => {
+        expect(
+            describeTool(use('answer_mail', { id: 1, to: 'bo@example.com', text: 'Yes.' })),
+        ).toMatchObject({ title: 'Answer bo@example.com', input: 'Yes.' });
+    });
+
     test('says what a nano waits for', () => {
         expect(
             describeTool(use('check_command', { command: 'a', wake_me: 'the build' })).title,

@@ -2,8 +2,8 @@ use laravel::db;
 use laravel::model::{create, update};
 use laravel::time::{SignedDuration, Timestamp};
 
-use super::{accounts, mailbox};
-use crate::models::{IncomingMail, MailAccount, MailCode, Mailbox, Nano, OutgoingMail};
+use super::{accounts, mailbox, others};
+use crate::models::{IncomingMail, KeptMail, MailAccount, MailCode, Mailbox, Nano, OutgoingMail};
 use crate::services::mail::letter::{self, Letter};
 use crate::services::mail::message::Thread;
 use crate::services::mail::room::{Mailroom, Side};
@@ -80,6 +80,31 @@ pub async fn put_answer(
         mail_account_id: Some(account.id),
         nano_id: nano.map(|nano| nano.id),
         recipient: account.address.as_str(),
+        letter: String::from_utf8(letter.write()?)?,
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// Queue a nano's answer to a mail from someone else, from its own address.
+pub async fn put_answer_to_other(mailbox: &Mailbox, mail: &KeptMail, nano: &Nano, text: &str) -> laravel::Result<()> {
+    let letter = Letter {
+        id: &new_id(mailbox),
+        name: &nano.name,
+        from: &mailbox.address,
+        to: &mail.sender,
+        answer_to: Some(&mailbox::address_of(mailbox, nano)),
+        subject: &letter::answer_to(&mail.subject),
+        text,
+        answers: Some(&mail.thread),
+        at: laravel::now().timestamp(),
+    };
+
+    create!(OutgoingMail {
+        nano_id: Some(nano.id),
+        kept_mail_id: Some(mail.id),
+        recipient: mail.sender.as_str(),
         letter: String::from_utf8(letter.write()?)?,
     })
     .await?;
@@ -177,6 +202,10 @@ async fn refused(mail: &OutgoingMail) -> laravel::Result<()> {
             accounts::note(&account, Some(NOT_TAKEN)).await?;
         }
 
+        if let Some(id) = mail.kept_mail_id {
+            others::note_unsent(id).await?;
+        }
+
         if let Some(id) = mail.mail_code_id
             && let Some(code) = MailCode::find(id).await?
         {
@@ -205,10 +234,22 @@ async fn put_off(mail: OutgoingMail, now: Timestamp) -> laravel::Result<()> {
 
 /// Give up on mails that couldn't be sent for a day. What they say is in the app.
 async fn drop_old(now: Timestamp) -> laravel::Result<()> {
-    OutgoingMail::query()
+    let old = OutgoingMail::query()
         .filter(OutgoingMail::created_at.lt(now - KEPT_FOR))
-        .delete()
+        .get()
         .await?;
+
+    for mail in old {
+        db::transaction(async |_tx| {
+            forget(&mail).await?;
+
+            match mail.kept_mail_id {
+                Some(id) => others::note_unsent(id).await,
+                None => Ok(()),
+            }
+        })
+        .await?;
+    }
 
     Ok(())
 }

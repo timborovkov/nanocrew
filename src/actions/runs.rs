@@ -14,6 +14,7 @@ use crate::actions::approvals::{self, Gate, Settled, Sight};
 use crate::actions::delegation::Aftermath;
 use crate::actions::deliveries::{self, Delivery, meta};
 use crate::actions::history;
+use crate::actions::mail::others;
 use crate::actions::nanos::PARTICIPANT;
 use crate::actions::notices;
 use crate::actions::replies::Original;
@@ -982,6 +983,10 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let can_search = web_search::is_on_for((&*run).into()).await?;
     let joins_meetings = meeting_settings::for_person((&*run).into()).await?.is_some();
     let calls_people = call_settings::for_person((&*run).into()).await?.is_some();
+    let mail = match others::for_run(run).await? {
+        Some(inbox) => Some((inbox.clone(), others::address(&inbox, &nano).await?)),
+        None => None,
+    };
     let agent = || {
         NanoAgent::new(nano.clone(), gate.clone(), browser)
             .connected_to(connections.clone())
@@ -1001,6 +1006,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .searching(can_search)
             .joining_meetings(joins_meetings)
             .calling_people(calls_people)
+            .getting_mail(mail.clone())
     };
     let tools = agent().tools();
     let begin = || {

@@ -225,6 +225,7 @@ async fn nothing_that_lets_something_in_is_saved_for_someone_who_is_logged_out_m
                 json!({ "color": "#12ab9f", "picture": "fox" }),
             ),
             ("PATCH", format!("/nanos/{}", nano.id), json!({ "manages": true })),
+            ("PATCH", format!("/nanos/{}", nano.id), json!({ "mail": "wakes" })),
             (
                 "PATCH",
                 format!("/nanos/{}", nano.id),

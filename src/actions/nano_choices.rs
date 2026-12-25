@@ -1,6 +1,7 @@
 use laravel::model::create;
 use serde::Serialize;
 
+use crate::actions::mail::others;
 use crate::models::{ApprovalMode, Nano, NanoChoice, Notify, Person};
 
 /// What a person chose for a nano. An empty mode or model follows their account.
@@ -27,12 +28,16 @@ pub struct Card<'a> {
     choice: Choice,
     /// To say which texts someone looked at.
     text_version: String,
+    /// Nothing if there's no mailbox.
+    mail: Option<others::Shown>,
 }
 
 pub async fn card(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Card<'_>> {
+    let person = person.into();
     let choice = of(nano, person).await?;
 
     Ok(Card {
+        mail: others::shown(nano, person).await?,
         text_version: nano.text_version(),
         nano,
         choice,

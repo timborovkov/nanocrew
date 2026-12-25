@@ -36,7 +36,7 @@ export default function NanoVoice({ nano }: { nano: Nano }) {
     const model = speaker?.model ?? DEVICE;
     const own = speaker ? aloud.voice : aloud.device_voice;
 
-    function save(changes: Partial<Nano>, told?: string) {
+    function save(changes: Partial<Omit<Nano, 'mail'>>, told?: string) {
         setProblem(undefined);
         inTurn((done) =>
             router.patch(

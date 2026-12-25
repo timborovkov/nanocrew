@@ -13,6 +13,7 @@ import {
     InfinityIcon,
     ListIcon,
     PaperclipIcon,
+    MailIcon,
     PhoneIcon,
     PlugIcon,
     SearchIcon,
@@ -49,6 +50,8 @@ import type { Question, Service, ToolUse } from '@/lib/types';
 
 const ICONS: Record<string, LucideIcon> = {
     place_call: PhoneIcon,
+    read_mail: MailIcon,
+    answer_mail: MailIcon,
     run_command: SquareTerminalIcon,
     check_command: SquareTerminalIcon,
     stop_command: SquareTerminalIcon,
