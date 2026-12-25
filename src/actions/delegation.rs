@@ -13,7 +13,8 @@ use crate::actions::{
     waiting,
 };
 use crate::models::{
-    ApprovalMode, ChatId, Exchange, ExchangeStatus, Group, Nano, OnBehalf, Pause, Person, Run, RunStatus, Trigger,
+    ApprovalMode, ChatId, Exchange, ExchangeStatus, Group, GroupMessage, Nano, OnBehalf, Pause, Person, Run, RunStatus,
+    Trigger,
 };
 use crate::services::runner::Runner;
 
@@ -23,6 +24,10 @@ pub const MAX_DEPTH: u32 = 4;
 /// How often nanos can write to each other because of one request from the owner, with or without an
 /// answer. Enough for one that leads a team, and few enough that two can't keep each other going.
 pub const MAX_ASKS: u64 = 40;
+
+/// How often nanos can get a turn in a group because another one named them there, for one message from the
+/// owner. Every turn costs something, and two that talk to each other wouldn't stop by themselves.
+pub const MAX_MENTIONS: u64 = 10;
 
 const MAX_ANSWER_CHARS: usize = 8_000;
 
@@ -183,6 +188,80 @@ pub async fn ask(
     Ok(exchange)
 }
 
+/// Give a nano a turn in a group, because the one that `run` belongs to named it there in `message`. Call it in
+/// the transaction that ends the run.
+///
+/// It's an exchange that nobody waits for, so all that goes along with a request goes along with this too, also
+/// to whatever the nano sets off.
+pub async fn mention(
+    asker: &Nano,
+    run: &Run,
+    asked: &Nano,
+    message: &GroupMessage,
+    mark: &Mark,
+) -> laravel::Result<Aftermath> {
+    let person = Person::from(run);
+    let exchange = create!(Exchange {
+        user_id: person.id(),
+        chain: run.chain.as_str(),
+        parent_id: run.exchange_id,
+        asker_id: Some(asker.id),
+        asker_name: asker.name.as_str(),
+        asked_id: Some(asked.id),
+        asked_name: asked.name.as_str(),
+        group_id: run.group_id,
+        // They stay in the same chat, and `MAX_MENTIONS` ends it...
+        depth: run.depth,
+        mode: approvals::mode(asker, person, Some(run)).await?,
+        awaits_answer: false,
+        status: ExchangeStatus::Open,
+        request: message.text.as_str(),
+    })
+    .await?;
+    let place = Place {
+        chain: run.chain.clone(),
+        depth: run.depth,
+        group_id: run.group_id,
+        group_message_id: Some(message.id),
+        may_pass: true,
+        exchange_id: Some(exchange.id),
+        ..Place::default()
+    };
+    let mut turn = runs::add(asked, person, Trigger::Mention, &message.text, place).await?;
+    marks::give(&mut turn, mark).await?;
+
+    Ok(Aftermath::waking(asked.clone()))
+}
+
+/// How many more turns nanos can give each other in a group for one request.
+pub async fn mentions_left(chain: &str) -> laravel::Result<usize> {
+    let given = Run::query()
+        .filter(Run::chain.eq(chain))
+        .filter(Run::trigger.eq(Trigger::Mention))
+        .count()
+        .await?;
+    let left = MAX_MENTIONS
+        .saturating_sub(given)
+        .min(MAX_ASKS.saturating_sub(written(chain).await?));
+
+    Ok(usize::try_from(left)?)
+}
+
+/// Close what named a nano in a group, because these turns of it end before they began.
+pub async fn close_mentions(runs: &[Run]) -> laravel::Result<()> {
+    let ids: Vec<u64> = runs.iter().filter_map(|run| run.exchange_id).collect();
+
+    Exchange::query()
+        .filter(Exchange::id.is_in(ids))
+        .filter(Exchange::status.eq(ExchangeStatus::Open))
+        .filter(Exchange::awaits_answer.eq(false))
+        .update()
+        .status(ExchangeStatus::Stopped)
+        .await?;
+
+    Ok(())
+}
+
 /// The run a nano asks from and the nano it asks, if it may.
 async fn may_ask(asker: &Nano, run_id: u64, asked_id: u64) -> laravel::Result<(Run, Nano)> {
     let run = shared_files::still_running(run_id).await?;
@@ -335,7 +414,7 @@ pub async fn vouched_request(run: &Run) -> laravel::Result<Option<String>> {
 pub async fn brought(exchange_id: u64) -> laravel::Result<Option<Run>> {
     Run::query()
         .filter(Run::exchange_id.eq(exchange_id))
-        .filter(Run::trigger.eq(Trigger::Request))
+        .filter(Run::trigger.is_in([Trigger::Request, Trigger::Mention]))
         .first()
         .await
 }
@@ -685,18 +764,26 @@ pub async fn goes_on(chain: &str) -> laravel::Result<bool> {
         .any(|exchange| exchange.is_none_or(|id| !apart.contains(&id))))
 }
 
-/// The exchanges of a chain that nobody waits for, with all they led to.
+/// The exchanges of a chain that nobody waits for, with all they led to. A nano that's named in a group goes on
+/// with the same conversation, so that isn't apart.
 async fn told_apart(chain: &str) -> laravel::Result<BTreeSet<u64>> {
     let exchanges = Exchange::query()
         .filter(Exchange::chain.eq(chain))
         .order_by(Exchange::id.asc())
         .get()
         .await?;
+    let in_group = Run::query()
+        .filter(Run::chain.eq(chain))
+        .filter(Run::trigger.eq(Trigger::Mention))
+        .pluck(Run::exchange_id)
+        .await?;
     let mut apart = BTreeSet::new();
 
     // Each comes after the one it was part of...
     for exchange in exchanges {
-        if !exchange.awaits_answer || exchange.parent_id.is_some_and(|id| apart.contains(&id)) {
+        let is_told = !exchange.awaits_answer && !in_group.contains(&Some(exchange.id));
+
+        if is_told || exchange.parent_id.is_some_and(|id| apart.contains(&id)) {
             apart.insert(exchange.id);
         }
     }

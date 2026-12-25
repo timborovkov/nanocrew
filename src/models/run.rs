@@ -222,6 +222,8 @@ pub enum Trigger {
     Recovery,
     /// The owner wrote in a group.
     Group,
+    /// Another nano named it in a group.
+    Mention,
     /// Someone's linked address sent a mail. It's proven to be from there, but it can hold anyone's words.
     Mail,
     /// Someone's linked number sent a text message, or someone who made it look like that.
@@ -259,6 +261,7 @@ impl Trigger {
             Self::Recovery
             | Self::Mail
             | Self::Sms
+            | Self::Mention
             | Self::Request
             | Self::Answer
             | Self::Routine
@@ -277,6 +280,7 @@ impl Trigger {
             Self::Message
             | Self::Recovery
             | Self::Group
+            | Self::Mention
             | Self::Request
             | Self::Answer
             | Self::Routine

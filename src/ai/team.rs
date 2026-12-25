@@ -128,6 +128,19 @@ impl Team {
                 },
                 others.join(", "),
             ));
+
+            if !others.is_empty() {
+                guide.push_str(&format!(
+                    " To have another nano here answer you, write its name with an @ in your final reply, such as \
+                     @{}. It then gets a turn in this group and reads what was said. Without the @ it only reads your \
+                     words the next time someone wants something from it. So when your owner wants you to talk to each \
+                     other, name who should go on. Don't name anyone only to agree, thank or report, because every turn \
+                     costs something, and one message from your owner allows {} of them. ask_nano and tell_nano reach a \
+                     nano in its own chat instead.",
+                    others[0],
+                    delegation::MAX_MENTIONS,
+                ));
+            }
         }
 
         guide

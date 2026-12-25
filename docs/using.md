@@ -34,6 +34,7 @@ Click its picture in its Profile, or while you make a new one.
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/group-dark.webp"><img src="images/group-light.webp" alt="A group chat about a gift box. Scout finds the cheapest box, Ledger works out the cost, and Pip writes a line for the shop when Jonas asks." width="480"></picture>
 
 - Put up to ten in a group chat, and mention the ones you want an answer from.
+    - Nanos there can mention each other too, so you can have them discuss something. Whoever is mentioned gets a turn, and may stay quiet if it has nothing to add. One message from you allows up to ten of these turns, and each costs as much as any other answer. Then the chat says so, and your next message starts over. Stop ends the whole discussion.
 - They ask each other for help, or just pass something on.
 - **A nano can lead a team.** Pick Manager under New nano, or ask any nano to get you some help. It can make other nanos and write their instructions, change them, stop them, and archive or restore them. When it asks you first, the card shows exactly what would change. The chat has a link to each nano it made.
     - One message from you can lead to ten new nanos, and to 40 messages between nanos. If they reach that, the chat says so, and your next message starts over.
