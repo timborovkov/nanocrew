@@ -1,5 +1,6 @@
 //! Speaking to nanos: who listens, where that sends someone's voice, and what it costs them.
 
+use std::collections::HashMap;
 use std::time::Instant;
 
 use laravel::config::ai::{Ai, ProviderConfig};
@@ -14,6 +15,7 @@ use crate::models::{ListedModel, Listens, ModelConnection, Provider, Purpose, Us
 use crate::services::feed::Feed;
 use crate::services::providers::Access;
 use crate::services::voice::listen::{self, Sound};
+use crate::services::voice::{Turn, elsewhere};
 
 /// Which provider listens if someone has several and picked none. Gemini is last, because without a
 /// paid account, Google may use what it hears to improve its products.
@@ -35,11 +37,13 @@ pub struct Card {
 /// A model that listens, and who gets the sound.
 #[derive(Serialize)]
 pub struct Listener {
-    /// Changes when the sound would go somewhere else.
+    /// Changes when the sound would go somewhere else, or through someone else's account.
     pub id: String,
     pub provider: Provider,
-    /// The provider's name, or the host of their own server.
+    /// The provider's name, or the host if it's not the provider's own.
     pub label: String,
+    /// Whether it's that host.
+    pub is_elsewhere: bool,
     pub model: String,
     /// The model's name for people.
     pub name: String,
@@ -52,10 +56,11 @@ pub struct Listener {
 }
 
 /// Why nothing was written down, for whoever spoke.
-#[derive(Debug)]
 pub enum Unheard {
+    /// They don't know yet that this is who gets it.
+    Moved(Box<Listener>),
     /// Trying again won't help before they changed something.
-    NotSetUp(&'static str),
+    NotSetUp(String),
     Failed(String),
 }
 
@@ -118,14 +123,21 @@ pub async fn send_at_once(user: &User, sends: bool) -> laravel::Result<()> {
 
 /// Have what someone said written down. It costs whoever speaks, never anyone else. `told` is where they
 /// just read that their voice goes, if they didn't know before.
-pub async fn hear(user: &User, sound: Sound, told: Option<&str>) -> laravel::Result<Result<String, Unheard>> {
+pub async fn hear(
+    user: &User,
+    sound: Sound,
+    told: Option<&str>,
+    turn: Turn,
+) -> laravel::Result<Result<String, Unheard>> {
     let choice = saved(user.id).await?;
     let Some(listener) = listener(user, choice.as_ref()).await? else {
-        return Ok(Err(Unheard::NotSetUp(if choice.as_ref().and_then(gone).is_some() {
+        let reason = if choice.as_ref().and_then(gone).is_some() {
             "The model you picked for dictation is gone. Pick another one in Settings, under Voice."
         } else {
             "Nothing you connected can listen. Choose something in Settings, under Voice."
-        })));
+        };
+
+        return Ok(Err(Unheard::NotSetUp(reason.to_owned())));
     };
 
     if told == Some(listener.id.as_str()) {
@@ -136,21 +148,19 @@ pub async fn hear(user: &User, sound: Sound, told: Option<&str>) -> laravel::Res
         })
         .await?;
     } else if choice.and_then(|choice| choice.told).as_ref() != Some(&listener.id) {
-        return Ok(Err(Unheard::NotSetUp(
-            "Your voice would go somewhere else now, so it wasn't sent. Load the page again to see where.",
-        )));
+        return Ok(Err(Unheard::Moved(Box::new(listener))));
     }
 
-    let Some((access, base)) = listener.access().await? else {
-        return Ok(Err(Unheard::NotSetUp(
-            "That connection doesn't work any more. Check it in Settings, under Models.",
-        )));
+    let (access, base) = match listener.access().await? {
+        Ok(access) => access,
+        Err(reason) => return Ok(Err(Unheard::NotSetUp(reason))),
     };
 
     let user_id = user.id;
 
     // Its own task, because closing the page wouldn't take back what the provider charges for...
     task::spawn(async move {
+        let _turn = turn;
         let started = Instant::now();
         let heard = listen::hear(&access, &base, &listener.model, sound).await;
         tracing::debug!(
@@ -165,7 +175,7 @@ pub async fn hear(user: &User, sound: Sound, told: Option<&str>) -> laravel::Res
             Err(reason) => return Ok(Err(Unheard::Failed(reason))),
         };
 
-        let record = create!(UsageRecord {
+        let saved = create!(UsageRecord {
             user_id: user_id,
             nano_id: None::<u64>,
             nano_name: "",
@@ -183,8 +193,13 @@ pub async fn hear(user: &User, sound: Sound, told: Option<&str>) -> laravel::Res
             // The price list only knows tokens...
             price_after: None::<laravel::time::Timestamp>,
         })
-        .await?;
-        laravel::resolve::<Feed>().await?.person_changed(&record);
+        .await;
+
+        match saved {
+            Ok(record) => laravel::resolve::<Feed>().await?.person_changed(&record),
+            // They'd have to say it all again...
+            Err(error) => laravel::report(error),
+        }
 
         Ok(Ok(heard.text))
     })
@@ -248,20 +263,30 @@ async fn listener(user: &User, choice: Option<&VoiceChoice>) -> laravel::Result<
     }
 
     let connections = models::connections(user.id).await?;
+    // Two at the same provider differ in it...
+    let labels: HashMap<_, _> = models::group(&connections)
+        .into_iter()
+        .map(|group| (group.connection_id, group.label))
+        .collect();
+    let through = |connection: &ModelConnection, model: &str, picked| {
+        let label = labels.get(&connection.id).cloned().unwrap_or_default();
+
+        Listener::through(connection.clone(), label, model, picked)
+    };
     let picked = choice.and_then(|choice| choice.listen_connection_id.zip(choice.listen_model.as_ref()));
 
     if let Some((id, model)) = picked {
         return Ok(connections
-            .into_iter()
+            .iter()
             .find(|connection| connection.id == id)
-            .map(|connection| Listener::through(connection, model, true)));
+            .map(|connection| through(connection, model, true)));
     }
 
     for provider in ORDER {
         let found = connections.iter().find(|connection| connection.provider == provider);
 
         if let (Some(connection), Some(model)) = (found, listen::usual_model(provider)) {
-            return Ok(Some(Listener::through(connection.clone(), &model.id, false)));
+            return Ok(Some(through(connection, &model.id, false)));
         }
     }
 
@@ -270,15 +295,21 @@ async fn listener(user: &User, choice: Option<&VoiceChoice>) -> laravel::Result<
         return Ok(None);
     }
 
-    let on_server = ORDER
-        .into_iter()
-        .find(|provider| server_access(*provider).is_some())
-        .and_then(|provider| Some((provider, listen::usual_model(provider)?)));
+    let on_server = ORDER.into_iter().find_map(|provider| {
+        let (access, base) = server_access(provider)?;
 
-    Ok(on_server.map(|(provider, model)| Listener {
-        id: format!("{}/{}", provider.label(), model.id),
+        Some((provider, elsewhere(&access, &base), listen::usual_model(provider)?))
+    });
+
+    Ok(on_server.map(|(provider, host, model)| Listener {
+        id: format!(
+            "server/{}/{}",
+            host.as_deref().unwrap_or_else(|| provider.label()),
+            model.id
+        ),
         provider,
-        label: provider.label().to_owned(),
+        is_elsewhere: host.is_some(),
+        label: host.unwrap_or_else(|| provider.label().to_owned()),
         model: model.id,
         name: model.name,
         connection_id: None,
@@ -288,15 +319,19 @@ async fn listener(user: &User, choice: Option<&VoiceChoice>) -> laravel::Result<
 }
 
 impl Listener {
-    fn through(connection: ModelConnection, model: &str, picked: bool) -> Self {
-        let label = models::label(&connection);
+    fn through(connection: ModelConnection, label: String, model: &str, picked: bool) -> Self {
+        let place = connection
+            .address
+            .as_deref()
+            .unwrap_or_else(|| connection.provider.label());
         let name = listen::usual_model(connection.provider)
             .filter(|usual| usual.id == model)
             .map_or_else(|| model.to_owned(), |usual| usual.name);
 
         Self {
-            id: format!("{}/{model}", connection.address.as_deref().unwrap_or(&label)),
+            id: format!("{}/{place}/{model}", connection.id),
             provider: connection.provider,
+            is_elsewhere: connection.provider == Provider::Compatible,
             label,
             model: model.to_owned(),
             name,
@@ -306,15 +341,15 @@ impl Listener {
         }
     }
 
-    /// The key and where to use it, or nothing if they can't be used any more.
-    async fn access(&self) -> laravel::Result<Option<(Access, String)>> {
+    /// The key and where to use it, or why they can't be used any more.
+    async fn access(&self) -> laravel::Result<Result<(Access, String), String>> {
         let Some(connection) = &self.connection else {
-            return Ok(server_access(self.provider));
+            return Ok(server_access(self.provider).ok_or_else(|| "The server's key is gone.".to_owned()));
         };
 
-        let access = chosen_model::access(connection).await?.ok();
+        let access = chosen_model::access(connection).await?;
 
-        Ok(access.map(|access| {
+        Ok(access.map_err(|refusal| refusal.message).map(|access| {
             let base = access.base();
 
             (access, base)

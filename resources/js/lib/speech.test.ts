@@ -16,6 +16,7 @@ const voice: Voice = {
     listener: {
         id: 'OpenRouter/openai/gpt-transcribe',
         provider: 'open_router',
+        is_elsewhere: false,
         label: 'OpenRouter',
         model: 'openai/gpt-transcribe',
         name: 'OpenAI: GPT Transcribe',

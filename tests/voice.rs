@@ -2,13 +2,18 @@
 
 use app::actions::{models, usage, voice};
 use app::models::{ListedModel, Listens, ModelConnection, Provider, Purpose, UsageRecord, User};
+use laravel::db;
 use laravel::http::client::{self, Attachment, FakeResponse, HttpFake, Request};
+use laravel::model::create;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::Value;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::sync::watch;
 
 const OPENROUTER: &str = "https://openrouter.ai/api/v1/audio/transcriptions";
-const OPENROUTER_ID: &str = "OpenRouter/openai/gpt-transcribe";
+const OPENROUTER_ID: &str = "1/OpenRouter/openai/gpt-transcribe";
 
 /// The start of what Chrome records.
 const WEBM: &[u8] = &[
@@ -49,6 +54,10 @@ fn with_a_shared_server_key() -> Application {
     ])
 }
 
+fn with_the_servers_openai_key() -> Application {
+    app(&[("OPENAI_API_KEY", "sk-server")])
+}
+
 async fn connect(user: &User, provider: Provider) -> laravel::Result<ModelConnection> {
     let user_id = user.id;
 
@@ -78,6 +87,62 @@ async fn say(app: &Application, user: &User, sound: &[u8], told: Option<&str>) -
         .form(form)
         .attach("sound", Attachment::from_data(sound.to_vec(), "sound.bin"))
         .await
+}
+
+/// A server of someone's own on this computer. It answers everything with `answer`, once `open` says so,
+/// and says which paths it was asked for.
+struct Own {
+    address: String,
+    asked: watch::Receiver<Vec<String>>,
+    open: watch::Sender<bool>,
+}
+
+async fn own_server(answer: &'static str) -> laravel::Result<Own> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let address = format!("http://{}/v1", listener.local_addr()?);
+    let (ask, asked) = watch::channel(Vec::new());
+    let (open, _) = watch::channel(true);
+    let gate = open.clone();
+
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let (ask, mut gate) = (ask.clone(), gate.subscribe());
+
+            tokio::spawn(async move {
+                let mut request = Vec::new();
+
+                // Its last part ends with the boundary and two dashes...
+                while !request.ends_with(b"--\r\n") && stream.read_buf(&mut request).await.unwrap_or_default() > 0 {}
+
+                let line = String::from_utf8_lossy(&request);
+                let path = line.split(' ').nth(1).unwrap_or_default().to_owned();
+                ask.send_modify(|asked| asked.push(path));
+
+                let _ = gate.wait_for(|open| *open).await;
+                let _ = stream.write_all(answer.as_bytes()).await;
+            });
+        }
+    });
+
+    Ok(Own { address, asked, open })
+}
+
+const HELLO: &str = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 16\r\nconnection: close\r\n\r\n{\"text\":\"Hello\"}";
+
+/// Someone whose own server listens.
+async fn listening_at(user: &User, address: &str) -> laravel::Result<String> {
+    let connection = create!(ModelConnection {
+        user: user,
+        provider: Provider::Compatible,
+        address: address,
+        models: Vec::new(),
+        checked: false,
+        version: "1",
+    })
+    .await?;
+    voice::pick(user, Some((connection.id, "whisper".to_owned()))).await?;
+
+    Ok(voice::card(user).await?.listener.expect("a listener").id)
 }
 
 fn hears(place: &str, answer: Value) -> HttpFake {
@@ -139,7 +204,7 @@ async fn nothing_is_sent_before_they_know_where_it_goes(app: Application) -> lar
     let (user, _) = someone_with(Provider::OpenRouter).await?;
     let http = hears(OPENROUTER, json!({ "text": "Hello" }));
 
-    for told in [None, Some("OpenAI/gpt-transcribe")] {
+    for told in [None, Some("server/openai.test/gpt-transcribe")] {
         say(&app, &user, WEBM, told).await.assert_status(409);
     }
 
@@ -290,12 +355,14 @@ async fn the_servers_key_only_listens_to_whoever_pays_for_it(app: Application) -
     );
 
     assert!(voice::card(&other).await?.listener.is_none());
-    say(&app, &other, WEBM, Some("OpenAI/gpt-transcribe"))
+    say(&app, &other, WEBM, Some("server/openai.test/gpt-transcribe"))
         .await
         .assert_status(409);
     assert!(http.sent().is_empty());
 
-    say(&app, &owner, WEBM, Some("OpenAI/gpt-transcribe")).await.assert_ok();
+    say(&app, &owner, WEBM, Some("server/openai.test/gpt-transcribe"))
+        .await
+        .assert_ok();
     assert_eq!(http.sent()[0].header("authorization"), Some("Bearer sk-server"));
 
     Ok(())
@@ -379,7 +446,7 @@ async fn nobody_else_listens_when_a_pick_is_gone(app: Application) -> laravel::R
     assert!(card.listener.is_none());
     assert_eq!(card.gone.as_deref(), Some("openai/whisper-large-v3"));
 
-    let response = say(&app, &user, WEBM, Some("OpenAI/gpt-transcribe")).await;
+    let response = say(&app, &user, WEBM, Some("server/openai.test/gpt-transcribe")).await;
     response.assert_status(409);
     assert!(response.json()["message"].to_string().contains("is gone"));
 
@@ -454,6 +521,227 @@ async fn dictating_shows_up_in_what_was_used(app: Application) -> laravel::Resul
     assert_eq!((report.nanos[0].id, report.nanos[0].name.as_str()), (None, "Dictation"));
     assert_eq!((report.totals.seconds, report.totals.unpriced), (60, 0));
     assert!(report.nano_choices.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test(app = with_a_server_key)]
+async fn a_key_for_somewhere_else_says_where(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let _http = hears(
+        "https://openai.test/v1/audio/transcriptions",
+        json!({ "text": "Hello" }),
+    );
+
+    let listener = voice::card(&user).await?.listener.expect("a listener");
+    assert_eq!(listener.label, "openai.test");
+    assert!(listener.id.contains("openai.test"), "{}", listener.id);
+
+    say(&app, &user, WEBM, Some(&listener.id)).await.assert_ok();
+    let used = UsageRecord::query().first_or_fail().await?;
+    assert_eq!(used.cost, None, "nobody knows what they charge there");
+
+    Ok(())
+}
+
+#[laravel::test(app = with_the_servers_openai_key)]
+async fn another_key_at_the_same_provider_is_somewhere_else(_app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let id = async || {
+        voice::card(&user)
+            .await
+            .map(|card| card.listener.expect("a listener").id)
+    };
+
+    let of_server = id().await?;
+    let first = connect(&user, Provider::OpenAi).await?;
+    let of_first = id().await?;
+    let second = connect(&user, Provider::OpenAi).await?;
+    voice::pick(&user, Some((second.id, "gpt-transcribe".to_owned()))).await?;
+    let of_second = id().await?;
+    voice::pick(&user, Some((first.id, "gpt-transcribe".to_owned()))).await?;
+
+    assert_ne!(of_server, of_first, "someone else pays");
+    assert_ne!(of_first, of_second);
+    assert_eq!(id().await?, of_first);
+
+    Ok(())
+}
+
+#[laravel::test(app = without_keys)]
+async fn a_recording_does_not_follow_a_provider_elsewhere(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = own_server(
+        "HTTP/1.1 307 Temporary Redirect\r\nlocation: /elsewhere\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+    )
+    .await?;
+    let id = listening_at(&user, &server.address).await?;
+
+    say(&app, &user, WEBM, Some(&id)).await.assert_status(502);
+    assert_eq!(*server.asked.borrow(), ["/v1/audio/transcriptions"]);
+
+    Ok(())
+}
+
+#[laravel::test(app = without_keys)]
+async fn only_whoever_set_it_up_can_use_a_server_next_to_it(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let other = User::factory().create().await?;
+    let server = own_server(HELLO).await?;
+
+    let id = listening_at(&owner, &server.address).await?;
+    say(&app, &owner, WEBM, Some(&id)).await.assert_ok();
+
+    let id = listening_at(&other, &server.address).await?;
+    let response = say(&app, &other, WEBM, Some(&id)).await;
+    response.assert_status(409);
+    assert_eq!(
+        response.json()["message"],
+        "Only the person who set up Nanocrew can use an address on its own network."
+    );
+    assert_eq!(server.asked.borrow().len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test(app = without_keys)]
+async fn one_person_can_not_have_many_written_down_at_once(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let other = User::factory().create().await?;
+    let server = own_server(HELLO).await?;
+    let id = listening_at(&user, &server.address).await?;
+    server.open.send_replace(false);
+
+    let others = async {
+        let mut asked = server.asked.clone();
+        asked.wait_for(|asked| asked.len() == 2).await.expect("two requests");
+
+        let third = say(&app, &user, WEBM, Some(&id)).await;
+        third.assert_status(429);
+        assert!(third.json()["message"].to_string().contains("last recording"));
+
+        // It's not about anyone else...
+        say(&app, &other, WEBM, None).await.assert_status(409);
+        server.open.send_replace(true);
+
+        Ok::<_, laravel::Error>(())
+    };
+    let (first, second, others) = tokio::join!(
+        say(&app, &user, WEBM, Some(&id)),
+        say(&app, &user, WEBM, Some(&id)),
+        others
+    );
+    others?;
+    first.assert_ok();
+    second.assert_ok();
+
+    say(&app, &user, WEBM, Some(&id)).await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test(app = without_keys)]
+async fn too_much_sound_is_refused(app: Application) -> laravel::Result<()> {
+    let (user, _) = someone_with(Provider::OpenRouter).await?;
+    let http = hears(OPENROUTER, json!({ "text": "Hello" }));
+    let sized = |megabytes: usize| {
+        let mut sound = WEBM.to_vec();
+        sound.resize(megabytes * 1024 * 1024, 1);
+        sound
+    };
+
+    say(&app, &user, &sized(15), None).await.assert_status(413);
+    // Not told yet, but the size is fine...
+    say(&app, &user, &sized(13), None).await.assert_status(409);
+    assert!(http.sent().is_empty());
+
+    Ok(())
+}
+
+#[laravel::test(app = without_keys)]
+async fn nobody_can_dictate_without_a_break(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    for _ in 0..20 {
+        say(&app, &user, WEBM, None).await.assert_status(409);
+    }
+
+    say(&app, &user, WEBM, None).await.assert_status(429);
+
+    Ok(())
+}
+
+#[laravel::test(app = without_keys)]
+async fn a_length_is_never_longer_than_a_recording_can_be(app: Application) -> laravel::Result<()> {
+    let (user, _) = someone_with(Provider::OpenRouter).await?;
+    let id = voice::card(&user).await?.listener.expect("a listener").id;
+    let _http = hears(OPENROUTER, json!({ "text": "Hello" }));
+
+    app.post("/dictation")
+        .acting_as(&user)
+        .form([("seconds", "4000000000"), ("told", &id)])
+        .attach("sound", Attachment::from_data(WEBM.to_vec(), "sound.bin"))
+        .await
+        .assert_ok();
+
+    assert_eq!(UsageRecord::query().first_or_fail().await?.seconds, Some(600));
+
+    Ok(())
+}
+
+/// The other requests give up after half a minute.
+#[ignore = "takes more than half a minute"]
+#[laravel::test(app = without_keys)]
+async fn a_slow_model_gets_its_time(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = own_server(HELLO).await?;
+    let id = listening_at(&user, &server.address).await?;
+    server.open.send_replace(false);
+
+    let (response, ()) = tokio::join!(say(&app, &user, WEBM, Some(&id)), async {
+        tokio::time::sleep(std::time::Duration::from_secs(35)).await;
+        server.open.send_replace(true);
+    });
+    response.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test(app = without_keys)]
+async fn the_words_come_back_even_if_nobody_can_count_them(app: Application) -> laravel::Result<()> {
+    let (user, _) = someone_with(Provider::OpenRouter).await?;
+    let id = voice::card(&user).await?.listener.expect("a listener").id;
+    let _http = hears(OPENROUTER, json!({ "text": "Hello" }));
+    db::query!("DROP TABLE usage_records").statement().await?;
+
+    let response = say(&app, &user, WEBM, Some(&id)).await;
+    response.assert_ok();
+    assert_eq!(response.json()["text"], "Hello");
+
+    Ok(())
+}
+
+#[laravel::test(app = without_keys)]
+async fn no_file_is_left_while_a_model_listens(app: Application) -> laravel::Result<()> {
+    let (user, _) = someone_with(Provider::OpenRouter).await?;
+    let id = voice::card(&user).await?.listener.expect("a listener").id;
+    let sound = [WEBM, format!("only here {}", laravel::str::random(24)).as_bytes()].concat();
+    let look_for = sound.clone();
+    let _http = client::fake()
+        .with(OPENROUTER, move |_: &Request| {
+            let is_there = std::fs::read_dir(std::env::temp_dir())
+                .expect("a folder")
+                .flatten()
+                .filter(|file| file.file_name().to_string_lossy().starts_with("laravel-upload-"))
+                .any(|file| std::fs::read(file.path()).is_ok_and(|bytes| bytes == look_for));
+
+            client::response().json(json!({ "text": if is_there { "still there" } else { "gone" } }))
+        })
+        .prevent_stray_requests();
+
+    let response = say(&app, &user, &sound, Some(&id)).await;
+    response.assert_ok();
+    assert_eq!(response.json()["text"], "gone");
 
     Ok(())
 }

@@ -39,6 +39,8 @@ export interface Listener {
     provider: Provider;
     /** The provider's name, or the host of their own server. */
     label: string;
+    /** Whether that's a host nobody here knows anything about. */
+    is_elsewhere: boolean;
     model: string;
     name: string;
     /** Empty for the server's own key. */

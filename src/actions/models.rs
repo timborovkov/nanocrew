@@ -137,7 +137,7 @@ pub async fn connections(user_id: u64) -> laravel::Result<Vec<ModelConnection>> 
         .await
 }
 
-pub fn label(connection: &ModelConnection) -> String {
+fn label(connection: &ModelConnection) -> String {
     let host = connection
         .address
         .as_deref()

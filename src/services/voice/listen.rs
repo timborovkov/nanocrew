@@ -11,7 +11,9 @@ use laravel::http::client::{self, Attachment, PendingRequest};
 use laravel::time::ToSpan;
 use serde_json::{Value, json};
 
+use super::elsewhere;
 use crate::models::{ListedModel, Provider};
+use crate::services::addresses::{NEEDS_HTTPS, NOT_YOURS};
 use crate::services::providers::{Access, OPENROUTER, blames_the_key, is_model_id};
 
 /// The least that any of the providers takes. Gemini counts it after encoding, which adds a third.
@@ -133,17 +135,17 @@ pub struct Heard {
 /// Have a model write down what's said, or say why that didn't work. It's asked once, and no other
 /// provider gets the sound instead. `base` is where the provider is.
 pub async fn hear(access: &Access, base: &str, model: &str, sound: Sound) -> Result<Heard, String> {
-    let name = access.provider.label();
+    let host = elsewhere(access, base);
+    let name = host.as_deref().unwrap_or_else(|| access.provider.label());
     let said = sound.seconds;
     let request = access.sign(ask(access.provider, base, model, sound));
 
-    let (status, body) = tokio::time::timeout(TIMEOUT, send(request))
+    let (status, body) = tokio::time::timeout(TIMEOUT, send(name, request))
         .await
-        .map_err(|_| format!("{name} took too long to answer."))?
-        .map_err(|why| format!("{name} {why}"))?;
+        .map_err(|_| format!("{name} took too long to answer."))??;
 
     if !(200..300).contains(&status) {
-        return Err(refused(access, status, &body));
+        return Err(refused(name, access.provider, status, &body));
     }
 
     let answer: Value = serde_json::from_slice(&body).map_err(|_| unreadable(name))?;
@@ -164,7 +166,10 @@ pub async fn hear(access: &Access, base: &str, model: &str, sound: Sound) -> Res
         cost: answer["usage"]["cost"]
             .as_f64()
             .filter(|cost| access.provider == Provider::OpenRouter && cost.is_finite() && *cost >= 0.0)
-            .or_else(|| Some(price(access.provider, model)? * f64::from(seconds?))),
+            .or_else(|| match host {
+                None => Some(price(access.provider, model)? * f64::from(seconds?)),
+                Some(_) => None,
+            }),
     })
 }
 
@@ -195,7 +200,7 @@ fn ask(provider: Provider, base: &str, model: &str, sound: Sound) -> PendingRequ
     }
 }
 
-async fn send(request: PendingRequest) -> Result<(u16, Vec<u8>), &'static str> {
+async fn send(name: &str, request: PendingRequest) -> Result<(u16, Vec<u8>), String> {
     let response = request
         .header("accept", "application/json")
         .timeout(90.seconds())
@@ -203,16 +208,26 @@ async fn send(request: PendingRequest) -> Result<(u16, Vec<u8>), &'static str> {
         .configure_transport(|transport| transport.redirect(Policy::none()))
         .stream()
         .await
-        .map_err(|_| "couldn't be reached.")?;
+        .map_err(|error| {
+            let reason = error.to_string();
+
+            match [NOT_YOURS, NEEDS_HTTPS]
+                .into_iter()
+                .find(|known| reason.contains(known))
+            {
+                Some(known) => known.to_owned(),
+                None => format!("{name} couldn't be reached."),
+            }
+        })?;
     let status = response.status().as_u16();
     let mut chunks = response.chunks();
     let mut body = Vec::new();
 
     while let Some(chunk) = chunks.next().await {
-        body.extend_from_slice(&chunk.map_err(|_| "broke off its answer.")?);
+        body.extend_from_slice(&chunk.map_err(|_| format!("{name} broke off its answer."))?);
 
         if body.len() > MAX_ANSWER_BYTES {
-            return Err("sent back too much.");
+            return Err(format!("{name} sent back too much."));
         }
     }
 
@@ -220,16 +235,14 @@ async fn send(request: PendingRequest) -> Result<(u16, Vec<u8>), &'static str> {
 }
 
 /// The provider's own words stay out of it, because they can hold the key or the speech.
-fn refused(access: &Access, status: u16, body: &[u8]) -> String {
-    let name = access.provider.label();
-
+fn refused(name: &str, provider: Provider, status: u16, body: &[u8]) -> String {
     match status {
         401 | 403 => format!("{name} didn't accept the key. Check it in Settings, under Models."),
         400 if blames_the_key(&String::from_utf8_lossy(body)) => {
             format!("{name} didn't accept the key. Check it in Settings, under Models.")
         }
         402 => format!("There's no credit left at {name}."),
-        404 if access.provider == Provider::OpenRouter => {
+        404 if provider == Provider::OpenRouter => {
             "OpenRouter doesn't have this model, or only from someone who may train on your voice. Choose another one \
              in Settings, under Voice."
                 .to_owned()
@@ -296,7 +309,7 @@ fn whole_seconds(value: &Value) -> Option<u32> {
 /// they hear.
 pub async fn openrouter_models() -> Option<Vec<ListedModel>> {
     let request = client::get(format!("{OPENROUTER}/models?output_modalities=transcription"));
-    let (_, body) = tokio::time::timeout(Duration::from_secs(15), send(request))
+    let (_, body) = tokio::time::timeout(Duration::from_secs(15), send(Provider::OpenRouter.label(), request))
         .await
         .ok()?
         .ok()
