@@ -15,7 +15,8 @@ COPY . .
 RUN cargo build --release --locked
 
 # SearXNG, for the search that works from the start. It's a program of its own under the AGPL, unchanged
-# but for its settings, so its licence and where it's from stay with it.
+# but for its settings, so its licence and where it's from stay with it. docker/search/update.sh changes
+# its version.
 # It would ask git for its version, which isn't there, so the version is written down.
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS search
 RUN apt-get update && apt-get install --yes --no-install-recommends python3 python3-venv
@@ -33,16 +34,14 @@ RUN mkdir /opt/searxng \
     && python3 -m compileall -q searx
 COPY docker/search/settings.yml docker/search/serve.sh /opt/searxng/
 
-FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS app
+# All but Nanocrew itself, so docker/search/test.sh can try the search without compiling it.
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime
 WORKDIR /app
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends ca-certificates python3 \
     && rm -rf /var/lib/apt/lists/*
 RUN useradd --system nanocrew && useradd --system searxng
 COPY --from=search /opt/searxng /opt/searxng
-COPY --from=server /app/target/release/nanocrew ./
-COPY --from=server /app/resources/views ./resources/views
-COPY --from=frontend /app/public ./public
 COPY docker/start.sh ./
 
 ENV APP_NAME=Nanocrew \
@@ -58,6 +57,11 @@ ENV APP_NAME=Nanocrew \
 
 # The database, uploads and APP_KEY are in /app/storage, so mount a volume there. It starts out empty.
 CMD ["./start.sh"]
+
+FROM runtime AS app
+COPY --from=server /app/target/release/nanocrew ./
+COPY --from=server /app/resources/views ./resources/views
+COPY --from=frontend /app/public ./public
 
 # For a machine with Docker. compose.yaml hands in that machine's socket.
 FROM app AS docker
