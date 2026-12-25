@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 
 import ArchivedNotice from '@/components/chat/ArchivedNotice';
+import CallCard from '@/components/chat/CallCard';
 import ChatHeader from '@/components/chat/ChatHeader';
 import Composer from '@/components/chat/Composer';
 import Conversation from '@/components/chat/Conversation';
@@ -104,6 +105,9 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
                     <ModelHint nano={nano} />
                     {chat.meetings.map((meeting) => (
                         <MeetingCard key={meeting.id} meeting={meeting} />
+                    ))}
+                    {chat.calls.map((call) => (
+                        <CallCard key={call.id} call={call} name={nano.name} />
                     ))}
                     {chat.goal && <GoalCard key={chat.goal.id} goal={chat.goal} />}
                     <MessageQueue

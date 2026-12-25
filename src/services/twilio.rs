@@ -158,13 +158,17 @@ impl Api {
         address.as_str().starts_with(&ours).then_some(address)
     }
 
-    async fn get(&self, path: &str, inputs: &[(&str, &str)]) -> Result<Value, Refusal> {
+    pub(super) fn number(&self) -> &str {
+        &self.keys.number
+    }
+
+    pub(super) async fn get(&self, path: &str, inputs: &[(&str, &str)]) -> Result<Value, Refusal> {
         let address = self.to(path, inputs)?;
 
         read(self.ask(client::get(address)).send().await)
     }
 
-    fn to(&self, path: &str, inputs: &[(&str, &str)]) -> Result<Url, Refusal> {
+    pub(super) fn to(&self, path: &str, inputs: &[(&str, &str)]) -> Result<Url, Refusal> {
         let mut address = Url::parse(&format!("{ADDRESS}/{}/{path}", self.keys.account)).map_err(|_| Refusal::Down)?;
 
         if !inputs.is_empty() {
@@ -174,14 +178,14 @@ impl Api {
         Ok(address)
     }
 
-    fn ask(&self, request: PendingRequest) -> PendingRequest {
+    pub(super) fn ask(&self, request: PendingRequest) -> PendingRequest {
         request
             .basic_auth(&self.keys.account, &self.keys.token)
             .timeout(TIMEOUT)
     }
 }
 
-fn read(response: Result<Response, client::Error>) -> Result<Value, Refusal> {
+pub(super) fn read(response: Result<Response, client::Error>) -> Result<Value, Refusal> {
     let response = response.map_err(|_| Refusal::Down)?;
     let answer = response.json::<Value>();
 

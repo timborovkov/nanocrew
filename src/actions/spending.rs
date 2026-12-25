@@ -12,7 +12,7 @@ use laravel::time::tz::Offset;
 use serde::Serialize;
 
 use crate::actions::devices::Login;
-use crate::actions::{delegation, goals, meetings, notices, spaces, usage};
+use crate::actions::{delegation, goals, meetings, notices, phone_calls, spaces, usage};
 use crate::ai::chosen_model;
 use crate::models::{Nano, NanoChoice, Notify, Person, Provider, User};
 use crate::services::feed::Feed;
@@ -237,7 +237,8 @@ pub async fn pause(user: &User) -> laravel::Result<()> {
 
     aftermath.carry_out().await?;
 
-    // Last, because it asks another server...
+    // Last, because they ask other servers...
+    phone_calls::hang_up_all_for(user.into()).await?;
     meetings::leave_all_for(user.into()).await
 }
 

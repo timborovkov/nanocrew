@@ -384,7 +384,7 @@ static DRAFT_VERSION: AtomicU64 = AtomicU64::new(1);
 
 /// A skill is its owner's, so its steps are too. Only whoever was offered an app can connect it, and the
 /// answer to that may say what they have connected. The steps of a subagent are for its person.
-const PERSONAL_TOOLS: [&str; 8] = [
+const PERSONAL_TOOLS: [&str; 9] = [
     "use_skill",
     "save_skill",
     "change_skill",
@@ -393,6 +393,7 @@ const PERSONAL_TOOLS: [&str; 8] = [
     "stop_subagent",
     "join_meeting",
     "leave_meeting",
+    "place_call",
 ];
 
 /// Whether everyone who uses a nano may see what one call was given and what came of it, and not only

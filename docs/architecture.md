@@ -120,6 +120,16 @@ A `Meeting` is saved before the service is asked, with a number that the service
 
 When a meeting is over, what was said becomes a file and a run of its own (`Trigger::Meeting`), in one transaction with the meeting's end. Such a run counts as from outside, because anyone there could have said anything. After that, `follow` deletes at the service what it kept, and tries again until that worked.
 
+## Phone calls
+
+Twilio rings the number, and once someone answers it opens a WebSocket to `/api/calls/line`. Anyone can open one there, so Twilio's has to name a call that's ringing, with a token that's good for one time. `services::calls::talk` then carries the sound between that line and a voice model at OpenRouter. It's one loop without a database, so it's tested with both sides made up.
+
+What the model said counts once Twilio says that it was played. Until then someone may have spoken over it, and the text says so. On hold nothing is played at all.
+
+A `PhoneCall` is saved before Twilio is asked. `LiveCalls` knows which ones this server is on, to pass on what their owner writes. `phone_calls::follow` looks after the others every five seconds: those that nobody answered, and those that a restart cut off. Like a meeting, a call that's over becomes a run of its own (`Trigger::Call`) with a file, and counts as from outside.
+
+`place_call` is the only tool with `Reach::SpeaksFor`, so its owner answers for each call, in every approval mode.
+
 ## Voice
 
 - What listens is worked out for every recording: the model someone picked, or else the first of their connections that can. If their pick is gone, nothing listens, because the sound would go to someone they didn't choose.

@@ -66,6 +66,10 @@ Give a nano work to do by itself, on up to five schedules each, or [when another
 
 Give a nano the link to a Zoom, Google Meet or Microsoft Teams meeting, and say what you want from it. It joins, listens, and writes the meeting up in your chat. Whoever installed Nanocrew has to [set this up](meetings.md) first.
 
+## Phone calls
+
+Say whom to call and what for, such as booking a table. The nano asks you before every call. Then you can read along, answer its questions and hang up. Whoever installed Nanocrew has to [set this up](calls.md) first.
+
 ## Artifacts
 
 Everything a nano makes for you to look at is an artifact. It opens beside the chat, and the Artifacts panel has all of them.

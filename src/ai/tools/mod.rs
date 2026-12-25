@@ -1,6 +1,7 @@
 pub mod apps;
 pub mod artifacts;
 pub mod browser;
+pub mod calls;
 pub mod desktop;
 pub mod files;
 pub mod goals;

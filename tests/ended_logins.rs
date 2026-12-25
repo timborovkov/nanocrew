@@ -830,6 +830,14 @@ async fn no_key_or_link_is_made_for_someone_who_is_logged_out_meanwhile() -> lar
             ("PUT", "/settings/search".to_owned(), json!({ "service": "keenable" })),
             (
                 "PUT",
+                "/settings/calls".to_owned(),
+                json!({
+                    "account": format!("AC{}", "0".repeat(32)), "token": "0".repeat(32), "number": "+4930111111",
+                    "allowed": "+49", "model": "openai/gpt-realtime-2.1", "most_minutes": 10, "most_a_day": 20,
+                }),
+            ),
+            (
+                "PUT",
                 "/settings/meetings".to_owned(),
                 json!({ "service": "recall", "key": "a-key-1234" }),
             ),
@@ -926,6 +934,10 @@ fn other_services() -> HttpFake {
         .with(
             "backboard.railway.com/*",
             json!({ "data": { "projectToken": { "environmentId": "one" } } }),
+        )
+        .with(
+            "api.twilio.com/*",
+            json!({ "incoming_phone_numbers": [{ "phone_number": "+4930111111", "capabilities": { "voice": true } }] }),
         )
         .with("telegram.test/*", |request: &client::Request| {
             let result = if request.url().ends_with("/getMe") {

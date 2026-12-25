@@ -273,6 +273,7 @@ pub fn name(question: &Question) -> String {
         "set_nano_aside" => return about_nano("Set aside", question),
         "bring_back_nano" => return about_nano("Bring back", question),
         "stop_nano" => return about_nano("Stop", question),
+        "place_call" => "Call someone on the phone",
         "give_files" => "Give files to others",
         "offer_app" => "Offer to connect an app",
         "use_skill" => "Load a skill",

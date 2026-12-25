@@ -1,0 +1,317 @@
+import { Head, router, useForm } from '@inertiajs/react';
+import { useState } from 'react';
+import type { FormEvent } from 'react';
+
+import Choice from '@/components/Choice';
+import ConfirmButton from '@/components/ConfirmButton';
+import { SecretField } from '@/components/connections/SecretFields';
+import Field from '@/components/Field';
+import SwitchField from '@/components/SwitchField';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { ifOffline } from '@/lib/saves';
+
+interface Setting {
+    account: string;
+    number: string;
+    allowed: string;
+    refused: string;
+    model: string;
+    most_minutes: number;
+    most_a_day: number;
+    shared: boolean;
+}
+
+interface Props {
+    /** Whether the nanos of whoever is looking can call people. */
+    is_on: boolean;
+    /** Only for whoever can change it. */
+    current: Setting | null;
+    models: { id: string; name: string }[];
+    /** Whether Twilio can reach this server. */
+    can_be_reached: boolean;
+    manages: boolean;
+}
+
+export default function Calls({
+    manages,
+    is_on: isOn,
+    can_be_reached: isReachable,
+    ...rest
+}: Props) {
+    return (
+        <section aria-labelledby="calls">
+            <Head title="Calls" />
+            <h2 id="calls" className="mb-1 text-heading3 font-medium">
+                Calls
+            </h2>
+            <p className="mb-4 text-body text-muted-foreground">
+                A nano can phone someone for you, such as a restaurant or a hotline. It asks you
+                before every call and says that it’s an AI. You read along, answer its questions and
+                can hang up. It takes a number at Twilio and a voice model from OpenRouter, and you
+                pay both by the minute.
+            </p>
+            {!manages && (
+                <p className="text-body">
+                    {isOn ? 'Your nanos can call people.' : 'Calls are off for your nanos.'} Whoever
+                    installed Nanocrew can change this.
+                </p>
+            )}
+            {manages && !isReachable && (
+                <p className="mb-4 rounded-xl border px-4 py-3 text-body">
+                    Twilio can’t reach this server yet. Its address, APP_URL, has to begin with
+                    https:// and work from the internet.
+                </p>
+            )}
+            {manages && <CallForm {...rest} />}
+        </section>
+    );
+}
+
+const NEW: Setting = {
+    account: '',
+    number: '',
+    allowed: '',
+    refused: '',
+    model: '',
+    most_minutes: 15,
+    most_a_day: 10,
+    shared: false,
+};
+
+function CallForm({ current, models }: Pick<Props, 'current' | 'models'>) {
+    const [offline, setOffline] = useState<string>();
+    const {
+        data,
+        setData,
+        transform,
+        put,
+        reset,
+        processing,
+        errors,
+        isDirty,
+        recentlySuccessful,
+    } = useForm({ ...NEW, model: models[0]?.id ?? '', ...current, token: '' });
+
+    function save(event: FormEvent) {
+        event.preventDefault();
+        setOffline(undefined);
+        transform((form) => ({
+            ...form,
+            token: form.token || null,
+            refused: form.refused || null,
+        }));
+        put('/settings/calls', {
+            preserveScroll: true,
+            ...ifOffline(setOffline),
+            onSuccess: () => reset('token'),
+        });
+    }
+
+    return (
+        <form onSubmit={save} className="space-y-4">
+            <AccountFields
+                values={data}
+                errors={errors}
+                keepsToken={current !== null && data.account === current.account}
+                onChange={(changed) => setData({ ...data, ...changed })}
+            />
+            <Field label="Voice" error={errors.model}>
+                {(control) => (
+                    <Choice
+                        {...control}
+                        value={data.model}
+                        options={models.map(({ id, name }) => ({ value: id, label: name }))}
+                        onChange={(model) => setData('model', model)}
+                    />
+                )}
+            </Field>
+            <LimitFields
+                values={data}
+                errors={errors}
+                onChange={(changed) => setData({ ...data, ...changed })}
+            />
+            <div className="flex items-center gap-3">
+                <Button type="submit" disabled={processing}>
+                    {current ? 'Save' : 'Turn on'}
+                </Button>
+                {current && (
+                    <ConfirmButton
+                        label="Turn off"
+                        title="Turn calls off?"
+                        action="Turn off"
+                        variant="outline"
+                        onConfirm={() =>
+                            router.delete('/settings/calls', {
+                                preserveScroll: true,
+                                ...ifOffline(setOffline),
+                            })
+                        }
+                    >
+                        Calls that are going on end now, and Nanocrew forgets the token.
+                    </ConfirmButton>
+                )}
+                <p role="status" className="text-body-sm text-muted-foreground">
+                    {offline ?? (recentlySuccessful && !isDirty ? 'Saved' : '')}
+                </p>
+            </div>
+        </form>
+    );
+}
+
+type Values = Setting & { token: string };
+
+interface FieldsProps {
+    values: Values;
+    errors: Partial<Record<keyof Values, string>>;
+    onChange: (changed: Partial<Values>) => void;
+}
+
+function AccountFields({
+    values,
+    errors,
+    keepsToken,
+    onChange,
+}: FieldsProps & { keepsToken: boolean }) {
+    return (
+        <>
+            <Field
+                label="Account SID"
+                hint="It starts with AC. You find it in Twilio’s console, next to the auth token."
+                error={errors.account}
+            >
+                {(control) => (
+                    <Input
+                        {...control}
+                        value={values.account}
+                        autoComplete="off"
+                        spellCheck={false}
+                        maxLength={100}
+                        required
+                        onChange={(event) => onChange({ account: event.target.value })}
+                    />
+                )}
+            </Field>
+            <SecretField
+                label={keepsToken ? 'New auth token' : 'Auth token'}
+                hint={keepsToken ? 'Leave it empty to keep the one that’s saved.' : undefined}
+                value={values.token}
+                error={errors.token}
+                required={!keepsToken}
+                onChange={(token) => onChange({ token })}
+            />
+            <Field
+                label="Number"
+                hint="One of yours at Twilio that can make calls. It’s what people see."
+                error={errors.number}
+            >
+                {(control) => (
+                    <Input
+                        {...control}
+                        type="tel"
+                        value={values.number}
+                        placeholder="+4930123456"
+                        autoComplete="off"
+                        maxLength={40}
+                        required
+                        onChange={(event) => onChange({ number: event.target.value })}
+                    />
+                )}
+            </Field>
+        </>
+    );
+}
+
+function LimitFields({ values, errors, onChange }: FieldsProps) {
+    return (
+        <>
+            <Field
+                label="Numbers they may call"
+                hint="How those begin, with spaces between: +49 is all of Germany. No others are called."
+                error={errors.allowed}
+            >
+                {(control) => (
+                    <Input
+                        {...control}
+                        value={values.allowed}
+                        placeholder="+49 +43"
+                        autoComplete="off"
+                        spellCheck={false}
+                        maxLength={1000}
+                        required
+                        onChange={(event) => onChange({ allowed: event.target.value })}
+                    />
+                )}
+            </Field>
+            <Field
+                label="Except (optional)"
+                hint="Beginnings that are never called, such as the expensive ones of your country."
+                error={errors.refused}
+            >
+                {(control) => (
+                    <Input
+                        {...control}
+                        value={values.refused}
+                        placeholder="+49900 +49137"
+                        autoComplete="off"
+                        spellCheck={false}
+                        maxLength={1000}
+                        onChange={(event) => onChange({ refused: event.target.value })}
+                    />
+                )}
+            </Field>
+            <div className="grid gap-4 sm:grid-cols-2">
+                <NumberField
+                    label="Most minutes in a call"
+                    value={values.most_minutes}
+                    error={errors.most_minutes}
+                    min={2}
+                    max={60}
+                    onChange={(minutes) => onChange({ most_minutes: minutes })}
+                />
+                <NumberField
+                    label="Most calls a day, per person"
+                    value={values.most_a_day}
+                    error={errors.most_a_day}
+                    min={1}
+                    max={200}
+                    onChange={(calls) => onChange({ most_a_day: calls })}
+                />
+            </div>
+            <SwitchField
+                label="Other people’s nanos may call too, from your number"
+                hint="You pay Twilio for it. The voice is paid by whoever’s nano calls. While this is off, only yours can."
+                checked={values.shared}
+                onChange={(shared) => onChange({ shared })}
+            />
+        </>
+    );
+}
+
+interface NumberProps {
+    label: string;
+    value: number;
+    error?: string;
+    min: number;
+    max: number;
+    onChange: (value: number) => void;
+}
+
+function NumberField({ label, value, error, min, max, onChange }: NumberProps) {
+    return (
+        <Field label={label} error={error}>
+            {(control) => (
+                <Input
+                    {...control}
+                    type="number"
+                    // Empty while someone types another one...
+                    value={Number.isNaN(value) ? '' : value}
+                    min={min}
+                    max={max}
+                    required
+                    onChange={(event) => onChange(event.target.valueAsNumber)}
+                />
+            )}
+        </Field>
+    );
+}
