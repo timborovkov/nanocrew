@@ -58,6 +58,8 @@ export interface MessageForm {
     /** Answer a message, or nothing in particular any more. */
     reply: (answers: Answered | undefined) => void;
     keepAt: (isOn: boolean) => void;
+    /** Say why it can't go, or nothing any more. */
+    refuse: (problem: string | undefined) => void;
     /** A queued one waits until the work that's going on is done. */
     send: (options?: { queued: boolean }) => void;
 }
@@ -149,6 +151,7 @@ export function useMessage(
         reply: (answers) => changeDraft(chat, () => ({ answers, problem: undefined })),
         keepAt: (isOn) =>
             changeDraft(chat, () => ({ keepsAt: isOn || undefined, problem: undefined })),
+        refuse: (problem) => changeDraft(chat, () => ({ problem })),
         send,
     };
 }
