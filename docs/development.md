@@ -35,7 +35,7 @@ Install the git hooks once with `bun run hooks`. They check the format before a 
 | Dependency licences and advisories | `cargo deny check`, `bun audit`                                  |
 | Spelling                           | [`typos`](https://github.com/crate-ci/typos)                     |
 
-The frontend checks include [React Doctor](https://react.doctor), which has to report nothing at all. CI runs all of these, and `main` only takes pull requests that pass.
+The frontend checks include [React Doctor](https://react.doctor), which has to report nothing at all. CI runs what a change could break: only the format, spelling and dependencies for the guides, no Rust for the frontend alone, and everything for the rest. `main` only takes pull requests that pass, and doesn't run their Rust tests again.
 
 ## Test with real containers
 
