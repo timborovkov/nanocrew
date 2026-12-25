@@ -38,6 +38,7 @@ They also:
 - keep lists you work in, such as a small CRM or an expense tracker
 - use your other services, such as Google Calendar, Slack, GitHub and Notion
 - [join a Zoom, Google Meet or Microsoft Teams meeting](docs/meetings.md) and write it up, once you connect a service for it
+- [phone someone for you](docs/calls.md), such as a restaurant, after you said yes, once you connect Twilio
 - search the web without a key or an account, through [a search that comes with Nanocrew](docs/web-search.md)
 - reach you in Telegram, Slack, WhatsApp, Microsoft Teams, Lark, by SMS, [by email](docs/mail.md) or with a notification
 
@@ -73,7 +74,7 @@ Open <http://localhost:8000>, sign up, and connect a model in Settings, under Mo
 - [What you can do with your nanos](docs/using.md)
 - [Settings](docs/configure.md), [models](docs/models.md) and [costs](docs/costs.md)
 - [Computers, browser and desktop](docs/computers.md), and [where they run](docs/places.md)
-- [Web search](docs/web-search.md), [meetings](docs/meetings.md), and [routines from other apps](docs/routines.md)
+- [Web search](docs/web-search.md), [meetings](docs/meetings.md), [phone calls](docs/calls.md), and [routines from other apps](docs/routines.md)
 - [Telegram](docs/telegram.md), [Slack](docs/slack.md), [WhatsApp](docs/whatsapp.md), [Microsoft Teams](docs/teams.md), [Lark and Feishu](docs/lark.md), [SMS](docs/sms.md), [email](docs/mail.md), [notifications](docs/notifications.md) and [sharing](docs/sharing.md)
 - [Backups](docs/backups.md) and [updates](docs/updates.md)
 
