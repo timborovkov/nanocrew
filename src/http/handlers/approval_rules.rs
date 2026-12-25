@@ -1,8 +1,10 @@
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::validation::invalid;
 
 use super::approval_settings::index;
 use crate::actions::approvals;
+use crate::actions::devices::Login;
 use crate::models::{ApprovalRule, ApprovalRulePolicy, Effect, Person, RuleKind, User};
 use crate::services::approvals::{Declared, Reach, Site, is_connected};
 use crate::services::feed::Feed;
@@ -24,6 +26,7 @@ pub struct EditRule {
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
+    session: Session,
     feed: Inject<Feed>,
     Valid(input): Valid<NewRule>,
 ) -> laravel::Result<Redirect> {
@@ -39,7 +42,9 @@ pub async fn store(
         invalid!(value => "There's no such rule for this tool.");
     }
 
-    approvals::set_rule(&user, input.kind, &value, input.effect).await?;
+    Login::of(&session)
+        .transaction(async || approvals::set_rule(&user, input.kind, &value, input.effect).await)
+        .await?;
     feed.person_changed(&user);
 
     Ok(redirect!(index))
@@ -47,6 +52,7 @@ pub async fn store(
 
 pub async fn update(
     approval_rule: ApprovalRule,
+    session: Session,
     feed: Inject<Feed>,
     Valid(input): Valid<EditRule>,
 ) -> laravel::Result<Redirect> {
@@ -56,7 +62,9 @@ pub async fn update(
         invalid!(effect => "This tool can't be always allowed.");
     }
 
-    approvals::change_rule(approval_rule, input.effect).await?;
+    Login::of(&session)
+        .transaction(async || approvals::change_rule(approval_rule, input.effect).await)
+        .await?;
     feed.person_changed(person);
 
     Ok(redirect!(index))

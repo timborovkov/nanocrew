@@ -2,6 +2,7 @@ import type { ReloadOptions } from '@inertiajs/core';
 import { router } from '@inertiajs/react';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
+import { checkConnection } from '@/lib/online';
 import type { Draft, FeedEvent, Subagent } from '@/lib/types';
 
 const RELOAD_DELAY = 80;
@@ -80,6 +81,8 @@ function openFeed(): () => void {
         source = new EventSource('/feed');
         source.addEventListener('feed', receive);
         source.addEventListener('error', () => {
+            void checkConnection();
+
             // Browsers reconnect after a drop, but give up after an error response...
             if (source.readyState === EventSource.CLOSED) {
                 retry = setTimeout(connect, RETRY_DELAY);
@@ -278,6 +281,9 @@ const LIVE_PROPS = [
     'pushDevices',
     'thisDevice',
     'privateNotifications',
+    'passkeys',
+    'devices',
+    'currentDevice',
     'connections',
     'nanoUsage',
     'plans',

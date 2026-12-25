@@ -1,7 +1,9 @@
 use laravel::prelude::*;
+use laravel::session::Session;
 
+use crate::actions::devices::Login;
 use crate::actions::runs;
-use crate::models::{Nano, NanoPolicy, User};
+use crate::models::{Nano, NanoPolicy, Person, User};
 
 #[laravel::input]
 #[validate(authorize(NanoPolicy::manage, route))]
@@ -20,6 +22,7 @@ pub struct Answer {
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
+    session: Session,
     nano: Nano,
     Valid(answer): Valid<Answer>,
 ) -> laravel::Result<Redirect> {
@@ -29,9 +32,17 @@ pub async fn store(
         (approve, _) => approve.into(),
     };
 
-    if !runs::answer(&nano, &user, answer.message_id, &answer.calls, reply).await? {
+    let person = Person::from(&user);
+    // A yes lets a nano go ahead, and may do so from now on...
+    let answered = Login::of(&session)
+        .transaction(async || runs::record_answer(&nano, person, answer.message_id, &answer.calls, reply).await)
+        .await?;
+
+    if !answered {
         return Err(laravel::abort_with(409, "That request isn't waiting any more."));
     }
+
+    runs::go_on(&nano, person, reply).await?;
 
     Ok(Redirect::back())
 }

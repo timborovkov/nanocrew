@@ -340,7 +340,7 @@ async fn pages_come_back_with_their_versions_and_pictures() -> laravel::Result<(
                 image: image.clone(),
             })
             .await?;
-            page_links::share(&page, 1, false).await?;
+            page_links::share(&page, &app::testing::login(), 1, false).await?;
 
             laravel::Result::<String>::Ok(Page::find_or_fail(page.id).await?.share_key.expect("a link"))
         })
@@ -1941,7 +1941,9 @@ async fn a_shared_space_comes_back_with_everyone_in_it() -> laravel::Result<()> 
             app::testing::join(&ben, nano.space_id).await?;
             let space = Space::find_or_fail(nano.space_id).await?;
             let owner = User::find_or_fail(nano.creator_id).await?;
-            invites::invite(&space, &owner, None).await?.expect("a link");
+            invites::invite(&space, &app::testing::login(), &owner, None)
+                .await?
+                .expect("a link");
 
             for person in [nano.creator_id, ben.id] {
                 Routine::factory()

@@ -15,6 +15,7 @@ pub mod imports;
 pub mod mcp;
 pub mod own_sites;
 pub mod page_text;
+pub mod passkeys;
 pub mod prices;
 pub mod providers;
 pub mod public_web;

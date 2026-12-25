@@ -1,6 +1,9 @@
 //! Backups the server makes by itself, or because someone asked on the page. Each test has folders of its
 //! own, with real files.
 
+#[path = "support/browser.rs"]
+mod browser;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -18,12 +21,13 @@ use app::services::archive::{self, About};
 use app::services::backing_up::BackingUp;
 use app::services::sandbox::Sandbox;
 use app::testing::space_of;
+use browser::Browser;
 use laravel::Application;
 use laravel::db::Json;
 use laravel::model::{create, update};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const TICK: &str = "start-due-backups";
 
@@ -202,6 +206,38 @@ impl Install {
 
         panic!("{what} never happened: {:?} {:?}", self.files(), self.runs().await);
     }
+}
+
+/// With them, logging out wouldn't always end a session.
+#[tokio::test]
+async fn a_server_with_sessions_in_cookies_does_not_start() -> laravel::Result<()> {
+    let install = Install::empty().await?;
+    let said = install.at("said.log");
+    let log = fs::File::create(&said)?;
+    let server = Command::new(env!("CARGO_BIN_EXE_nanocrew"))
+        .args(["serve", "--port", "0"])
+        .current_dir(&install.folder)
+        .env("APP_KEY", fs::read_to_string(install.at("app/app.key"))?)
+        .env("DB_CONNECTION", "sqlite")
+        .env("DATABASE_URL", "sqlite://storage/app/database.sqlite?mode=rwc")
+        .env("SESSION_DRIVER", "cookie")
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .spawn()?;
+    let mut server = Server(server);
+
+    for _ in 0..600 {
+        if let Some(status) = server.0.try_wait()? {
+            let said = fs::read_to_string(said)?;
+            assert!(!status.success() && said.contains("SESSION_DRIVER"), "{said}");
+
+            return Ok(());
+        }
+
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    panic!("it started: {}", fs::read_to_string(said)?);
 }
 
 struct Server(Child);
@@ -763,59 +799,66 @@ async fn a_download_takes_the_password() -> laravel::Result<()> {
     install.by_hand(&user).await?;
     let name = install.files().remove(0);
     let url = format!("{PAGE}/{name}/download");
-    let confirm = async |password: &str| {
-        install
-            .app
-            .post(&url)
-            .acting_as(&user)
-            .json(json!({ "password": password }))
-            .await
-    };
+    let mut browser = Browser::new(&install.app);
+    browser.log_in(&user).await;
+    // Whoever copied its cookies before...
+    let copy = browser.clone();
 
     // Not even whoever is logged in gets it by its address...
-    install.app.get(&url).acting_as(&user).await.assert_redirect_to(PAGE);
-    confirm("wrong").await.assert_invalid(&["password"]);
-    confirm("password").await.assert_redirect_to(PAGE);
+    browser.get(&url).await.assert_redirect_to(PAGE);
+    let confirm = |password: &str| json!({ "password": password });
+    browser.post(&url, confirm("wrong")).await.assert_invalid(&["password"]);
+    browser.post(&url, confirm("password")).await.assert_redirect_to(PAGE);
 
-    let until = time("2026-12-30T12:05:00Z");
-    let allowed = json!({ "backup_download": { "name": name, "until": until } });
-    let download = install
-        .app
-        .get(&url)
-        .acting_as(&user)
-        .with_session(allowed.clone())
-        .await;
-    download
+    browser
+        .look(&url)
+        .await
         .assert_ok()
         .assert_header("cache-control", "private, no-store")
         .assert_header_contains("content-disposition", "attachment");
 
-    // Only that one, for a moment, and only for whoever runs the install...
+    // Only that one, for a moment, only for the browser that asked, and for nothing else...
+    copy.look(&url).await.assert_redirect_to(PAGE);
+    let mut elsewhere = Browser::new(&install.app);
+    elsewhere.log_in(&user).await;
+    let confirmed = browser.cookie("confirmed_download").expect("a cookie");
+    elsewhere.have("confirmed_download", confirmed);
+    elsewhere.look(&url).await.assert_redirect_to(PAGE);
     let other = format!("{PAGE}/nanocrew-0.1.0-20250101-000000.tar/download");
-    install
-        .app
-        .get(&other)
-        .acting_as(&user)
-        .with_session(allowed.clone())
+    browser.look(&other).await.assert_redirect_to(PAGE);
+    browser
+        .send("/settings/passkeys/challenge", &json!({}))
         .await
-        .assert_redirect_to(PAGE);
-    let stranger = install.app.scope(async || User::factory().create().await).await?;
-    install
-        .app
-        .get(&url)
-        .acting_as(&stranger)
-        .header("Accept", "application/json")
-        .with_session(allowed.clone())
-        .await
-        .assert_not_found();
+        .assert_invalid(&["confirm"]);
     install.app.travel(6.minutes());
-    install
-        .app
-        .get(&url)
-        .acting_as(&user)
-        .with_session(allowed)
+    browser.look(&url).await.assert_redirect_to(PAGE);
+
+    // Showing it for how someone logs in doesn't open a backup...
+    browser
+        .post("/settings/login/confirm", confirm("password"))
         .await
-        .assert_redirect_to(PAGE);
+        .assert_redirect();
+    browser.look(&url).await.assert_redirect_to(PAGE);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_download_for_someone_who_was_logged_out() -> laravel::Result<()> {
+    let (install, user) = Install::new().await?;
+    install.by_hand(&user).await?;
+    let url = format!("{PAGE}/{}/download", install.files().remove(0));
+    let (mut here, mut there) = (Browser::new(&install.app), Browser::new(&install.app));
+    here.log_in(&user).await;
+    there.log_in(&user).await;
+    let form = json!({ "password": "password" });
+    here.post("/settings/login/confirm", form.clone())
+        .await
+        .assert_redirect();
+    let late = there.begin("POST", &url, &form).await;
+    here.delete("/settings/login/devices").await.assert_redirect();
+
+    assert_eq!(late.finish().await, 401);
 
     Ok(())
 }
@@ -831,6 +874,8 @@ async fn only_backups_can_be_deleted_or_downloaded() -> laravel::Result<()> {
     // Someone else's backup, which only looks like it's in there...
     fs::copy(install.at("backups").join(&name), install.at("elsewhere.tar"))?;
     std::os::unix::fs::symlink(install.at("elsewhere.tar"), install.at("backups/nanocrew-link.tar"))?;
+    let mut browser = Browser::new(&install.app);
+    browser.log_in(&user).await;
 
     for wrong in [
         "notes.txt",
@@ -839,15 +884,12 @@ async fn only_backups_can_be_deleted_or_downloaded() -> laravel::Result<()> {
         "..%2Fbackups%2Fnotes.txt",
     ] {
         install.app.delete(format!("{PAGE}/{wrong}")).acting_as(&user).await;
-        let shown = wrong.replace("%2F", "/");
-        let allowed = json!({ "backup_download": { "name": shown, "until": "2030-01-01T00:00:00Z" } });
-        let answer = install
-            .app
-            .get(format!("{PAGE}/{wrong}/download"))
-            .acting_as(&user)
-            .header("Accept", "application/json")
-            .with_session(allowed)
-            .await;
+        let url = format!("{PAGE}/{wrong}/download");
+        browser
+            .post(&url, json!({ "password": "password" }))
+            .await
+            .assert_redirect_to(PAGE);
+        let answer = browser.look_as_json(&url).await;
         assert_eq!(answer.status().as_u16(), 404, "{wrong}");
     }
     assert!(install.at("app/app.key").exists() && install.at("backups/notes.txt").exists());
