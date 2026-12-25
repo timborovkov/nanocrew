@@ -173,16 +173,42 @@ impl<'a> Browser<'a> {
     /// Send a request for real, without its body. Returns once the server waits for that.
     pub async fn begin(&self, method: &str, url: &str, body: &Value) -> Unfinished {
         let body = body.to_string();
-        let length = format!("Content-Length: {}", body.len());
+        let headers = format!("Content-Type: application/json\r\nContent-Length: {}", body.len());
 
-        self.begin_with(method, url, &length, body).await
+        self.begin_with(method, url, &headers, body).await
+    }
+
+    /// The same for a form with a file.
+    pub async fn begin_upload(&self, url: &str, fields: &[(&str, &str)], file: (&str, &str)) -> Unfinished {
+        let mut body = String::new();
+
+        for (name, value) in fields {
+            body += &format!("--part\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n");
+        }
+
+        let (name, contents) = file;
+        body += &format!(
+            "--part\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"export.json\"\r\n\
+             Content-Type: application/json\r\n\r\n{contents}\r\n--part--\r\n"
+        );
+        let headers = format!(
+            "Content-Type: multipart/form-data; boundary=part\r\nContent-Length: {}",
+            body.len()
+        );
+
+        self.begin_with("POST", url, &headers, body).await
     }
 
     /// Send all of it, except for its end.
     pub async fn begin_without_end(&self, method: &str, url: &str, body: &Value) -> Unfinished {
         let body = body.to_string();
         let mut request = self
-            .begin_with(method, url, "Transfer-Encoding: chunked", "0\r\n\r\n".into())
+            .begin_with(
+                method,
+                url,
+                "Content-Type: application/json\r\nTransfer-Encoding: chunked",
+                "0\r\n\r\n".into(),
+            )
             .await;
         let piece = format!("{:x}\r\n{body}\r\n", body.len());
         request.server.write_all(piece.as_bytes()).await.expect("the body");
@@ -205,11 +231,11 @@ impl<'a> Browser<'a> {
         }
     }
 
-    async fn begin_with(&self, method: &str, url: &str, length: &str, body: String) -> Unfinished {
+    async fn begin_with(&self, method: &str, url: &str, headers: &str, body: String) -> Unfinished {
         let mut server = self.connect().await;
         let head = format!(
             "{method} {url} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nExpect: 100-continue\r\n\
-             Accept: application/json\r\nContent-Type: application/json\r\n{length}\r\n\
+             Accept: application/json\r\n{headers}\r\n\
              Sec-Fetch-Site: same-origin\r\nUser-Agent: {}\r\nCookie: {}\r\n\r\n",
             self.agent,
             self.raw_cookies(),
