@@ -81,8 +81,8 @@
     --visible: calc(100dvh - var(--keyboard));
 
     /* A chat's column, and the widest thing in it. */
-    --chat-column: 48rem;
-    --chat-measure: 36rem;
+    --chat-column: 60rem;
+    --chat-measure: 44rem;
 }
 
 [data-theme='dark'] {

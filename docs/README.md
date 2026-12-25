@@ -11,7 +11,7 @@
 ## Use it
 
 - [What you can do with your nanos](using.md)
-- [Speak to your nanos](voice.md)
+- [Speak to your nanos, and listen to them](voice.md)
 - [On your phone and computer](phone.md)
 - [Telegram](telegram.md)
 - [Email](mail.md)

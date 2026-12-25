@@ -1,5 +1,6 @@
 import { expect, onTestFinished, test } from 'bun:test';
 
+import { ALOUD } from '@/lib/aloud.fake';
 import { fakeBrowser } from '@/lib/browser.fake';
 import { learnPlace, startDictation } from '@/lib/dictation';
 import { guardGoingBack, isForSomeoneElse, isMixed, isNewHere } from '@/lib/goingBack';
@@ -22,6 +23,7 @@ const SPEAKS: Voice = {
     gone: null,
     told: true,
     sends_at_once: false,
+    aloud: ALOUD,
 };
 
 const entry = (userId?: number | null) => ({

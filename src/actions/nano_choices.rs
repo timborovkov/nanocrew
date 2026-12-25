@@ -10,6 +10,10 @@ pub struct Choice {
     pub model_connection_id: Option<u64>,
     pub model_name: Option<String>,
     pub notify: Notify,
+    pub voice: Option<String>,
+    /// What has that voice: a model, or `device`.
+    pub voice_model: Option<String>,
+    pub reads_aloud: bool,
 }
 
 /// A nano as one person has it.
@@ -39,6 +43,9 @@ pub async fn of(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Choic
         model_connection_id: row.model_connection_id,
         model_name: row.model_name,
         notify: row.notify.unwrap_or_default(),
+        voice: row.voice,
+        voice_model: row.voice_model,
+        reads_aloud: row.reads_aloud,
     }))
 }
 
@@ -83,6 +90,36 @@ pub async fn set_model(nano: &Nano, person: impl Into<Person>, model: Option<(u6
             model_name: model,
             ..
         }),
+    )
+    .await?;
+
+    Ok(())
+}
+
+/// Give it a voice, with the model that has it, or nothing for the one they picked for all of them.
+pub async fn set_voice(nano: &Nano, person: impl Into<Person>, voice: Option<(String, String)>) -> laravel::Result<()> {
+    let user_id = person.into().id();
+    let (voice, model) = voice.unzip();
+
+    NanoChoice::update_or_create(
+        NanoChoice::user_id.eq(user_id) & NanoChoice::nano_id.eq(nano.id),
+        create!(NanoChoice {
+            voice: voice,
+            voice_model: model,
+            ..
+        }),
+    )
+    .await?;
+
+    Ok(())
+}
+
+pub async fn set_reads_aloud(nano: &Nano, person: impl Into<Person>, reads: bool) -> laravel::Result<()> {
+    let user_id = person.into().id();
+
+    NanoChoice::update_or_create(
+        NanoChoice::user_id.eq(user_id) & NanoChoice::nano_id.eq(nano.id),
+        create!(NanoChoice { reads_aloud: reads, .. }),
     )
     .await?;
 

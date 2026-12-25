@@ -87,6 +87,7 @@ impl Meter {
                 cache_write_tokens: usage.cache_write_input_tokens.unwrap_or_default(),
                 output_tokens: usage.output_tokens,
                 seconds: None::<u32>,
+                characters: None::<u32>,
                 cost: None::<f64>,
                 price_after: prices::may_know(provider).then(|| Timestamp::from(laravel::now())),
             })
@@ -221,6 +222,8 @@ pub struct Figures {
     pub unpriced: i64,
     /// How much was said, in seconds.
     pub seconds: i64,
+    /// How much was read aloud.
+    pub characters: i64,
 }
 
 #[derive(Serialize)]
@@ -242,7 +245,7 @@ pub struct ModelUsage {
 
 #[derive(Serialize)]
 pub struct NanoUsage {
-    /// Empty for what someone said, before a nano got it.
+    /// Empty for dictating and reading aloud, which are for no nano in particular.
     pub id: Option<u64>,
     pub name: String,
     #[serde(flatten)]
@@ -278,6 +281,7 @@ struct Row {
     day: Date,
     nano_id: Option<u64>,
     nano_name: String,
+    purpose: Purpose,
     provider: Option<Provider>,
     model: String,
     calls: i64,
@@ -285,6 +289,7 @@ struct Row {
     cached_tokens: i64,
     output_tokens: i64,
     seconds: Option<i64>,
+    characters: Option<i64>,
     cost: Option<f64>,
     with_cost: i64,
 }
@@ -312,6 +317,7 @@ impl Figures {
         self.cached_tokens += row.cached_tokens;
         self.output_tokens += row.output_tokens;
         self.seconds += row.seconds.unwrap_or_default();
+        self.characters += row.characters.unwrap_or_default();
 
         if row.on_plan() {
             self.plan_value += cost;
@@ -345,7 +351,13 @@ pub async fn report(user: &User, selection: Selection) -> laravel::Result<Report
         .collect();
     let name = |row: &Row| {
         let Some(id) = row.nano_id else {
-            return "Dictation".to_owned();
+            let what = if row.purpose == Purpose::Speak {
+                "Reading aloud"
+            } else {
+                "Dictation"
+            };
+
+            return what.to_owned();
         };
 
         match names.get(&id) {
@@ -360,7 +372,7 @@ pub async fn report(user: &User, selection: Selection) -> laravel::Result<Report
     let mut totals = Figures::default();
     let mut days: BTreeMap<Date, Figures> = BTreeMap::new();
     let mut models: BTreeMap<String, ModelUsage> = BTreeMap::new();
-    let mut nanos: BTreeMap<Option<u64>, NanoUsage> = BTreeMap::new();
+    let mut nanos: BTreeMap<(Option<u64>, bool), NanoUsage> = BTreeMap::new();
 
     for row in &rows {
         let key = row.model_key();
@@ -392,7 +404,7 @@ pub async fn report(user: &User, selection: Selection) -> laravel::Result<Report
             .figures
             .add(row);
         nanos
-            .entry(row.nano_id)
+            .entry((row.nano_id, row.nano_id.is_none() && row.purpose == Purpose::Speak))
             .or_insert_with(|| NanoUsage {
                 id: row.nano_id,
                 name: name(row),
@@ -462,6 +474,7 @@ async fn rows(user_id: u64, nano_id: Option<u64>, from: Option<Date>) -> laravel
             col("created_at").date().alias("day"),
             "nano_id",
             col("nano_name").max().alias("nano_name"),
+            "purpose",
             "provider",
             "model",
             col("*").count().alias("calls"),
@@ -470,9 +483,18 @@ async fn rows(user_id: u64, nano_id: Option<u64>, from: Option<Date>) -> laravel
             col("output_tokens").sum().alias("output_tokens"),
             col("seconds").sum().alias("seconds"),
             col("cost").sum().alias("cost"),
-            col("cost").count().alias("with_cost"),
         ))
-        .group_by([col("created_at").date(), col("nano_id"), col("provider"), col("model")])
+        .add_select((
+            col("cost").count().alias("with_cost"),
+            col("characters").sum().alias("characters"),
+        ))
+        .group_by([
+            col("created_at").date(),
+            col("nano_id"),
+            col("purpose"),
+            col("provider"),
+            col("model"),
+        ])
         .get()
         .await
 }
