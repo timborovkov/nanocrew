@@ -169,7 +169,7 @@ pub async fn piece(user: &User, login: &Login, id: &str, index: usize) -> larave
 
     reading.is_at(index);
 
-    if index + 1 < reading.len()
+    if index + 1 < reading.count()
         && let Some(turn) = readings.turn(user.id)
         && let Some(Next::New(text, sound)) = reading.piece(index + 1)
     {

@@ -234,7 +234,7 @@ impl<Voice> Reading<Voice> {
         }
     }
 
-    pub fn len(&self) -> usize {
+    pub fn count(&self) -> usize {
         self.pieces.len()
     }
 
@@ -321,20 +321,16 @@ impl<Voice: Send + Sync + 'static> Readings<Voice> {
         let open = Arc::downgrade(&self.open);
 
         tokio::spawn(async move {
-            loop {
-                let Some(left) = open.upgrade().and_then(|open| {
-                    let mut open = lock(&open);
-                    let left = KEPT.checked_sub(open.get(&id)?.asked().elapsed());
+            while let Some(left) = open.upgrade().and_then(|open| {
+                let mut open = lock(&open);
+                let left = KEPT.checked_sub(open.get(&id)?.asked().elapsed());
 
-                    if left.is_none() {
-                        open.remove(&id);
-                    }
+                if left.is_none() {
+                    open.remove(&id);
+                }
 
-                    left
-                }) else {
-                    break;
-                };
-
+                left
+            }) {
                 tokio::time::sleep(left + Duration::from_secs(1)).await;
             }
         });
