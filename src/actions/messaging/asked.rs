@@ -86,6 +86,10 @@ pub async fn describe(run: &Run, nano: &Nano, asked: &[Question]) -> laravel::Re
         parts.push(words(name(question)));
         parts.push(words(who_else(question)));
 
+        if let Some(artifact) = &question.artifact {
+            parts.push(words(format!(" “{}”", reveal(artifact))));
+        }
+
         if let Some(entry) = &question.entry {
             let place = if entry.shared { "Shared memory" } else { "Its memory" };
             parts.push(words(format!("\n{place} says now:\n")));
@@ -200,6 +204,10 @@ pub fn name(question: &Question) -> String {
         "create_routine" => "Set up a routine",
         "change_routine" => "Change a routine",
         "delete_routine" => "Delete a routine",
+        "make_page" => "Make a page",
+        "change_page" => "Change the page",
+        "make_artifact" => "Make an artifact",
+        "change_artifact" => "Change the artifact",
         "make_list" => "Make a list",
         "change_list" => "Change a list",
         "save_records" => "Save to a list",

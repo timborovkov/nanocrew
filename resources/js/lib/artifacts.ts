@@ -70,28 +70,30 @@ export function asImage(source: string): string {
     return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(source.toWellFormed())}`;
 }
 
-const ENDINGS: Record<string, string> = {
-    bash: 'sh',
-    'c#': 'cs',
-    'c++': 'cpp',
-    csharp: 'cs',
-    elixir: 'ex',
-    go: 'go',
-    haskell: 'hs',
-    javascript: 'js',
-    kotlin: 'kt',
-    markdown: 'md',
-    'objective-c': 'm',
-    perl: 'pl',
-    powershell: 'ps1',
-    python: 'py',
-    ruby: 'rb',
-    rust: 'rs',
-    shell: 'sh',
-    text: 'txt',
-    typescript: 'ts',
-    yaml: 'yml',
-};
+const ENDINGS = new Map(
+    Object.entries({
+        bash: 'sh',
+        'c#': 'cs',
+        'c++': 'cpp',
+        csharp: 'cs',
+        elixir: 'ex',
+        go: 'go',
+        haskell: 'hs',
+        javascript: 'js',
+        kotlin: 'kt',
+        markdown: 'md',
+        'objective-c': 'm',
+        perl: 'pl',
+        powershell: 'ps1',
+        python: 'py',
+        ruby: 'rb',
+        rust: 'rs',
+        shell: 'sh',
+        text: 'txt',
+        typescript: 'ts',
+        yaml: 'yml',
+    }),
+);
 
 /** The ending of a file with this in it. Most short names of languages are one already, like `css`. */
 function endingOf(kind: Kind, language: string | null): string {
@@ -101,7 +103,7 @@ function endingOf(kind: Kind, language: string | null): string {
 
     const name = language?.toLowerCase() ?? '';
 
-    return ENDINGS[name] ?? (/^[a-z0-9]{1,5}$/.test(name) ? name : 'txt');
+    return ENDINGS.get(name) ?? (/^[a-z0-9]{1,5}$/.test(name) ? name : 'txt');
 }
 
 /** A name that every system takes. A title that already is a file's name stays one. */
@@ -117,11 +119,12 @@ export function fileName(title: string, kind: Kind, language: string | null): st
     return `${[...base].slice(0, 80).join('').trim() || KINDS[kind]}${ending}`;
 }
 
-const TYPES: Partial<Record<Kind, string>> = { drawing: 'image/svg+xml' };
-
-/** Save the source as a file. It never leaves the browser, so nothing serves it as a page. */
-export function download(name: string, kind: Kind, source: string): void {
-    const file = new Blob([source], { type: TYPES[kind] ?? 'text/plain;charset=utf-8' });
+/**
+ * Save the source as a file. Its address is on our own site, so it never says what's in it: a browser that
+ * opened a drawing there would run it as a part of the app.
+ */
+export function download(name: string, source: string): void {
+    const file = new Blob([source], { type: 'application/octet-stream' });
     const address = URL.createObjectURL(file);
     const link = document.createElement('a');
 

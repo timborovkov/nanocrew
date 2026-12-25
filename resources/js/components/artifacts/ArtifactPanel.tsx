@@ -1,4 +1,4 @@
-import { Link } from '@inertiajs/react';
+import { Link, usePage } from '@inertiajs/react';
 import { MaximizeIcon, XIcon } from 'lucide-react';
 import { useState } from 'react';
 
@@ -35,6 +35,7 @@ export default function ArtifactPanel({ nano, artifact, views, wasOpen, onClose 
     const { page, shown } = artifact;
     const [asCode, setAsCode] = useState(false);
     const [error, setError] = useState<string>();
+    const chosen = new URLSearchParams(usePage().url.split('?')[1]).get('revision');
     const address = (revision?: number) => besideChat(nano.id, page.id, revision);
 
     useListProps(OPENED, NO_LISTS, page.id);
@@ -84,7 +85,9 @@ export default function ArtifactPanel({ nano, artifact, views, wasOpen, onClose 
                 <Problem text={error} className="border-b px-5 py-3" />
                 <OldVersion artifact={artifact} beside newest={address()} onError={setError} />
                 <div
-                    key={`${shown.number} ${asCode}`}
+                    // Another version starts at the top. A new one that its nano saves doesn't, because someone may be
+                    // reading or typing in it...
+                    key={`${chosen} ${asCode}`}
                     data-scroller
                     className="min-h-0 flex-1 overflow-auto"
                 >

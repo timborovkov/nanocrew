@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use laravel::db::{self, FromRow, Json, col};
 use laravel::model::{create, update};
@@ -208,6 +208,7 @@ pub async fn make_source(
 ) -> laravel::Result<Page> {
     let title = titled(title)?;
     let language = sources::language(kind, language).map_err(refused)?;
+    let source = sources::tidy(kind, source);
     sources::check(kind, &source).map_err(refused)?;
 
     add(nano, kind, language, &title, Body::Source(source), outside).await
@@ -306,6 +307,8 @@ pub async fn change_source(
         }
     };
 
+    let source = source.map(|source| sources::tidy(page.kind, source));
+
     if let Some(source) = &source {
         sources::check(page.kind, source).map_err(refused)?;
     }
@@ -382,6 +385,21 @@ pub async fn restore(page: &Page, number: u32) -> laravel::Result<()> {
     .await?;
 
     announce(page).await
+}
+
+/// What some of a nano's artifacts are called, by id.
+pub async fn titles(nano: &Nano, ids: Vec<u64>) -> laravel::Result<HashMap<u64, String>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let pages = Page::query()
+        .filter(Page::nano_id.eq(nano.id))
+        .filter(Page::id.is_in(ids))
+        .get()
+        .await?;
+
+    Ok(pages.into_iter().map(|page| (page.id, page.title)).collect())
 }
 
 /// What its owner calls it, which is also what people with the link see from then on.

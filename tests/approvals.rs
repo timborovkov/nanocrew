@@ -1,13 +1,14 @@
 use std::time::Duration;
 
 use app::actions::approvals::{Gate, Offer};
+use app::actions::messaging::asked::{self, Part};
 use app::actions::nanos::open_conversation;
 use app::actions::routines::{self, Author, Change, Saved};
-use app::actions::{approvals, chats, groups, memories, models, nano_choices, routine_runs, runs, webhooks};
+use app::actions::{approvals, chats, groups, memories, models, nano_choices, pages, routine_runs, runs, webhooks};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ApprovalRule, ChatId, Effect, Memory, ModelConnection, Nano, Person, Provider, Routine, RuleKind,
-    Run, RunStatus, Trigger, User, When,
+    ApprovalMode, ApprovalRule, ChatId, Effect, Memory, ModelConnection, Nano, PageKind, Person, Provider, Routine,
+    RuleKind, Run, RunStatus, Trigger, User, When,
 };
 use app::services::approvals::{Declared, Reach, tools};
 use app::services::runner::Runner;
@@ -2158,6 +2159,48 @@ async fn the_checking_model_gets_the_owners_words_from_this_chat(app: Applicatio
             && !prompt.text.contains("Said in the group")
             && !prompt.text.contains("Said to a subagent")
     });
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn whoever_is_asked_about_an_artifact_sees_which_and_what(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (_, nano) = nano(ApprovalMode::Ask).await?;
+    let (_, other) = self::nano(ApprovalMode::Ask).await?;
+    let make = async |nano: &Nano, title: &str| {
+        pages::make_source(nano, PageKind::Document, None, title, "Ten boxes".to_owned(), false).await
+    };
+    let own = make(&nano, "Offer").await?;
+    let theirs = make(&other, "Not yours").await?;
+    let edits = json!([{ "find": "Ten", "replace": "Nine" }]);
+
+    for (id, called) in [(own.id, json!("Offer")), (theirs.id, json!(null))] {
+        let _fake = NanoAgent::fake().script([Reply::call(
+            "change_artifact",
+            json!({ "id": id, "revision": 1, "edits": edits }),
+        )]);
+        say(&nano, "Change it").await?;
+        let question = chat(&nano).await?["cards"][0]["questions"][0].clone();
+        assert_eq!(question["artifact"], called, "{question}");
+        // The step in the chat has only their length...
+        assert_eq!(question["arguments"]["edits"], edits);
+
+        let run = latest_run(&nano).await?;
+        let asked = asked::questions(&run, &nano).await?;
+        let told: String = asked::describe(&run, &nano, &asked)
+            .await?
+            .into_iter()
+            .map(|part| match part {
+                Part::Bold(text) | Part::Text(text) | Part::Block(text) => text,
+            })
+            .collect();
+        assert_eq!(told.contains("Change the artifact “Offer”"), id == own.id, "{told}");
+        assert!(told.contains("Nine") && !told.contains("Not yours"), "{told}");
+
+        runs::stop(&nano, owner(&nano).await?).await?;
+        settle(&nano).await?;
+    }
 
     Ok(())
 }

@@ -526,6 +526,13 @@ async fn a_drawing_that_would_freeze_a_browser_is_never_shown(app: Application) 
     assert!(refused.to_string().contains("too much for a browser"), "{refused}");
     assert_eq!(Page::query().count().await?, 0);
 
+    // Changing one counts it again...
+    let cup = make(&nano, PageKind::Drawing, &format!("\n<?xml version=\"1.0\"?>\n{CUP}")).await?;
+    assert!(source(&cup).await?.starts_with("<?xml"));
+    let more = [("</svg>", "<g id=\"b\"><use href=\"#b\"/></g></svg>")];
+    assert!(pages::change_source(&cup, 1, None, edits(&more), false).await.is_err());
+    pages::delete(cup).await?;
+
     // One that takes a while waits until someone asks for it, so the chat doesn't bring it...
     let made = call(
         &nano,

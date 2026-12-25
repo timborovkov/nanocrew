@@ -7,7 +7,7 @@ use std::io::Cursor;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use image::ImageReader;
-use roxmltree::{Document, Node};
+use roxmltree::{Document, Error, Node};
 use serde::Serialize;
 
 const SVG: &str = "http://www.w3.org/2000/svg";
@@ -35,6 +35,7 @@ const LAYERED: [&str; 6] = [
     "isolation",
     "will-change",
 ];
+const MAX_ATTRIBUTES: usize = 100;
 const MAX_PIXELS: u64 = 16_000_000;
 
 /// Whether a browser may draw it.
@@ -51,16 +52,49 @@ pub enum Drawing {
 
 impl Drawing {
     pub fn of(source: &str) -> Self {
-        let cost = Document::parse(source.trim())
-            .map_err(|error| error.to_string())
-            .and_then(|document| count(&document));
-
-        match cost {
+        match parse(source).and_then(|document| count(&document)) {
             Ok(cost) if cost <= EASY => Self::Easy,
             Ok(_) => Self::Slow,
             Err(_) => Self::TooMuch,
         }
     }
+}
+
+/// Read it, or say why it can't be read. Nothing here takes longer than its length explains.
+pub fn parse(source: &str) -> Result<Document<'_>, String> {
+    check_attributes(source)?;
+
+    Document::parse(source).map_err(|error| match error {
+        Error::DtdDetected => "Leave out the DOCTYPE. A drawing can't have one.".to_owned(),
+        error => format!("That isn't well-formed XML, so browsers don't show it: {error}."),
+    })
+}
+
+/// The parser compares each attribute with all others of its element, so there can't be thousands.
+fn check_attributes(source: &str) -> Result<(), String> {
+    let mut count = 0;
+    let mut quote = None;
+    let mut is_inside = false;
+
+    for byte in source.bytes() {
+        match byte {
+            // Never part of a value, so whatever came before, this starts something new...
+            b'<' => (count, quote, is_inside) = (0, None, true),
+            _ if quote == Some(byte) => quote = None,
+            b'>' if quote.is_none() => is_inside = false,
+            b'"' | b'\'' if quote.is_none() && is_inside => {
+                quote = Some(byte);
+                count += 1;
+            }
+            _ => {}
+        }
+
+        if count > MAX_ATTRIBUTES {
+            return Err(format!("An element can't have more than {MAX_ATTRIBUTES} attributes."));
+        }
+    }
+
+    Ok(())
 }
 
 /// What an element and everything in it come to.
@@ -789,7 +823,14 @@ mod tests {
             all
         });
         let deep = "<g>".repeat(25_000) + &"</g>".repeat(25_000);
+        let attributes = (0..20_000).fold(String::new(), |all, at| all + &format!(" a{at}=''"));
+        let quotes = "font-family:'a';".repeat(200);
+        assert!(parse(&svg(&format!("<style>{quotes}</style>"))).is_ok());
         let begun = Instant::now();
+
+        assert!(parse(&svg(&format!("<g{attributes}/>"))).is_err());
+        // An apostrophe in a comment hides nothing...
+        assert!(parse(&svg(&format!("<!-- don't --><g{attributes}/>"))).is_err());
 
         let _ = Drawing::of(&svg(&links));
         let _ = Drawing::of(&svg(&deep));

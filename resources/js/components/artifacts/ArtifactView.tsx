@@ -61,7 +61,7 @@ export default function ArtifactView(props: Props) {
         return (
             <div className="mx-auto flex min-h-full max-w-5xl flex-col gap-7 p-5 md:p-8 print:p-0">
                 {heading}
-                <DrawingImage source={text} title={title} cost={shown.drawing} />
+                <DrawingImage key={savedAt} source={text} title={title} cost={shown.drawing} />
             </div>
         );
     }

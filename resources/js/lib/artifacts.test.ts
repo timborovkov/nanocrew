@@ -6,6 +6,7 @@ describe('the name of a file', () => {
     test('ends in what it is', () => {
         expect(fileName('Letter', 'document', null)).toBe('Letter.md');
         expect(fileName('Cup', 'drawing', null)).toBe('Cup.svg');
+        expect(fileName('Gone', 'code', 'constructor')).toBe('Gone.txt');
         expect(fileName('Backup', 'code', 'python')).toBe('Backup.py');
         expect(fileName('Backup', 'code', 'css')).toBe('Backup.css');
         expect(fileName('Backup', 'code', 'something odd')).toBe('Backup.txt');

@@ -57,7 +57,8 @@ pub async fn make_page(
     Ok(saved(&page))
 }
 
-/// Change one of your pages. Look at it first. Every version is kept, so your owner can go back.
+/// Change one of your pages. Look at it first. The last versions are kept, up to 50, so your
+/// owner can go back.
 #[ai::tool(sequential)]
 #[expect(clippy::too_many_arguments, reason = "the model fills in each one")]
 pub async fn change_page(

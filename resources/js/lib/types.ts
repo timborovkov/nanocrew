@@ -169,6 +169,8 @@ export interface Question {
     entry: MemoryEntry | null;
     /** The skill it changes, as the nano loaded it. */
     skill?: SkillBefore | null;
+    /** What the artifact is called that it changes. */
+    artifact?: string | null;
     /** What it would do to a list. */
     list?: ListChange | null;
     /** Whether it can't go ahead, whatever the answer is, because its tool changed or is gone. */

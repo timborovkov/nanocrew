@@ -56,8 +56,8 @@ pub async fn make_artifact(
     Ok(saved(&page))
 }
 
-/// Change a document, code or a drawing of yours. Look at it first with look_at_page. Every version is
-/// kept, so your owner can go back.
+/// Change a document, code or a drawing of yours. Look at it first with look_at_page. The last
+/// versions are kept, up to 50 of them or 5 MB, so your owner can go back.
 #[ai::tool(sequential)]
 pub async fn change_artifact(
     agent: &NanoAgent,

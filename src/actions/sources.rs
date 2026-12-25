@@ -1,7 +1,5 @@
 //! What everything a nano makes is made of, unless it's a page: Markdown, code or SVG.
 
-use roxmltree::{Document, Error};
-
 use crate::actions::drawings::{self, Drawing};
 use crate::models::{Block, PageKind};
 
@@ -25,6 +23,14 @@ pub enum Rewrite {
 pub struct Replacement {
     pub find: String,
     pub replace: String,
+}
+
+/// Browsers show nothing of a drawing with a line break before its XML declaration.
+pub fn tidy(kind: PageKind, source: String) -> String {
+    match kind {
+        PageKind::Drawing => source.trim().to_owned(),
+        PageKind::Page | PageKind::Document | PageKind::Code => source,
+    }
 }
 
 /// Whether it can be kept, or what its nano should do about it.
@@ -53,10 +59,7 @@ pub fn check(kind: PageKind, source: &str) -> Result<(), String> {
 /// Browsers show nothing of a drawing with a mistake in it, so its nano has to know. That it's only ever
 /// shown as an image is why it can't do anything, and that it's counted is why it can't freeze a browser.
 fn check_drawing(source: &str) -> Result<(), String> {
-    let document = Document::parse(source.trim()).map_err(|error| match error {
-        Error::DtdDetected => "Leave out the DOCTYPE. A drawing can't have one.".to_owned(),
-        error => format!("That isn't well-formed XML, so browsers don't show it: {error}."),
-    })?;
+    let document = drawings::parse(source)?;
     let root = document.root_element().tag_name();
 
     if root.name() != "svg" || root.namespace() != Some(SVG) {
@@ -167,7 +170,9 @@ mod tests {
         let svg = |inside: &str| format!("<svg xmlns=\"{SVG}\" viewBox=\"0 0 9 9\">{inside}</svg>");
 
         assert_eq!(check(&svg("<path d='M0 0h9'/>")), Ok(()));
-        assert_eq!(check(&format!("\n<?xml version=\"1.0\"?>\n{}\n", svg(""))), Ok(()));
+        let spaced = format!("\n<?xml version=\"1.0\"?>\n{}\n", svg(""));
+        assert!(check(&spaced).is_err());
+        assert_eq!(check(&tidy(PageKind::Drawing, spaced)), Ok(()));
         // Nothing in it runs, because it's only shown as an image...
         assert_eq!(check(&svg("<script>alert(1)</script>")), Ok(()));
 

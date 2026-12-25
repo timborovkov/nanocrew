@@ -80,11 +80,7 @@ export default function ArtifactBar(props: Props) {
                         <CopyItem read={() => source} />
                         <DropdownMenuItem
                             onClick={() =>
-                                download(
-                                    fileName(page.title, page.kind, page.language),
-                                    page.kind,
-                                    source,
-                                )
+                                download(fileName(page.title, page.kind, page.language), source)
                             }
                         >
                             <DownloadIcon /> Download
