@@ -3,6 +3,8 @@ import { money } from '@/lib/usage';
 
 export const MOST = 1_000_000;
 
+export const UNCLEAR = 'Type an amount in dollars, such as 20.';
+
 /** The amount someone typed, null for no limit, or undefined if it isn't an amount. */
 export function readLimit(text: string): number | null | undefined {
     const typed = text.replaceAll(/[\s$]/g, '');
@@ -28,6 +30,14 @@ export function progress(spent: number, limit: number): { text: string; percent:
     return {
         text: `${money(spent)} of ${money(limit)} this month`,
         percent: Math.min(100, (spent / limit) * 100),
+    };
+}
+
+/** What's left of a limit, in words, and how much of it is used, in percent. */
+export function left(spent: number, limit: number): { text: string; percent: number } {
+    return {
+        text: `${money(Math.max(0, limit - spent))} left of ${money(limit)}`,
+        percent: progress(spent, limit).percent,
     };
 }
 

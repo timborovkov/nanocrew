@@ -13,16 +13,18 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import Limits from '@/components/usage/Limits';
+import type { LimitsProps } from '@/components/usage/Limits';
 import { PROVIDER_IDS, PROVIDERS } from '@/lib/providers';
 import type { Connection, Provider, SharedProps } from '@/lib/types';
 
-interface Props {
+interface Props extends LimitsProps {
     connections: Connection[];
     /** Why the last ChatGPT sign-in didn't work. */
     chatGptRefusal: string | null;
 }
 
-export default function Models({ connections, chatGptRefusal }: Props) {
+export default function Models({ connections, chatGptRefusal, plans, keys, allowances }: Props) {
     const { mainModel } = usePage<SharedProps>().props;
     const [adding, setAdding] = useState<Provider | null>(null);
     const server = mainModel?.server;
@@ -84,6 +86,7 @@ export default function Models({ connections, chatGptRefusal }: Props) {
                     <AddProvider onAdd={setAdding} />
                 )}
             </section>
+            <Limits plans={plans} keys={keys} allowances={allowances} />
         </div>
     );
 }

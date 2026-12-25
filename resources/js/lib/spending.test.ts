@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { onHold, progress, readLimit } from '@/lib/spending';
+import { left, onHold, progress, readLimit } from '@/lib/spending';
 
 test('an amount can be typed in many ways', () => {
     expect(readLimit('20')).toBe(20);
@@ -20,6 +20,11 @@ test('what isn’t an amount is not guessed at', () => {
 test('a limit says how much of it is used', () => {
     expect(progress(5, 20)).toEqual({ text: '$5.00 of $20.00 this month', percent: 25 });
     expect(progress(25, 20).percent).toBe(100);
+});
+
+test('what is left is never less than nothing', () => {
+    expect(left(5, 20)).toEqual({ text: '$15.00 left of $20.00', percent: 25 });
+    expect(left(25, 20)).toEqual({ text: '$0.00 left of $20.00', percent: 100 });
 });
 
 test('nothing is said unless something is held back', () => {

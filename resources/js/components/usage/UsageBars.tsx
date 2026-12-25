@@ -3,12 +3,17 @@ import type { KeyboardEvent } from 'react';
 
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { UsageReport } from '@/lib/types';
-import { barAfter, bars } from '@/lib/usage';
-import type { Bar } from '@/lib/usage';
+import { barAfter, bars, overTime } from '@/lib/usage';
+import type { Bar, Measure } from '@/lib/usage';
 
-/** Tokens over time, by day or, for a long history, by month. */
-export default function UsageBars({ usage }: { usage: UsageReport }) {
-    const all = bars(usage);
+interface Props {
+    usage: UsageReport;
+    measure: Measure;
+}
+
+/** What was used, by day or, for a long history, by month. */
+export default function UsageBars({ usage, measure }: Props) {
+    const all = bars(usage, measure);
     const row = useRef<HTMLDivElement>(null);
     const [visited, setVisited] = useState('');
     const newest = all.length - 1;
@@ -30,11 +35,11 @@ export default function UsageBars({ usage }: { usage: UsageReport }) {
     }
 
     return (
-        <section aria-labelledby="over-time" className="rounded-xl border p-4">
-            <h3 id="over-time" className="mb-4 text-body font-medium">
-                Tokens over time
-            </h3>
-            <div ref={row} className="flex h-28 gap-px border-b sm:gap-0.5">
+        <section aria-labelledby="over-time">
+            <h2 id="over-time" className="mb-4 text-heading3 font-medium">
+                {overTime(measure, all)}
+            </h2>
+            <div ref={row} className="flex h-32 gap-px border-b sm:gap-0.5">
                 {all.map((bar, index) => (
                     <Column
                         key={bar.key}
@@ -64,7 +69,7 @@ interface ColumnProps {
 }
 
 function Column({ bar, ...props }: ColumnProps) {
-    const text = `${bar.label}: ${bar.tokens.toLocaleString('en-US')} tokens, ${bar.spend}`;
+    const text = `${bar.label}: ${bar.text}`;
 
     return (
         <Tooltip>
@@ -75,7 +80,7 @@ function Column({ bar, ...props }: ColumnProps) {
             >
                 <span
                     style={{ height: `${bar.height}%` }}
-                    className="w-full max-w-8 rounded-t-sm bg-primary"
+                    className="w-full max-w-8 rounded-t-sm bg-(--series-1)"
                 />
             </TooltipTrigger>
             <TooltipContent>{text}</TooltipContent>
