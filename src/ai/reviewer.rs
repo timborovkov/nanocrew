@@ -546,12 +546,13 @@ fn rubric(reach: Reach) -> Rubric {
         Reach::Lasts(Lasting::Skill) => SKILL,
         Reach::Keeps => LIST,
         Reach::Manages => NANO,
-        // Nobody but the owner answers for instructions or a takeover, so those never get here...
+        // Nobody but the owner answers for instructions, a takeover or a phone call, so those never get here...
         Reach::Lasts(Lasting::Instructions)
         | Reach::Looks
         | Reach::Acts
         | Reach::Visits(_)
         | Reach::HandsOver
+        | Reach::SpeaksFor
         | Reach::Unknown => ACTION,
     }
 }

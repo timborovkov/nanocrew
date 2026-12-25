@@ -5,20 +5,20 @@ use laravel::session::StartSession;
 
 use crate::actions::{managed_apps as managed, sign_ins, sso};
 use crate::http::handlers::{
-    apis, approval_rules, approval_settings, approvals, archives, backup_downloads, backups, chat_accounts, chat_apps,
-    chatgpt_sign_ins, computer_places, computers, confirmations, connection_checks, connection_sign_ins,
-    connection_tests, connection_tools, connections, devices, dictations, feed, files, goals, group_files,
-    group_messages, group_stops, groups, images, imports, invited_accounts, invites, joins, list_exports, list_imports,
-    lists, mail_accounts, mail_codes, mailboxes, managed_apps, meeting_settings, meetings, memories, messages,
-    model_choices, model_connections, nano_pictures, nanos, notifications, old_files, open_spaces, page_frames,
-    page_links, page_records, page_versions, pages, passkey_logins, passkeys, passwords, pauses, pins, place_computers,
-    place_files, place_keys, place_tests, push_subscriptions, queued_messages, queued_places, queues, readings,
-    registered_apps, registrations, restored_records, restored_tasks, routine_github, routine_owners, routine_runs,
-    routine_webhooks, routines, screens, screenshots, search_settings, sent_messages, sessions, settings,
-    shared_memories, shares, skill_imports, skill_settings, skill_updates, skill_vouches, skills, space_invites,
-    space_members, spaces, spending_limits, sso_accounts, sso_confirmations, sso_logins, sso_settings, starter_skills,
-    stops, subagent_stops, task_comments, task_moves, tasks, telegram_accounts, telegram_bots, telegram_codes,
-    timezones, uploads, usage, voice_settings, vouches, waiting_mails, watches,
+    apis, approval_rules, approval_settings, approvals, archives, backup_downloads, backups, call_settings,
+    chat_accounts, chat_apps, chatgpt_sign_ins, computer_places, computers, confirmations, connection_checks,
+    connection_sign_ins, connection_tests, connection_tools, connections, devices, dictations, feed, files, goals,
+    group_files, group_messages, group_stops, groups, images, imports, invited_accounts, invites, joins, list_exports,
+    list_imports, lists, mail_accounts, mail_codes, mailboxes, managed_apps, meeting_settings, meetings, memories,
+    messages, model_choices, model_connections, nano_pictures, nanos, notifications, old_files, open_spaces,
+    page_frames, page_links, page_records, page_versions, pages, passkey_logins, passkeys, passwords, pauses,
+    phone_calls, pins, place_computers, place_files, place_keys, place_tests, push_subscriptions, queued_messages,
+    queued_places, queues, readings, registered_apps, registrations, restored_records, restored_tasks, routine_github,
+    routine_owners, routine_runs, routine_webhooks, routines, screens, screenshots, search_settings, sent_messages,
+    sessions, settings, shared_memories, shares, skill_imports, skill_settings, skill_updates, skill_vouches, skills,
+    space_invites, space_members, spaces, spending_limits, sso_accounts, sso_confirmations, sso_logins, sso_settings,
+    starter_skills, stops, subagent_stops, task_comments, task_moves, tasks, telegram_accounts, telegram_bots,
+    telegram_codes, timezones, uploads, usage, voice_settings, vouches, waiting_mails, watches,
 };
 use crate::http::middleware::{
     limit_challenges, limit_confirmations, limit_pictures, limit_visits, refuse_nanos_browser,
@@ -155,6 +155,8 @@ pub fn routes(route: &mut Router) {
         route.post("/goals/{goal}/resume", goals::resume);
         route.delete("/goals/{goal}", goals::destroy);
         route.delete("/meetings/{meeting}", meetings::destroy);
+        route.post("/calls/{phone_call}/messages", phone_calls::say);
+        route.delete("/calls/{phone_call}", phone_calls::destroy);
 
         route.get("/groups/new", groups::create);
         route.post("/groups", groups::store);
@@ -335,6 +337,9 @@ pub fn routes(route: &mut Router) {
         route.get("/settings/search", search_settings::show);
         route.put("/settings/search", search_settings::update);
         route.delete("/settings/search/key", search_settings::forget_key);
+        route.get("/settings/calls", call_settings::show);
+        route.put("/settings/calls", call_settings::update);
+        route.delete("/settings/calls", call_settings::destroy);
         route.get("/settings/meetings", meeting_settings::show);
         route.put("/settings/meetings", meeting_settings::update);
         route.delete("/settings/meetings", meeting_settings::destroy);

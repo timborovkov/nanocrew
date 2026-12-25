@@ -410,6 +410,18 @@ export function describeTool(
                 input: [text('link'), text('purpose')].filter(Boolean).join('\n\n'),
                 output: result.meeting === undefined ? plain : 'On its way.',
             };
+        case 'place_call':
+            return {
+                title: `Call ${text('who') || 'someone'}`,
+                input: [
+                    [text('number'), text('language')].filter(Boolean).join(', '),
+                    text('goal'),
+                    maySay(use.arguments.may_say),
+                ]
+                    .filter(Boolean)
+                    .join('\n\n'),
+                output: result.call === undefined ? plain : 'It’s ringing.',
+            };
         case 'leave_meeting':
             return {
                 title: 'Leave a meeting',
@@ -949,6 +961,15 @@ function routineNames(routines: unknown): string {
                       `${asText(name)}: ${describeSchedules(when).replaceAll('\n', ', ')}`,
               )
               .join('\n');
+}
+
+/** What a call may give away about whoever it's for. They have to see all of it before they say yes. */
+function maySay(facts: unknown): string {
+    const told = Array.isArray(facts) ? facts.map(asText).filter(Boolean) : [];
+
+    return told.length === 0
+        ? 'It says nothing about you besides your name.'
+        : `What it may say about you:\n${told.map((fact) => `- ${reveal(fact)}`).join('\n')}`;
 }
 
 function marked(mark: string, text: string): string[] {
