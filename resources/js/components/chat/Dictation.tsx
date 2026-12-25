@@ -13,23 +13,36 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import { agreeToListen, cancelDictation, finishDictation, retryDictation } from '@/lib/dictation';
+import { agreeToListen, decline, finishDictation, retryDictation } from '@/lib/dictation';
 import type { Dictation } from '@/lib/dictation';
 import { barHeight, clock } from '@/lib/speech';
 import type { Listener } from '@/lib/types';
 import { whereSoundGoes } from '@/lib/voices';
 
 const BARS = 32;
+const LINE =
+    'flex min-h-8 items-center gap-2 px-1.5 pt-1 pb-1.5 text-body-sm text-muted-foreground';
 
-interface MicButtonProps {
+/** What the message box knows about speaking. */
+interface Props {
     /** What's going on in this chat. */
-    step?: Dictation['step'];
-    onStart: () => void;
+    dictation?: Dictation;
+    /** Who they spoke to in another chat, while that's still being written down. */
+    elsewhere?: string;
+    /** Whether there's something that a new recording would replace. */
+    isBusy: boolean;
+    /** Missing if they turned it off. */
+    start?: () => void;
+    cancel: () => void;
 }
 
 /** Starts listening, and is where the way to finish it is too. */
-export function MicButton({ step, onStart }: MicButtonProps) {
-    if (step === 'recording') {
+export function MicButton({ dictation, isBusy, start }: Props) {
+    if (!start) {
+        return null;
+    }
+
+    if (dictation?.step === 'recording') {
         return (
             <Button
                 variant="secondary"
@@ -47,41 +60,72 @@ export function MicButton({ step, onStart }: MicButtonProps) {
             variant="ghost"
             size="icon"
             aria-label="Speak"
-            className="text-muted-foreground"
-            disabled={step === 'asking' || step === 'writing'}
-            onClick={onStart}
+            className="text-muted-foreground aria-disabled:opacity-50"
+            disabled={isBusy}
+            // It becomes the way to finish, for whoever is on it with the keyboard...
+            focusableWhenDisabled
+            onClick={start}
         >
             <MicIcon />
         </Button>
     );
 }
 
+const STEPS: Partial<Record<Dictation['step'], string>> = {
+    asking: 'Waiting for the microphone',
+    recording: 'Listening',
+    writing: 'Writing it down',
+};
+
+/** Says what's going on to a screen reader, which only hears what changes in a place it already knows. */
+export function DictationStatus({ dictation }: Props) {
+    return (
+        <p role="status" className="sr-only">
+            {dictation && STEPS[dictation.step]}
+        </p>
+    );
+}
+
 /** What happens to what they say, above the text it ends up in. */
-export function DictationLine({ dictation }: { dictation: Dictation }) {
+export function DictationLine({ dictation, elsewhere, cancel }: Props) {
+    if (elsewhere !== undefined) {
+        return (
+            <p role="status" className={LINE}>
+                <Spinner className="size-3.5" />
+                <span className="min-w-0 truncate">Writing down what you said to {elsewhere}</span>
+            </p>
+        );
+    }
+
+    if (!dictation) {
+        return null;
+    }
+
     const { step, listener, levels, seconds, problem, canRetry, inSettings } = dictation;
 
     if (step === 'notice') {
-        return <Notice listener={listener} />;
+        return <Notice listener={listener} isMoved={canRetry} />;
     }
 
     // The first level takes a moment, and a browser that listens by itself never says...
     const isMeasured = levels.length > 0 || (listener !== undefined && seconds === 0);
 
     return (
-        <div className="flex min-h-8 items-center gap-2 px-1.5 pt-1 pb-1.5 text-body-sm text-muted-foreground">
+        <div className={LINE}>
             {step === 'recording' && (
                 <>
-                    <span className={isMeasured ? 'sr-only' : undefined} role="status">
-                        Listening
-                    </span>
-                    {isMeasured && <Levels levels={levels} />}
+                    {isMeasured ? (
+                        <Levels levels={levels} />
+                    ) : (
+                        <span aria-hidden="true">{STEPS.recording}</span>
+                    )}
                     <time className="ml-auto tabular-nums">{clock(seconds)}</time>
                 </>
             )}
             {(step === 'asking' || step === 'writing') && (
-                <p role="status" className="flex min-w-0 flex-1 items-center gap-2">
+                <p aria-hidden="true" className="flex min-w-0 flex-1 items-center gap-2">
                     <Spinner className="size-3.5" />
-                    {step === 'asking' ? 'Waiting for the microphone' : 'Writing it down'}
+                    {STEPS[step]}
                 </p>
             )}
             {step === 'problem' && (
@@ -105,7 +149,7 @@ export function DictationLine({ dictation }: { dictation: Dictation }) {
                 type="button"
                 aria-label={step === 'problem' ? 'Dismiss' : 'Cancel speaking'}
                 className="relative grid size-6 shrink-0 place-items-center rounded-md outline-none after:absolute after:-inset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                onClick={cancelDictation}
+                onClick={cancel}
             >
                 <XIcon className="size-3.5" />
             </button>
@@ -121,7 +165,7 @@ function Levels({ levels }: { levels: number[] }) {
                 <span
                     // They stay where they are, and only change their height...
                     key={index}
-                    className="w-0.75 rounded-full bg-primary data-quiet:bg-border"
+                    className="w-0.75 rounded-full bg-foreground data-quiet:bg-border"
                     data-quiet={index < BARS - levels.length || undefined}
                     style={{ height: `${barHeight(levels[levels.length - BARS + index] ?? 0)}%` }}
                 />
@@ -131,17 +175,24 @@ function Levels({ levels }: { levels: number[] }) {
 }
 
 /** Says where someone's voice goes, before it goes there for the first time. */
-function Notice({ listener }: { listener?: Listener }) {
+function Notice({ listener, isMoved }: { listener?: Listener; isMoved: boolean }) {
     return (
-        <AlertDialog open onOpenChange={(open) => !open && cancelDictation()}>
+        <AlertDialog open onOpenChange={(open) => !open && decline()}>
             <AlertDialogContent>
                 <AlertDialogHeader>
-                    <AlertDialogTitle>Where your voice goes</AlertDialogTitle>
-                    <AlertDialogDescription>{whereSoundGoes(listener)}</AlertDialogDescription>
+                    <AlertDialogTitle>
+                        {isMoved ? 'Your voice goes somewhere else now' : 'Where your voice goes'}
+                    </AlertDialogTitle>
+                    <AlertDialogDescription>
+                        {isMoved && 'What you just said wasn’t sent yet. '}
+                        {whereSoundGoes(listener)}
+                    </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction onClick={agreeToListen}>Start speaking</AlertDialogAction>
+                    <AlertDialogCancel>{isMoved ? 'Not now' : 'Cancel'}</AlertDialogCancel>
+                    <AlertDialogAction onClick={agreeToListen}>
+                        {isMoved ? 'Send it there' : 'Start speaking'}
+                    </AlertDialogAction>
                 </AlertDialogFooter>
             </AlertDialogContent>
         </AlertDialog>

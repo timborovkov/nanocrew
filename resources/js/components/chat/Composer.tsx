@@ -3,7 +3,7 @@ import { ArrowUpIcon, PlusIcon, SquareIcon } from 'lucide-react';
 import { useId, useRef } from 'react';
 import type { ClipboardEvent, KeyboardEvent, ReactNode, RefObject } from 'react';
 
-import { DictationLine, MicButton } from '@/components/chat/Dictation';
+import { DictationLine, DictationStatus, MicButton } from '@/components/chat/Dictation';
 import MentionList from '@/components/chat/MentionList';
 import Picks from '@/components/chat/Picks';
 import ReplyChip from '@/components/chat/ReplyChip';
@@ -43,7 +43,7 @@ export default function Composer({
     message: written,
     box,
 }: Props) {
-    const { dictation, start, onEscape, message } = useSpeaking(chat, written, box);
+    const { message, ...speaking } = useSpeaking(chat, name, written, box);
     const { text, picks, answers, sending, problem, canSend, write, add, remove, reply, send } =
         message;
     const label = `Message ${name}`;
@@ -61,6 +61,7 @@ export default function Composer({
             }}
         >
             <Problem text={problem} className="mb-2" />
+            <DictationStatus {...speaking} />
             {sending && (
                 <p
                     role="status"
@@ -88,7 +89,7 @@ export default function Composer({
                         }}
                     />
                 )}
-                {dictation && <DictationLine dictation={dictation} />}
+                <DictationLine {...speaking} />
                 {picks.length > 0 && <Picks picks={picks} onRemove={remove} />}
                 <div className="flex items-end gap-1">
                     {!nanos && <FileButton onFiles={add} />}
@@ -107,19 +108,14 @@ export default function Composer({
                         onSelect={mention.onSelect}
                         onBlur={mention.close}
                         onKeyDown={(event) => {
-                            // Escape closes a list, stops listening and gives up the reply, in that order...
-                            if (
-                                mention.onKeyDown(event) ||
-                                skills.onKey(event) ||
-                                onEscape(event)
-                            ) {
+                            if (mention.onKeyDown(event) || skills.onKey(event)) {
                                 return;
                             }
 
                             if (isSend(event)) {
                                 event.preventDefault();
                                 send();
-                            } else if (answers && isCancel(event)) {
+                            } else if (answers && !speaking.isListening && isCancel(event)) {
                                 event.preventDefault();
                                 reply(undefined);
                             }
@@ -134,7 +130,7 @@ export default function Composer({
                         }}
                         className="field-sizing-content max-h-52 min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base/5 outline-none placeholder:text-muted-foreground md:text-body pointer-coarse:min-h-10 pointer-coarse:py-2.5"
                     />
-                    {start && <MicButton step={dictation?.step} onStart={start} />}
+                    <MicButton {...speaking} />
                     {working && <StopButton name={name} chat={chat} />}
                     <Button
                         type="submit"

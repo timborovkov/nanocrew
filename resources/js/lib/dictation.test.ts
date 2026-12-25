@@ -1,0 +1,345 @@
+import { http, HttpResponseError, router } from '@inertiajs/core';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+
+import {
+    agreeToListen,
+    cancelDictation,
+    currentDictation,
+    decline,
+    finishDictation,
+    forgetDictation,
+    isDictating,
+    learnPlace,
+    retryDictation,
+    startDictation,
+    takeWords,
+} from '@/lib/dictation';
+import { forgetDrafts, readDraft } from '@/lib/drafts';
+import type { Listener, Voice } from '@/lib/types';
+import { fakeBrowser, refuseToRecognise } from '@/testing/browser';
+import type { FakeBrowser } from '@/testing/browser';
+
+const OPENAI: Listener = {
+    id: 'openai',
+    provider: 'open_ai',
+    label: 'OpenAI',
+    is_elsewhere: false,
+    model: 'gpt-transcribe',
+    name: 'GPT Transcribe',
+    connection_id: 1,
+    picked: false,
+};
+const OPENROUTER: Listener = { ...OPENAI, id: 'openrouter', provider: 'open_router' };
+const CHROME = { isSecure: true, records: true, recognises: true, isIPhone: false };
+
+const client = spyOn(http, 'getClient');
+const reload = spyOn(router, 'reload');
+
+let browser: FakeBrowser;
+let sent: { form: FormData; answer: PromiseWithResolvers<{ data: string }> }[];
+let leave: (() => void)[];
+
+beforeEach(() => {
+    browser = fakeBrowser();
+    sent = [];
+    leave = [];
+    reload.mockReset();
+    reload.mockImplementation(() => undefined);
+    client.mockReturnValue({
+        request: ({ data }: { data: FormData }) => {
+            const answer = Promise.withResolvers<{ data: string }>();
+            sent.push({ form: data, answer });
+
+            return answer.promise;
+        },
+    } as unknown as ReturnType<typeof http.getClient>);
+});
+
+afterEach(() => {
+    forgetDictation();
+    forgetDrafts();
+    leave.forEach((left) => left());
+    browser.remove();
+    client.mockReset();
+});
+
+function voice(listener: Listener | null, changes: Partial<Voice> = {}): Voice {
+    return {
+        listens: 'model',
+        listener,
+        gone: null,
+        told: false,
+        sends_at_once: false,
+        ...changes,
+    };
+}
+
+function press(chat: string, choice: Voice, person = 1): void {
+    startDictation({ chat, name: `Nano ${chat.at(-1)}`, person }, choice, CHROME);
+}
+
+/** Nothing in the fake browser takes any time, so by then it has all happened. */
+const settle = () => Bun.sleep(1);
+
+const step = () => currentDictation()?.step;
+
+/** Say something in a chat, and leave it at the provider. */
+async function say(chat: string, choice = voice(OPENAI, { told: true })): Promise<void> {
+    press(chat, choice);
+    await settle();
+    expect(step()).toBe('recording');
+    finishDictation();
+    await settle();
+    expect(step()).toBe('writing');
+}
+
+async function answer(text: string): Promise<void> {
+    sent.at(-1)?.answer.resolve({ data: JSON.stringify({ text }) });
+    await settle();
+}
+
+async function refuse(status: number, body: object = { message: 'Why not.' }): Promise<void> {
+    const response = { status, data: JSON.stringify(body), headers: {} };
+    sent.at(-1)?.answer.reject(new HttpResponseError('refused', response));
+    await settle();
+}
+
+/** Open a chat, and get what's put in its message box. */
+function open(chat: string): string[] {
+    const words: string[] = [];
+    leave.push(takeWords(chat, (said) => words.push(said)));
+
+    return words;
+}
+
+test('the words go to the chat they were said in', async () => {
+    const words = open('/nanos/1');
+    await say('/nanos/1');
+    expect(browser.holdsTab()).toBe(true);
+    await answer('hello');
+
+    expect(words).toEqual(['hello']);
+    expect(currentDictation()).toBeUndefined();
+    expect(browser.holdsTab()).toBe(false);
+    expect(browser.isListening()).toBe(false);
+});
+
+test('nobody loses what they said by speaking somewhere else', async () => {
+    open('/nanos/1');
+    await say('/nanos/1');
+    leave[0]?.();
+    open('/nanos/2');
+    press('/nanos/2', voice(OPENAI, { told: true }));
+
+    expect(currentDictation()).toMatchObject({ chat: '/nanos/1', name: 'Nano 1', isOpen: false });
+
+    await answer('hello');
+    expect(readDraft('/nanos/1').text).toBe('hello');
+    expect(browser.recorders).toHaveLength(1);
+
+    // Now there's nothing to lose.
+    press('/nanos/2', voice(OPENAI, { told: true }));
+    expect(currentDictation()?.chat).toBe('/nanos/2');
+});
+
+test('a recording waits until it is sent or dismissed', async () => {
+    open('/nanos/3');
+    await say('/nanos/3');
+    leave[0]?.();
+    await refuse(502);
+
+    expect(currentDictation()).toMatchObject({ step: 'problem', canRetry: true, isOpen: false });
+
+    for (const chat of ['/nanos/3', '/nanos/4']) {
+        press(chat, voice(OPENAI, { told: true }));
+        expect(step()).toBe('problem');
+    }
+
+    const words = open('/nanos/3');
+    expect(currentDictation()?.isOpen).toBe(true);
+    retryDictation();
+    await answer('hello again');
+    expect(words).toEqual(['hello again']);
+
+    await say('/nanos/3');
+    await refuse(502);
+    cancelDictation();
+    expect(isDictating()).toBe(false);
+});
+
+test('only the last place they agreed to counts', async () => {
+    const speakThrough = async (listener: Listener | null) => {
+        press('/nanos/1', voice(listener));
+        const asked = step() === 'notice';
+        agreeToListen();
+        await settle();
+        cancelDictation();
+
+        return asked;
+    };
+
+    expect(await speakThrough(null)).toBe(true);
+    expect(await speakThrough(null)).toBe(false);
+    expect(await speakThrough(OPENAI)).toBe(true);
+    expect(await speakThrough(OPENAI)).toBe(false);
+    // Their key is gone, so it's up to the browser again...
+    expect(await speakThrough(null)).toBe(true);
+
+    // The server knows about OpenAI from another day...
+    press('/nanos/1', voice(OPENAI, { told: true }));
+    expect(step()).toBe('notice');
+});
+
+test('settings say where it goes too', () => {
+    learnPlace(1, voice(null, { listens: 'browser' }));
+    press('/nanos/1', voice(null));
+    expect(step()).toBe('asking');
+    cancelDictation();
+
+    learnPlace(1, voice(OPENAI, { told: true }));
+    press('/nanos/1', voice(null));
+    expect(step()).toBe('notice');
+});
+
+test('what one person agreed to is not for the next', async () => {
+    press('/nanos/1', voice(null));
+    agreeToListen();
+    await settle();
+    cancelDictation();
+
+    press('/nanos/1', voice(null), 2);
+    expect(step()).toBe('notice');
+});
+
+test('a recording waits for a yes when it would go somewhere else', async () => {
+    const words = open('/nanos/1');
+    await say('/nanos/1');
+    await refuse(409, { message: 'Somewhere else.', listener: OPENROUTER });
+
+    expect(currentDictation()).toMatchObject({ step: 'notice', listener: OPENROUTER });
+    expect(isDictating()).toBe(true);
+    expect(reload).toHaveBeenCalledTimes(1);
+
+    decline();
+    expect(currentDictation()).toMatchObject({ step: 'problem', canRetry: true });
+    expect(sent).toHaveLength(1);
+
+    // Trying again asks again, since the server still says no...
+    retryDictation();
+    await refuse(409, { message: 'Somewhere else.', listener: OPENROUTER });
+    agreeToListen();
+    await settle();
+    expect(sent).toHaveLength(3);
+    expect(sent[2]?.form.get('told')).toBe('openrouter');
+    expect(browser.recorders).toHaveLength(1);
+
+    await answer('hello');
+    expect(words).toEqual(['hello']);
+});
+
+test('a recording stays while nothing can listen', async () => {
+    open('/nanos/1');
+    await say('/nanos/1');
+    await refuse(409, { message: 'The model you picked is gone.' });
+
+    expect(currentDictation()).toMatchObject({
+        problem: 'The model you picked is gone.',
+        canRetry: true,
+        inSettings: true,
+    });
+});
+
+test('trying again is only for what may work then', async () => {
+    for (const [status, canRetry] of [
+        [413, false],
+        [422, false],
+        [419, true],
+        [429, true],
+        [500, true],
+    ] as const) {
+        await say('/nanos/1');
+        await refuse(status);
+        expect(currentDictation()).toMatchObject({ step: 'problem', canRetry });
+        cancelDictation();
+    }
+
+    await say('/nanos/1');
+    sent.at(-1)?.answer.reject(new TypeError('Failed to fetch'));
+    await settle();
+    expect(currentDictation()?.problem).toContain('Check your connection');
+    expect(isDictating()).toBe(true);
+});
+
+test('the microphone is let go of however it ends', async () => {
+    press('/nanos/1', voice(OPENAI, { told: true }));
+    await settle();
+    expect(browser.isListening()).toBe(true);
+    cancelDictation();
+    await settle();
+    expect(browser.isListening()).toBe(false);
+    expect(sent).toHaveLength(0);
+
+    // They gave up while the browser was still asking...
+    const allowed = Promise.withResolvers<void>();
+    browser.microphone.answer = () => allowed.promise;
+    press('/nanos/1', voice(OPENAI, { told: true }));
+    cancelDictation();
+    allowed.resolve();
+    await settle();
+    expect(browser.isListening()).toBe(false);
+
+    browser.microphone.answer = () => Promise.reject(new DOMException('no', 'NotAllowedError'));
+    press('/nanos/1', voice(OPENAI, { told: true }));
+    await settle();
+    expect(currentDictation()?.problem).toContain('blocked');
+    expect(isDictating()).toBe(false);
+});
+
+test('leaving a chat writes down what was said so far', async () => {
+    open('/nanos/5');
+    press('/nanos/5', voice(OPENAI, { told: true, sends_at_once: true }));
+    await settle();
+    leave[0]?.();
+    await settle();
+    await answer('on my way');
+
+    expect(readDraft('/nanos/5')).toMatchObject({
+        text: 'on my way',
+        problem: 'You left before this was sent. Read it and send it.',
+    });
+});
+
+test('the browser listens on through pauses, and says when it can not', async () => {
+    learnPlace(1, voice(null, { listens: 'browser' }));
+    const words = open('/nanos/1');
+
+    press('/nanos/1', voice(null));
+    await settle();
+    const [listening] = browser.recognisers;
+    listening?.hear('buy');
+    listening?.stop();
+    await settle();
+    expect(listening?.runs).toBe(2);
+    listening?.hear('milk');
+    finishDictation();
+    await settle();
+    expect(words).toEqual(['buy milk']);
+
+    press('/nanos/1', voice(null));
+    await settle();
+    browser.recognisers[1]?.fail('aborted');
+    expect(currentDictation()?.problem).toContain('stopped listening');
+    expect(browser.recognisers[1]?.runs).toBe(1);
+
+    // What was said before it stopped still counts...
+    press('/nanos/1', voice(null));
+    await settle();
+    browser.recognisers[2]?.hear('and basil');
+    browser.recognisers[2]?.fail('aborted');
+    expect(words).toEqual(['buy milk', 'and basil']);
+
+    refuseToRecognise(true);
+    press('/nanos/1', voice(null));
+    await settle();
+    expect(currentDictation()?.problem).toContain('didn’t start');
+});

@@ -1,4 +1,4 @@
-import { http, HttpResponseError } from '@inertiajs/core';
+import { http, HttpResponseError, router } from '@inertiajs/core';
 import { useSyncExternalStore } from 'react';
 
 import { changeDraft } from '@/lib/drafts';
@@ -14,6 +14,10 @@ import type { Listener, Voice } from '@/lib/types';
 /** Someone speaking into one chat. There's one microphone, so only one at a time. */
 export interface Dictation {
     chat: string;
+    /** Who they're speaking to. */
+    name: string;
+    /** Whether that chat is on screen. */
+    isOpen: boolean;
     step: 'notice' | 'asking' | 'recording' | 'writing' | 'problem';
     /** Who gets the sound. Without one it's the browser. */
     listener?: Listener;
@@ -27,16 +31,27 @@ export interface Dictation {
     inSettings: boolean;
 }
 
+/** Where someone speaks, and who they are. */
+export interface Speaker {
+    chat: string;
+    name: string;
+    person: number;
+}
+
 /** What's behind it, which nobody sees. */
 interface Session {
+    person?: number;
+    /** Whether the words should have been sent right away. */
+    sendsAtOnce?: boolean;
     ear?: { finish: () => void; cancel: () => void };
     recording?: Recording;
     request?: AbortController;
 }
 
 const LEVELS = 32;
-/** Whether they know that this browser may send sound to its maker. */
-const TOLD = 'voice-browser-told';
+/** Where someone last agreed that their voice goes, after who they are: a listener's ID, or this. */
+const PLACE = 'voice-place';
+const BROWSER = 'browser';
 
 const WHY_NOT = {
     insecure:
@@ -48,11 +63,12 @@ const WHY_NOT = {
 const NOTHING = 'Nothing was heard. Check that the microphone is on, and try again.';
 const UNREACHABLE = 'That didn’t go through. Check your connection and try again.';
 const FAILED = 'That didn’t work. Try again.';
+const UNUSABLE = 'That recording couldn’t be used. Speak again, and keep it shorter.';
+const NOT_SENT = 'What you said wasn’t sent anywhere yet.';
+const LEFT_UNSENT = 'You left before this was sent. Read it and send it.';
 
 let dictation: Dictation | undefined;
 let session: Session = {};
-/** Where they agreed that their voice goes, until the server knows and says so itself. */
-let agreed: string | undefined;
 const listeners = new Set<() => void>();
 /** The message boxes on screen, by their chat. */
 const boxes = new Map<string, (words: string) => void>();
@@ -81,6 +97,10 @@ function change(changes: Partial<Dictation>): void {
 }
 
 /** What's going on in any chat. */
+export function currentDictation(): Dictation | undefined {
+    return dictation;
+}
+
 export function useDictation(): Dictation | undefined {
     return useSyncExternalStore(
         (listener) => {
@@ -88,7 +108,7 @@ export function useDictation(): Dictation | undefined {
 
             return () => listeners.delete(listener);
         },
-        () => dictation,
+        currentDictation,
         () => undefined,
     );
 }
@@ -105,9 +125,11 @@ function canRetry(): boolean {
 /** Have a chat's message box take the words. Leaving the chat while speaking still writes them down. */
 export function takeWords(chat: string, onWords: (words: string) => void): () => void {
     boxes.set(chat, onWords);
+    setOpen(chat, true);
 
     return () => {
         boxes.delete(chat);
+        setOpen(chat, false);
 
         if (dictation?.chat !== chat) {
             return;
@@ -115,19 +137,39 @@ export function takeWords(chat: string, onWords: (words: string) => void): () =>
 
         if (dictation.step === 'recording') {
             finishDictation();
-        } else if (dictation.step !== 'writing' && !canRetry()) {
+        } else if (canRetry()) {
+            decline();
+        } else if (dictation.step !== 'writing') {
             cancelDictation();
         }
     };
 }
 
-export function startDictation(chat: string, voice: Voice, browser = thisBrowser()): void {
+function setOpen(chat: string, isOpen: boolean): void {
+    if (dictation?.chat === chat) {
+        change({ isOpen });
+    }
+}
+
+/** Does nothing while they speak somewhere else, or while what they said there isn't written down yet. */
+export function startDictation(
+    { chat, name, person }: Speaker,
+    voice: Voice,
+    browser = thisBrowser(),
+): void {
+    if (isDictating()) {
+        return;
+    }
+
     cancelDictation();
+    session = { person, sendsAtOnce: voice.sends_at_once };
 
     const way = wayToListen(voice, browser);
     const listener = way === 'model' ? (voice.listener ?? undefined) : undefined;
     const base = {
         chat,
+        name,
+        isOpen: boxes.has(chat),
         listener,
         levels: [],
         seconds: 0,
@@ -137,7 +179,8 @@ export function startDictation(chat: string, voice: Voice, browser = thisBrowser
 
     if (way === 'insecure' || way === 'keyboard' || way === 'gone') {
         show({ ...base, step: 'problem', problem: WHY_NOT[way] });
-    } else if (knows(voice, listener)) {
+    } else if (knows(person, voice, listener)) {
+        rememberPlace(person, listener?.id ?? BROWSER);
         show({ ...base, step: 'asking' });
         void listen();
     } else {
@@ -145,9 +188,30 @@ export function startDictation(chat: string, voice: Voice, browser = thisBrowser
     }
 }
 
-/** Whether they know where their voice goes. */
-function knows({ told }: Voice, listener: Listener | undefined): boolean {
-    return listener ? told || agreed === listener.id : kept('localStorage', TOLD) === 'yes';
+/** Whether they know where their voice goes. The server knows what they agreed to on other devices. */
+function knows(person: number, { told }: Voice, listener: Listener | undefined): boolean {
+    const place = lastPlace(person);
+
+    return listener ? place === listener.id || (told && place !== BROWSER) : place === BROWSER;
+}
+
+function lastPlace(person: number | undefined): string | undefined {
+    const [whose, place] = (kept('localStorage', PLACE) ?? '').split('\n');
+
+    return whose === String(person) ? place : undefined;
+}
+
+function rememberPlace(person: number, place: string): void {
+    keep('localStorage', PLACE, `${person}\n${place}`);
+}
+
+/** Settings said where their voice goes, so that's the last place they know of. */
+export function learnPlace(person: number, { listens, listener, told }: Voice): void {
+    if (listens === 'browser') {
+        rememberPlace(person, BROWSER);
+    } else if (listener && told) {
+        rememberPlace(person, listener.id);
+    }
 }
 
 /** They've read where their voice goes, and want to go on. */
@@ -156,14 +220,29 @@ export function agreeToListen(): void {
         return;
     }
 
-    if (dictation.listener) {
-        agreed = dictation.listener.id;
-    } else {
-        keep('localStorage', TOLD, 'yes');
+    if (session.person !== undefined) {
+        rememberPlace(session.person, dictation.listener?.id ?? BROWSER);
     }
 
-    change({ step: 'asking' });
-    void listen();
+    if (session.recording) {
+        void write();
+    } else {
+        change({ step: 'asking' });
+        void listen();
+    }
+}
+
+/** They've read where their voice goes, and don't want that. What they said already waits for them. */
+export function decline(): void {
+    if (dictation?.step !== 'notice') {
+        return;
+    }
+
+    if (session.recording) {
+        fail(NOT_SENT, true, true);
+    } else {
+        cancelDictation();
+    }
 }
 
 async function listen(): Promise<void> {
@@ -246,8 +325,10 @@ async function write(): Promise<void> {
     form.set('sound', recording.sound, 'speech');
     form.set('seconds', String(Math.max(1, Math.ceil(recording.seconds))));
 
-    if (agreed) {
-        form.set('told', agreed);
+    const place = lastPlace(mine.person);
+
+    if (place && place !== BROWSER) {
+        form.set('told', place);
     }
 
     try {
@@ -270,9 +351,24 @@ async function write(): Promise<void> {
         }
     } catch (error) {
         if (mine === session) {
-            fail(...whyNot(error));
+            const listener = whoListensNow(error);
+
+            if (listener) {
+                // Nobody gets it before they've read that...
+                change({ step: 'notice', listener, canRetry: true });
+                router.reload({ only: ['voice'] });
+            } else {
+                fail(...whyNot(error));
+            }
         }
     }
+}
+
+/** Who would get the sound, if that's someone else than they were told. */
+function whoListensNow(error: unknown): Listener | undefined {
+    return error instanceof HttpResponseError && error.response.status === 409
+        ? readAnswer(error.response.data).listener
+        : undefined;
 }
 
 /** What went wrong, whether trying again may help, and whether Settings may. */
@@ -283,27 +379,24 @@ function whyNot(error: unknown): [problem: string, canRetry: boolean, inSettings
 
     const { status, data } = error.response;
 
-    // The server only explains these two itself...
-    if (status !== 409 && status !== 502) {
-        const isSignedOut = status === 401 || status === 419;
-
-        return [
-            isSignedOut
-                ? 'You were signed out. Sign in again in another tab, then try again.'
-                : FAILED,
-            true,
-            false,
-        ];
+    // It would only be refused again...
+    if (status === 413 || status === 422) {
+        return [UNUSABLE, false, false];
     }
 
-    return [reasonIn(data) ?? FAILED, status === 502, status === 409];
+    if (status === 401 || status === 419) {
+        return ['You were signed out. Sign in again in another tab, then try again.', true, false];
+    }
+
+    return [readAnswer(data).message ?? FAILED, true, status === 409];
 }
 
-function reasonIn(data: string): string | undefined {
+/** What the server says about it, if this comes from Nanocrew at all. */
+function readAnswer(data: string): { message?: string; listener?: Listener } {
     try {
-        return (JSON.parse(data) as { message?: string }).message;
+        return JSON.parse(data) as { message?: string; listener?: Listener };
     } catch {
-        return undefined;
+        return {};
     }
 }
 
@@ -314,6 +407,7 @@ function fail(problem: string, canTryAgain = false, inSettings = false): void {
 /** Give the words to the chat they were said in, which may not be open any more. */
 function deliver(words: string): void {
     const chat = dictation?.chat;
+    const { sendsAtOnce } = session;
 
     session = {};
     show(undefined);
@@ -333,6 +427,7 @@ function deliver(words: string): void {
             return {
                 text: filled.text,
                 mentions: keepMentions(mentions, text, filled.text, filled.cursor),
+                ...(sendsAtOnce && { problem: LEFT_UNSENT }),
             };
         });
     }
@@ -341,8 +436,7 @@ function deliver(words: string): void {
 /** Nothing someone said stays behind for the next person in this browser. */
 export function forgetDictation(): void {
     cancelDictation();
-    agreed = undefined;
-    keep('localStorage', TOLD, '');
+    keep('localStorage', PLACE, '');
 }
 
 function thisBrowser(): Browser {

@@ -1,10 +1,11 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import Choice from '@/components/Choice';
 import Field from '@/components/Field';
 import ModelPicker from '@/components/models/ModelPicker';
 import SwitchField from '@/components/SwitchField';
+import { learnPlace } from '@/lib/dictation';
 import { inBackground, inTurn, orSay } from '@/lib/saves';
 import type { SharedProps, Voice as VoiceCard } from '@/lib/types';
 import { whereSoundGoes } from '@/lib/voices';
@@ -16,7 +17,13 @@ const LISTENERS: { value: VoiceCard['listens']; label: string }[] = [
 ];
 
 export default function Voice() {
-    const { voice } = usePage<SharedProps>().props;
+    const { voice, userId } = usePage<SharedProps>().props;
+
+    useEffect(() => {
+        if (voice && userId) {
+            learnPlace(userId, voice);
+        }
+    }, [voice, userId]);
 
     return (
         <section aria-labelledby="dictation" className="space-y-4">

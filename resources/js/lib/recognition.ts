@@ -15,7 +15,10 @@ interface Heard extends Event {
     results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }>;
 }
 
+const FAILED = 'Your browser didn’t start listening. Try again.';
+
 const PROBLEMS: Record<string, string> = {
+    aborted: 'Your browser stopped listening. Try again.',
     'audio-capture': 'No microphone was found.',
     'language-not-supported': 'This browser can’t listen in your language.',
     network: 'Your browser couldn’t reach the service it uses to listen. Try again.',
@@ -48,6 +51,32 @@ export function recognise(events: Listening<string>): Ear {
         recogniser.stop();
     }
 
+    function start() {
+        try {
+            recogniser.start();
+        } catch {
+            // It may still be busy, or another tab is listening...
+            problem = FAILED;
+            end();
+        }
+    }
+
+    function end() {
+        clearInterval(timer);
+
+        const said = words.filter(Boolean).join(' ');
+
+        if (!isWanted) {
+            return;
+        }
+
+        if (problem && !said) {
+            events.onProblem(problem);
+        } else {
+            events.onDone(said);
+        }
+    }
+
     recogniser.continuous = true;
     recogniser.lang = navigator.language;
     recogniser.addEventListener('start', events.onStart, { once: true });
@@ -66,28 +95,8 @@ export function recognise(events: Listening<string>): Ear {
         problem = PROBLEMS[(event as Event & { error: string }).error];
         isOver ||= problem !== undefined;
     });
-    recogniser.addEventListener('end', () => {
-        if (!isOver) {
-            recogniser.start();
-
-            return;
-        }
-
-        clearInterval(timer);
-
-        const said = words.filter(Boolean).join(' ');
-
-        if (!isWanted) {
-            return;
-        }
-
-        if (problem && !said) {
-            events.onProblem(problem);
-        } else {
-            events.onDone(said);
-        }
-    });
-    recogniser.start();
+    recogniser.addEventListener('end', () => (isOver ? end() : start()));
+    start();
 
     return {
         finish,
