@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import OtherModels from '@/components/OtherModels';
 import { Button } from '@/components/ui/button';
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Spinner } from '@/components/ui/spinner';
 import {
     agreeToRead,
@@ -36,14 +37,11 @@ interface Props {
     name: string;
 }
 
-/** Play, and once it plays, pause and stop. */
-export function PlayButtons({ reading, label }: { reading: Reading; label: string }) {
+/** How far reading this is, and what pressing play does then. */
+function useReading(reading: Reading) {
     const { voice } = usePage<SharedProps>().props;
-    const playing = useAloud(reading.place, reading.key);
+    const step = useAloud(reading.place, reading.key)?.step;
     const isQuiet = useQuiet();
-    const button = useRef<HTMLButtonElement>(null);
-    const step = playing?.step;
-    const isOn = step === 'loading' || step === 'playing' || step === 'paused';
 
     function press() {
         if (step === 'playing') {
@@ -55,8 +53,34 @@ export function PlayButtons({ reading, label }: { reading: Reading; label: strin
         }
     }
 
+    return {
+        step,
+        isOn: step === 'loading' || step === 'playing' || step === 'paused',
+        isQuiet,
+        press,
+    };
+}
+
+/** Play in a menu. Once it plays, `PlayButtons` has the rest. */
+export function PlayItem({ reading }: { reading: Reading }) {
+    const { isOn, isQuiet, press } = useReading(reading);
+
     return (
-        <span className="flex">
+        !isOn && (
+            <DropdownMenuItem disabled={isQuiet} onClick={press}>
+                <PlayIcon /> Read aloud
+            </DropdownMenuItem>
+        )
+    );
+}
+
+/** Play, and once it plays, pause and stop. */
+export function PlayButtons({ reading, label }: { reading: Reading; label: string }) {
+    const { step, isOn, isQuiet, press } = useReading(reading);
+    const button = useRef<HTMLButtonElement>(null);
+
+    return (
+        <span className="flex" data-reading={isOn || undefined}>
             <span role="status" className="sr-only">
                 {step === 'loading' && 'Loading the sound'}
             </span>

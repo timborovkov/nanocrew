@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::broadcast::{self, Receiver, Sender};
@@ -27,6 +28,8 @@ pub struct Start<'a> {
     parts: Mutex<Parts>,
     /// Whether a prepared disk was used, and why not.
     disk: Mutex<Option<String>>,
+    /// Whether it was off until now, so nothing runs there yet.
+    was_off: AtomicBool,
 }
 
 /// How long each part of some work took, for the log. That says nothing about whose it is.
@@ -77,6 +80,7 @@ impl Starts {
             name,
             parts: Mutex::new(Parts::new()),
             disk: Mutex::default(),
+            was_off: AtomicBool::default(),
         }
     }
 
@@ -111,6 +115,16 @@ impl Start<'_> {
     /// Note how long a part took that's done now.
     pub fn did(&self, part: &str) {
         self.parts.lock().unwrap_or_else(PoisonError::into_inner).did(part);
+    }
+
+    /// Its container was off or is new, and runs now.
+    pub fn turned_on(&self) {
+        self.did("container");
+        self.was_off.store(true, Ordering::Relaxed);
+    }
+
+    pub fn was_off(&self) -> bool {
+        self.was_off.load(Ordering::Relaxed)
     }
 
     /// Note whether a new machine came from a prepared disk, and why not.

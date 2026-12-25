@@ -2043,7 +2043,7 @@ mod tests {
 
         assert!(
             said.contains(&format!(
-                "docker volume rm --force {gone} {gone}-browser {gone}-profile {gone}-home`"
+                "docker volume rm --force {gone} {gone}-browser {gone}-profile {gone}-home {gone}-tailscale`"
             )),
             "{said}"
         );

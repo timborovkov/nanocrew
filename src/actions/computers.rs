@@ -8,10 +8,11 @@ use serde::Serialize;
 use tokio::time::{Instant, timeout, timeout_at};
 
 use super::bringing::Before;
+use super::tailnets;
 use crate::models::{Nano, Person, Screenshot};
 use crate::services::controls::Controls;
 use crate::services::feed::FeedEvent;
-use crate::services::sandbox::{Browser, DESKTOP, Desktop, Folder, Sandbox, ScreenOf, Stage, View};
+use crate::services::sandbox::{Browser, DESKTOP, Desktop, Folder, Sandbox, ScreenOf, Stage, Tailnet, View};
 
 const MAX_PREVIEW_BYTES: usize = 256 * 1024;
 const KEPT_SCREENSHOTS: u64 = 50;
@@ -31,6 +32,8 @@ pub struct Computer {
     used_by: Option<String>,
     /// Whether the browser lost its sign-ins, because it moved to where commands can't get to it.
     browser_moved: bool,
+    /// How it does in someone's Tailscale network. Nothing if it can't be in one.
+    tailnet: Option<Tailnet>,
     screenshot: Option<Latest>,
     /// The screen that the nano used last, so its owner sees that one.
     last_used: ScreenOf,
@@ -125,6 +128,7 @@ pub async fn load(
         browser,
         desktop: Desktop::Missing,
         browser_moved: false,
+        tailnet: None,
         screenshot: screenshot.filter(|_| used_by.is_none()),
         used_by,
         folder,
@@ -136,6 +140,7 @@ pub async fn load(
 
     if !is_on {
         computer.desktop = desktop.await;
+        computer.tailnet = tailnets::shown(nano, false, sandbox).await?;
 
         return Ok(computer);
     }
@@ -151,8 +156,13 @@ pub async fn load(
     };
     let moving = timeout_at(deadline, sandbox.browser_moved_at(&nano.sandbox));
     // At a provider each of these takes a while, so none waits for another...
-    let (listed, read, moved, desktop) = tokio::join!(listing, reading, moving, desktop);
+    let tailnet = timeout_at(deadline, tailnets::shown(nano, true, sandbox));
+    let (listed, read, moved, desktop, tailnet) = tokio::join!(listing, reading, moving, desktop, tailnet);
     computer.desktop = desktop;
+    computer.tailnet = match tailnet {
+        Ok(tailnet) => tailnet?,
+        Err(_) => Some(Tailnet::Connecting),
+    };
 
     // It isn't worth an error if that can't be told...
     let moved_at = moved.ok().and_then(Result::ok).flatten();

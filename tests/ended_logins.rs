@@ -754,7 +754,7 @@ async fn no_key_or_link_is_made_for_someone_who_is_logged_out_meanwhile() -> lar
     let disk = OnDisk::new();
     let app = disk.app();
     app.command("migrate --force").await.assert_successful();
-    app.swap(Sandbox::fake());
+    app.swap(Sandbox::fake_with_browser());
     let app = &app;
 
     app.scope(async || {
@@ -821,6 +821,11 @@ async fn no_key_or_link_is_made_for_someone_who_is_logged_out_meanwhile() -> lar
                 "PUT",
                 format!("/pages/{}/link", page.id),
                 json!({ "revision": 1, "follows": true }),
+            ),
+            (
+                "PUT",
+                format!("/nanos/{}/tailnet", nano.id),
+                json!({ "key": "tskey-auth-1234" }),
             ),
             ("PUT", "/settings/search".to_owned(), json!({ "service": "keenable" })),
             (
