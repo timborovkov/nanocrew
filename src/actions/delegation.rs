@@ -703,6 +703,33 @@ pub async fn end_all(nano: &Nano, person: Option<Person>) -> laravel::Result<Aft
     Ok(aftermath)
 }
 
+/// End everything any nano does or asked others for, for this person. Call it in a transaction.
+pub async fn end_all_for(person: Person) -> laravel::Result<Aftermath> {
+    let mut runs = Run::query()
+        .filter(Run::user_id.eq(person.id()))
+        .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running, RunStatus::Waiting]))
+        .get()
+        .await?;
+    let asked = Exchange::query()
+        .filter(Exchange::user_id.eq(person.id()))
+        .filter(Exchange::status.eq(ExchangeStatus::Open))
+        .get()
+        .await?;
+    let chains = runs
+        .iter()
+        .map(|run| run.chain.clone())
+        .chain(asked.into_iter().map(|exchange| exchange.chain))
+        .collect();
+
+    // From before work had chains, some don't belong to one...
+    runs.retain(|run| run.chain.is_empty());
+
+    let mut aftermath = stop(chains).await?;
+    aftermath.add(end(runs).await?);
+
+    Ok(aftermath)
+}
+
 /// Settle what a nano leaves open when it's archived or deleted: whoever waits for it hears why,
 /// and what it asked for itself ends. Call it in the transaction that does the rest.
 pub async fn leave(nano: &Nano, fate: &str) -> laravel::Result<Aftermath> {

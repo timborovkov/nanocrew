@@ -6,9 +6,10 @@ use crate::actions::backup_schedules::PAGE as BACKUPS;
 use crate::actions::delegation::Errand;
 use crate::actions::goals::News;
 use crate::actions::messaging::{self, answers, asked};
+use crate::actions::spending::Hold;
 use crate::actions::telegram::{accounts, cards, replies};
 use crate::actions::{chat_apps, mail};
-use crate::actions::{delegation, nano_choices, previews, push, subagents};
+use crate::actions::{delegation, nano_choices, previews, push, routine_runs, subagents};
 use crate::models::{
     ChatId, Group, GroupMessage, Nano, Notify, Person, Routine, Run, RunStatus, TelegramAccount, Trigger, User,
 };
@@ -235,6 +236,17 @@ async fn nano_done(
         None => last_words(run, nano).await?,
     };
     let reached_limit = run.reached_limit && error.is_none();
+    let is_routine = first.trigger == Trigger::Routine;
+
+    if is_routine
+        && first.may_pass
+        && error.or(note).is_none()
+        && !reached_limit
+        && routine_runs::has_nothing(run, nano).await?
+    {
+        return Ok(());
+    }
+
     let sent_on = match &account {
         Some(account) => {
             reports_to_telegram(first).await? && !came_to.is_empty() && {
@@ -259,7 +271,6 @@ async fn nano_done(
         None => false,
     };
 
-    let is_routine = first.trigger == Trigger::Routine;
     // It began long before the run did...
     let is_expected = is_routine || first.trigger == Trigger::Meeting;
 
@@ -385,33 +396,64 @@ pub async fn backup_misses_files(user: &User, problem: &str) -> laravel::Result<
 }
 
 async fn about_backups(user: &User, title: &str, what: &str, problem: &str) -> laravel::Result<()> {
+    let notice = push::Notice {
+        title: title.to_owned(),
+        body: problem.to_owned(),
+        tag: "backup",
+    };
+
+    tell_about(user, BACKUPS, &messaging::backups_address(), what, notice).await
+}
+
+/// Someone reached a limit they set for all of their nanos, or for this one. Call it in the transaction
+/// that saves they were told.
+pub async fn limit_reached(user: &User, nano: Option<&Nano>, hold: &Hold) -> laravel::Result<()> {
+    let (path, address) = match nano {
+        Some(nano) => (
+            ChatId::Nano(nano.id).path(),
+            messaging::chat_address(ChatId::Nano(nano.id)),
+        ),
+        None => (messaging::USAGE.to_owned(), messaging::usage_address()),
+    };
+    let notice = push::Notice {
+        title: nano.map_or_else(
+            || "Spending limit reached".to_owned(),
+            |nano| format!("{} reached its spending limit", nano.name),
+        ),
+        body: hold.reason().into_owned(),
+        tag: "limit",
+    };
+
+    tell_about(user, &path, &address, "You reached a spending limit.", notice).await
+}
+
+/// Tell someone about something that isn't one chat's. `what` says it without giving anything away.
+async fn tell_about(
+    user: &User,
+    path: &str,
+    address: &str,
+    what: &str,
+    mut notice: push::Notice,
+) -> laravel::Result<()> {
     let is_private = user.private_notifications;
     let account = accounts::of(user.id).await?;
 
     if let Some(account) = account.filter(|account| account.notices && !account.blocked) {
-        let reason = if is_private { "" } else { problem };
-        let text = [what, reason, &messaging::backups_address()].join("\n");
+        let reason = if is_private { "" } else { &notice.body };
+        let text = [what, reason, address].join("\n");
         replies::tell(account.telegram_id, &text.replace("\n\n", "\n")).await?;
     }
 
-    let title = if is_private {
-        laravel::config().app.name.clone()
+    if is_private {
+        notice.title.clone_from(&laravel::config().app.name);
+        what.clone_into(&mut notice.body);
     } else {
-        title.to_owned()
-    };
-    let body = if is_private { what.to_owned() } else { shorten(problem) };
-    chat_apps::replies::notify(user.into(), None, &title, &body, &messaging::backups_address(), &[]).await?;
+        notice.body = shorten(&notice.body);
+    }
 
-    push::queue_for_install(
-        user,
-        BACKUPS,
-        &push::Notice {
-            title,
-            body,
-            tag: "backup",
-        },
-    )
-    .await
+    chat_apps::replies::notify(user.into(), None, &notice.title, &notice.body, address, &[]).await?;
+
+    push::queue_for_page(user, path, &notice).await
 }
 
 /// Work that's done, for whoever isn't looking.

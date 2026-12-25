@@ -763,6 +763,10 @@ async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> 
             aftermath.add(subagents::ended(run, nano, status, &ending).await?);
         }
 
+        if status == RunStatus::Completed && error.is_none() {
+            routine_runs::settle_down(run, nano).await?;
+        }
+
         let (news, next) = goals::run_ended(run, nano, status, &ending).await?;
         aftermath.add(next);
 

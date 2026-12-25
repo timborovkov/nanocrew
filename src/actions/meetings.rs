@@ -209,13 +209,31 @@ pub async fn leave_all() -> laravel::Result<()> {
         .get()
         .await?;
 
-    for meeting in open {
-        if let Err(error) = leave(&meeting).await {
+    leave_each(&open).await;
+
+    Ok(())
+}
+
+/// Get everyone out that this person sent there. What was said until then still comes.
+pub async fn leave_all_for(person: Person) -> laravel::Result<()> {
+    let open = Meeting::query()
+        .filter(Meeting::user_id.eq(person.id()))
+        .filter(Meeting::status.is_in(MeetingStatus::OPEN))
+        .get()
+        .await?;
+
+    leave_each(&open).await;
+
+    Ok(())
+}
+
+async fn leave_each(meetings: &[Meeting]) {
+    for meeting in meetings {
+        // One that fails is no reason to stay in the others...
+        if let Err(error) = leave(meeting).await {
             laravel::report(error);
         }
     }
-
-    Ok(())
 }
 
 async fn service_of(meeting: &Meeting) -> laravel::Result<Option<Service>> {

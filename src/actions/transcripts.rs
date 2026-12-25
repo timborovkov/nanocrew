@@ -189,11 +189,11 @@ struct Saved {
 
 impl Saved {
     /// Whether a page leaves it out: what the nano read about its subagents, which have lines of their own,
-    /// and a reply that says there's nothing to say yet.
-    fn is_quiet_report(&self, may_pass: &HashSet<u64>) -> bool {
-        self.trigger == Trigger::Report
+    /// and a reply to that or in a routine that says there's nothing to say.
+    fn is_left_out(&self, may_pass: &HashSet<u64>) -> bool {
+        (self.trigger == Trigger::Report || self.routine.is_some())
             && match self.message.role {
-                Role::User => true,
+                Role::User => self.trigger == Trigger::Report,
                 Role::Assistant => {
                     let text = self.message.text();
                     // Only one that broke off can be the beginning of a pass. "NO" may be all there is to say...
@@ -572,7 +572,7 @@ impl Transcript {
                             SELECT latest.id FROM each CROSS JOIN runs AS latest ON latest.id IN (
                                 SELECT id FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine'
                                 AND COALESCE(routine_id, routine_name) = each.routine
-                                AND (prompt_saved OR status IN ('running', 'waiting'))
+                                AND (prompt_saved OR status IN ('running', 'waiting')) AND quiet = 0
                                 ORDER BY id DESC LIMIT {RUNS_PER_ROUTINE}
                             )
                         ) AS recent CROSS JOIN agent_conversation_messages AS messages
@@ -663,7 +663,7 @@ impl Transcript {
     async fn of(nano: &Nano, messages: Vec<Saved>) -> laravel::Result<Self> {
         let broke_off: Vec<u64> = messages
             .iter()
-            .filter(|saved| saved.cut_short && saved.trigger == Trigger::Report)
+            .filter(|saved| saved.cut_short && (saved.trigger == Trigger::Report || saved.routine.is_some()))
             .filter_map(|saved| saved.run_id)
             .collect();
         let may_pass = if broke_off.is_empty() {
@@ -865,7 +865,7 @@ impl Transcript {
         for saved in self
             .messages
             .iter()
-            .filter(|saved| !saved.set_aside && !saved.is_quiet_report(&self.may_pass))
+            .filter(|saved| !saved.set_aside && !saved.is_left_out(&self.may_pass))
         {
             while let Some(runs) = hidden.next_if(|runs| saved.asked_by().is_some_and(|run_id| run_id > runs.newest)) {
                 entries.push(runs.entry());
