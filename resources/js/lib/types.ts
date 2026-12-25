@@ -839,6 +839,8 @@ export interface Computer {
     last_used: ScreenKind;
     /** It lost its sign-ins, not long ago. */
     browser_moved: boolean;
+    /** Nothing if computers have no internet access. */
+    tailnet: Tailnet | null;
     screenshot: { id: number; address: string; created_at: string } | null;
     folder: string;
     files: { entries: FileEntry[]; truncated: boolean } | null;
@@ -847,6 +849,10 @@ export interface Computer {
     before: FilesBefore | null;
     error: string | null;
 }
+
+/** How a computer does in someone’s Tailscale network. */
+export type Tailnet =
+    { state: 'off' | 'asleep' | 'connecting' | 'lost' } | { state: 'on'; name: string };
 
 /** A computer a nano had before computers moved. */
 export interface OldComputer {

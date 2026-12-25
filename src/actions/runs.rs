@@ -1,3 +1,4 @@
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,7 +24,7 @@ use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::waiting::{self, Step};
 use crate::actions::{
     call_settings, computers, connections, delegation, goals, groups, meeting_settings, message_queue, people,
-    subagents, unread_tools, uploads, web_search,
+    subagents, tailnets, unread_tools, uploads, web_search,
 };
 use crate::ai::memory::Shown;
 use crate::ai::nano_agent::ANSWER_TIME;
@@ -828,7 +829,7 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
 
     let started = Instant::now();
     let outcome = task::select! {
-        outcome = converse(&mut run, nano.clone(), progress) => Some(outcome),
+        outcome = on_heap(|| converse(&mut run, nano.clone(), progress)) => Some(outcome),
         () = progress.stopped() => None,
     };
 
@@ -899,6 +900,13 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
     Ok(())
 }
 
+/// Keep a big piece of work off the stack, which has only 2 MB for all of a run. It's made in here, or the
+/// caller would still set aside room for it.
+#[inline(never)]
+fn on_heap<F: Future>(work: impl FnOnce() -> F) -> Pin<Box<F>> {
+    Box::pin(work())
+}
+
 async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Result<Outcome> {
     let nano = groups::present(&nano, run.conversation())
         .await?
@@ -922,6 +930,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let (shown, thinking, gate) = (Shown::default(), Thinking::default(), Gate::of(run));
     let has_desktop = !is_subagents && computers::has_desktop(&nano).await?;
     let can_see = (has_desktop || browser == Browser::Ready) && !is_subagents && model.can_see().await?;
+    let sandbox = laravel::resolve::<Sandbox>().await?;
+    let on_tailnet = tailnets::is_connected(&nano, &sandbox).await?;
     let repeats = Repeats::default();
     let summarizer = Arc::new(Summarizer::new(Arc::clone(&model), nano.clone(), run.id));
     let gate = if is_subagents { gate.apart() } else { gate };
@@ -974,6 +984,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .continuing(shown.clone(), thinking.clone(), repeats.clone())
             .that_sees(can_see)
             .with_desktop(has_desktop)
+            .on_tailnet(on_tailnet)
             .summed_up_by(Arc::clone(&summarizer))
             .working_on(in_routine, earlier.clone())
             .working_with(team.clone())
@@ -1024,7 +1035,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         if run.prompt_saved || deliveries::recognise(&nano, run).await? {
             begin().prompt(INTERRUPTED).meta(meta(run, Trigger::Recovery))
         } else {
-            deliver(begin(), run, &nano, progress, true).await?
+            on_heap(|| deliver(begin(), run, &nano, progress, true)).await?
         }
     };
 

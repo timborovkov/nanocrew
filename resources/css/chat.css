@@ -66,10 +66,10 @@
         @apply sm:w-[calc(100%-2.5rem)] sm:max-w-(--chat-measure);
     }
 
-    /* One that can be read aloud has two more. On a phone they're below it instead. */
+    /* One that can be read aloud has two more. On a phone they're in its menu, and below it while it's read. */
     .chat-message[data-aloud],
     .chat-log[data-faces] > .chat-message[data-aloud] {
-        @apply max-w-[min(100%-7.75rem,var(--chat-measure))] pointer-coarse:max-w-[min(100%,var(--chat-measure))] sm:max-w-[min(100%-10.25rem,var(--chat-measure))] sm:pointer-coarse:max-w-[min(100%-2.5rem,var(--chat-measure))];
+        @apply max-w-[min(100%-7.75rem,var(--chat-measure))] pointer-coarse:max-w-[min(100%-2.75rem,var(--chat-measure))] sm:max-w-[min(100%-10.25rem,var(--chat-measure))] sm:pointer-coarse:max-w-[min(100%-6.75rem,var(--chat-measure))];
     }
 
     /* What someone jumped to, until they've seen it. */
@@ -85,13 +85,13 @@
         }
     }
 
-    /* A mouse finds them beside the message it's on. */
-    .chat-actions-more {
+    /* A mouse finds them beside the message it's on. What's read aloud can always be stopped. */
+    .chat-actions-hidden {
         @apply transition-opacity pointer-fine:opacity-0;
 
         .chat-message:hover &,
-        .chat-actions:focus-within &,
-        &:has([data-result]) {
+        .chat-message:focus-within &,
+        &:has([data-result], [data-reading]) {
             @apply opacity-100;
         }
     }
@@ -107,7 +107,7 @@
             @apply right-full mr-1;
         }
 
-        .chat-message[data-aloud] & {
+        .chat-message:has([data-reading]) & {
             @apply pointer-coarse:static pointer-coarse:-mb-2 pointer-coarse:ml-0;
         }
     }
