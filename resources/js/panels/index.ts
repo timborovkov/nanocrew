@@ -7,10 +7,12 @@ import ComputerPanel from '@/panels/ComputerPanel';
 import MemoryPanel from '@/panels/MemoryPanel';
 import ProfilePanel from '@/panels/ProfilePanel';
 import RoutinesPanel from '@/panels/RoutinesPanel';
+import type { PANEL_IDS } from '@/lib/commands';
 import type { Nano } from '@/lib/types';
 
 export interface Panel {
-    id: string;
+    /** Also the name of its command. */
+    id: (typeof PANEL_IDS)[number];
     label: string;
     /** What's in it, for its command. */
     about: string;
