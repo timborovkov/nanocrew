@@ -1,51 +1,50 @@
-# Give nanos more tools
+# What nanos' computers can do
 
-Each nano has a computer: a Docker container of its own, with a folder called `/workspace` for its files. It starts out plain: Debian without extra tools, internet access or a browser. The steps here are for whoever runs the install. All settings go in [`.env`](configure.md).
+Each nano has a computer: a Docker container of its own, with a folder called `/workspace` for its files. It comes with tools for code and documents, and a desktop. You don't have to set anything for that. The steps here are for whoever runs the install and wants something else. All settings go in [`.env`](configure.md), followed by `docker compose up --detach --wait`.
 
-| What you want                                                | Image                                   | Memory | Internet access |
-| ------------------------------------------------------------ | --------------------------------------- | ------ | --------------- |
-| [Tools for code, documents and charts](#an-image-with-tools) | `ghcr.io/timborovkov/nanocrew-computer` | `512m` | not needed      |
-| [A web browser](#a-web-browser)                              | `ghcr.io/timborovkov/nanocrew-computer` | `1g`   | needed          |
-| [A desktop for you and your nanos](#a-desktop)               | `ghcr.io/timborovkov/nanocrew-desktop`  | `2g`   | not needed      |
+| What you want                                                            | What to set                                                         |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| [Tools](#whats-installed), and [a desktop](#a-desktop)                   | nothing                                                             |
+| [Internet access](#internet-access), and [a web browser](#a-web-browser) | nothing at a provider, `SANDBOX_NETWORK=bridge` on your own machine |
+| [Smaller computers](#smaller-computers)                                  | `SANDBOX_IMAGE` and `SANDBOX_MEMORY`                                |
 
-## An image with tools
-
-It has:
+## What's installed
 
 - **For code:** Git, the GitHub CLI, Python, Node.js, nvm for other versions of it, Bun, a C and C++ compiler, and rustup, which gets Rust when a nano first needs it
 - **For files:** libraries for Excel, Word, PowerPoint and PDF files, and for charts, and fonts for most languages, emoji and slides
 - **For you and nanos:** the text editor `nano`, ripgrep, jq and SQLite
 
-Building larger projects takes more than the usual limits. Set `SANDBOX_MEMORY=2g` or more, and `SANDBOX_PROCESSES=512`.
+Each computer may use up to 2 GB of memory. None of it is set aside, so an idle one takes next to nothing. Building larger projects can take more, like `SANDBOX_MEMORY=4g`.
 
 Docker doesn't work on a nano's computer, because it needs rights that nobody has there.
 
-Put this in `.env` and run `docker compose up --detach --wait`:
+All of it is in one image, `ghcr.io/timborovkov/nanocrew-desktop`. It's about 1.2 GB to download, and 3 to 4 GB on the disk. Nanocrew gets it when it first starts, and [keeps it up to date](#keep-the-image-up-to-date). You can also [build it yourself](#build-the-image-yourself).
+
+### Smaller computers
+
+On a machine with little memory or disk, leave out the desktop:
 
 ```sh
 SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-computer
+SANDBOX_MEMORY=1g
 ```
 
-Nanocrew downloads it, and [keeps it up to date](#keep-the-image-up-to-date). You can also [build it yourself](#build-the-image-yourself).
+It has all the rest, and is about 0.7 GB smaller. Without a browser, `SANDBOX_MEMORY=512m` is enough. Any other image works too, like `debian:trixie-slim`, but then a nano has only what's in there, and no browser.
 
 ## Internet access
 
-A computer starts out offline, so a nano can't install anything on it. Nanos can still [search the web and read pages](web-search.md), because Nanocrew does that for them.
+At [a provider](places.md), computers have internet access, because each is a machine of its own with nothing of yours beside it. On your own machine they start out offline, so a nano can't install anything there. It can still [search the web and read pages](web-search.md), because Nanocrew does that for it.
 
-`SANDBOX_NETWORK=bridge` gives every command a nano runs internet access, not only the browser.
+`SANDBOX_NETWORK` decides it for every place: `bridge` turns internet access on and `none` turns it off. It counts for every command a nano runs, not only for the browser.
+
+With internet access, a nano that was tricked by something it read could send out what's on its computer. To rule that out, use `none`.
 
 > [!WARNING]
-> With `bridge`, nanos can also reach the machine they run on, everything on its private network and, on a cloud server, the metadata address `169.254.169.254`, which can hand out the server's credentials. [Block those first](server.md#nanos-with-internet-access) on a server, or anywhere else that matters, and use that network instead of `bridge`.
+> With `bridge` on your own machine or server, nanos can also reach the machine they run on, everything on its private network and, on a cloud server, the metadata address `169.254.169.254`, which can hand out the server's credentials. [Block those first](server.md#nanos-with-internet-access) on a server, or anywhere else that matters, and use that network instead of `bridge`.
 
 ## A web browser
 
-Set these and restart:
-
-```sh
-SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-computer
-SANDBOX_NETWORK=bridge
-SANDBOX_MEMORY=1g
-```
+It's installed already, and works once the computers have [internet access](#internet-access) and at least 1 GB of memory each.
 
 While the browser is open, you can watch it live in a nano's Computer panel. Take control to use it yourself, and hand it back when you're done. The nano waits meanwhile. It can also ask you to step in, for example to sign in or to solve a CAPTCHA. Its model doesn't see your part, but it does see what's on the page afterwards.
 
@@ -92,13 +91,7 @@ This needs a newer image of `nanocrew-computer`. Build or download it again if C
 
 ## A desktop
 
-The desktop is for you and the nano: its files, a terminal, a text editor, and LibreOffice for documents, tables and slides. If its model can look at pictures, the nano clicks, types and opens files there by itself, and you can watch. The image has everything `nanocrew-computer` has and is about 0.7 GB larger. Set these and restart:
-
-```sh
-SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-desktop
-SANDBOX_MEMORY=2g
-SANDBOX_PROCESSES=512
-```
+The desktop is for you and the nano: its files, a terminal, a text editor, and LibreOffice for documents, tables and slides. If its model can look at pictures, the nano clicks, types and opens files there by itself, and you can watch.
 
 Computers with less than 1.5 GB of memory have no desktop. At a provider, its button shows up once the computer has been started.
 

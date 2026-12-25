@@ -363,7 +363,16 @@ struct Image {
 }
 
 impl Docker {
-    pub fn new(config: SandboxConfig, host: Host) -> Self {
+    pub fn new(mut config: SandboxConfig, host: Host) -> Self {
+        // At a provider, nothing of its owner's is beside a nano. Here it could reach the whole network...
+        if config.network == "auto" {
+            config.network = match host {
+                Host::Local => "none",
+                Host::Remote(_) => "bridge",
+            }
+            .to_owned();
+        }
+
         let answers_within = match host {
             Host::Local => ANSWERS_WITHIN,
             Host::Remote(_) => ANSWERS_FROM_AFAR_WITHIN,

@@ -18,17 +18,14 @@ One service, named `Nanocrew`:
 
 Its variables:
 
-| Variable                | Value                                   | Description to show                                                                                                                            |
-| ----------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `APP_URL`               | `https://${{RAILWAY_PUBLIC_DOMAIN}}`    | The address of your install.                                                                                                                   |
-| `TRUSTED_PROXIES`       | `*`                                     | Only Railway's proxy can reach the app, so it's trusted.                                                                                       |
-| `SIGN_UP_CODE`          | `${{secret(32)}}`                       | Made for you. Enter it when you create the first account.                                                                                      |
-| `SANDBOX_IMAGE`         | `ghcr.io/timborovkov/nanocrew-computer` | What's installed on each nano's computer.                                                                                                      |
-| `RAILWAY_SANDBOX_TOKEN` | empty and optional                      | Gives each nano a computer. Leave it empty for now. After the deploy, create a token in the project's Settings, under Tokens, and add it here. |
+| Variable                | Value              | Description to show                                                                                                                            |
+| ----------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SIGN_UP_CODE`          | `${{secret(32)}}`  | Made for you. Enter it when you create the first account.                                                                                      |
+| `RAILWAY_SANDBOX_TOKEN` | empty and optional | Gives each nano a computer. Leave it empty for now. After the deploy, create a token in the project's Settings, under Tokens, and add it here. |
 
 `RAILWAY_SANDBOX_TOKEN` can't be filled in before the deploy, because a project token belongs to a project that doesn't exist yet. Never save a real one in the template.
 
-`APP_KEY` isn't in the list: the app makes its own and keeps it on the volume.
+`APP_KEY` isn't in the list: the app makes its own and keeps it on the volume. Neither are `APP_URL`, `TRUSTED_PROXIES` and the settings of nanos' computers, because what they are without a variable fits Railway.
 
 ## Overview
 
@@ -68,5 +65,5 @@ Keep the service at one replica. The token can change everything in its environm
 
 ### Why Deploy Nanocrew on Railway?
 
-Railway runs the app, its storage and every nano's computer in one project. Nanos' sandboxes are kept off the project's private network, and have no internet access unless you turn it on. Set `SANDBOX_NETWORK=bridge` and `SANDBOX_MEMORY=1g` to let them use their web browser.
+Railway runs the app, its storage and every nano's computer in one project. Nanos' sandboxes are kept off the project's private network, and have internet access for their web browser, which `SANDBOX_NETWORK=none` turns off.
 ```

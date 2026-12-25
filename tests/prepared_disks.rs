@@ -1000,6 +1000,29 @@ async fn a_computer_moves_to_a_newer_version_of_its_image_by_itself(_app: Applic
 }
 
 #[laravel::test]
+async fn only_computers_at_a_provider_have_the_internet_by_default(_app: Application) -> laravel::Result<()> {
+    for (setting, here, there) in [
+        ("auto", "none", "bridge"),
+        ("none", "none", "none"),
+        ("bridge", "bridge", "bridge"),
+    ] {
+        let railway = railway();
+        let _http = fake(&railway);
+        let computers = computers_on(setting);
+
+        computers.start("nano-1").await?;
+        let made = format!("sha256:new {there} 1g 1 512 home tailscale apart");
+        assert_eq!(at(&railway).machines[0].container, Some((true, made)), "{setting}");
+        assert_eq!(computers.is_offline(), there == "none", "{setting}");
+
+        computers.choose(Place::Local);
+        assert_eq!(computers.is_offline(), here == "none", "{setting}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn what_keeps_people_safe_does_not_wait_for_a_quiet_moment(_app: Application) -> laravel::Result<()> {
     for (made_with, has_image) in [
         // It had the internet, which was turned off...
