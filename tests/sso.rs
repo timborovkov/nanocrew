@@ -933,7 +933,7 @@ async fn what_is_open_ends_with_the_week(app: Application) -> laravel::Result<()
             body: "Body".into(),
             tag: "test",
         };
-        push::queue_for_install(&user, "/", &notice).await?;
+        push::queue_for_page(&user, "/", &notice).await?;
         PushMessage::query().count().await
     };
     let ends = async || {
@@ -1034,7 +1034,7 @@ async fn only_browsers_that_came_that_way_get_notifications(app: Application) ->
             body: "Body".into(),
             tag: "test",
         };
-        push::queue_for_install(&installer, "/", &notice).await?;
+        push::queue_for_page(&installer, "/", &notice).await?;
         let mut names = Vec::new();
 
         for message in PushMessage::query().get().await? {

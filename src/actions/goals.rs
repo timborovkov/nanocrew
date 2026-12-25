@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use crate::actions::delegation::{self, Aftermath};
 use crate::actions::runs::{self, Ending, Place};
-use crate::actions::{message_queue, spaces, subagents};
+use crate::actions::{message_queue, spaces, spending, subagents};
 use crate::ai::NanoAgent;
 use crate::models::{ChatId, Goal, GoalStatus, Nano, Person, Run, RunStatus, Trigger};
 
@@ -252,6 +252,8 @@ pub async fn wait(goal_id: u64, minutes: u32, reason: &str) -> laravel::Result<T
             wakes_at: Some(until),
             note: Some(reason.to_owned()),
             idle: 0,
+            // Or the end of this run would take it for the wait after a failure...
+            failures: 0,
         })
         .await
     })
@@ -534,6 +536,11 @@ async fn go_on_if_due(goal_id: u64) -> laravel::Result<()> {
             return Ok(Aftermath::default());
         }
 
+        // It goes on by itself once they raise their limit, or in the next month...
+        if spending::hold_on(&nano, &goal).await?.is_some() {
+            return Ok(Aftermath::default());
+        }
+
         let why = match (goal.wakes_at, goal.failures, &goal.note) {
             (Some(_), 0, Some(note)) => format!("The wait is over: {note}"),
             (Some(_), 1.., _) => "Trying again after a problem".to_owned(),
@@ -571,6 +578,21 @@ pub async fn stopped(nano: &Nano, person: Person) -> laravel::Result<()> {
         Some(mut goal) if goal.status == GoalStatus::Active => pause(&mut goal).await,
         _ => Ok(()),
     }
+}
+
+/// Pause everything any nano keeps at for this person. Call it in the transaction that pauses their nanos.
+pub async fn stop_all(person: Person) -> laravel::Result<()> {
+    let active = Goal::query()
+        .filter(Goal::user_id.eq(person.id()))
+        .filter(Goal::status.eq(GoalStatus::Active))
+        .get()
+        .await?;
+
+    for mut goal in active {
+        pause(&mut goal).await?;
+    }
+
+    Ok(())
 }
 
 /// Let one that's paused or needed its person go on right away.

@@ -88,7 +88,10 @@ export default function ProfilePanel({ nano }: { nano: Nano }) {
             />
             <NanoVoice nano={nano} />
             <Introduction nano={nano} />
-            <NanoUsage nano={nano} />
+            <NanoUsage
+                nano={nano}
+                onLimit={(spending_limit) => saveChoice(nano, { spending_limit })}
+            />
             <Instructions nano={nano} />
         </div>
     );
