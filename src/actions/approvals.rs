@@ -390,7 +390,7 @@ pub async fn came_unproven(run: &Run) -> laravel::Result<bool> {
 
     Run::query()
         .filter(Run::chain.eq(run.chain.as_str()))
-        .filter(Run::trigger.is_in([Trigger::Mail, Trigger::Sms]))
+        .filter(Run::trigger.is_in([Trigger::Mail, Trigger::Inbox, Trigger::Sms]))
         .exists()
         .await
 }
@@ -959,6 +959,7 @@ async fn origin(run: &Run) -> laravel::Result<Vec<Run>> {
         .filter(Run::trigger.is_in([
             Trigger::Message,
             Trigger::Mail,
+            Trigger::Inbox,
             Trigger::Sms,
             Trigger::Group,
             Trigger::Routine,

@@ -230,6 +230,8 @@ pub enum Trigger {
     Mention,
     /// Someone's linked address sent a mail. It's proven to be from there, but it can hold anyone's words.
     Mail,
+    /// Someone else sent a mail to the nano's own address. See `KeptMail`.
+    Inbox,
     /// Someone's linked number sent a text message, or someone who made it look like that.
     Sms,
     /// Another nano asked for something.
@@ -258,7 +260,7 @@ impl Trigger {
 
     /// Whether it came some way that doesn't prove who wrote it as well as signing in here does.
     pub const fn is_unproven(self) -> bool {
-        matches!(self, Self::Mail | Self::Sms)
+        matches!(self, Self::Mail | Self::Inbox | Self::Sms)
     }
 
     /// Whether the owner wrote the message themselves. Only their own words count when a model
@@ -268,6 +270,7 @@ impl Trigger {
             Self::Message | Self::Group => true,
             Self::Recovery
             | Self::Mail
+            | Self::Inbox
             | Self::Sms
             | Self::Mention
             | Self::Request
@@ -286,7 +289,7 @@ impl Trigger {
     /// depends on who sent it, say so with `marks::give` instead.
     pub fn brings_outside(self) -> bool {
         match self {
-            Self::Mail | Self::Sms | Self::Meeting | Self::Call | Self::Command => true,
+            Self::Mail | Self::Inbox | Self::Sms | Self::Meeting | Self::Call | Self::Command => true,
             Self::Message
             | Self::Recovery
             | Self::Group

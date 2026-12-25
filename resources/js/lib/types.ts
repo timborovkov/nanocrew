@@ -339,6 +339,17 @@ export interface ListedGroup {
 /** One nano set aside. */
 export type Archived = Face;
 
+/** Ignored, kept for it to read, or it gets to work on it too. */
+export type FromOthers = 'ignored' | 'kept' | 'wakes';
+
+export interface NanoMail {
+    address: string;
+    mode: FromOthers;
+    /** Who else has it on. */
+    holder: string | null;
+    problem: string | null;
+}
+
 export interface Nano extends Look {
     id: number;
     name: string;
@@ -353,6 +364,8 @@ export interface Nano extends Look {
     text_version: string;
     /** Whether it can make other nanos and change them. */
     manages: boolean;
+    /** What becomes of mail that anyone sends it, or null without a mailbox. */
+    mail: NanoMail | null;
     /** When it asks first, or null to follow the account. */
     approval_mode: ApprovalMode | null;
     /** What you hear while you're not looking. */
@@ -443,6 +456,7 @@ export interface Said {
     trigger:
         | 'message'
         | 'mail'
+        | 'inbox'
         | 'sms'
         | 'recovery'
         | 'group'

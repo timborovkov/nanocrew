@@ -4,6 +4,7 @@ use laravel::ai::{Attachment, AttachmentSource, ContentPart, Message};
 use laravel::db::{self, values};
 use serde_json::json;
 
+use crate::actions::mail::others;
 use crate::actions::uploads::{self, Stored};
 use crate::actions::{
     awaited_commands, delegation, goals, groups, meetings, phone_calls, replies, routine_runs, routines, subagents,
@@ -114,7 +115,7 @@ impl Delivery {
 
         // The chat finds the skill again right after the words that picked it, so that comes first...
         let mut more = match run.trigger {
-            Trigger::Mail | Trigger::Sms => String::new(),
+            Trigger::Mail | Trigger::Inbox | Trigger::Sms => String::new(),
             _ => skills::picked(nano, run).await?.unwrap_or_default(),
         };
 
@@ -158,6 +159,7 @@ impl Delivery {
             Trigger::Call => phone_calls::told(run).await? + &files,
             Trigger::Command => awaited_commands::told(run).await?,
             // Nor can a mail's...
+            Trigger::Inbox => others::told(run).await?,
             Trigger::Mail => as_mailed(&run.prompt) + &more,
             Trigger::Sms => as_texted(&run.prompt) + &more,
             Trigger::Message | Trigger::Recovery | Trigger::Routine => words + &more,

@@ -1,7 +1,9 @@
 use laravel::auth::{Access, policy};
 use laravel::db::Json;
 use laravel::model::{BelongsTo, model};
+use laravel::prelude::*;
 use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
 
 use super::{Nano, User};
 use crate::services::mail::message::Thread;
@@ -116,13 +118,15 @@ pub struct MailCode {
     pub updated_at: Timestamp,
 }
 
-/// A mail that may be from someone we know, from when it's seen until its answer is out. What it says
+/// A mail that may be from someone we know or that's for a nano's inbox, from when it's seen until its answer is out. What it says
 /// stays in the mailbox.
 #[model(table = "mails")]
 pub struct IncomingMail {
     pub id: u64,
     pub mail_account_id: Option<u64>,
     pub mail_code_id: Option<u64>,
+    /// Whose inbox it's for, if it's from anyone else.
+    pub mail_inbox_id: Option<u64>,
     /// Its number in the mailbox.
     pub number: u32,
     pub received_at: Option<Timestamp>,
@@ -186,6 +190,8 @@ pub struct OutgoingMail {
     pub mail_account_id: Option<u64>,
     pub mail_code_id: Option<u64>,
     pub nano_id: Option<u64>,
+    /// What it answers, if that's from someone else.
+    pub kept_mail_id: Option<u64>,
     pub recipient: String,
     /// All of it as it's sent. It stays the same however often that's tried, so nobody gets it twice.
     #[serde(skip)]
@@ -193,6 +199,84 @@ pub struct OutgoingMail {
     #[default]
     pub attempts: u32,
     pub not_before: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+/// What happens to mail from people who haven't linked their address, when it's sent to a nano's own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum FromOthers {
+    /// It's as if nothing came.
+    #[default]
+    Ignored,
+    /// The nano can read it when it needs to.
+    Kept,
+    /// The same, and one from a person whose address is proven gets it to work.
+    Wakes,
+}
+
+/// Where a nano's mail from others goes. It's for the one person who turned it on.
+#[model(table = "mail_inboxes")]
+pub struct MailInbox {
+    pub id: u64,
+    pub nano_id: u64,
+    pub user_id: u64,
+    pub mode: FromOthers,
+    /// What went wrong last, for its person.
+    pub problem: Option<String>,
+    pub problem_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+/// How sure it is who sent a mail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Proven {
+    /// Its domain vouches for the sender and for all that it says.
+    All,
+    /// Only for the sender. What it says could have been changed on the way.
+    Sender,
+    /// Anyone could have written it.
+    Nothing,
+}
+
+/// Its bytes stay in the mailbox.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptFile {
+    pub name: String,
+    pub size: u64,
+}
+
+/// A mail that anyone sent to a nano.
+#[model(table = "mails_kept")]
+pub struct KeptMail {
+    pub id: u64,
+    pub mail_inbox_id: u64,
+    /// The run it woke its nano for.
+    pub run_id: Option<u64>,
+    /// The same for a mail that comes twice.
+    #[serde(skip)]
+    pub mark: String,
+    /// Its number in the mailbox, and what it was like there. The number can belong to another one later.
+    pub number: u32,
+    #[serde(skip)]
+    pub digest: String,
+    pub sender: String,
+    pub sender_name: Option<String>,
+    pub proof: Proven,
+    pub subject: String,
+    pub text: String,
+    pub is_cut: bool,
+    pub files: Json<Vec<KeptFile>>,
+    /// What an answer needs.
+    pub thread: Json<Thread>,
+    pub received_at: Timestamp,
+    /// When an answer was handed over for sending.
+    pub answered_at: Option<Timestamp>,
+    /// Why that didn't get there.
+    pub answer_problem: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

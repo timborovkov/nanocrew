@@ -63,7 +63,8 @@ pub use group::{Group, GroupMessage, GroupPolicy, Seat};
 pub use list::{Field, FieldKind, List, ListPolicy, Record};
 pub use list_block::{BreakdownPart, Can, Measure, Period, RecordsPart, RecordsView, Total, TotalsPart};
 pub use mail::{
-    IncomingMail, MailAccount, MailCode, Mailbox, MailboxPolicy, OutgoingMail, WaitingMail, WaitingMailPolicy,
+    FromOthers, IncomingMail, KeptFile, KeptMail, MailAccount, MailCode, MailInbox, Mailbox, MailboxPolicy,
+    OutgoingMail, Proven, WaitingMail, WaitingMailPolicy,
 };
 pub use mcp_server::{McpServer, McpServerPolicy, ServerKind, SignIn};
 pub use mcp_tool::{McpTool, Review, ToolRule};

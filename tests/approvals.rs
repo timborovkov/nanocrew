@@ -9,8 +9,8 @@ use app::actions::{
 };
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ApprovalRule, CallSetting, ChatId, Effect, MeetingService, MeetingSetting, Memory, ModelConnection,
-    Nano, PageKind, Person, Provider, Routine, RuleKind, Run, RunStatus, Trigger, User, When,
+    ApprovalMode, ApprovalRule, CallSetting, ChatId, Effect, FromOthers, MailInbox, MeetingService, MeetingSetting,
+    Memory, ModelConnection, Nano, PageKind, Person, Provider, Routine, RuleKind, Run, RunStatus, Trigger, User, When,
 };
 use app::services::approvals::{Declared, Reach, tools};
 use app::services::runner::Runner;
@@ -1391,6 +1391,8 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "wait_for" => json!({ "minutes": 5, "reason": "Tea" }),
             "ask_owner" => json!({ "question": "Tea?" }),
             "join_meeting" => json!({ "link": "https://zoom.us/j/81234567890", "purpose": "" }),
+            "read_mail" => json!({}),
+            "answer_mail" => json!({ "id": 1, "to": "bo@example.com", "text": "Tea" }),
             "place_call" => json!({ "number": "+4930123456", "who": "Tea shop", "goal": "Tea", "may_say": [] }),
             "make_page" => json!({ "title": "Tea", "blocks": [{ "kind": "text", "text": "Tea" }] }),
             "change_page" => json!({ "id": 1, "revision": 1, "title": "Tea" }),
@@ -1428,6 +1430,15 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             .await?;
         }
 
+        if matches!(tool, "read_mail" | "answer_mail") {
+            create!(MailInbox {
+                nano_id: nano.id,
+                user_id: nano.creator_id,
+                mode: FromOthers::Kept,
+            })
+            .await?;
+        }
+
         if tool == "place_call" {
             create!(CallSetting {
                 account: format!("AC{}", "0".repeat(32)),
@@ -1449,7 +1460,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
 
         let step = slow_step(tool, arguments);
         // These always pause for their owner, so what comes after is a prompt of its own...
-        let fake = if matches!(tool, "request_takeover" | "place_call") {
+        let fake = if matches!(tool, "request_takeover" | "place_call" | "answer_mail") {
             ai::fake()
                 .script::<NanoAgent>([step])
                 .script::<NanoAgent>([Reply::text("OK.")])
