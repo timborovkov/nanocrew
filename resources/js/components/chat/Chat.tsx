@@ -1,3 +1,4 @@
+import { usePage } from '@inertiajs/react';
 import { useRef } from 'react';
 
 import ArchivedNotice from '@/components/chat/ArchivedNotice';
@@ -18,7 +19,7 @@ import type { Command } from '@/lib/commands';
 import { hasOwnAtWork } from '@/lib/subagents';
 import type { Answered } from '@/lib/replies';
 import { useVoiceChat } from '@/lib/voice-chat';
-import type { Chat as ChatData, Nano, Service } from '@/lib/types';
+import type { Chat as ChatData, Nano, Service, SharedProps } from '@/lib/types';
 import { PANELS } from '@/panels';
 
 interface Props {
@@ -30,6 +31,7 @@ interface Props {
 }
 
 export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: Props) {
+    const { crew } = usePage<SharedProps>().props;
     const scroller = useRef<HTMLDivElement>(null);
     const box = useRef<HTMLTextAreaElement>(null);
     const message = useMessage(`/nanos/${nano.id}`, newestOwn(chat.entries, chat.queued), () =>
@@ -140,6 +142,7 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
                                 )
                             }
                             commands={commands}
+                            others={crew.filter(({ id }) => id !== nano.id)}
                             onTalk={startTalking}
                             message={message}
                             box={box}

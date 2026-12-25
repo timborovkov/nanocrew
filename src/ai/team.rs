@@ -13,6 +13,10 @@ const GUIDE: &str = "For a big task, or one with parts that don't depend on each
     share your computer. When you need what they find, say in a few words what is under way and end your turn: each \
     report arrives as a new message. Never say that their work is done before it is.";
 
+const MENTIONS: &str = "\n\nWhen your owner writes @ and one of those names, they mean that nano. If they want something \
+    from it, send it that yourself: with ask_nano if they'd want to hear what comes of it, and otherwise with \
+    tell_nano. If they only talk about it, there's nothing to send. If the name fits more than one, ask which they mean.";
+
 /// Who a nano works with during one run.
 #[derive(Clone)]
 pub struct Team {
@@ -110,6 +114,11 @@ impl Team {
             }
 
             guide.push_str("</nanos>");
+
+            // In a group, a mention says who a message goes to...
+            if self.room.is_none() {
+                guide.push_str(MENTIONS);
+            }
         }
 
         if let Some(room) = &self.room {
