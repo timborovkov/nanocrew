@@ -299,6 +299,12 @@ export function describeTool(
                 input: texts(use.arguments.options).join('\n'),
                 output: page(result) || plain,
             };
+        case 'fill_form':
+            return {
+                title: `On ${site(text('site'))}: fill in a form${formButton(use.arguments.button)}`,
+                input: filledIn(use.arguments.fields),
+                output: page(result) || plain,
+            };
         case 'upload_file':
             return {
                 title: `On ${site(text('site'))}: upload to “${text('label')}”`,
@@ -713,6 +719,29 @@ function downloaded(result: Record<string, unknown>): string {
     ].join('\n');
 }
 
+/** What goes into each field. A value with more lines is set in, so none can pass for another field. */
+function filledIn(fields: unknown): string {
+    const all = Array.isArray(fields) ? fields.map(asRecord) : [];
+
+    return all
+        .map(({ label, value }) => {
+            const said = reveal(asText(value)).replaceAll('\n', '\n    ');
+
+            return `“${oneLine(asText(label))}”: ${said}`;
+        })
+        .join('\n');
+}
+
+function formButton(button: unknown): string {
+    const label = asText(asRecord(button).label);
+
+    return label ? ` and press “${oneLine(label)}”` : '';
+}
+
+function oneLine(text: string): string {
+    return reveal(text.replaceAll(/\s+/g, ' '));
+}
+
 function texts(value: unknown): string[] {
     return Array.isArray(value) ? value.map((one) => reveal(asText(one))) : [];
 }
@@ -829,6 +858,7 @@ const ON_THE_COMPUTER = new Set([
     'read_page',
     'click',
     'type_text',
+    'fill_form',
     'take_screenshot',
     'give_files',
 ]);
