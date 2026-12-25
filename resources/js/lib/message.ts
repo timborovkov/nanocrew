@@ -40,6 +40,8 @@ export interface MessageForm {
     picked: number[];
     /** The message it answers. */
     answers?: Answered;
+    /** Whether the nano keeps at it until it's done. */
+    keepsAt: boolean;
     /** What's being sent right now, in a few words. */
     sending?: string;
     /** The message that was just sent, until the chat has it. */
@@ -55,6 +57,7 @@ export interface MessageForm {
     remove: (pick: Picked) => void;
     /** Answer a message, or nothing in particular any more. */
     reply: (answers: Answered | undefined) => void;
+    keepAt: (isOn: boolean) => void;
     /** A queued one waits until the work that's going on is done. */
     send: (options?: { queued: boolean }) => void;
 }
@@ -130,6 +133,7 @@ export function useMessage(
         picks: draft.picks,
         picked: draft.mentions.map(({ id }) => id),
         answers: draft.answers,
+        keepsAt: draft.keepsAt ?? false,
         sending: draft.sending && (draft.sending.text || fileCount(draft.sending.picks.length)),
         outgoing: draft.outgoing,
         problem: draft.problem,
@@ -143,6 +147,8 @@ export function useMessage(
         add,
         remove,
         reply: (answers) => changeDraft(chat, () => ({ answers, problem: undefined })),
+        keepAt: (isOn) =>
+            changeDraft(chat, () => ({ keepsAt: isOn || undefined, problem: undefined })),
         send,
     };
 }
@@ -184,7 +190,7 @@ function whyTooMuch({ text, picks }: { text: string; picks: Picked[] }): string 
 /** Send the draft. It carries on if they open another page, and ends in exactly one way. */
 function post(chat: string, newest: string | undefined, queued: boolean): void {
     const sent = startSending(chat, queued ? undefined : { after: newest });
-    const { text, picks, mentions, answers } = sent;
+    const { text, picks, mentions, answers, keepsAt } = sent;
     const start = performance.now();
     let isOver = false;
 
@@ -214,6 +220,7 @@ function post(chat: string, newest: string | undefined, queued: boolean): void {
             }),
             ...(answers && { reply_to: answers.key }),
             ...(queued && { queued }),
+            ...(keepsAt && { keep_at_it: true }),
         },
         {
             async: true,

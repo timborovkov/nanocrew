@@ -185,7 +185,7 @@ fn written(text: &str) -> laravel::Result<&str> {
 async fn author(agent: &NanoAgent, approved: bool) -> laravel::Result<Author> {
     let on_behalf = match &agent.team {
         Some(team) => {
-            let by_mail = approvals::came_by_mail(&team.run).await?;
+            let by_mail = approvals::came_unproven(&team.run).await?;
 
             match delegation::on_behalf(&team.run).await? {
                 Some(on_behalf) => Some(OnBehalf {

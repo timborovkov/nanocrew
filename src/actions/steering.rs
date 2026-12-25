@@ -16,11 +16,11 @@ pub async fn allowed(nano: &Nano) -> laravel::Result<bool> {
         .await
 }
 
-/// Whether the owner's messages can join a run. Only work they asked for in the nano's own chat
-/// takes them in. Anything else, such as a group, keeps to its task, and leaves the messages that
+/// Whether the owner's messages can join a run. Only work they asked for in the nano's own chat,
+/// or that it goes on with there, takes them in. Anything else, such as a group, keeps to its task, and leaves the messages that
 /// joined other work alone when it ends.
 pub fn takes_in(run: &Run) -> bool {
-    run.trigger == Trigger::Message && run.subagent_id.is_none()
+    matches!(run.trigger, Trigger::Message | Trigger::Goal) && run.subagent_id.is_none()
 }
 
 /// What a run needs to take in messages while it works.
@@ -47,11 +47,6 @@ impl Steering {
 /// message was delivered before it's saved, so a crash could lose one. Here the message and the
 /// run it came with change in one transaction.
 pub async fn join(step: PendingStep, nano: &Nano, steering: &Steering) -> laravel::Result<PendingStep> {
-    // The last step only says how far it got, so let the next run answer...
-    if step.is_final() {
-        return Ok(step);
-    }
-
     // Only a new run reads the messages held since a stop, and those come first...
     if !runs::held_for(nano, steering.person).await?.is_empty() {
         return Ok(step);

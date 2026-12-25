@@ -57,6 +57,10 @@ pub struct Client {
     redirect: String,
     /// Whether the issuer stopped accepting it.
     pub refused: bool,
+    /// The [`RegisteredApp`](crate::models::RegisteredApp) it is, which keeps the secret. A copy here
+    /// would go stale when that gets a new one.
+    #[serde(default)]
+    pub registered: Option<u64>,
 }
 
 /// What a sign-in gave us. It only works with the issuer and server in it.
@@ -77,6 +81,7 @@ pub enum Problem {
     /// The issuer doesn't know the client, or not with this secret.
     RefusedClient {
         typed: bool,
+        registered: bool,
     },
     Other(String),
 }
@@ -179,6 +184,7 @@ impl Found {
             expires_at: None,
             redirect: callback.to_owned(),
             refused: false,
+            registered: None,
         });
 
         match (&self.register, described) {
@@ -232,6 +238,7 @@ impl Found {
                 .filter(|at| *at > 0),
             redirect: callback.to_owned(),
             refused: false,
+            registered: None,
         })
     }
 
@@ -250,7 +257,21 @@ impl Found {
             expires_at: None,
             redirect: callback.to_owned(),
             refused: false,
+            registered: None,
         }
+    }
+
+    /// Whether the issuer turns this client down. Asked with a code that nobody ever got, so most only
+    /// complain about that, and then it isn't known.
+    pub async fn refuses(&self, server: &Address, client: &Client, callback: &str) -> Result<bool, Problem> {
+        let form = vec![
+            ("grant_type", "authorization_code".to_owned()),
+            ("code", "none".to_owned()),
+            ("redirect_uri", callback.to_owned()),
+            ("code_verifier", laravel::str::random(64)),
+        ];
+
+        Ok(self.ask_for_token(server, client, form).await?.refuses_client())
     }
 
     /// The page to send the owner's browser to.
@@ -320,7 +341,7 @@ impl Found {
                 return Err(Problem::other("You turned the sign-in down, or the server did."));
             }
             (_, Some("invalid_client" | "unauthorized_client")) => {
-                return Err(Problem::RefusedClient { typed: client.typed });
+                return Err(client.is_refused());
             }
             _ => return Err(Problem::other("The server couldn't sign you in. Try again.")),
         };
@@ -335,7 +356,7 @@ impl Found {
 
         if answer.status != 200 {
             return Err(if answer.refuses_client() {
-                Problem::RefusedClient { typed: client.typed }
+                client.is_refused()
             } else {
                 Problem::other("The server didn't accept the sign-in. Try again.")
             });
@@ -403,6 +424,22 @@ impl Client {
     /// Whether a new sign-in that comes back to `callback` can use it.
     pub fn works_for(&self, callback: &str) -> bool {
         self.redirect == callback && !self.refused && !self.is_expired()
+    }
+
+    fn is_refused(&self) -> Problem {
+        Problem::RefusedClient {
+            typed: self.typed,
+            registered: self.registered.is_some(),
+        }
+    }
+
+    /// As it's saved. A registered app's secret stays with the app.
+    pub fn without_kept_secret(mut self) -> Self {
+        if self.registered.is_some() {
+            self.secret = None;
+        }
+
+        self
     }
 
     pub fn is(&self, other: &Self) -> bool {

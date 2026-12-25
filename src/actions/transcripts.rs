@@ -234,9 +234,9 @@ impl Saved {
         self.skill_with(&self.said)
     }
 
-    /// A mail never picks one, whatever it looks like.
+    /// A mail or a text message never picks one, whatever it looks like.
     fn skill_with(&self, said: &str) -> Option<String> {
-        if self.trigger == Trigger::Mail {
+        if self.trigger.is_unproven() {
             return None;
         }
 
@@ -1227,9 +1227,9 @@ pub async fn started(nano: &Nano, call_id: &str) -> laravel::Result<()> {
     Ok(())
 }
 
-/// The exchange a nano started with `ask_nano`.
+/// The exchange a nano started with `ask_nano` or `tell_nano`.
 fn exchange_in(result: &ToolResult) -> Option<u64> {
-    if result.name != "ask_nano" {
+    if !matches!(result.name.as_str(), "ask_nano" | "tell_nano") {
         return None;
     }
 

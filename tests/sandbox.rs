@@ -11,7 +11,7 @@ use app::actions::nanos;
 use app::config::services::SandboxConfig;
 use app::models::{ApprovalMode, Effect, Nano, RuleKind, User};
 use app::services::approvals::{Rule, Standing};
-use app::services::sandbox::{Act, BROWSER_MARK, Halt, Kind, PageMark, Sandbox, Screen, Target};
+use app::services::sandbox::{Act, BROWSER_MARK, Gesture, Halt, Keys, Kind, PageMark, Sandbox, Screen, Spot, Target};
 use laravel::stream::{StreamExt, TryStreamExt};
 use laravel::testing::prelude::*;
 
@@ -440,7 +440,7 @@ async fn only_plain_whole_files_are_copied_between_computers() -> laravel::Resul
         &giver,
         "ln -s /etc/hostname link; ln -s /dev/zero zero; ln -s /etc folder; mkfifo pipe; mkdir dir; : > empty
          truncate -s 26214401 huge; truncate -s 26214400 fits; echo real > real; ln -s real inner
-         (while :; do echo more >> busy; done) >/dev/null 2>&1 &",
+         truncate -s 20000000 busy; (while :; do echo more >> busy; done) >/dev/null 2>&1 &",
     )
     .await?;
     from.add_file(&giver, odd, b"odd").await?;
@@ -755,7 +755,10 @@ async fn a_page_is_known_by_its_address_and_what_is_on_it() -> laravel::Result<(
     let page = sandbox.open_page(&name, home).await?;
     let reference = target(&page.controls, "Search");
     let look = async || -> laravel::Result<Option<PageMark>> {
-        Ok(sandbox.page_now(&name).await?.and_then(|page| page.mark(&reference)))
+        Ok(sandbox
+            .page_now(&name)
+            .await?
+            .and_then(|page| page.mark(Some(&reference))))
     };
     let first = look().await?;
     let again = look().await?;
@@ -2291,4 +2294,112 @@ async fn a_computer_is_not_replaced_in_the_middle_of_a_step_with_a_file() -> lar
     }
 
     newer.destroy(&name).await
+}
+
+/// A page with things that have no ref: a drawing that says where it was clicked, a frame and one behind a
+/// lie, a list that scrolls by itself, and a password.
+const DRAWING: &str = r#"mkdir -p /tmp/site; cat > /tmp/site/index.html <<'END'
+<title>Drawing</title><body style="margin:0">
+<canvas id=c width=300 height=200 style="background:#246;display:block"></canvas>
+<p id=o>none</p>
+<iframe srcdoc="<button onclick='parent.o.textContent=1'>In</button>" style="position:absolute;left:400px;top:0;width:200px;height:100px"></iframe>
+<iframe srcdoc="<button>Hidden</button>" style="position:absolute;left:700px;top:0;width:200px;height:100px;opacity:0"></iframe>
+<div id=list style="height:100px;width:300px;overflow:auto"><ol id=long></ol></div>
+<input type=text id=t aria-label=Name><input type=password id=p aria-label=Password><input type=file id=f>
+<script>
+long.innerHTML = '<li>Line'.repeat(100);
+const real = document.elementFromPoint.bind(document);
+document.elementFromPoint = (x, y) => x > 700 ? c : real(x, y);
+c.onmousedown = e => o.textContent = `down ${e.clientX},${e.clientY}`;
+c.onmouseup = e => o.textContent += ` up ${e.clientX},${e.clientY} ${e.isTrusted}`;
+c.onmouseleave = () => c.style.background = '#fff';
+onkeydown = e => { if (e.key === 'Enter') o.textContent = 'typed ' + t.value; };
+</script>
+END
+cd /tmp/site && python3 -m http.server 8000 --bind 127.0.0.1 >/dev/null 2>&1 & sleep 1"#;
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_point_on_a_picture_can_be_used() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
+    let name = new_name();
+    let home = "http://127.0.0.1:8000/";
+    sandbox.run(&name, DRAWING).await?;
+    sandbox.open_page(&name, home).await?;
+
+    let first = sandbox.see(&name).await?;
+    let spot = |view, at, looked_like| Spot {
+        site: home,
+        view,
+        at,
+        looked_like,
+    };
+    let use_it = async |at, gesture| sandbox.use_spot(&name, &spot(&first.view, at, None), gesture).await;
+
+    let looked_like = Some(first.image.as_slice());
+    let clicked = sandbox
+        .use_spot(&name, &spot(&first.view, (120, 90), looked_like), Gesture::Click)
+        .await?;
+    let after_click = sandbox.read_page(&name).await?;
+    use_it((20, 20), Gesture::DragTo((220, 120))).await?;
+    let after_drag = sandbox.read_page(&name).await?;
+
+    let in_frame = use_it((450, 50), Gesture::Click).await;
+    let behind_a_lie = use_it((750, 50), Gesture::Click).await;
+    let into_a_frame = use_it((20, 20), Gesture::DragTo((750, 50))).await;
+    let elsewhere = Spot {
+        site: "http://localhost:8000/",
+        ..spot(&first.view, (120, 90), None)
+    };
+    let elsewhere = sandbox.use_spot(&name, &elsewhere, Gesture::Click).await;
+
+    let text_field = |x: u32| (x, 360);
+    use_it(text_field(40), Gesture::Click).await?;
+    sandbox
+        .press(&name, home, &[Keys::Text("Grüße, 你好"), Keys::Key("Enter")])
+        .await?;
+    let typed = sandbox.read_page(&name).await?;
+    // It's still the same part of the same page, but the drawing isn't what its owner said yes to...
+    let redrawn = sandbox
+        .use_spot(&name, &spot(&first.view, (120, 90), looked_like), Gesture::Click)
+        .await;
+    use_it(text_field(230), Gesture::Click).await?;
+    let password = sandbox.press(&name, home, &[Keys::Text("secret")]).await;
+    let file = use_it(text_field(370), Gesture::Click).await;
+
+    // The page changed around it since, so a yes to the old picture doesn't count...
+    sandbox.open_page(&name, home).await?;
+    let another_time = use_it((120, 90), Gesture::Click).await;
+    let before = sandbox.see(&name).await?;
+    let scrolled = sandbox.scroll(&name, &before.view, (100, 300), (0, 400)).await?;
+    sandbox.destroy(&name).await?;
+
+    assert_eq!(
+        (clicked.view.width, clicked.view.height),
+        (first.view.width, first.view.height)
+    );
+    assert!(
+        after_click.text.contains("down 120,90 up 120,90 true"),
+        "{}",
+        after_click.text
+    );
+    assert!(after_drag.text.contains("up 220,120 true"), "{}", after_drag.text);
+    assert!(typed.text.contains("typed Grüße, 你好"), "{}", typed.text);
+    assert!(scrolled.image != before.image, "the list didn't scroll");
+
+    for (refused, why) in [
+        (in_frame, "in a frame"),
+        (behind_a_lie, "in a frame"),
+        (into_a_frame, "in a frame"),
+        (elsewhere, "isn't on http://localhost:8000"),
+        (password, "password field"),
+        (file, "picking a file"),
+        (redrawn, "isn't as it was"),
+        (another_time, "isn't as it was"),
+    ] {
+        let error = refused.expect_err(why).to_string();
+        assert!(error.contains(why), "{why}: {error}");
+    }
+
+    Ok(())
 }

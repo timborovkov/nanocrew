@@ -48,7 +48,7 @@ interface Props {
 }
 
 export default function Conversation({ nano, chat, services, scroller, outgoing, onReply }: Props) {
-    useReadingAloud(nano, chat);
+    const place = useReadingAloud(nano, chat);
     const arriving = landing(outgoing, newestOwn(chat.entries, chat.queued));
     const queued = chat.queued.filter(({ key }) => key !== arriving);
     const { cards, teamwork, subagents, working, error, note } = chat;
@@ -65,7 +65,7 @@ export default function Conversation({ nano, chat, services, scroller, outgoing,
     const passed = queued.length > 0 ? own[0] : passedCard(lines);
     const actions = {
         nano,
-        place: `/nanos/${nano.id}`,
+        place,
         onJump: jump,
         onReply:
             onReply && ((message: Parameters<typeof answered>[0]) => onReply(answered(message))),

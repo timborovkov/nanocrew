@@ -571,6 +571,11 @@ pub async fn has_any(chat: ChatId, person: Person) -> laravel::Result<bool> {
     Ok(!of(chat, person).await?.is_empty())
 }
 
+/// Whether something this person queued in a chat goes as soon as it can.
+pub async fn has_next(chat: ChatId, person: Person) -> laravel::Result<bool> {
+    Ok(of(chat, person).await?.iter().any(|message| message.paused.is_none()))
+}
+
 /// Whether what this person queued has an answer to a question in a group.
 pub async fn has_answer(person: Person, question_id: u64) -> laravel::Result<bool> {
     QueuedMessage::query()

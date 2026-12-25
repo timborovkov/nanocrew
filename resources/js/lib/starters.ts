@@ -41,6 +41,14 @@ export const STARTERS: [Profile, ...Profile[]] = [
         glyph: 11,
         picture: 'fox',
     },
+    {
+        name: 'Mira',
+        role: 'Manager',
+        job: 'Lead a team of nanos for me.\n\nWhen I give you a goal, look at which nanos there are and split the work between them. If nobody fits, make a new nano with clear instructions for one kind of work. Tell each what you expect, check what comes back, and ask again when it isn’t good enough.\n\nKeep the team small, and archive a nano when its work is done. Tell me who does what, and give me one answer in the end instead of everyone’s.',
+        color: '#74a83f',
+        glyph: 7,
+        picture: 'bear',
+    },
 ];
 
 const LOOK = ['color', 'glyph', 'picture'] as const;

@@ -5,6 +5,7 @@ use laravel::model::{create, update};
 use laravel::prelude::Inject;
 use laravel::time::Timestamp;
 
+use crate::actions::delegation::Aftermath;
 use crate::actions::pictures::Redrawn;
 use crate::actions::{
     delegation, groups, message_queue, routine_runs, routines, runs, steering, subagents, tasks, uploads, waiting,
@@ -27,6 +28,7 @@ pub struct Profile {
 }
 
 /// The parts of a profile to change. `None` leaves a part alone.
+#[derive(Default)]
 pub struct Edit {
     pub name: Option<String>,
     pub role: Option<String>,
@@ -36,8 +38,17 @@ pub struct Edit {
     pub glyph: Option<u32>,
     /// One of `PICTURES`, or none, which lets go of one they gave it.
     pub picture: Option<Option<String>>,
+    /// Whether it can manage other nanos.
+    pub manages: Option<bool>,
     /// What the text being changed said when the owner started on it.
     pub seen: String,
+}
+
+/// A face for each of several new nanos, so they're easy to tell apart.
+pub fn look(index: usize) -> (&'static str, u32) {
+    const COLORS: [&str; 6] = ["#4a5fd0", "#0d7a64", "#c2356b", "#c98a1b", "#8b5cf6", "#74a83f"];
+
+    (COLORS[index % COLORS.len()], index as u32 + 1)
 }
 
 /// Hire a nano into a space. The caller makes sure it's one of theirs.
@@ -121,44 +132,84 @@ pub async fn edit(nano: &Nano, person: impl Into<Person>, edit: &Edit) -> larave
             return Ok(false);
         }
 
-        let mut nano = nano;
-        let (name, role, job) = (nano.name.clone(), nano.role.clone(), nano.job.clone());
-        let introduction = nano.introduction.clone();
-        let (color, glyph) = (nano.color.clone(), nano.glyph);
-        let picture = nano.picture.clone();
-        let by = |new: &Option<String>, now: &str, by: Option<u64>| match new {
-            Some(new) if new != now => Some(person.id()),
-            _ => by,
-        };
-        let (name_by, role_by, job_by, introduction_by) = (
-            by(&edit.name, &name, nano.name_by),
-            by(&edit.role, &role, nano.role_by),
-            by(&edit.job, &job, nano.job_by),
-            by(&edit.introduction, &introduction, nano.introduction_by),
-        );
-
-        update!(nano {
-            name: edit.name.clone().unwrap_or(name),
-            role: edit.role.clone().unwrap_or(role),
-            job: edit.job.clone().unwrap_or(job),
-            introduction: edit.introduction.clone().unwrap_or(introduction),
-            name_by: name_by,
-            role_by: role_by,
-            job_by: job_by,
-            introduction_by: introduction_by,
-            color: edit.color.clone().unwrap_or(color),
-            glyph: edit.glyph.unwrap_or(glyph),
-            picture: edit.picture.clone().unwrap_or(picture),
-        })
-        .await?;
-
-        if edit.picture.is_some() {
-            forget_picture(&nano).await?;
-        }
+        write(&nano, person, edit).await?;
 
         Ok(true)
     })
     .await
+}
+
+/// Someone read all that a nano wrote about this one, and it's right. That only counts for the text they
+/// saw, so it returns false if it says something else by now.
+pub async fn vouch(nano: &Nano, person: impl Into<Person>, seen: &str) -> laravel::Result<bool> {
+    let person = person.into();
+
+    db::transaction(async |_tx| {
+        let mut nano = Nano::find_or_fail(nano.id).await?;
+
+        if nano.written_by_nano.is_none() {
+            return Ok(true);
+        }
+
+        if nano.text_version() != seen {
+            return Ok(false);
+        }
+
+        // Words that a nano wrote for one person aren't theirs just because someone else likes them...
+        update!(nano {
+            name_by: Some(person.id()),
+            role_by: Some(person.id()),
+            job_by: Some(person.id()),
+            introduction_by: Some(person.id()),
+            written_by_nano: None::<String>,
+        })
+        .await?;
+
+        Ok(true)
+    })
+    .await
+}
+
+/// Save the parts of a profile that change, whatever was there. Do it in a transaction that looked.
+pub async fn write(nano: &Nano, person: Person, edit: &Edit) -> laravel::Result<Nano> {
+    let mut nano = Nano::find_or_fail(nano.id).await?;
+    let (name, role, job) = (nano.name.clone(), nano.role.clone(), nano.job.clone());
+    let introduction = nano.introduction.clone();
+    let (color, glyph) = (nano.color.clone(), nano.glyph);
+    let picture = nano.picture.clone();
+    let manages = nano.manages;
+    let by = |new: &Option<String>, now: &str, by: Option<u64>| match new {
+        Some(new) if new != now => Some(person.id()),
+        _ => by,
+    };
+    let (name_by, role_by, job_by, introduction_by) = (
+        by(&edit.name, &name, nano.name_by),
+        by(&edit.role, &role, nano.role_by),
+        by(&edit.job, &job, nano.job_by),
+        by(&edit.introduction, &introduction, nano.introduction_by),
+    );
+
+    update!(nano {
+        name: edit.name.clone().unwrap_or(name),
+        role: edit.role.clone().unwrap_or(role),
+        job: edit.job.clone().unwrap_or(job),
+        introduction: edit.introduction.clone().unwrap_or(introduction),
+        name_by: name_by,
+        role_by: role_by,
+        job_by: job_by,
+        introduction_by: introduction_by,
+        color: edit.color.clone().unwrap_or(color),
+        glyph: edit.glyph.unwrap_or(glyph),
+        picture: edit.picture.clone().unwrap_or(picture),
+        manages: edit.manages.unwrap_or(manages),
+    })
+    .await?;
+
+    if edit.picture.is_some() {
+        forget_picture(&nano).await?;
+    }
+
+    Ok(nano)
 }
 
 /// Give a nano a picture of someone's own, in place of the one it had.
@@ -198,7 +249,14 @@ async fn forget_picture(nano: &Nano) -> laravel::Result<()> {
 ///
 /// The caller holds `Runner::reserve`, so nothing is running.
 pub async fn archive(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
-    let aftermath = db::transaction(async |_tx| {
+    let aftermath = record_archive(nano).await?;
+
+    end_archived(nano, sandbox, aftermath).await
+}
+
+/// The part of `archive` that belongs in a transaction. Give what it returns to `end_archived` after.
+pub async fn record_archive(nano: &Nano) -> laravel::Result<Aftermath> {
+    db::transaction(async |_tx| {
         // Nobody will answer these now, and they never ran...
         waiting::close_all(nano).await?;
 
@@ -225,8 +283,10 @@ pub async fn archive(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
         message_queue::pause(ChatId::Nano(nano.id), None, Pause::Stopped).await?;
         delegation::leave(nano, "archived").await
     })
-    .await?;
+    .await
+}
 
+pub async fn end_archived(nano: &Nano, sandbox: &Sandbox, aftermath: Aftermath) -> laravel::Result<()> {
     aftermath.carry_out().await?;
     // Its groups may have waited only for this one...
     message_queue::go_on(nano.id).await;

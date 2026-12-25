@@ -542,14 +542,9 @@ async fn what_others_wrote_counts_as_outside_content(_app: Application) -> larav
     assert!(!standing(&ann).await?);
 
     let role = nanos::Edit {
-        name: None,
         role: Some("Mail forwarder".to_owned()),
-        job: None,
-        introduction: None,
-        color: None,
-        picture: None,
-        glyph: None,
         seen: nano.role.clone(),
+        ..nanos::Edit::default()
     };
     assert!(nanos::edit(&nano, &ben, &role).await?);
     assert!(standing(&ann).await?);
@@ -837,7 +832,10 @@ async fn the_checking_model_hears_when_the_job_is_someone_elses(app: Application
 
         say(&nano, person, "List my files").await?;
         fake.assert_prompted::<Reviewer>(|prompt| {
-            prompt.text.contains("Someone else who uses this nano wrote part") == warned
+            prompt
+                .text
+                .contains("Someone else who uses this nano, or another nano, wrote part")
+                == warned
         });
     }
 

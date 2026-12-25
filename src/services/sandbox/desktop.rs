@@ -15,7 +15,7 @@ use super::screen::{BRIDGE, SCREEN_TAKEN, SHOW, TAKEN, screen_for};
 use super::{Mode, Sandbox};
 
 /// Whoever uses the screen runs only what's in the image, and has no network.
-const AS_SCREEN: [&str; 8] = [
+pub(super) const AS_SCREEN: [&str; 8] = [
     "--user",
     "screen",
     "--workdir",
@@ -135,7 +135,8 @@ impl Sandbox {
     }
 }
 
-async fn put_up_desktop(docker: &Docker, name: &str) -> laravel::Result<()> {
+/// Opens the desktop, if it isn't open. Returns which screen it's on, for `on_display`.
+pub(super) async fn put_up_desktop(docker: &Docker, name: &str) -> laravel::Result<String> {
     let script = screen_for("screen", OPTIONS, LET_IN);
     let (code, answer) = docker
         .run_script(name, &AS_SCREEN, TIME_LIMIT, (&script, &[]), &[], MAX_ANSWER_BYTES)
@@ -153,16 +154,27 @@ async fn put_up_desktop(docker: &Docker, name: &str) -> laravel::Result<()> {
         .and_then(|number| number.parse().ok())
         .ok_or_else(|| unavailable("its desktop didn't say where it is"))?;
     let display = format!("DISPLAY=:{number}");
-    let settings = ["--env", &display, "--env", SECRET];
     let (code, _) = docker
-        .run_script(name, &settings, TIME_LIMIT, (FILL, &[]), &[], MAX_ANSWER_BYTES)
+        .run_script(
+            name,
+            &on_display(&display),
+            TIME_LIMIT,
+            (FILL, &[]),
+            &[],
+            MAX_ANSWER_BYTES,
+        )
         .await?;
 
     if code != Some(0) {
         return Err(unavailable("the programs on its desktop didn't start"));
     }
 
-    Ok(())
+    Ok(display)
+}
+
+/// What a program of the nano's needs to be on the desktop.
+pub(super) fn on_display(display: &str) -> [&str; 4] {
+    ["--env", display, "--env", SECRET]
 }
 
 /// Whether a limit as Docker takes it, like `2g`, leaves room for a desktop. What makes no sense here is for

@@ -14,11 +14,11 @@ interface Props {
 }
 
 /**
- * A computer's screen: its browser, or its desktop if it has one and someone asks for it. They're two screens
+ * A computer's screen: the one the nano used last, its browser or its desktop, or the one someone asks for. They're two screens
  * underneath, so that what runs on the desktop never sees what someone types in the browser.
  */
 export default function Screens({ nano, computer }: Props) {
-    const [shown, setShown] = useState<ScreenKind>('browser');
+    const [wanted, choose] = useWanted(computer);
     // Taking control can start a newer computer, which must not close what it was taken with...
     const [using, setUsing] = useState(false);
     const switched = useRef(false);
@@ -41,7 +41,7 @@ export default function Screens({ nano, computer }: Props) {
         return null;
     }
 
-    const kind = hasDesktop || using ? shown : 'browser';
+    const kind = hasDesktop || using ? wanted : 'browser';
     const Shown = kind === 'desktop' ? DesktopScreen : BrowserScreen;
 
     return (
@@ -59,7 +59,7 @@ export default function Screens({ nano, computer }: Props) {
                     aria-label={kind === 'desktop' ? 'Show browser' : 'Show desktop'}
                     onClick={() => {
                         switched.current = true;
-                        setShown(kind === 'desktop' ? 'browser' : 'desktop');
+                        choose(kind === 'desktop' ? 'browser' : 'desktop');
                     }}
                 >
                     {kind === 'desktop' ? <GlobeIcon /> : <AppWindowIcon />}
@@ -68,6 +68,17 @@ export default function Screens({ nano, computer }: Props) {
             )}
         </Shown>
     );
+}
+
+/** The screen the nano used last, unless someone chose one. That counts until the nano goes on with the other. */
+function useWanted(computer: Computer): [ScreenKind, (kind: ScreenKind) => void] {
+    const [chosen, setChosen] = useState<{ kind: ScreenKind; over: ScreenKind }>();
+    const lastUsed = computer.state === 'on' ? computer.last_used : 'browser';
+
+    return [
+        chosen?.over === lastUsed ? chosen.kind : lastUsed,
+        (kind) => setChosen({ kind, over: lastUsed }),
+    ];
 }
 
 interface ScreenProps extends Props {

@@ -1,0 +1,404 @@
+//! What a nano keeps at until it's done.
+
+use std::time::Duration;
+
+use app::actions::nanos::open_conversation;
+use app::actions::{chats, goals, nanos, runs};
+use app::ai::NanoAgent;
+use app::models::{Goal, GoalStatus, ModelConnection, Nano, PushMessage, Run, RunStatus, SpaceMember, Trigger, User};
+use app::services::runner::Runner;
+use app::services::sandbox::Sandbox;
+use app::testing::join;
+use laravel::ai::{Agent, Reply};
+use laravel::http::client;
+use laravel::model::create;
+use laravel::testing::prelude::*;
+use serde_json::Value;
+
+const TEXT: &str = "Move the shop to the new host";
+const WORK: &str = "echo moved";
+
+async fn settle(nano: &Nano) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+
+    for _ in 0..6_000 {
+        if !runner.is_active(nano.id) {
+            return Ok(());
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    panic!("the nano never finished");
+}
+
+async fn nano() -> laravel::Result<(User, Nano)> {
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).trusted().create().await?;
+    open_conversation(&nano).await?;
+
+    Ok((user, nano))
+}
+
+async fn keep_at(app: &Application, user: &User, nano: &Nano) -> laravel::Result<()> {
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(user)
+        .json(json!({ "message": TEXT, "keep_at_it": true }))
+        .await
+        .assert_redirect();
+
+    settle(nano).await
+}
+
+async fn latest() -> laravel::Result<Goal> {
+    Goal::query().order_by(Goal::id.desc()).first_or_fail().await
+}
+
+async fn go_on(nano: &Nano) -> laravel::Result<()> {
+    goals::go_on_due().await?;
+
+    settle(nano).await
+}
+
+async fn triggers(nano: &Nano) -> laravel::Result<Vec<Trigger>> {
+    let runs = Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .order_by(Run::id.asc())
+        .get()
+        .await?;
+
+    Ok(runs.into_iter().map(|run| run.trigger).collect())
+}
+
+/// Someone who hears about it.
+async fn subscribe(app: &Application, user: &User) -> laravel::Result<()> {
+    app.post("/settings/notifications/devices")
+        .acting_as(user)
+        .json(json!({
+            "endpoint": "https://push.test/send/abc",
+            "key": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+            "auth": "BTBZMqHH6r4Tts7J_aSIgg",
+            "device": "Firefox on Linux",
+        }))
+        .await
+        .assert_redirect();
+
+    Ok(())
+}
+
+async fn heard() -> laravel::Result<Vec<String>> {
+    let messages = PushMessage::query().order_by(PushMessage::id.asc()).get().await?;
+
+    Ok(messages.into_iter().map(|message| message.payload).collect())
+}
+
+fn work() -> Reply {
+    Reply::call("run_command", json!({ "command": WORK }))
+}
+
+fn finish() -> Reply {
+    Reply::call("finish_goal", json!({ "proof": "The shop answers at the new host." }))
+}
+
+fn wait(minutes: u32) -> Reply {
+    Reply::call(
+        "wait_for",
+        json!({ "minutes": minutes, "reason": "The address has to spread" }),
+    )
+}
+
+#[laravel::test]
+async fn it_goes_on_until_the_check_agrees(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    app.swap(Sandbox::fake());
+    subscribe(&app, &user).await?;
+    let model = NanoAgent::fake()
+        .script([work(), Reply::text("The files are there.")])
+        .script([finish(), work(), finish(), Reply::text("It's moved.")])
+        // The one that checks it looks for itself...
+        .script([
+            work(),
+            Reply::text("The old address still answers.\n\nVERDICT: missing"),
+        ])
+        .script([Reply::text("All there.\n\nVERDICT: done")])
+        .prevent_stray_prompts();
+
+    keep_at(&app, &user, &nano).await?;
+
+    let goal = latest().await?;
+    assert_eq!(goal.status, GoalStatus::Done, "{goal:?} {:?}", triggers(&nano).await?);
+    assert_eq!(goal.text, TEXT);
+    assert_eq!(triggers(&nano).await?, [Trigger::Message, Trigger::Goal]);
+    drop(model);
+
+    let chat = serde_json::to_value(chats::load(&nano, &user).await?)?;
+    assert_eq!(chat["goal"], Value::Null);
+    assert!(chat.to_string().contains("The old address still answers."));
+    // What the check did is no part of the chat...
+    assert!(!chat.to_string().contains("VERDICT"), "{chat}");
+    assert_eq!(heard().await?.len(), 1, "only when it's done");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn it_waits_and_goes_on_by_itself(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    app.swap(Sandbox::fake());
+    let _model = NanoAgent::fake()
+        .script([wait(120), Reply::text("I'll look again later.")])
+        .script([
+            Reply::call("ask_owner", json!({ "question": "Which plan?" })),
+            Reply::text("Which plan?"),
+        ])
+        .prevent_stray_prompts();
+
+    keep_at(&app, &user, &nano).await?;
+    let goal = latest().await?;
+    assert_eq!(goal.note.as_deref(), Some("The address has to spread"));
+
+    app.travel(1.hours());
+    go_on(&nano).await?;
+    assert_eq!(triggers(&nano).await?.len(), 1, "too early");
+
+    app.travel(61.minutes());
+    go_on(&nano).await?;
+    go_on(&nano).await?;
+    assert_eq!(triggers(&nano).await?, [Trigger::Message, Trigger::Goal]);
+    let goal = latest().await?;
+    assert_eq!(goal.status, GoalStatus::NeedsYou);
+    assert_eq!(goal.note.as_deref(), Some("Which plan?"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_answer_lets_it_go_on(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    app.swap(Sandbox::fake());
+    subscribe(&app, &user).await?;
+    let _model = NanoAgent::fake()
+        .script([
+            Reply::call("ask_owner", json!({ "question": "Which plan?" })),
+            Reply::text("Which plan?"),
+        ])
+        .script([wait(60), Reply::text("The small one, then.")])
+        .prevent_stray_prompts();
+
+    keep_at(&app, &user, &nano).await?;
+    assert_eq!(latest().await?.status, GoalStatus::NeedsYou);
+    assert_eq!(heard().await?.len(), 1);
+
+    runs::enqueue(&nano, &user, Trigger::Message, "The small one").await?;
+    settle(&nano).await?;
+    let goal = latest().await?;
+    assert_eq!(goal.status, GoalStatus::Active);
+    assert!(goal.wakes_at.is_some());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn one_that_gets_nowhere_asks_its_owner(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    app.swap(Sandbox::fake());
+    let _model = NanoAgent::fake()
+        .reply("On it.")
+        .reply("Still on it.")
+        .reply("Still on it.")
+        .reply("Still on it.")
+        .prevent_stray_prompts();
+
+    keep_at(&app, &user, &nano).await?;
+
+    let goal = latest().await?;
+    assert_eq!(goal.status, GoalStatus::NeedsYou);
+    assert!(
+        goal.note
+            .is_some_and(|note| note.contains("without getting any further"))
+    );
+    assert_eq!(triggers(&nano).await?.len(), 4);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_failure_is_tried_again_later(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    app.swap(Sandbox::fake());
+    subscribe(&app, &user).await?;
+    let connection = ModelConnection::factory()
+        .for_(ModelConnection::user, &user)
+        .create()
+        .await?;
+    app.put(format!("/nanos/{}/model", nano.id))
+        .acting_as(&user)
+        .json(json!({ "connection_id": connection.id, "model": "claude-a" }))
+        .await
+        .assert_redirect();
+    let down = client::fake().with("*", client::response().status(503).body("overloaded"));
+    keep_at(&app, &user, &nano).await?;
+    drop(down);
+    let goal = latest().await?;
+    assert_eq!((goal.status, goal.failures), (GoalStatus::Active, 1), "{goal:?}");
+    assert!(goal.wakes_at.is_some());
+    assert!(heard().await?.is_empty());
+
+    // A key that doesn't work won't start to by itself...
+    app.travel(2.minutes());
+    let _refused = client::fake().with(
+        "*",
+        client::response()
+            .status(401)
+            .json(json!({ "error": { "type": "authentication_error", "message": "invalid x-api-key" } })),
+    );
+    go_on(&nano).await?;
+    let goal = latest().await?;
+    assert_eq!(goal.status, GoalStatus::NeedsYou, "{goal:?}");
+    assert_eq!(heard().await?.len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn its_owner_can_pause_resume_and_end_it(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    app.swap(Sandbox::fake());
+    let _model = NanoAgent::fake()
+        .script([wait(60), Reply::text("Later.")])
+        .script([wait(60), Reply::text("Later again.")])
+        .prevent_stray_prompts();
+    keep_at(&app, &user, &nano).await?;
+    let id = latest().await?.id;
+
+    app.post(format!("/goals/{id}/pause"))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+    assert_eq!(latest().await?.status, GoalStatus::Paused);
+    app.travel(2.hours());
+    go_on(&nano).await?;
+    assert_eq!(triggers(&nano).await?.len(), 1);
+
+    // A second one has no place while there's a first...
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .json(json!({ "message": "And this", "keep_at_it": true }))
+        .await
+        .assert_invalid(&["message"]);
+
+    app.post(format!("/goals/{id}/resume"))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+    assert_eq!(triggers(&nano).await?, [Trigger::Message, Trigger::Goal]);
+    assert_eq!(latest().await?.status, GoalStatus::Active);
+
+    app.delete(format!("/goals/{id}"))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+    app.travel(2.hours());
+    go_on(&nano).await?;
+    assert_eq!(latest().await?.status, GoalStatus::Ended);
+    assert_eq!(triggers(&nano).await?.len(), 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_stop_pauses_it_while_it_works(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    app.swap(Sandbox::fake_that_never_finishes());
+    let _model = NanoAgent::fake()
+        .script([work(), Reply::text("Done.")])
+        .prevent_stray_prompts();
+
+    runs::enqueue_goal(&nano, &user, TEXT, &[]).await?;
+    runs::stop(&nano, &user).await?;
+    settle(&nano).await?;
+
+    assert_eq!(latest().await?.status, GoalStatus::Paused);
+    assert_eq!(triggers(&nano).await?.len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn what_a_crash_left_goes_on(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    app.swap(Sandbox::fake());
+    create!(Goal {
+        nano_id: nano.id,
+        user_id: user.id,
+        text: TEXT,
+        told_at: laravel::now(),
+    })
+    .await?;
+    let _model = NanoAgent::fake()
+        .script([wait(60), Reply::text("Later.")])
+        .prevent_stray_prompts();
+
+    go_on(&nano).await?;
+    let run = Run::query().order_by(Run::id.desc()).first_or_fail().await?;
+    assert_eq!((run.trigger, run.status), (Trigger::Goal, RunStatus::Completed));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn it_stays_quiet_and_tells_once_a_day(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    app.swap(Sandbox::fake());
+    subscribe(&app, &user).await?;
+    let _model = NanoAgent::fake()
+        .script([wait(60), Reply::text("Half of it is there.")])
+        .script([wait(60 * 24), Reply::text("Most of it is there.")])
+        .script([wait(60), Reply::text("Nearly all of it is there.")])
+        .prevent_stray_prompts();
+
+    keep_at(&app, &user, &nano).await?;
+    app.travel(2.hours());
+    go_on(&nano).await?;
+    assert!(heard().await?.is_empty());
+
+    app.travel(25.hours());
+    go_on(&nano).await?;
+    assert_eq!(heard().await?.len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn it_ends_with_its_person_and_its_nano(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let sandbox = app.swap(Sandbox::fake());
+    let guest = User::factory().create().await?;
+    join(&guest, nano.space_id).await?;
+    let _model = NanoAgent::fake().prevent_stray_prompts();
+    let goal = |user_id| {
+        create!(Goal {
+            nano_id: nano.id,
+            user_id: user_id,
+            text: TEXT,
+            told_at: laravel::now(),
+        })
+    };
+
+    goal(guest.id).await?;
+    SpaceMember::query()
+        .filter(SpaceMember::user_id.eq(guest.id))
+        .delete()
+        .await?;
+    go_on(&nano).await?;
+    assert_eq!(latest().await?.status, GoalStatus::Ended);
+
+    goal(nano.creator_id).await?;
+    nanos::archive(&nano, &sandbox).await?;
+    go_on(&nano).await?;
+    assert_eq!(latest().await?.status, GoalStatus::Paused);
+    assert!(triggers(&nano).await?.is_empty());
+
+    Ok(())
+}

@@ -1,5 +1,6 @@
 //! Reading what nanos wrote aloud. No test sends anything to a real provider.
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
@@ -660,6 +661,84 @@ async fn it_stops_when_their_login_ends(app: Application) -> laravel::Result<()>
     let sound = readings::piece(&chat.user, &ended, id, 0).await?.expect("a sound");
     let end = tokio::time::timeout(Duration::from_secs(20), sound.whole()).await?;
     assert!(end.is_err());
+
+    Ok(())
+}
+
+/// It may charge for what it had read by then.
+#[laravel::test(app = without_keys)]
+async fn a_piece_that_breaks_off_is_in_what_was_used(app: Application) -> laravel::Result<()> {
+    let chat = chat(&app).await?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    spoken_to_by(&chat.user, format!("http://{}/v1", listener.local_addr()?)).await?;
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut request = vec![0; 4096];
+            let _ = stream.read(&mut request).await;
+            // Less than it promised...
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: audio/mpeg\r\ncontent-length: 100\r\n\r\nsound")
+                .await;
+        }
+    });
+    let login = login();
+    let url = begin(&app, &chat, "").await;
+    let id = url.split('/').nth(2).expect("an ID");
+
+    let sound = readings::piece(&chat.user, &login, id, 0).await?.expect("a sound");
+    assert!(sound.whole().await.is_err());
+
+    let record = UsageRecord::query()
+        .filter(UsageRecord::purpose.eq(Purpose::Speak))
+        .first()
+        .await?
+        .expect("a record");
+    assert!(record.characters.is_some_and(|characters| characters > 0));
+    assert_eq!(record.cost, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_knows_that_its_answer_will_be_heard(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
+    open_conversation(&nano).await?;
+
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let seen = told.clone();
+    let _fake = NanoAgent::fake().reply_with(move |prompt| {
+        seen.lock().expect("a list").push(prompt.text.clone());
+
+        "Sure.".to_owned()
+    });
+    let send = async |body: Value| {
+        app.post(format!("/nanos/{}/messages", nano.id))
+            .acting_as(&user)
+            .json(body)
+            .await
+    };
+
+    send(json!({ "message": "What is next?", "spoken": true }))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+    send(json!({ "message": "And after that?" })).await.assert_redirect();
+    settle(&nano).await?;
+    send(json!({ "message": " ", "spoken": true }))
+        .await
+        .assert_unprocessable();
+
+    {
+        let told = told.lock().expect("a list");
+        assert_eq!(told.len(), 2);
+        assert!(told[0].starts_with("What is next?") && told[0].contains("They hear your answer."));
+        assert!(!told[1].contains("They hear your answer."));
+    }
+
+    // The chat only shows what they said...
+    let chat = serde_json::to_value(chats::load(&nano, &user).await?)?;
+    assert_eq!(chat["entries"][0]["text"], "What is next?");
 
     Ok(())
 }

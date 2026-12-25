@@ -106,8 +106,8 @@ pub async fn type_text(
     untrusted(agent, agent.used(page)?)
 }
 
-/// Take a screenshot of the open page for your owner. They see it in the chat. You don't, so use
-/// `read_page` when you need to know what's on the page.
+/// Take a screenshot of the open page for your owner. They see it in the chat. You don't, so read or see the
+/// page when you need to know what's on it.
 #[ai::tool(sequential)]
 pub async fn take_screenshot(agent: &NanoAgent, call: ToolContext, sandbox: Inject<Sandbox>) -> laravel::Result<Value> {
     agent.check(&call, "take_screenshot", json!({})).await?;
@@ -143,7 +143,7 @@ pub async fn request_takeover(
 }
 
 /// The browser, kept away from what the owner blocks. Every tool gets it from here.
-fn browser<'a>(agent: &NanoAgent, sandbox: &'a Sandbox) -> &'a Sandbox {
+pub(super) fn browser<'a>(agent: &NanoAgent, sandbox: &'a Sandbox) -> &'a Sandbox {
     sandbox.block_hosts(&agent.nano.sandbox, agent.gate.blocked_hosts());
 
     sandbox

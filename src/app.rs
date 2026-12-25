@@ -7,12 +7,13 @@ use laravel::validation::InvalidInput;
 use laravel::{Application, inertia, model, task};
 use serde_json::json;
 
+use crate::actions::chat_apps;
 use crate::actions::devices;
 use crate::actions::mail;
 use crate::actions::telegram::{inbox, outbox};
 use crate::actions::{
-    backup_schedules, bringing, github_deliveries, lists, members, nanos, places, push, routine_runs, subagents, tasks,
-    uploads, usage,
+    backup_schedules, bringing, github_deliveries, goals, lists, members, nanos, places, push, routine_runs, subagents,
+    tasks, uploads, usage,
 };
 use crate::config::services::{Proxies, RailwayConfig, TrustedProxies};
 use crate::http::middleware::{
@@ -65,6 +66,11 @@ pub fn configure() -> ApplicationBuilder {
                 .immediately()
                 .when(|host| host.is_server());
             ticks
+                .every(15.seconds(), goals::go_on_due)
+                .name("go-on-with-goals")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
                 .every(15.seconds(), github_deliveries::start_waiting)
                 .name("start-waiting-events")
                 .immediately()
@@ -97,6 +103,31 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(1.hour(), inbox::sweep)
                 .name("sweep-telegram")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
+                .every(1.second(), chat_apps::line::keep_open)
+                .name("listen-to-chat-apps")
+                .when(|host| host.is_server());
+            ticks
+                .every(10.seconds(), chat_apps::texts::read)
+                .name("read-texts")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.second(), chat_apps::inbox::handle)
+                .name("handle-chat-apps")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.second(), chat_apps::inbox::fetch)
+                .name("fetch-chat-apps")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.second(), chat_apps::outbox::send)
+                .name("send-chat-apps")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.hour(), chat_apps::inbox::sweep)
+                .name("sweep-chat-apps")
                 .immediately()
                 .when(|host| host.is_server());
             ticks

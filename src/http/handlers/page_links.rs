@@ -2,7 +2,7 @@ use laravel::inertia::{self, Page as View, props};
 use laravel::prelude::*;
 use laravel::session::Session;
 
-use super::pages::{drawing, serve};
+use super::pages::{can_show, serve};
 use crate::actions::devices::Login;
 use crate::actions::page_links::{self, Shared};
 use crate::models::{Page, PagePolicy, User};
@@ -47,7 +47,7 @@ pub async fn show(Params(key): Params<String>) -> laravel::Result<View> {
             title => title,
             kind => kind,
             language => language,
-            drawing => drawing(kind, &revision),
+            can_show => can_show(kind, &revision),
             blocks => revision.blocks.0,
             source => revision.source,
             savedAt => revision.created_at,

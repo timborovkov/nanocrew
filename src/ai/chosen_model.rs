@@ -2,8 +2,10 @@ use std::borrow::Cow;
 use std::fmt;
 
 use laravel::ai::{Agent, InsufficientCredits, Overloaded, PendingPrompt, ProviderError, RateLimited, Step};
+use laravel::cache;
 use laravel::config::ai::{Ai, ProviderConfig};
 use laravel::http::client::{self, ConnectionError};
+use laravel::time::ToSpan;
 
 use super::caching::Caching;
 use crate::actions::usage::Meter;
@@ -12,6 +14,7 @@ use crate::config::ai::has_key;
 use crate::config::services::Registration;
 use crate::models::{ModelConnection, Nano, Person, Provider, Purpose, User};
 use crate::services::addresses::Address;
+use crate::services::prices;
 use crate::services::providers::{self, Access, Refusal};
 
 const NO_MODEL: &str = "No model is connected yet. Connect one in Settings, under Models.";
@@ -19,6 +22,10 @@ const NO_MODEL_OF_THEIR_OWN: &str = "You need a model of your own here. Connect 
     server has one too, but only whoever set the server up may use it. They can share it with SHARE_SERVER_MODEL.";
 const TURNED_DOWN: &str = "The model's provider turned the request down. Try again, or choose another model.";
 const UNKNOWN: &str = "Something went wrong. Check your AI provider settings and the server log.";
+
+fn turned_away(provider: Provider, model: &str) -> String {
+    format!("model-cannot-see:{provider:?}:{model}")
+}
 
 /// The model and key one run uses: what its person picked for the nano, or their main one, or the
 /// server's.
@@ -125,10 +132,10 @@ impl ChosenModel {
             connection: self.connected.as_ref().map(|to| (to.id, to.access.provider)),
         };
         let prompt = prompt.middleware(meter.middleware());
-        // A check is one request that nothing follows, so there's nothing to gain...
+        // These are single requests that nothing follows, so there's nothing to gain...
         let prompt = match purpose {
             Purpose::Work => self.caching().ask(prompt),
-            Purpose::Check | Purpose::Listen | Purpose::Speak => prompt,
+            Purpose::Check | Purpose::Summary | Purpose::Listen | Purpose::Speak => prompt,
         };
 
         match &self.connected {
@@ -139,6 +146,38 @@ impl ChosenModel {
                 model,
             }) => prompt.provider(access.target(name.clone(), *id)).model(model.as_str()),
             None => prompt,
+        }
+    }
+
+    /// Whether it can look at pictures. One that isn't on the public list yet can if its provider's usually do.
+    /// Nobody knows about someone's own server, and some just leave a picture out, so those can't.
+    pub async fn can_see(&self) -> laravel::Result<bool> {
+        let Some((provider, model)) = self.asked() else {
+            return Ok(false);
+        };
+
+        if provider == Provider::Compatible || cache::get::<bool>(&turned_away(provider, &model)).await?.is_some() {
+            return Ok(false);
+        }
+
+        let prices = prices::load_soon().await?;
+        let listed = prices.and_then(|prices| prices.sees(provider, &model));
+
+        Ok(listed.unwrap_or(provider != Provider::OpenRouter))
+    }
+
+    /// Its provider turned pictures down, so don't send it any for a day.
+    pub async fn cannot_see(&self) -> laravel::Result<()> {
+        match self.asked() {
+            Some((provider, model)) => cache::put(&turned_away(provider, &model), &true, 1.day()).await,
+            None => Ok(()),
+        }
+    }
+
+    fn asked(&self) -> Option<(Provider, String)> {
+        match &self.connected {
+            Some(to) => Some((to.access.provider, to.model.clone())),
+            None => server_provider(&laravel::config().section::<Ai>().default).zip(server_model()),
         }
     }
 
@@ -171,7 +210,8 @@ impl ChosenModel {
             return Err(RunFailure::new(
                 "The reply broke off before it was finished. Try again in a minute.",
                 "the reply ended without a normal finish reason",
-            ));
+            )
+            .that_passes());
         }
 
         Ok(())
@@ -295,6 +335,8 @@ fn usable<'a>(ai: &'a Ai, name: &str) -> Option<&'a ProviderConfig> {
 pub struct RunFailure {
     reason: Cow<'static, str>,
     detail: String,
+    /// Whether the same thing may well work later, without anyone doing something about it.
+    passes: bool,
 }
 
 impl fmt::Display for RunFailure {
@@ -310,7 +352,17 @@ impl RunFailure {
         Self {
             reason: reason.into(),
             detail: detail.into(),
+            passes: false,
         }
+    }
+
+    fn that_passes(self) -> Self {
+        Self { passes: true, ..self }
+    }
+
+    /// Whether what ended a run may be over by itself after a while. None if nobody knows.
+    pub fn may_pass(error: &laravel::Error) -> Option<bool> {
+        error.downcast_ref::<Self>().map(|failure| failure.passes)
     }
 
     /// What to tell the owner about an error that ended a run.
@@ -342,9 +394,24 @@ impl RunFailure {
 
     pub fn out_of_time() -> Self {
         Self::new(
-            "It ran out of time for what it can do in one go, and didn’t say what is done and what isn’t. Write “go on” \
-             to let it carry on.",
-            "the run took too long",
+            "The model took too long to answer, so it stopped. Write “go on” to let it carry on.",
+            "the model took too long",
+        )
+        .that_passes()
+    }
+
+    pub fn no_summary() -> Self {
+        Self::new(
+            "This conversation got too long for the model, and it couldn’t sum it up. Try another model.",
+            "the model gave no summary",
+        )
+    }
+
+    pub fn cannot_see() -> Self {
+        Self::new(
+            "This model turned down a picture of a web page, so it won’t get any more for now. Write “go on” to let \
+             the nano carry on without them, or choose a model that can see.",
+            "the provider turned down a picture of a page",
         )
     }
 
@@ -370,6 +437,7 @@ impl RunFailure {
                     "The model's provider is limiting how much you can send. Try again in a minute.",
                     "rate limited",
                 )
+                .that_passes()
             });
         }
 
@@ -382,10 +450,7 @@ impl RunFailure {
         }
 
         if let Some(error) = connection_error(error) {
-            return Some(Self::new(
-                providers::unreachable(error),
-                "couldn't connect to the provider",
-            ));
+            return Some(Self::new(providers::unreachable(error), "couldn't connect to the provider").that_passes());
         }
 
         error
@@ -428,7 +493,7 @@ impl RunFailure {
     }
 
     fn busy(detail: String) -> Self {
-        Self::new("The model's provider is having trouble. Try again in a minute.", detail)
+        Self::new("The model's provider is having trouble. Try again in a minute.", detail).that_passes()
     }
 }
 
