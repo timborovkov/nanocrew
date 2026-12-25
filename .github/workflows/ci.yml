@@ -164,7 +164,7 @@ jobs:
             - name: Pick the tests
               run: |
                   targets=(--lib)
-                  for file in $(grep --files-with-matches '^#\[ignore' tests/*.rs); do
+                  for file in $(grep --files-with-matches '^ *#\[ignore' tests/*.rs); do
                       name=$(basename "$file" .rs)
                       [[ "$name" == sandbox ]] || targets+=(--test "$name")
                   done
