@@ -1,9 +1,10 @@
-import Glyph from '@/components/Glyph';
-import type { Face } from '@/lib/types';
+import Face from '@/components/Face';
+import type { Face as Nano } from '@/lib/types';
+import { cn } from '@/lib/utils';
 
 interface Props {
     /** Missing once the nano is deleted. */
-    face?: Pick<Face, 'glyph' | 'color'>;
+    face?: Nano;
     name: string;
     busy?: boolean;
 }
@@ -12,8 +13,8 @@ interface Props {
 export default function Speaker({ face, name, busy }: Props) {
     return (
         <>
-            {face && <Glyph seed={face.glyph} color={face.color} className="size-5" busy={busy} />}
-            <span className="min-w-0 truncate">{name}</span>
+            {face && <Face nano={face} className="size-6" busy={busy} lively />}
+            <span className={cn('min-w-0 truncate', busy && 'shimmer')}>{name}</span>
         </>
     );
 }

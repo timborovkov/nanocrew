@@ -1,6 +1,6 @@
 import ChatBar from '@/components/chat/ChatBar';
 import PanelButtons from '@/components/chat/PanelButtons';
-import Glyph from '@/components/Glyph';
+import Face from '@/components/Face';
 import { chatStatus, ownCards } from '@/lib/chat';
 import type { Chat, Nano } from '@/lib/types';
 
@@ -12,11 +12,11 @@ interface Props {
 }
 
 export default function ChatHeader({ nano, chat, openPanel, onOpenPanel }: Props) {
-    const { name, role, glyph, color } = nano;
+    const { name, role } = nano;
 
     return (
         <ChatBar
-            face={<Glyph seed={glyph} color={color} className="size-6" busy={chat.working} />}
+            face={<Face nano={nano} className="size-8" busy={chat.working} />}
             name={name}
             role={role}
             status={nano.archived_at ? 'Archived' : chatStatus(chat)}

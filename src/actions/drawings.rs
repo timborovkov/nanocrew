@@ -23,7 +23,7 @@ const MOST: u64 = 10_000;
 const LAYER: u64 = 20;
 const CORNERS: u64 = 20;
 const LETTERS: u64 = 10;
-const DASHES: f64 = 20.0;
+const DASHES: f64 = 10.0;
 const FILTER: u64 = 200;
 
 const MAX_ATTRIBUTES: usize = 100;
@@ -105,12 +105,19 @@ fn check_attributes(source: &str) -> Result<(), String> {
 struct Size {
     cost: u64,
     corners: u64,
+    /// How long its lines are at most, and how often some go from one end of the drawing to the other. Only
+    /// dashes make a long line slow.
+    length: f64,
+    spans: f64,
 }
 
 impl Size {
+    #[expect(clippy::cast_precision_loss)]
     fn add(&mut self, other: Self, times: u64) {
         self.cost = self.cost.saturating_add(other.cost.saturating_mul(times));
         self.corners = self.corners.saturating_add(other.corners.saturating_mul(times));
+        self.length += other.length * times as f64;
+        self.spans += other.spans * times as f64;
     }
 }
 
@@ -140,7 +147,7 @@ struct Plain<'a, 'input> {
     ids: HashMap<&'a str, usize>,
     /// The shortest round of dashes that each element gives itself and everything in it.
     dashes: Vec<Option<f64>>,
-    /// The largest number in it, so no line is much longer than that from one corner to the next.
+    /// The largest number in it, so what isn't a path isn't much longer than that.
     reach: f64,
 }
 
@@ -253,7 +260,8 @@ impl<'a, 'input> Plain<'a, 'input> {
             nodes,
             links: Vec::new(),
             ids: HashMap::new(),
-            reach: 1.0,
+            // What browsers take if it doesn't say how large it is...
+            reach: 300.0,
         };
 
         for at in 0..plain.nodes.len() {
@@ -302,6 +310,14 @@ impl<'a, 'input> Plain<'a, 'input> {
             self.sizes[at].cost += letters as u64 / LETTERS;
         }
 
+        self.sizes[at].spans = match name {
+            "line" => 3.0,
+            _ if SHAPES.contains(&name) => 7.0,
+            // Letters can be of any size...
+            "text" => f64::INFINITY,
+            _ => 0.0,
+        };
+
         for attribute in node.attributes() {
             let (key, value) = (attribute.name(), attribute.value());
 
@@ -339,6 +355,7 @@ impl<'a, 'input> Plain<'a, 'input> {
         !matches!(self.nodes[at].tag_name().namespace(), None | Some(SVG | XHTML))
     }
 
+    #[expect(clippy::cast_precision_loss)]
     fn measure(&mut self, at: usize, key: &str, value: &str) -> Option<()> {
         let (count, largest) = numbers(value);
         let is_length = !matches!(key, "d" | "points" | "transform" | "viewBox");
@@ -357,7 +374,14 @@ impl<'a, 'input> Plain<'a, 'input> {
 
         self.reach = self.reach.max(largest);
 
+        // Nothing times that isn't a number any more, and would count as none...
+        if self.reach.is_infinite() {
+            return None;
+        }
+
         if matches!(key, "d" | "points") {
+            // From -9 to 9 and across is less than three times 9, and each line takes at least one number...
+            self.sizes[at].length += count as f64 * largest * 3.0;
             self.sizes[at].corners += count;
             self.sizes[at].cost += count / CORNERS;
         }
@@ -588,17 +612,10 @@ impl<'a, 'input> Plain<'a, 'input> {
         Some(size)
     }
 
-    /// What the dashes come to, if every line went from one end of the drawing to the other.
-    #[expect(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss
-    )]
+    /// What the dashes come to.
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn dashed(&self, again: Size) -> u64 {
-        // A rectangle and a circle have a few corners that nobody wrote down...
-        let rounds = |size: Size, length: f64| {
-            size.corners.saturating_add(size.cost.saturating_mul(4)) as f64 * self.reach / length
-        };
+        let rounds = |size: Size, length: f64| (size.length + size.spans * self.reach) / length;
         let own = self.dashes.iter().enumerate().filter_map(|(at, length)| {
             let length = (*length)?;
             let mut size = Size::default();
@@ -1037,6 +1054,9 @@ mod tests {
             style("/*/path{filter:blur(9px)}/*/"),
             "<n:a xmlns:n='urn:notes'><style>path{filter:blur(9px)}</style></n:a>".to_owned(),
             "<n:a xmlns:n='urn:notes' id='a'/><use href='#a'/>".to_owned(),
+            "<path d='M0 0L1e999 9' stroke='red' stroke-dasharray='1'/>".to_owned(),
+            "<text font-size='90000' stroke='red' stroke-dasharray='2'>S</text>".to_owned(),
+            "<text id='a' font-size='90000'>S</text><use href='#a' stroke-dasharray='2'/>".to_owned(),
             "<circle r='900in' stroke='red' stroke-dasharray='9'/>".to_owned(),
             format!(
                 "<g stroke-dasharray='.01'><marker id='m'><path d='M0 0h9'/></marker></g>

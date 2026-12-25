@@ -9,6 +9,8 @@ import { cn } from '@/lib/utils';
 
 interface Props {
     icon: LucideIcon;
+    /** The address of a logo to show in place of the icon. */
+    logo?: string;
     title: string;
     /** Something more to go by, under a pinned title. */
     detail?: string;
@@ -20,6 +22,8 @@ interface Props {
     pinned?: boolean;
     /** Whether it starts unfolded. */
     open?: boolean;
+    /** Whether it's going on right now. */
+    running?: boolean;
     /** Called when someone unfolds it. */
     onOpen?: () => void;
     /** What unfolds under the line. */
@@ -33,27 +37,33 @@ const Folded = createContext(false);
 const LONG = 60;
 const LONG_CODE = 48;
 
+function fitsLine(title: string, code: boolean): boolean {
+    return title.length <= (code ? LONG_CODE : LONG) && !title.includes('\n');
+}
+
 /** One quiet line for something a nano did, which unfolds if there's more to see. */
 export default function ToolLine({
-    icon: Icon,
+    icon,
+    logo,
     title,
     detail,
     status,
     code = false,
     pinned = false,
     open = false,
+    running = false,
     onOpen,
     children,
 }: Props) {
     const [isOpen, setIsOpen] = useState(open);
-    const text = cn('min-w-0', code && 'font-mono text-label leading-4.5');
+    const text = cn('min-w-0', code && 'font-mono text-label leading-4.5', running && 'shimmer');
     const aside = <span className="shrink-0">{status}</span>;
 
     if (pinned) {
         return (
             <div data-from="tool" className="chat-tool text-foreground">
                 <p className="flex gap-2">
-                    <Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                    <Sign icon={icon} logo={logo} />
                     <span className={cn(text, 'flex-1 break-words whitespace-pre-wrap')}>
                         {title}
                         {detail && <span className="block text-muted-foreground">{detail}</span>}
@@ -65,10 +75,10 @@ export default function ToolLine({
         );
     }
 
-    if (!children && title.length <= (code ? LONG_CODE : LONG) && !title.includes('\n')) {
+    if (!children && fitsLine(title, code)) {
         return (
-            <p data-from="tool" className="chat-tool flex gap-2">
-                <Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+            <p data-from="tool" data-enter={running || undefined} className="chat-tool flex gap-2">
+                <Sign icon={icon} logo={logo} />
                 <span className={cn(text, 'break-words')}>{title}</span>
                 {aside}
             </p>
@@ -78,6 +88,7 @@ export default function ToolLine({
     return (
         <details
             data-from="tool"
+            data-enter={running || undefined}
             open={open}
             className="chat-tool group/tool"
             onToggle={(event) => {
@@ -89,7 +100,7 @@ export default function ToolLine({
             }}
         >
             <summary className="-mx-1.5 flex w-fit max-w-[calc(100%+0.75rem)] cursor-pointer list-none gap-2 rounded-md px-1.5 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2.75 [&::-webkit-details-marker]:hidden">
-                <Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                <Sign icon={icon} logo={logo} />
                 <span
                     className={cn(
                         text,
@@ -111,6 +122,14 @@ export default function ToolLine({
                 </Folded>
             )}
         </details>
+    );
+}
+
+function Sign({ icon: Icon, logo }: Pick<Props, 'icon' | 'logo'>) {
+    return logo ? (
+        <img src={logo} alt="" className="mt-px size-4 shrink-0 rounded-sm bg-logo-tile p-0.5" />
+    ) : (
+        <Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
     );
 }
 

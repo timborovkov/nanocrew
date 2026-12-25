@@ -2,19 +2,24 @@ import { router } from '@inertiajs/react';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 
 import {
+    addFiles,
     changeDraft,
     finishSending,
+    land,
     leaveDraft,
     readDraft,
     returnSending,
+    shrinkAll,
     startSending,
     subscribe,
 } from '@/lib/drafts';
-import { choose, fileCount, MAX_FILES, pick, release, shrink } from '@/lib/files';
+import { fileCount, MAX_FILES, release } from '@/lib/files';
 import type { Picked } from '@/lib/files';
+import type { Outgoing } from '@/lib/drafts';
 import { keepMentions } from '@/lib/mentions';
 import type { Mention } from '@/lib/mentions';
 import type { Answered } from '@/lib/replies';
+import { isSharing, takeFor, watchShares } from '@/lib/share';
 
 /** The server has the same limit, in `messages.rs`. */
 export const MAX_TEXT = 20_000;
@@ -36,6 +41,8 @@ export interface MessageForm {
     answers?: Answered;
     /** What's being sent right now, in a few words. */
     sending?: string;
+    /** The message that was just sent, until the chat has it. */
+    outgoing?: Outgoing;
     /** Why files were left out, or why the last send failed. */
     problem?: string;
     canSend: boolean;
@@ -48,8 +55,18 @@ export interface MessageForm {
     send: () => void;
 }
 
-/** `chat` is the address of the chat it goes to, such as `/nanos/1`. */
-export function useMessage(chat: string, onSent: () => void): MessageForm {
+/** How long a sent message takes to get to its place in the chat. The same as in motion.css. */
+const FLIGHT = 420;
+
+/**
+ * `chat` is the address of the chat it goes to, such as `/nanos/1`, and `newest` the key of what they
+ * wrote there last. `onSent` is called as soon as the message shows.
+ */
+export function useMessage(
+    chat: string,
+    newest: string | undefined,
+    onSent: () => void,
+): MessageForm {
     const read = () => readDraft(chat);
     const draft = useSyncExternalStore(subscribe, read, read);
     const isOpen = useRef(false);
@@ -57,34 +74,22 @@ export function useMessage(chat: string, onSent: () => void): MessageForm {
     useEffect(() => {
         isOpen.current = true;
 
+        // What someone shared with this chat may only get here after the page was loaded again...
+        const stop = watchShares(() => fill(chat, () => isOpen.current));
+
         return () => {
+            stop();
             isOpen.current = false;
-            leaveDraft(chat);
+            leave(chat);
         };
     }, [chat]);
 
     const isEmpty = draft.text.trim() === '' && draft.picks.length === 0;
     const canSend = !isEmpty && !draft.sending && draft.preparing === 0;
 
-    async function add(files: File[]) {
-        changeDraft(chat, ({ preparing }) => ({ preparing: preparing + 1 }));
-
-        // Shrink first, because a photo over the limit may fit afterwards...
-        const smaller = await Promise.all(files.map(shrink));
-
-        changeDraft(chat, ({ picks, preparing }) => {
-            if (!isOpen.current) {
-                return { preparing: preparing - 1 };
-            }
-
-            const chosen = choose(smaller, picks.length);
-
-            return {
-                preparing: preparing - 1,
-                picks: [...picks, ...chosen.files.map(pick)],
-                problem: chosen.problem,
-            };
-        });
+    function add(files: File[]) {
+        changeDraft(chat, () => ({ problem: undefined }));
+        void addFiles(chat, shrinkAll(files), () => isOpen.current || isSharing());
     }
 
     function remove(removed: Picked) {
@@ -105,11 +110,9 @@ export function useMessage(chat: string, onSent: () => void): MessageForm {
         if (problem) {
             changeDraft(chat, () => ({ problem }));
         } else {
-            post(chat, () => {
-                if (isOpen.current) {
-                    onSent();
-                }
-            });
+            post(chat, newest);
+            // Once it's on the page...
+            requestAnimationFrame(onSent);
         }
     }
 
@@ -119,6 +122,7 @@ export function useMessage(chat: string, onSent: () => void): MessageForm {
         picked: draft.mentions.map(({ id }) => id),
         answers: draft.answers,
         sending: draft.sending && (draft.sending.text || fileCount(draft.sending.picks.length)),
+        outgoing: draft.outgoing,
         problem: draft.problem,
         canSend,
         write: (text, cursor, mention) =>
@@ -126,11 +130,28 @@ export function useMessage(chat: string, onSent: () => void): MessageForm {
                 text,
                 mentions: keepMentions(draft.mentions, draft.text, text, cursor, mention),
             })),
-        add: (files) => void add(files),
+        add,
         remove,
         reply: (answers) => changeDraft(chat, () => ({ answers, problem: undefined })),
         send,
     };
+}
+
+/** Put what was shared with a chat in its message, after what's there. Only someone who presses Send sends it. */
+export function fill(chat: string, isOpen: () => boolean): void {
+    const shared = takeFor(chat);
+
+    if (shared) {
+        changeDraft(chat, ({ text }) => ({ text: [text, shared.text].filter(Boolean).join('\n') }));
+        void addFiles(chat, shared.files, isOpen);
+    }
+}
+
+/** Let go of picked files, unless they're only away to choose a chat for something they shared. */
+export function leave(chat: string): void {
+    if (!isSharing()) {
+        leaveDraft(chat);
+    }
 }
 
 /** A message that came back may be more than one can hold, together with what was added since. */
@@ -143,8 +164,10 @@ function whyTooMuch({ text, picks }: { text: string; picks: Picked[] }): string 
 }
 
 /** Send the draft. It carries on if they open another page, and ends in exactly one way. */
-function post(chat: string, onSent: () => void): void {
-    const { text, picks, mentions, answers } = startSending(chat);
+function post(chat: string, newest: string | undefined): void {
+    const sent = startSending(chat, newest);
+    const { text, picks, mentions, answers } = sent;
+    const start = performance.now();
     let isOver = false;
 
     const end = (problem?: string) => {
@@ -158,7 +181,7 @@ function post(chat: string, onSent: () => void): void {
             returnSending(chat, problem);
         } else {
             finishSending(chat);
-            onSent();
+            setTimeout(() => land(chat, sent), FLIGHT - (performance.now() - start));
         }
     };
 

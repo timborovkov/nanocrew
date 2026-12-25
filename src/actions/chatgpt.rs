@@ -9,6 +9,7 @@ use laravel::{cache, task};
 use tokio::sync::{Mutex, OwnedMutexGuard, oneshot};
 
 use super::models;
+use crate::actions::devices::Login;
 use crate::models::{ModelConnection, Provider, User};
 use crate::services::chatgpt::{Account, Attempt, Callback, ENDED, NotRefreshed};
 use crate::services::feed::Feed;
@@ -135,41 +136,47 @@ async fn refresh(connection_id: u64, refused: Option<String>) -> laravel::Result
 
 /// Remember a sign-in until its owner comes back. It isn't in their session, because another request
 /// that's still going could put back the session from before.
-pub async fn begin(user: &User, attempt: &Attempt) -> laravel::Result<()> {
-    cache::put(&attempt_key(user, attempt.state()), attempt, 1.hour()).await
+pub async fn begin(user: &User, login: &Login, attempt: &Attempt) -> laravel::Result<()> {
+    cache::put(&attempt_key(user, login, attempt.state()), attempt, 1.hour()).await
 }
 
 /// The sign-in of this person that OpenAI's answer belongs to.
-pub async fn waiting(user: &User, callback: &Callback) -> laravel::Result<Option<Attempt>> {
+pub async fn waiting(user: &User, login: &Login, callback: &Callback) -> laravel::Result<Option<Attempt>> {
     match callback.state() {
-        Some(state) => cache::get(&attempt_key(user, state)).await,
+        Some(state) => cache::get(&attempt_key(user, login, state)).await,
         None => Ok(None),
     }
 }
 
 /// Take a sign-in to finish it. Its code works once, so reloading the page mustn't send it again.
 /// Returns false if that's already happening.
-pub async fn claim(user: &User, attempt: &Attempt) -> laravel::Result<bool> {
-    let taken = format!("{}-taken", attempt_key(user, attempt.state()));
+pub async fn claim(user: &User, login: &Login, attempt: &Attempt) -> laravel::Result<bool> {
+    let taken = format!("{}-taken", attempt_key(user, login, attempt.state()));
 
     cache::add(&taken, true, 1.hour()).await
 }
 
-fn attempt_key(user: &User, state: &str) -> String {
-    format!("chatgpt-sign-in-{}-{state}", user.id)
+/// Only the login that began it can finish it. Someone who was logged out since could have begun it with an
+/// account of their own.
+fn attempt_key(user: &User, login: &Login, state: &str) -> String {
+    let device_id = login.device_id().unwrap_or_default();
+
+    format!("chatgpt-sign-in-{}-{device_id}-{state}", user.id)
 }
 
 /// Finish a sign-in, and save the account once its plan has been seen to work.
 pub async fn finish(
     user: User,
+    login: Login,
     attempt: Attempt,
     callback: Callback,
 ) -> laravel::Result<Result<ModelConnection, Refusal>> {
-    outlive(move || connect(user.clone(), attempt.clone(), callback.clone())).await
+    outlive(move || connect(user.clone(), login.clone(), attempt.clone(), callback.clone())).await
 }
 
 async fn connect(
     user: User,
+    login: Login,
     attempt: Attempt,
     callback: Callback,
 ) -> laravel::Result<Result<ModelConnection, Refusal>> {
@@ -200,7 +207,7 @@ async fn connect(
     };
 
     let Some(connection_id) = connection_id else {
-        let saved = models::save(&user, connected).await;
+        let saved = models::save(&user, &login, connected).await;
 
         match &saved {
             // Whoever started this may have reloaded the page meanwhile...
@@ -221,7 +228,7 @@ async fn connect(
         .await?;
 
     if let Some(connection) = connection {
-        if models::replace(&connection, connected).await? {
+        if models::replace(&connection, &login, connected).await? {
             laravel::resolve::<Feed>().await?.person_changed(&user);
 
             return Ok(Ok(connection));

@@ -870,7 +870,7 @@ fn changed(nano: &Nano) -> String {
 
 /// What an open page of this person's hears once it has connected, until the `last` nano's computer is on.
 async fn hears(user: User, last: &Nano) -> laravel::Result<impl Future<Output = String>> {
-    let stream = feed::show(Some(Authenticated(user)), laravel::resolve::<Feed>().await?).await?;
+    let stream = feed::stream(user, None, &*laravel::resolve::<Feed>().await?).await?;
     let mut body = stream.into_response().into_http().into_body().into_data_stream();
     let last = changed(last);
 

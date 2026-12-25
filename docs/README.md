@@ -11,6 +11,7 @@
 ## Use it
 
 - [What you can do with your nanos](using.md)
+- [On your phone and computer](phone.md)
 - [Telegram](telegram.md)
 - [Notifications](notifications.md)
 - [Share a space with others](sharing.md)
@@ -26,6 +27,7 @@
 ## Keep it safe
 
 - [Security and known limits](security.md)
+- [Log in with Google, Microsoft, Authentik, Keycloak and others](single-sign-on.md)
 - [Back up and restore](backups.md)
 - [Update](updates.md)
 

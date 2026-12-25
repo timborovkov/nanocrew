@@ -2,12 +2,15 @@ import { Link, usePage } from '@inertiajs/react';
 import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 
+import { LoadingRows } from '@/components/Loading';
 import PageHeader from '@/components/PageHeader';
 import type { SharedProps } from '@/lib/types';
+import { useVisiting } from '@/lib/visiting';
 
 /** Add a settings page here, and its route in `src/routes/web.rs`. */
 const PAGES: { href: string; label: string; forOwner?: boolean }[] = [
     { href: '/settings/appearance', label: 'Appearance' },
+    { href: '/settings/login', label: 'Login' },
     { href: '/settings/space', label: 'Space' },
     { href: '/settings/connections', label: 'Connections' },
     { href: '/settings/memory', label: 'Memory' },
@@ -16,6 +19,7 @@ const PAGES: { href: string; label: string; forOwner?: boolean }[] = [
     // These count for the whole install, so only whoever runs that sees them...
     { href: '/settings/computers', label: 'Computers', forOwner: true },
     { href: '/settings/backups', label: 'Backups', forOwner: true },
+    { href: '/settings/sso', label: 'Single sign-on', forOwner: true },
     { href: '/settings/usage', label: 'Usage' },
     { href: '/settings/approvals', label: 'Approvals' },
     { href: '/settings/search', label: 'Web search' },
@@ -27,6 +31,8 @@ const PAGES: { href: string; label: string; forOwner?: boolean }[] = [
 export default function SettingsLayout({ children }: { children: ReactNode }) {
     const { url, props } = usePage<SharedProps>();
     const pages = PAGES.filter(({ forOwner }) => !forOwner || props.runsInstall);
+    const visiting = useVisiting();
+    const path = visiting?.path ?? url;
     const tabs = useRef<HTMLElement>(null);
 
     useEffect(() => {
@@ -34,7 +40,7 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
         tabs.current
             ?.querySelector('[aria-current=page]')
             ?.scrollIntoView({ block: 'nearest', inline: 'center' });
-    }, [url]);
+    }, [path]);
 
     return (
         <div className="flex h-full flex-col">
@@ -51,7 +57,7 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
                         <Link
                             key={href}
                             href={href}
-                            aria-current={url.startsWith(href) ? 'page' : undefined}
+                            aria-current={path.startsWith(href) ? 'page' : undefined}
                             className="rounded-lg px-3 py-1.5 text-body whitespace-nowrap text-muted-foreground hover:text-foreground pointer-coarse:py-2.5 aria-[current=page]:bg-accent aria-[current=page]:text-foreground"
                         >
                             {label}
@@ -59,7 +65,12 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
                     ))}
                 </nav>
                 <div className="min-w-0 flex-1 overflow-y-auto p-5 md:p-8">
-                    <div className="max-w-xl">{children}</div>
+                    <div className="max-w-xl">
+                        {visiting?.slow && path.startsWith('/settings/') ? <LoadingRows /> : null}
+                        <div hidden={visiting?.slow && path.startsWith('/settings/')}>
+                            {children}
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>

@@ -11,7 +11,13 @@ import {
 
 import cases from '../../../tests/mentions.json';
 
-const nano = (id: number, name: string) => ({ id, name, color: 'teal' as const, glyph: id });
+const nano = (id: number, name: string) => ({
+    id,
+    name,
+    color: '#0d7a64',
+    glyph: id,
+    picture: null,
+});
 const crew = [nano(1, 'Pip'), nano(2, 'Scout'), nano(3, 'Scout'), nano(4, 'Mary Ann')];
 const choices = (text: string) =>
     choicesFor(typedMention(text, text.length), crew).map((choice) => choice.nano?.id ?? 'all');

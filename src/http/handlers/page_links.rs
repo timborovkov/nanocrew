@@ -1,7 +1,9 @@
 use laravel::inertia::{self, Page as View, props};
 use laravel::prelude::*;
+use laravel::session::Session;
 
 use super::pages::{drawing, serve};
+use crate::actions::devices::Login;
 use crate::actions::page_links::{self, Shared};
 use crate::models::{Page, PagePolicy, User};
 
@@ -15,8 +17,8 @@ pub struct ShareInput {
 }
 
 /// Turn the link on, or change what it shows.
-pub async fn update(page: Page, Valid(input): Valid<ShareInput>) -> laravel::Result<Redirect> {
-    page_links::share(&page, input.revision, input.follows).await?;
+pub async fn update(page: Page, session: Session, Valid(input): Valid<ShareInput>) -> laravel::Result<Redirect> {
+    page_links::share(&page, &Login::of(&session), input.revision, input.follows).await?;
 
     Ok(Redirect::back())
 }

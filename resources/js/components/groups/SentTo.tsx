@@ -1,9 +1,9 @@
-import Glyph from '@/components/Glyph';
-import type { Face } from '@/lib/types';
+import Face from '@/components/Face';
+import type { Face as Nano } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 /** Who a message in a group goes to. Nothing, when that's everyone. */
-export default function SentTo({ faces, className }: { faces: Face[]; className?: string }) {
+export default function SentTo({ faces, className }: { faces: Nano[]; className?: string }) {
     return (
         faces.length > 0 && (
             <p
@@ -16,7 +16,7 @@ export default function SentTo({ faces, className }: { faces: Face[]; className?
                 To
                 {faces.map((face) => (
                     <span key={face.id} className="flex min-w-0 items-center gap-1">
-                        <Glyph seed={face.glyph} color={face.color} className="size-3.5" />
+                        <Face nano={face} className="size-4" />
                         <span className="truncate">{face.name}</span>
                     </span>
                 ))}

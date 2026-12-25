@@ -26,6 +26,7 @@ import Sources from '@/components/chat/Sources';
 import ToolInput from '@/components/chat/ToolInput';
 import ToolLine, { ToolStatus, ToolText } from '@/components/chat/ToolLine';
 import Screenshot from '@/components/Screenshot';
+import { logoOf } from '@/lib/appLogos';
 import { offeredApp } from '@/lib/offers';
 import { MAKING, savedPage } from '@/lib/pages';
 import {
@@ -133,10 +134,12 @@ function Call({ nanoId, use, services, asked, held, working, startingComputer, o
     return (
         <ToolLine
             icon={icon}
+            logo={logoOf(view.app)}
             title={lines ? `${title} (${lines})` : title}
             code={command}
             detail={isWaiting ? view.call : undefined}
             pinned={isWaiting}
+            running={working && !use.output && !isWaiting}
             open={Boolean(screenshot)}
             onOpen={onOpen}
             status={

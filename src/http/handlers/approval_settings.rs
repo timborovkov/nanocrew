@@ -1,7 +1,9 @@
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::prelude::*;
+use laravel::session::Session;
 
+use crate::actions::devices::Login;
 use crate::actions::{approvals, models};
 use crate::models::{ApprovalMode, User};
 use crate::services::approvals::tools;
@@ -30,13 +32,18 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 
 pub async fn update(
     Authenticated(mut user): Authenticated<User>,
+    session: Session,
     feed: Inject<Feed>,
     Valid(input): Valid<ChosenMode>,
 ) -> laravel::Result<Redirect> {
-    update!(user {
-        approval_mode: input.mode
-    })
-    .await?;
+    Login::of(&session)
+        .transaction(async || {
+            update!(user {
+                approval_mode: input.mode
+            })
+            .await
+        })
+        .await?;
     feed.person_changed(&user);
 
     Ok(redirect!(index))

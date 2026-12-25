@@ -2,6 +2,7 @@ import { XIcon } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 
+import BackCloses from '@/components/BackCloses';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
@@ -25,7 +26,8 @@ export default function SidePanel({ label, onClose, bar, wide = false, wasOpen, 
     useEffect(() => {
         if (!wasOpen && !panel.current?.contains(document.activeElement)) {
             opener.current = document.activeElement;
-            panel.current?.focus();
+            // It's still past the edge, and mustn't pull the page there...
+            panel.current?.focus({ preventScroll: true });
         }
 
         return () => {
@@ -52,11 +54,14 @@ export default function SidePanel({ label, onClose, bar, wide = false, wasOpen, 
             aria-label={label}
             onKeyDown={closeOnEscape}
             className={cn(
-                'outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring fixed inset-0 z-20 flex flex-col bg-background lg:static lg:shrink-0 lg:border-l',
-                wide ? 'lg:w-[55%]' : 'lg:w-96',
+                'outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring app-cover flex flex-col lg:w-(--side)',
+                wide ? '[--side:55%]' : '[--side:24rem]',
+                // What was there already stands still...
+                !wasOpen && 'side-panel',
             )}
         >
-            <header className="flex h-14 shrink-0 items-center gap-1 border-b px-4">
+            <BackCloses onBack={onClose} />
+            <header className="app-bar flex shrink-0 items-center gap-1 border-b px-4">
                 {bar ?? (
                     <>
                         <h2 className="flex-1 text-body-lg font-medium">{label}</h2>

@@ -2,6 +2,7 @@ import { Head } from '@inertiajs/react';
 import { useId } from 'react';
 import { MonitorIcon, MoonIcon, SunIcon } from 'lucide-react';
 
+import InstallApp from '@/components/InstallApp';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useFolding } from '@/lib/folding';
@@ -22,6 +23,13 @@ export default function Appearance() {
             <Head title="Appearance" />
             <Theme theme={theme} onChange={setTheme} />
             <Folding />
+            <section>
+                <h2 className="mb-1 text-heading3 font-medium">On this device</h2>
+                <p className="mb-3 text-body text-muted-foreground">
+                    Install Nanocrew to open it like any other app, in a window of its own.
+                </p>
+                <InstallApp />
+            </section>
         </div>
     );
 }

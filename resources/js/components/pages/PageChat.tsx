@@ -5,6 +5,7 @@ import Composer from '@/components/chat/Composer';
 import Conversation from '@/components/chat/Conversation';
 import DropZone from '@/components/chat/DropZone';
 import ModelHint from '@/components/models/ModelHint';
+import { newestOwn } from '@/lib/chat';
 import { useMessage } from '@/lib/message';
 import type { Answered } from '@/lib/replies';
 import type { Chat, Nano, Service } from '@/lib/types';
@@ -19,7 +20,7 @@ interface Props {
 export default function PageChat({ nano, chat, services }: Props) {
     const scroller = useRef<HTMLDivElement>(null);
     const box = useRef<HTMLTextAreaElement>(null);
-    const message = useMessage(`/nanos/${nano.id}`, () =>
+    const message = useMessage(`/nanos/${nano.id}`, newestOwn(chat.entries, chat.queued), () =>
         scroller.current?.scrollTo({ top: scroller.current.scrollHeight }),
     );
 
@@ -41,6 +42,7 @@ export default function PageChat({ nano, chat, services }: Props) {
                     chat={chat}
                     services={services}
                     scroller={scroller}
+                    outgoing={message.outgoing}
                     onReply={nano.archived_at ? undefined : reply}
                 />
                 {nano.archived_at ? (

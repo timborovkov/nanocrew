@@ -1,15 +1,21 @@
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::validation::invalid;
 
+use crate::actions::devices::Login;
 use crate::actions::members;
 use crate::http::handlers::nanos;
 use crate::models::{SpaceMember, SpaceMemberPolicy, User};
 
 /// Make someone an owner too.
-pub async fn update(Authenticated(user): Authenticated<User>, member: SpaceMember) -> laravel::Result<Redirect> {
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    member: SpaceMember,
+    session: Session,
+) -> laravel::Result<Redirect> {
     user.authorize(SpaceMemberPolicy::own, &member).await?;
 
-    members::make_owner(&member).await?;
+    members::make_owner(&member, &Login::of(&session)).await?;
 
     Ok(Redirect::back())
 }

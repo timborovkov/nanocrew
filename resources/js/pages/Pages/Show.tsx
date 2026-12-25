@@ -5,7 +5,8 @@ import { useState } from 'react';
 import ArtifactBar from '@/components/artifacts/ArtifactBar';
 import ArtifactView from '@/components/artifacts/ArtifactView';
 import OldVersion from '@/components/artifacts/OldVersion';
-import Glyph from '@/components/Glyph';
+import BackCloses from '@/components/BackCloses';
+import Face from '@/components/Face';
 import PageChat from '@/components/pages/PageChat';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
@@ -41,7 +42,7 @@ export default function Show(props: Props) {
         <>
             <Head title={reveal(page.title)} />
             <div className="flex min-w-0 flex-1 flex-col print:block">
-                <header className="flex h-14 shrink-0 items-center gap-1 border-b px-3 print:hidden">
+                <header className="app-bar flex shrink-0 items-center gap-1 border-b px-3 print:hidden">
                     <Link
                         href={`/nanos/${nano.id}`}
                         aria-label={`Back to ${nano.name}`}
@@ -102,17 +103,13 @@ export default function Show(props: Props) {
             <aside
                 aria-label="Chat"
                 className={cn(
-                    'fixed inset-0 z-20 flex-col bg-background lg:static lg:flex lg:w-[26rem] lg:shrink-0 lg:border-l print:hidden',
+                    'app-cover flex-col lg:flex lg:w-[26rem] print:hidden',
                     chatOpen ? 'flex' : 'hidden',
                 )}
             >
-                <header className="flex h-14 shrink-0 items-center gap-2 border-b px-4">
-                    <Glyph
-                        seed={nano.glyph}
-                        color={nano.color}
-                        className="size-6"
-                        busy={chat.working}
-                    />
+                {chatOpen && <BackCloses onBack={() => setChatOpen(false)} />}
+                <header className="app-bar flex shrink-0 items-center gap-2 border-b px-4">
+                    <Face nano={nano} className="size-8" busy={chat.working} />
                     <h2 className="min-w-0 flex-1 truncate text-body font-medium">{nano.name}</h2>
                     <Button
                         variant="ghost"

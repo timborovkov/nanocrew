@@ -1,7 +1,7 @@
 use laravel::http::client;
 use serde_json::json;
 
-use super::{Found, RESULTS, ask, found};
+use super::{Charge, Found, RESULTS, ask, found};
 
 const NAME: &str = "Keenable";
 const ADDRESS: &str = "https://api.keenable.ai/v1/search/public";
@@ -14,14 +14,18 @@ pub async fn search(query: &str) -> Result<Vec<Found>, String> {
         .header("x-keenable-title", "Nanocrew")
         .json(json!({ "query": query, "max_results": RESULTS, "snippet_max_length": 500 }));
 
-    found(NAME, &ask(NAME, request).await?.accepted()?["results"], |result| {
-        let text = |name: &str| result[name].as_str().unwrap_or_default();
+    found(
+        NAME,
+        &ask(NAME, Charge::Free, request).await?.accepted()?["results"],
+        |result| {
+            let text = |name: &str| result[name].as_str().unwrap_or_default();
 
-        Found::new(
-            text("title"),
-            text("url"),
-            text("snippet"),
-            result["published_at"].as_str(),
-        )
-    })
+            Found::new(
+                text("title"),
+                text("url"),
+                text("snippet"),
+                result["published_at"].as_str(),
+            )
+        },
+    )
 }

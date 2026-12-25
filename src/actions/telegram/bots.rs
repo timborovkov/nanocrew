@@ -4,6 +4,7 @@ use laravel::model::{create, update};
 use laravel::time::{SignedDuration, Timestamp};
 use tokio::sync::Mutex;
 
+use crate::actions::devices::Login;
 use crate::models::{TelegramBot, TelegramCard, TelegramCode, TelegramOutgoing, User};
 use crate::services::feed::Feed;
 use crate::services::telegram::{Api, Refusal};
@@ -86,7 +87,7 @@ pub fn can_be_called() -> bool {
 /// Set up a bot, or change how the current one works. Without a token it keeps the one it has.
 ///
 /// Returns what's wrong if Telegram doesn't go along with it.
-pub async fn save(token: Option<&str>, by_webhook: bool) -> laravel::Result<Result<(), &'static str>> {
+pub async fn save(login: &Login, token: Option<&str>, by_webhook: bool) -> laravel::Result<Result<(), &'static str>> {
     let _arranging = ARRANGING.lock().await;
     let current = current().await?;
     let token = match (token, &current) {
@@ -133,40 +134,41 @@ pub async fn save(token: Option<&str>, by_webhook: bool) -> laravel::Result<Resu
     };
 
     // Save it first, because Telegram may call as soon as it knows the secret...
-    db::transaction(async |_tx| {
-        if is_new {
-            forget_messages().await?;
-        }
-
-        match current {
-            Some(mut bot) => {
-                update!(bot {
-                    telegram_id: me.id,
-                    username: username,
-                    encrypted_token: encrypted_token,
-                    encrypted_secret: encrypted_secret,
-                    webhook_address: webhook_address,
-                    problem: None::<String>,
-                    send_after: None::<Timestamp>,
-                    ask_after: None::<Timestamp>,
-                })
-                .await
+    login
+        .transaction(async || {
+            if is_new {
+                forget_messages().await?;
             }
-            None => {
-                create!(TelegramBot {
-                    telegram_id: me.id,
-                    username: username,
-                    encrypted_token: encrypted_token,
-                    encrypted_secret: encrypted_secret,
-                    webhook_address: webhook_address,
-                })
-                .await?;
 
-                Ok(())
+            match current {
+                Some(mut bot) => {
+                    update!(bot {
+                        telegram_id: me.id,
+                        username: username,
+                        encrypted_token: encrypted_token,
+                        encrypted_secret: encrypted_secret,
+                        webhook_address: webhook_address,
+                        problem: None::<String>,
+                        send_after: None::<Timestamp>,
+                        ask_after: None::<Timestamp>,
+                    })
+                    .await
+                }
+                None => {
+                    create!(TelegramBot {
+                        telegram_id: me.id,
+                        username: username,
+                        encrypted_token: encrypted_token,
+                        encrypted_secret: encrypted_secret,
+                        webhook_address: webhook_address,
+                    })
+                    .await?;
+
+                    Ok(())
+                }
             }
-        }
-    })
-    .await?;
+        })
+        .await?;
 
     let arranged = match &secret {
         Some(secret) => api.call_back(&address, secret).await,

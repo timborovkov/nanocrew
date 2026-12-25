@@ -1477,7 +1477,7 @@ async fn what_routines_did_meanwhile_stays_short_for_a_run_that_waited(app: Appl
     nano_choices::set_mode(&nano, &user, Some(ApprovalMode::Ask)).await?;
     let fake = NanoAgent::fake()
         .script([ask("ls")])
-        .script([ask("pwd"), Reply::text("Looked.")])
+        .script([ask("cat busy-notes"), Reply::text("Looked.")])
         .prevent_stray_prompts();
     runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "What's there?").await?;
     settle(&nano).await?;
@@ -1499,7 +1499,7 @@ async fn what_routines_did_meanwhile_stays_short_for_a_run_that_waited(app: Appl
     // What the routine came to is there, but not each of its calls...
     let sent = last(&requests);
     assert!(sent.contains("What's there?") && sent.contains("Looked."), "{sent}");
-    assert!(!sent.contains("pwd"), "{sent}");
+    assert!(!sent.contains("busy-notes"), "{sent}");
     assert_eq!(sent.matches("\"tool_use\"").count(), 1, "{sent}");
     assert_eq!(sent.matches("\"tool_result\"").count(), 1, "{sent}");
 

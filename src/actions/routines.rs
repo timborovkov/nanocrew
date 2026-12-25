@@ -3,6 +3,7 @@ use laravel::model::{create, update};
 use laravel::time::tz::TimeZone;
 use laravel::time::{SignedDuration, Timestamp};
 
+use crate::actions::devices::Login;
 use crate::actions::{backup_schedules, github_deliveries, routine_runs, skipped_events, webhooks};
 use crate::models::{
     BadSchedule, GithubEvent, GithubEvents, MAX_TIMERS, MIN_MINUTES, Nano, OnBehalf, Person, Routine, Schedule, Timer,
@@ -679,52 +680,58 @@ pub async fn remove(routine: Routine) -> laravel::Result<()> {
 
 /// Give a routine's webhook or GitHub address a new key, and first the address if it has none. The key
 /// is never shown again. Only an owner does this, so no nano ever sees one.
-pub async fn make_key(routine: &Routine, person: impl Into<Person>, door: Door) -> laravel::Result<webhooks::Opened> {
-    let opened = db::transaction(async |_tx| {
-        let has_github = Routine::find_or_fail(routine.id).await?.github_id.is_some();
-        let on = match door {
-            Door::Webhook => Change {
-                webhook: Some(true),
-                ..Change::default()
-            },
-            Door::Github if !has_github => Change {
-                github: Some(GithubEvent::ALL.to_vec()),
-                ..Change::default()
-            },
-            Door::Github => Change::default(),
-        };
+pub async fn make_key(
+    routine: &Routine,
+    person: impl Into<Person>,
+    login: &Login,
+    door: Door,
+) -> laravel::Result<webhooks::Opened> {
+    let opened = login
+        .transaction(async || {
+            let has_github = Routine::find_or_fail(routine.id).await?.github_id.is_some();
+            let on = match door {
+                Door::Webhook => Change {
+                    webhook: Some(true),
+                    ..Change::default()
+                },
+                Door::Github if !has_github => Change {
+                    github: Some(GithubEvent::ALL.to_vec()),
+                    ..Change::default()
+                },
+                Door::Github => Change::default(),
+            };
 
-        let Saved::Done(mut routine) = apply(routine.id, person.into(), &on, Author::Owner).await? else {
-            return Err(laravel::abort_with(422, "This routine can't be changed."));
-        };
+            let Saved::Done(mut routine) = apply(routine.id, person.into(), &on, Author::Owner).await? else {
+                return Err(laravel::abort_with(422, "This routine can't be changed."));
+            };
 
-        let (id, version) = match door {
-            Door::Webhook => (routine.webhook_id.clone(), routine.webhook_version),
-            Door::Github => (routine.github_id.clone(), routine.github_version),
-        };
-        let opened = webhooks::Opened::new(id, version + 1);
-        let key = Some(opened.encrypted_key()?);
+            let (id, version) = match door {
+                Door::Webhook => (routine.webhook_id.clone(), routine.webhook_version),
+                Door::Github => (routine.github_id.clone(), routine.github_version),
+            };
+            let opened = webhooks::Opened::new(id, version + 1);
+            let key = Some(opened.encrypted_key()?);
 
-        match door {
-            Door::Webhook => {
-                update!(routine {
-                    encrypted_webhook_key: key,
-                    webhook_version: opened.version,
-                })
-                .await?;
+            match door {
+                Door::Webhook => {
+                    update!(routine {
+                        encrypted_webhook_key: key,
+                        webhook_version: opened.version,
+                    })
+                    .await?;
+                }
+                Door::Github => {
+                    update!(routine {
+                        encrypted_github_secret: key,
+                        github_version: opened.version,
+                    })
+                    .await?;
+                }
             }
-            Door::Github => {
-                update!(routine {
-                    encrypted_github_secret: key,
-                    github_version: opened.version,
-                })
-                .await?;
-            }
-        }
 
-        Ok(opened)
-    })
-    .await?;
+            Ok(opened)
+        })
+        .await?;
 
     announce(routine.nano_id).await?;
 
@@ -832,9 +839,12 @@ async fn make_room(nano_id: u64, now: Timestamp) -> laravel::Result<bool> {
 }
 
 pub async fn announce(nano_id: u64) -> laravel::Result<()> {
-    if let Some(nano) = Nano::find(nano_id).await? {
-        laravel::resolve::<Feed>().await?.changed(&nano);
-    }
+    db::after_commit(async move || {
+        if let Some(nano) = Nano::find(nano_id).await? {
+            laravel::resolve::<Feed>().await?.changed(&nano);
+        }
 
-    Ok(())
+        Ok(())
+    })
+    .await
 }

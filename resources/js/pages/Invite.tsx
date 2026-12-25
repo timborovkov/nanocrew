@@ -3,11 +3,12 @@ import { useEffect, useState } from 'react';
 
 import AccountFields from '@/components/AccountFields';
 import AuthPage from '@/components/AuthPage';
+import SsoLogin from '@/components/login/SsoLogin';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { tokenIn } from '@/lib/invites';
 import { shortDate } from '@/lib/time';
-import type { SharedProps } from '@/lib/types';
+import type { SharedProps, SsoOffer } from '@/lib/types';
 
 interface Offer {
     space: string;
@@ -19,7 +20,7 @@ interface Offer {
  * Where an invite link goes. Its token is in the part of the address that browsers keep to
  * themselves, so the page sends it.
  */
-export default function Invite({ offer }: { offer: Offer | null }) {
+export default function Invite({ offer, sso }: { offer: Offer | null; sso: SsoOffer | null }) {
     const [state, setState] = useState<'opening' | 'opened' | 'failed'>(() =>
         tokenIn(window.location.hash) ? 'opening' : 'opened',
     );
@@ -77,7 +78,7 @@ export default function Invite({ offer }: { offer: Offer | null }) {
         );
     }
 
-    return offer ? <Offered offer={offer} /> : <Gone />;
+    return offer ? <Offered offer={offer} sso={sso} /> : <Gone />;
 }
 
 function Gone() {
@@ -93,7 +94,7 @@ function Gone() {
     );
 }
 
-function Offered({ offer }: { offer: Offer }) {
+function Offered({ offer, sso }: { offer: Offer; sso: SsoOffer | null }) {
     const { userName } = usePage<SharedProps>().props;
 
     return (
@@ -119,7 +120,7 @@ function Offered({ offer }: { offer: Offer }) {
                     </li>
                 </ul>
             </div>
-            {userName === null ? <NewAccount /> : <Join userName={userName} />}
+            {userName === null ? <NewAccount sso={sso} /> : <Join userName={userName} />}
         </AuthPage>
     );
 }
@@ -153,19 +154,32 @@ function Join({ userName }: { userName: string }) {
     );
 }
 
-function NewAccount() {
+function NewAccount({ sso }: { sso: SsoOffer | null }) {
     return (
         <>
-            <Form action="/invite/account" method="post" className="space-y-5">
-                {({ errors, processing }) => (
-                    <>
-                        <AccountFields errors={errors} />
-                        <Button type="submit" size="lg" disabled={processing} className="w-full">
-                            Create account and join
-                        </Button>
-                    </>
-                )}
-            </Form>
+            {sso && (
+                <SsoLogin
+                    label={`Join with ${sso.name}`}
+                    variant={sso.required ? 'default' : 'secondary'}
+                />
+            )}
+            {!sso?.required && (
+                <Form action="/invite/account" method="post" className="space-y-5">
+                    {({ errors, processing }) => (
+                        <>
+                            <AccountFields errors={errors} />
+                            <Button
+                                type="submit"
+                                size="lg"
+                                disabled={processing}
+                                className="w-full"
+                            >
+                                Create account and join
+                            </Button>
+                        </>
+                    )}
+                </Form>
+            )}
             <p className="text-body text-muted-foreground">
                 Already signed up?{' '}
                 <Link href="/login" className="text-foreground underline underline-offset-4">

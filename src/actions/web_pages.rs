@@ -158,7 +158,8 @@ async fn fetch(gate: &Gate, address: &str) -> laravel::Result<ReadPage> {
     }
 }
 
-/// A page that a service read. It went wherever the site sent it, so the rules get the last word.
+/// A page that a service read. It went wherever the site sent it, so the rules get the last word. Monid
+/// only gives the address it was asked for, so there nobody notices when that was another site.
 fn of_service(
     gate: &Gate,
     asked: &str,

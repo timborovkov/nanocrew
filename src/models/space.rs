@@ -15,6 +15,9 @@ pub struct Space {
     pub name: String,
     /// Set as soon as someone deletes it, while its nanos are still being removed.
     pub deleted_at: Option<Timestamp>,
+    /// How many tasks it ever had, so a number never means another one later.
+    #[default]
+    pub made_tasks: u32,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[has_many]
