@@ -20,7 +20,6 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(shown): Query
         model: shown.model,
     };
 
-    let user_id = user.id;
     let spending = spending::card(&user).await?;
 
     Ok(inertia::render(
@@ -28,10 +27,6 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(shown): Query
         props! {
             usage => inertia::lazy(async move || usage::report(&user, selection).await),
             spending => spending,
-            plans => inertia::lazy(async move || usage::plans(user_id).await),
-            keys => inertia::lazy(async move || usage::limited_keys(user_id).await),
-            // Asks the provider, so the page doesn't wait for it...
-            allowances => inertia::defer(async move || usage::allowances(user_id).await),
         },
     ))
 }

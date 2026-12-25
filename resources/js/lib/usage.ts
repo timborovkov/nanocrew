@@ -1,4 +1,4 @@
-import type { Figures, UsageReport } from '@/lib/types';
+import type { Figures, UsageChoice, UsageReport } from '@/lib/types';
 
 /** A type and not an interface, so it can be sent as a query. */
 export type UsageChoices = { range: string; nano: string; model: string };
@@ -57,11 +57,66 @@ export function spend({ cost, unpriced }: Figures): string {
     return cost === 0 ? '—' : `${dollars.format(cost)}+`;
 }
 
+/** What the page compares by. */
+export type Measure = 'cost' | 'tokens' | 'calls';
+
+/** Money if any is known. A plan and one's own server only have tokens, and sound not even those. */
+export function measureOf(totals: Figures): Measure {
+    if (totals.cost > 0) {
+        return 'cost';
+    }
+
+    return tokens(totals) > 0 ? 'tokens' : 'calls';
+}
+
+export function amount(figures: Figures, measure: Measure): number {
+    return measure === 'tokens' ? tokens(figures) : figures[measure];
+}
+
+export function calls({ calls: made }: Figures): string {
+    return `${count(made)} ${made === 1 ? 'call' : 'calls'}`;
+}
+
+/** The figure beside a name. */
+export function worth(figures: Figures, measure: Measure, onPlan = false): string {
+    if (measure === 'tokens') {
+        return `${count(tokens(figures))} tokens`;
+    }
+
+    if (measure === 'calls') {
+        return calls(figures);
+    }
+
+    return onPlan || (figures.plan_value > 0 && figures.cost === 0 && figures.unpriced === 0)
+        ? 'On plan'
+        : spend(figures);
+}
+
+/** Which models something used, by the one it used most. */
+export function mostly([first = '', ...others]: string[]): string {
+    return others.length > 0 ? `mostly ${first}` : first;
+}
+
+/** The nano or model that's the only one shown. */
+export function pickedIn(
+    { nano_choices: nanos, model_choices: models }: UsageReport,
+    { nano, model }: UsageChoices,
+): { kind: 'nano' | 'model'; name: string }[] {
+    // Other dates can leave out the one that's chosen...
+    const nameOf = (choices: UsageChoice[], chosen: string, otherwise: string) =>
+        choices.find(({ value }) => value === chosen)?.label ?? otherwise;
+
+    return [
+        ...(nano ? [{ kind: 'nano' as const, name: nameOf(nanos, nano, 'one nano') }] : []),
+        ...(model ? [{ kind: 'model' as const, name: nameOf(models, model, 'one model') }] : []),
+    ];
+}
+
 export interface Bar {
     key: string;
     label: string;
-    tokens: number;
-    spend: string;
+    /** What someone reads about it. */
+    text: string;
     /** In percent of the tallest one. */
     height: number;
 }
@@ -83,7 +138,10 @@ export function barAfter(key: string, index: number, count: number): number {
 }
 
 /** One bar for each day, or for each month of a long history, with the empty ones in between. */
-export function bars({ from, to, days }: Pick<UsageReport, 'from' | 'to' | 'days'>): Bar[] {
+export function bars(
+    { from, to, days }: Pick<UsageReport, 'from' | 'to' | 'days'>,
+    measure: Measure,
+): Bar[] {
     const first = from ?? days[0]?.date;
 
     if (!first || days.length === 0) {
@@ -107,20 +165,43 @@ export function bars({ from, to, days }: Pick<UsageReport, 'from' | 'to' | 'days
         periods.set(key, plus(periods.get(key) ?? NOTHING, day));
     }
 
-    const tallest = Math.max(1, ...Array.from(periods.values(), tokens));
+    const tallest = Math.max(
+        ...Array.from(periods.values(), (figures) => amount(figures, measure)),
+    );
 
     return Array.from(periods, ([key, figures]) => {
-        const used = tokens(figures);
+        const used = amount(figures, measure);
 
         return {
             key,
             label: periodName(key, byMonth),
-            tokens: used,
-            spend: spend(figures),
+            text: `${worth(figures, measure)}, ${measure === 'calls' ? spend(figures) : calls(figures)}`,
             // A quiet day should still show next to a busy one...
             height: used === 0 ? 0 : Math.max(4, Math.round((used / tallest) * 100)),
         };
     });
+}
+
+/** What the chart is called. */
+export function overTime(measure: Measure, shown: Bar[]): string {
+    const what = { cost: 'Spending', tokens: 'Tokens', calls: 'Calls' }[measure];
+
+    return `${what} by ${shown[0]?.key.length === 'YYYY-MM'.length ? 'month' : 'day'}`;
+}
+
+/** The name of the month a day is in. */
+export function monthOf(day: string): string {
+    return new Date(day).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long' });
+}
+
+/** The first day of the month after a day. */
+export function nextMonth(day: string): string {
+    const date = new Date(day);
+
+    return periodName(
+        new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1)).toISOString(),
+        false,
+    );
 }
 
 const NOTHING: Figures = {

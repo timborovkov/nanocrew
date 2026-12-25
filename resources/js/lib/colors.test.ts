@@ -59,6 +59,49 @@ test('every colour gives shades that are equally light and keep its hue', () => 
     }
 });
 
+test('words can be read on every nano’s colour', () => {
+    const hues = Array.from({ length: 24 }, (_, at) => colorAt(at / 24, 1));
+
+    // The mixes of `chat-user` in tokens.css, with the text of each theme...
+    for (const color of [...hues, ...COLORS.map(({ value }) => value), '#808080']) {
+        const { lite, deep } = shadesOf(color);
+
+        expect(contrast('#15171a', mixed(lite, 0.42, '#ffffff'))).toBeGreaterThan(7);
+        expect(contrast('#f1f2f4', mixed(deep, 0.62, '#0f1012'))).toBeGreaterThan(7);
+    }
+});
+
+function channels(color: string): number[] {
+    return [1, 3, 5].map((at) => Number.parseInt(color.slice(at, at + 2), 16));
+}
+
+/** As `color-mix(in srgb, …)` does it. */
+function mixed(color: string, share: number, ground: string): string {
+    const under = channels(ground);
+    const parts = channels(color).map((part, at) =>
+        Math.round(part * share + (under[at] ?? 0) * (1 - share)),
+    );
+
+    return `#${parts.map((part) => part.toString(16).padStart(2, '0')).join('')}`;
+}
+
+function contrast(one: string, other: string): number {
+    const [dark = 0, light = 0] = [brightnessOf(one), brightnessOf(other)].toSorted(
+        (a, b) => a - b,
+    );
+
+    return (light + 0.05) / (dark + 0.05);
+}
+
+/** How much light a colour gives, as WCAG measures it for contrast. */
+function brightnessOf(color: string): number {
+    const [red = 0, green = 0, blue = 0] = channels(color)
+        .map((part) => part / 255)
+        .map((part) => (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4));
+
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+}
+
 test('a tone goes to a colour and back', () => {
     for (const { value } of COLORS) {
         expect(colorOf(toneOf(value))).toBe(value);

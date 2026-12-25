@@ -53,7 +53,7 @@ export function MicButton({ dictation, isBusy, writer, start }: Props) {
                 variant="secondary"
                 size="icon"
                 aria-label="Finish speaking"
-                className="rounded-xl"
+                className="rounded-full"
                 onClick={finishDictation}
             >
                 <CheckIcon />

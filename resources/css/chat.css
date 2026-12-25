@@ -1,7 +1,8 @@
 /*
  * The parts of a chat. What goes in a `chat-log` says who it's from in `data-from`: `nano`, `owner`,
  * `peer` for another nano's words, `tool` or `card`. A `speaker` names whose words follow, and a `note`
- * belongs to what's above it. A `face` stands beside the turn that follows, and `thinking` where it will. The space around it and the corners of its bubbles follow from that.
+ * belongs to what's above it. A `face` stands beside the turn that follows, and `thinking` where it will.
+ * The space around it follows from that.
  */
 @utility chat-column {
     @apply mx-auto w-full max-w-(--chat-column) px-4;
@@ -12,15 +13,16 @@
         @apply flex flex-col items-start;
 
         > * + * {
-            @apply mt-4;
+            @apply mt-8;
         }
 
         > :is([data-from='nano'], [data-from='tool']) + :is([data-from='tool'], [data-from='nano']),
+        > [data-from='nano'] + [data-from='card'],
+        > [data-from='card'] + [data-from='nano'],
         > [data-from='tool'] + [data-from='card'] {
-            @apply mt-2;
+            @apply mt-4;
         }
 
-        > [data-from='nano'] + [data-from='nano'],
         > [data-from='owner'] + [data-from='owner']:not([data-first]),
         > [data-from='tool'] + [data-from='tool'] {
             @apply mt-1;
@@ -28,26 +30,44 @@
 
         /* It takes no height, so its turn begins right beside it. */
         > [data-from='face'] {
-            @apply relative h-0 w-8 max-sm:invisible;
+            @apply relative h-0 w-10 max-sm:invisible;
 
             + * {
                 @apply mt-0;
             }
+
+            /* The first line is level with the middle of it. */
+            + [data-from='nano'] {
+                @apply sm:pt-1.5;
+            }
+
+            + [data-from='tool']:not([data-asks]) {
+                @apply sm:pt-2.5;
+            }
         }
 
         > [data-from='thinking'] {
-            @apply flex min-h-9 items-center gap-2 text-muted-foreground;
+            @apply flex min-h-10 items-center gap-2 text-muted-foreground sm:gap-4;
         }
 
-        > [data-from='speaker'] + *,
-        > * + [data-from='note'] {
+        > * + [data-from='note'],
+        > [data-from='speaker'] + * {
             @apply mt-1;
+        }
+
+        /* A finger's button is in the space below a message, so there's always enough of it. */
+        > .chat-message:has(.chat-actions) + :not([data-from='note']) {
+            @apply pointer-coarse:mt-8;
         }
     }
 
-    /* Leaves room beside it for its buttons: two small ones, or a single larger one. */
+    /* Leaves room beside it for its buttons. */
     .chat-message {
-        @apply max-w-[min(100%-4.25rem,var(--chat-measure))] outline-none pointer-coarse:max-w-[min(100%-2.75rem,var(--chat-measure))];
+        @apply w-full max-w-(--chat-measure) outline-none;
+
+        &[data-from='owner'] {
+            @apply w-auto max-w-[min(100%-4.25rem,36rem)] pointer-coarse:max-w-[min(100%-2.75rem,36rem)];
+        }
     }
 
     /* Room for the nano's face beside its own side. A phone has none to spare. */
@@ -57,19 +77,10 @@
             [data-from='tool'],
             [data-from='card'],
             [data-from='peer'],
+            [data-from='speaker'],
             [data-continues]
         ) {
-        @apply sm:ml-10 sm:max-w-[min(100%-6.75rem,var(--chat-measure))];
-    }
-
-    .chat-log[data-faces] > :is([data-from='tool'], [data-from='card']) {
-        @apply sm:w-[calc(100%-2.5rem)] sm:max-w-(--chat-measure);
-    }
-
-    /* One that can be read aloud has two more. On a phone they're in its menu, and below it while it's read. */
-    .chat-message[data-aloud],
-    .chat-log[data-faces] > .chat-message[data-aloud] {
-        @apply max-w-[min(100%-7.75rem,var(--chat-measure))] pointer-coarse:max-w-[min(100%-2.75rem,var(--chat-measure))] sm:max-w-[min(100%-10.25rem,var(--chat-measure))] sm:pointer-coarse:max-w-[min(100%-6.75rem,var(--chat-measure))];
+        @apply sm:ml-14 sm:w-[calc(100%-3.5rem)];
     }
 
     /* What someone jumped to, until they've seen it. */
@@ -97,87 +108,91 @@
     }
 
     .chat-actions {
-        @apply absolute bottom-1 pointer-coarse:-bottom-0.5;
-
-        :is([data-from='nano'], [data-from='peer']) & {
-            @apply left-full ml-1;
-        }
+        @apply absolute;
 
         [data-from='owner'] & {
-            @apply right-full mr-1;
+            @apply pointer-fine:right-full pointer-fine:bottom-2 pointer-fine:mr-1;
         }
 
-        .chat-message:has([data-reading]) & {
-            @apply pointer-coarse:static pointer-coarse:-mb-2 pointer-coarse:ml-0;
+        /* A nano's words are as wide as the chat, so theirs are in the space below. */
+        :is([data-from='nano'], [data-from='peer']) & {
+            @apply top-full -left-1.5 z-10 rounded-lg bg-background;
+        }
+
+        /* There, what follows begins on the left. */
+        [data-from='peer'] &,
+        [data-from='nano']:has(
+                + :is(
+                    [data-from='nano'],
+                    [data-from='tool'],
+                    [data-from='card'],
+                    [data-from='note']
+                )
+            )
+            & {
+            @apply right-0 left-auto;
+        }
+
+        [data-from='nano']:has([data-reading]) & {
+            @apply static mt-1 -ml-1.5 w-fit;
+        }
+
+        /*
+         * A finger finds them in one place, whoever wrote it: on the right, on the line below. They're
+         * larger than they look, so they end where the text does and meet nothing else.
+         */
+        .chat-message & {
+            @apply pointer-coarse:top-full pointer-coarse:right-0 pointer-coarse:left-auto pointer-coarse:-mt-1.75 pointer-coarse:-mr-3 pointer-coarse:bg-transparent;
+        }
+
+        [data-from='nano']:has([data-reading]) & {
+            @apply pointer-coarse:mt-0 pointer-coarse:ml-auto;
         }
     }
 
-    /* Beside the last bubble, where a browser can do that. Otherwise it's beside the widest. */
-    @supports (anchor-scope: --last-bubble) {
-        .chat-message {
-            anchor-scope: --last-bubble;
-        }
-
-        .bubble:last-child {
-            anchor-name: --last-bubble;
-        }
-
-        .chat-actions {
-            position-anchor: --last-bubble;
-
-            :is([data-from='nano'], [data-from='peer']) & {
-                left: anchor(right);
-            }
-
-            [data-from='owner'] & {
-                right: anchor(left);
-            }
-        }
+    /* On the same line as a finger's button, so it leaves room for it. */
+    .chat-message:has(.chat-actions) .chat-below,
+    .chat-message:has(.chat-actions) + [data-from='note'] {
+        @apply pointer-coarse:pr-7;
     }
 
     .bubbles {
-        @apply flex flex-col items-start gap-1;
+        @apply flex flex-col items-start gap-3.5;
 
         [data-from='owner'] & {
-            @apply items-end;
+            @apply items-end gap-1;
+        }
+
+        /* Another nano's words are only quoted here. */
+        [data-from='peer'] & {
+            @apply border-s-2 border-input ps-4;
         }
     }
 
+    /* What someone wrote. Only people have bubbles. */
     .bubble {
-        @apply max-w-full rounded-2xl bg-chat-nano px-3.5 py-2 text-body wrap-anywhere;
-
-        [data-from='owner'] & {
-            @apply bg-chat-user text-chat-user-foreground;
-        }
+        @apply max-w-full rounded-3xl bg-chat-user px-4 py-2 text-body-lg wrap-anywhere text-chat-user-foreground;
     }
 
-    /* Bubbles in a row are tight where they meet, on the side they come from. */
-    [data-from='nano'] .bubble:not(:first-child),
-    [data-from='nano'] + [data-from='nano'] .bubble:first-child {
-        @apply rounded-tl-sm;
-    }
-
-    [data-from='nano'] .bubble:not(:last-child),
-    [data-from='nano']:has(+ [data-from='nano']) .bubble:last-child {
-        @apply rounded-bl-sm;
-    }
-
-    [data-from='owner'] .bubble:not(:first-child),
+    /* In a row they're tight where they meet, on the side they come from. */
+    .bubble:not(:first-child),
     [data-from='owner'] + [data-from='owner']:not([data-first]) .bubble:first-child {
-        @apply rounded-tr-sm;
+        @apply rounded-tr-md;
     }
 
     [data-from='owner']:has(+ [data-from='owner']:not([data-first])) .bubble:last-child {
-        @apply rounded-br-sm;
+        @apply rounded-br-md;
     }
 
-    /* The last one of a row points at whoever says it. */
-    [data-from='nano']:not(:has(+ [data-from='nano'])) .bubble:last-child {
-        @apply rounded-bl-xs;
-    }
+    /* A part of what a nano wrote. It's something to read, so it's on the page itself. */
+    .passage {
+        --code-ground: var(--chat-nano);
 
-    [data-from='owner']:not(:has(+ [data-from='owner']:not([data-first]))) .bubble:last-child {
-        @apply rounded-br-xs;
+        @apply max-w-full text-body-lg wrap-anywhere;
+
+        + .passage:has(> :is(h1, h2, h3, h4, h5, h6):first-child) {
+            @apply mt-3;
+        }
     }
 
     /* A line in the middle that nobody said: a day, or something that happened. */
@@ -194,12 +209,25 @@
     }
 
     .chat-card {
-        @apply outline-none w-full max-w-(--chat-measure) rounded-2xl border bg-card p-3.5 text-body;
+        @apply outline-none w-full max-w-(--chat-measure) rounded-2xl border bg-popover p-4 text-body;
+    }
+
+    /* A call and the question about it are one card, also when it's several. */
+    .chat-tool[data-asks] {
+        @apply rounded-2xl border bg-popover p-4;
+
+        .chat-log > &:has(+ :is([data-asks], .chat-card)) {
+            @apply rounded-b-none border-b-0 pb-0;
+        }
+
+        .chat-log > & + :is([data-asks], .chat-card) {
+            @apply mt-0 rounded-t-none border-t-0;
+        }
     }
 
     /* Where a message is written, or why it can't be. */
     .chat-box {
-        @apply rounded-2xl border border-input bg-popover p-1.5 transition-colors focus-within:border-muted-foreground;
+        @apply rounded-4xl border bg-popover p-2.5 shadow-box transition-colors focus-within:border-input;
     }
 }
 
@@ -253,20 +281,20 @@
         }
 
         pre {
-            @apply overflow-x-auto rounded-lg bg-background px-3 py-2 leading-4.5 whitespace-pre;
+            @apply overflow-x-auto rounded-xl bg-(--code-ground,var(--background)) px-4 py-3 leading-5 whitespace-pre;
         }
 
         pre code {
-            @apply bg-transparent p-0 leading-4.5;
+            @apply bg-transparent p-0 text-body-sm leading-5;
         }
 
         /* A wide table scrolls inside the message... */
         table {
-            @apply block w-fit max-w-full overflow-x-auto text-body-sm;
+            @apply block w-fit max-w-full overflow-x-auto text-body;
         }
 
         :is(th, td) {
-            @apply min-w-16 border-b border-input px-2 py-1 text-start align-top wrap-normal first:ps-0 last:pe-0;
+            @apply min-w-16 border-b border-border px-3 py-2 text-start align-top wrap-normal first:ps-0 last:pe-0;
         }
 
         th {

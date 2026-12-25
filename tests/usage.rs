@@ -398,6 +398,7 @@ async fn the_page_adds_up_only_your_own_usage(app: Application) -> laravel::Resu
         .equals("usage.models.0.on_plan", false)
         .equals("usage.models.1.on_plan", true)
         .equals("usage.nanos.0.id", pip.id)
+        .equals("usage.nanos.0.models.0", "gpt-x")
         .has_count("usage.days", 1);
     page("?range=all")
         .await
@@ -504,7 +505,7 @@ async fn a_plan_shows_what_nanos_used_lately(app: Application) -> laravel::Resul
         app.travel_back();
     }
 
-    app.get("/settings/usage")
+    app.get("/settings/models")
         .acting_as(&user)
         .await
         .assert_inertia()

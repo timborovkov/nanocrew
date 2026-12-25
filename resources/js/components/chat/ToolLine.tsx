@@ -61,7 +61,7 @@ export default function ToolLine({
 
     if (pinned) {
         return (
-            <div data-from="tool" className="chat-tool text-foreground">
+            <div data-from="tool" data-asks className="chat-tool text-foreground">
                 <p className="flex gap-2">
                     <Sign icon={icon} logo={logo} />
                     <span className={cn(text, 'flex-1 break-words whitespace-pre-wrap')}>
@@ -117,7 +117,7 @@ export default function ToolLine({
                 {aside}
                 <ChevronRightIcon
                     aria-hidden="true"
-                    className="mt-0.5 -ml-1 size-3.5 shrink-0 group-open/tool:rotate-90"
+                    className="mt-0.75 -ml-1 size-3.5 shrink-0 group-open/tool:rotate-90"
                 />
             </summary>
             {children && (
@@ -131,9 +131,9 @@ export default function ToolLine({
 
 function Sign({ icon: Icon, logo }: Pick<Props, 'icon' | 'logo'>) {
     return logo ? (
-        <img src={logo} alt="" className="mt-px size-4 shrink-0 rounded-sm bg-logo-tile p-0.5" />
+        <img src={logo} alt="" className="mt-0.5 size-4 shrink-0 rounded-sm bg-logo-tile p-0.5" />
     ) : (
-        <Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+        <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
     );
 }
 

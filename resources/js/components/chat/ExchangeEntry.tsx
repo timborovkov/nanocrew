@@ -32,7 +32,7 @@ export default function ExchangeEntry({ part, name: key }: Props) {
                 heading={<Speaker face={other} name={name} />}
                 note={problem ? `Why: ${problem}` : undefined}
             >
-                <Markdown inBubbles text={text} />
+                <Markdown inPassages text={text} />
                 {files.length > 0 && <Files files={files} />}
             </Message>
         );

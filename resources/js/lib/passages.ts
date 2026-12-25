@@ -10,13 +10,13 @@ interface Part {
 const HEADING = /^h[1-6]$/;
 
 /**
- * A rehype plugin that shows a long message as several short ones, a bubble for each paragraph. A
- * heading stays with what's under it, and a list, code or a table with the words that lead up to it.
- * It works on the parsed message, so it can't cut through any of them.
+ * A rehype plugin that cuts what a nano wrote into passages, one for each paragraph, so each can move
+ * into its place as it's written. A heading stays with what's under it, and a list, code or a table with
+ * the words that lead up to it. It works on the parsed message, so it can't cut through any of them.
  */
-export function splitIntoBubbles() {
+export function splitIntoPassages() {
     return (tree: Part): void => {
-        const bubbles: Part[][] = [];
+        const passages: Part[][] = [];
         let previous: Part | undefined;
 
         for (const part of tree.children ?? []) {
@@ -24,33 +24,33 @@ export function splitIntoBubbles() {
                 continue;
             }
 
-            // The gap between two bubbles already is a line between them...
+            // The gap between two passages already is a line between them...
             if (part.tagName === 'hr') {
                 previous = undefined;
                 continue;
             }
 
-            if (startsBubble(part, previous)) {
-                bubbles.push([part]);
+            if (startsPassage(part, previous)) {
+                passages.push([part]);
             } else {
-                bubbles.at(-1)?.push(part);
+                passages.at(-1)?.push(part);
             }
 
             previous = part;
         }
 
-        if (bubbles.length > 0) {
-            tree.children = bubbles.map((children) => ({
+        if (passages.length > 0) {
+            tree.children = passages.map((children) => ({
                 type: 'element',
                 tagName: 'div',
-                properties: { className: ['bubble', 'markdown'], dir: 'auto' },
+                properties: { className: ['passage', 'markdown'], dir: 'auto' },
                 children,
             }));
         }
     };
 }
 
-function startsBubble({ tagName = '' }: Part, previous: Part | undefined): boolean {
+function startsPassage({ tagName = '' }: Part, previous: Part | undefined): boolean {
     if (!previous) {
         return true;
     }

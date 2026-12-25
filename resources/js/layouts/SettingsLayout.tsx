@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 
 import { LoadingRows } from '@/components/Loading';
 import PageHeader from '@/components/PageHeader';
+import { segment, segments } from '@/components/ui/segment-variants';
 import { isSettings, isSettingsStart, sectionsAt, settingsFor, tabAt } from '@/lib/settings';
 import type { SharedProps } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -84,13 +85,16 @@ function Sections({ path }: { path: string }) {
 
     return (
         <nav aria-label="In this tab" className="mb-6 overflow-x-auto">
-            <ul className="flex w-max gap-0.5 rounded-lg bg-muted p-0.5">
+            <ul className={segments}>
                 {sections.map(({ href, label, isOpen }) => (
                     <li key={href}>
                         <Link
                             href={href}
                             aria-current={isOpen ? 'page' : undefined}
-                            className="flex items-center rounded-md px-3 py-1 text-body-sm whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-[current=page]:bg-background aria-[current=page]:text-foreground pointer-coarse:min-h-10"
+                            className={cn(
+                                segment,
+                                'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-[current=page]:bg-background aria-[current=page]:text-foreground',
+                            )}
                         >
                             {label}
                         </Link>
