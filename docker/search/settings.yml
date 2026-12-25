@@ -1,0 +1,15 @@
+# The SearXNG in Nanocrew's image, which only Nanocrew asks. See docs/web-search.md.
+use_default_settings:
+    engines:
+        # These get the words of every search, so docs/web-search.md and lib/search.ts name them too. Try a
+        # new one with a dozen searches first. `google` and `brave` give addresses that lead nowhere, and
+        # `bing` often finds something else entirely.
+        keep_only: [google cse, duckduckgo]
+general:
+    enable_metrics: false
+search:
+    formats: [json]
+server:
+    limiter: false
+# None, because one of them downloads lists from elsewhere at every start.
+plugins: {}

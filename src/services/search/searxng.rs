@@ -43,15 +43,24 @@ pub async fn check(server: &Address) -> Result<(), String> {
         .ok_or_else(|| unreadable(NAME))
 }
 
+/// A proxy for the internet can't reach what runs beside Nanocrew.
+fn is_here(server: &Address) -> bool {
+    server.url.starts_with("http://127.0.0.1:")
+}
+
 async fn answer(server: &Address, query: &str) -> Result<Value, String> {
     let address = format!("{}/search", server.url);
     let address = Url::parse_with_params(&address, [("q", query), ("format", "json")])
         .map_err(|_| "The address of SearXNG isn't valid.".to_owned())?;
+    let is_here = is_here(server);
     let (name, value) = server.guard();
     let answer = ask(
         NAME,
         Charge::Free,
-        client::get(address.as_str()).redact_url().header(name, value),
+        client::get(address.as_str())
+            .redact_url()
+            .header(name, value)
+            .configure_transport(move |transport| if is_here { transport.no_proxy() } else { transport }),
     )
     .await?;
 
