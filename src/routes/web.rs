@@ -14,8 +14,8 @@ use crate::http::handlers::{
     registrations, restored_records, routine_github, routine_owners, routine_runs, routine_webhooks, routines, screens,
     screenshots, search_settings, sessions, settings, shared_memories, skill_imports, skill_settings, skill_updates,
     skill_vouches, skills, space_invites, space_members, spaces, sso_accounts, sso_confirmations, sso_logins,
-    sso_settings, starter_skills, stops, telegram_accounts, telegram_bots, telegram_codes, timezones, uploads, usage,
-    vouches, watches,
+    sso_settings, starter_skills, stops, subagent_stops, telegram_accounts, telegram_bots, telegram_codes, timezones,
+    uploads, usage, vouches, watches,
 };
 use crate::http::middleware::{
     limit_challenges, limit_confirmations, limit_pictures, limit_visits, refuse_nanos_browser,
@@ -81,6 +81,7 @@ pub fn routes(route: &mut Router) {
         route.get("/nanos/{nano}/uploads/{upload}", uploads::show);
         route.post("/nanos/{nano}/approvals", approvals::store);
         route.post("/nanos/{nano}/stop", stops::store);
+        route.post("/subagents/{subagent}/stop", subagent_stops::store);
         route.put("/nanos/{nano}/model", model_choices::nano);
 
         // The first start may have to download the image...

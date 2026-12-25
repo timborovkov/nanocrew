@@ -72,6 +72,20 @@ impl Mark {
         })
     }
 
+    /// The same, along with what other words may repeat.
+    pub fn and(mut self, other: Self) -> Self {
+        self.outside_since = self.outside_since.max(other.outside_since);
+        self.tools.extend(
+            other
+                .tools
+                .into_iter()
+                .filter(|tool| !self.tools.contains(tool))
+                .collect::<Vec<_>>(),
+        );
+
+        self
+    }
+
     /// The same, along with something from outside that was read then.
     pub fn and_since(mut self, at: Timestamp) -> Self {
         self.outside_since = self.outside_since.max(Some(at));

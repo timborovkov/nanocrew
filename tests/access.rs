@@ -8,8 +8,8 @@ use app::ai::nano_agent::NanoAgent;
 use app::models::{
     ApprovalRule, Block, Can, Effect, FieldKind, GroupMessage, McpServer, Memory, ModelConnection, Nano, Page,
     PagePicture, PageRevision, Passkey, Provider, PushSubscription, RecordsPart, RecordsView, Routine, RuleKind, Run,
-    Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, TelegramAccount, Trigger, Upload,
-    User,
+    Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TelegramAccount,
+    Trigger, Upload, User,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -71,6 +71,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /nanos/{nano}/uploads/{upload}", Members),
     ("POST /nanos/{nano}/approvals", Members),
     ("POST /nanos/{nano}/stop", Members),
+    ("POST /subagents/{subagent}/stop", TheirsInSight),
     ("PUT /nanos/{nano}/model", Members),
     ("PUT /nanos/{nano}/computer", Members),
     ("DELETE /nanos/{nano}/computer", Members),
@@ -322,6 +323,14 @@ impl World {
             status: app::models::RunStatus::Completed,
         })
         .await?;
+        let subagent = create!(Subagent {
+            nano_id: nano.id,
+            user_id: holder.id,
+            conversation_id: laravel::str::uuid7().to_string(),
+            name: "Research",
+            task: "Compare the prices",
+        })
+        .await?;
         let upload = create!(Upload {
             nano: &nano,
             run: &run,
@@ -516,6 +525,7 @@ impl World {
                 ("{nano}", nano.id),
                 ("{group}", group.id),
                 ("{shared_file}", shared_file.id),
+                ("{subagent}", subagent.id),
                 ("{upload}", upload.id),
                 ("{screenshot}", screenshot.id),
                 ("{page}", page.id),

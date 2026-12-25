@@ -6,11 +6,12 @@ use crate::actions::approvals::{self, Offer, Question};
 use crate::actions::delegation::{Errand, Teamwork};
 use crate::actions::people::{self, Writer};
 use crate::actions::replies::{self, Quote};
+use crate::actions::runs;
+use crate::actions::subagents::{self, Shown};
 use crate::actions::transcripts::{Draft, Entry, ToolUse, Transcript};
 use crate::actions::uploads::{self, Sent};
 use crate::actions::waiting::Step;
-use crate::actions::{helpers, runs};
-use crate::models::{Helper, Nano, Person, Run, RunStatus, Trigger, User};
+use crate::models::{ChatId, Nano, Person, Run, RunStatus, Trigger, User};
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
 
@@ -23,7 +24,10 @@ pub struct Chat {
     /// What waits for an answer, oldest first. The nano may have moved on to something else.
     cards: Vec<Card>,
     teamwork: Teamwork,
-    helpers: Vec<Helper>,
+    /// The ones it started here, and all that are at work for this chat.
+    subagents: Vec<Shown>,
+    /// What the nano writes when it has nothing to say.
+    pass: &'static str,
     /// Messages the nano hasn't read yet.
     queued: Vec<Queued>,
     draft: Draft,
@@ -123,7 +127,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
     // Read before the conversation, so a message that's added to it in between is in both and can
     // be left out here. The other way around, it would be in neither...
     let mut unfinished = runs::unfinished(vec![nano.id]).await?;
-    unfinished.retain(|run| run.group_id.is_none());
+    unfinished.retain(|run| run.conversation() == ChatId::Nano(nano.id));
     let held = runs::held(nano).await?;
     let transcript = Transcript::load(nano).await?;
     let read = transcript.run_ids();
@@ -135,7 +139,12 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
         .into_iter()
         .chain(unfinished)
         // The owner didn't write these, so they only show once there's work to go with them...
-        .filter(|run| !matches!(run.trigger, Trigger::Request | Trigger::Answer | Trigger::Routine))
+        .filter(|run| {
+            !matches!(
+                run.trigger,
+                Trigger::Request | Trigger::Answer | Trigger::Routine | Trigger::Report
+            )
+        })
         .filter(|run| !run.prompt_saved && !read.contains(&run.id))
         .collect();
     let mut files = files_of(&read, &unread).await?;
@@ -144,7 +153,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
     let mut run_ids = transcript.every_run();
     run_ids.extend(unread.iter().map(|run| run.id));
 
-    let latest = runs::latest(nano, None).await?;
+    let latest = runs::latest(nano, ChatId::Nano(nano.id)).await?;
     run_ids.extend(latest.as_ref().map(|run| run.id));
 
     let writers = people::writers(&run_ids).await?;
@@ -169,7 +178,8 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
         runs,
         cards,
         teamwork: Teamwork::load(&[nano], None, transcript.exchange_ids(), viewer).await?,
-        helpers: helpers::of_calls(transcript.helper_calls(), vec![nano.id], viewer).await?,
+        subagents: subagents::shown(transcript.subagent_calls(), vec![nano.id], None, viewer).await?,
+        pass: crate::actions::groups::PASS,
         working,
         starting_computer: sandbox.starting(&nano.sandbox).is_some(),
         queued: unread
@@ -183,7 +193,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
                 files: files.remove(&run.id).unwrap_or_default(),
             })
             .collect(),
-        draft: runner.draft(nano.id, None).seen_by(viewer),
+        draft: runner.draft(nano.id, ChatId::Nano(nano.id)).seen_by(viewer),
         error,
         note,
     })

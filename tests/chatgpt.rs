@@ -409,7 +409,7 @@ async fn a_nano_works_on_the_plan(app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test]
-async fn nanos_and_helpers_work_together_on_the_plan(app: Application) -> laravel::Result<()> {
+async fn nanos_and_subagents_work_together_on_the_plan(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     signed_in(&app, &user, 3600).await?;
     let (pip, scout) = (crew_of(&user).await?, crew_of(&user).await?);
@@ -423,11 +423,7 @@ async fn nanos_and_helpers_work_together_on_the_plan(app: Application) -> larave
         .with(
             "api.openai.com/v1/responses",
             client::sequence()
-                .push(call(
-                    "one",
-                    "split_off",
-                    json!({ "parts": [{ "name": "a", "task": "Add it up." }] }),
-                ))
+                // The subagent, and then Pip with its report...
                 .push(says(&[text("Added up.")]))
                 .push(call(
                     "two",
@@ -441,10 +437,10 @@ async fn nanos_and_helpers_work_together_on_the_plan(app: Application) -> larave
         )
         .prevent_stray_requests();
 
-    assert_eq!(send(&app, &user, &pip).await?, None);
+    app::testing::hand_off(&pip, "a", "Add it up.").await?;
 
     for _ in 0..500 {
-        if http.sent().len() == 6 {
+        if http.sent().len() == 5 {
             break;
         }
 
@@ -452,7 +448,7 @@ async fn nanos_and_helpers_work_together_on_the_plan(app: Application) -> larave
     }
 
     let sent: Vec<Value> = http.sent().iter().map(client::Request::data).collect();
-    assert_eq!(sent.len(), 6);
+    assert_eq!(sent.len(), 5);
 
     for request in &sent {
         assert_eq!(
@@ -472,10 +468,10 @@ async fn nanos_and_helpers_work_together_on_the_plan(app: Application) -> larave
         let tools = request["tools"][0]["tools"].as_array().expect("the tools");
         tools.iter().any(|tool| tool["name"] == name)
     };
-    assert!(offers(&sent[0], "split_off") && offers(&sent[0], "ask_nano"));
-    assert!(!offers(&sent[1], "split_off") && !offers(&sent[1], "ask_nano"));
-    assert!(sent[2]["input"].to_string().contains("Added up."));
-    assert!(sent[5]["input"].to_string().contains("Fine."));
+    assert!(!offers(&sent[0], "start_subagent") && !offers(&sent[0], "ask_nano"));
+    assert!(offers(&sent[1], "start_subagent") && offers(&sent[1], "ask_nano"));
+    assert!(sent[1]["input"].to_string().contains("Added up."));
+    assert!(sent[4]["input"].to_string().contains("Fine."));
 
     Ok(())
 }

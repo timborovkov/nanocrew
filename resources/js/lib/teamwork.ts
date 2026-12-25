@@ -1,4 +1,4 @@
-import type { Entry, Errand, Exchange, Helper, SentFile, Teamwork, ToolUse } from '@/lib/types';
+import type { Entry, Errand, Exchange, SentFile, Teamwork, ToolUse } from '@/lib/types';
 
 /** One side of what two nanos said to each other, as it shows up in a chat. */
 export interface ExchangePart {
@@ -59,23 +59,6 @@ export function exchangeIn(entry: Entry, exchanges: Exchange[]): ExchangePart | 
     };
 }
 
-/** The helpers one call split off. */
-export function helpersOf(use: ToolUse, helpers: Helper[]): Helper[] {
-    const listed = outputOf(use).helpers;
-
-    if (Array.isArray(listed)) {
-        const ids = new Set(listed.map((helper: { helper?: unknown }) => helper?.helper));
-
-        return helpers.filter(({ id }) => ids.has(id));
-    }
-
-    // Until it's done only the call's ID links them, and some providers use one again later...
-    const called = helpers.filter(({ call_id }) => call_id === use.id);
-    const latest = Math.max(...called.map(({ run_id }) => run_id));
-
-    return called.filter(({ run_id }) => run_id === latest);
-}
-
 /** Why a chat is quiet while others work for it. */
 export function waitingText({ waiting_for: names }: Teamwork): string | undefined {
     return names.length > 0 ? `Waiting for ${listNames(names)}` : undefined;
@@ -99,7 +82,8 @@ export function approvalNote(name: string, errand: Errand | null, group?: string
     return `${name} needs this for ${from}${through ? `, through ${through}` : ''}${place ? `, in ${place}` : ''}.`;
 }
 
-function outputOf(use: ToolUse): Record<string, unknown> {
+/** What a call returned, if that has fields. */
+export function outputOf(use: ToolUse): Record<string, unknown> {
     const value = use.output?.value;
 
     return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};

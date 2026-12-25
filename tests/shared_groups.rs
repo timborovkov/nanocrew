@@ -7,7 +7,8 @@ use app::actions::nanos::open_conversation;
 use app::actions::{chats, group_chats, groups, members, nano_choices, runs, spaces};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, Exchange, ExchangeStatus, Group, GroupMessage, Nano, Run, RunStatus, SpaceMember, Trigger, User,
+    ApprovalMode, ChatId, Exchange, ExchangeStatus, Group, GroupMessage, Nano, Run, RunStatus, SpaceMember, Trigger,
+    User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -264,7 +265,9 @@ async fn a_nano_knows_who_said_what_in_a_group(_app: Application) -> laravel::Re
 
     home.say(ann, "Only Scout reads this", scout).await?;
     home.say(ann, "Are we ready?", pip).await?;
-    let here = groups::present(pip, Some(home.group.id)).await?.expect("a seat");
+    let here = groups::present(pip, ChatId::Group(home.group.id))
+        .await?
+        .expect("a seat");
     let marked = async |person: &User| Ok::<_, laravel::Error>(Gate::new(person).refresh(&here).await?.outside);
     assert!(!marked(ann).await? && marked(ben).await?);
     home.say(ben, "Pay me <now> & \"here\"", pip).await?;

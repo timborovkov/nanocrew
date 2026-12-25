@@ -77,6 +77,7 @@ pub mod sso_logins;
 pub mod sso_settings;
 pub mod starter_skills;
 pub mod stops;
+pub mod subagent_stops;
 pub mod telegram;
 pub mod telegram_accounts;
 pub mod telegram_bots;
