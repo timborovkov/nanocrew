@@ -797,7 +797,10 @@ async fn reports_that_wait_are_read_in_one_turn(_app: Application) -> laravel::R
     assert_eq!(with_trigger(Trigger::Report).await?.len(), 1);
     fake.assert_prompted_times(5);
     let last = fake.recorded().pop().expect("a prompt").text;
-    assert!(last.contains("None of them is at work any more"), "{last}");
+    assert!(
+        last.contains("None of those you started for this is at work any more"),
+        "{last}"
+    );
     assert_eq!(said(&nano).await?, ["Read."]);
 
     Ok(())
@@ -1777,7 +1780,10 @@ async fn a_nano_that_waited_for_the_rest_gets_a_last_turn(app: Application) -> l
 
     assert_eq!(with_trigger(Trigger::Report).await?.len(), 2);
     let last = fake.recorded().pop().expect("a prompt").text;
-    assert!(last.contains("None of them is at work any more"), "{last}");
+    assert!(
+        last.contains("None of those you started for this is at work any more"),
+        "{last}"
+    );
     assert!(
         !last.contains("NO_RESPONSE") && !last.contains("It's in May."),
         "{last}"
@@ -2780,7 +2786,7 @@ async fn one_that_ends_as_a_report_begins_is_still_to_come(_app: Application) ->
         "{told}"
     );
     assert!(
-        told.contains("Still to come: Two") && !told.contains("None of them"),
+        told.contains("Still to come: Two") && !told.contains("None of those"),
         "{told}"
     );
 
@@ -2788,7 +2794,7 @@ async fn one_that_ends_as_a_report_begins_is_still_to_come(_app: Application) ->
     assert!(subagents::take(&mut second).await?);
     let told = subagents::told(&second).await?;
     assert!(
-        !second.may_pass && told.contains("Second.") && told.contains("None of them"),
+        !second.may_pass && told.contains("Second.") && told.contains("None of those"),
         "{told}"
     );
 
@@ -2806,7 +2812,7 @@ async fn work_for_another_request_is_no_reason_to_say_nothing(_app: Application)
     let mut run = report(&nano, "first").await?;
     assert!(subagents::take(&mut run).await?);
     let told = subagents::told(&run).await?;
-    assert!(!run.may_pass && told.contains("None of them"), "{told}");
+    assert!(!run.may_pass && told.contains("None of those"), "{told}");
 
     Ok(())
 }

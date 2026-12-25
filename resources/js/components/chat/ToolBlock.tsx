@@ -71,6 +71,7 @@ const ICONS: Record<string, LucideIcon> = {
     drag_at: GlobeIcon,
     press_keys: GlobeIcon,
     choose: GlobeIcon,
+    fill_form: GlobeIcon,
     upload_file: GlobeIcon,
     use_tab: GlobeIcon,
     take_screenshot: CameraIcon,

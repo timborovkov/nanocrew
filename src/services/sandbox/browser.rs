@@ -299,6 +299,14 @@ pub enum Act<'a> {
     Upload(&'a [String]),
 }
 
+/// A field to fill in, and with what.
+pub struct Filling<'a> {
+    pub reference: &'a str,
+    pub label: &'a str,
+    /// The text, an option of a list, or yes or no for a box to tick.
+    pub value: &'a str,
+}
+
 #[derive(Deserialize)]
 pub(super) struct Answer {
     pub(super) success: bool,
@@ -530,29 +538,7 @@ impl Sandbox {
             };
         }
 
-        let answers = self.browse(name, &[json!(["snapshot", "-i"])], &[]).await?;
-        let snapshot = first(&answers)?;
-        let found = snapshot
-            .result
-            .as_ref()
-            .and_then(|result| result["refs"][reference]["name"].as_str());
-
-        if !found.is_some_and(|found| same_text(found, target.label)) {
-            return Err(laravel::abort_with(
-                422,
-                format!(
-                    "Nothing on the page is {reference} with the label \"{}\" any more. Read the page again.",
-                    target.label
-                ),
-            ));
-        }
-
-        if in_frame(&snapshot.text("snapshot"), reference) {
-            return Err(laravel::abort_with(
-                422,
-                "That's in a frame, which can belong to another site, so it can't be used.",
-            ));
-        }
+        self.controls(name).await?.role(reference, target.label)?;
 
         let reference = format!("@{reference}");
         let guard = json!(["eval", stay_on(&origin)]);
@@ -563,15 +549,170 @@ impl Sandbox {
             Act::Upload(files) => self.upload_to(name, &guard, &reference, files).await,
         };
 
-        if let Err(error) = acted {
-            return Err(if error.to_string().contains(MOVED) {
-                moved(&origin)
+        acted.map_err(|error| or_moved(error, &origin))?;
+
+        self.read_page(name).await
+    }
+
+    /// Fill in several fields, press a button if there's one to press, and read the page once.
+    ///
+    /// Nothing starts unless every label fits. It stops at the first field that doesn't work, and when the
+    /// page leads somewhere else, and never presses the button then.
+    pub async fn fill_form(
+        &self,
+        name: &str,
+        site: &str,
+        fields: &[Filling<'_>],
+        button: Option<(&str, &str)>,
+    ) -> laravel::Result<Page> {
+        let origin = parse_address(site)?.origin().ascii_serialization();
+
+        if let Mode::Fake(fake) = &*self.here()? {
+            return if fake.page().address.starts_with(&origin) {
+                Ok(fake.page())
             } else {
-                error
-            });
+                Err(moved(&origin))
+            };
+        }
+
+        let began = self
+            .act(name, &[json!(["eval", stay_on(&origin)]), json!(["eval", BEGAN])])
+            .await
+            .map_err(|error| or_moved(error, &origin))?;
+        // Another page of the same site may have the same labels...
+        let guard = json!([
+            "eval",
+            format!(
+                "{}; if ({BEGAN} !== {}) throw new Error({})",
+                stay_on(&origin),
+                began[1].value().unwrap_or(&Value::Null),
+                json!(MOVED)
+            )
+        ]);
+        let controls = self.controls(name).await?;
+        let mut roles = Vec::new();
+
+        for field in fields {
+            roles.push(controls.role(field.reference, field.label)?);
+        }
+
+        if let Some((reference, label)) = button {
+            controls.role(reference, label)?;
+        }
+
+        for (at, (field, role)) in fields.iter().zip(roles).enumerate() {
+            let reference = format!("@{}", field.reference.trim_start_matches('@'));
+
+            if let Err(error) = self.fill_in(name, &guard, &reference, &role, field.value).await {
+                let filled: Vec<_> = fields[..at]
+                    .iter()
+                    .map(|field| format!("\"{}\"", field.label))
+                    .collect();
+                let filled = if filled.is_empty() {
+                    "Nothing was filled in before it.".to_owned()
+                } else {
+                    format!("Filled in before it: {}.", filled.join(", "))
+                };
+
+                return Err(laravel::abort_with(
+                    422,
+                    format!(
+                        "It stopped at \"{}\". {filled} No button was pressed. {}",
+                        field.label,
+                        or_moved(error, &origin)
+                    ),
+                ));
+            }
+        }
+
+        if let Some((reference, label)) = button {
+            // Filling in can have changed the page, and with it what things are called...
+            let controls = self.controls(name).await?;
+            let reference = controls.again(reference, label).ok_or_else(|| {
+                laravel::abort_with(
+                    422,
+                    format!(
+                        "Everything is filled in, but \"{label}\" isn't there as it was, so it wasn't pressed. Read the \
+                         page again."
+                    ),
+                )
+            })?;
+
+            self.act(name, &[guard, json!(["click", format!("@{reference}")])])
+                .await
+                .map_err(|error| or_moved(error, &origin))?;
         }
 
         self.read_page(name).await
+    }
+
+    async fn fill_in(
+        &self,
+        name: &str,
+        guard: &Value,
+        reference: &str,
+        role: &str,
+        value: &str,
+    ) -> laravel::Result<()> {
+        match role {
+            "checkbox" | "radio" | "switch" => self.tick(name, guard, reference, value).await,
+            "combobox" | "listbox" => {
+                let looked = self.act(name, &[json!(["get", "html", reference])]).await?;
+
+                // Some are a field to type in, with suggestions...
+                if looked[0].text("html").contains("<option") {
+                    let options = [value.to_owned()];
+
+                    self.choose_in(name, guard.clone(), reference, &options).await
+                } else {
+                    self.type_in(name, guard, reference, value, false).await
+                }
+            }
+            _ => self.type_in(name, guard, reference, value, false).await,
+        }
+    }
+
+    async fn tick(&self, name: &str, guard: &Value, reference: &str, value: &str) -> laravel::Result<()> {
+        let wanted = match value.trim().to_ascii_lowercase().as_str() {
+            "yes" => true,
+            "no" => false,
+            _ => return Err(laravel::abort_with(422, "This one is ticked or not, so say yes or no.")),
+        };
+        let step = if wanted { "check" } else { "uncheck" };
+        let answers = self
+            .act(
+                name,
+                &[
+                    guard.clone(),
+                    json!([step, reference]),
+                    json!(["is", "checked", reference]),
+                ],
+            )
+            .await?;
+        let is_ticked = answers[2]
+            .result
+            .as_ref()
+            .and_then(|result| result["checked"].as_bool());
+
+        if is_ticked != Some(wanted) {
+            return Err(laravel::abort_with(422, "It didn't change. Click it instead."));
+        }
+
+        Ok(())
+    }
+
+    async fn controls(&self, name: &str) -> laravel::Result<Controls> {
+        let answers = self.browse(name, &[json!(["snapshot", "-i"])], &[]).await?;
+        let snapshot = first(&answers)?;
+
+        Ok(Controls {
+            lines: snapshot.text("snapshot"),
+            refs: snapshot
+                .result
+                .as_ref()
+                .map(|result| result["refs"].clone())
+                .unwrap_or_default(),
+        })
     }
 
     async fn type_in(
@@ -598,7 +739,11 @@ impl Sandbox {
         if !went_in {
             return Err(laravel::abort_with(
                 422,
-                "The field didn't take that text as it is, so Enter wasn't pressed. Read the page again.",
+                if submit {
+                    "The field didn't take that text as it is, so Enter wasn't pressed. Read the page again."
+                } else {
+                    "The field didn't take that text as it is. Read the page again."
+                },
             ));
         }
 
@@ -908,6 +1053,58 @@ pub(super) fn stay_on(origin: &str) -> String {
         json!(origin),
         json!(MOVED)
     )
+}
+
+fn or_moved(error: laravel::Error, origin: &str) -> laravel::Error {
+    if error.to_string().contains(MOVED) {
+        moved(origin)
+    } else {
+        error
+    }
+}
+
+/// What a page has to use right now.
+struct Controls {
+    lines: String,
+    refs: Value,
+}
+
+impl Controls {
+    /// What kind of control this is, if it's still called that and may be used.
+    fn role(&self, reference: &str, label: &str) -> laravel::Result<String> {
+        let reference = reference.trim_start_matches('@');
+        let control = &self.refs[reference];
+
+        if !control["name"].as_str().is_some_and(|name| same_text(name, label)) {
+            return Err(laravel::abort_with(
+                422,
+                format!("Nothing on the page is {reference} with the label \"{label}\" any more. Read the page again."),
+            ));
+        }
+
+        if in_frame(&self.lines, reference) {
+            return Err(laravel::abort_with(
+                422,
+                "That's in a frame, which can belong to another site, so it can't be used.",
+            ));
+        }
+
+        Ok(control["role"].as_str().unwrap_or_default().to_owned())
+    }
+
+    /// What it's called now, if it's still where it was or there's only one with that label.
+    fn again(&self, reference: &str, label: &str) -> Option<String> {
+        let reference = reference.trim_start_matches('@');
+
+        if self.role(reference, label).is_ok() {
+            return Some(reference.to_owned());
+        }
+
+        let all = self.refs.as_object()?;
+        let mut same = all.keys().filter(|reference| self.role(reference, label).is_ok());
+
+        same.next().filter(|_| same.next().is_none()).cloned()
+    }
 }
 
 pub(super) fn moved(origin: &str) -> laravel::Error {
