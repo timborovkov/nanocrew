@@ -686,6 +686,24 @@ async fn a_command_says_both_what_it_prints_and_how_it_ended(_app: Application) 
 }
 
 #[laravel::test]
+async fn a_command_says_which_run_it_belongs_to(_app: Application) -> laravel::Result<()> {
+    let e2b = E2b::with_machine("nano-1", "running");
+    let _http = e2b.fake();
+    let sandbox = sandbox();
+    sandbox.start("nano-1").await?;
+
+    sandbox.run_for("nano-1", "make noise", Some(7)).await?;
+
+    let script = e2b.account().scripts.last().cloned().unwrap_or_default();
+    assert!(
+        script.contains("docker 'exec' '--env' 'NANOCREW_RUN=[7]' 'nano-1'"),
+        "{script}"
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_command_is_never_run_again_after_a_lost_connection(_app: Application) -> laravel::Result<()> {
     let cut_short = [started(), output("half")].concat();
     let half_a_message = [started(), output("half")[..9].to_vec()].concat();

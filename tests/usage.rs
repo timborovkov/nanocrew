@@ -194,19 +194,20 @@ async fn work_counts_once_for_the_nano_that_did_it(_app: Application) -> laravel
             ..Usage::default()
         })
     };
-    let splits = Reply::call("split_off", json!({ "parts": [{ "name": "one", "task": "Do it" }] }));
+    let starts = Reply::call("start_subagent", json!({ "name": "one", "task": "Do it" }));
     let asks = Reply::call("ask_nano", json!({ "id": scout.id, "request": "Look it up." }));
     let _fake = NanoAgent::fake()
-        .script([took(splits, 1), took(asks, 3), took(Reply::text("Asked."), 4)])
-        // The helper, Scout, and Pip with Scout's answer...
-        .script([took(Reply::text("Did it."), 2)])
-        .script([took(Reply::text("Found it."), 5)])
-        .script([took(Reply::text("Here it is."), 6)])
+        .script([took(starts, 1), took(Reply::text("It's on it."), 2)])
+        // The subagent, Pip with its report, Scout, and Pip with Scout's answer...
+        .script([took(Reply::text("Did it."), 3)])
+        .script([took(asks, 4), took(Reply::text("Asked."), 5)])
+        .script([took(Reply::text("Found it."), 6)])
+        .script([took(Reply::text("Here it is."), 7)])
         .prevent_stray_prompts();
 
     send(&pip).await?;
 
-    let mut used: Vec<_> = written(6)
+    let mut used: Vec<_> = written(7)
         .await?
         .into_iter()
         .map(|record| (record.input_tokens, record.nano_id, record.purpose))
@@ -220,8 +221,9 @@ async fn work_counts_once_for_the_nano_that_did_it(_app: Application) -> laravel
             work(2, &pip),
             work(3, &pip),
             work(4, &pip),
-            work(5, &scout),
-            work(6, &pip)
+            work(5, &pip),
+            work(6, &scout),
+            work(7, &pip)
         ]
     );
 

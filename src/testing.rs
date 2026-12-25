@@ -1,8 +1,9 @@
 use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
-use laravel::model::create;
+use laravel::model::{create, update};
 
-use crate::models::{Nano, Person, Role, SpaceMember, User};
+use crate::actions::subagents;
+use crate::models::{Nano, Person, Role, Run, RunStatus, SpaceMember, Subagent, SubagentKind, Trigger, User};
 
 /// Create a fresh application for tests, reading `.env.testing` or `.env` with the overrides below.
 pub fn create() -> Application {
@@ -52,6 +53,28 @@ pub async fn owner(nano: &Nano) -> laravel::Result<Person> {
 /// The space a person made with a factory starts out in.
 pub fn space_of(user: &User) -> u64 {
     user.memberships[0].space_id
+}
+
+/// Have a nano give a task to a new subagent, in a run that's over by the time it starts.
+pub async fn hand_off(nano: &Nano, name: &str, task: &str) -> laravel::Result<Subagent> {
+    let mut run = create!(Run {
+        nano: nano,
+        user_id: nano.creator_id,
+        trigger: Trigger::Message,
+        status: RunStatus::Running,
+        prompt: "Have someone do it",
+        prompt_saved: true,
+        chain: laravel::str::uuid7().to_string(),
+        attempts: 1,
+    })
+    .await?;
+    let subagent = subagents::start(nano, run.id, "call", name, SubagentKind::General, task).await?;
+    update!(run {
+        status: RunStatus::Completed
+    })
+    .await?;
+
+    Ok(subagent)
 }
 
 /// Let someone into a space, without an invite.

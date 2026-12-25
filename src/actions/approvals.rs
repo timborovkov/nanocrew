@@ -21,8 +21,8 @@ use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
 use crate::ai::{ChosenModel, RunFailure};
 use crate::models::{
-    ApprovalMode, ApprovalRule, Effect, Entry, Finding, ListChange, McpTool, Memory, Nano, Person, Review, Reviewed,
-    RuleKind, Run, SkillBefore, ToolRule, Trigger, User, YesToList,
+    ApprovalMode, ApprovalRule, ChatId, Effect, Entry, Finding, ListChange, McpTool, Memory, Nano, Person, Review,
+    Reviewed, RuleKind, Run, SkillBefore, ToolRule, Trigger, User, YesToList,
 };
 use crate::services::approvals::{
     Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, Verdict, Versions, is_connected, records_changed,
@@ -50,7 +50,7 @@ pub struct Gate {
     /// because the rules may change while it works.
     visited: Arc<Mutex<HashSet<Site>>>,
     run_id: Option<u64>,
-    /// Whether it's a helper's, which can't ask anyone.
+    /// Whether it's a subagent's, which can't ask anyone.
     apart: bool,
 }
 
@@ -68,7 +68,7 @@ impl Gate {
         }
     }
 
-    /// For a helper of the same run. Nothing that's said about the nano's own calls counts for it.
+    /// For a subagent, which can't ask.
     pub fn apart(&self) -> Self {
         Self {
             run_id: self.run_id,
@@ -549,24 +549,33 @@ fn outside_runs(nano: &Nano, transcript: &Transcript, until: Option<Timestamp>) 
 }
 
 pub fn runs_in_sight(nano: &Nano, transcript: &Transcript, until: Option<Timestamp>) -> db::Builder<Run> {
-    let (nano_id, group_id) = (nano.id, transcript.group_id());
+    let nano_id = nano.id;
     // Its row changed when it ended, so one from before the oldest message left nothing here...
     let oldest = transcript.reaches_back_to().unwrap_or(Timestamp::UNIX_EPOCH);
     let until = until.unwrap_or_else(|| Timestamp::from(laravel::now()));
+    let runs = Run::query().filter(Run::created_at.le(until));
+
+    let group_id = match transcript.chat() {
+        ChatId::Nano(_) => None,
+        ChatId::Group(id) => Some(id),
+        ChatId::Subagent(id) => {
+            return runs.filter(Run::subagent_id.eq(id)).filter(db::raw!(
+                "(status IN ('running', 'waiting') OR prompt_saved AND updated_at >= {oldest})"
+            ));
+        }
+    };
 
     // A routine's run counts for as long as the nano sees it, which `shows_outside` knows. Written as
     // two lists, because each has an index and a nano can have a very long past...
-    Run::query()
-        .filter(db::raw!(
-            "runs.id IN (
-                SELECT id FROM runs WHERE nano_id = {nano_id} AND group_id IS {group_id}
-                AND status IN ('running', 'waiting')
-                UNION ALL
-                SELECT id FROM runs WHERE nano_id = {nano_id} AND group_id IS {group_id}
-                AND trigger <> 'routine' AND prompt_saved AND updated_at >= {oldest}
-            )"
-        ))
-        .filter(Run::created_at.le(until))
+    runs.filter(Run::subagent_id.is_null()).filter(db::raw!(
+        "runs.id IN (
+            SELECT id FROM runs WHERE nano_id = {nano_id} AND group_id IS {group_id}
+            AND status IN ('running', 'waiting')
+            UNION ALL
+            SELECT id FROM runs WHERE nano_id = {nano_id} AND group_id IS {group_id}
+            AND trigger <> 'routine' AND prompt_saved AND updated_at >= {oldest}
+        )"
+    ))
 }
 
 /// What a nano hears about a call its owner turned down. The chat's `whyNotRun` in
@@ -588,7 +597,7 @@ const ANOTHER_PAGE: &str = "The browser isn't on the same page as when you asked
 const ASK_AGAIN: &str = "Your owner wants to be asked about this. Try it again.";
 
 const NOBODY_TO_ASK: &str =
-    "Your owner wants to be asked about this, and a helper can't ask. Leave it out, and say so in your answer.";
+    "Your owner wants to be asked about this, and a subagent can't ask. Leave it out, and say so in your answer.";
 
 /// Said about every call in a step when some have no ID, or share one. An answer to one of those could
 /// count for another.
@@ -785,9 +794,16 @@ async fn check(run: &Run, nano: &Nano, action: &Action<'_>, elsewhere: &[Elsewhe
 /// from before. For work that a routine or another nano started, also what else there is to know about
 /// where it comes from.
 async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
-    let is_here = |other: &Run| other.nano_id == run.nano_id && other.group_id == run.group_id;
+    let here = match run.conversation() {
+        ChatId::Nano(_) => Run::group_id.is_null() & Run::subagent_id.is_null(),
+        ChatId::Group(id) => Run::group_id.eq(id) & Run::subagent_id.is_null(),
+        ChatId::Subagent(id) => Run::subagent_id.eq(id),
+    };
+    // Only what they may have written, so whatever else goes on there doesn't push it out...
     let recent = Run::query()
         .filter(Run::nano_id.eq(run.nano_id))
+        .filter(here)
+        .filter(Run::trigger.is_in([Trigger::Message, Trigger::Group]))
         // What anyone else wrote is no reason to do something for this person...
         .filter(Run::user_id.eq(run.user_id))
         .filter(Run::prompt_saved.eq(true))
@@ -846,7 +862,7 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
 
     let others = recent
         .into_iter()
-        .filter(|other| other.is_owners_words() && is_here(other) && !started.contains(&other.id));
+        .filter(|other| other.is_owners_words() && !started.contains(&other.id));
     let (mut later, earlier): (Vec<_>, Vec<_>) = others.partition(|other| other.id > run.id);
 
     // It may have waited while they wrote more. A routine keeps to its own task...
