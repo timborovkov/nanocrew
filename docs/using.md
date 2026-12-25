@@ -16,7 +16,7 @@
 - Reply to an earlier message, yours or a nano's.
 - **Type `/`** for skills and commands, or press the button with the slash in an empty message box. Then type a part of the name, and pick one with Enter.
     - A skill goes with the message you write after it.
-    - A command does something at once, and the nano doesn't read it: `/stop`, `/keep-at-it`, `/voice`, `/model`, `/skills`, or one that opens `/computer`, `/artifacts`, `/memory`, `/routines` or `/profile`. Groups have `/stop` and `/skills`. If you have a skill with the same name, you get the skill.
+    - A command does something at once, and the nano doesn't read it: `/stop`, `/keep-at-it`, `/voice`, `/model`, `/skills`, or one that opens `/computer`, `/artifacts`, `/memory`, `/routines` or `/profile`. Groups have `/stop` and `/skills`. One that can't be used just then says why. If you have a skill with the same name, you get the skill.
 - Send files. They go into the nano's workspace, and the model sees images.
 - Each thing a nano did is one line. Open it for every step.
 - A nano keeps working if you close the tab, and picks up again if the server restarts.
