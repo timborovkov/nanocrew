@@ -40,6 +40,8 @@ if [ -z "${APP_KEY:-}" ]; then
 fi
 
 chown -R nanocrew: storage
+# The search beside it runs as someone else, who has no business in there.
+chmod o-rwx storage
 export SERVER_PORT="${PORT:-8000}"
 
 # With the machine's Docker handed in, nanocrew needs the group its socket belongs to there.
@@ -54,6 +56,17 @@ fi
 
 if [ $# -gt 0 ]; then
     exec setpriv --reuid nanocrew --regid nanocrew "$groups" ./nanocrew "$@"
+fi
+
+# The search that comes with Nanocrew reads what strangers wrote, so it's a user of its own that gets none
+# of the settings here. It waits until Nanocrew opens this pipe. What it prints has the words of searches.
+if [ -n "${BUILT_IN_SEARCH:-}" ]; then
+    mkdir -p "$(dirname "$BUILT_IN_SEARCH")"
+    rm -f "$BUILT_IN_SEARCH"
+    mkfifo --mode 640 "$BUILT_IN_SEARCH"
+    chown nanocrew:searxng "$BUILT_IN_SEARCH"
+    env -i PATH="$PATH" setpriv --reuid searxng --regid searxng --clear-groups --no-new-privs --bounding-set=-all \
+        /opt/searxng/serve.sh "$BUILT_IN_SEARCH" > /dev/null 2>&1 &
 fi
 
 exec setpriv --reuid nanocrew --regid nanocrew "$groups" sh -c './nanocrew migrate --force && exec ./nanocrew serve'

@@ -44,4 +44,4 @@ Install it once per machine. A second folder with the same `compose.yaml` contro
 
 ## Next
 
-Nanos start with a plain computer without internet access. They can already search the web: the words go to [Keenable](https://keenable.ai), a free service, along with your address on the internet. [Web search](web-search.md) says what it keeps, and how to choose another service or turn search off. [Give them more tools, a browser or a desktop](computers.md) when they need it.
+Nanos start with a plain computer without internet access. They can already search the web: Nanocrew comes with a search of its own, which asks Google and DuckDuckGo without saying who asks. [Web search](web-search.md) says what they get, and how to choose another service or turn search off. [Give them more tools, a browser or a desktop](computers.md) when they need it.

@@ -1,0 +1,91 @@
+name: SearXNG update
+
+# Dependabot can't do this one: Dockerfile names SearXNG by its commit, and what that needs is in a list of ours.
+# It matters, because search engines change, and an old SearXNG finds nothing any more.
+on:
+    schedule:
+        - cron: '41 4 * * 2'
+    workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+    group: ${{ github.workflow }}
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    update:
+        name: Open a pull request
+        # Run by hand, it could be on any branch.
+        if: github.ref == 'refs/heads/main'
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        permissions:
+            contents: write
+            pull-requests: write
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
+              with:
+                  enable-cache: false
+
+            - name: Look for a newer one
+              id: update
+              run: |
+                  changed=$(docker/search/update.sh)
+                  echo "${changed:-There's nothing new.}"
+                  read -r old new <<< "$changed" || true
+                  echo "old=$old" >> "$GITHUB_OUTPUT"
+                  echo "new=$new" >> "$GITHUB_OUTPUT"
+
+            - name: Try it
+              id: try
+              if: steps.update.outputs.new
+              run: |
+                  result=$(docker/search/test.sh)
+                  echo "$result"
+                  echo "found=$result" >> "$GITHUB_OUTPUT"
+
+            # The token only comes in once nothing more is downloaded or run.
+            - name: Open the pull request, or bring it up to date
+              if: steps.update.outputs.new
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  OLD: ${{ steps.update.outputs.old }}
+                  NEW: ${{ steps.update.outputs.new }}
+                  FOUND: ${{ steps.try.outputs.found }}
+                  BRANCH: update-searxng
+              run: |
+                  git switch --create "$BRANCH"
+                  git config user.name 'github-actions[bot]'
+                  git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+                  git commit --all --message "Update SearXNG to ${NEW:0:9}"
+                  gh auth setup-git
+                  git push --force origin "$BRANCH"
+
+                  cat > body.md <<EOF
+                  ## What's different
+
+                  The SearXNG in the image is newer: [what changed there](https://github.com/searxng/searxng/compare/$OLD...$NEW). It has been out for five days or more.
+
+                  ## How I checked it
+
+                  \`docker/search/test.sh\` passed: it starts, stops, asks only the search engines the guide names, and can't read what Nanocrew saved.
+
+                  A real search from GitHub's servers: $FOUND Search engines often refuse those, so try one yourself before you merge.
+
+                  CI doesn't start by itself on this pull request. Close and reopen it to start it.
+                  EOF
+
+                  open=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+                  if [[ -n "$open" ]]; then
+                      gh pr edit "$open" --title "Update SearXNG to ${NEW:0:9}" --body-file body.md
+                  else
+                      gh pr create --base main --head "$BRANCH" --title "Update SearXNG to ${NEW:0:9}" --body-file body.md
+                  fi

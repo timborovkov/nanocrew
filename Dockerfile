@@ -14,15 +14,34 @@ RUN apt-get update && apt-get install --yes --no-install-recommends build-essent
 COPY . .
 RUN cargo build --release --locked
 
-FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS app
+# SearXNG, for the search that works from the start. It's a program of its own under the AGPL, unchanged
+# but for its settings, so its licence and where it's from stay with it. docker/search/update.sh changes
+# its version.
+# It would ask git for its version, which isn't there, so the version is written down.
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS search
+RUN apt-get update && apt-get install --yes --no-install-recommends python3 python3-venv
+ADD https://github.com/searxng/searxng.git#83df62b08fba75f8bc54de31e44a105291cbd125 /source
+COPY docker/search/requirements.txt /
+RUN mkdir /opt/searxng \
+    && cd /opt/searxng \
+    && cp --recursive /source/searx /source/LICENSE /source/AUTHORS.rst . \
+    && echo "https://github.com/searxng/searxng/tree/83df62b08fba75f8bc54de31e44a105291cbd125" > SOURCE \
+    && printf '%s = "2026.12.23+83df62b08"\n' VERSION_STRING VERSION_TAG DOCKER_TAG > searx/version_frozen.py \
+    && printf 'GIT_URL = "https://github.com/searxng/searxng"\nGIT_BRANCH = "master"\n' >> searx/version_frozen.py \
+    && python3 -m venv .venv \
+    && .venv/bin/pip install --no-cache-dir --require-hashes --only-binary :all: --requirement /requirements.txt \
+    && .venv/bin/pip uninstall --yes pip \
+    && python3 -m compileall -q searx
+COPY docker/search/settings.yml docker/search/serve.sh /opt/searxng/
+
+# All but Nanocrew itself, so docker/search/test.sh can try the search without compiling it.
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime
 WORKDIR /app
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends ca-certificates \
+    && apt-get install --yes --no-install-recommends ca-certificates python3 \
     && rm -rf /var/lib/apt/lists/*
-RUN useradd --system nanocrew
-COPY --from=server /app/target/release/nanocrew ./
-COPY --from=server /app/resources/views ./resources/views
-COPY --from=frontend /app/public ./public
+RUN useradd --system nanocrew && useradd --system searxng
+COPY --from=search /opt/searxng /opt/searxng
 COPY docker/start.sh ./
 
 ENV APP_NAME=Nanocrew \
@@ -33,10 +52,16 @@ ENV APP_NAME=Nanocrew \
     SESSION_DRIVER=database \
     CACHE_STORE=database \
     QUEUE_CONNECTION=database \
-    SERVER_HOST=0.0.0.0
+    SERVER_HOST=0.0.0.0 \
+    BUILT_IN_SEARCH=/run/search/wanted
 
 # The database, uploads and APP_KEY are in /app/storage, so mount a volume there. It starts out empty.
 CMD ["./start.sh"]
+
+FROM runtime AS app
+COPY --from=server /app/target/release/nanocrew ./
+COPY --from=server /app/resources/views ./resources/views
+COPY --from=frontend /app/public ./public
 
 # For a machine with Docker. compose.yaml hands in that machine's socket.
 FROM app AS docker
