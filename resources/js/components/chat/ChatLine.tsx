@@ -3,21 +3,22 @@ import { Bubble, HiddenRuns } from '@/components/chat/Bubble';
 import type { Actions } from '@/components/chat/Bubble';
 import ExchangeEntry from '@/components/chat/ExchangeEntry';
 import FoldLine from '@/components/chat/FoldLine';
-import HelperLines from '@/components/chat/HelperLines';
+import SubagentLine from '@/components/chat/SubagentLine';
 import TakeoverCard from '@/components/chat/TakeoverCard';
 import ToolBlock from '@/components/chat/ToolBlock';
 import WaitingCard from '@/components/chat/WaitingCard';
 import type { Line } from '@/lib/activity';
 import { wantsTakeover } from '@/lib/screen';
-import { approvalNote, exchangeIn, helpersOf } from '@/lib/teamwork';
-import type { Exchange, Helper, Service } from '@/lib/types';
+import type { Places } from '@/lib/subagents';
+import { approvalNote, exchangeIn } from '@/lib/teamwork';
+import type { Exchange, Service } from '@/lib/types';
 
 interface Props extends Actions {
     line: Line;
     /** The group it's in, where the nano isn't the only one. */
     group?: string;
     exchanges: Exchange[];
-    helpers: Helper[];
+    subagents: Places;
     services: Service[];
     startingComputer: boolean;
     onOpen: (key: string) => void;
@@ -31,7 +32,7 @@ export default function ChatLine({
     nano,
     group,
     exchanges,
-    helpers,
+    subagents,
     services,
     startingComputer,
     onOpen,
@@ -60,14 +61,14 @@ export default function ChatLine({
             return <HiddenRuns {...line.entry} />;
         case 'used': {
             const part = exchangeIn({ ...line.use, kind: 'used' }, exchanges);
-            const split = line.use.tool === 'split_off' ? helpersOf(line.use, helpers) : [];
+            const started = subagents.at.get(line.use.key);
 
             if (part) {
                 return <ExchangeEntry name={line.key} part={part} />;
             }
 
-            return split.length > 0 ? (
-                <HelperLines helpers={split} />
+            return started ? (
+                started.map((subagent) => <SubagentLine key={subagent.id} subagent={subagent} />)
             ) : (
                 <ToolBlock
                     nanoId={nano.id}

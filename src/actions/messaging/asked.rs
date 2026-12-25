@@ -20,7 +20,7 @@ pub enum Part {
 
 /// What a run waits for its owner to say yes to.
 pub async fn questions(run: &Run, nano: &Nano) -> laravel::Result<Vec<Question>> {
-    let Some(nano) = groups::present(nano, run.group_id).await? else {
+    let Some(nano) = groups::present(nano, run.conversation()).await? else {
         return Ok(Vec::new());
     };
     let step = match run.waits_in {

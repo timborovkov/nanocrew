@@ -10,6 +10,7 @@ pub async fn allowed(nano: &Nano) -> laravel::Result<bool> {
     Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::group_id.is_null())
+        .filter(Run::subagent_id.is_null())
         .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running]))
         .exists()
         .await
@@ -19,7 +20,7 @@ pub async fn allowed(nano: &Nano) -> laravel::Result<bool> {
 /// takes them in. Anything else, such as a group, keeps to its task, and leaves the messages that
 /// joined other work alone when it ends.
 pub fn takes_in(run: &Run) -> bool {
-    run.trigger == Trigger::Message
+    run.trigger == Trigger::Message && run.subagent_id.is_none()
 }
 
 /// What a run needs to take in messages while it works.
@@ -60,6 +61,7 @@ pub async fn join(step: PendingStep, nano: &Nano, steering: &Steering) -> larave
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::status.eq(RunStatus::Queued))
         .filter(Run::trigger.eq(Trigger::Message))
+        .filter(Run::subagent_id.is_null())
         // One that's back in the queue has been read, such as after its owner's answer...
         .filter(Run::prompt_saved.eq(false))
         .order_by(Run::id.asc())

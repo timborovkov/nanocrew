@@ -509,8 +509,10 @@ async fn stop(rows: &[&Row], account: &TelegramAccount) -> laravel::Result<()> {
         let mut open = runs::unfinished(vec![nano.id]).await?;
         open.retain(|run| run.status == RunStatus::Running || models::Person::from(run) == person);
         let is_stopped = open.iter().any(|run| match run.status {
+            // What its subagents do for others goes on...
+            _ if run.subagent_id.is_some() => run.group_id.is_none() && models::Person::from(run) == person,
             RunStatus::Waiting => runs::asks_for_owner(run),
-            RunStatus::Queued => run.trigger == Trigger::Message,
+            RunStatus::Queued => matches!(run.trigger, Trigger::Message | Trigger::Answer | Trigger::Report),
             _ => run.group_id.is_none(),
         });
         // It may have asked another nano, and be waiting for the answer...

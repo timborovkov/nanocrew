@@ -12,7 +12,7 @@ use tokio::time::sleep;
 
 use super::docker::{Exit, Process, did_not_start, unavailable};
 use super::starting::{Stage, Start};
-use super::{CommandOutput, Desktop, Entry, Folder, Kind, Page};
+use super::{CommandOutput, Desktop, Entry, Folder, Halt, Kind, Page};
 use crate::models::Brought;
 
 /// Stands in for Docker in tests.
@@ -24,7 +24,10 @@ pub struct Fake {
     files: Mutex<BTreeMap<String, Vec<u8>>>,
     running: AtomicBool,
     interrupted: AtomicBool,
+    interrupted_runs: Mutex<Vec<(u64, Halt)>>,
+    clings_to_runs: AtomicBool,
     finished: Notify,
+    stopped: Notify,
     removals: Arc<tokio::sync::Mutex<()>>,
     starts: Arc<tokio::sync::Mutex<()>>,
     broken: AtomicBool,
@@ -70,8 +73,16 @@ impl Fake {
         lock(&self.commands).push(command.to_owned());
 
         let output = if self.endless {
-            self.finished.notified().await;
-            "finished".to_owned()
+            tokio::select! {
+                () = self.finished.notified() => "finished".to_owned(),
+                () = self.stopped.notified() => {
+                    return Ok(CommandOutput {
+                        exit_code: Some(137),
+                        output: "half of it\n".to_owned(),
+                        truncated: false,
+                    });
+                }
+            }
         } else {
             format!("ran: {command}")
         };
@@ -155,6 +166,25 @@ impl Fake {
     pub fn interrupt(&self) {
         self.set_running(false);
         self.interrupted.store(true, Ordering::Relaxed);
+        self.stopped.notify_waiters();
+    }
+
+    pub fn interrupt_run(&self, run_id: u64, halt: Halt) -> laravel::Result<()> {
+        if self.clings_to_runs.load(Ordering::Relaxed) {
+            return Err(unavailable("nothing more can start there"));
+        }
+
+        lock(&self.interrupted_runs).push((run_id, halt));
+
+        Ok(())
+    }
+
+    pub fn cling_to_runs(&self) {
+        self.clings_to_runs.store(true, Ordering::Relaxed);
+    }
+
+    pub fn interrupted_runs(&self) -> Vec<(u64, Halt)> {
+        lock(&self.interrupted_runs).clone()
     }
 
     pub fn was_interrupted(&self) -> bool {
