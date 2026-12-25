@@ -5,6 +5,7 @@ pub mod desktop;
 pub mod files;
 pub mod goals;
 pub mod lists;
+pub mod meetings;
 pub mod nanos;
 pub mod pages;
 pub mod routines;

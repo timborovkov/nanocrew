@@ -22,8 +22,8 @@ use crate::actions::steering::{self, Steering};
 use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::waiting::{self, Step};
 use crate::actions::{
-    computers, connections, delegation, goals, groups, message_queue, people, subagents, unread_tools, uploads,
-    web_search,
+    computers, connections, delegation, goals, groups, meeting_settings, message_queue, people, subagents,
+    unread_tools, uploads, web_search,
 };
 use crate::ai::memory::Shown;
 use crate::ai::nano_agent::ANSWER_TIME;
@@ -953,6 +953,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let goal = goals::begins(run).await?;
     let in_routine = routine_runs::is_behind(run).await?;
     let can_search = web_search::is_on_for((&*run).into()).await?;
+    let joins_meetings = meeting_settings::for_person((&*run).into()).await?.is_some();
     let agent = || {
         NanoAgent::new(nano.clone(), gate.clone(), browser)
             .connected_to(connections.clone())
@@ -968,6 +969,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .as_subagent(is_subagents)
             .keeping_at(goal.clone())
             .searching(can_search)
+            .joining_meetings(joins_meetings)
     };
     let tools = agent().tools();
     let begin = || {

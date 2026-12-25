@@ -32,6 +32,8 @@ pub mod mail;
 pub mod managed_apps;
 pub mod managing;
 pub mod marks;
+pub mod meeting_settings;
+pub mod meetings;
 pub mod members;
 pub mod memories;
 pub mod mentions;

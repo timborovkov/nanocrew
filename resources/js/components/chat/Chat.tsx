@@ -7,6 +7,7 @@ import Conversation from '@/components/chat/Conversation';
 import DropZone from '@/components/chat/DropZone';
 import GoalCard from '@/components/chat/GoalCard';
 import { KeepAtItButton } from '@/components/chat/KeepAtIt';
+import MeetingCard from '@/components/chat/MeetingCard';
 import MessageQueue from '@/components/chat/MessageQueue';
 import VoiceChatBar, { useTalking } from '@/components/chat/VoiceChatBar';
 import ModelHint from '@/components/models/ModelHint';
@@ -61,6 +62,9 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
             ) : (
                 <>
                     <ModelHint nano={nano} />
+                    {chat.meetings.map((meeting) => (
+                        <MeetingCard key={meeting.id} meeting={meeting} />
+                    ))}
                     {chat.goal && <GoalCard key={chat.goal.id} goal={chat.goal} />}
                     <MessageQueue
                         chat={`/nanos/${nano.id}`}

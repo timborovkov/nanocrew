@@ -398,6 +398,17 @@ export function describeTool(
                 input: text('reason'),
                 output: asText(result.until) ? `Until ${asText(result.until)}` : plain,
             };
+        case 'join_meeting':
+            return {
+                title: `Join a ${asText(result.platform)} meeting`.replace('  ', ' '),
+                input: [text('link'), text('purpose')].filter(Boolean).join('\n\n'),
+                output: result.meeting === undefined ? plain : 'On its way.',
+            };
+        case 'leave_meeting':
+            return {
+                title: 'Leave a meeting',
+                output: result.meeting === undefined ? plain : 'Leaving.',
+            };
         case 'ask_owner':
             return { title: 'Say that it needs you', input: text('question'), output: '' };
         case 'split_off':
