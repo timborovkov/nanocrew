@@ -10,6 +10,7 @@ use tokio::time::timeout;
 
 use crate::actions;
 use crate::models::{PhoneCall, PhoneCallPolicy, User};
+use crate::services::calls::incoming::TO_NANO;
 use crate::services::calls::line::{self, FromPhone};
 use crate::services::calls::talk::Phone;
 
@@ -84,7 +85,13 @@ async fn answer(mut socket: WebSocket) {
 
     let phone = Phone { stream, heard, says };
 
-    if let Err(error) = actions::phone_calls::carry(sid, &call, &token, phone).await {
+    let done = if call == TO_NANO {
+        actions::incoming_calls::carry(&sid, &token, phone).await
+    } else {
+        actions::phone_calls::carry(sid, &call, &token, phone).await
+    };
+
+    if let Err(error) = done {
         laravel::report(error);
     }
 }

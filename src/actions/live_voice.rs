@@ -29,7 +29,7 @@ use crate::models::{
     VoiceChoice,
 };
 use crate::services::feed::{Feed, FeedEvent};
-use crate::services::voice::live::{self, End, News, Note, Page, Role, ToPage};
+use crate::services::voice::live::{self, End, News, Note, Page, Role, ToPage, Way};
 use crate::services::voice::realtime::{self, Session, Setup, Sound};
 
 const CONNECT_FOR: Duration = Duration::from_secs(20);
@@ -170,8 +170,14 @@ pub struct LiveTalks {
     open: Arc<Mutex<Open>>,
 }
 
-/// With a number each, so that one that ends doesn't take the next one off the list.
-type Open = HashMap<u64, (u64, Sender<News>)>;
+type Open = HashMap<u64, Opened>;
+
+struct Opened {
+    /// So that one that ends doesn't take the next one off the list.
+    number: u64,
+    by_phone: bool,
+    news: Sender<News>,
+}
 
 struct Place {
     talks: LiveTalks,
@@ -181,24 +187,34 @@ struct Place {
 
 impl LiveTalks {
     /// Whichever they had before ends.
-    fn begin(&self, person: Person, news: Sender<News>) -> Place {
+    fn begin(&self, person: Person, by_phone: bool, news: Sender<News>) -> Place {
         let mut open = self.lock();
         let before = open.remove(&person.id());
-        let number = before.as_ref().map_or(0, |(number, _)| number + 1);
+        let number = before.as_ref().map_or(0, |before| before.number + 1);
 
-        if let Some((_, before)) = before {
+        if let Some(before) = before {
             // It may just be ending...
-            let _ = before.try_send(News::Stop(
+            let _ = before.news.try_send(News::Stop(
                 "You started another voice chat, so this one ended.".to_owned(),
             ));
         }
 
-        open.insert(person.id(), (number, news));
+        open.insert(person.id(), Opened { number, by_phone, news });
+        drop(open);
 
         Place {
             talks: self.clone(),
             person,
             number,
+        }
+    }
+
+    /// End whatever they have, because they can't call any more.
+    pub fn end_call(&self, person: Person) {
+        if let Some(open) = self.lock().get(&person.id()).filter(|open| open.by_phone) {
+            let _ = open
+                .news
+                .try_send(News::Stop("Calling your nano was turned off.".to_owned()));
         }
     }
 
@@ -213,7 +229,7 @@ impl Drop for Place {
 
         if open
             .get(&self.person.id())
-            .is_some_and(|(number, _)| *number == self.number)
+            .is_some_and(|open| open.number == self.number)
         {
             open.remove(&self.person.id());
         }
@@ -233,6 +249,17 @@ pub struct Talker {
     pub nano: Nano,
     pub model: LiveModel,
     pub provider: Provider,
+    /// They called, so they see nothing. What they ask for is always checked, as with everything that comes over
+    /// the phone network.
+    pub by_phone: bool,
+    /// The longest it may take, if it isn't as long as the model can.
+    pub most: Option<Duration>,
+}
+
+/// Someone who may talk with their nano, and the key for the voice.
+pub struct Caller {
+    talker: Talker,
+    key: String,
 }
 
 /// Connect someone to the voice model until they're done. `told` is where they've just read that their voice goes.
@@ -257,6 +284,65 @@ pub async fn connect(user: User, login: Login, nano: Nano, told: Option<&str>, p
 
     // If they're gone, there's nobody to tell...
     let _ = page.says.send(ToPage::End { problem }).await;
+
+    Ok(())
+}
+
+/// Look whether someone who called can talk, or say why not. They get the model they talk with in the app, if they
+/// picked one.
+pub async fn on_the_phone(
+    user: User,
+    nano: Nano,
+    connection: &ModelConnection,
+    key: String,
+    usual: &str,
+    most: Duration,
+) -> laravel::Result<Result<Caller, String>> {
+    let choice = voice::saved(user.id).await?;
+    let model = choice
+        .filter(|choice| choice.live_connection_id == Some(connection.id))
+        .and_then(|choice| choice.live_model)
+        .unwrap_or_else(|| usual.to_owned());
+
+    if let Some(hold) = spending::before_asking((&user).into(), Some(nano.id), Some(connection.provider)).await? {
+        return Ok(Err(hold.reason().into_owned()));
+    }
+
+    Ok(Ok(Caller {
+        key,
+        talker: Talker {
+            user,
+            login: Login::without_device(),
+            nano,
+            model: LiveModel {
+                id: format!("live/{}/{model}", connection.id),
+                label: connection.provider.label().to_owned(),
+                name: name_of(&model).unwrap_or(&model).to_owned(),
+                model,
+                connection_id: connection.id,
+            },
+            provider: connection.provider,
+            by_phone: true,
+            most: Some(most),
+        },
+    }))
+}
+
+/// Have the nano speak with someone who called, until that's over.
+pub async fn answer(Caller { talker, key }: Caller, phone: &mut Page) -> laravel::Result<()> {
+    let briefing = briefing(&talker).await?;
+    let setup = Setup {
+        model: &talker.model.model,
+        instructions: &briefing,
+        tools: live::tools(),
+        sound: Sound::Phone,
+    };
+
+    if let Ok(Some(session)) = timeout(CONNECT_FOR, realtime::open(&key, &setup)).await {
+        carry(talker, phone, session).await?;
+    }
+
+    let _ = phone.says.send(ToPage::End { problem: None }).await;
 
     Ok(())
 }
@@ -313,6 +399,8 @@ async fn prepare(
             nano,
             model,
             provider,
+            by_phone: false,
+            most: None,
         };
 
         (talker, key)
@@ -320,7 +408,11 @@ async fn prepare(
 }
 
 /// What the voice model has to know before anyone speaks.
-pub async fn briefing(Talker { user, nano, .. }: &Talker) -> laravel::Result<String> {
+pub async fn briefing(
+    Talker {
+        user, nano, by_phone, ..
+    }: &Talker,
+) -> laravel::Result<String> {
     let now = laravel::now()
         .timestamp()
         .to_zoned_datetime(routines::zone(user).await?);
@@ -332,6 +424,7 @@ pub async fn briefing(Talker { user, nano, .. }: &Talker) -> laravel::Result<Str
         person: &user.name,
         now: &now,
         chat: &recent(nano, user.into()).await?,
+        by_phone: *by_phone,
     }))
 }
 
@@ -375,13 +468,17 @@ pub async fn carry<S: AsyncRead + AsyncWrite + Unpin>(
     let (tell, mut news): (_, Receiver<News>) = channel(MOST_NEWS);
     let _place = laravel::resolve::<LiveTalks>()
         .await?
-        .begin((&talker.user).into(), tell.clone());
+        .begin((&talker.user).into(), talker.by_phone, tell.clone());
     let allowed = until_not_allowed(&talker, tell.clone());
+    let way = Way {
+        greets: talker.by_phone,
+        most: talker.most.unwrap_or_else(|| Way::default().most),
+    };
     let (notes, written) = unbounded_channel();
     // Its own task, so that what the database does never holds up the sound...
     let desk = task::spawn(async move { Desk::new(talker, tell).await?.work(written).await });
     let end = tokio::select! {
-        end = live::talk(page, &mut session, &mut news, &notes) => end,
+        end = live::talk(page, &mut session, &mut news, &notes, way) => end,
         failed = allowed => return Err(failed),
     };
     // Nobody reads the news any more, so nothing waits for room there...
@@ -445,7 +542,7 @@ impl Desk {
     async fn new(talker: Talker, news: Sender<News>) -> laravel::Result<Self> {
         Ok(Self {
             person: (&talker.user).into(),
-            outside: approvals::has_outside_content(&talker.nano).await?,
+            outside: talker.by_phone || approvals::has_outside_content(&talker.nano).await?,
             talker,
             news,
             open: Vec::new(),

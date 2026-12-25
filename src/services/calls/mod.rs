@@ -1,6 +1,7 @@
 //! Phone calls through Twilio. The server asks how a call is going, as it does for text messages, and Twilio
 //! only opens the line that the sound goes over.
 
+pub mod incoming;
 pub mod line;
 pub mod live;
 pub mod numbers;
@@ -137,10 +138,18 @@ fn state(call: &Value) -> Option<State> {
 /// What Twilio does once someone answers.
 fn open_line(call: &Outgoing<'_>) -> String {
     format!(
-        r#"<Response><Connect><Stream url="{}"><Parameter name="call" value="{}"/><Parameter name="token" value="{}"/></Stream></Connect></Response>"#,
-        escaped(call.line.as_str()),
-        escaped(call.call),
-        escaped(call.token),
+        "<Response><Connect>{}</Connect></Response>",
+        stream(call.line, call.call, call.token)
+    )
+}
+
+/// The line, and what it shows first.
+fn stream(line: &Url, call: &str, token: &str) -> String {
+    format!(
+        r#"<Stream url="{}"><Parameter name="call" value="{}"/><Parameter name="token" value="{}"/></Stream>"#,
+        escaped(line.as_str()),
+        escaped(call),
+        escaped(token),
     )
 }
 

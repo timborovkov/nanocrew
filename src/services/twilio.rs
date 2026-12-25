@@ -162,6 +162,10 @@ impl Api {
         &self.keys.number
     }
 
+    pub(super) fn token(&self) -> &str {
+        &self.keys.token
+    }
+
     pub(super) async fn get(&self, path: &str, inputs: &[(&str, &str)]) -> Result<Value, Refusal> {
         let address = self.to(path, inputs)?;
 

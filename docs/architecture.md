@@ -132,6 +132,8 @@ A `PhoneCall` is saved before Twilio is asked. `LiveCalls` knows which ones this
 
 `place_call` and `answer_mail` have `Reach::SpeaksFor`, so its owner answers for each call and each mail, in every approval mode.
 
+When someone calls the number, Twilio asks `/api/calls/incoming` what to do, and signs that. `actions::incoming_calls` asks for a code, and then has Twilio open the same line, with a token that this server keeps in memory. `services::calls::incoming::patch` makes the phone look like a page to `services::voice::live`, so a call is an ordinary talk. What it leads to counts as from outside.
+
 ## Voice
 
 - What listens is worked out for every recording: the model someone picked, or else the first of their connections that can. If their pick is gone, nothing listens, because the sound would go to someone they didn't choose.
