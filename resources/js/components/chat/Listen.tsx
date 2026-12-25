@@ -56,7 +56,7 @@ export function PlayButtons({ reading, label }: { reading: Reading; label: strin
     }
 
     return (
-        <span className="flex">
+        <span className="flex" data-reading={isOn || undefined}>
             <span role="status" className="sr-only">
                 {step === 'loading' && 'Loading the sound'}
             </span>

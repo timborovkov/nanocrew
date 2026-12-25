@@ -29,8 +29,12 @@ export default function MessageActions({ text, onReply, place, name }: Props) {
 
     return (
         <div className="chat-actions flex">
-            {place && <PlayButtons reading={{ place, key: name }} label="Read aloud" />}
-            <span className="chat-actions-more flex pointer-coarse:hidden">
+            {place && (
+                <span className="chat-actions-hidden flex">
+                    <PlayButtons reading={{ place, key: name }} label="Read aloud" />
+                </span>
+            )}
+            <span className="chat-actions-hidden flex pointer-coarse:hidden">
                 {onReply && (
                     <Button
                         variant="ghost"

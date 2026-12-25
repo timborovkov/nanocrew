@@ -85,13 +85,13 @@
         }
     }
 
-    /* A mouse finds them beside the message it's on. */
-    .chat-actions-more {
+    /* A mouse finds them beside the message it's on. What's read aloud can always be stopped. */
+    .chat-actions-hidden {
         @apply transition-opacity pointer-fine:opacity-0;
 
         .chat-message:hover &,
-        .chat-actions:focus-within &,
-        &:has([data-result]) {
+        .chat-message:focus-within &,
+        &:has([data-result], [data-reading]) {
             @apply opacity-100;
         }
     }
