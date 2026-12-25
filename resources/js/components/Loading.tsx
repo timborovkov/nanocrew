@@ -11,12 +11,19 @@ interface Props {
 
 /** What a page that's still loading will look like, going by its address. */
 export default function Loading({ path, nano }: Props) {
+    const isChat = /^\/(nanos|groups)\/\d+$/.test(path);
+
     return (
         <div className="flex h-full animate-in flex-col bg-background duration-150 fade-in">
             <p role="status" className="sr-only">
                 Loading
             </p>
-            <div className="app-bar flex shrink-0 items-center gap-3 border-b px-4">
+            <div
+                className={cn(
+                    'app-bar flex shrink-0 items-center gap-3 px-4',
+                    !isChat && 'border-b',
+                )}
+            >
                 {nano ? (
                     <>
                         <Face nano={nano} className="size-8" />
@@ -26,11 +33,7 @@ export default function Loading({ path, nano }: Props) {
                     <Skeleton className="h-4 w-28" />
                 )}
             </div>
-            {/^\/(nanos|groups)\/\d+$/.test(path) ? (
-                <ChatShape />
-            ) : (
-                <LoadingRows className="p-5 md:p-8" />
-            )}
+            {isChat ? <ChatShape /> : <LoadingRows className="p-5 md:p-8" />}
         </div>
     );
 }
@@ -47,21 +50,21 @@ const MESSAGES = [
 function ChatShape() {
     return (
         <>
-            <div className="chat-column flex min-h-0 flex-1 flex-col justify-end gap-4 overflow-hidden pb-4">
+            <div className="chat-column flex min-h-0 flex-1 flex-col justify-end gap-8 overflow-hidden pb-8">
                 {MESSAGES.map(({ width, own, tall }) => (
                     <Skeleton
                         key={width}
                         className={cn(
                             'max-w-(--chat-measure) rounded-3xl',
                             tall ? 'h-28' : 'h-10',
-                            own ? 'self-end bg-accent' : 'bg-chat-nano',
+                            own ? 'self-end bg-accent' : 'bg-chat-nano sm:ml-14',
                             width,
                         )}
                     />
                 ))}
             </div>
             <div className="chat-column pb-4">
-                <Skeleton className="h-13.5 rounded-4xl bg-chat-nano" />
+                <Skeleton className="h-24 rounded-4xl bg-chat-nano" />
             </div>
         </>
     );

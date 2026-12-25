@@ -124,9 +124,9 @@ export default function Timeline({
                 // Takes the focus from the button below, which goes away...
                 tabIndex={-1}
                 data-scroller
-                className="h-full mask-b-from-[calc(100%-1rem)] overflow-y-auto overscroll-contain outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
+                className="h-full mask-y-from-[calc(100%-1rem)] overflow-y-auto overscroll-contain outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
             >
-                <div ref={content} className="chat-column pt-5 pb-3">
+                <div ref={content} className="chat-column pt-6 pb-8">
                     <div
                         data-faces={faces || undefined}
                         data-live={live || undefined}

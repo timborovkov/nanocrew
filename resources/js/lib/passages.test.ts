@@ -5,10 +5,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
-import { splitIntoBubbles } from '@/lib/bubbles';
+import { splitIntoPassages } from '@/lib/passages';
 
-/** What's in each bubble, by the tags at its top. */
-function bubbles(markdown: string): string[] {
+/** What's in each passage, by the tags at its top. */
+function passages(markdown: string): string[] {
     const tops: string[] = [];
     const list = () => (tree: { children: { children: { tagName?: string }[] }[] }) => {
         for (const { children } of tree.children) {
@@ -19,7 +19,7 @@ function bubbles(markdown: string): string[] {
     renderToStaticMarkup(
         createElement(
             ReactMarkdown,
-            { remarkPlugins: [remarkGfm], rehypePlugins: [splitIntoBubbles, list] },
+            { remarkPlugins: [remarkGfm], rehypePlugins: [splitIntoPassages, list] },
             markdown,
         ),
     );
@@ -27,7 +27,7 @@ function bubbles(markdown: string): string[] {
     return tops;
 }
 
-describe('splitIntoBubbles', () => {
+describe('splitIntoPassages', () => {
     test.each([
         ['gives each paragraph its own', 'One.\n\nTwo.\n\nThree.', ['p', 'p', 'p']],
         ['keeps lines of one paragraph together', 'One.\nStill one.', ['p']],
@@ -38,12 +38,12 @@ describe('splitIntoBubbles', () => {
         ['keeps a heading with what follows', '# A\n\n## B\n\nText.\n\nMore.', ['h1 h2 p', 'p']],
         ['splits at a line instead of drawing it', 'One.\n\n---\n\n- a', ['p', 'ul']],
     ])('%s', (_, markdown, expected) => {
-        expect(bubbles(markdown)).toEqual(expected);
+        expect(passages(markdown)).toEqual(expected);
     });
 
     test('keeps a message that is only a line', () => {
         const html = renderToStaticMarkup(
-            createElement(ReactMarkdown, { rehypePlugins: [splitIntoBubbles] }, '---'),
+            createElement(ReactMarkdown, { rehypePlugins: [splitIntoPassages] }, '---'),
         );
 
         expect(html).toBe('<hr/>');
@@ -51,23 +51,14 @@ describe('splitIntoBubbles', () => {
 
     test('still shows HTML as text', () => {
         const html = renderToStaticMarkup(
-            createElement(ReactMarkdown, { rehypePlugins: [splitIntoBubbles] }, '<b>hi</b>\n\nBye'),
+            createElement(
+                ReactMarkdown,
+                { rehypePlugins: [splitIntoPassages] },
+                '<b>hi</b>\n\nBye',
+            ),
         );
 
         expect(html).not.toContain('<b>');
         expect(html).toContain('&lt;b&gt;');
-    });
-
-    test.each([
-        ['One.\n\nTwo.\n\n- a\n- b\n\nThree.', false],
-        ['One.\n\nTwo.\n\nThree.\n\nFour.', true],
-        ['# Title\n\nText', true],
-        ['Look:\n\n```\ncode\n```', true],
-    ])('only leaves out the bubbles where there’s something to read: %j', (markdown, isPlain) => {
-        const html = renderToStaticMarkup(
-            createElement(ReactMarkdown, { rehypePlugins: [splitIntoBubbles] }, markdown),
-        );
-
-        expect(html.includes('bubble-plain')).toBe(isPlain);
     });
 });

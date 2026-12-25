@@ -2,7 +2,6 @@ import type { ReactNode } from 'react';
 
 import MessageActions from '@/components/chat/MessageActions';
 import { ListenNote } from '@/components/chat/Listen';
-import { tint } from '@/lib/colors';
 import { messageId } from '@/lib/jump';
 import { cn } from '@/lib/utils';
 
@@ -13,7 +12,7 @@ interface Props {
     from: 'nano' | 'owner' | 'peer';
     /** What a screen reader calls it, when that isn't plain from the side it's on. */
     label?: string;
-    /** What copying it gives, all of it, however many bubbles it's shown in. */
+    /** What copying it gives, all of it, however many parts it's shown in. */
     text: string;
     /** Whether it starts a row of messages, apart from what's above it. */
     first?: boolean;
@@ -27,19 +26,17 @@ interface Props {
     noteLater?: boolean;
     /** Whether it just came, so it moves into its place. */
     isNew?: boolean;
-    /** The colour of the nano that says it, where there are several. */
-    color?: string;
     /** Left out where it can't be answered. */
     onReply?: () => void;
     /** Where it can be read aloud from, such as `/nanos/1`. Left out where that makes no sense. */
     place?: string;
-    /** One or more elements with the class `bubble`. */
+    /** One or more elements with the class `bubble`, or `passage` for a nano's. */
     children: ReactNode;
 }
 
 /**
- * One message, on the side of whoever wrote it. `chat.css` joins the corners of messages in a row and
- * sets the space between them, going by `data-from`.
+ * One message, on the side of whoever wrote it. `chat.css` gives it its look and the space around
+ * it, going by `data-from`.
  */
 export default function Message({
     name,
@@ -52,7 +49,6 @@ export default function Message({
     note,
     noteLater = false,
     isNew = false,
-    color,
     onReply,
     place,
     children,
@@ -68,12 +64,7 @@ export default function Message({
             data-first={first || undefined}
             data-enter={isNew || undefined}
             data-aloud={place !== undefined || undefined}
-            style={color ? tint(color) : undefined}
-            className={cn(
-                'chat-message group/message',
-                isOwn && 'self-end',
-                color && 'tinted-words',
-            )}
+            className={cn('chat-message group/message', isOwn && 'self-end')}
         >
             {heading && (
                 <p

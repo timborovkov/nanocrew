@@ -40,7 +40,10 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     useKeptFocus(isCovered);
 
     return (
-        <div style={nano && tint(nano.color)} className={cn('app-screen', nano && 'tinted')}>
+        <div
+            style={nano && tint(nano.color)}
+            className={cn('app-screen md:bg-sidebar', nano && 'tinted')}
+        >
             <AppNotice />
             <div className="app-body">
                 <Sidebar
@@ -52,7 +55,9 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                 />
                 <main
                     className={cn(
-                        'relative min-w-0 flex-1 pr-(--safe-right) pb-(--safe-bottom) max-md:pl-(--safe-left)',
+                        'relative min-w-0 flex-1 bg-background pr-(--safe-right) pb-(--safe-bottom) max-md:pl-(--safe-left)',
+                        // A sheet of its own, on the ground the sidebar is on...
+                        'md:my-2 md:mr-2 md:overflow-hidden md:rounded-2xl md:border',
                         isHome && 'hidden md:block',
                     )}
                 >

@@ -38,7 +38,7 @@ interface Props {
     outgoing?: Outgoing;
 }
 
-const SPEAKER = 'flex max-w-full items-center gap-2 text-body font-medium';
+const SPEAKER = 'relative flex max-w-full items-center gap-2 text-body font-medium';
 
 export default function GroupConversation({ group, chat, services, scroller, outgoing }: Props) {
     const { members, teamwork, subagents, runs } = chat;
@@ -81,7 +81,7 @@ export default function GroupConversation({ group, chat, services, scroller, out
                 {line.kind === 'said' && <DayHeading text={headings.get(line.key)} />}
                 {name && isNew && (
                     <p data-from="speaker" className={SPEAKER}>
-                        <Speaker face={member} name={name} />
+                        <Speaker beside face={member} name={name} />
                     </p>
                 )}
                 <ChatLine
@@ -89,7 +89,7 @@ export default function GroupConversation({ group, chat, services, scroller, out
                     first={first.has(line.key)}
                     // What it wrote on its way to an answer isn't the group's...
                     place={member && line.key.startsWith('message-') ? place : undefined}
-                    nano={{ id: id ?? 0, name: name ?? '', color: member?.color }}
+                    nano={{ id: id ?? 0, name: name ?? '' }}
                     group={group.name}
                     exchanges={teamwork.exchanges}
                     subagents={places}
@@ -109,6 +109,7 @@ export default function GroupConversation({ group, chat, services, scroller, out
         <Timeline
             scroller={scroller}
             starting={outgoing !== undefined}
+            faces
             notice={passed && <CardLink card={passed} count={own.length} scroller={scroller} />}
         >
             {lines.map((line, index) => (
@@ -117,7 +118,7 @@ export default function GroupConversation({ group, chat, services, scroller, out
             {outgoing && <JustSent outgoing={outgoing} day={headings.get(outgoing.key)} />}
             {thinking(members, entries).map((member) => (
                 <p key={member.id} data-from="speaker" data-enter className={SPEAKER}>
-                    <Speaker face={member} name={`${member.name} is working`} busy />
+                    <Speaker beside face={member} name={`${member.name} is working`} busy />
                 </p>
             ))}
             {places.loose.map((subagent) => (
@@ -126,7 +127,7 @@ export default function GroupConversation({ group, chat, services, scroller, out
                         .filter(({ id }) => id === subagent.nano_id)
                         .map((member) => (
                             <p key={member.id} data-from="speaker" className={SPEAKER}>
-                                <Speaker face={member} name={member.name} />
+                                <Speaker beside face={member} name={member.name} />
                             </p>
                         ))}
                     <SubagentLine subagent={subagent} />

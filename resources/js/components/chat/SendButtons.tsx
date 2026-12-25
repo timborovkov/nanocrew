@@ -15,7 +15,7 @@ interface Props {
 }
 
 const LOOK =
-    'rounded-full bg-chat-user text-chat-user-foreground hover:bg-chat-user transition-transform not-disabled:hover:scale-105 not-disabled:active:scale-90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100';
+    'rounded-full bg-primary text-primary-foreground hover:bg-primary transition-transform not-disabled:hover:scale-105 not-disabled:active:scale-90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100';
 
 /** An arrow sends. While there's work going on, words say whether it goes now or waits. */
 export default function SendButtons({ message, working, canQueue, onSend, onTalk }: Props) {
