@@ -170,7 +170,12 @@ async function tell(camera: Camera) {
     await allow(mara, nanos.Scout);
     await allow(mara, nanos.Scout);
     const phone = { width: 390, phone: true };
-    const height = await camera.openChat(`/nanos/${nanos.Scout}`, ASKED.order, phone);
+    // They're shown side by side, so both are as high as the longer chat needs.
+    const height = Math.max(
+        await camera.openChat(`/nanos/${nanos.Pip}`, 'Today', phone),
+        await camera.openChat(`/nanos/${nanos.Scout}`, ASKED.order, phone),
+    );
+    await camera.open(`/nanos/${nanos.Scout}`, { ...phone, height });
     await camera.take('phone-approval');
     await camera.open(`/nanos/${nanos.Pip}`, { ...phone, height });
     await camera.take('phone-chat');
