@@ -125,7 +125,7 @@ function Step({ line, nano, services }: StepProps) {
                 text={line.entry.text}
                 heading={<Speaker face={nano} name={nano.name} />}
             >
-                <Markdown inBubbles text={line.entry.text} />
+                <Markdown inPassages text={line.entry.text} />
             </Message>
         );
     }
@@ -159,7 +159,7 @@ function Result({ subagent }: { subagent: OpenedSubagent }) {
         <>
             {result && (
                 <Message name={`subagent-${id}`} from="nano" label="What it said" text={result}>
-                    <Markdown inBubbles text={result} />
+                    <Markdown inPassages text={result} />
                 </Message>
             )}
             {why && <p className="chat-note">{why}</p>}

@@ -133,7 +133,7 @@ export function ListenNote({ place, name }: Props) {
 
 export function ListenProblem({ playing: { problem, inSettings } }: { playing: Playing }) {
     return (
-        <p role="alert" className="mt-1 px-1 text-body-sm wrap-anywhere">
+        <p role="alert" className="chat-below mt-1 px-1 text-body-sm wrap-anywhere">
             {problem}{' '}
             {inSettings && (
                 <Link href="/settings/voice" className="text-link hover:underline">

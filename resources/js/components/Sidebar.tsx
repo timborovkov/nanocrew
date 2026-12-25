@@ -53,13 +53,7 @@ export default function Sidebar({ path, className }: Props) {
     const nanoId = path.match(/^\/nanos\/(\d+)$/)?.[1];
 
     return (
-        <nav
-            aria-label="Your crew"
-            className={cn(
-                'flex min-h-0 flex-col border-r border-sidebar-border bg-sidebar',
-                className,
-            )}
-        >
+        <nav aria-label="Your crew" className={cn('flex min-h-0 flex-col bg-sidebar', className)}>
             <header className="flex items-center gap-1 px-3 pt-[calc(0.75rem+var(--safe-top))] pb-2">
                 <Link
                     href="/"

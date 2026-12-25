@@ -11,7 +11,7 @@ import type { Outgoing } from '@/lib/drafts';
 import type { HiddenRuns as Hidden, Nano, Quote, Said, SentFile } from '@/lib/types';
 
 export interface Actions {
-    nano: Pick<Nano, 'id' | 'name'> & { color?: string };
+    nano: Pick<Nano, 'id' | 'name'>;
     /** Left out where messages can't be answered. */
     onReply?: (
         message: Pick<Said, 'key' | 'by' | 'writer' | 'text' | 'files' | 'forwarded'>,
@@ -55,7 +55,6 @@ export function Bubble({ entry, author, ...actions }: BubbleProps) {
             <Message
                 name={key}
                 from="nano"
-                color={author ? actions.nano.color : undefined}
                 isNew
                 label={author && `Message from ${author}`}
                 text={text}
@@ -64,7 +63,9 @@ export function Bubble({ entry, author, ...actions }: BubbleProps) {
                 onReply={at && onReply ? () => onReply(entry) : undefined}
                 place={readableIn(actions.place, entry)}
             >
-                {(text || files.length === 0) && <Markdown inBubbles text={text} streaming={!at} />}
+                {(text || files.length === 0) && (
+                    <Markdown inPassages text={text} streaming={!at} />
+                )}
                 {files.length > 0 && <Files files={files} />}
             </Message>
         );

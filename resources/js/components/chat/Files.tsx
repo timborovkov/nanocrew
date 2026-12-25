@@ -30,7 +30,7 @@ function File({ name, size, image, href }: SentFile) {
     // Still on its way, so there's nothing to open yet...
     if (href === '') {
         return (
-            <span className="flex items-center gap-2 rounded-2xl bg-chat-user px-3 py-2 text-body text-chat-user-foreground">
+            <span className="flex items-center gap-2 rounded-3xl bg-chat-user px-4 py-2.5 text-body text-chat-user-foreground">
                 <PaperclipIcon className="size-4 shrink-0" />
                 <span className="truncate">{name}</span>
                 <span className="shrink-0">{fileSize(size)}</span>
@@ -40,7 +40,7 @@ function File({ name, size, image, href }: SentFile) {
 
     if (!href) {
         return (
-            <span className="flex items-center gap-2 rounded-2xl bg-chat-nano px-3 py-2 text-body text-muted-foreground">
+            <span className="flex items-center gap-2 rounded-3xl bg-chat-nano px-4 py-2.5 text-body text-muted-foreground">
                 <PaperclipIcon className="size-4 shrink-0" />
                 <span className="truncate">{name}</span>
                 <span className="shrink-0">No longer kept here</span>
@@ -53,17 +53,17 @@ function File({ name, size, image, href }: SentFile) {
             href={href}
             target={image ? '_blank' : undefined}
             rel="noreferrer"
-            className="block rounded-2xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="block rounded-3xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
         >
             {image ? (
                 <img
                     src={href}
                     alt={name}
                     loading="lazy"
-                    className="h-40 max-w-full rounded-2xl bg-chat-nano object-cover"
+                    className="h-40 max-w-full rounded-3xl bg-chat-nano object-cover"
                 />
             ) : (
-                <span className="flex items-center gap-2 rounded-2xl bg-chat-nano px-3 py-2 text-body hover:underline">
+                <span className="flex items-center gap-2 rounded-3xl bg-chat-nano px-4 py-2.5 text-body hover:underline">
                     <PaperclipIcon className="size-4 shrink-0 text-muted-foreground" />
                     <span className="truncate">{name}</span>
                     <span className="shrink-0 text-muted-foreground">{fileSize(size)}</span>

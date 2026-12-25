@@ -18,11 +18,11 @@ export default function FoldLine({ text, open, onToggle }: Props) {
                 onClick={onToggle}
                 className="-mx-1.5 flex max-w-[calc(100%+0.75rem)] gap-2 rounded-md px-1.5 text-start outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2.75"
             >
-                <ListIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                <ListIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
                 <span className="tabular-nums">{text}</span>
                 <ChevronRightIcon
                     aria-hidden="true"
-                    className={cn('mt-0.5 -ml-1 size-3.5 shrink-0', open && 'rotate-90')}
+                    className={cn('mt-0.75 -ml-1 size-3.5 shrink-0', open && 'rotate-90')}
                 />
             </button>
         </div>

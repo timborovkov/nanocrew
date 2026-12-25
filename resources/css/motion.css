@@ -74,7 +74,7 @@
     }
 
     /* Each next paragraph of a reply that's being written. */
-    [data-enter] .bubble:not(:first-child) {
+    [data-enter] .passage:not(:first-child) {
         transition:
             opacity 180ms ease-out,
             translate 420ms var(--spring);

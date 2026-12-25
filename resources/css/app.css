@@ -107,7 +107,7 @@
 /* An iPhone zooms in on a field with smaller words than this, and stays there. */
 @media (pointer: coarse) {
     input,
-    textarea,
+    textarea:not(.text-body-lg),
     select {
         font-size: 1rem;
     }
