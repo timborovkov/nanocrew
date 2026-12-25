@@ -96,6 +96,8 @@ const ROUTES: &[(&str, Who)] = &[
     ("PUT /nanos/{nano}/computer", Members),
     ("DELETE /nanos/{nano}/computer", Members),
     ("POST /nanos/{nano}/computer/files", Members),
+    ("PUT /nanos/{nano}/tailnet", Members),
+    ("DELETE /nanos/{nano}/tailnet", Members),
     ("GET /nanos/{nano}/files", Members),
     ("POST /nanos/{nano}/files", Members),
     ("DELETE /nanos/{nano}/files", Members),

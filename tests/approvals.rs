@@ -543,6 +543,32 @@ async fn auto_runs_what_the_checking_model_passes(app: Application) -> laravel::
     Ok(())
 }
 
+#[laravel::test]
+async fn the_checking_model_hears_which_commands_can_reach_real_machines(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (owner, nano) = nano(ApprovalMode::Auto).await?;
+    sandbox.start(&nano.sandbox).await?;
+    let is_told = |prompt: &str| prompt.contains("connected to someone's own network");
+    let ask = async || {
+        let fake = ai::fake()
+            .script::<NanoAgent>([command("ssh shop df -h")])
+            .script::<Reviewer>([Reply::text(PASS)])
+            .script::<NanoAgent>([Reply::text("Done.")]);
+        say(&nano, "Is the disk of shop full?").await?;
+
+        Ok::<_, laravel::Error>(fake)
+    };
+
+    ask()
+        .await?
+        .assert_prompted::<Reviewer>(|prompt| !is_told(&prompt.text));
+
+    sandbox.note_tailnet(&nano.sandbox, Some(owner.id)).await?;
+    ask().await?.assert_prompted::<Reviewer>(|prompt| is_told(&prompt.text));
+
+    Ok(())
+}
+
 /// A nano sets up "List my files" in the chat, after `first`, and then it runs by itself.
 async fn chat_made(app: &Application, first: Option<Reply>) -> laravel::Result<(Nano, Routine, ai::AiFake)> {
     let (_, nano) = nano(ApprovalMode::Auto).await?;

@@ -8,6 +8,7 @@ import FilesFromBefore from '@/components/computer/FilesFromBefore';
 import FileBrowser from '@/components/computer/FileBrowser';
 import type { Place } from '@/components/computer/FileBrowser';
 import Screens from '@/components/computer/Screens';
+import Tailscale from '@/components/computer/Tailscale';
 import { Spinner } from '@/components/ui/spinner';
 import { useLiveProp } from '@/lib/feed';
 import type { Computer, Nano } from '@/lib/types';
@@ -158,6 +159,14 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
                         nano={nano}
                         before={computer.before}
                         busy={busy}
+                        visit={visit}
+                    />
+                )}
+                {computer.tailnet && !archived && (
+                    <Tailscale
+                        nano={nano}
+                        tailnet={computer.tailnet}
+                        disabled={busy || starting}
                         visit={visit}
                     />
                 )}

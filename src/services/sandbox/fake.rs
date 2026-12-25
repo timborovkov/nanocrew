@@ -13,6 +13,7 @@ use tokio::time::sleep;
 use super::carrying::Download;
 use super::docker::{Exit, Process, did_not_start, unavailable};
 use super::starting::{Stage, Start};
+use super::tailnet::{Joined, NotJoined, Tailnet};
 use super::{CommandOutput, Desktop, Entry, Folder, Halt, Kind, Page};
 use crate::models::Brought;
 
@@ -62,6 +63,7 @@ pub struct Fake {
     desktop: Mutex<Desktop>,
     desktop_open: AtomicBool,
     done_on_desktop: Mutex<Vec<super::Action>>,
+    tailnet: Mutex<Option<String>>,
 }
 
 impl Fake {
@@ -208,6 +210,33 @@ impl Fake {
         // Either way, nothing is open on it...
         self.desktop_open.store(false, Ordering::Relaxed);
         self.running.store(running, Ordering::Relaxed);
+    }
+
+    /// Takes any key that doesn't say what's wrong with it.
+    pub fn join_tailnet(&self, device: &str, key: &str) -> Result<Joined, NotJoined> {
+        if key.contains("used") {
+            return Err(NotJoined::BadKey);
+        }
+
+        if key.contains("untagged") {
+            return Err(NotJoined::NoTag);
+        }
+
+        *lock(&self.tailnet) = Some(device.to_owned());
+
+        Ok(Joined {
+            name: device.to_owned(),
+        })
+    }
+
+    pub fn leave_tailnet(&self) {
+        *lock(&self.tailnet) = None;
+    }
+
+    pub fn tailnet(&self) -> Tailnet {
+        let name = lock(&self.tailnet).clone();
+
+        name.map_or(Tailnet::Lost, |name| Tailnet::On { name })
     }
 
     pub fn is_running(&self) -> bool {

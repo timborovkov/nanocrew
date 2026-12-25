@@ -17,8 +17,8 @@ use crate::http::handlers::{
     routine_owners, routine_runs, routine_webhooks, routines, screens, screenshots, search_settings, sent_messages,
     sessions, settings, shared_memories, shares, skill_imports, skill_settings, skill_updates, skill_vouches, skills,
     space_invites, space_members, spaces, spending_limits, sso_accounts, sso_confirmations, sso_logins, sso_settings,
-    starter_skills, stops, subagent_stops, task_comments, task_moves, tasks, telegram_accounts, telegram_bots,
-    telegram_codes, timezones, uploads, usage, voice_settings, vouches, waiting_mails, watches,
+    starter_skills, stops, subagent_stops, tailnets, task_comments, task_moves, tasks, telegram_accounts,
+    telegram_bots, telegram_codes, timezones, uploads, usage, voice_settings, vouches, waiting_mails, watches,
 };
 use crate::http::middleware::{
     limit_challenges, limit_confirmations, limit_pictures, limit_visits, refuse_nanos_browser,
@@ -125,6 +125,12 @@ pub fn routes(route: &mut Router) {
             .delete("/nanos/{nano}/computer", computers::destroy)
             .middleware(Timeout::after(2.minutes()));
         route.post("/nanos/{nano}/computer/files", old_files::store);
+        route
+            .put("/nanos/{nano}/tailnet", tailnets::update)
+            .middleware(Timeout::after(5.minutes()));
+        route
+            .delete("/nanos/{nano}/tailnet", tailnets::destroy)
+            .middleware(Timeout::after(5.minutes()));
         route.get("/nanos/{nano}/files", files::show);
         route
             .post("/nanos/{nano}/files", files::store)
