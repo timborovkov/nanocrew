@@ -81,7 +81,11 @@ export default function TelegramBot({ bot, webhookPossible }: Props) {
                     onChange={(webhook) => setData('webhook', webhook)}
                 />
                 <div className="flex flex-wrap gap-2">
-                    <Button type="submit" disabled={processing}>
+                    <Button
+                        type="submit"
+                        variant={bot ? 'outline' : 'default'}
+                        disabled={processing}
+                    >
                         Save
                     </Button>
                     {bot && (

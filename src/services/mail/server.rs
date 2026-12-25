@@ -61,6 +61,8 @@ pub enum Trouble {
     Later,
     /// What it says makes no sense.
     Confused,
+    /// It sends more than fits, so nothing after that can be read either.
+    TooLarge,
 }
 
 impl fmt::Display for Trouble {
@@ -79,6 +81,7 @@ impl fmt::Display for Trouble {
             Self::Refused => "The server didn’t accept this.",
             Self::Later => "The server says to try again later.",
             Self::Confused => "What answers there isn’t the right kind of mail server. Check the port.",
+            Self::TooLarge => "The server sent more than it was asked for.",
         })
     }
 }

@@ -48,6 +48,24 @@ describe('for a connected tool', () => {
         expect(question([asked('gone__find')], [notes])).toBe('Use “Find” on gone?');
     });
 
+    test('an email is asked about as one, unless its tool is new', () => {
+        const email = (tool: string) => ({
+            ...asked(tool),
+            arguments: { to: 'bo@example.org', subject: 'Lunch', body: 'Hi' },
+        });
+        const unseen = { ...notes, to_review: { notes__send_email: 'new' as const } };
+
+        expect(question([email('notes__send_email')], [notes])).toBe(
+            'Send this email with My notes?',
+        );
+        expect(question([email('notes__create_draft')], [notes])).toBe(
+            'Save this draft with My notes?',
+        );
+        expect(question([email('notes__send_email')], [unseen])).toBe(
+            'Use “Send email” on My notes?',
+        );
+    });
+
     test('“Always allow” says exactly which tool it covers', () => {
         const { name, scope } = offered({ kind: 'connected', value: 'notes__find_page' }, [notes]);
 

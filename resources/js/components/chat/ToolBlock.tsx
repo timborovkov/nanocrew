@@ -23,6 +23,7 @@ import type { LucideIcon } from 'lucide-react';
 import ArtifactCard from '@/components/artifacts/ArtifactCard';
 import OfferCard from '@/components/chat/OfferCard';
 import Sources from '@/components/chat/Sources';
+import EmailInput from '@/components/chat/EmailInput';
 import ToolInput from '@/components/chat/ToolInput';
 import ToolLine, { ToolStatus, ToolText } from '@/components/chat/ToolLine';
 import Screenshot from '@/components/Screenshot';
@@ -119,7 +120,7 @@ export default function ToolBlock(props: Props) {
 
 function Call({ nanoId, use, services, asked, held, working, startingComputer, onOpen }: Props) {
     const view = describeTool(use, services, asked);
-    const icon = view.call ? PlugIcon : (ICONS[use.tool] ?? WrenchIcon);
+    const icon = view.call || view.email ? PlugIcon : (ICONS[use.tool] ?? WrenchIcon);
     const isWaiting = Boolean(asked) || held;
     const note = isWaiting ? undefined : shortNote(use);
 
@@ -127,15 +128,14 @@ function Call({ nanoId, use, services, asked, held, working, startingComputer, o
         return <ToolLine icon={icon} title={note} onOpen={onOpen} />;
     }
 
-    const { title, command, input, output, screenshot, sources } = view;
-    const lines = lineCount(input ?? '');
-    const hasDetails = [input, output, screenshot, sources].some(Boolean);
+    const { command, input, email, output, screenshot, sources } = view;
+    const hasDetails = [input, email, output, screenshot, sources].some(Boolean);
 
     return (
         <ToolLine
             icon={icon}
             logo={logoOf(view.app)}
-            title={lines ? `${title} (${lines})` : title}
+            title={titleOf(view)}
             code={command}
             detail={isWaiting ? view.call : undefined}
             pinned={isWaiting}
@@ -162,6 +162,13 @@ function Call({ nanoId, use, services, asked, held, working, startingComputer, o
     );
 }
 
+/** What it does, and how long what goes in is if that doesn't fit on screen. */
+function titleOf({ title, email, input = '' }: ToolView): string {
+    const lines = lineCount(email?.text ?? input);
+
+    return lines ? `${title} (${lines})` : title;
+}
+
 interface DetailsProps {
     nanoId: number;
     view: ToolView;
@@ -170,12 +177,14 @@ interface DetailsProps {
 
 /** What went in and what came out. */
 function Details({ nanoId, view, waiting }: DetailsProps) {
-    const { input, inputLanguage, output, outputLanguage, screenshot, sources } = view;
+    const { input, inputLanguage, email, output, outputLanguage, screenshot, sources } = view;
 
     return (
         <>
+            {email && <EmailInput email={email} more={input} />}
             {/* What waits for an answer stays plain. A colour can make part of it look harmless. */}
             {input &&
+                !email &&
                 (waiting ? (
                     <ToolInput text={input} />
                 ) : (
