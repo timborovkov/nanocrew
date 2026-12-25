@@ -58,6 +58,7 @@ test('a nano with its own model needs no main one', () => {
         written_by_nano: null,
         text_version: '',
         manages: true,
+        mail: null,
         color: '#4a5fd0',
         picture: null,
         glyph: 1,

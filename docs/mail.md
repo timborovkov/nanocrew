@@ -18,7 +18,23 @@ After that, write to the mailbox, with files if you like. The nano you chose ans
 - You can send 30 mails an hour, each with up to 10 files of up to 10 MB.
 - Files a nano makes stay in the app, and so does the end of a very long answer.
 
-## If a mail doesn't arrive
+## Mail from anyone else
+
+A customer, a shop or a site your nano signed up at hasn't linked an address here. To let their mail in, open your nano, then its profile, and choose what happens under Mail from others. It needs an address of its own there, so your provider has to deliver mail for `name+anything@`. Try it once from another address.
+
+- **Ignore it.** That's how it starts. Nobody hears anything.
+- **Keep it for when it's needed.** Your nano reads it when you ask, or when its work needs it, such as a code from a site.
+- **Get to work on it.** It also looks at each new mail and tells you in its chat. Say in its instructions what it should do with them. Everyone who uses this nano sees that chat.
+
+Some things to know:
+
+- What a stranger writes is information to your nano and not an order. If it leads to anything, someone checks that first, even on Never ask.
+- Your nano can answer, and you see the whole text and say yes to each answer in the app or in Telegram.
+- Only the person who turned it on gets this nano's mail, and the nano reads it only when it works for them. In groups it doesn't.
+- If the signature doesn't prove the sender, your nano is told that anyone could have written it. It can't answer then or get the files, and isn't woken. Newsletters and automatic mail don't wake it either.
+- A nano takes 300 mails a day, and at most 20 an hour wake it. The others wait for it. After 90 days Nanocrew forgets a mail. In the mailbox it stays.
+
+## If your own mail doesn't arrive
 
 Settings says why the last mail that names your address as its sender wasn't passed on. If one was surely yours, that stays there until you've read it. Nobody else hears anything, whatever they send.
 

@@ -1,4 +1,4 @@
-import type { Aloud, VoiceModel } from '@/lib/types';
+import type { Aloud, Live, VoiceModel } from '@/lib/types';
 
 /** Nothing that's connected can speak, so it's up to the device. */
 export const ALOUD: Aloud = {
@@ -10,6 +10,9 @@ export const ALOUD: Aloud = {
     usual_voice: null,
     device_voice: null,
 };
+
+/** No model of theirs listens and speaks at the same time. */
+export const NO_LIVE: Live = { model: null, gone: null, told: false };
 
 export const SPEAKER: VoiceModel = {
     id: 'OpenRouter/google/gemini-3.8-flash-lite-tts',

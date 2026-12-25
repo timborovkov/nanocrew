@@ -11,7 +11,9 @@ use super::{nano_pictures, welcome};
 use crate::actions::devices::Login;
 use crate::actions::nanos::{Edit, Profile};
 use crate::actions::{self, page_lists, pages, spaces};
-use crate::models::{self, ApprovalMode, COLOR, Nano, NanoPolicy, Notify, PICTURES, PagePolicy, PageRevision, User};
+use crate::models::{
+    self, ApprovalMode, COLOR, FromOthers, Nano, NanoPolicy, Notify, PICTURES, PagePolicy, PageRevision, User,
+};
 use crate::services::feed::Feed;
 use crate::services::sandbox::Sandbox;
 
@@ -58,6 +60,8 @@ pub struct EditNano {
     pub notify: Sometimes<Notify>,
     /// Whether it can make other nanos and change them.
     pub manages: Sometimes<bool>,
+    /// What happens to mail from people who haven't linked their address.
+    pub mail: Sometimes<FromOthers>,
     /// What `Nano::text_version` was when they said that all of what a nano wrote looks right.
     pub looks_right: Sometimes<String>,
     /// What reads its answers to them, or null for the voice they picked for every nano.
@@ -328,6 +332,10 @@ pub async fn update(
 
             if let Some(notify) = input.notify.present() {
                 actions::nano_choices::set_notify(&nano, &user, *notify).await?;
+            }
+
+            if let Some(mode) = input.mail.present() {
+                actions::mail::others::set(&nano, (&user).into(), *mode).await?;
             }
 
             if let Some(voice) = input.voice.present() {

@@ -4,7 +4,14 @@ import { subagentStatus } from '@/lib/subagents';
 import type { Card, Chat, Draft, Entry, Said, ToolUse } from '@/lib/types';
 
 /** What Nanocrew says itself, so that the nano goes on. */
-const BY_ITSELF = new Set<Said['trigger']>(['call', 'command', 'goal', 'meeting', 'recovery']);
+const BY_ITSELF = new Set<Said['trigger']>([
+    'call',
+    'command',
+    'goal',
+    'inbox',
+    'meeting',
+    'recovery',
+]);
 
 /** Whether nobody wrote this, neither a person nor a nano. */
 export function isByItself(trigger: Said['trigger']): boolean {

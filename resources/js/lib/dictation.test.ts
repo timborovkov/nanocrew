@@ -2,7 +2,7 @@ import { http, HttpResponseError, router } from '@inertiajs/core';
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 
 import { currentReading, readByItself, stopReading } from '@/lib/aloud';
-import { ALOUD } from '@/lib/aloud.fake';
+import { ALOUD, NO_LIVE } from '@/lib/aloud.fake';
 import {
     agreeToListen,
     cancelDictation,
@@ -76,6 +76,7 @@ function voice(listener: VoiceModel | null, changes: Partial<Voice> = {}): Voice
         told: false,
         sends_at_once: false,
         aloud: ALOUD,
+        live: NO_LIVE,
         ...changes,
     };
 }

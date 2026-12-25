@@ -7,6 +7,7 @@ import Field from '@/components/Field';
 import LookPicker from '@/components/LookPicker';
 import NanoModel from '@/components/models/NanoModel';
 import SwitchField from '@/components/SwitchField';
+import NanoMail from '@/components/NanoMail';
 import NanoVoice from '@/components/NanoVoice';
 import NanoUsage from '@/components/usage/NanoUsage';
 import {
@@ -50,7 +51,7 @@ const stay = { preserveScroll: true, preserveState: true };
 
 const profileUrl = ({ id }: Nano) => `/nanos/${id}`;
 
-function saveChoice(nano: Nano, choice: Partial<Nano>) {
+function saveChoice(nano: Nano, choice: Partial<Omit<Nano, 'mail'>>) {
     inTurn((done) => router.patch(profileUrl(nano), choice, { ...inBackground, onFinish: done }));
 }
 
@@ -86,6 +87,7 @@ export default function ProfilePanel({ nano }: { nano: Nano }) {
                 checked={nano.manages}
                 onChange={(manages) => saveChoice(nano, { manages })}
             />
+            <NanoMail nano={nano} />
             <NanoVoice nano={nano} />
             <Introduction nano={nano} />
             <NanoUsage

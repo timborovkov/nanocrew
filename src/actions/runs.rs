@@ -14,6 +14,7 @@ use crate::actions::approvals::{self, Gate, Settled, Sight};
 use crate::actions::delegation::Aftermath;
 use crate::actions::deliveries::{self, Delivery, meta};
 use crate::actions::history;
+use crate::actions::mail::others;
 use crate::actions::nanos::PARTICIPANT;
 use crate::actions::notices;
 use crate::actions::replies::Original;
@@ -236,6 +237,25 @@ pub async fn enqueue_spoken(nano: &Nano, person: impl Into<Person>, prompt: &str
     queue(nano, &work, &[]).await
 }
 
+/// `enqueue_spoken`, for what a voice model handed over. `talk` is what was said before, and may hold a stranger's
+/// words if the voice model has seen any.
+pub async fn enqueue_talked(
+    nano: &Nano,
+    person: impl Into<Person>,
+    prompt: &str,
+    talk: &str,
+    outside: bool,
+) -> laravel::Result<Run> {
+    let mut work = Work {
+        spoken: true,
+        talk: (!talk.is_empty()).then_some(talk),
+        ..Work::new(person, Trigger::Message, prompt)
+    };
+    work.seen.outside = outside && work.talk.is_some();
+
+    queue(nano, &work, &[]).await
+}
+
 /// `enqueue_with_files`, for someone's message that answers another one in the chat. If that
 /// one may hold a stranger's words, so does the quote of it.
 pub async fn enqueue_reply(
@@ -270,6 +290,8 @@ pub struct Work<'a> {
     pub keeps_at: bool,
     /// Whether it was said in a voice chat, where the answer is read aloud.
     pub spoken: bool,
+    /// What came before it in a talk with a voice model.
+    pub talk: Option<&'a str>,
 }
 
 impl<'a> Work<'a> {
@@ -283,6 +305,7 @@ impl<'a> Work<'a> {
             reply_to: None,
             keeps_at: false,
             spoken: false,
+            talk: None,
         }
     }
 }
@@ -300,6 +323,7 @@ pub async fn save(nano: &Nano, work: &Work<'_>, kept: &[uploads::Kept]) -> larav
         outside: work.seen.outside || work.forwarded,
         forwarded: work.forwarded,
         spoken: work.spoken,
+        talk: work.talk.map(ToOwned::to_owned),
         reply_to: work.reply_to.map(ToOwned::to_owned),
     })
     .await?;
@@ -982,6 +1006,10 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let can_search = web_search::is_on_for((&*run).into()).await?;
     let joins_meetings = meeting_settings::for_person((&*run).into()).await?.is_some();
     let calls_people = call_settings::for_person((&*run).into()).await?.is_some();
+    let mail = match others::for_run(run).await? {
+        Some(inbox) => Some((inbox.clone(), others::address(&inbox, &nano).await?)),
+        None => None,
+    };
     let agent = || {
         NanoAgent::new(nano.clone(), gate.clone(), browser)
             .connected_to(connections.clone())
@@ -1001,6 +1029,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .searching(can_search)
             .joining_meetings(joins_meetings)
             .calling_people(calls_people)
+            .getting_mail(mail.clone())
     };
     let tools = agent().tools();
     let begin = || {

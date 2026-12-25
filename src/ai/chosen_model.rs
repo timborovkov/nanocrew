@@ -158,9 +158,13 @@ impl ChosenModel {
         // These are single requests that nothing follows, so there's nothing to gain...
         let prompt = match purpose {
             Purpose::Work => self.caching().ask(prompt),
-            Purpose::Check | Purpose::Summary | Purpose::Listen | Purpose::Speak | Purpose::Call | Purpose::Test => {
-                prompt
-            }
+            Purpose::Check
+            | Purpose::Summary
+            | Purpose::Listen
+            | Purpose::Speak
+            | Purpose::Call
+            | Purpose::Talk
+            | Purpose::Test => prompt,
         };
 
         match &self.connected {

@@ -448,6 +448,20 @@ export function describeTool(
                 input: [text('link'), text('purpose')].filter(Boolean).join('\n\n'),
                 output: result.meeting === undefined ? plain : 'On its way.',
             };
+        case 'read_mail':
+            return {
+                title: use.arguments.id
+                    ? `Read the mail from ${reveal(asText(result.from)) || 'someone'}`
+                    : 'Look at mail from others',
+                input: text('search'),
+                output: use.arguments.id ? asText(result.text) || plain : plain,
+            };
+        case 'answer_mail':
+            return {
+                title: `Answer ${text('to') || 'a mail'}`,
+                input: text('text'),
+                output: result.note === undefined ? plain : 'It’s on its way.',
+            };
         case 'place_call':
             return {
                 title: `Call ${text('who') || 'someone'}`,

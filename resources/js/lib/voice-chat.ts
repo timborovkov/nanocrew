@@ -4,6 +4,10 @@ import { useSyncExternalStore } from 'react';
 import { currentReading, readByItself, stopReading, watchReading } from '@/lib/aloud';
 import { cancelDictation } from '@/lib/dictation';
 import type { Speaker } from '@/lib/dictation';
+import { openSpeaker } from '@/lib/live-sound';
+import type { Speaker as LiveSpeaker } from '@/lib/live-sound';
+import { openTalk } from '@/lib/live-voice';
+import type { Line, LiveTalk } from '@/lib/live-voice';
 import { changeDraft } from '@/lib/drafts';
 import { unlock } from '@/lib/player';
 import { recognise } from '@/lib/recognition';
@@ -20,7 +24,7 @@ import {
     WHY_NO_EAR,
     writeDown,
 } from '@/lib/transcribe';
-import type { Voice, VoiceModel } from '@/lib/types';
+import type { Live, LiveModel, Voice, VoiceModel } from '@/lib/types';
 
 /** Someone talking with a nano. There's one microphone, so only one at a time. */
 export interface VoiceChat {
@@ -28,6 +32,10 @@ export interface VoiceChat {
     /** Who they're talking to. */
     name: string;
     step: 'notice' | 'starting' | 'on';
+    /** The model that listens and speaks at the same time. Without one it's the next two. */
+    live?: LiveModel;
+    /** What was said last in such a talk, because small talk isn't in the chat. */
+    line?: Line;
     /** Who gets the sound. Without one it's the browser. */
     listener?: VoiceModel;
     /** Who gets the text of the answers. Without one it's the device. */
@@ -37,7 +45,7 @@ export interface VoiceChat {
     isHeard: boolean;
     /** Whether something they said is still being written down or sent. */
     isWriting: boolean;
-    /** Whether they hear an answer. The microphone waits until that's over. */
+    /** Whether they hear an answer. The microphone waits until that's over, except in a live talk. */
     isReading: boolean;
     /** How loud it was lately, the latest last. A browser that listens by itself doesn't say. */
     levels: number[];
@@ -50,6 +58,9 @@ interface Session {
     person: number;
     microphone?: Microphone;
     ear?: Ear;
+    /** The open line of a live talk, and what plays the sound of it. */
+    talk?: LiveTalk;
+    speaker?: LiveSpeaker;
     /** The answers that are still to be read, by their keys. */
     answers: string[];
     /** The one that's read, or is about to be. */
@@ -69,6 +80,7 @@ interface Session {
 }
 
 const LEVELS = 32;
+const LEVEL_EVERY = 100;
 /** An open microphone nobody uses any more is closed after this long, in milliseconds. */
 const NOBODY = 3 * 60_000;
 /** While the nano works, they may just be waiting for it. */
@@ -78,6 +90,10 @@ const NOBODY_WHILE_WORKING = 15 * 60_000;
 const ECHO = 300;
 
 const GONE = 'The model you picked for reading aloud is gone. Pick another one in Settings.';
+const LIVE_GONE =
+    'The model you picked for voice chat is gone. Pick another one in Settings, under Models > Voice.';
+const WHY_NO_LIVE =
+    'Your browser can’t do this kind of voice chat here. It needs HTTPS and a recent browser.';
 const MOVED =
     'Your voice goes somewhere else now, so the voice chat ended. Start it again to see where.';
 const DEAF = 'Your browser doesn’t say when you’re done speaking, so voice chat doesn’t work here.';
@@ -131,6 +147,12 @@ export function startVoiceChat(
     stopReading();
     unlock();
 
+    if (voice.live.model || voice.live.gone) {
+        startLive({ chat, name, person }, voice.live);
+
+        return;
+    }
+
     const way = wayToListen(voice, browser);
 
     if (way !== 'model' && way !== 'browser') {
@@ -149,7 +171,16 @@ export function startVoiceChat(
     const speaker = voice.aloud.speaker ?? undefined;
     const isKnown = knowsPlace(person, voice, listener) && (!speaker || voice.aloud.told);
 
-    session = {
+    session = newSession(chat, person);
+    show({ ...newChat(chat, name), step: isKnown ? 'starting' : 'notice', listener, speaker });
+
+    if (isKnown) {
+        void begin(session);
+    }
+}
+
+function newSession(chat: string, person: number): Session {
+    return {
         chat,
         person,
         answers: [],
@@ -159,21 +190,82 @@ export function startVoiceChat(
         isWorking: false,
         lastAt: performance.now(),
     };
-    show({
+}
+
+function newChat(chat: string, name: string): Omit<VoiceChat, 'step'> {
+    return {
         chat,
         name,
-        step: isKnown ? 'starting' : 'notice',
-        listener,
-        speaker,
         isMuted: false,
         isHeard: false,
         isWriting: false,
         isReading: false,
         levels: [],
-    });
+    };
+}
 
-    if (isKnown) {
-        void begin(session);
+function startLive({ chat, name, person }: Speaker, { model, gone, told }: Live): void {
+    if (gone || !model) {
+        complain(chat, LIVE_GONE);
+
+        return;
+    }
+
+    if (!window.isSecureContext || !('AudioWorkletNode' in window)) {
+        complain(chat, WHY_NO_LIVE);
+
+        return;
+    }
+
+    session = newSession(chat, person);
+    show({ ...newChat(chat, name), step: told ? 'starting' : 'notice', live: model });
+
+    if (told) {
+        void beginLive(session);
+    }
+}
+
+/** Open the microphone and the line. The server says when it's over, also when nobody speaks any more. */
+async function beginLive(mine: Session): Promise<void> {
+    const isMine = () => mine === session;
+    // Before anything that takes time, because it needs the tap...
+    const speaker = openSpeaker(
+        (isReading) => isMine() && change({ isReading, isHeard: !isReading && current?.isHeard }),
+    );
+
+    mine.speaker = speaker;
+
+    const microphone = await openMicrophone(
+        (problem) => isMine() && endVoiceChat(problem),
+        () => isMine() && endVoiceChat(TAKEN),
+    );
+
+    if (!isMine() || !microphone) {
+        microphone?.close();
+
+        return;
+    }
+
+    mine.microphone = microphone;
+    mine.talk = openTalk(
+        { chat: mine.chat, told: mine.told, microphone, speaker },
+        {
+            onReady: () => isMine() && change({ step: 'on' }),
+            onInterrupted: () => isMine() && change({ isHeard: true }),
+            onLine: (line) =>
+                isMine() && change({ line, isHeard: line.by_nano && current?.isHeard }),
+            onEnd: (problem) => isMine() && endVoiceChat(problem),
+        },
+    );
+    mine.timer = setInterval(() => isMine() && showLevel(microphone), LEVEL_EVERY);
+    void keepScreenOn(mine);
+}
+
+function showLevel(microphone: Microphone): void {
+    const level = microphone.level();
+
+    if (current && !current.isMuted && level !== undefined) {
+        change({ levels: [...current.levels.slice(1 - LEVELS), level] });
     }
 }
 
@@ -181,6 +273,15 @@ export function startVoiceChat(
 export function agreeToTalk(): void {
     if (session && current?.step === 'notice') {
         unlock();
+
+        if (current.live) {
+            session.told = current.live.id;
+            change({ step: 'starting' });
+            void beginLive(session);
+
+            return;
+        }
+
         rememberPlace(session.person, current.listener?.id ?? BROWSER);
         session.told = current.speaker?.id;
         change({ step: 'starting' });
@@ -423,7 +524,8 @@ function send(chat: string, words: string): Promise<string | undefined> {
 
 /** Read what the nano just said, as soon as they aren't speaking. */
 export function sayAnswers(chat: string, keys: string[]): void {
-    if (session && current?.chat === chat && current.step === 'on') {
+    // A live talk is told by the server...
+    if (session && current?.chat === chat && current.step === 'on' && !current.live) {
         session.answers.push(...keys);
         readNext(session);
     }
@@ -470,7 +572,9 @@ function followReading(mine: Session): void {
 
 /** They've heard enough of this answer. */
 export function interruptAnswer(): void {
-    if (session) {
+    if (session?.talk) {
+        session.talk.interrupt();
+    } else if (session) {
         session.answers = [];
         stopReading();
     }
@@ -480,7 +584,11 @@ export function muteVoiceChat(isMuted: boolean): void {
     if (session && current?.step === 'on') {
         change({ isMuted });
 
-        if (isMuted && current.isHeard) {
+        if (session.talk) {
+            // It goes on hearing silence, so it knows that they're done...
+            session.microphone?.mute(isMuted);
+            change({ levels: [], isHeard: false });
+        } else if (isMuted && current.isHeard) {
             // What they've said until now still counts...
             session.ear?.finish();
         } else if (isMuted) {
@@ -512,12 +620,14 @@ export function endVoiceChat(problem?: string): void {
         return;
     }
 
-    const { ear, microphone, timer, stopWatching, screen } = session;
+    const { ear, talk, speaker, microphone, timer, stopWatching, screen } = session;
 
     session = undefined;
     clearInterval(timer);
     stopWatching?.();
     ear?.cancel();
+    talk?.close();
+    speaker?.close();
     microphone?.close();
     screen?.release().catch(() => undefined);
     stopReading();

@@ -342,6 +342,11 @@ async fn forget(connection: ModelConnection) -> laravel::Result<()> {
             .update()
             .speak_connection_id(None::<u64>)
             .await?;
+        VoiceChoice::query()
+            .filter(VoiceChoice::live_connection_id.eq(connection.id))
+            .update()
+            .live_connection_id(None::<u64>)
+            .await?;
 
         connection.delete().await
     })

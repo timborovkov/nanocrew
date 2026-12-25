@@ -122,6 +122,8 @@ For SMS, the server asks Twilio for new messages, because Twilio only calls once
 
 Anyone can write a mail in someone else's name, so only its signature (DKIM) counts. Most providers sign who wrote it, to whom, about what and the text, but not how it's laid out, and they let spaces change. Someone who passes a mail on could use that to have it read in another way. So a mail only counts if every way to read it says the same. It can also come back days later with fewer lines or signatures, which is why everything that was proven of it is remembered until it's too old. One case stays open: if a copy without the line that says a program wrote it comes before the original, it looks like a person's.
 
+What strangers send to a nano's own address goes another way, through `mail::others`. It's kept as a `KeptMail` whether or not its sender is proven, because the nano is told which. Only a proven one can start a run (`Trigger::Inbox`), and that counts as unproven like a mail does, so whatever it leads to is checked in every approval mode. Files stay in the mailbox until the nano wants them, and count only if the mail there is still the same, byte for byte.
+
 ## Meetings
 
 A nano can't sit in a video call itself, so a service sends a bot there. `services::meetings` speaks to Vexa and Recall.ai, and both look the same from outside it: joining, waiting, listening, over.
@@ -138,7 +140,7 @@ What the model said counts once Twilio says that it was played. Until then someo
 
 A `PhoneCall` is saved before Twilio is asked. `LiveCalls` knows which ones this server is on, to pass on what their owner writes. `phone_calls::follow` looks after the others every five seconds: those that nobody answered, and those that a restart cut off. Like a meeting, a call that's over becomes a run of its own (`Trigger::Call`) with a file, and counts as from outside.
 
-`place_call` is the only tool with `Reach::SpeaksFor`, so its owner answers for each call, in every approval mode.
+`place_call` and `answer_mail` have `Reach::SpeaksFor`, so its owner answers for each call and each mail, in every approval mode.
 
 ## Voice
 
@@ -147,6 +149,8 @@ A `PhoneCall` is saved before Twilio is asked. `LiveCalls` knows which ones this
 - The framework writes an upload to a temporary file while it comes in. `dictations.rs` deletes it as soon as it has read it, before a provider gets anything. From then on the sound is only in memory. A provider's own error is never shown or logged, since it can repeat what was said. The debug log says how long listening took, and nothing else.
 - One person can have two recordings written down at once, because each is in memory more than once (`Turns` in `services/voice/mod.rs`). The server limits the size to 14 MB, but doesn't measure the length: the browser stops after ten minutes. Where a provider doesn't say how long it was, Usage goes by what the browser says, up to ten minutes.
 - Models make words up when they hear nothing, so the browser doesn't send silence, and an answer without a letter or a digit counts as nothing.
+- A voice chat with a real-time model is a WebSocket between the page and `/nanos/{nano}/talk`, with 16-bit sound at 24,000 samples a second both ways. `services::voice::live` is one loop between that page and the model, without a database, and is tested with both sides made up. `actions::live_voice` gives the nano its work and brings back what came of it. The run gets the person's own words. What the voice model made of them only goes along as a note, because a page it was told about could have talked it into something.
+- The page says how much of an answer was heard when it's cut off, so that the model knows what the person missed.
 - To read an answer aloud, the browser only says which message it is. The server looks up what it says and whether this person may see it, takes the words out (`services/voice/prose.rs`) and cuts them into pieces: a short one first, so it starts soon.
 - A piece is only made once the browser asks for the one before it, so stopping early costs little. Its sound goes on to the browser as it comes in. It stays in memory (`services/voice/readings.rs`), because Safari asks for the same sound several times, and each time would cost again.
 - What reads is looked up again for each piece. If it's someone else by then, that piece isn't sent.

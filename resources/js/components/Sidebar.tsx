@@ -20,6 +20,7 @@ import Face from '@/components/Face';
 import GroupFace from '@/components/groups/GroupFace';
 import { Mark } from '@/components/Logo';
 import Problem from '@/components/Problem';
+import { HideSidebar } from '@/components/SidebarButton';
 import SpaceMenu from '@/components/spaces/SpaceMenu';
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
@@ -36,6 +37,7 @@ import type { Listed } from '@/lib/crew';
 import { forgetDictation } from '@/lib/dictation';
 import { forgetVoiceChat } from '@/lib/voice-chat';
 import { forgetDrafts } from '@/lib/drafts';
+import { useSidebarFolded } from '@/lib/folding';
 import { inBackground, inTurn, orSay } from '@/lib/saves';
 import { shortTime } from '@/lib/time';
 import type { Archived, SharedProps, Status } from '@/lib/types';
@@ -51,10 +53,15 @@ interface Props {
 
 export default function Sidebar({ path, className }: Props) {
     const { props } = usePage<SharedProps>();
+    const isFolded = useSidebarFolded();
     const nanoId = path.match(/^\/nanos\/(\d+)$/)?.[1];
 
     return (
-        <nav aria-label="Your crew" className={cn('flex min-h-0 flex-col bg-sidebar', className)}>
+        <nav
+            aria-label="Your crew"
+            data-folded={isFolded || undefined}
+            className={cn('sidebar flex min-h-0 flex-col bg-sidebar', className)}
+        >
             <header className="flex items-center gap-1 px-3 pt-[calc(0.75rem+var(--safe-top))] pb-2">
                 <Link
                     href="/"
@@ -82,6 +89,7 @@ export default function Sidebar({ path, className }: Props) {
                         </DropdownMenuItem>
                     </DropdownMenuContent>
                 </DropdownMenu>
+                <HideSidebar />
             </header>
             <SpaceMenu />
             <Link

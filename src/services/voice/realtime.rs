@@ -1,4 +1,5 @@
-//! A voice model that listens and speaks at the same time, over one open line. It's what talks on the phone.
+//! A voice model that listens and speaks at the same time, over one open line. It's what talks on the phone, and in
+//! a voice chat if someone picks one for that.
 //!
 //! OpenAI's events, which OpenRouter speaks for most models that can do this.
 
@@ -15,7 +16,7 @@ use crate::services::chat_line;
 
 const ADDRESS: &str = "wss://openrouter.ai/api/alpha/realtime";
 
-/// The models that take and give sound as a phone does, use tools, and write down the other side.
+/// The models that take and give sound as a phone and a browser do, use tools, and write down the other side.
 pub const MODELS: [(&str, &str); 4] = [
     ("openai/gpt-realtime-2.1", "GPT Realtime 2.1"),
     ("openai/gpt-realtime-2.1-mini", "GPT Realtime 2.1 mini"),
@@ -23,11 +24,30 @@ pub const MODELS: [(&str, &str); 4] = [
     ("elevenlabs/realtime-v1-mini", "ElevenLabs Realtime v1 Mini"),
 ];
 
+/// How the sound is sent, both ways.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sound {
+    /// G.711 (µ-law, 8 kHz).
+    Phone,
+    /// 16 bits at 24 kHz.
+    Clear,
+}
+
+impl Sound {
+    fn format(self) -> Value {
+        match self {
+            Self::Phone => json!({ "type": "audio/pcmu" }),
+            Self::Clear => json!({ "type": "audio/pcm", "rate": 24_000 }),
+        }
+    }
+}
+
 /// How a session is to be.
 pub struct Setup<'a> {
     pub model: &'a str,
     pub instructions: &'a str,
     pub tools: Value,
+    pub sound: Sound,
 }
 
 /// Something the model wants done.
@@ -103,11 +123,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
                     "output_modalities": ["audio"],
                     "audio": {
                         "input": {
-                            "format": { "type": "audio/pcmu" },
+                            "format": setup.sound.format(),
                             "turn_detection": { "type": "server_vad" },
                             "transcription": writes,
                         },
-                        "output": { "format": { "type": "audio/pcmu" } },
+                        "output": { "format": setup.sound.format() },
                     },
                     "tools": setup.tools,
                     "tool_choice": "auto",
@@ -177,6 +197,26 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
         self.is_answering = true;
 
         self.send(&json!({ "type": "response.create" })).await
+    }
+
+    /// Say how much of something was heard before it was cut off, so that the model doesn't count on the rest.
+    pub async fn cut(&mut self, item: &str, ms: u32) -> Option<()> {
+        self.send(&json!({
+            "type": "conversation.item.truncate",
+            "item_id": item,
+            "content_index": 0,
+            "audio_end_ms": ms,
+        }))
+        .await
+    }
+
+    /// Stop what it's saying.
+    pub async fn stop(&mut self) -> Option<()> {
+        if !self.is_answering {
+            return Some(());
+        }
+
+        self.send(&json!({ "type": "response.cancel" })).await
     }
 
     pub async fn close(&mut self) {
@@ -276,6 +316,7 @@ mod tests {
             model: "openai/gpt-realtime-2.1",
             instructions: "Be brief.",
             tools: json!([{ "type": "function", "name": "end_call" }]),
+            sound: Sound::Phone,
         };
         let mut session = Session::over(ours, &setup).await.expect("a session");
         let first = theirs.next().await.expect("something").expect("a message");

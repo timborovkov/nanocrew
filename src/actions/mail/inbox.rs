@@ -9,9 +9,11 @@ use laravel::task;
 use laravel::time::{SignedDuration, Timestamp};
 
 use super::mailbox::{self, Named};
-use super::{accounts, outbox, waiting};
+use super::{accounts, others, outbox, waiting};
 use crate::actions::{messaging, runs, uploads};
-use crate::models::{IncomingMail, MailAccount, MailCode, Mailbox, MessageRequest, Nano, NanoPolicy, Trigger, User};
+use crate::models::{
+    IncomingMail, MailAccount, MailCode, MailInbox, Mailbox, MessageRequest, Nano, NanoPolicy, Trigger, User,
+};
 use crate::services::mail::imap::{Listed, Place};
 use crate::services::mail::message::{Attachment, MAX_BYTES, Mail};
 use crate::services::mail::room::{Login, Mailroom, Side};
@@ -50,6 +52,9 @@ const FIRST_PAUSE_SECONDS: i64 = 30;
 /// How long a mail waits at most for a key that nobody answers for. One that needs the same key as many
 /// others may never have a try of its own.
 const MAX_KEY_WAIT: SignedDuration = SignedDuration::from_hours(1);
+
+/// How often a key is asked for, for a mail to a nano's inbox.
+const MAX_KEY_TRIES: u32 = 3;
 
 /// How many failures make a mail the first to go when there are too many. Below that, it may well be theirs.
 const GIVEN_UP_AFTER: u32 = 3;
@@ -225,12 +230,19 @@ async fn keep_one(mailbox: &Mailbox, listed: &Listed) -> laravel::Result<()> {
         return Ok(());
     }
 
-    let account = accounts::by_address(&from.address).await?;
     let code = accounts::code_in(&head.subject).await?;
+    let account = match accounts::by_address(&from.address).await? {
+        Some(account) if others::is_stranger(mailbox, &head, &account).await? => None,
+        account => account,
+    };
 
-    // Everyone else gets no answer, and it's as if nothing came...
+    // Everyone else gets no answer. Unless a nano here takes mail from others, it's as if nothing came...
     if account.is_none() && code.is_none() {
-        return Ok(());
+        return if listed.size > MAX_BYTES {
+            Ok(())
+        } else {
+            others::expect(mailbox, &head, listed).await
+        };
     }
 
     if listed.size > MAX_BYTES {
@@ -396,6 +408,8 @@ impl Dns for Lookups<'_> {
 enum Whose {
     Account(MailAccount),
     Code(MailCode),
+    /// Anyone's, for a nano's inbox.
+    Inbox(MailInbox),
 }
 
 /// Handle what's waiting, one mail from each person at a time.
@@ -409,7 +423,7 @@ async fn handle(room: &Mailroom, mailbox: &Mailbox, login: &Login) -> laravel::R
         .get()
         .await?;
     let now = laravel::now().timestamp();
-    let whose = |mail: &IncomingMail| (mail.mail_account_id, mail.mail_code_id);
+    let whose = |mail: &IncomingMail| (mail.mail_account_id, mail.mail_code_id, mail.mail_inbox_id);
     let is_early = |mail: &IncomingMail| mail.not_before.is_some_and(|after| after > now);
     // What someone sent later waits for what they sent first...
     let held: HashSet<_> = waiting
@@ -523,6 +537,7 @@ async fn take(
         Err(_) => return Ok(Took::Unread),
     };
     let received = row.received_at.unwrap_or(row.created_at);
+    let digest = others::digest(&raw);
     let mail = match task::spawn_blocking(move || Mail::read(raw)).await {
         Ok(Ok(mail)) => mail,
         Ok(Err(unreadable)) => return refuse(row, &whose, &unreadable.to_string()).await,
@@ -543,6 +558,24 @@ async fn take(
     names.take_missed();
     let verdict = verify::sender(&mail, names, received).await;
 
+    if let Whose::Inbox(inbox) = &whose {
+        // Nobody has to wait for a mail that counts for little anyway...
+        if matches!(verdict, Verdict::CantTell(_)) && !is_tried_enough(row) {
+            return Ok(Took::Unclear {
+                was_asked: names.in_vain() > asked_before,
+                key: names.take_missed(),
+            });
+        }
+
+        let received = others::Received {
+            mail,
+            digest,
+            at: received,
+        };
+
+        return others::take(row, inbox, received, verdict).await.map(|()| Took::Done);
+    }
+
     let judged = match judge(mailbox, &whose, &mail, verdict) {
         Judged::Counts(proof) | Judged::InDoubt(proof) if is_before_restore(&proof).await? => {
             Judged::Refused(BEFORE_RESTORE.to_owned(), Some(proof))
@@ -555,10 +588,11 @@ async fn take(
         Judged::Counts(proof) => match whose {
             Whose::Account(account) => pass_on(mailbox, row, &account, mail, &proof, true).await,
             Whose::Code(code) => confirm(mailbox, row, code, &mail, &proof).await,
+            Whose::Inbox(_) => finish(row).await,
         },
         Judged::InDoubt(proof) => match whose {
             Whose::Account(account) => pass_on(mailbox, row, &account, mail, &proof, false).await,
-            Whose::Code(_) => close(row, &whose, Some(IN_DOUBT), Some(&proof)).await,
+            Whose::Code(_) | Whose::Inbox(_) => close(row, &whose, Some(IN_DOUBT), Some(&proof)).await,
         },
         Judged::Ignored(proof) => close(row, &whose, None, proof.as_deref()).await,
         Judged::Refused(why, proof) => close(row, &whose, Some(&why), proof.as_deref()).await,
@@ -578,12 +612,22 @@ async fn take(
     }
 }
 
+/// Whether a mail to an inbox waited for a key as long as it's worth. It's kept then without its sender being
+/// proven.
+fn is_tried_enough(row: &IncomingMail) -> bool {
+    row.attempts >= MAX_KEY_TRIES || row.created_at < laravel::now().timestamp() - MAX_KEY_WAIT / 2
+}
+
 /// None if they unlinked it, or got another code, since it came.
 async fn whose(row: &IncomingMail) -> laravel::Result<Option<Whose>> {
     if let Some(id) = row.mail_code_id {
         let code = MailCode::find(id).await?;
 
         return Ok(code.filter(|code| code.address.is_none()).map(Whose::Code));
+    }
+
+    if let Some(id) = row.mail_inbox_id {
+        return Ok(MailInbox::find(id).await?.map(Whose::Inbox));
     }
 
     match row.mail_account_id {
@@ -622,7 +666,7 @@ fn judge(mailbox: &Mailbox, whose: &Whose, mail: &Mail, verdict: Verdict) -> Jud
     };
     let is_theirs = match whose {
         Whose::Account(account) => account.address == from.address,
-        Whose::Code(_) => true,
+        Whose::Code(_) | Whose::Inbox(_) => true,
     };
 
     // An answer to a program's could be answered by itself, and so on...
@@ -647,7 +691,7 @@ fn judge(mailbox: &Mailbox, whose: &Whose, mail: &Mail, verdict: Verdict) -> Jud
 
 /// Whether a mail is from before the last restore. What was read since that backup isn't known any more, and
 /// someone who has such a mail could send it again.
-async fn is_before_restore(proof: &Proof) -> laravel::Result<bool> {
+pub(super) async fn is_before_restore(proof: &Proof) -> laravel::Result<bool> {
     let too_old_at = proof.made_at.checked_add(MAX_AGE).unwrap_or(Timestamp::MAX);
 
     db::table(FINGERPRINTS)
@@ -688,7 +732,7 @@ async fn remember(proof: &Proof) -> laravel::Result<bool> {
 
 /// Mark a mail as handled. It belongs in the transaction that acts on it. Returns false if it was, or if
 /// it's gone because someone unlinked their address.
-async fn mark(row: &IncomingMail) -> laravel::Result<bool> {
+pub(super) async fn mark(row: &IncomingMail) -> laravel::Result<bool> {
     let marked = IncomingMail::query()
         .filter(IncomingMail::id.eq(row.id))
         .filter(IncomingMail::handled.eq(false))
@@ -724,7 +768,7 @@ async fn close(row: &IncomingMail, whose: &Whose, why: Option<&str>, proof: Opti
         };
 
         match (whose, why.filter(|_| is_new)) {
-            (_, None) => {}
+            (_, None) | (Whose::Inbox(_), _) => {}
             (Whose::Account(account), Some(why)) if proof.is_some() => accounts::note_lost(account, why).await?,
             (Whose::Account(account), Some(why)) => accounts::note(account, Some(&not_passed_on(why))).await?,
             (Whose::Code(code), Some(why)) => accounts::refuse(code.clone(), why).await?,
@@ -1073,7 +1117,7 @@ pub(super) async fn usable(account: &MailAccount, nano_id: u64) -> laravel::Resu
 }
 
 /// Whether a file is more than a part of how the mail looks.
-fn is_wanted(file: &Attachment) -> bool {
+pub(super) fn is_wanted(file: &Attachment) -> bool {
     !file.inline || file.size >= MIN_INLINE_BYTES
 }
 
@@ -1180,6 +1224,7 @@ pub async fn sweep() -> laravel::Result<()> {
         .delete()
         .await?;
 
+    others::sweep().await?;
     waiting::sweep().await?;
     accounts::sweep().await
 }

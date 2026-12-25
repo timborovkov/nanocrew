@@ -124,7 +124,13 @@ fn is_theirs(run: &Run) -> bool {
         && run.exchange_id.is_none()
         && !matches!(
             run.trigger,
-            Trigger::Routine | Trigger::Mail | Trigger::Sms | Trigger::Meeting | Trigger::Call | Trigger::Command
+            Trigger::Routine
+                | Trigger::Mail
+                | Trigger::Inbox
+                | Trigger::Sms
+                | Trigger::Meeting
+                | Trigger::Call
+                | Trigger::Command
         )
 }
 

@@ -35,6 +35,7 @@ pub mod joins;
 pub mod list_exports;
 pub mod list_imports;
 pub mod lists;
+pub mod live_voice;
 pub mod mail_accounts;
 pub mod mail_codes;
 pub mod mailboxes;

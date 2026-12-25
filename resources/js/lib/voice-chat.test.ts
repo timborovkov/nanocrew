@@ -2,7 +2,7 @@ import { http, HttpResponseError, router } from '@inertiajs/core';
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 
 import { currentReading, stopReading } from '@/lib/aloud';
-import { ALOUD, SPEAKER } from '@/lib/aloud.fake';
+import { ALOUD, SPEAKER, NO_LIVE } from '@/lib/aloud.fake';
 import { forgetDrafts, readDraft } from '@/lib/drafts';
 import { fakeMicrophone } from '@/lib/microphone.fake';
 import type { FakeMicrophone } from '@/lib/microphone.fake';
@@ -28,6 +28,7 @@ const VOICE: Voice = {
     told: true,
     sends_at_once: false,
     aloud: { ...ALOUD, speaker: SPEAKER, told: true },
+    live: NO_LIVE,
 };
 const CHROME = { isSecure: true, records: true, recognises: true, isIPhone: false };
 

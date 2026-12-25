@@ -7,6 +7,7 @@ import Message from '@/components/chat/Message';
 import QuoteLine from '@/components/chat/QuoteLine';
 import { readableIn } from '@/lib/aloud';
 import { isByItself } from '@/lib/chat';
+import { reveal } from '@/lib/reveal';
 import type { Outgoing } from '@/lib/drafts';
 import type { HiddenRuns as Hidden, Nano, Quote, Said, SentFile } from '@/lib/types';
 
@@ -75,6 +76,10 @@ export function Bubble({ entry, author, ...actions }: BubbleProps) {
         return <RoutineStart name={routine} instruction={text} />;
     }
 
+    if (trigger === 'inbox') {
+        return <MailFromOthers text={text} />;
+    }
+
     if (isByItself(trigger)) {
         return <SystemNote entry={entry} />;
     }
@@ -118,18 +123,29 @@ function RoutineName({ name }: { name: string }) {
     );
 }
 
-/** Nobody typed this, so it doesn't look like a message. */
+/** The first line says who sent it. */
+function MailFromOthers({ text }: { text: string }) {
+    const [sender = '', ...rest] = reveal(text).split('\n');
+
+    return <Note summary={`Mail from ${sender}`} text={rest.join('\n')} />;
+}
+
 function RoutineStart({ name, instruction }: { name: string; instruction: string }) {
+    return <Note summary={`Routine started: ${name}`} text={instruction} />;
+}
+
+/** Nobody here typed this, so it doesn't look like a message. */
+function Note({ summary, text }: { summary: string; text: string }) {
     return (
         <details className="chat-note">
             <summary className="mx-auto w-fit max-w-full cursor-pointer rounded-md px-1.5 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2.75">
-                Routine started: {name}
+                {summary}
             </summary>
             <p
                 dir="auto"
-                className="mx-auto w-fit max-w-(--chat-measure) pt-1 text-start whitespace-pre-wrap"
+                className="mx-auto w-fit max-w-(--chat-measure) pt-1 text-start wrap-anywhere whitespace-pre-wrap"
             >
-                {instruction}
+                {text}
             </p>
         </details>
     );

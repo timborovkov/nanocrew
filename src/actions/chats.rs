@@ -160,6 +160,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
                     | Trigger::Meeting
                     | Trigger::Call
                     | Trigger::Command
+                    | Trigger::Inbox
             )
         })
         .filter(|run| !run.prompt_saved && !read.contains(&run.id))

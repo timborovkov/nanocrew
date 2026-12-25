@@ -58,11 +58,22 @@ While the message box is empty, the button at its right starts a voice chat. Say
 
 An answer takes a few seconds, because it's written before it's read. What you pay is the same as for dictating and for reading aloud, and [Usage](costs.md) counts it there. Only sound that seems to be speech leaves your browser, so a silent room costs nothing. In a loud room it may take noise for speech, so mute it there while you don't talk.
 
+### Talk in real time
+
+With OpenRouter, you can pick a **real-time model** in Settings, under Models > Voice chat. It hears you and speaks by itself, so it answers at once, and you can interrupt it by speaking. It's off until you pick one, because it costs more.
+
+- It answers small talk by itself. For everything else it asks your nano, which gets what you said in your own words and works on it with its own model, tools and approvals. What comes of it is told to you, and all of it is in the chat.
+- Small talk isn't kept. You see the last thing that was said above the bar, and the nano gets the talk so far when it's asked for something.
+- What needs your yes still needs a press on its button in the chat. Saying yes isn't enough.
+- **Mute** sends silence. The talk ends when nobody says anything for three minutes, or fifteen while the nano works, and after 55 minutes at most. You can have one at a time.
+
+Your microphone's sound goes to your server the whole time, and from there to OpenRouter and the company that runs the model. They also get the nano's name and job, your name, the last messages of the chat, and what comes of your requests. Nanocrew says so before the first time, and doesn't keep the sound. Most of these models cost by the minute, also while you're silent. [Usage](costs.md) counts it under the nano, and a [limit](costs.md) you've reached ends the talk.
+
 Voice chat is in a nano's own chat, not in groups. If your browser can't record, or doesn't say how loud it is, it tells you.
 
 ## Listen to an answer
 
-Point at an answer, or click it, and press play beside it, in a nano's own chat or in a group. On a phone, **Read aloud** is in the menu with three dots beside the answer, and the buttons to pause and stop show while it plays. While it plays, the same button pauses it, and the square stops it. Only one thing is read at a time. It stops when you go to another chat or start to dictate.
+Point at an answer, or click it, and press play beside it, in a nano's own chat or in a group. On a phone, hold your finger on the answer and choose **Read aloud**, and the buttons to pause and stop show while it plays. While it plays, the same button pauses it, and the square stops it. Only one thing is read at a time. It stops when you go to another chat or start to dictate.
 
 A nano reads its words. In place of code it only says "Code", and it reads the name of a link instead of its address. It leaves out what's crossed out. After about twenty minutes it says that the rest is on your screen.
 

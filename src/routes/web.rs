@@ -9,8 +9,8 @@ use crate::http::handlers::{
     chat_accounts, chat_apps, chatgpt_sign_ins, computer_places, computers, confirmations, connection_checks,
     connection_sign_ins, connection_tests, connection_tools, connections, devices, dictations, feed, files, goals,
     group_files, group_messages, group_stops, groups, images, imports, invited_accounts, invites, joins, list_exports,
-    list_imports, lists, mail_accounts, mail_codes, mailboxes, managed_apps, meeting_settings, meetings, memories,
-    messages, model_choices, model_connections, model_tests, nano_pictures, nanos, notifications, old_files,
+    list_imports, lists, live_voice, mail_accounts, mail_codes, mailboxes, managed_apps, meeting_settings, meetings,
+    memories, messages, model_choices, model_connections, model_tests, nano_pictures, nanos, notifications, old_files,
     open_spaces, page_frames, page_links, page_records, page_versions, pages, passkey_logins, passkeys, passwords,
     pauses, phone_calls, pins, place_computers, place_files, place_keys, place_tests, push_subscriptions,
     queued_messages, queued_places, queues, readings, registered_apps, registrations, restored_records, restored_tasks,
@@ -151,6 +151,7 @@ pub fn routes(route: &mut Router) {
             .middleware(Timeout::after(2.minutes()));
         route.get("/nanos/{nano}/files/image", images::show);
         route.get("/nanos/{nano}/screen", screens::show);
+        route.get("/nanos/{nano}/talk", live_voice::talk);
         route.get("/nanos/{nano}/screenshots/{screenshot}", screenshots::show);
         route.post("/nanos/{nano}/archive", archives::store);
         route.delete("/nanos/{nano}/archive", archives::destroy);
@@ -364,6 +365,7 @@ pub fn routes(route: &mut Router) {
         route.patch("/settings/voice", voice_settings::update);
         route.put("/settings/voice/model", voice_settings::model);
         route.put("/settings/voice/speaker", voice_settings::speaker);
+        route.put("/settings/voice/live", voice_settings::live);
         route.get("/settings/messaging", telegram_accounts::index);
         route.patch("/settings/messaging/account", telegram_accounts::update);
         route.delete("/settings/messaging/account", telegram_accounts::destroy);

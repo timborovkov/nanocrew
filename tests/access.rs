@@ -109,6 +109,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /nanos/{nano}/files/image", Members),
     ("GET /nanos/{nano}/screenshots/{screenshot}", Members),
     ("GET /nanos/{nano}/screen", Members),
+    ("GET /nanos/{nano}/talk", Members),
     ("POST /nanos/{nano}/archive", Members),
     ("DELETE /nanos/{nano}/archive", Members),
     ("POST /nanos/{nano}/pin", Members),
@@ -242,6 +243,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("PATCH /settings/voice", SignedIn),
     ("PUT /settings/voice/model", SignedIn),
     ("PUT /settings/voice/speaker", SignedIn),
+    ("PUT /settings/voice/live", SignedIn),
     ("POST /settings/voice/sample", SignedIn),
     ("POST /nanos/{nano}/readings", Members),
     ("POST /groups/{group}/readings", Members),
@@ -808,7 +810,9 @@ impl World {
 
         match route {
             // Only our own pages may open one. This still isn't a WebSocket, so it ends there...
-            "GET /nanos/{nano}/screen" => request.header("Origin", &laravel::config().app.url).await,
+            "GET /nanos/{nano}/screen" | "GET /nanos/{nano}/talk" => {
+                request.header("Origin", &laravel::config().app.url).await
+            }
             "PATCH /routines/{routine}" => request.json(json!({ "active": false })).await,
             _ if path.ends_with("/records") || path.contains("/records/") => {
                 let record = json!({ "revision": 1, "block": 0, "version": 1, "values": { "f1": "Oats" } });
