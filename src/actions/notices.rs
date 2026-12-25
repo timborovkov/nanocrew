@@ -4,6 +4,7 @@ use laravel::time::SignedDuration;
 
 use crate::actions::backup_schedules::PAGE as BACKUPS;
 use crate::actions::delegation::Errand;
+use crate::actions::goals::News;
 use crate::actions::mail;
 use crate::actions::messaging::{self, answers, asked};
 use crate::actions::telegram::{accounts, cards, replies};
@@ -110,8 +111,14 @@ async fn answer_writers(
 /// messages it answered.
 ///
 /// What one request led to is told once, when all of it is done, in the chat where it began. What a
-/// nano did for another is part of that one's answer.
-pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str>) -> laravel::Result<()> {
+/// nano did for another is part of that one's answer. `news` is about what it keeps at, if this was part of that.
+pub async fn ended(
+    run: &Run,
+    nano: &Nano,
+    status: RunStatus,
+    error: Option<&str>,
+    news: Option<News>,
+) -> laravel::Result<()> {
     let account = reachable(run).await?;
 
     if answer_writers(run, nano, account.as_ref(), status, error).await? {
@@ -125,6 +132,10 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
 
     if status == RunStatus::Stopped || delegation::is_awaited(run).await? {
         return Ok(());
+    }
+
+    if let Some(news) = news {
+        return about_goal(run, nano, account, news).await;
     }
 
     // What another nano told it to do is work of its own, and began there...
@@ -156,6 +167,45 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
     }
 }
 
+/// Tell about what a nano keeps at. However long each run took, only this says what's worth a word.
+async fn about_goal(run: &Run, nano: &Nano, account: Option<TelegramAccount>, news: News) -> laravel::Result<()> {
+    let hears = notify(run, nano).await?;
+    let is_wanted = match news {
+        News::Quiet => false,
+        News::NeedsYou(_) => hears != Notify::Nothing,
+        News::StillAtIt | News::Done => hears == Notify::Everything,
+    };
+
+    if !is_wanted {
+        return Ok(());
+    }
+
+    let (what, plainly) = match news {
+        News::NeedsYou(_) => ("needs you", "A nano needs you."),
+        News::Done => ("done", "A nano is done."),
+        News::StillAtIt | News::Quiet => ("still at it", "A nano is still at it."),
+    };
+    let came_to = match news {
+        News::NeedsYou(note) => note,
+        _ => last_words(run, nano).await?,
+    };
+    let done = Done {
+        chat: run.chat(),
+        name: nano.name.clone(),
+        what: what.to_owned(),
+        plainly,
+        came_to,
+    };
+
+    tell(run.into(), nano, account, &done).await
+}
+
+async fn last_words(run: &Run, nano: &Nano) -> laravel::Result<String> {
+    let said = answers::said(nano, run.id, 0).await?.pop();
+
+    Ok(said.map(|said| said.content).unwrap_or_default())
+}
+
 /// Tell about work in a nano's own chat, which began with `first`. It failed, or there may be something
 /// to note about how it went.
 async fn nano_done(
@@ -168,11 +218,7 @@ async fn nano_done(
 ) -> laravel::Result<()> {
     let came_to = match error {
         Some(error) => error.to_owned(),
-        None => answers::said(nano, run.id, 0)
-            .await?
-            .pop()
-            .map(|said| said.content)
-            .unwrap_or_default(),
+        None => last_words(run, nano).await?,
     };
     let reached_limit = run.reached_limit && error.is_none();
     let sent_on = match &account {

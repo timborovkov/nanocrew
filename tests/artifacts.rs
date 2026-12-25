@@ -628,7 +628,7 @@ async fn a_drawing_that_would_freeze_a_browser_is_never_shown(app: Application) 
     assert!(pages::change_source(&cup, 1, None, edits(&more), false).await.is_err());
     pages::delete(cup).await?;
 
-    // One that takes a while waits until someone asks for it, so the chat doesn't bring it...
+    // Any other one just shows...
     let made = call(
         &nano,
         "make_artifact",
@@ -638,14 +638,14 @@ async fn a_drawing_that_would_freeze_a_browser_is_never_shown(app: Application) 
     let page = Page::find_or_fail(made["page"].as_u64().expect("an id")).await?;
     let chat = format!("/nanos/{}", nano.id);
     let address = format!("/pages/{}", page.id);
-    assert_eq!(open(&app, &user, &chat).await["pages"][0]["preview"], json!([]));
-    assert_eq!(open(&app, &user, &address).await["shown"]["drawing"], "slow");
+    assert_ne!(open(&app, &user, &chat).await["pages"][0]["preview"], json!([]));
+    assert_eq!(open(&app, &user, &address).await["shown"]["can_show"], true);
     let link = share(&app, &user, &page, true).await?;
-    assert_eq!(props(&app.get(&link).await.assert_ok().text())["drawing"], "slow");
+    assert_eq!(props(&app.get(&link).await.assert_ok().text())["can_show"], true);
 
     // One from a backup or from before wasn't counted when it was saved...
     pages::change_source(&page, 1, None, Rewrite::Whole(CUP.to_owned()), false).await?;
-    assert_eq!(open(&app, &user, &address).await["shown"]["drawing"], "easy");
+    assert_eq!(open(&app, &user, &address).await["shown"]["can_show"], true);
     PageRevision::query()
         .filter(PageRevision::page_id.eq(page.id))
         .update()
@@ -658,9 +658,9 @@ async fn a_drawing_that_would_freeze_a_browser_is_never_shown(app: Application) 
         .await?;
 
     assert_eq!(open(&app, &user, &chat).await["pages"][0]["preview"], json!([]));
-    assert_eq!(open(&app, &user, &address).await["shown"]["drawing"], "too_much");
+    assert_eq!(open(&app, &user, &address).await["shown"]["can_show"], false);
     let shared = props(&app.get(&link).await.assert_ok().text());
-    assert_eq!(shared["drawing"], "too_much");
+    assert_eq!(shared["can_show"], false);
     app.post(format!("{address}/versions"))
         .acting_as(&user)
         .json(json!({ "revision": 1 }))

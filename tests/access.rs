@@ -7,7 +7,7 @@ use app::actions::tasks::Change;
 use app::actions::{groups, invites, lists, members, readings, spaces, tasks, voice};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
-    ApprovalRule, Block, Can, Effect, FieldKind, GroupMessage, IncomingMail, MailAccount, McpServer, Memory,
+    ApprovalRule, Block, Can, Effect, FieldKind, Goal, GroupMessage, IncomingMail, MailAccount, McpServer, Memory,
     ModelConnection, Nano, NanoPicture, Page, PagePicture, PageRevision, Passkey, Pause, Provider, PushSubscription,
     QueuedMessage, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, Screenshot, SharedFile, Skill,
     SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus, TelegramAccount,
@@ -77,6 +77,9 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /nanos/{nano}/approvals", Members),
     ("POST /nanos/{nano}/stop", Members),
     ("POST /subagents/{subagent}/stop", TheirsInSight),
+    ("POST /goals/{goal}/pause", Theirs),
+    ("POST /goals/{goal}/resume", Theirs),
+    ("DELETE /goals/{goal}", Theirs),
     ("POST /nanos/{nano}/queue", Members),
     ("POST /groups/{group}/queue", Members),
     ("PATCH /queued-messages/{queued_message}", Theirs),
@@ -385,6 +388,13 @@ impl World {
             path: FILE,
         })
         .await?;
+        let goal = create!(Goal {
+            nano_id: nano.id,
+            user_id: holder.id,
+            text: "Find a cheaper host",
+            told_at: laravel::now(),
+        })
+        .await?;
         let queued = create!(QueuedMessage {
             nano_id: Some(nano.id),
             user_id: holder.id,
@@ -640,6 +650,7 @@ impl World {
             ids: vec![
                 ("{nano}", nano.id),
                 ("{group}", group.id),
+                ("{goal}", goal.id),
                 ("{queued_message}", queued.id),
                 ("{shared_file}", shared_file.id),
                 ("{subagent}", subagent.id),

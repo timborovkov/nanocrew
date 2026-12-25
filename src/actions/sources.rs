@@ -1,6 +1,6 @@
 //! What everything a nano makes is made of, unless it's a page: Markdown, code, SVG or HTML.
 
-use crate::actions::drawings::{self, Drawing};
+use crate::actions::drawings;
 use crate::models::{Block, PageKind};
 
 pub const MAX_BYTES: usize = 200 * 1024;
@@ -135,7 +135,7 @@ pub fn edit(mut source: String, edits: &[Replacement]) -> Result<String, String>
 /// The start of it, as the one text of a preview.
 pub fn preview(kind: PageKind, source: &str) -> Vec<Block> {
     let text = match kind {
-        PageKind::Drawing if source.len() > PREVIEW_DRAWING || Drawing::of(source) != Drawing::Easy => {
+        PageKind::Drawing if source.len() > PREVIEW_DRAWING || !drawings::can_show(source) => {
             return Vec::new();
         }
         PageKind::Drawing => source.to_owned(),

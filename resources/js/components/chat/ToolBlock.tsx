@@ -9,6 +9,7 @@ import {
     GlobeIcon,
     HandIcon,
     ImageIcon,
+    InfinityIcon,
     ListIcon,
     PaperclipIcon,
     PlugIcon,
@@ -57,6 +58,11 @@ const ICONS: Record<string, LucideIcon> = {
     read_page: GlobeIcon,
     click: GlobeIcon,
     type_text: GlobeIcon,
+    see_page: GlobeIcon,
+    scroll_page: GlobeIcon,
+    click_at: GlobeIcon,
+    drag_at: GlobeIcon,
+    press_keys: GlobeIcon,
     take_screenshot: CameraIcon,
     request_takeover: HandIcon,
     remember: BookmarkIcon,
@@ -95,6 +101,9 @@ const ICONS: Record<string, LucideIcon> = {
     look_at_subagents: SplitIcon,
     stop_subagent: SplitIcon,
     split_off: SplitIcon,
+    finish_goal: InfinityIcon,
+    wait_for: InfinityIcon,
+    ask_owner: InfinityIcon,
 };
 
 interface Props {
@@ -142,8 +151,8 @@ function Call({ nanoId, use, services, asked, held, working, startingComputer, o
         return <ToolLine icon={icon} title={note} onOpen={onOpen} />;
     }
 
-    const { command, input, email, output, screenshot, sources } = view;
-    const hasDetails = [input, email, output, screenshot, sources].some(Boolean);
+    const { command, input, email, output, screenshot, picture, sources } = view;
+    const hasDetails = [input, email, output, screenshot, picture, sources].some(Boolean);
 
     return (
         <ToolLine
@@ -192,6 +201,7 @@ interface DetailsProps {
 /** What went in and what came out. */
 function Details({ nanoId, view, waiting }: DetailsProps) {
     const { call, input, inputLanguage, email, output, outputLanguage, screenshot, sources } = view;
+    const picture = view.picture ?? (screenshot && { id: screenshot, points: [] });
 
     return (
         <>
@@ -208,10 +218,10 @@ function Details({ nanoId, view, waiting }: DetailsProps) {
                 ) : (
                     <ToolText language={inputLanguage}>{input}</ToolText>
                 ))}
-            {screenshot && (
+            {picture && (
                 <Screenshot
                     nanoId={nanoId}
-                    id={screenshot}
+                    {...picture}
                     className="max-h-96 rounded-lg border bg-chat-nano"
                 />
             )}

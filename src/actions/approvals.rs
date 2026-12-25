@@ -9,6 +9,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::actions::goals;
 use crate::actions::history;
 use crate::actions::list_changes::Fields;
 use crate::actions::skills::{self, Contents, read_name};
@@ -904,6 +905,11 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
         }
     }
 
+    // The nano went on by itself with something they asked for, maybe long ago...
+    if let Some(goal) = goals::words_behind(run).await? {
+        words.now.push(goal);
+    }
+
     // What they added while that work went on, such as what to leave alone...
     let joined = Run::query()
         .filter(Run::joined.is_in(origin.iter().map(|run| run.id)))
@@ -1100,7 +1106,7 @@ async fn open_page(nano: &Nano, gate: &Gate) -> Option<OpenPage> {
 }
 
 fn mark(page: Option<&OpenPage>, arguments: &Value) -> Option<PageMark> {
-    page?.mark(arguments["target"].as_str()?)
+    page?.mark(arguments["target"].as_str())
 }
 
 /// What was found about a waiting call. Nothing if this isn't the call that was looked at.

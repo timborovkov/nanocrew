@@ -24,7 +24,8 @@ A run is one piece of work for one nano and one person. A message starts one, an
 - **No limit.** A run takes as many steps and as long as it needs. `ai::repeats` only stops one that keeps making the same calls and getting the same answers. It gets a last turn without tools to say how far it got, and has `reached_limit`.
 - **Long conversations.** Once a conversation is too long to send, `ai::summary` has the model write down what its older part came to. What people wrote stays word for word. The run keeps the summary, only for its own person, and later runs start from it. Nothing in the chat is deleted.
 - **Work for others.** `actions::delegation` carries requests and answers between nanos, as runs of their own, so nobody waits inside a run. Every run remembers its `chain`: all that one message from the owner, or one run of a routine, set off.
-- **Subagents.** A nano starts them with its tools in `ai/team.rs`, and `actions::subagents` does the rest. Each works in the background, as a run with `Trigger::Subagent`. What it found comes back in a run with `Trigger::Report`. If the nano needs a result first, it ends its turn and goes on then. A subagent can't ask anyone, so it isn't offered a tool that would ask. On Auto that means the checking model never sees its calls. So on Ask and Auto it can search the web and look at files, and the rest needs a rule that always allows the tool. A search that could carry something private is turned down. Its nano is told what a subagent can use, so it doesn't hand out work that can't be done.
+- **Keep at it.** A `Goal` says that a message isn't over when the nano stops talking. The work stays ordinary runs in the nano's own chat. When one ends, `goals::run_ended` decides in the same transaction what's next: another run (`Trigger::Goal`), a wait, a retry or its person. A timer starts what waited and picks up what a crash left. Only `finish_goal` ends one, after `ai/checker.rs` had a nano with no memory of the work look at it, with the tools that need no yes. The words the goal began with count as its owner's for the checking model on Auto.
+- **Subagents.** A nano starts them with its tools in `ai/team.rs`, and `actions::subagents` does the rest. Each works in the background, as a run with `Trigger::Subagent`. What it found comes back in a run with `Trigger::Report`. If the nano needs a result first, it ends its turn and goes on then. A subagent can't ask anyone, so it isn't offered a tool that would ask. On Auto that means the checking model never sees its calls. So on Ask and Auto it can search the web and look at files, and the rest needs a rule that always allows the tool. A search with an address, a number, a key or a long passage in it is turned down. Its nano is told what a subagent can use, so it doesn't hand out work that can't be done.
 - **After a crash.** The `recover-runs` tick queues whatever was cut off. `services::server_lock` keeps a second server out when `serve` starts, and any server while `restore` runs.
 
 A provider refuses a whole chat when a call in it has no result. Anthropic also refuses thinking that comes back after something before it changed. Both would leave a chat broken for good, so the rules about unfinished steps and `Thinking::keep_valid` have no exceptions.
@@ -130,6 +131,12 @@ Its owner signs in there, and types there while they have control. If a nano's o
 - its screen gets a random number, because a nano's programs could take the first ones and wait there,
 - everyone else's picture ends while someone has control, because codes and messages can be read while they're typed,
 - only our own pages can open the live screen, because a browser lets any site open a WebSocket.
+
+A model that takes pictures can also look at the page and point at it (`ai/tools/seeing.rs`):
+
+- Most providers take no picture in a tool's result, so each one goes in a message right after it (`ai/pictures.rs`). That message is never saved, and old pictures drop out several at a time, so a provider's cache of the conversation holds.
+- A point only counts on the last picture the nano got in the same run. `services/sandbox/pointing.rs` checks the site, how far the page is scrolled and what lies at the point right before the click, because the page can change while its owner thinks about the card.
+- Clicks and drags are real ones from the mouse. Scrolling is done in the page, because the browser's own wheel always turns in the top left corner.
 
 ### The desktop
 

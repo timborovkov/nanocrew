@@ -431,7 +431,8 @@ export interface Said {
         | 'answer'
         | 'routine'
         | 'subagent'
-        | 'report';
+        | 'report'
+        | 'goal';
     /** The exchange with another nano that this is part of. */
     exchange_id?: number | null;
     /** The routine it belongs to. */
@@ -608,6 +609,19 @@ export interface Queue {
     messages: QueuedMessage[];
 }
 
+/** What a nano keeps at until it's done. */
+export interface Goal {
+    id: number;
+    text: string;
+    status: 'active' | 'needs_you' | 'paused';
+    /** What it waits for or needs. */
+    note: string | null;
+    wakes_at: string | null;
+    created_at: string;
+    /** What the nano used since then, in dollars. Null if there are no prices. */
+    cost: number | null;
+}
+
 export interface Chat {
     entries: Entry[];
     /** How the runs behind the entries went, by their ID. */
@@ -636,6 +650,7 @@ export interface Chat {
     /** Something to know about the latest run, though it did not fail. */
     note: string | null;
     queue: Queue;
+    goal: Goal | null;
 }
 
 export interface Group {

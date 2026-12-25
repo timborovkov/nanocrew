@@ -49,6 +49,8 @@ While the browser is open, you can watch it live in a nano's Computer panel. Tak
 
 The browser stays signed in, also after the computer slept or stopped. Resetting the computer signs it out everywhere. Before you sign in to anything, read [what a nano can do with that](security.md#the-browser).
 
+If a nano's model can look at pictures, it sees pages as you do. Then it can also use what has no name in a page's code: a map, a drawing, a game, a calendar. It clicks at a point, drags, scrolls and types there. The chat shows the picture it went by, with the point marked, and so does the card when it asks you first. Models without that go by the page's text and controls. That includes models on your own server.
+
 Commands can't get to this browser. A script that needs one, with Playwright or `agent-browser` for example, has to start its own, which isn't signed in to anything. For two browsers to run at once, set `SANDBOX_PROCESSES=512`.
 
 ## A desktop

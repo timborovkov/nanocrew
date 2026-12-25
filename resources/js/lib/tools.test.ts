@@ -35,6 +35,24 @@ test('says when a call waits for the computer', () => {
 });
 
 describe('describeTool', () => {
+    test('a click shows the picture it goes by, with the point on it', () => {
+        const at = { site: 'https://shop.test', picture: 7, x: 10, y: 20, what: 'Pay\u202E' };
+        const click = describeTool(use('click_at', at));
+
+        expect(click.title).toBe('On https://shop.test: click at a point');
+        expect(click.input).not.toContain('\u202E');
+        expect(click.picture).toEqual({ id: 7, points: [[10, 20]] });
+        expect(describeTool(use('drag_at', { ...at, to_x: 30, to_y: 40 })).picture?.points).toEqual(
+            [
+                [10, 20],
+                [30, 40],
+            ],
+        );
+        // A model can write anything there...
+        expect(describeTool(use('click_at', { ...at, picture: '7' })).picture).toBeUndefined();
+        expect(describeTool(use('click_at', { ...at, x: 'left' })).picture?.points).toEqual([]);
+    });
+
     test('files name who got them, and hide nothing in their names', () => {
         const give = (value: unknown) =>
             describeTool(use('give_files', { files: ['a\u202Eb.md', 5] }, value));

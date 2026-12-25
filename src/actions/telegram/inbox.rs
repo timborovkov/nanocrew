@@ -11,7 +11,7 @@ use super::accounts::{self, Linked};
 use super::cards::{self, Pressed};
 use super::commands::{self, Command, HELP};
 use super::{bots, replies};
-use crate::actions::{delegation, message_queue, runs, uploads};
+use crate::actions::{delegation, goals, message_queue, runs, uploads};
 use crate::models::{self, ChatId, MessageRequest, RunStatus, TelegramAccount, TelegramBot, Trigger};
 use crate::services::hidden::reveal;
 use crate::services::telegram::updates::{Attached, Message, Person, Press, Update};
@@ -512,11 +512,16 @@ async fn stop(rows: &[&Row], account: &TelegramAccount) -> laravel::Result<()> {
             // What its subagents do for others goes on...
             _ if run.subagent_id.is_some() => run.group_id.is_none() && models::Person::from(run) == person,
             RunStatus::Waiting => runs::asks_for_owner(run),
-            RunStatus::Queued => matches!(run.trigger, Trigger::Message | Trigger::Answer | Trigger::Report),
+            RunStatus::Queued => matches!(
+                run.trigger,
+                Trigger::Message | Trigger::Answer | Trigger::Report | Trigger::Goal
+            ),
             _ => run.group_id.is_none(),
         });
         // It may have asked another nano, and be waiting for the answer...
         let is_stopped = is_stopped || !delegation::open_for(&nano, None, person).await?.is_empty();
+        // Or keep at something that waits right now...
+        let is_stopped = is_stopped || goals::is_active(&nano, person).await?;
         let aftermath = Box::pin(runs::record_stop(&nano, person, None)).await?;
         let still_waits = runs::unfinished(vec![nano.id])
             .await?
