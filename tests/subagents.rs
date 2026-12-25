@@ -1632,7 +1632,8 @@ async fn one_that_finishes_as_it_is_stopped_ends_once(app: Application) -> larav
         let ended = Subagent::find_or_fail(subagent.id).await?;
         let reports = read(&fake.recorded()).matches("Found it.").count();
         match ended.outcome {
-            Some(Outcome::Done) => assert_eq!(reports, 1, "{wait}"),
+            // Stopped with its answer there already, so that counts, but it wakes nobody any more...
+            Some(Outcome::Done) => assert_eq!(reports, usize::from(!ended.quiet), "{wait}"),
             Some(Outcome::Stopped) => assert_eq!(reports, 0, "{wait}"),
             other => panic!("{wait}: {other:?}"),
         }
