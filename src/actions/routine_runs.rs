@@ -6,6 +6,7 @@ use laravel::time::{SignedDuration, Timestamp};
 use crate::actions::groups::{self, PASS};
 use crate::actions::messaging::answers;
 use crate::actions::routines::{self, GAP, zone};
+use crate::actions::spending::{self, Hold};
 use crate::actions::webhooks::{MAX_TEXT_BYTES, Sent};
 use crate::actions::{delegation, github_deliveries, runs, spaces};
 use crate::models::{GithubEvent, Nano, Routine, Run, RunStatus, Trigger};
@@ -32,7 +33,7 @@ pub enum Cause<'a> {
 }
 
 /// Whether a routine could start.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Start {
     Started,
     /// Its earlier run is still going.
@@ -41,6 +42,8 @@ pub enum Start {
     Archived,
     /// The one it works for isn't in the nano's space any more.
     Alone,
+    /// They paused their nanos, or reached a limit they set.
+    Held(Hold),
 }
 
 /// Start every routine whose time has come.
@@ -84,8 +87,8 @@ async fn start_if_due(routine_id: u64) -> laravel::Result<()> {
 
         let start = queue(&routine, &nano, Cause::Schedule).await?;
 
-        // A reminder has no other time, so it waits until the run in its way is done...
-        if start == Start::Busy && routine.timers.have_reminder_due(now) {
+        // A reminder has no other time, so it waits until nothing is in its way...
+        if matches!(start, Start::Busy | Start::Held(_)) && routine.timers.have_reminder_due(now) {
             return Ok(None);
         }
 
@@ -156,6 +159,11 @@ pub async fn queue(routine: &Routine, nano: &Nano, cause: Cause<'_>) -> laravel:
 
     if !unfinished(routine.id).await?.is_empty() {
         return Ok(Start::Busy);
+    }
+
+    // Or a routine that runs often would fail each time...
+    if let Some(hold) = spending::hold_on(nano, routine).await? {
+        return Ok(Start::Held(hold));
     }
 
     let on_schedule = matches!(cause, Cause::Schedule);

@@ -63,6 +63,9 @@ pub struct EditNano {
     #[validate(max_length(200))]
     pub voice_model: Option<String>,
     pub reads_aloud: Sometimes<bool>,
+    /// What it may spend for them in a month, in dollars. Null takes the limit away.
+    #[validate(between(0.01, 1000000.0))]
+    pub spending_limit: Sometimes<Option<f64>>,
     /// Where they just read that its answers go, now that it reads them aloud.
     #[validate(max_length(2300))]
     pub told: Option<String>,
@@ -254,6 +257,7 @@ pub async fn show(
             mayDelete => may_delete,
             isShared => spaces::is_shared(nano.space_id).await?,
             nanoUsage => actions::usage::of_nano(&nano, &user).await?,
+            nanoSpent => actions::spending::spent(&user, Some(nano.id)).await?,
             accountApprovalMode => user.approval_mode,
             voices => inertia::optional(async move || actions::voice::voices(&hearer).await),
             modelGroups => inertia::optional(async move || actions::models::groups(user.id).await),
@@ -311,6 +315,10 @@ pub async fn update(
             if let Some(voice) = input.voice.present() {
                 let voice = voice.clone().zip(input.voice_model.clone());
                 actions::nano_choices::set_voice(&nano, &user, voice).await?;
+            }
+
+            if let Some(limit) = input.spending_limit.present() {
+                actions::spending::limit_nano(&nano, &user, *limit).await?;
             }
 
             if let Some(reads) = input.reads_aloud.present() {

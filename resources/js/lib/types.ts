@@ -18,6 +18,16 @@ export interface SharedProps {
     timezone: string | null;
     /** Whether they may change what counts for everyone, like where computers run. */
     runsInstall: boolean;
+    /** What keeps all their nanos from working. */
+    onHold?: 'paused' | 'spent' | null;
+}
+
+/** What someone's nanos may spend, in dollars. */
+export interface Spending {
+    limit: number | null;
+    /** What they spent this month, as far as it's known. */
+    spent: number;
+    paused: boolean;
 }
 
 /** How someone wants to speak to their nanos. */
@@ -330,6 +340,8 @@ export interface Nano extends Look {
     voice_model: string | null;
     /** Whether that happens by itself, while its chat is open. */
     reads_aloud: boolean;
+    /** What it may spend for you in a month, in dollars. */
+    spending_limit: number | null;
 }
 
 export interface Memory {

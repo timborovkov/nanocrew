@@ -6,6 +6,7 @@ use laravel::config::ai::{Ai, ProviderConfig};
 use laravel::http::client::{self, ConnectionError};
 
 use super::caching::Caching;
+use crate::actions::spending::Hold;
 use crate::actions::usage::Meter;
 use crate::actions::{chatgpt, nano_choices};
 use crate::config::ai::has_key;
@@ -263,7 +264,19 @@ pub fn server_model() -> Option<String> {
 
 /// Which provider one of the server's own is, by its name in the config.
 pub fn server_provider(name: &str) -> Option<Provider> {
-    match laravel::config().section::<Ai>().provider(name)? {
+    provider_of(laravel::config().section::<Ai>().provider(name)?)
+}
+
+/// Who runs the server's own model.
+pub fn main_server_provider() -> Option<Provider> {
+    let config = laravel::config();
+    let ai = config.section::<Ai>();
+
+    provider_of(usable(ai, &ai.default)?)
+}
+
+fn provider_of(config: &ProviderConfig) -> Option<Provider> {
+    match config {
         ProviderConfig::Anthropic(_) => Some(Provider::Anthropic),
         ProviderConfig::OpenAi(_) => Some(Provider::OpenAi),
         ProviderConfig::Gemini(_) => Some(Provider::Gemini),
@@ -271,6 +284,21 @@ pub fn server_provider(name: &str) -> Option<Provider> {
         ProviderConfig::OpenAiCompatible(_) => Some(Provider::Compatible),
         _ => None,
     }
+}
+
+/// Who runs the model a nano uses for this person. It only looks, so a sign-in isn't renewed for it.
+pub async fn provider_for(nano: &Nano, person: Person) -> laravel::Result<Option<Provider>> {
+    let own = nano_choices::of(nano, person).await?;
+    let connection_id = match own.model_connection_id {
+        Some(id) => Some(id),
+        None => User::find_or_fail(person.id()).await?.model_connection_id,
+    };
+    let connection = match connection_id {
+        Some(id) => ModelConnection::find(id).await?,
+        None => None,
+    };
+
+    Ok(connection.map_or_else(main_server_provider, |connection| Some(connection.provider)))
 }
 
 fn server_has_model() -> bool {
@@ -331,6 +359,11 @@ impl RunFailure {
             Some(404 | 422) => names_it,
             _ => false,
         }
+    }
+
+    /// Its person paused their nanos, or reached a limit they set.
+    pub fn held(hold: &Hold) -> Self {
+        Self::new(hold.reason(), "the run's person holds back their nanos")
     }
 
     pub fn no_longer_here() -> Self {

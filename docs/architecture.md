@@ -51,6 +51,12 @@ The owner chooses Ask, Auto or Never ask, and rules for single tools and sites. 
 - While a nano waits for its owner to take over the browser, the page stays as it is, so they never type a password on a page they didn't expect.
 - Work for another nano follows the strictest mode of everyone who asked. Otherwise a nano that must ask first could get around that by asking a trusted one.
 
+## Limits on spending
+
+`actions::spending` keeps what one person lets their nanos spend, and the switch that pauses them. Every model request goes through the `Meter`, so that's where both are checked, right before the request. Nothing that asks a model can forget it.
+
+A run never waits for the price list. Before each request with a limit, `before_asking` prices what's already written down with the list the server has. `tell_reached` finds who reached a limit in a tick of its own, because their routines stop without a run that could say so.
+
 ## Content from outside
 
 A stranger can write words that read like orders: on a web page, in a file, in what a connected service sends back. The model can't be relied on to tell them apart. So Nanocrew remembers when such words were in sight, and checks whatever would last longer than the chat: memory, routines, skills, instructions.

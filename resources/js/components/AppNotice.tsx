@@ -4,6 +4,8 @@ import { Button } from '@/components/ui/button';
 import { cancelDictation, useDictation } from '@/lib/dictation';
 import { useReachable } from '@/lib/online';
 import { useSharing } from '@/lib/share';
+import { onHold } from '@/lib/spending';
+import type { SharedProps } from '@/lib/types';
 import { useIsOld } from '@/lib/updates';
 import { useHeld } from '@/lib/worker';
 
@@ -41,7 +43,9 @@ export default function AppNotice() {
 
 /** The one that matters most right now. */
 function useNotice(): Notice | undefined {
-    const isSharePage = usePage().url.split('?')[0] === '/share';
+    const page = usePage<SharedProps>();
+    const path = page.url.split('?')[0];
+    const hold = onHold(page.props.onHold);
     const isReachable = useReachable();
     const held = useHeld();
     const { shares } = useSharing();
@@ -70,7 +74,7 @@ function useNotice(): Notice | undefined {
         };
     }
 
-    if (shares.length > 0 && !isSharePage) {
+    if (shares.length > 0 && path !== '/share') {
         return {
             text: 'What you shared is waiting for a chat.',
             button: 'Choose one',
@@ -78,11 +82,16 @@ function useNotice(): Notice | undefined {
         };
     }
 
-    return isOld
-        ? {
-              text: 'Nanocrew was updated. Reload when you’re done here.',
-              button: 'Reload',
-              onClick: () => window.location.reload(),
-          }
+    if (isOld) {
+        return {
+            text: 'Nanocrew was updated. Reload when you’re done here.',
+            button: 'Reload',
+            onClick: () => window.location.reload(),
+        };
+    }
+
+    // The page about usage says it itself...
+    return hold && path !== '/settings/usage'
+        ? { text: hold, button: 'Change this', onClick: () => router.visit('/settings/usage') }
         : undefined;
 }

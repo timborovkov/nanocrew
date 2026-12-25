@@ -11,8 +11,8 @@ use crate::actions::devices;
 use crate::actions::mail;
 use crate::actions::telegram::{inbox, outbox};
 use crate::actions::{
-    backup_schedules, bringing, github_deliveries, lists, members, nanos, places, push, routine_runs, subagents, tasks,
-    uploads, usage,
+    backup_schedules, bringing, github_deliveries, lists, members, nanos, places, push, routine_runs, spending,
+    subagents, tasks, uploads, usage,
 };
 use crate::config::services::{Proxies, RailwayConfig, TrustedProxies};
 use crate::http::middleware::{
@@ -58,6 +58,10 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(1.minute(), usage::price_new)
                 .name("price-usage")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.minute(), spending::tell_reached)
+                .name("tell-reached-limits")
                 .when(|host| host.is_server());
             ticks
                 .every(15.seconds(), routine_runs::start_due)
