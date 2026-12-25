@@ -1,7 +1,8 @@
 use laravel::ai::{self, ToolContext};
 use serde_json::{Value, json};
 
-use crate::actions::managing::{self, Call, Deed, Wanted};
+use crate::actions::groups;
+use crate::actions::managing::{self, Call, Deed, Other, Regrouping, Wanted};
 use crate::ai::NanoAgent;
 use crate::models::Nano;
 
@@ -10,10 +11,12 @@ pub const GUIDE: &str = "You can also manage the other nanos: list_nanos shows h
     asks for that, or for something that clearly takes a team, not to get out of work you can do yourself. A new nano \
     has its own computer, starts with nothing of yours, and only does something once someone writes to it, so give it \
     clear instructions and then use tell_nano or ask_nano with the id you get. When your owner is asked, they see \
-    exactly what would change.";
+    exactly what would change. A routine for another nano takes its id and name in for_nano. For work that several \
+    of them have to talk about, make_group puts you and them in one chat, and post_to_group writes there: name \
+    those who should answer with an @.";
 
 /// See the nanos here, also those set aside: what each does, its model, whether it's at work, when it last did
-/// something, its routines, and whether it waits for your owner. With an id, you also get that nano's full
+/// something, its routines, and whether it waits for your owner, and which groups you're in. With an id, you also get that nano's full
 /// instructions and the version you need to change them.
 #[ai::tool(sequential)]
 pub async fn list_nanos(
@@ -159,6 +162,81 @@ pub async fn stop_nano(
     Ok(outcome(&nano, "It was stopped. Some of its work may be done."))
 }
 
+/// Make a group: one chat that you, the nanos you pick and your owner share. Nothing happens there until someone
+/// writes to it.
+#[ai::tool(sequential)]
+pub async fn make_group(
+    agent: &NanoAgent,
+    call: ToolContext,
+    /// What it's about, in a few words.
+    #[validate(min_length = 1, max_length = 60)]
+    name: String,
+    /// The other nanos, up to 9. You're in it too.
+    nanos: Vec<Other>,
+) -> laravel::Result<Value> {
+    agent.check(&call, "make_group", json!({})).await?;
+
+    let group = managing::make_group(&agent.nano, run_id(agent)?, &name, &nanos).await?;
+
+    Ok(json!({ "group": group.id, "name": group.name, "note": "It's there now. Write to it with post_to_group." }))
+}
+
+/// Rename a group you're in, add nanos or take some out. One that's taken out forgets what it read and did there.
+#[ai::tool(sequential)]
+pub async fn change_group(
+    agent: &NanoAgent,
+    call: ToolContext,
+    /// The group's id, from list_nanos.
+    id: u64,
+    /// The name it has now, so your owner can tell which one you mean.
+    current_name: String,
+    #[validate(max_length = 60)] name: Option<String>,
+    add: Option<Vec<Other>>,
+    take_out: Option<Vec<Other>>,
+) -> laravel::Result<Value> {
+    agent.check(&call, "change_group", json!({})).await?;
+
+    let change = Regrouping {
+        name,
+        add: add.unwrap_or_default(),
+        take_out: take_out.unwrap_or_default(),
+    };
+    let group = managing::change_group(&agent.nano, run_id(agent)?, id, &current_name, &change).await?;
+
+    Ok(json!({ "group": group.id, "name": group.name, "note": "Changed." }))
+}
+
+/// Write to a group you're in while you work in another chat. Everyone there can read it. Only nanos you name with an
+/// @, or all of them with @everyone, get a turn. Their answers stay in the group, so use ask_nano if you need them here.
+#[ai::tool(sequential)]
+pub async fn post_to_group(
+    agent: &NanoAgent,
+    call: ToolContext,
+    /// The group's id, from list_nanos.
+    id: u64,
+    /// The group's name, so your owner can tell which one you mean.
+    group: String,
+    #[validate(min_length = 1, max_length = 8_000)] text: String,
+) -> laravel::Result<Value> {
+    agent.check(&call, "post_to_group", json!({})).await?;
+
+    let text = text.trim();
+
+    if text.is_empty() {
+        return Err(laravel::abort_with(422, "Write something."));
+    }
+
+    let group = managing::own_group(&agent.nano, id, &group).await?;
+    let turns = groups::speak(&agent.nano, run_id(agent)?, &group, text).await?;
+    let note = if turns.is_empty() {
+        "It's in the group. Nobody has a turn because of it: name someone with an @ to have them answer."
+    } else {
+        "It's in the group, and these nanos get a turn there."
+    };
+
+    Ok(json!({ "group": group.id, "name": group.name, "turns": turns, "note": note }))
+}
+
 fn only(id: u64) -> Wanted {
     Wanted {
         id: Some(id),
@@ -173,10 +251,7 @@ async fn carry_out(
     deed: Deed,
     wanted: Wanted,
 ) -> laravel::Result<Nano> {
-    let run_id = agent
-        .gate
-        .run_id()
-        .ok_or_else(|| laravel::abort_with(422, "You can't use this here."))?;
+    let run_id = run_id(agent)?;
     let shown = agent.gate.change_shown(&call.tool_call_id);
     let approved = agent.check(call, tool, json!(wanted)).await?;
     let call = Call {
@@ -187,6 +262,13 @@ async fn carry_out(
     };
 
     managing::carry_out(&call, deed, wanted).await
+}
+
+fn run_id(agent: &NanoAgent) -> laravel::Result<u64> {
+    agent
+        .gate
+        .run_id()
+        .ok_or_else(|| laravel::abort_with(422, "You can't use this here."))
 }
 
 /// The page links to the nano by these. See `nanoDeed` in `resources/js/lib/managing.ts`.

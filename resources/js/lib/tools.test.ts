@@ -352,6 +352,13 @@ describe('describeTool', () => {
             input: 'Remind me.',
             output: 'Next run: Tuesday 2027-01-12 09:20, Europe/Paris',
         });
+        const for_nano = { id: 7, name: 'Otto\u202E' };
+        expect(describeTool(use('create_routine', { ...routine, for_nano }, saved)).title).toBe(
+            'Set up a routine for Otto⟨U+202E⟩: Call⟨U+202E⟩\nOnce, in 20 minutes',
+        );
+        expect(describeTool(use('delete_routine', { name: 'Call', for_nano })).title).toBe(
+            'Delete the routine “Call” of Otto⟨U+202E⟩',
+        );
         expect(
             describeTool(
                 use('change_routine', { current_name: 'Call', name: 'Ring', active: false }),
@@ -768,4 +775,31 @@ test('wasStopped knows a call that was cut off from one that failed', () => {
     expect(wasStopped(failed(cutOff, 'notes__search'))).toBe(true);
     expect(wasStopped(failed('Docker isn’t answering.'))).toBe(false);
     expect(wasStopped(use('run_command', {}))).toBe(false);
+});
+
+test('says who is in a group and what is written there', () => {
+    const [otto, ada] = [
+        { id: 7, name: 'Otto\u202E' },
+        { id: 8, name: 'Ada' },
+    ];
+
+    expect(
+        describeTool(use('make_group', { name: 'Launch', nanos: [otto, ada, 4] })),
+    ).toMatchObject({ title: 'Make a group: Launch', input: 'With Otto⟨U+202E⟩, Ada' });
+    expect(
+        describeTool(
+            use('change_group', {
+                current_name: 'Launch',
+                name: 'Fair',
+                add: [ada],
+                take_out: [otto],
+            }),
+        ),
+    ).toMatchObject({
+        title: 'Change the group “Launch”',
+        input: 'New name: Fair\nAdd Ada\nTake out Otto⟨U+202E⟩',
+    });
+    expect(
+        describeTool(use('post_to_group', { group: 'Launch', text: '@Ada, go on.' })),
+    ).toMatchObject({ title: 'Write to the group “Launch”', input: '@Ada, go on.' });
 });

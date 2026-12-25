@@ -82,6 +82,9 @@ const TOOLS: Record<string, string> = {
     set_nano_aside: 'Archive other nanos',
     bring_back_nano: 'Restore other nanos',
     stop_nano: 'Stop other nanos',
+    make_group: 'Make groups of nanos',
+    change_group: 'Change its groups',
+    post_to_group: 'Write to its groups from another chat',
     give_files: 'Give files to other nanos and groups',
     start_subagent: 'Start subagents',
     message_subagent: 'Give its subagents more to do',
@@ -295,6 +298,9 @@ const QUESTIONS: Record<string, string> = {
     set_nano_aside: 'Archive this nano?',
     bring_back_nano: 'Restore this nano?',
     stop_nano: 'Stop this nano?',
+    make_group: 'Make this group?',
+    change_group: 'Change this group?',
+    post_to_group: 'Write this to the group?',
 };
 
 const MEMORY = new Set(['remember', 'correct_memory', 'forget_memory']);
