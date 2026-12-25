@@ -138,7 +138,9 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Only the instructions in an import count as the owner's, so a bot whose instructions the page cut short can only come over once they were opened in full (`NewBot::is_cut_short`, which counts like `startOf` in `lib/imports.ts`).
 - Nothing of an import is kept before someone chose from it. The page sends the files again, and the `fingerprint` has to match what it showed. Each bot is one transaction, and its conversation gets its ID from the import's key, so trying again never makes a nano twice.
 - Only one import is read at a time, and its files are loaded once it's their turn, or those of everyone who waits would fill the memory. Only one is made at a time too (`imports::hold`), or two could make the same nanos.
-- A .zip is only read with `services::zip`, in memory, and every read has a limit.
+- A .zip is only read with `services::zip`, and a .tar.gz from someone's computer with `services::tarball`, in memory, and every read has a limit.
+- The folders of other apps hold keys. `services::imports::homes` opens only an agent's own instructions, notes, skills and routines, never a file with settings or sign-ins, and `lib/folders.ts` sends no others. A new file goes into both, and into `tests/fixtures/import-homes.json`, which both are tested with.
+- One archive can hold very many agents and paths, so what `homes` looks for goes through `Paths::under` and is found once for all agents, never by going through every path for each.
 
 ### Skills
 
