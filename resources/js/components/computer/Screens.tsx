@@ -56,6 +56,7 @@ export default function Screens({ nano, computer }: Props) {
                         }
                     }}
                     variant="ghost"
+                    aria-label={kind === 'desktop' ? 'Show browser' : 'Show desktop'}
                     onClick={() => {
                         switched.current = true;
                         setShown(kind === 'desktop' ? 'browser' : 'desktop');

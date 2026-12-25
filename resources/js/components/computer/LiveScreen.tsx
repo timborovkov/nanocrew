@@ -21,12 +21,16 @@ interface Props {
     children?: ReactNode;
 }
 
-function aboutScreen(nano: Nano, ending: Ending | null) {
+function aboutScreen(nano: Nano, screen: ScreenKind, ending: Ending | null) {
     if (nano.archived_at) {
         return 'You can only look.';
     }
 
-    return ending?.closed ? 'For files, documents and a terminal.' : 'Live';
+    if (ending?.closed) {
+        return 'For files, documents and a terminal.';
+    }
+
+    return screen === 'desktop' ? 'Live desktop' : 'Live browser';
 }
 
 /** What a nano's browser or desktop shows, with a button to use it. */
@@ -79,7 +83,7 @@ export default function LiveScreen({ nano, screen, on, using, onUse, children }:
                 )}
             </div>
             <figcaption className="flex items-center gap-2 border-t bg-card px-3 py-2 text-label text-muted-foreground">
-                <span className="min-w-0 flex-1">{aboutScreen(nano, ending)}</span>
+                <span className="min-w-0 flex-1">{aboutScreen(nano, screen, ending)}</span>
                 {children}
                 {!nano.archived_at && (
                     <TakeControl
