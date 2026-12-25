@@ -62,7 +62,7 @@ Voice chat is in a nano's own chat, not in groups. If your browser can't record,
 
 ## Listen to an answer
 
-Point at an answer, or click it, and press play beside it, in a nano's own chat or in a group. On a phone, **Read aloud** is in the menu with three dots beside the answer, and the buttons to pause and stop show while it plays. While it plays, the same button pauses it, and the square stops it. Only one thing is read at a time. It stops when you go to another chat or start to dictate.
+Point at an answer, or click it, and press play beside it, in a nano's own chat or in a group. On a phone, hold your finger on the answer and choose **Read aloud**, and the buttons to pause and stop show while it plays. While it plays, the same button pauses it, and the square stops it. Only one thing is read at a time. It stops when you go to another chat or start to dictate.
 
 A nano reads its words. In place of code it only says "Code", and it reads the name of a link instead of its address. It leaves out what's crossed out. After about twenty minutes it says that the rest is on your screen.
 

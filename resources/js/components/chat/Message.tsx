@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import MessageActions from '@/components/chat/MessageActions';
+import MessageMenu from '@/components/chat/MessageMenu';
 import { ListenNote } from '@/components/chat/Listen';
 import { messageId } from '@/lib/jump';
 import { cn } from '@/lib/utils';
@@ -54,6 +55,7 @@ export default function Message({
     children,
 }: Props) {
     const isOwn = from === 'owner';
+    const reading = place ? { place, key: name } : undefined;
 
     return (
         <article
@@ -78,8 +80,10 @@ export default function Message({
             )}
             {quote}
             <div className="relative">
-                <div className="bubbles">{children}</div>
-                <MessageActions text={text} onReply={onReply} place={place} name={name} />
+                <MessageMenu text={text} isMarkdown={!isOwn} onReply={onReply} reading={reading}>
+                    <div className="bubbles">{children}</div>
+                </MessageMenu>
+                <MessageActions text={text} onReply={onReply} reading={reading} />
             </div>
             {place && <ListenNote place={place} name={name} />}
             {note && (

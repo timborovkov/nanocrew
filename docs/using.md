@@ -14,6 +14,7 @@
     - Each nano keeps at one thing at a time for you.
 - [Speak a message](voice.md) instead of typing it, and [listen to the answer](voice.md#listen-to-an-answer).
 - Reply to an earlier message, yours or a nano's.
+- Point at a message for what you can do with it. On a phone, hold your finger on it, to reply, copy it, select a part of it or have an answer read aloud.
 - **Type `/`** for skills and commands, or press the button with the slash in an empty message box. Then type a part of the name, and pick one with Enter.
     - A skill goes with the message you write after it.
     - A command does something at once, and the nano doesn't read it: `/stop`, `/keep-at-it`, `/voice`, `/model`, `/skills`, or one that opens `/computer`, `/artifacts`, `/memory`, `/routines` or `/profile`. Groups have `/stop` and `/skills`. One that can't be used just then says why. If you have a skill with the same name, you get the skill.
@@ -22,6 +23,7 @@
 - A nano keeps working if you close the tab, and picks up again if the server restarts.
 - Archive a nano you don't need now, and restore it later with everything it had.
 - **Pin** a nano or a group to keep it on top of the list. Point at it, or look at its right side on a phone, and press the pin. Others in the space don't see your pins.
+- **Hide the list** with the button at its top right, for more room. The same button at the top left of the page brings it back. On a phone the list is a page of its own.
 - **Search the list** once you have six or more nanos and groups. It looks at names, roles and who is in a group, and finds archived nanos too. Enter opens the first one.
 
 ## How a nano looks
