@@ -45,3 +45,8 @@ Copyright (c) 2025 Wombosvideo.
 The logos of other apps in public/apps come from Simple Icons,
 https://github.com/simple-icons/simple-icons, version 16.41.0, under CC0 1.0. Each
 logo is a trademark of its owner, and is only there to name that service.
+
+The words in src/services/imports/wallet-words.txt are the English list of BIP-39,
+https://github.com/bitcoin/bips/tree/master/bip-0039, unchanged. It comes with the
+MIT License above. Copyright (c) 2013-2016 Pavol Rusnak, and the other authors of
+BIP-39: Marek Palatinus, Aaron Voisine and Sean Bowe.

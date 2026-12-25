@@ -59,7 +59,7 @@ Connect services such as Google Calendar, Slack, GitHub and Notion in Settings, 
 
 ## Bots from another app
 
-[Bring your bots over from Grok Bot](import.md), with their instructions, memory, skills, routines and groups. Send one of them a prompt, look at everything it wrote down, and choose what comes along.
+[Bring your bots over](import.md) from Grok Bot, OpenClaw, Hermes, or an assistant such as ChatGPT or Claude, with their instructions, memory, skills and routines. Look at everything that was found, and choose what comes along.
 
 ## What they may do without asking
 
