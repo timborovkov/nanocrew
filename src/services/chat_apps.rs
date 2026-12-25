@@ -8,7 +8,7 @@ use laravel::stream::StreamExt;
 use serde::{Deserialize, Serialize};
 
 use crate::models::ChatKind;
-use crate::services::{chat_text, slack, teams, twilio, whatsapp};
+use crate::services::{chat_text, lark, slack, teams, twilio, whatsapp};
 
 /// Why something didn't work.
 #[derive(Debug, PartialEq, Eq)]
@@ -69,6 +69,7 @@ pub enum Keys {
     Slack(slack::Tokens),
     WhatsApp(whatsapp::Keys),
     Teams(teams::Keys),
+    Lark(lark::Keys),
     Twilio(twilio::Keys),
 }
 
@@ -78,6 +79,7 @@ impl Keys {
             ChatKind::Slack => serde_json::from_str(text).ok().map(Self::Slack),
             ChatKind::Whatsapp => serde_json::from_str(text).ok().map(Self::WhatsApp),
             ChatKind::Teams => serde_json::from_str(text).ok().map(Self::Teams),
+            ChatKind::Lark => serde_json::from_str(text).ok().map(Self::Lark),
             ChatKind::Sms => serde_json::from_str(text).ok().map(Self::Twilio),
         }
     }
@@ -87,6 +89,7 @@ impl Keys {
             Self::Slack(tokens) => serde_json::to_string(tokens),
             Self::WhatsApp(keys) => serde_json::to_string(keys),
             Self::Teams(keys) => serde_json::to_string(keys),
+            Self::Lark(keys) => serde_json::to_string(keys),
             Self::Twilio(keys) => serde_json::to_string(keys),
         }
     }
@@ -99,6 +102,7 @@ impl Keys {
             ),
             Self::WhatsApp(keys) => keys.problem(),
             Self::Teams(keys) => keys.problem(),
+            Self::Lark(keys) => keys.problem(),
             Self::Twilio(keys) => keys.problem(),
         }
     }
@@ -116,6 +120,7 @@ impl Keys {
             Self::Slack(_) => ChatKind::Slack,
             Self::WhatsApp(_) => ChatKind::Whatsapp,
             Self::Teams(_) => ChatKind::Teams,
+            Self::Lark(_) => ChatKind::Lark,
             Self::Twilio(_) => ChatKind::Sms,
         }
     }
@@ -126,6 +131,7 @@ pub enum Api {
     Slack(slack::Api),
     WhatsApp(whatsapp::Api),
     Teams(teams::Api),
+    Lark(lark::Api),
     Twilio(twilio::Api),
 }
 
@@ -135,6 +141,7 @@ impl Api {
             Keys::Slack(tokens) => Self::Slack(slack::Api::new(tokens)),
             Keys::WhatsApp(keys) => Self::WhatsApp(whatsapp::Api::new(keys)),
             Keys::Teams(keys) => Self::Teams(teams::Api::new(keys)),
+            Keys::Lark(keys) => Self::Lark(lark::Api::new(keys)),
             Keys::Twilio(keys) => Self::Twilio(twilio::Api::new(keys)),
         }
     }
@@ -145,6 +152,7 @@ impl Api {
             Self::Slack(api) => api.me().await,
             Self::WhatsApp(api) => api.me().await,
             Self::Teams(api) => api.me().await,
+            Self::Lark(api) => api.me().await,
             Self::Twilio(api) => api.me().await,
         }
     }
@@ -155,6 +163,7 @@ impl Api {
             Self::Slack(api) => api.say(chat, text).await,
             Self::WhatsApp(api) => api.say(chat, text).await,
             Self::Teams(api) => api.say(chat, text).await,
+            Self::Lark(api) => api.say(chat, text).await,
             Self::Twilio(api) => api.say(chat, text).await,
         }
     }
@@ -165,6 +174,7 @@ impl Api {
             Self::Slack(api) => api.mark_seen(chat, message).await,
             Self::WhatsApp(api) => api.mark_seen(message).await,
             Self::Teams(api) => api.mark_seen(chat).await,
+            Self::Lark(api) => api.mark_seen(message).await,
             Self::Twilio(_) => Ok(()),
         }
     }
@@ -173,6 +183,7 @@ impl Api {
     pub async fn name_of(&self, message: &Incoming) -> Option<String> {
         let name = match self {
             Self::Slack(api) => api.name_of(&message.sender).await.ok(),
+            Self::Lark(api) => api.name_of(&message.sender).await.ok(),
             Self::WhatsApp(_) | Self::Teams(_) | Self::Twilio(_) => message.name.clone(),
         }?;
         let name: String = name.chars().filter(|char| !char.is_control()).take(80).collect();
@@ -186,6 +197,7 @@ impl Api {
             Self::Slack(api) => api.download(address, most).await,
             Self::WhatsApp(api) => api.download(address, most).await,
             Self::Teams(api) => api.download(address, most).await,
+            Self::Lark(api) => api.download(address, most).await,
             Self::Twilio(_) => Err(Refusal::Rejected("a file".to_owned())),
         }
     }
@@ -197,6 +209,7 @@ pub fn pieces(kind: ChatKind, markdown: &str) -> Vec<String> {
         ChatKind::Slack => vec![markdown.to_owned()],
         ChatKind::Whatsapp => chat_text::whatsapp(markdown),
         ChatKind::Teams => vec![teams::written(markdown)],
+        ChatKind::Lark => lark::pieces(markdown),
         ChatKind::Sms => chat_text::sms(markdown),
     }
 }

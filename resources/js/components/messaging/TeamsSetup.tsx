@@ -42,7 +42,7 @@ export default function TeamsSetup({ app }: { app: ChatApp | null }) {
                     {app.problem}
                 </p>
             )}
-            {app?.callback && <CallHere callback={app.callback} />}
+            {app?.callback && <CallHere callback={app.callback} heard={app.heard} />}
             {!app && <Steps />}
             <form autoComplete="off" onSubmit={save} className="space-y-4">
                 <TextField
@@ -121,11 +121,11 @@ function Steps() {
 }
 
 /** What's left to do at Microsoft. It stays, because someone may have to do it again there. */
-function CallHere({ callback }: { callback: Callback }) {
+function CallHere({ callback, heard }: { callback: Callback; heard: boolean }) {
     return (
         <div className="mb-6 space-y-3">
             <p role="status" className="text-body">
-                {callback.works
+                {heard
                     ? 'Messages arrive. This is the address Microsoft has:'
                     : 'Nothing has come from Teams yet. In the Azure Bot, under Configuration, paste this as the messaging endpoint:'}
             </p>

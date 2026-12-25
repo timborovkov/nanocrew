@@ -10,6 +10,7 @@ use crate::actions::telegram::bots;
 use crate::http::handlers::{teams, telegram_accounts, whatsapp};
 use crate::models::{ChatApp, ChatAppPolicy, ChatKind, User};
 use crate::services::chat_apps::Keys;
+use crate::services::lark::{Keys as LarkKeys, Place};
 use crate::services::slack::Tokens;
 use crate::services::teams::{Keys as TeamsKeys, package};
 use crate::services::twilio::Keys as TwilioKeys;
@@ -24,6 +25,10 @@ pub async fn shown(kind: ChatKind, manages: bool) -> laravel::Result<Option<Valu
         ChatKind::Slack => format!("https://slack.com/app_redirect?app={}&team={}", app.app, app.workspace),
         ChatKind::Whatsapp => format!("https://wa.me/{}", app.app),
         ChatKind::Teams => format!("https://teams.microsoft.com/l/chat/0/0?users=28:{}", app.app),
+        ChatKind::Lark => match setup::keys(&app) {
+            Some(Keys::Lark(keys)) => keys.chat(),
+            _ => String::new(),
+        },
         ChatKind::Sms => format!("sms:{}", app.app),
     };
 
@@ -31,16 +36,17 @@ pub async fn shown(kind: ChatKind, manages: bool) -> laravel::Result<Option<Valu
         "workspace": app.workspace_name,
         "address": address,
         "number": match kind {
-            ChatKind::Slack | ChatKind::Teams => None,
+            ChatKind::Slack | ChatKind::Teams | ChatKind::Lark => None,
             ChatKind::Whatsapp => Some(format!("+{}", app.app)),
             ChatKind::Sms => Some(app.app.clone()),
         },
         "callback": if manages { callback(&app) } else { None },
+        "heard": manages && app.heard_at.is_some(),
         "problem": app.problem.filter(|_| manages),
     })))
 }
 
-/// What Meta or Microsoft has to be told so that it calls us, and whether it did.
+/// What Meta or Microsoft has to be told so that it calls us.
 fn callback(app: &ChatApp) -> Option<Value> {
     let (address, token) = match setup::keys(app)? {
         Keys::WhatsApp(keys) => (whatsapp::address(), Some(keys.greeting)),
@@ -51,7 +57,6 @@ fn callback(app: &ChatApp) -> Option<Value> {
     Some(json!({
         "address": address,
         "token": token,
-        "works": app.heard_at.is_some(),
     }))
 }
 
@@ -157,6 +162,30 @@ pub async fn teams_package(Authenticated(user): Authenticated<User>) -> laravel:
         "nanocrew-teams.zip",
         package::build(&app.app, &laravel::config().app.url),
     ))
+}
+
+#[laravel::input]
+#[validate(authorize(ChatAppPolicy::manage))]
+pub struct LarkSetup {
+    pub place: Place,
+    #[validate(required, max_length(60))]
+    pub app_id: String,
+    #[validate(required, max_length(100))]
+    pub app_secret: String,
+}
+
+pub async fn lark(session: Session, Valid(input): Valid<LarkSetup>) -> laravel::Result<Redirect> {
+    let keys = LarkKeys {
+        place: input.place,
+        app: input.app_id.trim().to_owned(),
+        secret: input.app_secret.trim().to_owned(),
+    };
+
+    if let Err(problem) = setup::save(&Login::of(&session), Keys::Lark(keys)).await? {
+        invalid!("app_secret" => problem);
+    }
+
+    Ok(redirect!(telegram_accounts::index))
 }
 
 #[laravel::input]

@@ -275,7 +275,7 @@ async fn whoever_installed_it_sets_up_teams(app: Application) -> laravel::Result
     page.assert_ok().assert_dont_see(SECRET);
     page.assert_inertia()
         .equals("teamsApp.callback.address", "https://crew.test/api/teams")
-        .equals("teamsApp.callback.works", false);
+        .equals("teamsApp.heard", false);
 
     let package = app.get("/settings/messaging/apps/teams/package").acting_as(&user).await;
     package.assert_ok();

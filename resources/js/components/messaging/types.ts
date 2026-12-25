@@ -14,6 +14,8 @@ export interface ChatApp {
     address: string;
     number: string | null;
     callback: Callback | null;
+    /** Whether anything came from there yet, for whoever set it up. */
+    heard: boolean;
     /** Why it doesn't work, for whoever set it up. */
     problem: string | null;
 }
@@ -23,8 +25,6 @@ export interface Callback {
     address: string;
     /** What it says to prove that it's this server, for an app that wants that. */
     token: string | null;
-    /** Whether anything came from there yet. */
-    works: boolean;
 }
 
 export interface Account {

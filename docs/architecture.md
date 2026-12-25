@@ -90,6 +90,8 @@ Telegram may send an update twice, so what it did and that it was handled are sa
 
 Slack is asked for a line that this server opens, so nobody needs a public address. An event is saved before Slack hears that it arrived. Slack doesn't promise to keep what comes while no line is open, so each time one opens, the server reads what linked people wrote since their last message.
 
+Lark has such a line too, but only describes it through its own libraries, so `services::lark` speaks its form of it. What both share is in `services::chat_line`.
+
 Meta calls this server for WhatsApp, and signs what it sends with the app's secret. A message is saved before Meta hears that it arrived, so Meta sends it again if that fails. People are known by Meta's ID for them, because their number can be hidden or go to someone else.
 
 Microsoft calls this server for Teams, with a token that it signs for this one bot. The key has to be one for Teams, because others vouch for less. A chat is known by its whole address, and the bot's token only goes to Teams' own hosts. People are known by their ID in the company, and nobody from another company gets in.

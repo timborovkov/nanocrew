@@ -60,7 +60,7 @@ const NO_NANOS: &str = "You have no nanos yet. Hire one in the app first.";
 fn help(kind: ChatKind) -> String {
     match kind {
         ChatKind::Slack => format!("{HELP} To use a skill, type a space before the slash."),
-        ChatKind::Whatsapp => HELP.to_owned(),
+        ChatKind::Whatsapp | ChatKind::Lark => HELP.to_owned(),
         ChatKind::Teams => HELP.replace("files", "pictures"),
         // Each character costs, and `stop` and `help` belong to the carriers...
         ChatKind::Sms => "Text your nano here. “switch” shows who can answer, “halt” stops the work, “commands” \

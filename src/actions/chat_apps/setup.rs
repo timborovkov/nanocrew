@@ -162,6 +162,7 @@ pub async fn note_refusal(kind: ChatKind, refusal: &Refusal) -> laravel::Result<
             ChatKind::Slack => "Slack doesn’t take these tokens any more. Paste new ones.",
             ChatKind::Whatsapp => "Meta doesn’t take this access token any more. Paste a new one.",
             ChatKind::Teams => "Microsoft doesn’t take this client secret any more. They run out, so make a new one.",
+            ChatKind::Lark => "Lark doesn’t take this app secret any more. Paste the new one.",
             ChatKind::Sms => "Twilio doesn’t take this auth token any more. Paste a new one.",
         },
         Refusal::NotAllowed => not_allowed(kind),
@@ -206,6 +207,7 @@ fn not_allowed(kind: ChatKind) -> &'static str {
             whatsapp_business_management, for a system user who may use the app and the WhatsApp account."
         }
         ChatKind::Teams => "Microsoft doesn’t allow this. See whether the bot there is still turned on.",
+        ChatKind::Lark => "The Lark app may not do all it needs. Import the permissions again, and publish a version.",
         ChatKind::Sms => "Twilio doesn’t allow this. See whether the account there is active.",
     }
 }
@@ -227,6 +229,11 @@ fn explain(kind: ChatKind, refusal: &Refusal) -> &'static str {
         }
         (ChatKind::Teams, Refusal::TooFast { .. }) => "Microsoft wants a short break. Try again in a minute.",
         (ChatKind::Teams, Refusal::Down) => "Microsoft can’t be reached right now. Try again in a minute.",
+        (ChatKind::Lark, Refusal::BadToken | Refusal::Rejected(_)) => {
+            "Lark doesn’t know this app ID and secret together. Copy both again, and see whether you picked the right one of Lark and Feishu."
+        }
+        (ChatKind::Lark, Refusal::TooFast { .. }) => "Lark wants a short break. Try again in a minute.",
+        (ChatKind::Lark, Refusal::Down) => "Lark can’t be reached right now. Try again in a minute.",
         (ChatKind::Sms, Refusal::BadToken | Refusal::Rejected(_)) => {
             "Twilio doesn’t know this account and token. Copy both again."
         }

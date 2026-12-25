@@ -45,7 +45,7 @@ export default function WhatsappSetup({ app }: { app: ChatApp | null }) {
                     {app.problem}
                 </p>
             )}
-            {app?.callback && <CallHere callback={app.callback} />}
+            {app?.callback && <CallHere callback={app.callback} heard={app.heard} />}
             {!app && <Steps />}
             <form autoComplete="off" onSubmit={save} className="space-y-4">
                 <TextField
@@ -145,11 +145,11 @@ function Steps() {
 }
 
 /** What to paste at Meta. It stays, because someone may have to do it again there. */
-function CallHere({ callback }: { callback: Callback }) {
+function CallHere({ callback, heard }: { callback: Callback; heard: boolean }) {
     return (
         <div className="mb-6 space-y-3">
             <p role="status" className="text-body">
-                {callback.works
+                {heard
                     ? 'Messages arrive. These are the values Meta has:'
                     : 'Nothing has come from Meta yet. In the app there, under WhatsApp, Configuration, paste these two and subscribe to “messages”. Then publish the app, and send the number a message.'}
             </p>
