@@ -1,8 +1,10 @@
 use laravel::ai::{self, ToolContext};
 use serde_json::{Value, json};
 
+use crate::actions::web_pages::PdfPages;
 use crate::actions::{web_pages, web_search as searches};
 use crate::ai::NanoAgent;
+use crate::services::pdf;
 use crate::services::sandbox::UNTRUSTED;
 
 /// Search the web. Returns the title and address of each page found, with a few lines from it. To
@@ -28,7 +30,9 @@ pub async fn web_search(
     Ok(answer)
 }
 
-/// Read a page on the web as text, without your browser. It can't run scripts or sign in.
+/// Read a page or a PDF on the web as text, without your browser. If you can see, you also get pictures of
+/// a PDF's pages, five at a time. It can't run scripts or sign in. To get around
+/// a site, try its /llms.txt: many list their pages for you there.
 #[ai::tool(sequential)]
 pub async fn fetch_page(
     agent: &NanoAgent,
@@ -38,10 +42,33 @@ pub async fn fetch_page(
     address: String,
     /// To read on in a long page, the number that came as next. Leave it out otherwise.
     from: Option<u32>,
+    /// Words to look for on the page. You get only the passages with them, each with the number to read
+    /// on from. Use it in a long page, instead of reading all of it. Leave it out otherwise.
+    #[validate(max_length = 200)]
+    find: Option<String>,
 ) -> laravel::Result<Value> {
     agent.check(&call, "fetch_page", json!({ "address": address })).await?;
 
+    if let Some(words) = find.filter(|words| !words.trim().is_empty()) {
+        let found = web_pages::find(&agent.gate, &address, &words).await?;
+
+        return Ok(json!({ "warning": UNTRUSTED, "page": found }));
+    }
+
     let page = web_pages::read(&agent.gate, &address, from.unwrap_or(0) as usize).await?;
+
+    if let Some(PdfPages { file, pages }) = page.pdf.clone()
+        && agent.pictures.can_see().await?
+    {
+        let missing = agent.pictures.missing(&page.address, pages);
+
+        // Without them, the text is still there...
+        if !missing.is_empty()
+            && let Some(pictures) = pdf::pictures(file, &missing).await
+        {
+            agent.pictures.show(&call.tool_call_id, &page.address, pictures);
+        }
+    }
 
     Ok(json!({ "warning": UNTRUSTED, "page": page }))
 }

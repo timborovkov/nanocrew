@@ -187,8 +187,7 @@ pub async fn download(address: &str, refuses: impl Fn(&str) -> Option<String>) -
     let wanted = Wanted {
         accept: "image/png, image/jpeg, image/webp, image/gif",
         user_agent: None,
-        max_bytes: MAX_BYTES,
-        too_large: "That picture's file is over 10 MB.",
+        limit: |_| (MAX_BYTES, "That picture's file is over 10 MB."),
     };
     let picture = tokio::time::timeout(TIMEOUT, public_web::download(address, &wanted, refuses))
         .await

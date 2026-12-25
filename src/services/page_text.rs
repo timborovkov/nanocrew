@@ -22,18 +22,46 @@ const MAX_LINKS: usize = 20_000;
 /// The address of what has none.
 const NOWHERE: &str = "about:blank";
 
+/// What sites call the parts that aren't the page itself, such as MediaWiki's list of other languages.
+const AROUND: [&str; 14] = [
+    "breadcrumb",
+    "breadcrumbs",
+    "catlinks",
+    "d-print-none",
+    "mw-editsection",
+    "mw-jump-link",
+    "mw-portlet",
+    "navbox",
+    "no-print",
+    "noprint",
+    "print:hidden",
+    "printfooter",
+    "skip-link",
+    "vector-dropdown",
+];
+
 /// A web page as someone would read it: no menus, scripts or anything that's hidden.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct PageText {
     pub title: String,
     pub text: String,
+    /// What it says about itself, for search engines and previews.
+    pub summary: String,
+    /// Where its site has the same page in Markdown.
+    pub markdown: Option<String>,
 }
 
 /// Read a page's HTML. It goes through the page once and never builds a tree of it, so a hostile page
 /// can't make this slow or run out of stack. None if it isn't done by then.
 pub fn read(html: &str, address: &Url, until: Instant) -> Option<PageText> {
     let Reader {
-        title, main, body, all, ..
+        title,
+        summary,
+        markdown,
+        main,
+        body,
+        all,
+        ..
     } = go_through(html, Some(address), MAX_LINKS, until)?;
     let enough = |text: &Text| text.out.len() >= MIN_CHARS;
     let text = if enough(&main) && main.out.len() >= body.out.len() / 4 {
@@ -47,6 +75,8 @@ pub fn read(html: &str, address: &Url, until: Instant) -> Option<PageText> {
     Some(PageText {
         title: title.out,
         text: text.out,
+        summary: summary.out,
+        markdown,
     })
 }
 
@@ -81,6 +111,8 @@ fn go_through(html: &str, address: Option<&Url>, max_links: usize, until: Instan
         is_too_deep: false,
         links_left: max_links,
         title: Text::default(),
+        summary: Text::default(),
+        markdown: None,
         main: Text::default(),
         body: Text::default(),
         all: Text::default(),
@@ -142,6 +174,8 @@ struct Reader {
     is_too_deep: bool,
     links_left: usize,
     title: Text,
+    summary: Text,
+    markdown: Option<String>,
     /// What the page itself calls its main part.
     main: Text,
     /// Everything but menus and the like.
@@ -194,6 +228,25 @@ impl Reader {
             && let Some(base) = attribute(b"href").and_then(|to| self.resolve(&to))
         {
             self.base = base;
+        }
+
+        if name == b"link"
+            && self.markdown.is_none()
+            && attribute(b"rel").is_some_and(|rel| rel.eq_ignore_ascii_case("alternate"))
+            && attribute(b"type").is_some_and(|kind| kind.eq_ignore_ascii_case("text/markdown"))
+        {
+            self.markdown = attribute(b"href").and_then(|to| self.resolve(&to)).map(String::from);
+        }
+
+        if name == b"meta"
+            && self.summary.out.is_empty()
+            && [b"name".as_slice(), b"property"]
+                .into_iter()
+                .filter_map(attribute)
+                .any(|name| ["description", "og:description"].contains(&name.to_ascii_lowercase().as_str()))
+            && let Some(says) = attribute(b"content")
+        {
+            self.summary.push(&says, false);
         }
 
         if !before.hidden && !is_hidden && !self.is_plain {
@@ -252,6 +305,11 @@ impl Reader {
             self.each(Text::start_link);
         }
 
+        let is_around = attribute(b"class").is_some_and(|class| {
+            class
+                .split_ascii_whitespace()
+                .any(|name| AROUND.contains(&name.to_ascii_lowercase().as_str()))
+        });
         let is_main = before.main || matches!(name, b"main" | b"article") || role == "main";
 
         self.open.push(Open {
@@ -262,6 +320,7 @@ impl Reader {
                 title: before.title || name == b"title",
                 main: is_main,
                 around: before.around
+                    || is_around
                     || matches!(name, b"nav" | b"footer" | b"aside")
                     || (name == b"header" && !is_main)
                     || matches!(
@@ -393,6 +452,8 @@ impl Text {
     }
 
     fn fill_gap(&mut self) {
+        let starts_link = self.link == Some(self.out.len());
+
         if !self.out.is_empty() {
             self.write(match self.gap {
                 Gap::None => "",
@@ -405,6 +466,11 @@ impl Text {
         self.write(self.mark);
         self.gap = Gap::None;
         self.mark = "";
+
+        // A link around a heading or a whole item is only the words in it...
+        if starts_link {
+            self.link = Some(self.out.len());
+        }
     }
 
     fn leave(&mut self, gap: Gap) {
@@ -626,6 +692,37 @@ mod tests {
         // One small part that says it's the main one isn't all there is...
         let page = text(&format!("<article>Ad</article><div>{long}</div>"));
         assert!(page.text.contains("Words"));
+    }
+
+    #[test]
+    fn what_only_leads_elsewhere_is_left_out() {
+        let long = "Words and more words. ".repeat(20);
+        let page = text(&format!(
+            "<main><h1>Oat</h1><div class='vector-dropdown x'><ul><li><a href=/fi>Suomi</a></ul></div>{long}\
+             <h2>Uses<span class=mw-editsection>[edit]</span></h2><p>Porridge<div class=noprint>Share</div></main>"
+        ));
+
+        assert_eq!(page.text, format!("# Oat\n\n{}\n\n## Uses\n\nPorridge", long.trim()));
+    }
+
+    #[test]
+    fn a_link_holds_only_its_words() {
+        assert_eq!(
+            text("<a href=/a><h2>Oats</h2></a><ul><li><a href=/b>Tea</a></ul>").text,
+            "## [Oats](https://example.com/a)\n\n- [Tea](https://example.com/b)"
+        );
+    }
+
+    #[test]
+    fn a_page_says_what_else_there_is_of_it() {
+        let page = text(
+            "<head><link rel=alternate type=application/rss+xml href=/feed><link rel=alternate type=text/markdown \
+             href=post.md><meta property=og:description content='All about oats'><meta name=description content=No>\
+             </head><body><div id=app></div>",
+        );
+
+        assert_eq!(page.markdown.as_deref(), Some("https://example.com/blog/post.md"));
+        assert_eq!((page.summary.as_str(), page.text.as_str()), ("All about oats", ""));
     }
 
     #[test]
