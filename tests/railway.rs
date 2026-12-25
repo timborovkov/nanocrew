@@ -200,7 +200,7 @@ async fn a_command_says_which_run_it_belongs_to(_app: Application) -> laravel::R
             .body("{\"type\":\"stdout\",\"seq\":1,\"data\":\"YWJj\"}\n{\"type\":\"exit\",\"exitCode\":0}\n")
     });
 
-    railway().run_for("nano-1", "make noise", Some(7)).await?;
+    railway().run_for("nano-1", "make noise", Some(7), None).await?;
 
     http.assert_sent(|request| {
         request.data()["command"]

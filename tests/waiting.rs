@@ -861,6 +861,7 @@ async fn a_yes_only_presses_a_button_on_the_page_it_was_for(app: Application) ->
         text: String::new(),
         note: None,
         dismissed: None,
+        other_tabs: Vec::new(),
     };
     let cart = "- button \"Buy\" [ref=e1]\n- textbox \"Amount\" [ref=e2]: 1\n- button \"5 left\" [ref=e3]";
     let ticked = cart.replace("5 left", "4 left");
@@ -1629,6 +1630,7 @@ async fn a_yes_to_a_click_is_strict_once_its_owner_had_the_browser(app: Applicat
         text: String::new(),
         note: None,
         dismissed: None,
+        other_tabs: Vec::new(),
     };
 
     for (case, moves) in [
@@ -1695,6 +1697,7 @@ async fn having_had_the_browser_only_counts_for_what_was_asked_before(app: Appli
             text: String::new(),
             note: None,
             dismissed: None,
+            other_tabs: Vec::new(),
         });
     };
     let buy = || {
@@ -1750,6 +1753,7 @@ async fn a_yes_to_a_click_is_strict_after_a_takeover(app: Application) -> larave
         text: String::new(),
         note: None,
         dismissed: None,
+        other_tabs: Vec::new(),
     };
 
     for changed in [false, true] {

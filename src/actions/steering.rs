@@ -47,29 +47,10 @@ impl Steering {
 /// message was delivered before it's saved, so a crash could lose one. Here the message and the
 /// run it came with change in one transaction.
 pub async fn join(step: PendingStep, nano: &Nano, steering: &Steering) -> laravel::Result<PendingStep> {
-    // Only a new run reads the messages held since a stop, and those come first...
-    if !runs::held_for(nano, steering.person).await?.is_empty() {
-        return Ok(step);
-    }
-
-    let waiting = Run::query()
-        .filter(Run::nano_id.eq(nano.id))
-        .filter(Run::status.eq(RunStatus::Queued))
-        .filter(Run::trigger.eq(Trigger::Message))
-        .filter(Run::subagent_id.is_null())
-        // One that's back in the queue has been read, such as after its owner's answer...
-        .filter(Run::prompt_saved.eq(false))
-        .order_by(Run::id.asc())
-        .get()
-        .await?;
     let mut deliveries = Vec::new();
 
-    // Stop at the first that waits its turn, so messages are never read out of order. Someone else's
-    // always does, because this run has the accounts and the yes of one person...
-    let may_join = |run: &&Run| run.steers && Person::from(*run) == steering.person;
-
-    for run in waiting.iter().take_while(may_join) {
-        deliveries.push((run.id, Delivery::prepare(nano, run).await?));
+    for run in joining(nano, steering).await? {
+        deliveries.push((run.id, Delivery::prepare(nano, &run).await?));
     }
 
     if deliveries.is_empty() {
@@ -114,6 +95,34 @@ pub async fn join(step: PendingStep, nano: &Nano, steering: &Steering) -> larave
     deliveries::trim_older_images(nano, &mut messages).await?;
 
     Ok(step.replace_history(messages))
+}
+
+/// Whether something was written that `join` would add, so whatever only waits can stop.
+pub async fn has_news(nano: &Nano, steering: &Steering) -> bool {
+    joining(nano, steering).await.is_ok_and(|runs| !runs.is_empty())
+}
+
+async fn joining(nano: &Nano, steering: &Steering) -> laravel::Result<Vec<Run>> {
+    // Only a new run reads the messages held since a stop, and those come first...
+    if !runs::held_for(nano, steering.person).await?.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let waiting = Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .filter(Run::status.eq(RunStatus::Queued))
+        .filter(Run::trigger.eq(Trigger::Message))
+        .filter(Run::subagent_id.is_null())
+        // One that's back in the queue has been read, such as after its owner's answer...
+        .filter(Run::prompt_saved.eq(false))
+        .order_by(Run::id.asc())
+        .get()
+        .await?;
+    // Stop at the first that waits its turn, so messages are never read out of order. Someone else's
+    // always does, because this run has the accounts and the yes of one person...
+    let may_join = |run: &Run| run.steers && Person::from(run) == steering.person;
+
+    Ok(waiting.into_iter().take_while(may_join).collect())
 }
 
 /// Give messages a run took in but never replied to a turn of their own. Call it in the

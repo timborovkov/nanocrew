@@ -236,6 +236,29 @@ describe('describeTool', () => {
         });
     });
 
+    test('shows that a command goes on', () => {
+        const far = { exit_code: null, output: 'half\n', truncated: false, running: 'abc' };
+
+        expect(describeTool(use('run_command', { command: 'make' }, far))).toMatchObject({
+            title: 'make',
+            output: 'half',
+            exitCode: undefined,
+            goesOn: true,
+        });
+        expect(describeTool(use('check_command', { command: 'abc' }, far))).toMatchObject({
+            title: 'Check on a running command',
+            goesOn: true,
+        });
+
+        const over = { exit_code: 137, output: 'half\n', truncated: false };
+        expect(describeTool(use('check_command', { command: 'abc' }, over)).exitCode).toBe(137);
+        expect(describeTool(use('stop_command', { command: 'abc' }, over))).toMatchObject({
+            title: 'Stop a running command',
+            exitCode: undefined,
+            goesOn: false,
+        });
+    });
+
     test('shows the page something led to', () => {
         const page = { address: 'https://example.com/', title: 'Example', text: 'Hi' };
 
@@ -245,6 +268,31 @@ describe('describeTool', () => {
             title: 'On https://example.com: click “More”',
             output: 'https://example.com/\nExample\nHi',
         });
+    });
+
+    test('shows lists, uploads, tabs and what was downloaded', () => {
+        const on = { site: 'https://example.com/a', target: 'e1' };
+        const page = { address: 'https://example.com/', title: 'Example', text: 'Hi' };
+        const downloads = { saved: ['Downloads/a.csv'], lost: ['b.iso: it’s larger than 25 MB'] };
+
+        expect(
+            describeTool(use('choose', { ...on, label: 'Size', options: ['S', 'L'] })),
+        ).toMatchObject({ title: 'On https://example.com: choose in “Size”', input: 'S\nL' });
+        expect(
+            describeTool(use('upload_file', { ...on, label: 'Photo', files: ['a.png'] })),
+        ).toMatchObject({
+            title: 'On https://example.com: upload to “Photo”',
+            input: '/workspace/a.png',
+        });
+        expect(describeTool(use('use_tab', { tab: 't1', close: true })).title).toBe('Close a tab');
+        expect(
+            describeTool(use('click', { ...on, label: 'Get' }, { page, downloads })).output,
+        ).toBe(
+            'https://example.com/\nExample\nDownloaded /workspace/Downloads/a.csv\nNot downloaded: b.iso: it’s larger than 25 MB\nHi',
+        );
+        expect(
+            describeTool(use('click_at', { ...on }, { picture: 1, downloads })).output,
+        ).toContain('Downloaded /workspace/Downloads/a.csv');
     });
 
     test('says why an empty page has nothing to read', () => {
