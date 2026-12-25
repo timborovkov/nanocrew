@@ -3,6 +3,7 @@ import {
     ArchiveRestoreIcon,
     BotIcon,
     ChevronRightIcon,
+    ImportIcon,
     LogOutIcon,
     PlugIcon,
     PlusIcon,
@@ -63,6 +64,10 @@ export default function Sidebar({ className }: { className?: string }) {
                         <DropdownMenuItem onClick={() => router.visit('/groups/new')}>
                             <UsersIcon />
                             New group
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => router.visit('/import')}>
+                            <ImportIcon />
+                            Import
                         </DropdownMenuItem>
                     </DropdownMenuContent>
                 </DropdownMenu>
