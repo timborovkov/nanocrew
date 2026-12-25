@@ -46,20 +46,24 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
     }
 
     const commands: Command[] = [
-        ...(canKeepAt
-            ? [
-                  {
-                      name: 'keep-at-it',
-                      description: message.keepsAt
-                          ? 'Don’t keep at the next message after all'
-                          : 'Go on with your next message until it’s done',
-                      run: toggleKeepAt,
-                  },
-              ]
-            : []),
-        ...(startTalking
-            ? [{ name: 'voice', description: 'Talk instead of typing', run: startTalking }]
-            : []),
+        {
+            name: 'keep-at-it',
+            description: message.keepsAt
+                ? 'Don’t keep at the next message after all'
+                : 'Go on with your next message until it’s done',
+            run: toggleKeepAt,
+            unavailable: canKeepAt
+                ? undefined
+                : `${nano.name} already keeps at something for you. End that first, above the message box.`,
+        },
+        {
+            name: 'voice',
+            description: 'Talk instead of typing',
+            run: () => startTalking?.(),
+            unavailable: startTalking
+                ? undefined
+                : 'You can’t start a voice chat now. Finish speaking your message first, or turn on listening and reading aloud in Settings, under Voice.',
+        },
         ...PANELS.map(({ id, about }) => ({
             name: id,
             description: about,
