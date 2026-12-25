@@ -226,11 +226,12 @@ const ROUTES: &[(&str, Who)] = &[
     ("DELETE /settings/messaging/account", Theirs),
     ("PUT /settings/messaging/bot", Installer),
     ("DELETE /settings/messaging/bot", Installer),
-    ("PUT /settings/messaging/slack", Installer),
-    ("DELETE /settings/messaging/slack", Installer),
-    ("POST /settings/messaging/slack/code", SignedIn),
-    ("PATCH /settings/messaging/slack/account", Theirs),
-    ("DELETE /settings/messaging/slack/account", Theirs),
+    ("PUT /settings/messaging/apps/slack", Installer),
+    ("PUT /settings/messaging/apps/whatsapp", Installer),
+    ("DELETE /settings/messaging/apps/{chat_app}", Installer),
+    ("POST /settings/messaging/apps/{chat_app}/code", SignedIn),
+    ("PATCH /settings/messaging/apps/{chat_app}/account", Theirs),
+    ("DELETE /settings/messaging/apps/{chat_app}/account", Theirs),
     ("PUT /settings/messaging/mailbox", Installer),
     ("DELETE /settings/messaging/mailbox", Installer),
     ("POST /settings/messaging/address/code", SignedIn),
@@ -264,6 +265,8 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /settings/notifications/devices", SignedIn),
     ("DELETE /settings/notifications/devices/{push_subscription}", Theirs),
     ("POST /api/telegram", Anyone),
+    ("GET /api/whatsapp", Anyone),
+    ("POST /api/whatsapp", Anyone),
     ("POST /spaces", SignedIn),
     ("POST /spaces/{space}/memories", Members),
     ("POST /spaces/{space}/open", Members),
@@ -723,6 +726,7 @@ impl World {
             .replace("{reading}/{piece}", &format!("{}/0", self.reading))
             .replace("{reading}", &self.reading)
             .replace("{place}", "railway")
+            .replace("{chat_app}", "slack")
             .replace("{backup}", "nanocrew-0.1.0-20261230-030000.tar")
             .replace("starters/{name}", "starters/weekly-report");
         let path = if path.contains("/files") {

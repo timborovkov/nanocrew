@@ -11,9 +11,10 @@ use tokio::time::timeout;
 
 use super::{inbox, setup};
 use crate::models::{ChatAccount, ChatApp, ChatKind};
-use crate::services::slack::incoming::{self, Incoming};
+use crate::services::chat_apps::{Api as AnyApi, Incoming, Refusal};
+use crate::services::slack::Api;
+use crate::services::slack::incoming;
 use crate::services::slack::socket::{self, Line, News};
-use crate::services::slack::{Api, Refusal};
 
 /// How far to look back for what came while nobody listened. Nobody expects an answer to anything older.
 const LOOK_BACK: SignedDuration = SignedDuration::from_hours(24);
@@ -85,7 +86,7 @@ pub async fn keep_open() -> laravel::Result<()> {
 
 /// Listen until the line is dead. The next tick opens another.
 async fn listen(app: &ChatApp) -> laravel::Result<()> {
-    let Some(api) = setup::api(app).await? else {
+    let Some(AnyApi::Slack(api)) = setup::api(app).await? else {
         return wait(app, setup::PAUSE).await;
     };
 

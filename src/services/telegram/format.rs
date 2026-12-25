@@ -26,6 +26,21 @@ pub struct Entity {
     language: Option<String>,
 }
 
+impl Entity {
+    pub const fn kind(&self) -> &'static str {
+        self.kind
+    }
+
+    /// Where it is, in UTF-16 units.
+    pub const fn range(&self) -> Range<usize> {
+        self.offset..self.offset + self.length
+    }
+
+    pub fn url(&self) -> Option<&str> {
+        self.url.as_deref()
+    }
+}
+
 impl Rich {
     pub fn plain(text: &str) -> Self {
         let mut rich = Self::default();
@@ -114,11 +129,16 @@ impl Rich {
 
     /// Cut it into messages that Telegram takes, where a reader would.
     pub fn split(&self) -> Vec<Self> {
+        self.split_at(MOST_UNITS)
+    }
+
+    /// The same for messages of another length.
+    pub fn split_at(&self, most: usize) -> Vec<Self> {
         let mut pieces = Vec::new();
         let mut start = self.skip_blank(0);
 
         while start < self.len() {
-            let end = self.cut(start);
+            let end = self.cut(start, most);
             let mut shown = end;
 
             while shown > start && is_blank(self.units[shown - 1]) {
@@ -136,15 +156,15 @@ impl Rich {
         pieces
     }
 
-    fn cut(&self, start: usize) -> usize {
-        let most = start + MOST_UNITS;
+    fn cut(&self, start: usize, units: usize) -> usize {
+        let most = start + units;
 
         if most >= self.len() {
             return self.len();
         }
 
         let window = &self.units[start..most];
-        let least = MOST_UNITS / 2;
+        let least = units / 2;
         let (line, space) = (u16::from(b'\n'), u16::from(b' '));
         let paragraph = window.windows(2).rposition(|pair| pair == [line, line]);
         let place = paragraph

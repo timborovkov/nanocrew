@@ -337,11 +337,12 @@ pub fn routes(route: &mut Router) {
         route.post("/settings/messaging/code", telegram_codes::store);
         route.put("/settings/messaging/bot", telegram_bots::update);
         route.delete("/settings/messaging/bot", telegram_bots::destroy);
-        route.put("/settings/messaging/slack", chat_apps::update);
-        route.delete("/settings/messaging/slack", chat_apps::destroy);
-        route.post("/settings/messaging/slack/code", chat_accounts::store);
-        route.patch("/settings/messaging/slack/account", chat_accounts::update);
-        route.delete("/settings/messaging/slack/account", chat_accounts::destroy);
+        route.put("/settings/messaging/apps/slack", chat_apps::slack);
+        route.put("/settings/messaging/apps/whatsapp", chat_apps::whatsapp);
+        route.delete("/settings/messaging/apps/{chat_app}", chat_apps::destroy);
+        route.post("/settings/messaging/apps/{chat_app}/code", chat_accounts::store);
+        route.patch("/settings/messaging/apps/{chat_app}/account", chat_accounts::update);
+        route.delete("/settings/messaging/apps/{chat_app}/account", chat_accounts::destroy);
         route.put("/settings/messaging/mailbox", mailboxes::update);
         route.delete("/settings/messaging/mailbox", mailboxes::destroy);
         route.post("/settings/messaging/address/code", mail_codes::store);

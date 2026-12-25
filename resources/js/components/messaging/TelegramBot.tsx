@@ -37,10 +37,7 @@ export default function TelegramBot({ bot, webhookPossible }: Props) {
     }
 
     return (
-        <section aria-labelledby="bot">
-            <h2 id="bot" className="mb-1 text-heading3 font-medium">
-                Telegram bot
-            </h2>
+        <>
             <p className="mb-4 text-body text-muted-foreground">
                 Everyone on this install shares one. In Telegram, write to @BotFather, send /newbot,
                 and paste the token it gives you. Only you see this part.
@@ -107,6 +104,6 @@ export default function TelegramBot({ bot, webhookPossible }: Props) {
                     )}
                 </div>
             </form>
-        </section>
+        </>
     );
 }

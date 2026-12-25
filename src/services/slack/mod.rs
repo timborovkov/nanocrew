@@ -10,6 +10,8 @@ use laravel::stream::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::services::chat_apps::{Me, Refusal};
+
 pub mod incoming;
 pub mod socket;
 
@@ -32,31 +34,6 @@ pub struct Tokens {
     /// Opens the line that messages come in on.
     pub app: String,
     /// Writes and reads as the bot.
-    pub bot: String,
-}
-
-/// Why something didn't work.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Refusal {
-    /// The token is wrong, or was taken back.
-    BadToken,
-    /// The app may not do this.
-    NotAllowed,
-    TooFast {
-        seconds: u64,
-    },
-    /// Slack won't take this, however often it's tried.
-    Rejected(String),
-    /// Slack couldn't be reached, or isn't well.
-    Down,
-}
-
-/// Who the bot is, and where.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Me {
-    pub workspace: String,
-    pub workspace_name: String,
-    pub app: String,
     pub bot: String,
 }
 
@@ -153,7 +130,7 @@ impl Api {
             .find(|name| !name.trim().is_empty())
             .unwrap_or(user);
 
-        Ok(name.chars().filter(|char| !char.is_control()).take(80).collect())
+        Ok(name.to_owned())
     }
 
     /// The latest messages in a chat after this one, the oldest first.

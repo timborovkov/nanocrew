@@ -11,8 +11,7 @@ use crate::actions::messaging::written::escaped;
 use crate::actions::messaging::{pick, stops};
 use crate::actions::{runs, uploads};
 use crate::models::{ChatAccount, ChatApp, ChatKind, MessageRequest, Nano, Trigger};
-use crate::services::slack::incoming::Incoming;
-use crate::services::slack::{Api, Refusal};
+use crate::services::chat_apps::{Api, Incoming, Refusal};
 
 const INCOMING: &str = "chat_incoming";
 
@@ -31,11 +30,13 @@ const MAX_CHARS: usize = 20_000;
 
 const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
 
+/// How old a message can be. Whoever couldn't reach us for longer doesn't expect an answer any more.
+const TOO_OLD: SignedDuration = SignedDuration::from_hours(24);
+
 const HELP: &str = "Write to your nano here, or send files. It’s the same chat as in the app.\n\n\
     - **switch**: see who can answer you here. With a name after it, that nano does.\n\
     - **stop**: stop what it’s doing\n\
     - **unlink**: unlink this account\n\n\
-    To use a skill, type a space before the slash. \
     When a nano needs a yes or no from you, you get a link to the app.";
 const NOT_LINKED: &str =
     "This bot only answers people who linked their account. In Nanocrew, open Settings, then Messaging, to get a code.";
@@ -50,6 +51,14 @@ const UNREADABLE: &str = "I can’t read this kind of message yet. Send text or 
 const TOO_LONG: &str =
     "That’s too long for one message, so your nano didn’t get it. Split it up, or send it as a file.";
 const NO_NANOS: &str = "You have no nanos yet. Hire one in the app first.";
+
+/// How to use it there.
+fn help(kind: ChatKind) -> String {
+    match kind {
+        ChatKind::Slack => format!("{HELP} To use a skill, type a space before the slash."),
+        ChatKind::Whatsapp => HELP.to_owned(),
+    }
+}
 
 /// Something to do instead of a message for the nano. These apps keep messages that start with a slash to
 /// themselves, so it's plain words, and only if there's nothing else in the message.
@@ -102,6 +111,10 @@ impl Row {
 pub async fn receive(app: &ChatApp, message: &Incoming) -> laravel::Result<()> {
     let kind = app.kind;
 
+    if kind == ChatKind::Whatsapp && is_old(&message.moment) {
+        return Ok(());
+    }
+
     db::transaction(async |_tx| {
         // Whoever it was for isn't there any more...
         if !setup::is_current(app).await? {
@@ -120,11 +133,13 @@ pub async fn receive(app: &ChatApp, message: &Incoming) -> laravel::Result<()> {
             .await?;
 
         if let Some(mut account) = accounts::by_sender(kind, &message.sender).await?
-            && account.chat == message.chat
-            && is_later(&message.message, &account.read_up_to)
+            && (account.chat == message.chat || kind == ChatKind::Whatsapp)
+            && !is_later(&account.read_up_to, &message.moment)
         {
             update!(account {
-                read_up_to: message.message.clone()
+                // Someone can hide their number later, and is written to by another name then...
+                chat: message.chat.clone(),
+                read_up_to: message.moment.clone(),
             })
             .await?;
         }
@@ -137,6 +152,14 @@ pub async fn receive(app: &ChatApp, message: &Incoming) -> laravel::Result<()> {
 /// Whether one message came after another. Their numbers are seconds, all equally long for centuries.
 fn is_later(one: &str, other: &str) -> bool {
     (one.len(), one) > (other.len(), other)
+}
+
+fn is_old(moment: &str) -> bool {
+    moment
+        .parse()
+        .ok()
+        .and_then(|seconds| Timestamp::from_second(seconds).ok())
+        .is_none_or(|sent| laravel::now().timestamp().duration_since(sent) > TOO_OLD)
 }
 
 /// Handle what came in, in order for each person, except files. A tick calls it once a second.
@@ -363,7 +386,7 @@ async fn take(desk: &Desk<'_>, row: &Row) -> laravel::Result<()> {
             })
             .await
         }
-        Some(Command::Help) => only_tell(desk, row, &account.chat, HELP).await,
+        Some(Command::Help) => only_tell(desk, row, &account.chat, &help(desk.app.kind)).await,
         Some(Command::Switch("")) => {
             let names = names(&account).await?;
 
@@ -389,9 +412,9 @@ async fn link(desk: &Desk<'_>, row: &Row, code: &str, message: &Incoming) -> lar
     // Only to show, so it can do without...
     let name = desk
         .api
-        .name_of(&message.sender)
+        .name_of(message)
         .await
-        .unwrap_or_else(|_| format!("{} account", kind.name()));
+        .unwrap_or_else(|| format!("{} account", kind.name()));
 
     db::transaction(async |_tx| {
         if !mark(&[row.id]).await? {
@@ -404,9 +427,10 @@ async fn link(desk: &Desk<'_>, row: &Row, code: &str, message: &Incoming) -> lar
                 accounts::tell(&user).await?;
 
                 format!(
-                    "Linked to {}’s account. {} answers you here from now on.\n\n{HELP}",
+                    "Linked to {}’s account. {} answers you here from now on.\n\n{}",
                     escaped(&user.name),
-                    escaped(&nano.name)
+                    escaped(&nano.name),
+                    help(kind)
                 )
             }
             Linked::NoSuchCode => BAD_CODE.to_owned(),

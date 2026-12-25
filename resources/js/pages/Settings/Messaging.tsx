@@ -1,29 +1,34 @@
 import { Head } from '@inertiajs/react';
 
+import Channel from '@/components/messaging/Channel';
 import EmailMailbox from '@/components/messaging/EmailMailbox';
-import LinkEmail from '@/components/messaging/LinkEmail';
-import LinkedEmail from '@/components/messaging/LinkedEmail';
-import LinkSlack from '@/components/messaging/LinkSlack';
-import LinkTelegram from '@/components/messaging/LinkTelegram';
+import LinkChat from '@/components/messaging/LinkChat';
 import LinkedAccount from '@/components/messaging/LinkedAccount';
+import LinkedEmail from '@/components/messaging/LinkedEmail';
+import LinkEmail from '@/components/messaging/LinkEmail';
+import LinkTelegram from '@/components/messaging/LinkTelegram';
+import Setup from '@/components/messaging/Setup';
 import SlackSetup from '@/components/messaging/SlackSetup';
 import TelegramBot from '@/components/messaging/TelegramBot';
-import WaitingMails from '@/components/messaging/WaitingMails';
 import type {
     Account,
     Bot,
+    ChatApp,
     MailAccount,
     Mailbox,
     MailCode,
-    SlackApp,
 } from '@/components/messaging/types';
+import WaitingMails from '@/components/messaging/WaitingMails';
+import WhatsappSetup from '@/components/messaging/WhatsappSetup';
 
 interface Props {
     /** The bot this install answers through, once its owner set one up. */
     telegramBot: Bot | null;
     telegramAccount: Account | null;
-    slackApp: SlackApp | null;
+    slackApp: ChatApp | null;
     slackAccount: Account | null;
+    whatsappApp: ChatApp | null;
+    whatsappAccount: Account | null;
     mailbox: Mailbox | null;
     mailAccount: MailAccount | null;
     mailCode: MailCode | null;
@@ -32,133 +37,142 @@ interface Props {
     webhookPossible: boolean;
 }
 
-export default function Messaging({
-    telegramBot,
-    telegramAccount,
-    slackApp,
-    slackAccount,
-    mailbox,
-    mailAccount,
-    mailCode,
-    managesBot,
-    webhookPossible,
-}: Props) {
+export default function Messaging(props: Props) {
     return (
-        <div className="space-y-8">
+        <div className="space-y-10">
             <Head title="Messaging" />
-            <section aria-labelledby="telegram">
-                <h2 id="telegram" className="mb-1 text-heading3 font-medium">
-                    Telegram
-                </h2>
-                <p className="mb-4 text-body text-muted-foreground">
-                    Write to a nano from Telegram. It’s the same chat as here, and you can answer
-                    its questions there too. What you write goes through Telegram’s servers.
-                </p>
-                {telegramBot && telegramAccount && (
-                    <LinkedAccount
-                        where="Telegram"
-                        url="/settings/messaging/account"
-                        address={`https://t.me/${telegramBot.username}`}
-                        bot={`@${telegramBot.username}`}
-                        account={telegramAccount}
-                    />
-                )}
-                {telegramBot && !telegramAccount && <LinkTelegram bot={telegramBot} />}
-                {!telegramBot && !managesBot && (
-                    <p className="text-body">
-                        Telegram isn’t set up yet. Whoever installed Nanocrew can do that here.
-                    </p>
-                )}
-                {!telegramBot && managesBot && (
-                    <p className="text-body">Set up a bot below first.</p>
-                )}
-            </section>
-            {managesBot && (
-                <TelegramBot
-                    key={telegramBot?.username ?? 'new'}
-                    bot={telegramBot}
-                    webhookPossible={webhookPossible}
-                />
-            )}
-            <Slack app={slackApp} account={slackAccount} managesApp={managesBot} />
-            {managesBot && <SlackSetup key={slackApp?.workspace ?? 'none'} app={slackApp} />}
-            <Email
-                mailbox={mailbox}
-                account={mailAccount}
-                code={mailCode}
-                managesMailbox={managesBot}
-            />
-            {managesBot && <EmailMailbox key={mailbox?.address ?? 'none'} mailbox={mailbox} />}
+            <Telegram {...props} />
+            <Slack {...props} />
+            <Whatsapp {...props} />
+            <Email {...props} />
         </div>
     );
 }
 
-interface SlackProps {
-    app: SlackApp | null;
-    account: Account | null;
-    managesApp: boolean;
-}
-
-function Slack({ app, account, managesApp }: SlackProps) {
+function Telegram({ telegramBot: bot, telegramAccount, managesBot, webhookPossible }: Props) {
     return (
-        <section aria-labelledby="slack">
-            <h2 id="slack" className="mb-1 text-heading3 font-medium">
-                Slack
-            </h2>
-            <p className="mb-4 text-body text-muted-foreground">
-                Write to a nano in a direct message. It’s the same chat as here. When it needs a yes
-                or no, you get a link back to the app. What you write goes through Slack’s servers,
-                and whoever runs the workspace may be able to read it.
-            </p>
-            {app && account && (
+        <Channel
+            name="Telegram"
+            about="Write to a nano from Telegram. It’s the same chat as here, and you can answer its questions there too. What you write goes through Telegram’s servers."
+            isSetUp={bot !== null}
+            managed={managesBot}
+        >
+            {bot && telegramAccount && (
                 <LinkedAccount
-                    where="Slack"
-                    url="/settings/messaging/slack/account"
-                    address={app.address}
-                    bot={`the app in ${app.workspace}`}
-                    account={account}
+                    where="Telegram"
+                    url="/settings/messaging/account"
+                    address={`https://t.me/${bot.username}`}
+                    bot={`@${bot.username}`}
+                    account={telegramAccount}
                 />
             )}
-            {app && !account && <LinkSlack app={app} />}
-            {!app && (
-                <p className="text-body">
-                    {managesApp
-                        ? 'Set up the app below first.'
-                        : 'Slack isn’t set up yet. Whoever installed Nanocrew can do that here.'}
-                </p>
+            {bot && !telegramAccount && <LinkTelegram bot={bot} />}
+            {managesBot && (
+                <Setup
+                    title={bot ? 'Telegram bot' : 'Set up Telegram'}
+                    open={Boolean(bot?.problem)}
+                >
+                    <TelegramBot
+                        key={bot?.username ?? 'new'}
+                        bot={bot}
+                        webhookPossible={webhookPossible}
+                    />
+                </Setup>
             )}
-        </section>
+        </Channel>
     );
 }
 
-interface EmailProps {
-    mailbox: Mailbox | null;
-    account: MailAccount | null;
-    code: MailCode | null;
-    managesMailbox: boolean;
+function Slack({ slackApp: app, slackAccount, managesBot }: Props) {
+    return (
+        <Channel
+            name="Slack"
+            about="Write to a nano in a direct message. It’s the same chat as here. When it needs a yes or no, you get a link back to the app. What you write goes through Slack’s servers, and whoever runs the workspace may be able to read it."
+            isSetUp={app !== null}
+            managed={managesBot}
+        >
+            {app && slackAccount && (
+                <LinkedAccount
+                    where="Slack"
+                    url="/settings/messaging/apps/slack/account"
+                    address={app.address}
+                    bot={`the app in ${app.workspace}`}
+                    account={slackAccount}
+                />
+            )}
+            {app && !slackAccount && (
+                <LinkChat
+                    url="/settings/messaging/apps/slack/code"
+                    open={() => app.address}
+                    label="Open the app in Slack"
+                    owner={app.workspace}
+                />
+            )}
+            {managesBot && (
+                <Setup title={app ? 'Slack app' : 'Set up Slack'} open={Boolean(app?.problem)}>
+                    <SlackSetup key={app?.workspace ?? 'none'} app={app} />
+                </Setup>
+            )}
+        </Channel>
+    );
 }
 
-function Email({ mailbox, account, code, managesMailbox }: EmailProps) {
+function Whatsapp({ whatsappApp: app, whatsappAccount, managesBot }: Props) {
     return (
-        <section aria-labelledby="email">
-            <h2 id="email" className="mb-1 text-heading3 font-medium">
-                Email
-            </h2>
-            <p className="mb-4 text-body text-muted-foreground">
-                Write to a nano by email, and get its answer in the same thread. Answering its
-                questions stays here in the app. What you write goes through your mail providers.
-            </p>
-            {mailbox && account && <LinkedEmail mailbox={mailbox} account={account} />}
-            {account && <WaitingMails account={account} />}
-            {mailbox && !account && <LinkEmail mailbox={mailbox} code={code} />}
-            {!mailbox && !managesMailbox && (
-                <p className="text-body">
-                    Email isn’t set up yet. Whoever installed Nanocrew can do that here.
-                </p>
+        <Channel
+            name="WhatsApp"
+            about="Write to a nano from WhatsApp. It’s the same chat as here. When it needs a yes or no, you get a link back to the app. A nano can only write to you there within a day of your last message. What you write goes through Meta’s servers, and Meta can read it."
+            isSetUp={app !== null}
+            managed={managesBot}
+        >
+            {app && whatsappAccount && (
+                <LinkedAccount
+                    where="WhatsApp"
+                    url="/settings/messaging/apps/whatsapp/account"
+                    address={app.address}
+                    bot={app.number ?? app.workspace}
+                    account={whatsappAccount}
+                />
             )}
-            {!mailbox && managesMailbox && (
-                <p className="text-body">Set up a mailbox below first.</p>
+            {app && !whatsappAccount && (
+                <LinkChat
+                    url="/settings/messaging/apps/whatsapp/code"
+                    open={(message) => `${app.address}?text=${encodeURIComponent(message)}`}
+                    label="Open the chat in WhatsApp"
+                    owner={app.number ?? app.workspace}
+                />
             )}
-        </section>
+            {managesBot && (
+                <Setup
+                    title={app ? 'WhatsApp number' : 'Set up WhatsApp'}
+                    open={app !== null && (app.problem !== null || app.callback?.works === false)}
+                >
+                    <WhatsappSetup key={app?.number ?? 'none'} app={app} />
+                </Setup>
+            )}
+        </Channel>
+    );
+}
+
+function Email({ mailbox, mailAccount, mailCode, managesBot }: Props) {
+    return (
+        <Channel
+            name="Email"
+            about="Write to a nano by email, and get its answer in the same thread. Answering its questions stays here in the app. What you write goes through your mail providers."
+            isSetUp={mailbox !== null}
+            managed={managesBot}
+        >
+            {mailbox && mailAccount && <LinkedEmail mailbox={mailbox} account={mailAccount} />}
+            {mailAccount && <WaitingMails account={mailAccount} />}
+            {mailbox && !mailAccount && <LinkEmail mailbox={mailbox} code={mailCode} />}
+            {managesBot && (
+                <Setup
+                    title={mailbox ? 'Mailbox' : 'Set up email'}
+                    open={Boolean(mailbox?.reading_problem ?? mailbox?.sending_problem)}
+                >
+                    <EmailMailbox key={mailbox?.address ?? 'none'} mailbox={mailbox} />
+                </Setup>
+            )}
+        </Channel>
     );
 }
