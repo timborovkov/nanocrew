@@ -1,3 +1,6 @@
+use std::io::Read;
+
+use flate2::read::MultiGzDecoder;
 use laravel::http::client;
 use laravel::stream::StreamExt;
 
@@ -17,8 +20,8 @@ pub struct Download {
 pub struct Wanted {
     pub accept: &'static str,
     pub user_agent: Option<String>,
-    pub max_bytes: usize,
-    pub too_large: &'static str,
+    /// The most to take of what a site says is of this kind, in bytes, and what to say about more.
+    pub limit: fn(Option<&str>) -> (usize, &'static str),
 }
 
 pub enum Failure {
@@ -58,7 +61,8 @@ pub async fn download(
         let (name, value) = address.guard();
         let mut request = client::get(&address.url)
             .header(name, value)
-            .header("accept", wanted.accept);
+            .header("accept", wanted.accept)
+            .header("accept-encoding", "gzip");
 
         if let Some(agent) = &wanted.user_agent {
             request = request.header("user-agent", agent.as_str());
@@ -69,15 +73,24 @@ pub async fn download(
         match response.status().as_u16() {
             200 => {
                 let media_type = response.header("content-type").map(str::to_owned);
+                // Some pack it whether they're asked to or not...
+                let is_packed = response
+                    .header("content-encoding")
+                    .is_some_and(|encoding| encoding.eq_ignore_ascii_case("gzip"));
+                let (most, too_large) = (wanted.limit)(media_type.as_deref());
                 let mut chunks = response.chunks();
                 let mut bytes = Vec::new();
 
                 while let Some(chunk) = chunks.next().await {
                     bytes.extend_from_slice(&chunk.map_err(|error| unreachable(&error))?);
 
-                    if bytes.len() > wanted.max_bytes {
-                        return Err(Failure::Other(wanted.too_large));
+                    if bytes.len() > most {
+                        return Err(Failure::Other(too_large));
                     }
+                }
+
+                if is_packed {
+                    bytes = unpack(&bytes, most, too_large)?;
                 }
 
                 return Ok(Download {
@@ -99,6 +112,22 @@ pub async fn download(
     }
 
     Err(Failure::Other("That address keeps sending us on to another one."))
+}
+
+fn unpack(packed: &[u8], most: usize, too_large: &'static str) -> Result<Vec<u8>, Failure> {
+    let mut bytes = Vec::new();
+
+    // A few bytes can stand for very many...
+    MultiGzDecoder::new(packed)
+        .take(most as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Failure::Other("That site sent something broken."))?;
+
+    if bytes.len() > most {
+        return Err(Failure::Other(too_large));
+    }
+
+    Ok(bytes)
 }
 
 /// Where a redirect leads, which may be written as only a path.

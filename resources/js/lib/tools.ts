@@ -242,15 +242,21 @@ export function describeTool(
                 sources: sources(result.results),
             };
         case 'fetch_page': {
-            const { next, ...read } = asRecord(result.page);
+            const { next, passages, ...read } = asRecord(result.page);
+            const found = Array.isArray(passages)
+                ? passages.map((one) => asText(asRecord(one).text)).join('\n…\n')
+                : asText(read.text);
 
             return {
-                title: `Read ${text('address')}`,
+                title: text('find')
+                    ? `Look for “${text('find')}” on ${text('address')}`
+                    : `Read ${text('address')}`,
                 output:
                     [
                         read.service ? `Read by ${by(read)}.` : '',
-                        reveal(asText(read.text)),
-                        typeof next === 'number' ? '…' : '',
+                        read.pages ? `Pages ${asText(read.pages)}.` : '',
+                        reveal(found),
+                        typeof next === 'number' || read.more === true ? '…' : '',
                     ]
                         .filter(Boolean)
                         .join('\n') || plain,

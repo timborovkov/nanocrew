@@ -385,6 +385,14 @@ impl RunFailure {
         }
     }
 
+    /// Whether a request may have been turned down because of what was in it. A model that can't see
+    /// pictures often doesn't say so, and some servers of one's own only break.
+    pub fn may_be_its_contents(error: &laravel::Error) -> bool {
+        error
+            .downcast_ref::<ProviderError>()
+            .is_some_and(|error| matches!(error.status, Some(400 | 404 | 413 | 415 | 422 | 500 | 501)))
+    }
+
     pub fn no_longer_here() -> Self {
         Self::new(
             "This stopped because whoever it was for isn't in this space any more.",
