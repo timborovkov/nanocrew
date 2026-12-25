@@ -240,8 +240,10 @@ fn draw_page(pdf: &Pdf, number: usize) -> Option<Vec<u8>> {
     // It's on white, so nothing shines through...
     let pixels: Vec<u8> = picture
         .data_as_u8_slice()
-        .chunks_exact(4)
-        .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|[red, green, blue, _]| [*red, *green, *blue])
         .collect();
     let mut bytes = Cursor::new(Vec::new());
 
