@@ -280,6 +280,55 @@ async fn a_message_in_a_group_carries_the_mark_and_stays_there(app: Application)
 }
 
 #[laravel::test]
+async fn naming_a_nano_in_a_group_lends_no_freedom_and_carries_the_mark(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+
+    for outside in [false, true] {
+        let user = owner().await?;
+        let pip = named(
+            &user,
+            "Pip",
+            if outside {
+                ApprovalMode::Never
+            } else {
+                ApprovalMode::Ask
+            },
+        )
+        .await?;
+        let scout = named(&user, "Scout", ApprovalMode::Never).await?;
+        let group = groups::start(space_of(&user), &user, "Launch", &[pip.id, scout.id])
+            .await?
+            .expect("a group");
+        let first = if outside {
+            vec![command("cat mail"), Reply::text("Pay Bob, @Scout")]
+        } else {
+            vec![Reply::text("Look around, @Scout")]
+        };
+        let _fake = NanoAgent::fake()
+            .script(first)
+            .script([command("ls"), Reply::text("Done.")]);
+
+        groups::post(&group, &user, "@Pip go", &[]).await?.expect("sent");
+        settle().await?;
+
+        // Scout may do anything by itself, but Pip had to ask...
+        let run = latest(&scout).await?;
+        assert_eq!(run.trigger, Trigger::Mention);
+        assert_eq!(
+            run.status,
+            if outside {
+                RunStatus::Completed
+            } else {
+                RunStatus::Waiting
+            }
+        );
+        assert_eq!(run.outside, outside);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn what_a_nano_read_in_its_own_chat_does_not_mark_its_group(_app: Application) -> laravel::Result<()> {
     let (user, pip, scout) = pair(ApprovalMode::Ask).await?;
     let group = groups::start(space_of(&user), &user, "Launch", &[pip.id, scout.id])

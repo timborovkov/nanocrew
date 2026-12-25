@@ -709,6 +709,15 @@ async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> 
         } else {
             status
         };
+        // How a subagent ends is no answer to anyone the nano works for...
+        let is_nanos = run.subagent_id.is_none();
+        // Before looking for a limit, because this may be where it's reached...
+        let mut aftermath = if is_nanos && status == RunStatus::Completed {
+            groups::reply(run, nano, &ending.said, stopping).await?
+        } else {
+            Aftermath::default()
+        };
+
         let limited = match &latest {
             Some(run) if ending.note.is_none() && status == RunStatus::Completed && run.subagent_id.is_none() => {
                 delegation::limit_note(run).await?
@@ -744,24 +753,15 @@ async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> 
             subagents::give_back(run).await?;
         }
 
-        // How a subagent ends is no answer to anyone the nano works for...
-        let is_nanos = run.subagent_id.is_none();
+        if is_nanos {
+            if let Some(run) = &latest {
+                aftermath.add(subagents::go_on(run, nano).await?);
+            }
 
-        if is_nanos && status == RunStatus::Completed {
-            groups::reply(run, nano, &ending.said).await?;
-        }
-
-        let mut aftermath = if is_nanos {
-            let mut aftermath = match &latest {
-                Some(run) => subagents::go_on(run, nano).await?,
-                None => Aftermath::default(),
-            };
             aftermath.add(delegation::settle(run, nano, status, &ending).await?);
-
-            aftermath
         } else {
-            subagents::ended(run, nano, status, &ending).await?
-        };
+            aftermath.add(subagents::ended(run, nano, status, &ending).await?);
+        }
 
         if status == RunStatus::Completed && error.is_none() {
             routine_runs::settle_down(run, nano).await?;

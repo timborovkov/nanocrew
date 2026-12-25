@@ -3,14 +3,15 @@
 use std::time::Duration;
 
 use app::actions::nanos::{open_conversation, retire};
-use app::actions::{goals, routine_runs, routines, spending};
+use app::actions::{goals, groups, routine_runs, routines, spending};
 use app::ai::NanoAgent;
 use app::models::{
-    ExchangeStatus, Goal, GoalStatus, ModelConnection, Nano, Provider, Purpose, PushMessage, Routine, Run, RunStatus,
-    TelegramAccount, TelegramOutgoing, UsageRecord, User,
+    Exchange, ExchangeStatus, Goal, GoalStatus, ModelConnection, Nano, Provider, Purpose, PushMessage, Routine, Run,
+    RunStatus, TelegramAccount, TelegramOutgoing, Trigger, UsageRecord, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::space_of;
 use laravel::ai::{Agent, Reply, Usage};
 use laravel::http::client;
 use laravel::model::{create, update};
@@ -448,6 +449,35 @@ async fn pausing_calls_off_what_nanos_asked_each_other(app: Application) -> lara
         .await?;
     assert_eq!(open, 0);
     assert_eq!(latest(&second).await?.status, RunStatus::Stopped);
+
+    Ok(())
+}
+
+#[laravel::test(app = server)]
+async fn pausing_ends_a_discussion_in_a_group(app: Application) -> laravel::Result<()> {
+    let (user, mut nano) = payer(&app).await?;
+    let mut second = hired(&user).await?;
+    update!(nano { name: "Pip" }).await?;
+    update!(second { name: "Scout" }).await?;
+    let group = groups::start(space_of(&user), &user, "Launch", &[nano.id, second.id])
+        .await?
+        .expect("a group");
+    app.swap(Sandbox::fake_that_never_finishes());
+    let _model = NanoAgent::fake()
+        .reply("What do you say, @Scout?")
+        .script([Reply::call("run_command", json!({ "command": "sleep 99" }))])
+        .prevent_stray_prompts();
+    groups::post(&group, &user, "@Pip start", &[]).await?.expect("sent");
+    at_work(&second).await?;
+
+    app.post("/settings/pause").acting_as(&user).await.assert_redirect();
+    settle(&second).await?;
+    settle(&nano).await?;
+
+    let turn = latest(&second).await?;
+    assert_eq!((turn.trigger, turn.status), (Trigger::Mention, RunStatus::Stopped));
+    assert_eq!(Exchange::query().first_or_fail().await?.status, ExchangeStatus::Stopped);
+    assert_eq!(Run::query().count().await?, 2);
 
     Ok(())
 }
