@@ -3,6 +3,7 @@ import { router } from '@inertiajs/react';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
 import { checkConnection } from '@/lib/online';
+import { oncePerFrame } from '@/lib/once-per-frame';
 import type { Draft, FeedEvent, Subagent } from '@/lib/types';
 
 const RELOAD_DELAY = 80;
@@ -11,6 +12,16 @@ const RETRY_DELAY = 3000;
 /** What nanos and their subagents are writing, by who and where. Replaced on every change, so React sees it. */
 let drafts: ReadonlyMap<string, Draft> = new Map();
 const listeners = new Set<() => void>();
+
+/** Drafts that aren't shown yet. A newer one takes the place of an older one. */
+const arrived = new Map<string, Draft>();
+
+/** Where drawing one takes longer than the next needs to come, they would pile up and freeze the page. */
+const showArrived = oncePerFrame(() => {
+    drafts = new Map([...drafts, ...arrived]);
+    arrived.clear();
+    notify();
+});
 
 /** What reloads the props that only some pages show, next to the ones that are always live. */
 const extras = new Set<Reloader>();
@@ -46,8 +57,8 @@ function openFeed(): () => void {
         const event = JSON.parse(message.data) as FeedEvent;
 
         if (event.type === 'draft') {
-            drafts = new Map(drafts).set(draftKey(event), event.draft);
-            notify();
+            arrived.set(draftKey(event), event.draft);
+            showArrived();
 
             return;
         }
@@ -78,6 +89,7 @@ function openFeed(): () => void {
 
         // Draft versions start over with the server, so old ones mean nothing now...
         if (event.type === 'connected') {
+            arrived.clear();
             drafts = new Map();
             notify();
             readWatched();

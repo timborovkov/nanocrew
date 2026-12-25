@@ -9,7 +9,7 @@ export function useLightPrint(): void {
 
         const change = ({ type }: Event) => {
             if (type === 'beforeprint') {
-                theme ??= dataset.theme;
+                theme = theme ?? dataset.theme;
                 dataset.theme = 'light';
             } else if (theme) {
                 dataset.theme = theme;

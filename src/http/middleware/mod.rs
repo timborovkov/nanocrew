@@ -1,4 +1,5 @@
 mod browser_cache;
+mod compression;
 mod confirmations;
 mod devices;
 mod handle_inertia_requests;
@@ -8,6 +9,7 @@ mod permissions;
 mod shared_pages;
 
 pub use browser_cache::keep_built_files;
+pub use compression::{IsText, text_compression};
 pub use confirmations::{limit_challenges, limit_confirmations};
 pub use devices::{keep_new_cookies, know_device};
 pub use handle_inertia_requests::HandleInertiaRequests;

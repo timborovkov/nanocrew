@@ -132,7 +132,7 @@
 
     /* The message whose menu is open, so it's clear which one a finger held. */
     .chat-held {
-        @apply rounded-lg transition-[background-color,box-shadow] duration-150;
+        @apply rounded-lg transition-[background-color,box-shadow] duration-100;
 
         &[data-popup-open] {
             @apply bg-muted ring-4 ring-muted;
@@ -149,6 +149,23 @@
         /* Another nano's words are only quoted here. */
         [data-from='peer'] & {
             @apply border-s-2 border-input ps-4;
+        }
+    }
+
+    /*
+     * A nano's words that are far from the screen aren't laid out, so a long chat stays quick. Only the words,
+     * because what's outside of them, like the buttons, would be cut off. Where a browser can't keep its
+     * place when their real height comes, the chat would jump. `lib/jump.ts` has all of them laid out.
+     */
+    @supports (content-visibility: auto) and (overflow-anchor: auto) {
+        .chat-log > [data-from='nano'] .bubbles {
+            /* Also while it's jumping, or a browser wouldn't remember the real heights after. */
+            contain-intrinsic-height: auto 10rem;
+            overflow-clip-margin: 0.5rem;
+        }
+
+        [data-scroller]:not([data-jumping]) .chat-log > [data-from='nano'] .bubbles {
+            content-visibility: auto;
         }
     }
 

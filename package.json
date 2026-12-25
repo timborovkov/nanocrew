@@ -14,12 +14,15 @@
         "hooks": "lefthook install"
     },
     "dependencies": {
+        "@babel/core": "8.1.9",
         "@base-ui/react": "1.10.0",
         "@inertiajs/react": "3.12.0",
         "@inertiajs/vite": "3.12.0",
         "@novnc/novnc": "1.7.0",
+        "@rolldown/plugin-babel": "0.3.2",
         "@tailwindcss/vite": "4.3.5",
         "@vitejs/plugin-react": "6.4.0",
+        "babel-plugin-react-compiler": "1.0.0",
         "class-variance-authority": "0.7.1",
         "clsx": "2.1.1",
         "laravel-vite-plugin": "3.2.1",

@@ -19,7 +19,7 @@ export default function Create() {
     return (
         <div
             style={tint(data.color)}
-            className="tinted flex h-full flex-col bg-background transition-colors duration-300"
+            className="tinted flex h-full flex-col bg-background transition-colors duration-200"
         >
             <Head title="New nano" />
             <PageHeader>

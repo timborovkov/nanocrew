@@ -6,6 +6,7 @@ import SsoLogin from '@/components/login/SsoLogin';
 import Problem from '@/components/Problem';
 import { inBackground, orSay } from '@/lib/saves';
 import type { SsoCard } from '@/lib/types';
+import { withConfirm } from '@/lib/with-confirm';
 
 const URL = '/settings/login/sso';
 
@@ -21,11 +22,13 @@ export default function SsoAccount({ sso, hasPassword, confirm }: Props) {
     const [failure, setFailure] = useState<string>();
 
     function disconnect() {
-        setFailure(undefined);
-        router.delete(URL, {
-            ...inBackground,
-            ...orSay(setFailure),
-            onError: (errors) => (errors.confirm ? confirm(disconnect) : setFailure(errors.sso)),
+        withConfirm(confirm, (ask) => {
+            setFailure(undefined);
+            router.delete(URL, {
+                ...inBackground,
+                ...orSay(setFailure),
+                onError: (errors) => (errors.confirm ? ask() : setFailure(errors.sso)),
+            });
         });
     }
 

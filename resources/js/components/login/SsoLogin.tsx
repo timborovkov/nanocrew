@@ -4,6 +4,7 @@ import { useState } from 'react';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { orSay } from '@/lib/saves';
+import { withConfirm } from '@/lib/with-confirm';
 
 interface Props {
     label: string;
@@ -14,6 +15,8 @@ interface Props {
     /** Have them show that it's them first, where that's needed. */
     confirm?: (then: () => void) => void;
 }
+
+const NOBODY = () => undefined;
 
 export default function SsoLogin({
     label,
@@ -26,25 +29,27 @@ export default function SsoLogin({
     const [failure, setFailure] = useState<string>();
 
     function start() {
-        setFailure(undefined);
-        router.post(
-            action,
-            {},
-            {
-                preserveScroll: true,
-                preserveState: true,
-                ...orSay(() => setFailure('That didn’t work. Try again in a moment.')),
-                onStart: () => setBusy(true),
-                onFinish: () => setBusy(false),
-                onError: (errors) => {
-                    if (errors.confirm && confirm) {
-                        confirm(start);
-                    } else {
-                        setFailure(errors.sso);
-                    }
+        withConfirm(confirm ?? NOBODY, (ask) => {
+            setFailure(undefined);
+            router.post(
+                action,
+                {},
+                {
+                    preserveScroll: true,
+                    preserveState: true,
+                    ...orSay(() => setFailure('That didn’t work. Try again in a moment.')),
+                    onStart: () => setBusy(true),
+                    onFinish: () => setBusy(false),
+                    onError: (errors) => {
+                        if (errors.confirm && confirm) {
+                            ask();
+                        } else {
+                            setFailure(errors.sso);
+                        }
+                    },
                 },
-            },
-        );
+            );
+        });
     }
 
     return (

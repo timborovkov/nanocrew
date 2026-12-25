@@ -16,7 +16,7 @@ import MessageQueue from '@/components/chat/MessageQueue';
 import VoiceChatBar, { useTalking } from '@/components/chat/VoiceChatBar';
 import ModelHint from '@/components/models/ModelHint';
 import { newestOwn, ownCards } from '@/lib/chat';
-import { useMessage } from '@/lib/message';
+import { answerWith, useMessage } from '@/lib/message';
 import type { Command } from '@/lib/commands';
 import { hasOwnAtWork } from '@/lib/subagents';
 import type { Answered } from '@/lib/replies';
@@ -36,7 +36,8 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
     const { crew } = usePage<SharedProps>().props;
     const scroller = useRef<HTMLDivElement>(null);
     const box = useRef<HTMLTextAreaElement>(null);
-    const message = useMessage(`/nanos/${nano.id}`, newestOwn(chat.entries, chat.queued), () =>
+    const address = `/nanos/${nano.id}`;
+    const message = useMessage(address, newestOwn(chat.entries, chat.queued), () =>
         scroller.current?.scrollTo({ top: scroller.current.scrollHeight }),
     );
 
@@ -82,7 +83,7 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
     ];
 
     function reply(answer: Answered) {
-        message.reply(answer);
+        answerWith(address, answer);
         box.current?.focus();
     }
 

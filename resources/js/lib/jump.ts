@@ -20,11 +20,17 @@ export function jumpTo(id: string, smoothly = true): boolean {
         return false;
     }
 
+    // Words that were never on screen only have a guessed height (`chat.css`), and it would land elsewhere...
+    scroller.setAttribute('data-jumping', '');
+
     // Focus tells a screen reader, and lets someone go on by keyboard from there...
     element.focus({ preventScroll: true });
     center(element, scroller, smoothly && !matchMedia('(prefers-reduced-motion: reduce)').matches);
     element.dataset.found = '';
-    setTimeout(() => delete element.dataset.found, FOUND_FOR);
+    setTimeout(() => {
+        delete element.dataset.found;
+        scroller.removeAttribute('data-jumping');
+    }, FOUND_FOR);
 
     return true;
 }

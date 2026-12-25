@@ -173,6 +173,9 @@
 }
 
 @theme {
+    /* Colours that change under the pointer, and all else that names no time. */
+    --default-transition-duration: 100ms;
+
     /* Only under the box where a message is written, which floats above the chat. */
     --shadow-box: 0 1px 2px rgb(0 0 0 / 4%), 0 6px 20px -6px rgb(0 0 0 / 10%);
 
