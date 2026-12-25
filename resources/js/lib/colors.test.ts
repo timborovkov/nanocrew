@@ -59,6 +59,23 @@ test('every colour gives shades that are equally light and keep its hue', () => 
     }
 });
 
+test('white text can be read on every nano’s colour', () => {
+    const hues = Array.from({ length: 24 }, (_, at) => colorAt(at / 24, 1));
+
+    for (const color of [...hues, ...COLORS.map(({ value }) => value), '#808080']) {
+        expect(1.05 / (brightnessOf(shadesOf(color).deep) + 0.05)).toBeGreaterThan(4.5);
+    }
+});
+
+/** How much light a colour gives, as WCAG measures it for contrast. */
+function brightnessOf(color: string): number {
+    const [red = 0, green = 0, blue = 0] = [1, 3, 5]
+        .map((at) => Number.parseInt(color.slice(at, at + 2), 16) / 255)
+        .map((part) => (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4));
+
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+}
+
 test('a tone goes to a colour and back', () => {
     for (const { value } of COLORS) {
         expect(colorOf(toneOf(value))).toBe(value);

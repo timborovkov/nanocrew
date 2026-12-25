@@ -382,7 +382,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Use the colours and text sizes from `resources/css/tokens.css`, never raw values, so both themes work. Text keeps a contrast of 4.5:1. A new text size also goes in `SIZES` in `lib/utils.ts`.
 - What a chat shows is built from a few parts in `components/chat/`: `Message`, `ToolLine`, `ChatCard`, `Speaker` and `Timeline`. [DESIGN.md](DESIGN.md#a-chat) says what each is for. Anything new in a chat uses them, or says in `data-from` what it is, and `chat.css` sets the space and corners from that.
 - `lib/activity.ts` decides which lines show and which calls fold, in a nano's chat and in a group. Whatever failed, needs the owner, shows a page or hands work to others never folds.
-- No shadows in a chat, and no colour beyond the nano's own, links, a status, logos and code.
+- No shadows in a chat but the one under the message box, and no colour beyond the nano's own, links, a status, logos and code.
 - A nano can have any colour. Only `tint` in `lib/colors.ts` turns it into shades, and `tinted` in `tokens.css` into roles, so text stays readable. Never use `nano.color` for anything else.
 - A nano's face is always a `Face`. An uploaded one is drawn anew by `pictures::redraw_face`, and only its space gets to see it.
 - Never prefetch a page. A nano may ask for an OK between the pointer on its row and the click, and nothing reads the older copy again.

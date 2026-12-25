@@ -12,12 +12,12 @@
         @apply flex flex-col items-start;
 
         > * + * {
-            @apply mt-4;
+            @apply mt-6;
         }
 
         > :is([data-from='nano'], [data-from='tool']) + :is([data-from='tool'], [data-from='nano']),
         > [data-from='tool'] + [data-from='card'] {
-            @apply mt-2;
+            @apply mt-3;
         }
 
         > [data-from='nano'] + [data-from='nano'],
@@ -72,6 +72,11 @@
         @apply max-w-[min(100%-7.75rem,var(--chat-measure))] pointer-coarse:max-w-[min(100%-2.75rem,var(--chat-measure))] sm:max-w-[min(100%-10.25rem,var(--chat-measure))] sm:pointer-coarse:max-w-[min(100%-6.75rem,var(--chat-measure))];
     }
 
+    /* A longer answer needs all the room a phone has, so its buttons are below it there. */
+    .chat-log > .chat-message[data-from]:has(.bubble-plain) {
+        @apply max-sm:pointer-coarse:max-w-full;
+    }
+
     /* What someone jumped to, until they've seen it. */
     :is(.chat-message, .chat-card)[data-found] {
         @apply rounded-2xl outline-2 outline-offset-4 outline-ring outline-solid;
@@ -105,6 +110,10 @@
 
         [data-from='owner'] & {
             @apply right-full mr-1;
+        }
+
+        .chat-message:has(.bubble-plain) & {
+            @apply pointer-coarse:static pointer-coarse:mt-1 pointer-coarse:-ml-1.5;
         }
 
         .chat-message:has([data-reading]) & {
@@ -144,7 +153,7 @@
     }
 
     .bubble {
-        @apply max-w-full rounded-2xl bg-chat-nano px-3.5 py-2 text-body wrap-anywhere;
+        @apply max-w-full rounded-3xl bg-chat-nano px-4 py-2.5 text-body-lg wrap-anywhere;
 
         [data-from='owner'] & {
             @apply bg-chat-user text-chat-user-foreground;
@@ -154,30 +163,41 @@
     /* Bubbles in a row are tight where they meet, on the side they come from. */
     [data-from='nano'] .bubble:not(:first-child),
     [data-from='nano'] + [data-from='nano'] .bubble:first-child {
-        @apply rounded-tl-sm;
+        @apply rounded-tl-md;
     }
 
     [data-from='nano'] .bubble:not(:last-child),
     [data-from='nano']:has(+ [data-from='nano']) .bubble:last-child {
-        @apply rounded-bl-sm;
+        @apply rounded-bl-md;
     }
 
     [data-from='owner'] .bubble:not(:first-child),
     [data-from='owner'] + [data-from='owner']:not([data-first]) .bubble:first-child {
-        @apply rounded-tr-sm;
+        @apply rounded-tr-md;
     }
 
     [data-from='owner']:has(+ [data-from='owner']:not([data-first])) .bubble:last-child {
-        @apply rounded-br-sm;
+        @apply rounded-br-md;
     }
 
-    /* The last one of a row points at whoever says it. */
-    [data-from='nano']:not(:has(+ [data-from='nano'])) .bubble:last-child {
-        @apply rounded-bl-xs;
-    }
+    /* A longer answer is something to read, so it's on the page itself and not cut into boxes. */
+    .bubble-plain {
+        --code-ground: var(--chat-nano);
 
-    [data-from='owner']:not(:has(+ [data-from='owner']:not([data-first]))) .bubble:last-child {
-        @apply rounded-br-xs;
+        @apply rounded-none bg-transparent px-0 py-0 transition-[padding,background-color] duration-200;
+
+        /* Its first line is level with the face beside it. */
+        .chat-log[data-faces] > [data-from='nano'] &:first-child {
+            @apply sm:pt-1;
+        }
+
+        + .bubble-plain {
+            @apply mt-2;
+
+            &:has(> :is(h1, h2, h3, h4, h5, h6):first-child) {
+                @apply mt-4;
+            }
+        }
     }
 
     /* A line in the middle that nobody said: a day, or something that happened. */
@@ -194,12 +214,12 @@
     }
 
     .chat-card {
-        @apply outline-none w-full max-w-(--chat-measure) rounded-2xl border bg-card p-3.5 text-body;
+        @apply outline-none w-full max-w-(--chat-measure) rounded-2xl border bg-popover p-4 text-body;
     }
 
     /* Where a message is written, or why it can't be. */
     .chat-box {
-        @apply rounded-2xl border border-input bg-popover p-1.5 transition-colors focus-within:border-muted-foreground;
+        @apply rounded-4xl border bg-popover p-2 shadow-box transition-colors focus-within:border-input;
     }
 }
 
@@ -253,16 +273,16 @@
         }
 
         pre {
-            @apply overflow-x-auto rounded-lg bg-background px-3 py-2 leading-4.5 whitespace-pre;
+            @apply overflow-x-auto rounded-xl bg-(--code-ground,var(--background)) px-4 py-3 leading-5 whitespace-pre;
         }
 
         pre code {
-            @apply bg-transparent p-0 leading-4.5;
+            @apply bg-transparent p-0 text-body-sm leading-5;
         }
 
         /* A wide table scrolls inside the message... */
         table {
-            @apply block w-fit max-w-full overflow-x-auto text-body-sm;
+            @apply block w-fit max-w-full overflow-x-auto text-body;
         }
 
         :is(th, td) {

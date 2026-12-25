@@ -57,4 +57,17 @@ describe('splitIntoBubbles', () => {
         expect(html).not.toContain('<b>');
         expect(html).toContain('&lt;b&gt;');
     });
+
+    test.each([
+        ['One.\n\nTwo.\n\n- a\n- b\n\nThree.', false],
+        ['One.\n\nTwo.\n\nThree.\n\nFour.', true],
+        ['# Title\n\nText', true],
+        ['Look:\n\n```\ncode\n```', true],
+    ])('only leaves out the bubbles where there’s something to read: %j', (markdown, isPlain) => {
+        const html = renderToStaticMarkup(
+            createElement(ReactMarkdown, { rehypePlugins: [splitIntoBubbles] }, markdown),
+        );
+
+        expect(html.includes('bubble-plain')).toBe(isPlain);
+    });
 });

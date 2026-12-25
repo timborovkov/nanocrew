@@ -114,7 +114,7 @@ export default function VoiceChatBar({ talk, chat, needsAnswer }: Props) {
                         <Button
                             ref={end}
                             variant="secondary"
-                            className="rounded-xl"
+                            className="rounded-full"
                             onClick={() => endVoiceChat()}
                         >
                             <XIcon />

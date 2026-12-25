@@ -143,7 +143,7 @@ function Code({ node }: ExtraProps) {
                     </CodeText>
                 </code>
             </pre>
-            <div className="absolute top-0.5 right-0.5 flex items-center rounded-md bg-background transition-opacity focus-within:opacity-100 pointer-coarse:top-0 pointer-coarse:right-0 pointer-fine:opacity-0 pointer-fine:group-hover/code:opacity-100">
+            <div className="absolute top-0.5 right-0.5 flex items-center rounded-md bg-(--code-ground,var(--background)) transition-opacity focus-within:opacity-100 pointer-coarse:top-0 pointer-coarse:right-0 pointer-fine:opacity-0 pointer-fine:group-hover/code:opacity-100">
                 {text && language && (
                     <span className="max-w-32 truncate ps-2 text-label text-muted-foreground">
                         {language}

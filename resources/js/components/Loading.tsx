@@ -52,7 +52,7 @@ function ChatShape() {
                     <Skeleton
                         key={width}
                         className={cn(
-                            'max-w-(--chat-measure) rounded-2xl',
+                            'max-w-(--chat-measure) rounded-3xl',
                             tall ? 'h-28' : 'h-10',
                             own ? 'self-end bg-accent' : 'bg-chat-nano',
                             width,
@@ -61,7 +61,7 @@ function ChatShape() {
                 ))}
             </div>
             <div className="chat-column pb-4">
-                <Skeleton className="h-11.5 rounded-2xl bg-chat-nano" />
+                <Skeleton className="h-13.5 rounded-4xl bg-chat-nano" />
             </div>
         </>
     );

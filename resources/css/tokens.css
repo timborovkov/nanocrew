@@ -136,48 +136,14 @@
 }
 
 /*
- * Everything that belongs to one nano, in its own colour. `tint` in lib/colors.ts gives the two shades,
+ * What belongs to one nano is in its own colour: what someone says to it, and the ring round what has the
+ * focus. Everything else stays plain, so that stands out. `tint` in lib/colors.ts gives the two shades,
  * which are equally light for every colour, so text keeps its 4.5:1 whichever someone picked.
- * They're mixed in sRGB, because a mix in OKLab can be bluer than a screen can show, and Chromium draws
- * that yellow while it fades.
  */
 .tinted {
-    --background: color-mix(in srgb, var(--lite) 13%, light-dark(#ffffff, #101113));
-    --card: color-mix(in srgb, var(--lite) 5%, light-dark(#ffffff, #1b1d21));
-    --secondary: color-mix(in srgb, var(--lite) 36%, light-dark(#ffffff, #1b1d21));
-    --muted: color-mix(in srgb, var(--lite) 24%, light-dark(#ffffff, #1b1d21));
-    --muted-foreground: light-dark(#474c54, #b9bec6);
-    --faint-foreground: light-dark(#4c515a, #b1b7bf);
-    --accent: color-mix(in srgb, var(--lite) 30%, light-dark(#ffffff, #1b1d21));
-    --chat-user: color-mix(in srgb, var(--lite) 58%, light-dark(#ffffff, #0b0c0e));
-    --chat-user-foreground: light-dark(#15171a, #ffffff);
-    --chat-nano: light-dark(#ffffff, color-mix(in srgb, var(--lite) 13%, #1b1d21));
-    --code-comment: light-dark(#5a5f68, #a7adb6);
-    --link: light-dark(#2f49b8, #b4c2ff);
-    --warning: light-dark(oklch(0.44 0.1 70), oklch(0.85 0.12 82));
-    --destructive: light-dark(oklch(0.44 0.18 18), oklch(0.8 0.11 18));
-    --status-working: light-dark(oklch(0.42 0.08 172), oklch(0.83 0.1 172));
-    --border: color-mix(in srgb, var(--lite) 34%, light-dark(#ffffff, #1b1d21));
-    --input: color-mix(in srgb, var(--lite) 55%, light-dark(#d6d9de, #1b1d21));
+    --chat-user: var(--deep);
+    --chat-user-foreground: #ffffff;
     --ring: light-dark(var(--deep), var(--lite));
-    --sidebar: color-mix(in srgb, var(--lite) 25%, light-dark(#ffffff, #15161a));
-    --sidebar-accent: color-mix(in srgb, var(--lite) 46%, light-dark(#ffffff, #15161a));
-    --sidebar-border: transparent;
-}
-
-/* Dark takes less of it, or the screen turns to mud. */
-[data-theme='dark'] .tinted {
-    --background: color-mix(in srgb, var(--lite) 7%, #0f1012);
-    --chat-user: color-mix(in srgb, var(--deep) 92%, #ffffff);
-    --chat-nano: color-mix(in srgb, var(--lite) 14%, #17191c);
-    --card: color-mix(in srgb, var(--lite) 10%, #17191c);
-    --accent: color-mix(in srgb, var(--lite) 20%, #17191c);
-    --muted: color-mix(in srgb, var(--lite) 16%, #17191c);
-    --secondary: color-mix(in srgb, var(--lite) 24%, #17191c);
-    --border: color-mix(in srgb, var(--lite) 20%, #17191c);
-    --input: color-mix(in srgb, var(--lite) 36%, #17191c);
-    --sidebar: color-mix(in srgb, var(--lite) 12%, #111215);
-    --sidebar-accent: color-mix(in srgb, var(--lite) 26%, #111215);
 }
 
 /* What one nano of several said, where the rest belongs to nobody. */
@@ -215,6 +181,9 @@
 }
 
 @theme {
+    /* Only under the box where a message is written, which floats above the chat. */
+    --shadow-box: 0 1px 2px rgb(0 0 0 / 4%), 0 6px 20px -6px rgb(0 0 0 / 10%);
+
     --font-sans: ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';
     --font-mono: ui-monospace, 'Cascadia Code', Menlo, Consolas, monospace;
 

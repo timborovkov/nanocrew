@@ -116,7 +116,12 @@ export default function Composer({
                 <KeepAtItLine isOn={message.keepsAt} />
                 <DictationLine {...speaking} />
                 {picks.length > 0 && <Picks picks={picks} onRemove={remove} />}
-                <div className={cn('flex items-end gap-1', canQueue && 'max-sm:flex-wrap')}>
+                <div
+                    className={cn(
+                        'flex items-end gap-1 pointer-fine:[&_button]:h-9 pointer-fine:[&_button]:min-w-9 [&_button]:rounded-full',
+                        canQueue && 'max-sm:flex-wrap',
+                    )}
+                >
                     {!nanos && <FileButton onFiles={add} />}
                     {tools}
                     <textarea
@@ -155,7 +160,7 @@ export default function Composer({
                             }
                         }}
                         className={cn(
-                            'field-sizing-content max-h-52 min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base/5 outline-none placeholder:text-muted-foreground md:text-body pointer-coarse:min-h-10 pointer-coarse:py-2.5',
+                            'field-sizing-content max-h-52 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-2 text-base/5 outline-none placeholder:text-muted-foreground md:text-body-lg/5 pointer-coarse:min-h-10 pointer-coarse:py-2.5',
                             // Three buttons leave no room beside it on a phone...
                             canQueue && 'max-sm:order-first max-sm:basis-full max-sm:px-1.5',
                         )}

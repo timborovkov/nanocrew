@@ -17,7 +17,7 @@ import { useVisiting } from '@/lib/visiting';
 
 /**
  * The sidebar and the page beside it. On a phone, the home page is the sidebar. With a nano's page open,
- * all of it takes on that nano's colour, as soon as someone goes there.
+ * what someone says there is in that nano's colour, as soon as they go there.
  */
 export default function AppLayout({ children }: { children: ReactNode }) {
     const { url, props } = usePage<SharedProps>();
