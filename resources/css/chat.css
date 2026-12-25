@@ -129,6 +129,11 @@
             @apply static mt-1 -ml-1.5 w-fit;
         }
 
+        /* What's said about the message goes below them. */
+        [data-from='nano']:has(.chat-below) & {
+            @apply pointer-fine:static pointer-fine:-ml-1.5 pointer-fine:w-fit;
+        }
+
         /*
          * A finger finds them in one place, whoever wrote it: on the right, on the line below. They're
          * larger than they look, so they end where the text does and meet nothing else.
