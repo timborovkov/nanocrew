@@ -16,7 +16,9 @@ use browser::Browser;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use laravel::crypt::encrypt_string;
 use laravel::db::Json;
-use laravel::model::create;
+use laravel::model::{create, update};
+use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use oidc::{CLIENT, FakeProvider, Key, SECRET};
@@ -126,7 +128,7 @@ async fn nobody_else_gets_an_account(app: Application) -> laravel::Result<()> {
             .contains("Nobody here uses this Example account yet")
     );
 
-    laravel::model::update!(setting {
+    update!(setting {
         domains: Json(vec!["example.com".to_owned()])
     })
     .await?;
@@ -411,11 +413,11 @@ async fn an_answer_from_another_provider_is_not_used(app: Application) -> larave
     // Nor one from before the provider was changed...
     let address = location(&browser.post(START, json!({})).await);
     let back = format!("{}&iss={}", provider.sign_in(&address, "ann"), provider.issuer);
-    laravel::model::update!(setting { client_id: "other" }).await?;
+    update!(setting { client_id: "other" }).await?;
     browser.get(&back).await.assert_redirect_to("/login");
     assert_eq!(provider.asked("token"), 0);
 
-    laravel::model::update!(setting { client_id: CLIENT }).await?;
+    update!(setting { client_id: CLIENT }).await?;
     let address = location(&browser.post(START, json!({})).await);
     let back = format!("{}&iss={}", provider.sign_in(&address, "ann"), provider.issuer);
     browser.get(&back).await.assert_redirect_to("/");
@@ -733,7 +735,7 @@ async fn when_the_provider_fails_nobody_hears_its_words(app: Application) -> lar
     let provider = FakeProvider::start().await;
     let mut setting = set_up(&provider, &["example.com"]).await?;
     let mut browser = Browser::new(&app);
-    laravel::model::update!(setting {
+    update!(setting {
         encrypted_secret: Some(encrypt_string("wrong")?)
     })
     .await?;
@@ -776,7 +778,7 @@ async fn both_ways_to_send_the_secret_work(app: Application) -> laravel::Result<
     let mut ann = Browser::new(&app);
     go(&mut ann, &provider, START, "ann").await.assert_redirect_to("/");
 
-    laravel::model::update!(setting {
+    update!(setting {
         encrypted_secret: None::<String>
     })
     .await?;
@@ -814,7 +816,7 @@ async fn someone_with_a_new_account_there_can_connect_it(app: Application) -> la
     let page = hers.get(SETTINGS).await;
     page.assert_inertia().equals("accounts.1.name", &ben.name);
     let mut account = User::find_or_fail(ben.id).await?;
-    laravel::model::update!(account { has_password: false }).await?;
+    update!(account { has_password: false }).await?;
     let one = format!("{SETTINGS}/accounts/{id}");
     hers.delete(&one).await.assert_invalid(&["account"]);
     app.command(&format!("reset-password {}", ben.email.to_uppercase()))
@@ -891,7 +893,7 @@ async fn whoever_may_sign_up_can_also_when_it_is_required(app: Application) -> l
     User::factory().create().await?;
     let provider = FakeProvider::start().await;
     let mut setting = set_up(&provider, &[]).await?;
-    laravel::model::update!(setting { required: true }).await?;
+    update!(setting { required: true }).await?;
     let mut ann = Browser::new(&app);
     ann.get("/register").await.assert_not_found();
 
@@ -940,13 +942,13 @@ async fn what_is_open_ends_with_the_week(app: Application) -> laravel::Result<()
             .is_ok()
     };
 
-    laravel::model::update!(setting { required: true }).await?;
+    update!(setting { required: true }).await?;
     assert!(!ends().await);
     assert_eq!(notify().await?, 1);
     app.travel(8.days());
     assert!(ends().await);
     assert_eq!(notify().await?, 1);
-    laravel::model::update!(setting { required: false }).await?;
+    update!(setting { required: false }).await?;
     assert!(!ends().await);
     assert_eq!(notify().await?, 2);
 
@@ -960,7 +962,7 @@ async fn a_password_that_was_changed_connects_nothing(app: Application) -> larav
     let ben = User::factory().create().await?;
     let provider = FakeProvider::start().await;
     let mut setting = set_up(&provider, &[]).await?;
-    laravel::model::update!(setting { required: true }).await?;
+    update!(setting { required: true }).await?;
     let mut thief = Browser::new(&app);
     let password = json!({ "email": ben.email, "password": "password" });
     let address = location(&thief.post("/login", password).await);
@@ -1088,6 +1090,145 @@ async fn what_is_open_ends_after_a_command(app: Application) -> laravel::Result<
     let (deleted, ended) = tokio::join!(logout, open);
     deleted?;
     ended.expect("it ends")?;
+
+    Ok(())
+}
+
+/// Whoever runs the old one could hold back its answer until then, and say that they're anyone.
+#[laravel::test]
+async fn an_answer_that_was_held_back_does_not_count_for_the_next_provider(app: Application) -> laravel::Result<()> {
+    let installer = User::factory().create().await?;
+    let provider = FakeProvider::start().await;
+    let mut setting = set_up(&provider, &["example.com"]).await?;
+    let mut here = Browser::new(&app);
+    here.log_in(&installer).await;
+    confirm(&mut here).await;
+    go(&mut here, &provider, CONNECT, "ann").await;
+    assert!(Device::query().first_or_fail().await?.sso_at.is_some());
+
+    for changed in ["issuer", "client", "secret", "domains", "off"] {
+        // Someone who's connected, someone new, and someone who connects another account...
+        for (subject, start) in [("ann", START), ("ben", START), ("mallory", CONNECT)] {
+            let mut browser = if start == CONNECT {
+                here.clone()
+            } else {
+                Browser::new(&app)
+            };
+            let address = location(&browser.post(start, json!({})).await);
+            let back = provider.sign_in(&address, subject);
+            let (issuer, client, secret, domains) = (
+                setting.issuer.clone(),
+                setting.client_id.clone(),
+                setting.encrypted_secret.clone(),
+                setting.domains.clone(),
+            );
+            // Whoever is new only gets in by their domain...
+            if changed == "domains" && subject != "ben" {
+                continue;
+            }
+
+            let held = provider.held.lock().await;
+            let change = async {
+                provider.waiting.notified().await;
+
+                match changed {
+                    "issuer" => {
+                        update!(setting {
+                            issuer: "https://other.example.com"
+                        })
+                        .await?
+                    }
+                    "client" => update!(setting { client_id: "another" }).await?,
+                    "secret" => {
+                        update!(setting {
+                            encrypted_secret: Some(encrypt_string("another")?)
+                        })
+                        .await?
+                    }
+                    "domains" => {
+                        update!(setting {
+                            domains: Json(Vec::new())
+                        })
+                        .await?
+                    }
+                    _ => sso::turn_off().await?,
+                }
+
+                devices::forget_sso().await?;
+                drop(held);
+
+                Ok(())
+            };
+            let (answer, changing): (_, laravel::Result<()>) = tokio::join!(browser.get(&back), change);
+            changing?;
+            answer.assert_redirect_to(if start == CONNECT { "/settings/login" } else { "/login" });
+
+            assert_eq!(is_in(&mut browser).await, start == CONNECT, "{changed}, {subject}");
+            assert_eq!(User::query().count().await?, 1, "{changed}, {subject}");
+            let accounts = SsoAccount::query().get().await?;
+            assert_eq!(accounts.len(), 1, "{changed}, {subject}");
+            assert_eq!(accounts[0].subject, "ann", "{changed}, {subject}");
+            assert_eq!(Device::query().filter(Device::sso_at.is_not_null()).count().await?, 0);
+
+            if changed == "off" {
+                setting = set_up(&provider, &["example.com"]).await?;
+            } else {
+                update!(setting {
+                    issuer: issuer,
+                    client_id: client,
+                    encrypted_secret: secret,
+                    domains: domains,
+                })
+                .await?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// A proof is saved a moment after the login, and it may be another provider by then.
+async fn prove_late(session: Session) -> laravel::Result<Redirect> {
+    let mut setting = SsoSetting::query().first_or_fail().await?;
+    devices::prove(&session, &setting);
+    update!(setting {
+        issuer: "https://other.example.com"
+    })
+    .await?;
+
+    Ok(Redirect::to("/"))
+}
+
+async fn prove_in_time(session: Session) -> laravel::Result<Redirect> {
+    devices::prove(&session, &SsoSetting::query().first_or_fail().await?);
+
+    Ok(Redirect::to("/"))
+}
+
+fn with_proofs() -> Application {
+    app::testing::configure()
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/test/prove-late", prove_late);
+                route.get("/test/prove-in-time", prove_in_time);
+            });
+        })
+        .create()
+}
+
+#[laravel::test(app = with_proofs)]
+async fn a_proof_only_counts_for_its_own_provider(app: Application) -> laravel::Result<()> {
+    let installer = User::factory().create().await?;
+    let provider = FakeProvider::start().await;
+    set_up(&provider, &[]).await?;
+    let mut here = Browser::new(&app);
+    here.log_in(&installer).await;
+
+    for (page, counts) in [("/test/prove-late", false), ("/test/prove-in-time", true)] {
+        here.get(page).await.assert_redirect_to("/");
+        let device = Device::query().first_or_fail().await?;
+        assert_eq!(device.sso_at.is_some(), counts, "{page}");
+    }
 
     Ok(())
 }

@@ -7,7 +7,7 @@ use laravel::validation::invalid;
 use serde::Serialize;
 
 use crate::actions::devices::Login;
-use crate::actions::sso::{self, NotJoined, Purpose, Shown};
+use crate::actions::sso::{self, Failed, NotJoined, Purpose, Shown};
 use crate::actions::{confirmations, devices};
 use crate::config::services::Registration;
 use crate::http::handlers::connection_sign_ins::is_at_home;
@@ -82,35 +82,40 @@ pub async fn show(
         (Purpose::ConnectAndLogIn(id, password), None) => {
             let owner = User::find_or_fail(id).await?;
 
-            if !sso::connect(&owner, &setting, &identity, Shown::Password(&password)).await? {
-                return back_with(
+            match sso::connect(&owner, &setting, &identity, Shown::Password(&password)).await? {
+                Ok(true) => enter(&auth, &session, &setting, &owner).await,
+                Ok(false) => back_with(
                     None,
                     format!(
                         "Your account or that {} account is connected already, or your password changed.",
                         setting.name
                     ),
-                );
+                ),
+                Err(failed) => back_with(None, failed.to_string()),
             }
-
-            enter(&auth, &session, &owner).await
         }
         (Purpose::Connect(id), Some(user)) if user.id == id => {
-            if !sso::connect(&user, &setting, &identity, Shown::Login(&Login::of(&session))).await? {
-                return back_with(Some(&user), taken(&setting));
+            match sso::connect(&user, &setting, &identity, Shown::Login(&Login::of(&session))).await? {
+                Ok(true) => {}
+                Ok(false) => return back_with(Some(&user), taken(&setting)),
+                Err(failed) => return back_with(Some(&user), failed.to_string()),
             }
 
-            devices::prove(&session);
+            devices::prove(&session, &setting);
 
             Ok(redirect!(passkeys::index))
         }
         (Purpose::Confirm(id), Some(user)) if user.id == id => {
-            let owner = sso::owner(&setting, &identity).await?;
+            let owner = match sso::owner(&setting, &identity).await? {
+                Ok(owner) => owner,
+                Err(failed) => return back_with(Some(&user), failed.to_string()),
+            };
 
             if owner.is_none_or(|owner| owner.id != id) {
                 return back_with(Some(&user), format!("That’s a different {} account.", setting.name));
             }
 
-            devices::prove(&session);
+            devices::prove(&session, &setting);
 
             Ok(redirect!(passkeys::index)
                 .with_cookie(confirmations::give(&user, &session, confirmations::Purpose::Login).await?))
@@ -127,15 +132,18 @@ async fn log_in(
     setting: &SsoSetting,
     identity: &Identity,
 ) -> laravel::Result<Redirect> {
-    if let Some(user) = sso::owner(setting, identity).await? {
-        return enter(auth, session, &user).await;
+    match sso::owner(setting, identity).await? {
+        Ok(Some(user)) => return enter(auth, session, setting, &user).await,
+        Ok(None) => {}
+        Err(failed) => return back_with(None, failed.to_string()),
     }
 
     let invite = invites::opened(session);
     let is_open = laravel::config().section::<Registration>().open;
 
     match sso::join(setting, identity, invite.as_deref(), is_open).await? {
-        Ok(user) => return enter(auth, session, &user).await,
+        Ok(user) => return enter(auth, session, setting, &user).await,
+        Err(NotJoined::Changed) => return back_with(None, Failed::Unknown.to_string()),
         Err(NotJoined::NoEmail) => {
             return back_with(
                 None,
@@ -164,9 +172,9 @@ async fn log_in(
     )
 }
 
-async fn enter(auth: &Auth<User>, session: &Session, user: &User) -> laravel::Result<Redirect> {
+async fn enter(auth: &Auth<User>, session: &Session, setting: &SsoSetting, user: &User) -> laravel::Result<Redirect> {
     auth.login(user).remember(true).await?;
-    devices::prove(session);
+    devices::prove(session, setting);
 
     Ok(sessions::go_on(session))
 }

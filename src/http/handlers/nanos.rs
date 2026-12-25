@@ -65,23 +65,22 @@ pub async fn create() -> laravel::Result<Page> {
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
+    session: Session,
     feed: Inject<Feed>,
     Valid(input): Valid<NewNano>,
 ) -> laravel::Result<Redirect> {
     laravel::abort_unless(spaces::role(&user, input.space_id).await?.is_some(), 404)?;
 
-    let nano = actions::nanos::hire(
-        &user,
-        input.space_id,
-        Profile {
-            name: input.name,
-            role: input.role.unwrap_or_default(),
-            job: input.job.unwrap_or_default(),
-            color: input.color.unwrap_or_default(),
-            glyph: input.glyph.unwrap_or(1),
-        },
-    )
-    .await?;
+    let profile = Profile {
+        name: input.name,
+        role: input.role.unwrap_or_default(),
+        job: input.job.unwrap_or_default(),
+        color: input.color.unwrap_or_default(),
+        glyph: input.glyph.unwrap_or(1),
+    };
+    let nano = actions::devices::Login::of(&session)
+        .transaction(async || actions::nanos::hire(&user, input.space_id, profile).await)
+        .await?;
     feed.changed(&nano);
 
     Ok(redirect!(show, &nano))

@@ -31,6 +31,13 @@ pub async fn current() -> laravel::Result<Option<SsoSetting>> {
     SsoSetting::query().order_by(SsoSetting::id.asc()).first().await
 }
 
+/// The setting as it is now, if it's still the same provider. Someone was there with an earlier copy of
+/// it, and whoever runs the old one could hold back its answer until it's another. So ask in the
+/// transaction that saves something.
+pub async fn still(setting: &SsoSetting) -> laravel::Result<Option<SsoSetting>> {
+    Ok(current().await?.filter(|now| now.mark() == setting.mark()))
+}
+
 /// The setting, if there's no other way to log in.
 pub async fn required() -> laravel::Result<Option<SsoSetting>> {
     Ok(current().await?.filter(|setting| setting.required))
@@ -50,6 +57,14 @@ impl SsoSetting {
             id: self.client_id.clone(),
             secret: self.encrypted_secret.as_deref().map(decrypt_string).transpose()?,
         })
+    }
+
+    /// The same for as long as nobody enters another provider, client or secret.
+    pub fn mark(&self) -> String {
+        hash(&format!(
+            "{:?}",
+            (&self.issuer, &self.client_id, &self.encrypted_secret)
+        ))
     }
 }
 
@@ -179,24 +194,31 @@ fn key(state: &str) -> String {
 }
 
 /// Whose login this is, if they connected it. It's written down as used.
-pub async fn owner(setting: &SsoSetting, identity: &Identity) -> laravel::Result<Option<User>> {
-    let account = SsoAccount::query()
-        .filter(SsoAccount::issuer.eq(&setting.issuer))
-        .filter(SsoAccount::subject.eq(&identity.subject))
-        .first()
+pub async fn owner(setting: &SsoSetting, identity: &Identity) -> laravel::Result<Result<Option<User>, Failed>> {
+    db::transaction(async |_tx| {
+        if still(setting).await?.is_none() {
+            return Ok(Err(Failed::Unknown));
+        }
+
+        let account = SsoAccount::query()
+            .filter(SsoAccount::issuer.eq(&setting.issuer))
+            .filter(SsoAccount::subject.eq(&identity.subject))
+            .first()
+            .await?;
+        let Some(mut account) = account else {
+            return Ok(Ok(None));
+        };
+        let user = User::find(account.user_id).await?;
+
+        update!(account {
+            email: identity.email.clone(),
+            last_used_at: laravel::now(),
+        })
         .await?;
-    let Some(mut account) = account else {
-        return Ok(None);
-    };
-    let user = User::find(account.user_id).await?;
 
-    update!(account {
-        email: identity.email.clone(),
-        last_used_at: laravel::now(),
+        Ok(Ok(user))
     })
-    .await?;
-
-    Ok(user)
+    .await
 }
 
 /// How someone showed whose account it is that they connect.
@@ -215,8 +237,12 @@ pub async fn connect(
     setting: &SsoSetting,
     identity: &Identity,
     shown: Shown<'_>,
-) -> laravel::Result<bool> {
+) -> laravel::Result<Result<bool, Failed>> {
     let is_theirs = db::transaction(async |_tx| {
+        if still(setting).await?.is_none() {
+            return Ok(Err(Failed::Unknown));
+        }
+
         let taken = SsoAccount::query()
             .filter(SsoAccount::issuer.eq(&setting.issuer))
             .filter(SsoAccount::subject.eq(&identity.subject))
@@ -238,10 +264,10 @@ pub async fn connect(
         };
 
         if taken || !is_allowed {
-            return Ok(false);
+            return Ok(Ok(false));
         }
         if connected.is_some_and(|connected| connected.subject == identity.subject) {
-            return Ok(true);
+            return Ok(Ok(true));
         }
 
         // This browser comes from there just now, and may ask for more before that's saved...
@@ -252,7 +278,7 @@ pub async fn connect(
         disconnect(user, setting, here).await?;
         save(user, setting, identity).await?;
 
-        Ok(true)
+        Ok(Ok(true))
     })
     .await?;
 
@@ -305,6 +331,8 @@ pub enum NotJoined {
     NotInvited,
     /// The provider didn't say one that an account can have.
     NoEmail,
+    /// It's another provider by now.
+    Changed,
 }
 
 /// Make an account for someone nobody here knows, if they may have one: with an invite, with an email
@@ -321,14 +349,18 @@ pub async fn join(
     let Some(email) = &identity.email else {
         return Ok(Err(NotJoined::NoEmail));
     };
-    let is_let_in = identity
-        .domain
-        .as_ref()
-        .is_some_and(|domain| setting.domains.contains(domain));
 
     let joined = db::transaction(async |_tx| {
+        let Some(setting) = still(setting).await? else {
+            return Ok(Err(NotJoined::Changed));
+        };
+        let is_let_in = identity
+            .domain
+            .as_ref()
+            .is_some_and(|domain| setting.domains.contains(domain));
+
         if User::query().filter(User::email.eq(email)).exists().await? {
-            return Ok(None);
+            return Ok(Err(NotJoined::NotInvited));
         }
 
         let space_id = match invite {
@@ -337,7 +369,7 @@ pub async fn join(
         };
 
         if space_id.is_none() && !is_let_in && !is_open {
-            return Ok(None);
+            return Ok(Err(NotJoined::NotInvited));
         }
 
         let name = identity.name.as_deref().unwrap_or(email);
@@ -350,18 +382,19 @@ pub async fn join(
         })
         .await?;
         update!(user { has_password: false }).await?;
-        save(&user, setting, identity).await?;
+        save(&user, &setting, identity).await?;
 
         if let Some(space_id) = space_id {
             members::add(&user, space_id).await?;
         }
 
-        Ok(Some((user, space_id)))
+        Ok(Ok((user, space_id)))
     })
     .await?;
 
-    let Some((user, space_id)) = joined else {
-        return Ok(Err(NotJoined::NotInvited));
+    let (user, space_id) = match joined {
+        Ok(joined) => joined,
+        Err(reason) => return Ok(Err(reason)),
     };
 
     if let Some(space_id) = space_id {

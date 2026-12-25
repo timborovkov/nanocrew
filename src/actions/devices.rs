@@ -18,7 +18,7 @@ use tokio::time::timeout;
 use crate::actions::confirmations::Confirmation;
 use crate::actions::invites::hash;
 use crate::actions::sso;
-use crate::models::{Device, Person, PushSubscription, TelegramCode, User};
+use crate::models::{Device, Person, PushSubscription, SsoSetting, TelegramCode, User};
 use crate::services::feed::{Audience, Feed, FeedEvent};
 
 /// Which device a session belongs to.
@@ -425,6 +425,8 @@ pub async fn end_others(
 ) -> laravel::Result<User> {
     let (user_id, session_id) = (user.id, session.id());
     let now = laravel::now().timestamp();
+    // The setting first: if it changes in between, either the device or the mark says so...
+    let setting = sso::current().await?;
     let proved_at = proved_at(session).await?;
 
     // Before it counts, so no answer to these cookies can say otherwise after that...
@@ -452,7 +454,16 @@ pub async fn end_others(
     let user = ended?;
     tell(&user).await?;
     session.forget(HELD);
-    session.put(PROVED, proved_at);
+
+    if let (Some(setting), Some(at)) = (setting, proved_at) {
+        session.put(
+            PROVED,
+            Proof {
+                at,
+                with: setting.mark(),
+            },
+        );
+    }
 
     Ok(user)
 }
@@ -510,25 +521,46 @@ pub async fn end_logins(
     User::find_or_fail(user_id).await
 }
 
+#[derive(Serialize, Deserialize)]
+struct Proof {
+    at: Timestamp,
+    /// The setting's `mark`, because it counts for no other provider.
+    with: String,
+}
+
 /// This session just came from single sign-on.
-pub fn prove(session: &Session) {
-    session.put(PROVED, Some(laravel::now().timestamp()));
+pub fn prove(session: &Session, setting: &SsoSetting) {
+    let proof = Proof {
+        at: laravel::now().timestamp(),
+        with: setting.mark(),
+    };
+    session.put(PROVED, proof);
 }
 
 /// Save that with the device, so it still counts once the session is over.
 pub async fn save_proof(session: &Session) -> laravel::Result<()> {
-    let Some(proved_at) = session.get::<Option<Timestamp>>(PROVED) else {
+    let Some(proof) = session.get::<Proof>(PROVED) else {
         return Ok(());
     };
     let Some(id) = current(session) else {
         return Ok(());
     };
 
-    Device::query()
-        .filter(Device::id.eq(id))
-        .update()
-        .sso_at(proved_at)
-        .await?;
+    db::transaction(async |_tx| {
+        if sso::current()
+            .await?
+            .is_some_and(|setting| setting.mark() == proof.with)
+        {
+            Device::query()
+                .filter(Device::id.eq(id))
+                .update()
+                .sso_at(proof.at)
+                .await?;
+        }
+
+        Ok(())
+    })
+    .await?;
     session.forget(PROVED);
 
     Ok(())

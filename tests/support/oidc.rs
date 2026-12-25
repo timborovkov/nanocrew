@@ -73,6 +73,10 @@ pub struct FakeProvider {
     behaviour: Arc<Mutex<Behaviour>>,
     codes: Arc<Mutex<HashMap<String, Code>>>,
     seen: Arc<Mutex<Vec<String>>>,
+    /// Taken for as long as it holds back a token.
+    pub held: Arc<tokio::sync::Mutex<()>>,
+    /// Told when someone asks for one.
+    pub waiting: Arc<tokio::sync::Notify>,
 }
 
 #[allow(dead_code, reason = "not every test file needs all of it")]
@@ -94,6 +98,8 @@ impl FakeProvider {
             })),
             codes: Arc::default(),
             seen: Arc::default(),
+            held: Arc::default(),
+            waiting: Arc::default(),
         };
         let routes = Router::new()
             .route("/.well-known/openid-configuration", get(about))
@@ -225,6 +231,8 @@ async fn token(
     headers: HeaderMap,
     Form(form): Form<HashMap<String, String>>,
 ) -> Answer {
+    provider.waiting.notify_one();
+    let _held = provider.held.lock().await;
     let behaviour = provider.see("token").map_err(failed)?;
     let encoded = |text: &str| url::form_urlencoded::byte_serialize(text.as_bytes()).collect::<String>();
     let pair = BASE64_STANDARD.encode(format!("{}:{}", encoded(CLIENT), encoded(SECRET)));

@@ -322,6 +322,11 @@ async fn nothing_that_lasts_is_saved_for_someone_who_is_logged_out_meanwhile() -
 
         let all = [
             (
+                "POST",
+                "/nanos".to_owned(),
+                json!({ "space_id": nano.space_id, "name": "Nova" }),
+            ),
+            (
                 "PATCH",
                 format!("/nanos/{}", nano.id),
                 json!({ "job": "Something else", "seen": nano.job }),
