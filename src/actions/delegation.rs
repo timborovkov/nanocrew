@@ -9,10 +9,11 @@ use crate::actions::runs::{self, Ending, Place};
 use crate::actions::shared_files::{self, Exchanged};
 use crate::actions::uploads::Sent;
 use crate::actions::{
-    approvals, github_deliveries, groups, routine_runs, spaces, steering, subagents, unread_tools, waiting,
+    approvals, github_deliveries, groups, message_queue, routine_runs, spaces, steering, subagents, unread_tools,
+    waiting,
 };
 use crate::models::{
-    ApprovalMode, ChatId, Exchange, ExchangeStatus, Group, Nano, OnBehalf, Person, Run, RunStatus, Trigger,
+    ApprovalMode, ChatId, Exchange, ExchangeStatus, Group, Nano, OnBehalf, Pause, Person, Run, RunStatus, Trigger,
 };
 use crate::services::runner::Runner;
 
@@ -438,9 +439,22 @@ pub async fn stop(mut chains: Vec<String>) -> laravel::Result<Aftermath> {
     github_deliveries::forget_behind(&chains).await?;
     subagents::hush(&chains).await?;
 
-    Exchange::query()
+    let open = Exchange::query()
         .filter(Exchange::chain.is_in(chains.clone()))
         .filter(Exchange::status.eq(ExchangeStatus::Open))
+        .get()
+        .await?;
+
+    // Whoever asked has no run that ends now, only messages that wait for the answer...
+    for exchange in &open {
+        if let Some(asker_id) = exchange.asker_id {
+            let chat = exchange.group_id.map_or(ChatId::Nano(asker_id), ChatId::Group);
+            message_queue::pause(chat, Some(exchange.into()), Pause::Stopped).await?;
+        }
+    }
+
+    Exchange::query()
+        .filter(Exchange::id.is_in(open.iter().map(|exchange| exchange.id).collect::<Vec<_>>()))
         .update()
         .status(ExchangeStatus::Stopped)
         .await?;

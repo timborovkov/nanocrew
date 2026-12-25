@@ -1,12 +1,13 @@
+use std::collections::HashSet;
 use std::time::Duration;
 
 use laravel::http::UploadedFile;
 use laravel::model::create;
 use laravel::storage::{self, Disk, FileResponse};
 use laravel::stream::StreamExt;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::actions::shared_files;
+use crate::actions::{message_queue, shared_files};
 use crate::models::{Nano, Run, SharedFile, Upload};
 
 /// The disk that nothing on the web can reach, except through `serve`.
@@ -25,7 +26,8 @@ const MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
 
 const BINARY: &str = "application/octet-stream";
 
-/// A file on disk that no message has yet.
+/// A file on disk that isn't with a message in the chat yet.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Kept {
     pub(super) name: String,
     pub(super) media_type: String,
@@ -111,7 +113,12 @@ pub async fn has_room(nano: &Nano, new: u64) -> laravel::Result<bool> {
         .filter(Upload::folder.is_null())
         .get()
         .await?;
-    let total: u64 = kept.iter().map(|upload| upload.size).sum();
+    let queued = message_queue::files_of(Some(nano.id)).await?;
+    let total: u64 = kept
+        .iter()
+        .map(|upload| upload.size)
+        .chain(queued.iter().map(|file| file.size))
+        .sum();
 
     Ok(total + new <= MAX_TOTAL_BYTES)
 }
@@ -120,13 +127,18 @@ pub async fn has_room(nano: &Nano, new: u64) -> laravel::Result<bool> {
 pub async fn sweep() -> laravel::Result<()> {
     shared_files::forget_unsent().await?;
 
+    // Read first, because one of them can become an upload in between...
+    let queued = message_queue::files_of(None).await?;
+    let queued: HashSet<String> = queued.into_iter().map(|file| file.path).collect();
+
     let disk = disk()?;
     let mut paths = disk.all_files(FOLDER);
 
     while let Some(path) = paths.next().await {
         let path = path?;
         // In this order, because one that waits for an answer can become an upload in between...
-        let wanted = SharedFile::query().filter(SharedFile::path.eq(&path)).exists().await?
+        let wanted = queued.contains(&path)
+            || SharedFile::query().filter(SharedFile::path.eq(&path)).exists().await?
             || Upload::query().filter(Upload::path.eq(&path)).exists().await?;
 
         if !wanted
@@ -145,11 +157,11 @@ pub async fn sweep() -> laravel::Result<()> {
 }
 
 /// Save files to disk, all or none.
-pub async fn keep(nano: &Nano, files: &[UploadedFile]) -> laravel::Result<Vec<Kept>> {
+pub async fn keep(nano_id: u64, files: &[UploadedFile]) -> laravel::Result<Vec<Kept>> {
     let mut kept = Vec::with_capacity(files.len());
 
     for file in files {
-        match keep_one(nano, file).await {
+        match keep_one(nano_id, file).await {
             Ok(file) => kept.push(file),
             Err(error) => {
                 discard(&kept).await;
@@ -161,9 +173,9 @@ pub async fn keep(nano: &Nano, files: &[UploadedFile]) -> laravel::Result<Vec<Ke
     Ok(kept)
 }
 
-async fn keep_one(nano: &Nano, file: &UploadedFile) -> laravel::Result<Kept> {
+async fn keep_one(nano_id: u64, file: &UploadedFile) -> laravel::Result<Kept> {
     save(
-        &folder(nano.id),
+        &folder(nano_id),
         file.client_name(),
         file.content_type(),
         file.bytes().await?,

@@ -2,6 +2,7 @@ import { choose, pick, release, shrink } from '@/lib/files';
 import type { Picked } from '@/lib/files';
 import type { Mention } from '@/lib/mentions';
 import type { Answered } from '@/lib/replies';
+import { forgetEdits } from '@/lib/queue-edits';
 
 interface Written {
     text: string;
@@ -109,19 +110,22 @@ export function shrinkAll(files: File[]): Promise<File[]> {
 }
 
 /** Move the draft out of the way of the next one while it's being sent. */
-export function startSending(chat: string, after?: string): Written {
+export function startSending(chat: string, shown?: Pick<Outgoing, 'after'>): Written {
     const { text, picks, mentions, answers } = readDraft(chat);
     const sending = { text, picks, mentions, answers };
 
     changeDraft(chat, () => ({
         sending,
-        outgoing: {
-            ...sending,
-            kind: 'said',
-            key: 'outgoing',
-            at: new Date().toISOString(),
-            after,
-        },
+        // One that's queued has no place in the chat yet...
+        ...(shown && {
+            outgoing: {
+                ...sending,
+                kind: 'said',
+                key: 'outgoing',
+                at: new Date().toISOString(),
+                after: shown.after,
+            },
+        }),
         text: '',
         picks: [],
         mentions: [],
@@ -213,6 +217,7 @@ function restored(chat: string): MessageDraft {
 
 /** Nothing someone was writing stays behind for the next person in this tab. */
 export function forgetDrafts(): void {
+    forgetEdits();
     for (const { picks } of drafts.values()) {
         picks.forEach(release);
     }

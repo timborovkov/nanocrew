@@ -9,7 +9,7 @@ use laravel::task;
 use tokio::sync::Notify;
 
 use crate::actions::transcripts::Draft;
-use crate::actions::{runs, usage};
+use crate::actions::{message_queue, runs, usage};
 use crate::config::services::WorkConfig;
 use crate::models::{ChatId, Nano, Person, Run, RunStatus};
 use crate::services::feed::{Audience, Feed, FeedEvent};
@@ -306,7 +306,7 @@ impl Runner {
             self.wake_subagents(nano_id).await?;
         }
 
-        Ok(())
+        message_queue::recover().await
     }
 
     /// Nothing is at work in these lanes, so what's still `running` was cut off.
@@ -381,7 +381,15 @@ impl Worker {
                 self.runner.wake_subagents(self.nano_id).await?;
             }
 
-            while let Some(run) = claim_next(self.nano_id, lane).await? {
+            loop {
+                // Before the look at what's next, because this can add to that...
+                if lane == Lane::Nano {
+                    message_queue::go_on(self.nano_id).await;
+                }
+
+                let Some(run) = claim_next(self.nano_id, lane).await? else {
+                    break;
+                };
                 let Some(nano) = Nano::find(self.nano_id).await? else {
                     return Ok(());
                 };

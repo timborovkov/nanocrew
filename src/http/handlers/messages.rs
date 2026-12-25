@@ -1,9 +1,12 @@
 use laravel::http::UploadedFile;
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::validation::invalid;
 
+use crate::actions::devices::Login;
+use crate::actions::message_queue::{self, Words};
 use crate::actions::{replies, runs, uploads};
-use crate::models::{Nano, NanoPolicy, Trigger, User};
+use crate::models::{ChatId, Nano, NanoPolicy, Trigger, User};
 
 /// Room for four files of the largest size, and the message.
 pub const MAX_REQUEST_MEGABYTES: usize = 42;
@@ -22,11 +25,14 @@ pub struct NewMessage {
     /// The key of the message in this chat that it answers.
     #[validate(max_length(60))]
     pub reply_to: Option<String>,
+    /// It waits until the work that's going on is done.
+    pub queued: Option<bool>,
 }
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     nano: Nano,
+    session: Session,
     Valid(input): Valid<NewMessage>,
 ) -> laravel::Result<Redirect> {
     if !uploads::fit(&nano, &input.files).await? {
@@ -34,12 +40,27 @@ pub async fn store(
     }
 
     let message = input.message.unwrap_or_default();
+    let original = match &input.reply_to {
+        Some(key) => replies::find(&nano, key).await?,
+        None => None,
+    };
 
-    if let Some(key) = input.reply_to {
-        let Some(original) = replies::find(&nano, &key).await? else {
-            invalid!("reply_to" => "The message you answered isn’t in this chat any more.");
+    if input.reply_to.is_some() && original.is_none() {
+        invalid!("reply_to" => "The message you answered isn’t in this chat any more.");
+    }
+
+    if input.queued == Some(true) {
+        let words = Words {
+            text: &message,
+            files: &input.files,
+            reply_to: input.reply_to.as_deref(),
+            ..Words::default()
         };
 
+        if let Err(refusal) = message_queue::add(ChatId::Nano(nano.id), &user, &Login::of(&session), &words).await? {
+            invalid!("message" => refusal);
+        }
+    } else if let Some(original) = original {
         runs::enqueue_reply(&nano, &user, &message, &input.files, &original).await?;
     } else {
         runs::enqueue_with_files(&nano, &user, Trigger::Message, &message, &input.files).await?;

@@ -1,0 +1,112 @@
+import { PaperclipIcon } from 'lucide-react';
+import { useEffect, useRef } from 'react';
+
+import { Button } from '@/components/ui/button';
+import { MAX_TEXT } from '@/lib/message';
+import { changeQueued, filesOf } from '@/lib/queue';
+import type { QueuedMessage } from '@/lib/types';
+
+interface Props {
+    message: QueuedMessage;
+    text: string;
+    /** Whether it was sent or deleted meanwhile, so it's too late for a change. */
+    isGone: boolean;
+    /** Whether they just chose to edit it. */
+    focuses: boolean;
+    onText: (text: string) => void;
+    onProblem: (problem: string | undefined) => void;
+    onClose: () => void;
+    /** Takes the words along as a new message. */
+    onAnew: () => void;
+}
+
+/** Where a queued message is changed. Its files stay with it. */
+export default function QueuedEditor({
+    message,
+    text,
+    isGone,
+    focuses,
+    onText,
+    onProblem,
+    onClose,
+    onAnew,
+}: Props) {
+    const box = useRef<HTMLTextAreaElement>(null);
+    const files = filesOf(message);
+    const isEmpty = text.trim() === '' && !files;
+
+    useEffect(() => {
+        if (focuses) {
+            box.current?.focus();
+        }
+    }, [focuses]);
+
+    function save() {
+        if (isGone) {
+            onAnew();
+        } else if (text === message.text) {
+            onClose();
+        } else if (!isEmpty) {
+            changeQueued(message.id, text, onProblem, onClose);
+        }
+    }
+
+    return (
+        <form
+            className="p-1.5"
+            onSubmit={(event) => {
+                event.preventDefault();
+                save();
+            }}
+        >
+            <textarea
+                ref={box}
+                aria-label="Queued message"
+                rows={1}
+                maxLength={MAX_TEXT}
+                value={text}
+                onChange={({ target }) => onText(target.value)}
+                onFocus={({ target }) => target.setSelectionRange(text.length, text.length)}
+                onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing) {
+                        return;
+                    }
+
+                    if (event.key === 'Enter' && !event.shiftKey) {
+                        event.preventDefault();
+                        save();
+                    } else if (event.key === 'Escape') {
+                        event.preventDefault();
+                        onClose();
+                    }
+                }}
+                className="field-sizing-content max-h-40 w-full resize-none rounded-lg border border-input bg-background px-1.5 py-1.5 text-base/5 outline-none focus-visible:border-muted-foreground md:text-body"
+            />
+            <div className="mt-1.5 flex flex-wrap items-center justify-end gap-1.5 pl-1.5">
+                {isGone ? (
+                    <p
+                        role="alert"
+                        className="min-w-0 flex-1 text-body-sm text-muted-foreground max-sm:basis-full"
+                    >
+                        It isn’t queued any more.
+                    </p>
+                ) : (
+                    <span className="flex min-w-0 flex-1 items-center gap-1 text-body-sm text-muted-foreground">
+                        {files && (
+                            <>
+                                <PaperclipIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                                <span className="truncate">{files}</span>
+                            </>
+                        )}
+                    </span>
+                )}
+                <Button variant="ghost" size="sm" onClick={onClose}>
+                    {isGone ? 'Discard' : 'Cancel'}
+                </Button>
+                <Button type="submit" variant="secondary" size="sm" disabled={isEmpty}>
+                    {isGone ? 'Use as a new message' : 'Save'}
+                </Button>
+            </div>
+        </form>
+    );
+}

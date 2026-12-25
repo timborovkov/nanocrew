@@ -1,6 +1,6 @@
 use super::{
-    ApprovalRule, Exchange, MailAccount, McpServer, ModelConnection, PushSubscription, Routine, Run, SpaceMember,
-    Subagent, TelegramAccount, UsageRecord, User,
+    ApprovalRule, Exchange, MailAccount, McpServer, ModelConnection, PushSubscription, QueuedMessage, Routine, Run,
+    SpaceMember, Subagent, TelegramAccount, UsageRecord, User,
 };
 
 /// Whose models, keys, connections, rules and timezone count, and whose yes.
@@ -26,6 +26,13 @@ impl From<&User> for Person {
 impl From<&Run> for Person {
     fn from(run: &Run) -> Self {
         Self(run.user_id)
+    }
+}
+
+/// Whoever wrote it.
+impl From<&QueuedMessage> for Person {
+    fn from(message: &QueuedMessage) -> Self {
+        Self(message.user_id)
     }
 }
 

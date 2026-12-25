@@ -31,6 +31,7 @@ pub mod marks;
 pub mod members;
 pub mod memories;
 pub mod mentions;
+pub mod message_queue;
 pub mod messaging;
 pub mod models;
 pub mod nano_choices;
