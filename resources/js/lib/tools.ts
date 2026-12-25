@@ -96,8 +96,7 @@ export function describeTool(
             title: email
                 ? `${EMAILS[email.does]} with ${service.name}`
                 : `${service.name}: ${service.tool}`,
-            // Its owner has to know the exact name of one they haven't looked at...
-            call: email && !service.review ? undefined : service.call,
+            call: service.call,
             app: service.app,
             email,
             input: [request ?? requestOf(use), inputs].filter(Boolean).join('\n'),

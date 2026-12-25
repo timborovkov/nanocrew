@@ -212,14 +212,15 @@ fn covers(asked: &[Question]) -> BTreeSet<&str> {
 /// What a call does, in a few words. The exact inputs are always beside it.
 pub fn name(question: &Question) -> String {
     if let Some(tool) = &question.connected {
-        // Its owner has to know the exact name of a tool they haven't looked at...
+        // One they haven't looked at may only look like it. The exact name is always there, because an owner
+        // may know the tool by it...
         if let Some(email) = email(question).filter(|_| tool.review == Review::Seen) {
             let what = match email.does {
                 Does::Send => "Send an email",
                 Does::Draft => "Save a draft of an email",
             };
 
-            return format!("{what} with {}", reveal(&tool.server));
+            return format!("{what} with {} ({})", reveal(&tool.server), reveal(&question.tool));
         }
 
         return format!("Use {} ({})", reveal(&tool.server), reveal(&question.tool));

@@ -120,7 +120,7 @@ export default function ToolBlock(props: Props) {
 
 function Call({ nanoId, use, services, asked, held, working, startingComputer, onOpen }: Props) {
     const view = describeTool(use, services, asked);
-    const icon = view.call || view.email ? PlugIcon : (ICONS[use.tool] ?? WrenchIcon);
+    const icon = view.call ? PlugIcon : (ICONS[use.tool] ?? WrenchIcon);
     const isWaiting = Boolean(asked) || held;
     const note = isWaiting ? undefined : shortNote(use);
 
@@ -177,10 +177,14 @@ interface DetailsProps {
 
 /** What went in and what came out. */
 function Details({ nanoId, view, waiting }: DetailsProps) {
-    const { input, inputLanguage, email, output, outputLanguage, screenshot, sources } = view;
+    const { call, input, inputLanguage, email, output, outputLanguage, screenshot, sources } = view;
 
     return (
         <>
+            {/* While it waits, its name stands above. After that, only the title would... */}
+            {email && !waiting && (
+                <p className="font-mono text-label break-all text-muted-foreground">{call}</p>
+            )}
             {email && <EmailInput email={email} more={input} />}
             {/* What waits for an answer stays plain. A colour can make part of it look harmless. */}
             {input &&
