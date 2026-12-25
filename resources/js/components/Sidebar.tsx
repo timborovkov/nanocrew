@@ -45,7 +45,7 @@ export default function Sidebar({ className }: { className?: string }) {
                 className,
             )}
         >
-            <header className="flex items-center gap-1 px-3 pt-3 pb-2">
+            <header className="flex items-center gap-1 px-3 pt-[calc(0.75rem+var(--safe-top))] pb-2">
                 <Link
                     href="/"
                     className="flex min-w-0 flex-1 items-center gap-2.5 px-2 py-1 text-heading3 pointer-coarse:py-2.5 font-semibold"

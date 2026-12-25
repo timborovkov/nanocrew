@@ -5,6 +5,8 @@ export const MAX_SECONDS = 600;
 
 /** Quieter than this all the way through is a microphone that's off, or a room without anyone in it. */
 const SILENCE = 0.006;
+/** The shortest word takes longer than this, in seconds. */
+const SHORTEST = 0.3;
 
 /** What this browser can do. */
 export interface Browser {
@@ -54,9 +56,9 @@ export function loudness(samples: Float32Array): number {
     return samples.length === 0 ? 0 : Math.sqrt(power / samples.length);
 }
 
-/** Models make something up when there's nothing to hear. */
-export function isSilence(loudest: number | undefined): boolean {
-    return loudest !== undefined && loudest < SILENCE;
+/** Models make something up when there's nothing to hear, or only the sound of a button. */
+export function isSilence(loudest: number | undefined, seconds: number): boolean {
+    return seconds < SHORTEST || (loudest !== undefined && loudest < SILENCE);
 }
 
 /** How high to draw a loudness, in percent. Speech is mostly between 0.01 and 0.3. */

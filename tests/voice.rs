@@ -1,7 +1,11 @@
 //! Speaking to nanos. No test sends anything to a real provider.
 
+use std::time::Duration;
+
 use app::actions::{models, usage, voice};
 use app::models::{ListedModel, Listens, ModelConnection, Provider, Purpose, UsageRecord, User};
+use app::services::voice::Turns;
+use app::services::voice::listen::Sound;
 use laravel::db;
 use laravel::http::client::{self, Attachment, FakeResponse, HttpFake, Request};
 use laravel::model::create;
@@ -11,6 +15,7 @@ use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
+use tokio::time::timeout;
 
 const OPENROUTER: &str = "https://openrouter.ai/api/v1/audio/transcriptions";
 const OPENROUTER_ID: &str = "1/OpenRouter/openai/gpt-transcribe";
@@ -140,7 +145,12 @@ async fn listening_at(user: &User, address: &str) -> laravel::Result<String> {
         version: "1",
     })
     .await?;
-    voice::pick(user, Some((connection.id, "whisper".to_owned()))).await?;
+    voice::pick(
+        user,
+        &app::testing::login(),
+        Some((connection.id, "whisper".to_owned())),
+    )
+    .await?;
 
     Ok(voice::card(user).await?.listener.expect("a listener").id)
 }
@@ -304,18 +314,18 @@ async fn a_provider_can_not_do_harm_with_its_answer(app: Application) -> laravel
     let secret = "sk-ant-original-key-1234 heard: my secret";
     let refuses = |status| client::response().status(status).json(json!({ "error": secret }));
     let says = |words: usize| client::response().json(json!({ "text": "word ".repeat(words) }));
-    let answers: [(FakeResponse, &str); 8] = [
-        (refuses(401), "didn't accept the key"),
-        (refuses(402), "no credit left"),
-        (refuses(404), "may train on your voice"),
-        (refuses(429), "limiting"),
-        (refuses(500), "having trouble"),
-        (client::response().body(secret), "something unexpected"),
-        (says(5_000), "more than fits"),
-        (says(300_000), "too much"),
+    let answers: [(FakeResponse, &str, bool); 8] = [
+        (refuses(401), "didn't accept the key", true),
+        (refuses(402), "no credit left", true),
+        (refuses(404), "may train on your voice", true),
+        (refuses(429), "limiting", false),
+        (refuses(500), "having trouble", false),
+        (client::response().body(secret), "something unexpected", false),
+        (says(5_000), "more than fits", false),
+        (says(300_000), "too much", false),
     ];
 
-    for (answer, reason) in answers {
+    for (answer, reason, in_settings) in answers {
         let http = client::fake().with(OPENROUTER, answer).prevent_stray_requests();
         let response = say(&app, &user, WEBM, Some(OPENROUTER_ID)).await;
         response.assert_status(502);
@@ -323,6 +333,7 @@ async fn a_provider_can_not_do_harm_with_its_answer(app: Application) -> laravel
 
         assert!(message.contains(reason), "{message}");
         assert!(!message.contains("secret") && !message.contains("1234"), "{message}");
+        assert_eq!(response.json()["in_settings"], in_settings, "{message}");
         assert_eq!(http.sent().len(), 1, "it was asked twice");
     }
 
@@ -429,11 +440,16 @@ async fn someone_picks_who_listens(app: Application) -> laravel::Result<()> {
 async fn nobody_else_listens_when_a_pick_is_gone(app: Application) -> laravel::Result<()> {
     let (user, picked) = someone_with(Provider::OpenRouter).await?;
     connect(&user, Provider::OpenAi).await?;
-    voice::pick(&user, Some((picked.id, "openai/whisper-large-v3".to_owned()))).await?;
+    voice::pick(
+        &user,
+        &app::testing::login(),
+        Some((picked.id, "openai/whisper-large-v3".to_owned())),
+    )
+    .await?;
 
     // Turning it off and on again keeps the pick...
-    voice::listen_with(&user, Listens::Off).await?;
-    voice::listen_with(&user, Listens::Model).await?;
+    voice::listen_with(&user, &app::testing::login(), Listens::Off).await?;
+    voice::listen_with(&user, &app::testing::login(), Listens::Model).await?;
     let card = voice::card(&user).await?;
     assert_eq!(
         card.listener.map(|listener| listener.model).as_deref(),
@@ -451,7 +467,7 @@ async fn nobody_else_listens_when_a_pick_is_gone(app: Application) -> laravel::R
     assert!(response.json()["message"].to_string().contains("is gone"));
 
     // Until they choose again.
-    voice::pick(&user, None).await?;
+    voice::pick(&user, &app::testing::login(), None).await?;
     let card = voice::card(&user).await?;
     assert_eq!(card.gone, None);
     assert_eq!(card.listener.map(|listener| listener.provider), Some(Provider::OpenAi));
@@ -557,9 +573,19 @@ async fn another_key_at_the_same_provider_is_somewhere_else(_app: Application) -
     let first = connect(&user, Provider::OpenAi).await?;
     let of_first = id().await?;
     let second = connect(&user, Provider::OpenAi).await?;
-    voice::pick(&user, Some((second.id, "gpt-transcribe".to_owned()))).await?;
+    voice::pick(
+        &user,
+        &app::testing::login(),
+        Some((second.id, "gpt-transcribe".to_owned())),
+    )
+    .await?;
     let of_second = id().await?;
-    voice::pick(&user, Some((first.id, "gpt-transcribe".to_owned()))).await?;
+    voice::pick(
+        &user,
+        &app::testing::login(),
+        Some((first.id, "gpt-transcribe".to_owned())),
+    )
+    .await?;
 
     assert_ne!(of_server, of_first, "someone else pays");
     assert_ne!(of_first, of_second);
@@ -742,6 +768,27 @@ async fn no_file_is_left_while_a_model_listens(app: Application) -> laravel::Res
     let response = say(&app, &user, &sound, Some(&id)).await;
     response.assert_ok();
     assert_eq!(response.json()["text"], "gone");
+
+    Ok(())
+}
+
+/// The sound of someone who's logged out elsewhere goes nowhere any more.
+#[laravel::test(app = without_keys)]
+async fn it_stops_when_their_login_ends() -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = own_server(HELLO).await?;
+    server.open.send_replace(false);
+    listening_at(&user, &server.address).await?;
+    let turn = laravel::resolve::<Turns>().await?.take(user.id).expect("a turn");
+    let sound = Sound::read(WEBM.to_vec().into(), Some(12)).expect("a recording");
+
+    // This one never gets an answer...
+    let login = app::testing::ended_login();
+    let heard = voice::hear(&user, &login, sound, None, turn);
+    let refused = timeout(Duration::from_secs(20), heard).await?;
+
+    assert!(refused.is_err());
+    assert_eq!(UsageRecord::query().count().await?, 0);
 
     Ok(())
 }

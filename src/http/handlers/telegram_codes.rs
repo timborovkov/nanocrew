@@ -1,6 +1,8 @@
 use laravel::prelude::*;
+use laravel::session::Session;
 use serde_json::{Value, json};
 
+use crate::actions::devices::Login;
 use crate::actions::telegram::{accounts, bots};
 use crate::http::handlers::telegram_accounts::usable;
 use crate::models::User;
@@ -17,6 +19,7 @@ pub struct NewCode {
 /// The code is in this answer and nowhere else. A redirect would have to leave it in the session.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
+    session: Session,
     Valid(input): Valid<NewCode>,
 ) -> laravel::Result<Json<Value>> {
     let nano = usable(&user, input.nano_id).await?;
@@ -24,7 +27,7 @@ pub async fn store(
         return Err(laravel::abort_with(409, "Telegram isn’t set up yet."));
     };
 
-    let offered = accounts::offer(&user, &nano).await?;
+    let offered = accounts::offer(&user, &Login::of(&session), &nano).await?;
 
     Ok(Json(json!({
         "code": offered.code,

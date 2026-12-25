@@ -4,7 +4,7 @@ Press the microphone in the message box, say what you want, and press the check 
 
 If the connection drops, the recording waits in the message box until you try again or dismiss it. If you go to another chat while you speak, the text goes to the chat you spoke in. While a recording is being written down or waits for you, you can't start another one. If its chat isn't open, a line at the top of the page takes you there.
 
-Settings, under Voice, has **Send right away** if you don't want to check the text first.
+Settings, under Voice, has **Send right away** if you don't want to check the text first. If you go on typing before your words are there, they wait for you to send them.
 
 ## What you need
 

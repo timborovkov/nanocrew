@@ -76,10 +76,12 @@ test('knows silence from speech', () => {
     expect(loudness(new Float32Array(8))).toBe(0);
     expect(loudness(new Float32Array())).toBe(0);
     expect(loudness(Float32Array.from([0.5, -0.5]))).toBeCloseTo(0.5);
-    expect(isSilence(0.001)).toBe(true);
-    expect(isSilence(0.02)).toBe(false);
+    expect(isSilence(0.001, 2)).toBe(true);
+    expect(isSilence(0.02, 2)).toBe(false);
     // Without a way to measure, the model gets to hear it...
-    expect(isSilence(undefined)).toBe(false);
+    expect(isSilence(undefined, 2)).toBe(false);
+    // Someone pressed it twice...
+    expect(isSilence(0.2, 0.2)).toBe(true);
 });
 
 test('draws quiet and loud within the line', () => {

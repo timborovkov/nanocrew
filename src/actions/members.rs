@@ -8,6 +8,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::delegation::{self, Aftermath};
+use crate::actions::devices::Login;
 use crate::actions::{nanos, push, routines, runs, spaces, telegram, uploads};
 use crate::models::{
     Group, List, Memory, Nano, NanoChoice, Person, Role, Routine, Space, SpaceInvite, SpaceMember, User,
@@ -84,11 +85,15 @@ pub async fn announce(user: &User, space_id: u64) -> laravel::Result<()> {
 }
 
 /// Let someone else decide too.
-pub async fn make_owner(member: &SpaceMember) -> laravel::Result<()> {
-    SpaceMember::query()
-        .filter(SpaceMember::id.eq(member.id))
-        .update()
-        .role(Role::Owner)
+pub async fn make_owner(member: &SpaceMember, login: &Login) -> laravel::Result<()> {
+    login
+        .transaction(async || {
+            SpaceMember::query()
+                .filter(SpaceMember::id.eq(member.id))
+                .update()
+                .role(Role::Owner)
+                .await
+        })
         .await?;
 
     laravel::resolve::<Feed>().await?.space_changed(member.space_id);

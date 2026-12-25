@@ -838,6 +838,26 @@ export type Looked =
     | { kind: 'several'; folders: string[] }
     | { kind: 'nothing'; problem: string };
 
+/** Something that lets its owner log in without a password. */
+export interface SavedPasskey {
+    id: number;
+    name: string;
+    /** The host it was made for, if that's not this one. */
+    elsewhere: string | null;
+    /** Its device said something only a copy would. */
+    copied: boolean;
+    last_used_at: string | null;
+    created_at: string;
+}
+
+/** A browser someone is logged in with. */
+export interface LoggedInDevice {
+    id: number;
+    user_agent: string;
+    last_seen_at: string;
+    created_at: string;
+}
+
 export type FeedEvent =
     | { type: 'connected' }
     | { type: 'changed'; nano_id: number }
@@ -845,6 +865,7 @@ export type FeedEvent =
     | { type: 'list_changed'; list_id: number }
     | { type: 'page_changed'; page_id: number }
     | { type: 'moved' }
+    | { type: 'logged_out' }
     | {
           type: 'draft';
           nano_id: number;

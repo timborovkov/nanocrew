@@ -4,6 +4,7 @@ use laravel::prelude::*;
 use laravel::url;
 
 use crate::actions::connections::{self, NewServer};
+use crate::actions::devices::Login;
 use crate::actions::sign_ins::{self, Failed, Purpose, TypedClient};
 use crate::http::handlers::connections::{self as pages, no_way_in, refused};
 use crate::models::{McpServer, McpServerPolicy, ServerKind, SignIn, User};
@@ -64,7 +65,7 @@ pub async fn store(
             .map_err(|failure| no_way_in(&failure, mcp_server.sign_in))?;
     }
 
-    connections::replace_secret(&mcp_server, &secret).await?;
+    connections::replace_secret(&mcp_server, &Login::of(&session), &secret).await?;
     check_again(mcp_server.id).await
 }
 
@@ -101,18 +102,26 @@ pub async fn show(
         Purpose::Add { name, nano_ids } => {
             // Kept even if this fails, so nobody has to sign in twice...
             let secret = sign_ins::write_grant(&grant)?;
-            let opened = connections::connect(user.id, &address, &Credential::Bearer(grant.access_token)).await?;
+            let opened =
+                connections::connect(user.id, &address, &Credential::Bearer(grant.access_token.clone())).await?;
             let new = NewServer {
                 name,
                 kind: ServerKind::Mcp,
-                address,
+                address: address.clone(),
                 description_address: None,
                 sign_in: SignIn::Oauth,
                 header_name: None,
                 secret: Some(secret),
                 nano_ids,
             };
-            let server = connections::add(&user, new, opened.as_ref().map_err(Clone::clone)).await?;
+            let added = connections::add(&user, &Login::of(&session), new, opened.as_ref().map_err(Clone::clone)).await;
+
+            // Nothing here remembers it, so it shouldn't stay open there...
+            if added.is_err() {
+                sign_ins::end(grant, address);
+            }
+
+            let server = added?;
 
             Ok(redirect!(pages::show, &server).into_response())
         }
@@ -125,7 +134,7 @@ pub async fn show(
             };
             user.authorize(McpServerPolicy::manage, &server).await?;
 
-            sign_ins::replace(&server, &address, grant).await?;
+            sign_ins::replace(&server, &Login::of(&session), &address, grant).await?;
             check_again(server.id).await
         }
     }

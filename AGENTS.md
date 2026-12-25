@@ -35,6 +35,20 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - What costs money or opens an account stays with one person, never the space: connections, keys, sign-ins, usage, rules and modes. Routines are one person's too.
 - The model in `.env` is only for whoever set the server up, unless `SHARE_SERVER_MODEL` is on. Ask `chosen_model::server_model_for`.
 - What counts for the whole install, like where computers run, is behind `InstallPolicy::manage`. Nothing else decides who runs the install.
+- Every login is a `Device`. `know_device` writes it down after the handler that logged someone in, whichever way, and ends a session whose device is gone. A login from before there were devices gets one with its next request. The cookie that names a device logs nobody in.
+- `devices::end_others` is the one way to log out elsewhere, which changing the password does too. It ends this browser's device too and gives it a new one, or a copy of its cookies would stay logged in. What lets something in from outside later, such as a code for Telegram, is deleted there.
+- What was on its way with the old cookies is answered later than the new ones come, so `keep_new_cookies` lets no late answer touch cookies and has the browser ask again.
+- Only someone who shows who they are pushes out another device when there are too many (`Came`), never a browser that was remembered.
+- Whatever keeps a connection open for someone ends with `devices::until_logged_out`.
+- Sessions are never kept in cookies alone (`config::session`), because a late answer would bring one back after logging out.
+- A request can go on for long after `know_device` let it in, and its sender may be logged out meanwhile. So whatever lets someone or something in, such as an invite, a shared page, a key, a connection or a code for Telegram, says what nanos may do without asking, or answers a card, takes the request's `devices::Login` and saves in `Login::transaction`, which looks again under the lock that logging out takes.
+- `watch_body` covers everything else until all of a body is there. The few milliseconds after that are fine for the rest, such as routines, skills and joining a space with an invite. A handler that waits for another server after that calls `Login::ensure` before it saves. A sign-in somewhere else only ends in the login that began it (`Login::device_id`).
+- Whatever changes how someone logs in takes a `Confirmation` and saves in its `transaction`, which checks it and the `Login` once more. That goes by a cookie only the browser that confirmed gets, never by the session alone, because whoever copied its cookies before is in the same one. It counts for one `Purpose`, and downloading a backup is another.
+- Never keep in a session what someone may do because they showed who they are.
+- Where passkeys work comes from `APP_URL` alone (`Site::here`), never from a request. `passkeys::owner` is the one place that says whose passkey answered.
+- What a device sends is a stranger's until `services::passkeys` has checked all of it. Every refusal says the same, so nobody learns who has an account, also when its count went back, which only warns its owner.
+- A passkey's challenge is for one reason, one session and five minutes, and `challenges::use_up` lets it count once. It isn't kept in the session, because requests at the same time overwrite each other there.
+- The password stays a way in, so nothing may leave someone with only a passkey, which stops working when the address changes.
 
 ### Whose work it is
 
@@ -124,7 +138,9 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Only the instructions in an import count as the owner's, so a bot whose instructions the page cut short can only come over once they were opened in full (`NewBot::is_cut_short`, which counts like `startOf` in `lib/imports.ts`).
 - Nothing of an import is kept before someone chose from it. The page sends the files again, and the `fingerprint` has to match what it showed. Each bot is one transaction, and its conversation gets its ID from the import's key, so trying again never makes a nano twice.
 - Only one import is read at a time, and its files are loaded once it's their turn, or those of everyone who waits would fill the memory. Only one is made at a time too (`imports::hold`), or two could make the same nanos.
-- A .zip is only read with `services::zip`, in memory, and every read has a limit.
+- A .zip is only read with `services::zip`, and a .tar.gz from someone's computer with `services::tarball`, in memory, and every read has a limit.
+- The folders of other apps hold keys. `services::imports::homes` opens only an agent's own instructions, notes, skills and routines, never a file with settings or sign-ins, and `lib/folders.ts` sends no others. A new file goes into both, and into `tests/fixtures/import-homes.json`, which both are tested with.
+- One archive can hold very many agents and paths, so what `homes` looks for goes through `Paths::under` and is found once for all agents, never by going through every path for each.
 
 ### Skills
 
@@ -310,6 +326,10 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - React Doctor must report nothing. Never disable a rule, inline or in config. Fix the code.
 - Put logic in `lib/` with a `bun test` beside it.
 - Many people open Nanocrew on a plain http address, where browsers have no `crypto.subtle`, `randomUUID` or clipboard. Try anything new there too, not only on localhost. Going back after someone else logged in is kept apart by `encrypt_history` where browsers can encrypt, and by `lib/goingBack.ts` everywhere else.
+- `public/sw.js` caches nothing, so nobody sees an old version or someone else's things. It must work with pages of any version, because it takes over at once. Pages for people with only a link (`/p`) don't get it, nor the manifest.
+- What a phone shares stays with `public/sw.js` until `lib/share.ts` says that it's in a chat or not wanted, because any visit after a deploy loads the whole page. It's only for whoever was signed in when it came (`sharesAreFor`), and it adds to what waits, up to a limit. Any site can send something there too, so nothing goes in a message before people saw each share by itself on that page.
+- A page that follows the feed gets nothing any more after a deploy. `lib/updates.ts` loads a chat again when nothing is going on in it, and only says so on other pages, so never reload one yourself.
+- What covers a page on a phone has a `BackCloses`, so Android's Back closes that first. [DESIGN.md](DESIGN.md#layouts) says how to stay clear of a notch and the keyboard.
 - A refused save goes to its visit's `onError` or its form's `errors`, never to the page's `errors` prop. Saves that happen by themselves use `inBackground` and `inTurn` from `lib/saves.ts`.
 
 ## Project Layout

@@ -2,6 +2,7 @@ use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
 use laravel::model::{create, update};
 
+use crate::actions::devices::Login;
 use crate::actions::subagents;
 use crate::models::{Nano, Person, Role, Run, RunStatus, SpaceMember, Subagent, SubagentKind, Trigger, User};
 
@@ -87,4 +88,14 @@ pub async fn join(user: &User, space_id: u64) -> laravel::Result<()> {
     .await?;
 
     Ok(())
+}
+
+/// Someone's login, for what only saves with one that still counts.
+pub const fn login() -> Login {
+    Login::without_device()
+}
+
+/// One that was logged out meanwhile.
+pub fn ended_login() -> Login {
+    Login::on(0)
 }

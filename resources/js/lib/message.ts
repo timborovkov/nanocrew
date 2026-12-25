@@ -2,20 +2,23 @@ import { router } from '@inertiajs/react';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 
 import {
+    addFiles,
     changeDraft,
     finishSending,
     leaveDraft,
     readDraft,
     returnSending,
+    shrinkAll,
     startSending,
     subscribe,
 } from '@/lib/drafts';
 import type { MessageDraft } from '@/lib/drafts';
-import { choose, fileCount, MAX_FILES, pick, release, shrink } from '@/lib/files';
+import { fileCount, MAX_FILES, release } from '@/lib/files';
 import type { Picked } from '@/lib/files';
 import { keepMentions } from '@/lib/mentions';
 import type { Mention } from '@/lib/mentions';
 import type { Answered } from '@/lib/replies';
+import { isSharing, takeFor, watchShares } from '@/lib/share';
 
 /** The server has the same limit, in `messages.rs`. */
 export const MAX_TEXT = 20_000;
@@ -58,33 +61,21 @@ export function useMessage(chat: string, onSent: () => void): MessageForm {
     useEffect(() => {
         isOpen.current = true;
 
+        // What someone shared with this chat may only get here after the page was loaded again...
+        const stop = watchShares(() => fill(chat, () => isOpen.current));
+
         return () => {
+            stop();
             isOpen.current = false;
-            leaveDraft(chat);
+            leave(chat);
         };
     }, [chat]);
 
     const canSend = isReady(draft);
 
-    async function add(files: File[]) {
-        changeDraft(chat, ({ preparing }) => ({ preparing: preparing + 1 }));
-
-        // Shrink first, because a photo over the limit may fit afterwards...
-        const smaller = await Promise.all(files.map(shrink));
-
-        changeDraft(chat, ({ picks, preparing }) => {
-            if (!isOpen.current) {
-                return { preparing: preparing - 1 };
-            }
-
-            const chosen = choose(smaller, picks.length);
-
-            return {
-                preparing: preparing - 1,
-                picks: [...picks, ...chosen.files.map(pick)],
-                problem: chosen.problem,
-            };
-        });
+    function add(files: File[]) {
+        changeDraft(chat, () => ({ problem: undefined }));
+        void addFiles(chat, shrinkAll(files), () => isOpen.current || isSharing());
     }
 
     function remove(removed: Picked) {
@@ -129,7 +120,7 @@ export function useMessage(chat: string, onSent: () => void): MessageForm {
                 text,
                 mentions: keepMentions(draft.mentions, draft.text, text, cursor, mention),
             })),
-        add: (files) => void add(files),
+        add,
         remove,
         reply: (answers) => changeDraft(chat, () => ({ answers, problem: undefined })),
         send,
@@ -138,6 +129,23 @@ export function useMessage(chat: string, onSent: () => void): MessageForm {
 
 function isReady({ text, picks, sending, preparing }: MessageDraft): boolean {
     return (text.trim() !== '' || picks.length > 0) && !sending && preparing === 0;
+}
+
+/** Put what was shared with a chat in its message, after what's there. Only someone who presses Send sends it. */
+export function fill(chat: string, isOpen: () => boolean): void {
+    const shared = takeFor(chat);
+
+    if (shared) {
+        changeDraft(chat, ({ text }) => ({ text: [text, shared.text].filter(Boolean).join('\n') }));
+        void addFiles(chat, shared.files, isOpen);
+    }
+}
+
+/** Let go of picked files, unless they're only away to choose a chat for something they shared. */
+export function leave(chat: string): void {
+    if (!isSharing()) {
+        leaveDraft(chat);
+    }
 }
 
 /** A message that came back may be more than one can hold, together with what was added since. */

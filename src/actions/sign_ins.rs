@@ -6,6 +6,7 @@ use laravel::session::Session;
 use laravel::task;
 use serde::{Deserialize, Serialize};
 
+use crate::actions::devices::Login;
 use crate::actions::{connection_names, connections};
 use crate::models::{McpServer, Person, SignIn};
 use crate::services::addresses::Address;
@@ -40,6 +41,8 @@ pub enum Purpose {
 #[derive(Serialize, Deserialize)]
 struct Pending {
     user_id: u64,
+    /// Of the login that began it. The session goes on when someone logs out everywhere else.
+    device_id: Option<u64>,
     state: String,
     verifier: String,
     expires_at: i64,
@@ -120,6 +123,7 @@ pub async fn begin(
     };
     let pending = Pending {
         user_id,
+        device_id: Login::of(session).device_id(),
         state,
         verifier,
         expires_at: laravel::now().timestamp().as_second() + MAX_SECONDS,
@@ -190,7 +194,9 @@ pub async fn finish(
 
         Ok(Err(Failed { problem, purpose }))
     };
-    let waiting = read_pending(session).filter(|pending| pending.state == state && pending.user_id == user_id);
+    let waiting = read_pending(session).filter(|pending| {
+        pending.state == state && pending.user_id == user_id && pending.device_id == Login::of(session).device_id()
+    });
 
     let Some(pending) = waiting else {
         return failed(TOO_LATE, None);
@@ -349,11 +355,15 @@ async fn forget_client(server_id: u64, client: &Client) -> laravel::Result<()> {
 }
 
 /// Use a new sign-in for a server, and end the one it had. Returns false if the server is gone.
-pub async fn replace(server: &McpServer, address: &Address, grant: Grant) -> laravel::Result<bool> {
-    let Some(before) = connections::replace_secret(server, &write_grant(&grant)?).await? else {
-        end(grant, address.clone());
+pub async fn replace(server: &McpServer, login: &Login, address: &Address, grant: Grant) -> laravel::Result<bool> {
+    let before = match connections::replace_secret(server, login, &write_grant(&grant)?).await {
+        Ok(Some(before)) => before,
+        // Nothing here remembers it, so it shouldn't stay open there...
+        unsaved => {
+            end(grant, address.clone());
 
-        return Ok(false);
+            return unsaved.map(|_| false);
+        }
     };
 
     if let Some(old) = read_grant(&before).filter(|old| !old.shares_a_token_with(&grant)) {

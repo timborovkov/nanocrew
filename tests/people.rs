@@ -853,8 +853,8 @@ async fn a_routine_changes_hands_only_on_purpose(app: Application) -> laravel::R
     let Saved::Done(routine) = routines::add(&nano, &ann, "News", "Read the news.", &when, Author::Owner).await? else {
         panic!("it wasn't saved");
     };
-    let webhook = routines::make_key(&routine, &ann, Door::Webhook).await?;
-    let github = routines::make_key(&routine, &ann, Door::Github).await?;
+    let webhook = routines::make_key(&routine, &ann, &app::testing::login(), Door::Webhook).await?;
+    let github = routines::make_key(&routine, &ann, &app::testing::login(), Door::Github).await?;
     let words = Change {
         only_when: Some(vec!["urgent".to_owned()]),
         ..Change::default()
@@ -1721,7 +1721,7 @@ async fn what_was_skipped_before_a_routine_changed_hands_is_not_kept(app: Applic
     let Saved::Done(routine) = routines::add(&nano, &ann, "News", "Read the news.", &when, Author::Owner).await? else {
         panic!("it wasn't saved");
     };
-    routines::make_key(&routine, &ann, Door::Github).await?;
+    routines::make_key(&routine, &ann, &app::testing::login(), Door::Github).await?;
     let before = Routine::find_or_fail(routine.id).await?;
 
     skipped_events::record(&before, Reason::Words, Some("issues")).await?;
@@ -1738,7 +1738,7 @@ async fn what_was_skipped_before_a_routine_changed_hands_is_not_kept(app: Applic
     assert!(skipped_events::of(&after).await?.is_empty());
 
     // The same for a new key of the same person...
-    routines::make_key(&after, &ben, Door::Github).await?;
+    routines::make_key(&after, &ben, &app::testing::login(), Door::Github).await?;
     skipped_events::record(&after, Reason::Words, Some("issues")).await?;
     assert!(skipped_events::of(&after).await?.is_empty());
 

@@ -1,7 +1,7 @@
 import { http, HttpResponseError, router } from '@inertiajs/core';
 import { useSyncExternalStore } from 'react';
 
-import { changeDraft } from '@/lib/drafts';
+import { changeDraft, readDraft } from '@/lib/drafts';
 import { keep, kept } from '@/lib/kept';
 import { keepMentions } from '@/lib/mentions';
 import { recognise } from '@/lib/recognition';
@@ -43,6 +43,8 @@ interface Session {
     person?: number;
     /** Whether the words should have been sent right away. */
     sendsAtOnce?: boolean;
+    /** What was in the box when they started to speak or were done with it. */
+    text?: string;
     ear?: { finish: () => void; cancel: () => void };
     recording?: Recording;
     request?: AbortController;
@@ -64,6 +66,7 @@ const NOTHING = 'Nothing was heard. Check that the microphone is on, and try aga
 const UNREACHABLE = 'That didn’t go through. Check your connection and try again.';
 const FAILED = 'That didn’t work. Try again.';
 const UNUSABLE = 'That recording couldn’t be used. Speak again, and keep it shorter.';
+const SIGNED_OUT = 'You were signed out. Sign in again, your recording waits here.';
 const NOT_SENT = 'What you said wasn’t sent anywhere yet.';
 const LEFT_UNSENT = 'You left before this was sent. Read it and send it.';
 
@@ -71,7 +74,10 @@ let dictation: Dictation | undefined;
 let session: Session = {};
 const listeners = new Set<() => void>();
 /** The message boxes on screen, by their chat. */
-const boxes = new Map<string, (words: string) => void>();
+const boxes = new Map<string, TakeWords>();
+
+/** `isTyping` says they've typed since they were done speaking, so it's not up to the words to send that. */
+type TakeWords = (words: string, isTyping: boolean) => void;
 
 function show(next: Dictation | undefined): void {
     dictation = next;
@@ -94,6 +100,11 @@ function change(changes: Partial<Dictation>): void {
     if (dictation) {
         show({ ...dictation, ...changes });
     }
+}
+
+function advance(step: 'recording' | 'writing'): void {
+    session.text = dictation && readDraft(dictation.chat).text;
+    change({ step });
 }
 
 /** What's going on in any chat. */
@@ -123,7 +134,7 @@ function canRetry(): boolean {
 }
 
 /** Have a chat's message box take the words. Leaving the chat while speaking still writes them down. */
-export function takeWords(chat: string, onWords: (words: string) => void): () => void {
+export function takeWords(chat: string, onWords: TakeWords): () => void {
     boxes.set(chat, onWords);
     setOpen(chat, true);
 
@@ -249,7 +260,7 @@ async function listen(): Promise<void> {
     const mine = session;
     const isMine = () => mine === session;
     const events = {
-        onStart: () => isMine() && change({ step: 'recording' }),
+        onStart: () => isMine() && advance('recording'),
         onLevel: (level: number) =>
             isMine() && change({ levels: [...(dictation?.levels ?? []).slice(1 - LEVELS), level] }),
         onSecond: (seconds: number) => isMine() && change({ seconds }),
@@ -264,7 +275,7 @@ async function listen(): Promise<void> {
                       return;
                   }
 
-                  if (isSilence(recording.loudest)) {
+                  if (isSilence(recording.loudest, recording.seconds)) {
                       fail(NOTHING);
                   } else {
                       session.recording = recording;
@@ -288,7 +299,7 @@ async function listen(): Promise<void> {
 /** Stop listening, and write down what they said. */
 export function finishDictation(): void {
     if (dictation?.step === 'recording') {
-        change({ step: 'writing' });
+        advance('writing');
         session.ear?.finish();
     }
 }
@@ -319,7 +330,11 @@ async function write(): Promise<void> {
     }
 
     mine.request = new AbortController();
-    change({ step: 'writing', problem: undefined, canRetry: false });
+    change({ problem: undefined, canRetry: false });
+
+    if (dictation?.step !== 'writing') {
+        advance('writing');
+    }
 
     const form = new FormData();
     form.set('sound', recording.sound, 'speech');
@@ -385,16 +400,25 @@ function whyNot(error: unknown): [problem: string, canRetry: boolean, inSettings
     }
 
     if (status === 401 || status === 419) {
-        return ['You were signed out. Sign in again in another tab, then try again.', true, false];
+        return [SIGNED_OUT, true, false];
     }
 
-    return [readAnswer(data).message ?? FAILED, true, status === 409];
+    const { message = FAILED, in_settings: inSettings = false } = readAnswer(data);
+
+    return [message, true, inSettings];
+}
+
+interface Answer {
+    message?: string;
+    listener?: Listener;
+    /** Whether Settings has a way out. */
+    in_settings?: boolean;
 }
 
 /** What the server says about it, if this comes from Nanocrew at all. */
-function readAnswer(data: string): { message?: string; listener?: Listener } {
+function readAnswer(data: string): Answer {
     try {
-        return JSON.parse(data) as { message?: string; listener?: Listener };
+        return JSON.parse(data) as Answer;
     } catch {
         return {};
     }
@@ -407,7 +431,7 @@ function fail(problem: string, canTryAgain = false, inSettings = false): void {
 /** Give the words to the chat they were said in, which may not be open any more. */
 function deliver(words: string): void {
     const chat = dictation?.chat;
-    const { sendsAtOnce } = session;
+    const { sendsAtOnce, text: before } = session;
 
     session = {};
     show(undefined);
@@ -419,7 +443,7 @@ function deliver(words: string): void {
     const box = boxes.get(chat);
 
     if (box) {
-        box(words);
+        box(words, readDraft(chat).text !== before);
     } else {
         changeDraft(chat, ({ text, mentions }) => {
             const filled = insertWords(text, words);

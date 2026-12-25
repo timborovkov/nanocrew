@@ -1,9 +1,11 @@
 import { expect, onTestFinished, test } from 'bun:test';
 
+import { fakeBrowser } from '@/lib/browser.fake';
 import { learnPlace, startDictation } from '@/lib/dictation';
 import { guardGoingBack, isForSomeoneElse, isMixed, isNewHere } from '@/lib/goingBack';
+import { fakeMicrophone } from '@/lib/microphone.fake';
+import { isSharing, receive, sharesAreFor } from '@/lib/share';
 import type { Voice } from '@/lib/types';
-import { fakeBrowser } from '@/testing/browser';
 
 const SPEAKS: Voice = {
     listens: 'model',
@@ -70,8 +72,47 @@ test('a tab stays theirs while they are logged out', () => {
     expect(isNewHere('1', null)).toBe(false);
 });
 
-test('nobody goes on listening behind a page that is on its way out', async () => {
+test('what was shared is gone before a page of anyone else is shown', () => {
     const browser = fakeBrowser();
+    const page = (userId: number | null) => ({ props: { userId } });
+    const share = () => receive([{ id: crypto.randomUUID(), text: 'My payslip', files: [] }]);
+
+    try {
+        // Another tab says it was someone else, or they came in some other way...
+        sharesAreFor('1');
+        share();
+        browser.parts.set('script[data-page="app"]', { textContent: JSON.stringify(page(2)) });
+        expect(guardGoingBack()).toBe(true);
+        expect(isSharing()).toBe(false);
+        expect(browser.told.at(-1)).toEqual({ person: '2' });
+
+        share();
+        browser.say('beforeUpdate', { page: page(2) });
+        expect(isSharing()).toBe(true);
+        const shown = (persisted: boolean) =>
+            browser.window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted }));
+        shown(false);
+        expect(isSharing()).toBe(true);
+        // It's from before, and may be in a chat by now...
+        shown(true);
+        expect(isSharing()).toBe(false);
+        share();
+        browser.say('beforeUpdate', { page: page(null) });
+        expect(isSharing()).toBe(false);
+        expect(browser.told.at(-1)).toEqual({ person: '' });
+
+        browser.say('navigate', { page: page(null) });
+        browser.say('beforeUpdate', { page: page(3) });
+        expect(browser.told.at(-1)).toEqual({ person: '3' });
+    } finally {
+        sharesAreFor('');
+        browser.close();
+    }
+});
+
+// It's the last one, because nothing counts any more on a page that's on its way out.
+test('nobody goes on listening behind a page that is on its way out', async () => {
+    const browser = fakeMicrophone();
     const order: string[] = [];
     const onPage = {
         addEventListener: () => undefined,

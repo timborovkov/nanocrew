@@ -1,7 +1,9 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::validation::invalid;
 
+use crate::actions::devices::Login;
 use crate::actions::voice;
 use crate::http::handlers::model_choices::{ModelChoice, read};
 use crate::models::{Listens, Provider, User};
@@ -26,14 +28,17 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
 
 pub async fn update(
     Authenticated(user): Authenticated<User>,
+    session: Session,
     Valid(input): Valid<VoiceSettings>,
 ) -> laravel::Result<Redirect> {
+    let login = Login::of(&session);
+
     if let Some(listens) = input.listens {
-        voice::listen_with(&user, listens).await?;
+        voice::listen_with(&user, &login, listens).await?;
     }
 
     if let Some(sends) = input.sends_at_once {
-        voice::send_at_once(&user, sends).await?;
+        voice::send_at_once(&user, &login, sends).await?;
     }
 
     Ok(redirect!(show))
@@ -42,6 +47,7 @@ pub async fn update(
 /// Pick the model that listens.
 pub async fn model(
     Authenticated(user): Authenticated<User>,
+    session: Session,
     Valid(input): Valid<ModelChoice>,
 ) -> laravel::Result<Redirect> {
     let picked = read(&user, input).await?;
@@ -61,7 +67,7 @@ pub async fn model(
     }
 
     let picked = picked.map(|(connection, id)| (connection.id, id));
-    voice::pick(&user, picked).await?;
+    voice::pick(&user, &Login::of(&session), picked).await?;
 
     Ok(redirect!(show))
 }

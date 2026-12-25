@@ -14,10 +14,13 @@ import {
     startDictation,
     takeWords,
 } from '@/lib/dictation';
-import { forgetDrafts, readDraft } from '@/lib/drafts';
+import { currentWork, mayLeave, mayReload } from '@/lib/busy';
+import { changeDraft, forgetDrafts, readDraft } from '@/lib/drafts';
+import { fill } from '@/lib/message';
+import { chooseChat, drop, isSharing, receive } from '@/lib/share';
 import type { Listener, Voice } from '@/lib/types';
-import { fakeBrowser, refuseToRecognise } from '@/testing/browser';
-import type { FakeBrowser } from '@/testing/browser';
+import { fakeMicrophone, refuseToRecognise } from '@/lib/microphone.fake';
+import type { FakeMicrophone } from '@/lib/microphone.fake';
 
 const OPENAI: Listener = {
     id: 'openai',
@@ -35,12 +38,12 @@ const CHROME = { isSecure: true, records: true, recognises: true, isIPhone: fals
 const client = spyOn(http, 'getClient');
 const reload = spyOn(router, 'reload');
 
-let browser: FakeBrowser;
+let browser: FakeMicrophone;
 let sent: { form: FormData; answer: PromiseWithResolvers<{ data: string }> }[];
 let leave: (() => void)[];
 
 beforeEach(() => {
-    browser = fakeBrowser();
+    browser = fakeMicrophone();
     sent = [];
     leave = [];
     reload.mockReset();
@@ -240,7 +243,7 @@ test('a recording waits for a yes when it would go somewhere else', async () => 
 test('a recording stays while nothing can listen', async () => {
     open('/nanos/1');
     await say('/nanos/1');
-    await refuse(409, { message: 'The model you picked is gone.' });
+    await refuse(409, { message: 'The model you picked is gone.', in_settings: true });
 
     expect(currentDictation()).toMatchObject({
         problem: 'The model you picked is gone.',
@@ -342,4 +345,84 @@ test('the browser listens on through pauses, and says when it can not', async ()
     press('/nanos/1', voice(null));
     await settle();
     expect(currentDictation()?.problem).toContain('didn’t start');
+});
+
+test('a share that comes while someone speaks loses neither', async () => {
+    Object.assign(window, { location: { pathname: '/nanos/1' } });
+    Object.defineProperty(globalThis, 'document', {
+        configurable: true,
+        value: { querySelector: () => null },
+    });
+
+    try {
+        const close = takeWords('/nanos/1', () => undefined);
+        expect(mayLeave(currentWork())).toBe(true);
+
+        learnPlace(1, voice(OPENAI, { told: true }));
+        press('/nanos/1', voice(OPENAI));
+        await settle();
+        expect(step()).toBe('recording');
+        // Neither a share nor a notification or an update takes them away...
+        expect(mayLeave(currentWork())).toBe(false);
+        expect(mayReload(currentWork())).toBe(false);
+
+        receive([{ id: 'one', text: 'A recipe', files: [] }]);
+        expect(step()).toBe('recording');
+
+        // They go and choose the same chat for it, which writes down what they said.
+        close();
+        await settle();
+        expect(step()).toBe('writing');
+        chooseChat('/nanos/1', ['one']);
+        fill('/nanos/1', () => true);
+        sent[0]?.answer.resolve({ data: JSON.stringify({ text: 'Cook this' }) });
+        await settle();
+
+        expect(isSharing()).toBe(false);
+        expect(readDraft('/nanos/1').text).toBe('A recipe Cook this');
+        expect(mayLeave(currentWork())).toBe(true);
+    } finally {
+        drop();
+        Reflect.deleteProperty(globalThis, 'document');
+    }
+});
+
+test('nothing goes anywhere when the button was only pressed twice', async () => {
+    browser.speech.seconds = 0.2;
+    learnPlace(1, voice(OPENAI, { told: true }));
+    press('/nanos/1', voice(OPENAI));
+    await settle();
+    finishDictation();
+    await settle();
+
+    expect(sent).toEqual([]);
+    expect(currentDictation()?.problem).toContain('Nothing was heard');
+});
+
+test('a message box knows whether they went on typing', async () => {
+    const heard: boolean[] = [];
+    leave.push(takeWords('/nanos/1', (_, isTyping) => heard.push(isTyping)));
+
+    // What they type while they speak belongs to it...
+    learnPlace(1, voice(OPENAI, { told: true }));
+    press('/nanos/1', voice(OPENAI));
+    await settle();
+    changeDraft('/nanos/1', () => ({ text: 'Dear' }));
+    finishDictation();
+    await settle();
+    await answer('hello');
+    expect(heard).toEqual([false]);
+
+    await say('/nanos/1');
+    changeDraft('/nanos/1', () => ({ text: 'Dear Tess, I wa' }));
+    await answer('hello');
+    expect(heard).toEqual([false, true]);
+});
+
+test('a recording waits for whoever was signed out', async () => {
+    await say('/nanos/1');
+    await refuse(401);
+
+    expect(currentDictation()).toMatchObject({ canRetry: true, inSettings: false });
+    expect(currentDictation()?.problem).toContain('your recording waits here');
 });

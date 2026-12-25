@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { agreeToListen, decline, finishDictation, retryDictation } from '@/lib/dictation';
 import type { Dictation } from '@/lib/dictation';
+import { SPEAK } from '@/lib/speaking';
 import { barHeight, clock } from '@/lib/speech';
 import type { Listener } from '@/lib/types';
 import { whereSoundGoes } from '@/lib/voices';
@@ -59,7 +60,7 @@ export function MicButton({ dictation, isBusy, start }: Props) {
         <Button
             variant="ghost"
             size="icon"
-            aria-label="Speak"
+            aria-label={SPEAK}
             className="text-muted-foreground aria-disabled:opacity-50"
             disabled={isBusy}
             // It becomes the way to finish, for whoever is on it with the keyboard...

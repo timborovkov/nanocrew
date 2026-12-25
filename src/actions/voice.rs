@@ -8,13 +8,14 @@ use laravel::model::{create, update};
 use laravel::task;
 use serde::Serialize;
 
+use super::devices::{self, Login};
 use super::models::{self, ModelGroup};
 use crate::ai::chosen_model;
 use crate::config::ai::has_key;
-use crate::models::{ListedModel, Listens, ModelConnection, Provider, Purpose, UsageRecord, User, VoiceChoice};
+use crate::models::{ListedModel, Listens, ModelConnection, Person, Provider, Purpose, UsageRecord, User, VoiceChoice};
 use crate::services::feed::Feed;
 use crate::services::providers::Access;
-use crate::services::voice::listen::{self, Sound};
+use crate::services::voice::listen::{self, Failure, Sound};
 use crate::services::voice::{Turn, elsewhere};
 
 /// Which provider listens if someone has several and picked none. Gemini is last, because without a
@@ -61,7 +62,7 @@ pub enum Unheard {
     Moved(Box<Listener>),
     /// Trying again won't help before they changed something.
     NotSetUp(String),
-    Failed(String),
+    Failed(Failure),
 }
 
 pub async fn card(user: &User) -> laravel::Result<Card> {
@@ -81,27 +82,36 @@ pub async fn card(user: &User) -> laravel::Result<Card> {
 }
 
 /// Have a model listen, or their browser, or nobody. A model they picked is still there afterwards.
-pub async fn listen_with(user: &User, listens: Listens) -> laravel::Result<()> {
-    let mut choice = ensure(user).await?;
+pub async fn listen_with(user: &User, login: &Login, listens: Listens) -> laravel::Result<()> {
+    login
+        .transaction(async || {
+            let mut choice = ensure(user).await?;
 
-    update!(choice { listens: listens }).await?;
+            update!(choice { listens: listens }).await?;
 
-    tell(user, choice).await
+            tell(user, choice).await
+        })
+        .await
 }
 
 /// Pick the model that listens: one of their connections with its name, or nothing for the first that can.
-pub async fn pick(user: &User, model: Option<(u64, String)>) -> laravel::Result<()> {
+pub async fn pick(user: &User, login: &Login, model: Option<(u64, String)>) -> laravel::Result<()> {
     let (connection_id, model) = model.unzip();
-    let mut choice = ensure(user).await?;
 
-    update!(choice {
-        listens: Listens::Model,
-        listen_connection_id: connection_id,
-        listen_model: model,
-    })
-    .await?;
+    login
+        .transaction(async || {
+            let mut choice = ensure(user).await?;
 
-    tell(user, choice).await
+            update!(choice {
+                listens: Listens::Model,
+                listen_connection_id: connection_id,
+                listen_model: model,
+            })
+            .await?;
+
+            tell(user, choice).await
+        })
+        .await
 }
 
 /// The page they choose it on says where their voice goes then.
@@ -113,18 +123,21 @@ async fn tell(user: &User, mut choice: VoiceChoice) -> laravel::Result<()> {
     Ok(())
 }
 
-pub async fn send_at_once(user: &User, sends: bool) -> laravel::Result<()> {
-    let mut choice = ensure(user).await?;
+pub async fn send_at_once(user: &User, login: &Login, sends: bool) -> laravel::Result<()> {
+    login
+        .transaction(async || {
+            let mut choice = ensure(user).await?;
 
-    update!(choice { sends_at_once: sends }).await?;
-
-    Ok(())
+            update!(choice { sends_at_once: sends }).await
+        })
+        .await
 }
 
 /// Have what someone said written down. It costs whoever speaks, never anyone else. `told` is where they
-/// just read that their voice goes, if they didn't know before.
+/// just read that their voice goes, if they didn't know before. It stops when their login ends.
 pub async fn hear(
     user: &User,
+    login: &Login,
     sound: Sound,
     told: Option<&str>,
     turn: Turn,
@@ -141,12 +154,16 @@ pub async fn hear(
     };
 
     if told == Some(listener.id.as_str()) {
-        let mut choice = ensure(user).await?;
+        login
+            .transaction(async || {
+                let mut choice = ensure(user).await?;
 
-        update!(choice {
-            told: Some(listener.id.clone())
-        })
-        .await?;
+                update!(choice {
+                    told: Some(listener.id.clone())
+                })
+                .await
+            })
+            .await?;
     } else if choice.and_then(|choice| choice.told).as_ref() != Some(&listener.id) {
         return Ok(Err(Unheard::Moved(Box::new(listener))));
     }
@@ -157,12 +174,20 @@ pub async fn hear(
     };
 
     let user_id = user.id;
+    let logged_out = devices::until_logged_out(Person::from(user), login.device_id());
 
     // Its own task, because closing the page wouldn't take back what the provider charges for...
     task::spawn(async move {
         let _turn = turn;
         let started = Instant::now();
-        let heard = listen::hear(&access, &base, &listener.model, sound).await;
+        let heard = tokio::select! {
+            heard = listen::hear(&access, &base, &listener.model, sound) => heard,
+            ended = logged_out => {
+                ended?;
+
+                return Err(laravel::abort(401));
+            }
+        };
         tracing::debug!(
             model = %listener.model,
             worked = heard.is_ok(),
@@ -172,7 +197,7 @@ pub async fn hear(
 
         let heard = match heard {
             Ok(heard) => heard,
-            Err(reason) => return Ok(Err(Unheard::Failed(reason))),
+            Err(failure) => return Ok(Err(Unheard::Failed(failure))),
         };
 
         let saved = create!(UsageRecord {

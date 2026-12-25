@@ -1,5 +1,5 @@
 /** A browser with a microphone, for tests. Nothing here listens to anything. */
-export interface FakeBrowser {
+export interface FakeMicrophone {
     /** The recordings that were started, the latest last. */
     recorders: FakeRecorder[];
     /** The times the browser itself listened, the latest last. */
@@ -8,6 +8,8 @@ export interface FakeBrowser {
     isListening: () => boolean;
     /** What `getUserMedia` does, unless it just says yes. */
     microphone: { answer?: () => Promise<void> };
+    /** How long anything said takes, in seconds. */
+    speech: { seconds: number };
     /** Whether closing the tab would be held up. */
     holdsTab: () => boolean;
     remove: () => void;
@@ -79,11 +81,13 @@ export function refuseToRecognise(refuses: boolean): void {
 }
 
 /** Put it in place of the globals. `remove` puts them back. */
-export function fakeBrowser(): FakeBrowser {
+export function fakeMicrophone(): FakeMicrophone {
     const recorders: FakeRecorder[] = [];
     const recognisers: FakeRecogniser[] = [];
     const tracks = new Set<object>();
-    const microphone: FakeBrowser['microphone'] = {};
+    const microphone: FakeMicrophone['microphone'] = {};
+    const speech = { seconds: 2 };
+    let now = 0;
     const kept = new Map<string, string>();
     const window = new EventTarget();
     const analyser = {
@@ -122,7 +126,13 @@ export function fakeBrowser(): FakeBrowser {
                 super();
                 recorders.push(this);
             }
+
+            stop() {
+                now += speech.seconds * 1000;
+                super.stop();
+            }
         },
+        performance: { now: () => now, getEntriesByType: () => [] },
         AudioContext: class {
             state = 'running';
             createAnalyser = () => analyser;
@@ -147,6 +157,7 @@ export function fakeBrowser(): FakeBrowser {
         recorders,
         recognisers,
         microphone,
+        speech,
         isListening: () => tracks.size > 0,
         holdsTab: () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
         remove: () => {

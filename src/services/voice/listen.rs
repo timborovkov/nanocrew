@@ -134,7 +134,7 @@ pub struct Heard {
 
 /// Have a model write down what's said, or say why that didn't work. It's asked once, and no other
 /// provider gets the sound instead. `base` is where the provider is.
-pub async fn hear(access: &Access, base: &str, model: &str, sound: Sound) -> Result<Heard, String> {
+pub async fn hear(access: &Access, base: &str, model: &str, sound: Sound) -> Result<Heard, Failure> {
     let host = elsewhere(access, base);
     let name = host.as_deref().unwrap_or_else(|| access.provider.label());
     let said = sound.seconds;
@@ -152,7 +152,7 @@ pub async fn hear(access: &Access, base: &str, model: &str, sound: Sound) -> Res
     let text = clean(&words(access.provider, &answer).ok_or_else(|| unreadable(name))?);
 
     if text.chars().count() > MAX_CHARS {
-        return Err(format!("{name} sent back more than fits in a message."));
+        return Err(format!("{name} sent back more than fits in a message.").into());
     }
 
     let counted = [&answer["usage"]["seconds"], &answer["duration"]]
@@ -234,9 +234,26 @@ async fn send(name: &str, request: PendingRequest) -> Result<(u16, Vec<u8>), Str
     Ok((status, body))
 }
 
+/// Why nothing was written down.
+#[derive(Debug)]
+pub struct Failure {
+    pub reason: String,
+    /// Whether they can change something about it in Settings.
+    pub in_settings: bool,
+}
+
+impl From<String> for Failure {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            in_settings: false,
+        }
+    }
+}
+
 /// The provider's own words stay out of it, because they can hold the key or the speech.
-fn refused(name: &str, provider: Provider, status: u16, body: &[u8]) -> String {
-    match status {
+fn refused(name: &str, provider: Provider, status: u16, body: &[u8]) -> Failure {
+    let reason = match status {
         401 | 403 => format!("{name} didn't accept the key. Check it in Settings, under Models."),
         400 if blames_the_key(&String::from_utf8_lossy(body)) => {
             format!("{name} didn't accept the key. Check it in Settings, under Models.")
@@ -254,6 +271,11 @@ fn refused(name: &str, provider: Provider, status: u16, body: &[u8]) -> String {
             format!("{name} couldn't do anything with the recording. Another model may, in Settings under Voice.")
         }
         _ => format!("{name} is having trouble."),
+    };
+
+    Failure {
+        in_settings: status < 500 && !matches!(status, 413 | 429),
+        reason,
     }
 }
 

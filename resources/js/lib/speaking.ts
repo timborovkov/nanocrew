@@ -16,6 +16,9 @@ import type { MessageForm } from '@/lib/message';
 import { insertWords } from '@/lib/speech';
 import type { SharedProps } from '@/lib/types';
 
+/** What the microphone in the message box is called. */
+export const SPEAK = 'Speak';
+
 /** Lets someone speak a message instead of typing it. */
 export function useSpeaking(
     chat: string,
@@ -28,12 +31,13 @@ export function useSpeaking(
     const isHere = dictation?.chat === chat;
     const hasCursor = useRef(false);
 
-    const onWords = useEffectEvent((words: string) => {
+    const onWords = useEffectEvent((words: string, isTyping: boolean) => {
         const field = box.current;
         // A box nobody has been in yet has its cursor at the start...
         const isPlaced = field !== null && hasCursor.current;
         const { text, cursor } = insertWords(
-            message.text,
+            // A share can have put something in since this was drawn...
+            readDraft(chat).text,
             words,
             isPlaced ? field.selectionStart : undefined,
             isPlaced ? field.selectionEnd : undefined,
@@ -43,7 +47,7 @@ export function useSpeaking(
         flushSync(() => message.write(text, cursor));
         field?.setSelectionRange(cursor, cursor);
 
-        const problem = voice?.sends_at_once ? whyNotYet(readDraft(chat)) : undefined;
+        const problem = voice?.sends_at_once ? whyNotYet(readDraft(chat), isTyping) : undefined;
 
         if (problem) {
             changeDraft(chat, () => ({ problem }));
@@ -54,7 +58,7 @@ export function useSpeaking(
         focusOnComputer(field);
     });
 
-    useEffect(() => takeWords(chat, (words) => onWords(words)), [chat]);
+    useEffect(() => takeWords(chat, (...said) => onWords(...said)), [chat]);
 
     useEffect(() => {
         const field = box.current;
@@ -77,13 +81,7 @@ export function useSpeaking(
     }
 
     const onEscape = useEffectEvent((event: KeyboardEvent) => {
-        // A list, a menu or a dialog takes it first...
-        if (
-            event.key === 'Escape' &&
-            !event.isComposing &&
-            !event.defaultPrevented &&
-            !(event.target instanceof Element && event.target.closest('[role=dialog], [role=menu]'))
-        ) {
+        if (isGivingUp(event)) {
             event.preventDefault();
             cancel();
         }
@@ -126,11 +124,29 @@ function focusOnComputer(field: HTMLElement | null): void {
     }
 }
 
+/** Whether a key means that they don't want to speak after all. */
+export function isGivingUp(event: KeyboardEvent): boolean {
+    const isOn = (what: string) =>
+        event.target instanceof Element && event.target.closest(what) !== null;
+
+    return (
+        event.key === 'Escape' &&
+        !event.isComposing &&
+        // A list, a menu or a dialog takes it first. The microphone takes every key while it's disabled...
+        (!event.defaultPrevented || isOn(`[aria-label="${SPEAK}"]`)) &&
+        !isOn('[role=dialog], [role=menu]')
+    );
+}
+
 /** Why words that should be sent right away have to wait. */
-export function whyNotYet({
-    sending,
-    preparing,
-}: Pick<MessageDraft, 'sending' | 'preparing'>): string | undefined {
+export function whyNotYet(
+    { sending, preparing }: Pick<MessageDraft, 'sending' | 'preparing'>,
+    isTyping: boolean,
+): string | undefined {
+    if (isTyping) {
+        return 'You were typing, so this wasn’t sent yet.';
+    }
+
     if (sending) {
         return 'Your last message is still on its way, so this one wasn’t sent yet.';
     }
