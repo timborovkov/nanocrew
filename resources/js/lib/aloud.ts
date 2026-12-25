@@ -4,7 +4,7 @@ import { useSyncExternalStore } from 'react';
 import { chooseVoice, deviceVoices, playSound, playWords, unlock } from '@/lib/player';
 import type { End, Events, Track } from '@/lib/player';
 import { inBackground, inTurn, orSay } from '@/lib/saves';
-import type { Aloud, VoiceModel } from '@/lib/types';
+import type { Aloud, Said, VoiceModel } from '@/lib/types';
 
 /** Something to hear. */
 export interface Reading {
@@ -88,22 +88,25 @@ export function useAloud(place: string, key: string): Playing | undefined {
     );
 }
 
+/** Where this can be read aloud from. Until it's saved, the server doesn't have it. */
+export function readableIn(place: string | undefined, { at, text }: Said): string | undefined {
+    return at && text ? place : undefined;
+}
+
 /** Read this instead of whatever is read now. Call it in the tap, or a phone stays silent. */
 export function readAloud(reading: Reading, { told, speaker }: Aloud): void {
     stopReading();
     unlock();
 
-    if (!speaker || reading.sample?.onDevice) {
-        begin(reading);
-    } else if (told) {
-        begin(reading);
-    } else if (reading.sample) {
-        // It says so right there...
-        session.told = speaker.id;
-        begin(reading);
-    } else {
+    if (speaker && !told && !reading.sample) {
         show({ ...reading, step: 'notice', speaker, isMoved: false, inSettings: false });
+
+        return;
     }
+
+    // Where a sample can be heard, it says who gets the text...
+    session.told = reading.sample ? speaker?.id : undefined;
+    begin(reading);
 }
 
 /** Read what just came in, unless something else is being read. */
@@ -211,6 +214,11 @@ async function play(mine: Session, { place, key, sample }: Reading): Promise<voi
             : await ask('post', `${place}/readings`, { key, told });
         const started = JSON.parse(answer) as Started;
 
+        if (told) {
+            // The page doesn't know yet that they agreed, and would ask again...
+            router.reload({ only: ['voice'] });
+        }
+
         if (mine === session) {
             await ('texts' in started ? readTexts(mine, started) : readPieces(mine, started));
         } else if ('id' in started) {
@@ -253,14 +261,14 @@ async function readPieces(
     mine: Session,
     { id, pieces }: { id: string; pieces: number },
 ): Promise<void> {
-    const urls = Array.from({ length: pieces }, (_, index) => `/readings/${id}/${index}`);
+    const at = (index: number) => `/readings/${id}/${index}`;
 
     mine.reading = id;
     await readAll(
         mine,
-        urls.map((url) => (events) => playSound(url, events)),
+        Array.from({ length: pieces }, (_, index) => (events) => playSound(at(index), events)),
         // A player doesn't say why it failed, but the server still knows...
-        (index) => ask('get', urls[index]),
+        (index) => ask('get', at(index)),
     );
 }
 

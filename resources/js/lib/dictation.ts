@@ -1,6 +1,7 @@
 import { http, HttpResponseError, router } from '@inertiajs/core';
 import { useSyncExternalStore } from 'react';
 
+import { stopReading } from '@/lib/aloud';
 import { changeDraft, readDraft } from '@/lib/drafts';
 import { keep, kept } from '@/lib/kept';
 import { keepMentions } from '@/lib/mentions';
@@ -9,7 +10,7 @@ import { record } from '@/lib/recorder';
 import type { Recording } from '@/lib/recorder';
 import { insertWords, isSilence, wayToListen } from '@/lib/speech';
 import type { Browser } from '@/lib/speech';
-import type { Listener, Voice } from '@/lib/types';
+import type { VoiceModel, Voice } from '@/lib/types';
 
 /** Someone speaking into one chat. There's one microphone, so only one at a time. */
 export interface Dictation {
@@ -20,7 +21,7 @@ export interface Dictation {
     isOpen: boolean;
     step: 'notice' | 'asking' | 'recording' | 'writing' | 'problem';
     /** Who gets the sound. Without one it's the browser. */
-    listener?: Listener;
+    listener?: VoiceModel;
     /** How loud it was lately, the latest last. A browser that listens by itself doesn't say. */
     levels: number[];
     seconds: number;
@@ -173,6 +174,8 @@ export function startDictation(
     }
 
     cancelDictation();
+    // Or it would hear that too...
+    stopReading();
     session = { person, sendsAtOnce: voice.sends_at_once };
 
     const way = wayToListen(voice, browser);
@@ -200,7 +203,7 @@ export function startDictation(
 }
 
 /** Whether they know where their voice goes. The server knows what they agreed to on other devices. */
-function knows(person: number, { told }: Voice, listener: Listener | undefined): boolean {
+function knows(person: number, { told }: Voice, listener: VoiceModel | undefined): boolean {
     const place = lastPlace(person);
 
     return listener ? place === listener.id || (told && place !== BROWSER) : place === BROWSER;
@@ -380,7 +383,7 @@ async function write(): Promise<void> {
 }
 
 /** Who would get the sound, if that's someone else than they were told. */
-function whoListensNow(error: unknown): Listener | undefined {
+function whoListensNow(error: unknown): VoiceModel | undefined {
     return error instanceof HttpResponseError && error.response.status === 409
         ? readAnswer(error.response.data).listener
         : undefined;
@@ -410,7 +413,7 @@ function whyNot(error: unknown): [problem: string, canRetry: boolean, inSettings
 
 interface Answer {
     message?: string;
-    listener?: Listener;
+    listener?: VoiceModel;
     /** Whether Settings has a way out. */
     in_settings?: boolean;
 }
@@ -460,6 +463,7 @@ function deliver(words: string): void {
 /** Nothing someone said stays behind for the next person in this browser. */
 export function forgetDictation(): void {
     cancelDictation();
+    stopReading();
     keep('localStorage', PLACE, '');
 }
 

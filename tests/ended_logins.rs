@@ -18,8 +18,8 @@ use app::actions::{chats, groups, imports, invites, members, memories, pages, ru
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, ModelConnection, Nano, NanoChoice, NanoPicture,
-    Provider, PushSubscription, Routine, RuleKind, Run, RunStatus, SignIn, Skill, Space, SpaceMember, TelegramAccount,
-    TelegramBot, TelegramCode, ToolRule, Trigger, User,
+    Pause, Provider, PushSubscription, QueuedMessage, Routine, RuleKind, Run, RunStatus, SignIn, Skill, Space,
+    SpaceMember, TelegramAccount, TelegramBot, TelegramCode, ToolRule, Trigger, User,
 };
 use app::services::imports::{File, Source};
 use app::services::runner::Runner;
@@ -103,6 +103,61 @@ async fn finish_logged_out(request: Unfinished) -> laravel::Result<u16> {
     .await?;
 
     Ok(answer.await?)
+}
+
+#[tokio::test]
+async fn nothing_is_left_for_later_by_someone_who_is_logged_out_meanwhile() -> laravel::Result<()> {
+    let disk = OnDisk::new();
+    let app = disk.app();
+    app.command("migrate --force").await.assert_successful();
+    let app = &app;
+
+    app.scope(async || {
+        let user = User::factory().create().await?;
+        let nano = Nano::factory().of(&user).create().await?;
+        open_conversation(&nano).await?;
+        let group = groups::start(nano.space_id, &user, "Launch", &[nano.id])
+            .await?
+            .expect("a group");
+        let _model = NanoAgent::fake().prevent_stray_prompts();
+        let queued = create!(QueuedMessage {
+            nano_id: Some(nano.id),
+            user_id: user.id,
+            text: "Before",
+            files: Vec::new(),
+            mentions: Vec::<u64>::new(),
+            position: 0_u32,
+            paused: Some(Pause::Stopped),
+        })
+        .await?;
+        let message = json!({ "message": "Late", "queued": true });
+
+        nobody_logged_out(
+            app,
+            &user,
+            &[
+                ("POST", format!("/nanos/{}/messages", nano.id), message.clone()),
+                ("POST", format!("/groups/{}/messages", group.id), message),
+                (
+                    "PATCH",
+                    format!("/queued-messages/{}", queued.id),
+                    json!({ "message": "After" }),
+                ),
+                ("POST", format!("/queued-messages/{}/send", queued.id), Value::Null),
+                ("POST", format!("/nanos/{}/queue", nano.id), Value::Null),
+                ("POST", format!("/groups/{}/queue", group.id), Value::Null),
+            ],
+        )
+        .await?;
+
+        assert_eq!(QueuedMessage::query().count().await?, 1);
+        let same = QueuedMessage::find_or_fail(queued.id).await?;
+        assert_eq!((same.text.as_str(), same.paused), ("Before", Some(Pause::Stopped)));
+        assert_eq!(Run::query().count().await?, 0);
+
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]
@@ -592,6 +647,11 @@ async fn no_key_or_link_is_made_for_someone_who_is_logged_out_meanwhile() -> lar
             .state(|made, _| made.provider(Provider::OpenAi))
             .create()
             .await?;
+        let speaks = ModelConnection::factory()
+            .for_(ModelConnection::user, &user)
+            .state(|made, _| made.provider(Provider::Xai))
+            .create()
+            .await?;
         let mut notes = McpServer::factory().for_(McpServer::user, &user).create().await?;
         update!(notes {
             address: server.address(),
@@ -652,6 +712,13 @@ async fn no_key_or_link_is_made_for_someone_who_is_logged_out_meanwhile() -> lar
             ),
             ("PATCH", "/settings/voice".to_owned(), json!({ "listens": "model" })),
             ("PATCH", "/settings/voice".to_owned(), json!({ "sends_at_once": true })),
+            (
+                "PUT",
+                "/settings/voice/speaker".to_owned(),
+                json!({ "connection_id": speaks.id, "model": "grok-voice-tts-1.0" }),
+            ),
+            ("PATCH", "/settings/voice".to_owned(), json!({ "speaks": "model" })),
+            ("PATCH", "/settings/voice".to_owned(), json!({ "speaker_voice": "leo" })),
             (
                 "POST",
                 "/settings/connections".to_owned(),

@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use app::actions::{models, usage, voice};
 use app::models::{ListedModel, Listens, ModelConnection, Provider, Purpose, UsageRecord, User};
-use app::services::voice::Turns;
 use app::services::voice::listen::Sound;
+use app::services::voice::{Part, Turns};
 use laravel::db;
 use laravel::http::client::{self, Attachment, FakeResponse, HttpFake, Request};
 use laravel::model::create;
@@ -488,14 +488,14 @@ async fn openrouter_says_which_models_can_listen(_app: Application) -> laravel::
 
     {
         let _http = hears("https://openrouter.ai/api/v1/models*", list);
-        let groups = voice::groups(user.id).await?;
+        let groups = voice::groups(Part::Listen, user.id).await?;
         let ids: Vec<_> = groups[0].models.iter().map(|model| model.id.as_str()).collect();
         assert_eq!(ids, ["mistralai/voxtral"]);
     }
 
     // Without an answer there's still the usual one...
     let _http = client::fake().with("*", 500);
-    let groups = voice::groups(user.id).await?;
+    let groups = voice::groups(Part::Listen, user.id).await?;
     assert_eq!(
         groups[0].models,
         [ListedModel {

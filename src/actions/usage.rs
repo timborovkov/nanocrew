@@ -482,9 +482,11 @@ async fn rows(user_id: u64, nano_id: Option<u64>, from: Option<Date>) -> laravel
             col("cached_tokens").sum().alias("cached_tokens"),
             col("output_tokens").sum().alias("output_tokens"),
             col("seconds").sum().alias("seconds"),
-            col("characters").sum().alias("characters"),
             col("cost").sum().alias("cost"),
+        ))
+        .add_select((
             col("cost").count().alias("with_cost"),
+            col("characters").sum().alias("characters"),
         ))
         .group_by([
             col("created_at").date(),

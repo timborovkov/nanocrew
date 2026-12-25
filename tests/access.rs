@@ -4,13 +4,13 @@ use std::collections::BTreeSet;
 
 use app::actions::nanos::open_conversation;
 use app::actions::tasks::Change;
-use app::actions::{groups, invites, lists, members, spaces, tasks};
+use app::actions::{groups, invites, lists, members, readings, spaces, tasks, voice};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
     ApprovalRule, Block, Can, Effect, FieldKind, GroupMessage, McpServer, Memory, ModelConnection, Nano, NanoPicture,
-    Page, PagePicture, PageRevision, Passkey, Provider, PushSubscription, RecordsPart, RecordsView, Routine, RuleKind,
-    Run, Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange,
-    TaskPart, TaskStatus, TelegramAccount, Trigger, Upload, User,
+    Page, PagePicture, PageRevision, Passkey, Pause, Provider, PushSubscription, QueuedMessage, RecordsPart,
+    RecordsView, Routine, RuleKind, Run, Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount,
+    SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus, TelegramAccount, Trigger, Upload, User,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -76,6 +76,12 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /nanos/{nano}/approvals", Members),
     ("POST /nanos/{nano}/stop", Members),
     ("POST /subagents/{subagent}/stop", TheirsInSight),
+    ("POST /nanos/{nano}/queue", Members),
+    ("POST /groups/{group}/queue", Members),
+    ("PATCH /queued-messages/{queued_message}", Theirs),
+    ("DELETE /queued-messages/{queued_message}", Theirs),
+    ("PUT /queued-messages/{queued_message}/place", Theirs),
+    ("POST /queued-messages/{queued_message}/send", Theirs),
     ("PUT /nanos/{nano}/model", Members),
     ("PUT /nanos/{nano}/computer", Members),
     ("DELETE /nanos/{nano}/computer", Members),
@@ -195,6 +201,12 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /settings/voice", SignedIn),
     ("PATCH /settings/voice", SignedIn),
     ("PUT /settings/voice/model", SignedIn),
+    ("PUT /settings/voice/speaker", SignedIn),
+    ("POST /settings/voice/sample", SignedIn),
+    ("POST /nanos/{nano}/readings", Members),
+    ("POST /groups/{group}/readings", Members),
+    ("GET /readings/{reading}/{piece}", Theirs),
+    ("DELETE /readings/{reading}", SignedIn),
     ("GET /settings/messaging", SignedIn),
     ("POST /settings/messaging/code", SignedIn),
     ("PATCH /settings/messaging/account", Theirs),
@@ -297,6 +309,8 @@ struct World {
     holder: User,
     owner: User,
     picture: String,
+    /// What someone has read to them.
+    reading: String,
     ids: Vec<(&'static str, u64)>,
 }
 
@@ -354,6 +368,16 @@ impl World {
             media_type: "text/plain",
             size: 2_u64,
             path: FILE,
+        })
+        .await?;
+        let queued = create!(QueuedMessage {
+            nano_id: Some(nano.id),
+            user_id: holder.id,
+            text: "Private plans",
+            files: Vec::new(),
+            mentions: Vec::<u64>::new(),
+            position: 0_u32,
+            paused: Some(Pause::Stopped),
         })
         .await?;
         let given = create!(GroupMessage {
@@ -478,6 +502,12 @@ impl World {
             .state(move |made, _| made.user_id(holder_id).provider(Provider::Compatible))
             .create()
             .await?;
+        let login = app::testing::login();
+        voice::pick_speaker(&holder, &login, Some((&connection, "private-voice".to_owned()))).await?;
+        let Ok(readings::Started::Model { id: reading, .. }) = readings::sample(&holder, &login, None, None).await?
+        else {
+            panic!("nothing to hear");
+        };
         let server = McpServer::factory()
             .state(move |made, _| made.user_id(holder_id).name("Private notes").address(NOWHERE))
             .create()
@@ -564,9 +594,11 @@ impl World {
             holder,
             owner,
             picture: format!("{PICTURE}{}", page.id),
+            reading,
             ids: vec![
                 ("{nano}", nano.id),
                 ("{group}", group.id),
+                ("{queued_message}", queued.id),
                 ("{shared_file}", shared_file.id),
                 ("{subagent}", subagent.id),
                 ("{upload}", upload.id),
@@ -613,6 +645,8 @@ impl World {
             .iter()
             .fold(path.to_owned(), |path, (name, id)| path.replace(name, &id.to_string()))
             .replace("{picture}", &self.picture)
+            .replace("{reading}/{piece}", &format!("{}/0", self.reading))
+            .replace("{reading}", &self.reading)
             .replace("{place}", "railway")
             .replace("{backup}", "nanocrew-0.1.0-20261230-030000.tar")
             .replace("starters/{name}", "starters/weekly-report");

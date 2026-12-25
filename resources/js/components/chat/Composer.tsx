@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/react';
-import { ArrowUpIcon, PlusIcon, SquareIcon } from 'lucide-react';
+import { PlusIcon, SquareIcon } from 'lucide-react';
 import { useId, useRef } from 'react';
 import type { ClipboardEvent, KeyboardEvent, ReactNode, RefObject } from 'react';
 
@@ -7,6 +7,7 @@ import { DictationLine, DictationStatus, MicButton } from '@/components/chat/Dic
 import MentionList from '@/components/chat/MentionList';
 import Picks from '@/components/chat/Picks';
 import ReplyChip from '@/components/chat/ReplyChip';
+import SendButtons from '@/components/chat/SendButtons';
 import SkillPicker, { useSkillPicker } from '@/components/chat/SkillPicker';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
@@ -15,6 +16,7 @@ import type { Choice } from '@/lib/mentions';
 import { MAX_TEXT, MESSAGE_BOX } from '@/lib/message';
 import type { MessageForm } from '@/lib/message';
 import { useSpeaking } from '@/lib/speaking';
+import { cn } from '@/lib/utils';
 
 interface Props {
     name: string;
@@ -22,6 +24,8 @@ interface Props {
     chat: string;
     placeholder?: string;
     working: boolean;
+    /** Whether a message can wait until something is done. */
+    canQueue: boolean;
     /** The nanos that can be mentioned. A chat with one has nobody to pick. */
     nanos?: NonNullable<Choice['nano']>[];
     /** Shown above the box, unless there's a list there. */
@@ -37,14 +41,14 @@ export default function Composer({
     chat,
     placeholder,
     working,
+    canQueue,
     nanos,
     note,
     message: written,
     box,
 }: Props) {
     const { message, ...speaking } = useSpeaking(chat, name, written, box);
-    const { text, picks, answers, sending, problem, canSend, write, add, remove, reply, send } =
-        message;
+    const { text, picks, answers, sending, problem, write, add, remove, reply, send } = message;
     const label = `Message ${name}`;
     const mention = useMention(message, nanos ?? [], box);
     const skills = useSkillPicker(message, nanos);
@@ -57,6 +61,10 @@ export default function Composer({
             onSubmit={(event) => {
                 event.preventDefault();
                 send();
+
+                if (canQueue) {
+                    box.current?.focus();
+                }
             }}
         >
             <Problem text={problem} className="mb-2" />
@@ -85,7 +93,7 @@ export default function Composer({
                 )}
                 <DictationLine {...speaking} />
                 {picks.length > 0 && <Picks picks={picks} onRemove={remove} />}
-                <div className="flex items-end gap-1">
+                <div className={cn('flex items-end gap-1', canQueue && 'max-sm:flex-wrap')}>
                     {!nanos && <FileButton onFiles={add} />}
                     <textarea
                         {...skills.control}
@@ -108,7 +116,7 @@ export default function Composer({
 
                             if (isSend(event)) {
                                 event.preventDefault();
-                                send();
+                                send({ queued: canQueue && (event.ctrlKey || event.metaKey) });
                             } else if (answers && !speaking.isListening && isCancel(event)) {
                                 event.preventDefault();
                                 reply(undefined);
@@ -122,19 +130,27 @@ export default function Composer({
                                 add(files);
                             }
                         }}
-                        className="field-sizing-content max-h-52 min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base/5 outline-none placeholder:text-muted-foreground md:text-body pointer-coarse:min-h-10 pointer-coarse:py-2.5"
+                        className={cn(
+                            'field-sizing-content max-h-52 min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base/5 outline-none placeholder:text-muted-foreground md:text-body pointer-coarse:min-h-10 pointer-coarse:py-2.5',
+                            // Three buttons leave no room beside it on a phone...
+                            canQueue && 'max-sm:order-first max-sm:basis-full max-sm:px-1.5',
+                        )}
                     />
-                    <MicButton {...speaking} />
-                    {working && <StopButton name={name} chat={chat} />}
-                    <Button
-                        type="submit"
-                        size="icon"
-                        aria-label="Send"
-                        disabled={!canSend}
-                        className="rounded-xl transition-transform not-disabled:hover:scale-105 not-disabled:active:scale-90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
-                    >
-                        <ArrowUpIcon />
-                    </Button>
+                    <div className="ml-auto flex gap-1">
+                        <MicButton {...speaking} />
+                        {working && (
+                            // On a phone it makes room for the words beside it...
+                            <div className={cn(canQueue && !message.isEmpty && 'max-sm:hidden')}>
+                                <StopButton name={name} chat={chat} />
+                            </div>
+                        )}
+                        <SendButtons
+                            message={message}
+                            working={working}
+                            canQueue={canQueue}
+                            onSend={() => box.current?.focus()}
+                        />
+                    </div>
                 </div>
             </div>
         </form>

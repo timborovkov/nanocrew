@@ -66,6 +66,12 @@
         @apply sm:w-[calc(100%-2.5rem)] sm:max-w-(--chat-measure);
     }
 
+    /* One that can be read aloud has two more. On a phone they're below it instead. */
+    .chat-message[data-aloud],
+    .chat-log[data-faces] > .chat-message[data-aloud] {
+        @apply max-w-[min(100%-7.75rem,var(--chat-measure))] pointer-coarse:max-w-[min(100%,var(--chat-measure))] sm:max-w-[min(100%-10.25rem,var(--chat-measure))] sm:pointer-coarse:max-w-[min(100%-2.5rem,var(--chat-measure))];
+    }
+
     /* What someone jumped to, until they've seen it. */
     :is(.chat-message, .chat-card)[data-found] {
         @apply rounded-2xl outline-2 outline-offset-4 outline-ring outline-solid;
@@ -80,14 +86,18 @@
     }
 
     /* A mouse finds them beside the message it's on. */
-    .chat-actions {
+    .chat-actions-more {
         @apply transition-opacity pointer-fine:opacity-0;
 
         .chat-message:hover &,
-        &:focus-within,
+        .chat-actions:focus-within &,
         &:has([data-result]) {
             @apply opacity-100;
         }
+    }
+
+    .chat-actions {
+        @apply absolute bottom-1 pointer-coarse:-bottom-0.5;
 
         :is([data-from='nano'], [data-from='peer']) & {
             @apply left-full ml-1;
@@ -95,6 +105,10 @@
 
         [data-from='owner'] & {
             @apply right-full mr-1;
+        }
+
+        .chat-message[data-aloud] & {
+            @apply pointer-coarse:static pointer-coarse:-mb-2 pointer-coarse:ml-0;
         }
     }
 

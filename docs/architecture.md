@@ -82,6 +82,10 @@ Telegram may send an update twice, so what it did and that it was handled are sa
 - The framework writes an upload to a temporary file while it comes in. `dictations.rs` deletes it as soon as it has read it, before a provider gets anything. From then on the sound is only in memory. A provider's own error is never shown or logged, since it can repeat what was said. The debug log says how long listening took, and nothing else.
 - One person can have two recordings written down at once, because each is in memory more than once (`Turns` in `services/voice/mod.rs`). The server limits the size to 14 MB, but doesn't measure the length: the browser stops after ten minutes. Where a provider doesn't say how long it was, Usage goes by what the browser says, up to ten minutes.
 - Models make words up when they hear nothing, so the browser doesn't send silence, and an answer without a letter or a digit counts as nothing.
+- To read an answer aloud, the browser only says which message it is. The server looks up what it says and whether this person may see it, takes the words out (`services/voice/prose.rs`) and cuts them into pieces: a short one first, so it starts soon.
+- A piece is only made once the browser asks for the one before it, so stopping early costs little. Its sound goes on to the browser as it comes in. It stays in memory (`services/voice/readings.rs`), because Safari asks for the same sound several times, and each time would cost again.
+- What reads is looked up again for each piece. If it's someone else by then, that piece isn't sent.
+- OpenRouter only knows what a piece cost a few seconds later, so it's asked again then.
 - `Permissions-Policy` keeps the microphone from shared pages and from anything a page embeds.
 
 ## Backups

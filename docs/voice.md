@@ -1,4 +1,8 @@
-# Speak to your nanos
+# Speak to your nanos, and listen to them
+
+You can dictate a message, and have a nano's answers read aloud. Settings, under Voice, says which model does each, and lets you pick another. You don't have to pick anything first.
+
+## Dictate a message
 
 Press the microphone in the message box, say what you want, and press the check mark. The text lands where your cursor was, so you can read it before you send it. The cross or Escape gives up. A recording stops by itself after ten minutes.
 
@@ -6,7 +10,7 @@ If the connection drops, the recording waits in the message box until you try ag
 
 Settings, under Voice, has **Send right away** if you don't want to check the text first. If you go on typing before your words are there, they wait for you to send them.
 
-## What you need
+### What you need
 
 - **HTTPS, or Nanocrew on the same computer.** Browsers don't allow the microphone anywhere else. [Run it on a server](server.md) shows how to get HTTPS. Without it, the microphone on your phone's keyboard still works.
 - **Something that listens.** With OpenRouter, OpenAI, xAI or Gemini under Models, it works at once. You can pick another model in Settings, under Voice. A Claude key or a ChatGPT plan can't listen.
@@ -24,7 +28,7 @@ Your own server works too, if it has OpenAI's `/audio/transcriptions`. Pick it i
 
 Without any of these, Nanocrew uses your browser's own speech recognition, if it has one. On an iPhone or iPad that often stops by itself, so use the keyboard's microphone there.
 
-## Where your voice goes
+### Where your voice goes
 
 Nanocrew tells you before your voice goes somewhere for the first time, and again when that changes. It only remembers the last place you agreed to. If that changes while you speak, the recording waits until you agree to the new place. Another key for the same provider also counts as another place, because someone else may pay for it.
 
@@ -38,3 +42,36 @@ Your server sends the sound to the provider and gets the text back. While the so
 If the model you picked is gone, nothing listens until you pick another one. Nanocrew never sends your voice to someone else instead.
 
 Shared pages, and whatever is embedded in a page, can't use the microphone.
+
+## Listen to an answer
+
+Press play beside an answer, in a nano's own chat or in a group. While it plays, the same button pauses it, and the square stops it. Only one thing is read at a time. It stops when you go to another chat or start to dictate.
+
+A nano reads its words. In place of code it only says "Code", and it reads the name of a link instead of its address.
+
+A nano's Profile has two more settings, which are only yours:
+
+- **Voice** gives that nano a voice of its own.
+- **Read answers aloud by itself** reads each new answer while that chat is open and in front of you. Browsers only allow sound after you tapped or typed something on the page.
+
+### What reads
+
+| Connection | Reads unless you pick another | About                         |
+| ---------- | ----------------------------- | ----------------------------- |
+| OpenRouter | Gemini 3.8 Flash Lite TTS     | two cents a minute            |
+| xAI        | Grok Voice TTS 1.0            | one and a half cents a minute |
+| Gemini     | Gemini 3.8 Flash Lite TTS     | two cents a minute            |
+
+If you have several and picked none, the first in this list reads. Google asks half its price until the end of 2026. [Usage](costs.md) shows what yours cost.
+
+Your own server works too, if it has OpenAI's `/audio/speech`. Pick it in Settings, and type the names of the model and the voice. OpenAI's own speaking models end on 6 January 2027, so Nanocrew doesn't offer them. A Claude key or a ChatGPT plan can't speak.
+
+Without any of these, your phone or computer reads with a voice of its own. That's free, and the text doesn't leave it. You can also pick that in Settings, or turn reading aloud off. Voices that would send the text to your browser's maker aren't offered.
+
+### Where the text goes
+
+Nanocrew tells you before the text of an answer goes to a model that reads it, and again when that changes. If the model you picked is gone, nothing reads until you pick another one.
+
+Your server sends the text a few sentences at a time, and passes the sound on to you as it comes in. It's kept in memory while you listen, and for ten minutes after that at most. It's never saved. One part is read ahead, so if you stop early, you may pay for a sentence or two that you didn't hear.
+
+What each provider may do with the text is the same as [with your voice](#where-your-voice-goes).

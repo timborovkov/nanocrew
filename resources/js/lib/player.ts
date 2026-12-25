@@ -141,7 +141,7 @@ export function chooseVoice(
     name: string | null,
     language: string,
 ): SpeechSynthesisVoice | undefined {
-    const [main] = language.split('-');
+    const [main = language] = language.split('-');
     const speaks = (wanted: string) =>
         voices.filter(({ lang }) => lang.replace('_', '-').startsWith(wanted));
     const theirs = [...speaks(language), ...speaks(main)];

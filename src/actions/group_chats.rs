@@ -7,6 +7,7 @@ use serde::Serialize;
 use crate::actions::chats::{self, Card, Work};
 use crate::actions::delegation::Teamwork;
 use crate::actions::groups::{self, Face, PASS};
+use crate::actions::message_queue::{self, Queue};
 use crate::actions::subagents::{self, Shown};
 use crate::actions::transcripts::{Draft, Entry, SubagentCalls, Transcript};
 use crate::actions::uploads::Sent;
@@ -32,6 +33,8 @@ pub struct GroupChat {
     quiet: bool,
     /// What a nano writes to stay out of it, so a page can hide that while it's written.
     pass: &'static str,
+    /// What whoever is looking has queued.
+    queue: Queue,
 }
 
 /// One thing in the chat, and whose it is.
@@ -79,6 +82,7 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
     let viewer = viewer.into();
     let runner = laravel::resolve::<Runner>().await?;
     let sandbox = laravel::resolve::<Sandbox>().await?;
+    let queue = message_queue::load(ChatId::Group(group.id), viewer).await?;
     let unfinished = groups::unfinished(group).await?;
     let mut messages = GroupMessage::query()
         .filter(GroupMessage::group_id.eq(group.id))
@@ -181,9 +185,12 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
         members: seated,
         teamwork: Teamwork::load(&nanos.iter().collect::<Vec<_>>(), Some(group.id), exchange_ids, viewer).await?,
         subagents: subagents::shown(calls, nano_ids, Some(group.id), viewer).await?,
-        asking: groups::asking(group, viewer).await?,
+        asking: groups::asking(group, viewer)
+            .await?
+            .and_then(|question| question.nano_id),
         quiet,
         pass: PASS,
+        queue,
     })
 }
 

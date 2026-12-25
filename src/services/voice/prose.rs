@@ -8,6 +8,8 @@ const FIRST_CHARS: usize = 140;
 const PIECE_CHARS: usize = 290;
 /// About twenty minutes of listening.
 const MAX_CHARS: usize = 20_000;
+/// Read in place of code. Most languages have the same word for it.
+const CODE: &str = "Code.";
 
 /// A reply in pieces of one or more whole sentences, in the order to read them. None if there's nothing
 /// to say, such as when it's only code.
@@ -23,7 +25,8 @@ pub fn pieces(markdown: &str) -> Vec<String> {
                 return pieces;
             }
 
-            left -= length;
+            // And the space before the next one...
+            left = left.saturating_sub(length + 1);
 
             let limit = if pieces.len() <= 1 { FIRST_CHARS } else { PIECE_CHARS };
 
@@ -55,9 +58,11 @@ fn spoken(markdown: &str) -> Vec<String> {
             Event::Start(Tag::CodeBlock(_) | Tag::Image { .. } | Tag::HtmlBlock | Tag::MetadataBlock(_)) => {
                 skipped += 1
             }
-            Event::End(TagEnd::CodeBlock | TagEnd::Image | TagEnd::HtmlBlock | TagEnd::MetadataBlock(_)) => {
-                skipped -= 1
+            Event::End(TagEnd::CodeBlock) => {
+                skipped -= 1;
+                blocks.push(CODE.to_owned());
             }
+            Event::End(TagEnd::Image | TagEnd::HtmlBlock | TagEnd::MetadataBlock(_)) => skipped -= 1,
             _ if skipped > 0 => {}
             Event::Text(text) | Event::Code(text) => words.push_str(&text),
             Event::SoftBreak | Event::HardBreak => words.push(' '),
@@ -70,6 +75,10 @@ fn spoken(markdown: &str) -> Vec<String> {
     }
 
     finish(&mut words, &mut blocks);
+
+    if blocks.iter().all(|block| block == CODE) {
+        blocks.clear();
+    }
 
     blocks
 }
@@ -177,7 +186,7 @@ mod tests {
             ),
             (
                 "Run this:\n\n```sh\nrm -rf /\n```\n\nThen ![a cat](x.png) wait.",
-                "Run this: Then wait.",
+                "Run this: Code. Then wait.",
             ),
             (
                 "| Shop | Price |\n| - | - |\n| Hall | 1.95 |",
@@ -218,6 +227,6 @@ mod tests {
             assert!(pieces.iter().all(|piece| piece.chars().count() <= PIECE_CHARS));
         }
 
-        assert!(pieces(&"Again and again. ".repeat(5_000)).join(" ").len() <= MAX_CHARS + 200);
+        assert!(pieces(&"Again and again. ".repeat(5_000)).join(" ").len() <= MAX_CHARS);
     }
 }

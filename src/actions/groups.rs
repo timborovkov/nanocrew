@@ -11,7 +11,7 @@ use crate::actions::marks::{self, Mark};
 use crate::actions::mentions::{self, Addressed};
 use crate::actions::nanos::PARTICIPANT;
 use crate::actions::runs::{self, Place};
-use crate::actions::{delegation, people, previews, shared_files, subagents, uploads, waiting};
+use crate::actions::{delegation, message_queue, people, previews, shared_files, subagents, uploads, waiting};
 use crate::ai::skills;
 use crate::models::{
     ChatId, Group, GroupMessage, Nano, Person, Run, RunStatus, Seat, SharedFile, Subagent, Trigger, User,
@@ -154,6 +154,14 @@ pub async fn names(group_id: u64) -> laravel::Result<Vec<(u64, String)>> {
     let nanos = Nano::query().filter(Nano::id.is_in(ids)).get().await?;
 
     Ok(nanos.into_iter().map(|nano| (nano.id, nano.name)).collect())
+}
+
+/// The groups that a nano is in.
+pub async fn with(nano_id: u64) -> laravel::Result<Vec<u64>> {
+    Seat::query()
+        .filter(Seat::nano_id.eq(nano_id))
+        .pluck(Seat::group_id)
+        .await
 }
 
 /// A group's nanos with their seats, archived ones too, in the order they joined.
@@ -401,7 +409,11 @@ pub async fn change(
     })
     .await?;
 
-    finish(changed).await
+    let changed = finish(changed).await?;
+    // Whoever left may have been the last one at work there...
+    message_queue::advance(ChatId::Group(group.id)).await?;
+
+    Ok(changed)
 }
 
 pub async fn disband(group: Group, person: impl Into<Person>) -> laravel::Result<Result<(), Refusal>> {
@@ -488,59 +500,11 @@ pub async fn post(
     text: &str,
     picked: &[u64],
 ) -> laravel::Result<Result<(), Refusal>> {
-    let person = person.into();
     let started = db::transaction(async |_tx| {
-        let nanos: Vec<Nano> = members(group).await?.into_iter().map(|(_, nano)| nano).collect();
-        let names: Vec<_> = nanos.iter().map(|nano| (nano.id, nano.name.clone())).collect();
+        let person = person.into();
+        let asked_by = asking(group, person).await?.and_then(|question| question.nano_id);
 
-        let (wanted, may_pass) = match mentions::read(text, picked, &names) {
-            Addressed::Named(ids) => (ids, false),
-            Addressed::Everyone => (nanos.iter().map(|nano| nano.id).collect(), false),
-            Addressed::Open => match asking(group, person).await? {
-                Some(id) => (vec![id], false),
-                None => (nanos.iter().map(|nano| nano.id).collect(), true),
-            },
-        };
-        let present = |nano: &&Nano| wanted.contains(&nano.id) && nano.archived_at.is_none();
-        let recipients: Vec<Nano> = nanos.iter().filter(present).cloned().collect();
-
-        if recipients.is_empty() {
-            let away: Vec<_> = nanos
-                .iter()
-                .filter(|nano| wanted.contains(&nano.id))
-                .map(|nano| nano.name.as_str())
-                .collect();
-
-            return Ok(Err(match away.as_slice() {
-                [] => "Nobody is in this group. Add some nanos first.".to_owned(),
-                [name] => format!("{name} is archived, so it can't answer."),
-                _ => "Everyone this is for is archived.".to_owned(),
-            }));
-        }
-
-        let ids: Vec<u64> = recipients.iter().map(|nano| nano.id).collect();
-        let message = create!(GroupMessage {
-            group_id: group.id,
-            user_id: Some(person.id()),
-            text: text,
-            recipients: ids,
-        })
-        .await?;
-        let chain = laravel::str::uuid7().to_string();
-
-        for nano in &recipients {
-            let place = Place {
-                chain: chain.clone(),
-                group_id: Some(group.id),
-                group_message_id: Some(message.id),
-                may_pass,
-                ..Place::default()
-            };
-
-            runs::add(nano, person, Trigger::Group, text, place).await?;
-        }
-
-        Ok(Ok(recipients))
+        say(group, person, text, picked, asked_by).await
     })
     .await?;
 
@@ -556,8 +520,72 @@ pub async fn post(
     }
 }
 
-/// The nano that asked this person something last, if that's still waiting for an answer.
-pub async fn asking(group: &Group, person: Person) -> laravel::Result<Option<u64>> {
+/// The part of `post` that belongs in a transaction. `asked_by` is the nano whose question this may answer.
+/// Call `runs::start` for each of these nanos after it.
+pub async fn say(
+    group: &Group,
+    person: Person,
+    text: &str,
+    picked: &[u64],
+    asked_by: Option<u64>,
+) -> laravel::Result<Result<Vec<Nano>, Refusal>> {
+    let nanos: Vec<Nano> = members(group).await?.into_iter().map(|(_, nano)| nano).collect();
+    let names: Vec<_> = nanos.iter().map(|nano| (nano.id, nano.name.clone())).collect();
+
+    let (wanted, may_pass) = match mentions::read(text, picked, &names) {
+        Addressed::Named(ids) => (ids, false),
+        Addressed::Everyone => (nanos.iter().map(|nano| nano.id).collect(), false),
+        Addressed::Open => {
+            match asked_by.filter(|id| nanos.iter().any(|nano| nano.id == *id && nano.archived_at.is_none())) {
+                Some(id) => (vec![id], false),
+                None => (nanos.iter().map(|nano| nano.id).collect(), true),
+            }
+        }
+    };
+    let present = |nano: &&Nano| wanted.contains(&nano.id) && nano.archived_at.is_none();
+    let recipients: Vec<Nano> = nanos.iter().filter(present).cloned().collect();
+
+    if recipients.is_empty() {
+        let away: Vec<_> = nanos
+            .iter()
+            .filter(|nano| wanted.contains(&nano.id))
+            .map(|nano| nano.name.as_str())
+            .collect();
+
+        return Ok(Err(match away.as_slice() {
+            [] => "Nobody is in this group. Add some nanos first.".to_owned(),
+            [name] => format!("{name} is archived, so it can't answer."),
+            _ => "Everyone this is for is archived.".to_owned(),
+        }));
+    }
+
+    let ids: Vec<u64> = recipients.iter().map(|nano| nano.id).collect();
+    let message = create!(GroupMessage {
+        group_id: group.id,
+        user_id: Some(person.id()),
+        text: text,
+        recipients: ids,
+    })
+    .await?;
+    let chain = laravel::str::uuid7().to_string();
+
+    for nano in &recipients {
+        let place = Place {
+            chain: chain.clone(),
+            group_id: Some(group.id),
+            group_message_id: Some(message.id),
+            may_pass,
+            ..Place::default()
+        };
+
+        runs::add(nano, person, Trigger::Group, text, place).await?;
+    }
+
+    Ok(Ok(recipients))
+}
+
+/// The last question a nano asked this person, if that's still waiting for an answer.
+pub async fn asking(group: &Group, person: Person) -> laravel::Result<Option<GroupMessage>> {
     let seated: Vec<u64> = members(group)
         .await?
         .into_iter()
@@ -589,7 +617,12 @@ pub async fn asking(group: &Group, person: Person) -> laravel::Result<Option<u64
         };
 
         if mentions::asks(&message.text) {
-            return Ok(Some(nano_id));
+            // Their answer may be written already, and wait for its turn...
+            return Ok(if message_queue::has_answer(person, message.id).await? {
+                None
+            } else {
+                Some(message)
+            });
         }
 
         heard.push(nano_id);

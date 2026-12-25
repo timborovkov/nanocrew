@@ -79,7 +79,7 @@ test('leaving keeps the text, and a message on its way', () => {
 
 test('a sent message shows until the chat has it', () => {
     changeDraft('/nanos/20', () => ({ text: 'Sent' }));
-    const sent = startSending('/nanos/20', 'before');
+    const sent = startSending('/nanos/20', { after: 'before' });
 
     expect(readDraft('/nanos/20').outgoing).toMatchObject({ text: 'Sent', after: 'before' });
 
@@ -87,7 +87,7 @@ test('a sent message shows until the chat has it', () => {
     expect(readDraft('/nanos/20').outgoing).toBeDefined();
 
     changeDraft('/nanos/20', () => ({ text: 'Another' }));
-    const next = startSending('/nanos/20', 'sent');
+    const next = startSending('/nanos/20', { after: 'sent' });
     // The first one coming to rest doesn't take the second one away...
     land('/nanos/20', sent);
     expect(readDraft('/nanos/20').outgoing?.text).toBe('Another');
@@ -96,9 +96,17 @@ test('a sent message shows until the chat has it', () => {
     expect(readDraft('/nanos/20').outgoing).toBeUndefined();
 });
 
+test('a queued message does not show in the chat', () => {
+    changeDraft('/nanos/22', () => ({ text: 'Later' }));
+    startSending('/nanos/22');
+
+    expect(readDraft('/nanos/22').sending?.text).toBe('Later');
+    expect(readDraft('/nanos/22').outgoing).toBeUndefined();
+});
+
 test('a message that did not arrive no longer shows in the chat', () => {
     changeDraft('/nanos/21', () => ({ text: 'Sent' }));
-    startSending('/nanos/21');
+    startSending('/nanos/21', {});
     returnSending('/nanos/21', 'No connection.');
 
     expect(readDraft('/nanos/21').outgoing).toBeUndefined();

@@ -1,9 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
+use laravel::ai::Role;
 use serde::Serialize;
 
 use crate::actions::approvals::{self, Offer, Question};
 use crate::actions::delegation::{Errand, Teamwork};
+use crate::actions::message_queue::{self, Queue};
 use crate::actions::people::{self, Writer};
 use crate::actions::replies::{self, Quote};
 use crate::actions::runs;
@@ -38,6 +40,8 @@ pub struct Chat {
     error: Option<String>,
     /// What there is to know about it if it didn't.
     note: Option<String>,
+    /// What whoever is looking has queued.
+    queue: Queue,
 }
 
 /// The calls of one step that wait for one answer.
@@ -126,6 +130,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
 
     // Read before the conversation, so a message that's added to it in between is in both and can
     // be left out here. The other way around, it would be in neither...
+    let queue = message_queue::load(ChatId::Nano(nano.id), viewer).await?;
     let mut unfinished = runs::unfinished(vec![nano.id]).await?;
     unfinished.retain(|run| run.conversation() == ChatId::Nano(nano.id));
     let held = runs::held(nano).await?;
@@ -196,6 +201,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
         draft: runner.draft(nano.id, ChatId::Nano(nano.id)).seen_by(viewer),
         error,
         note,
+        queue,
     })
 }
 

@@ -13,11 +13,21 @@ use crate::services::voice::Failure;
 
 /// Only which message it is, because what's read is what the server has saved.
 #[laravel::input]
-#[validate(authenticated)]
+#[validate(authorize(NanoPolicy::manage, route))]
 pub struct NewReading {
     #[validate(max_length(60))]
     pub key: String,
     /// Where the text goes, if they read that just now.
+    #[validate(max_length(2300))]
+    pub told: Option<String>,
+}
+
+/// The same, for a message in a group.
+#[laravel::input]
+#[validate(authorize(GroupPolicy::manage, route))]
+pub struct NewGroupReading {
+    #[validate(max_length(60))]
+    pub key: String,
     #[validate(max_length(2300))]
     pub told: Option<String>,
 }
@@ -37,8 +47,6 @@ pub async fn store(
     session: Session,
     Valid(input): Valid<NewReading>,
 ) -> laravel::Result<Response> {
-    user.authorize(NanoPolicy::manage, &nano).await?;
-
     let text = chats::answer(&nano, &user, &input.key)
         .await?
         .ok_or_else(|| laravel::abort(404))?;
@@ -51,10 +59,8 @@ pub async fn group(
     Authenticated(user): Authenticated<User>,
     group: Group,
     session: Session,
-    Valid(input): Valid<NewReading>,
+    Valid(input): Valid<NewGroupReading>,
 ) -> laravel::Result<Response> {
-    user.authorize(GroupPolicy::manage, &group).await?;
-
     let id: Option<u64> = input.key.strip_prefix("message-").and_then(|id| id.parse().ok());
     let message = GroupMessage::query()
         .filter(GroupMessage::group_id.eq(group.id))
@@ -114,8 +120,8 @@ fn answer(started: Result<Started, Unread>) -> Response {
 pub async fn show(
     Authenticated(user): Authenticated<User>,
     session: Session,
-    request: Request,
     Params((id, index)): Params<(String, usize)>,
+    request: Request,
 ) -> laravel::Result<Response> {
     let login = Login::of(&session);
     let sound = readings::piece(&user, &login, &id, index)

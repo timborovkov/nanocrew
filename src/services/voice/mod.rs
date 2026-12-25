@@ -228,7 +228,7 @@ async fn send(name: &str, request: PendingRequest) -> Result<(u16, Vec<u8>), Str
     Ok((status, body))
 }
 
-fn unreachable(name: &str, error: &laravel::Error) -> String {
+fn unreachable(name: &str, error: &client::Error) -> String {
     let reason = error.to_string();
 
     match [NOT_YOURS, NEEDS_HTTPS]

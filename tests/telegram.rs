@@ -782,7 +782,7 @@ async fn a_stop_ends_what_runs(app: Application) -> laravel::Result<()> {
     let telegram = Telegram::start();
     let sandbox = app.swap(Sandbox::fake_that_never_finishes());
     let _model = NanoAgent::fake().script([command("ls")]).prevent_stray_prompts();
-    let (_, nano) = install(true).await?;
+    let (user, nano) = install(true).await?;
     link(&nano, ADA).await?;
     deliver(&app, &telegram.text(ADA, "Look around")).await;
     take_in(&app).await?;
@@ -791,9 +791,17 @@ async fn a_stop_ends_what_runs(app: Application) -> laravel::Result<()> {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .json(json!({ "message": "Next", "queued": true }))
+        .await
+        .assert_redirect();
     hear(&app, &nano, telegram.text(ADA, "/stop")).await?;
 
-    assert_eq!(telegram.last_text(), "Ada stopped.");
+    assert_eq!(
+        telegram.last_text(),
+        "Ada stopped. What you queued in Nanocrew is paused."
+    );
     assert_eq!(runs_of(&nano).await?[0].status, RunStatus::Stopped);
     assert!(sandbox.was_interrupted());
 
