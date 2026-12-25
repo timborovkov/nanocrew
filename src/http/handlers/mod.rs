@@ -63,6 +63,7 @@ pub mod search_settings;
 pub mod sessions;
 pub mod settings;
 pub mod shared_memories;
+pub mod shares;
 pub mod skill_imports;
 pub mod skill_settings;
 pub mod skill_updates;
