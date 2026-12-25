@@ -52,6 +52,7 @@ pub mod place_files;
 pub mod place_keys;
 pub mod place_tests;
 pub mod push_subscriptions;
+pub mod readings;
 pub mod registrations;
 pub mod restored_records;
 pub mod restored_tasks;

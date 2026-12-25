@@ -251,6 +251,33 @@ pub async fn around(nano: &Nano, viewer: impl Into<Person>, key: &str) -> larave
     }))
 }
 
+/// What a nano said in a message, if this person's chat shows it.
+pub async fn answer(nano: &Nano, viewer: impl Into<Person>, key: &str) -> laravel::Result<Option<String>> {
+    let viewer = viewer.into();
+    let transcript = Transcript::load(nano).await?;
+    let writers = people::writers(&transcript.every_run()).await?;
+    let find = |entries: Vec<Entry>| {
+        entries.into_iter().find_map(|entry| match entry {
+            Entry::Said {
+                key: its,
+                by: Role::Assistant,
+                text,
+                ..
+            } if its == key => Some(text),
+            _ => None,
+        })
+    };
+    let recent = transcript.entries(viewer, &writers, &HashMap::new(), &HashMap::new(), &HashMap::new(), &[]);
+
+    if let Some(text) = find(recent) {
+        return Ok(Some(text));
+    }
+
+    Ok(around(nano, viewer, key)
+        .await?
+        .and_then(|earlier| find(earlier.entries)))
+}
+
 /// How the runs behind a part of the chat went, which messages theirs answer, and what those say.
 async fn runs_of(
     nano: &Nano,

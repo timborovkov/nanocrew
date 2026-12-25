@@ -20,6 +20,18 @@ pub struct VoiceChoice {
     /// Whether what they say is sent without a look at it first.
     #[default]
     pub sends_at_once: bool,
+    #[default]
+    pub speaks: Speaks,
+    /// The model that speaks, if they picked one. Otherwise it's the first that can.
+    pub speak_connection_id: Option<u64>,
+    pub speak_model: Option<String>,
+    /// The voice they picked, and the model that has it.
+    pub speak_voice: Option<String>,
+    pub speak_voice_model: Option<String>,
+    /// One of their device's own voices, by its name. Another device may not have it.
+    pub device_voice: Option<String>,
+    /// Where they last heard that the text goes, like `told`.
+    pub speaks_told: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[belongs_to]
@@ -34,5 +46,16 @@ pub enum Listens {
     Model,
     /// Whatever their browser has for it. The server never hears of it.
     Browser,
+    Off,
+}
+
+/// What reads a nano's words aloud.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Speaks {
+    #[default]
+    Model,
+    /// The voice that comes with their phone or computer.
+    Device,
     Off,
 }
