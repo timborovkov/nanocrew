@@ -139,7 +139,7 @@ The card of an artifact shows how it starts. While that artifact is open beside 
 
 When the words of a link name another site than the one it goes to, that one follows in `text-label`, in brackets (`SiteOf`).
 
-The chat's column is 768 px wide at most, and a message 576 px, so lines stay readable. Your messages are on the right in the stronger colour, a nano's on the left on white. The last bubble of a row has a sharp corner at the side of whoever said it. A nano's face stands beside where its turn begins, except on a phone, which has no room for it.
+The chat's column is 960 px wide at most, and a message 704 px, so lines stay readable. Your messages are on the right in the stronger colour, a nano's on the left on white. The last bubble of a row has a sharp corner at the side of whoever said it. A nano's face stands beside where its turn begins, except on a phone, which has no room for it.
 
 A sent message shows at once (`JustSent`), and the server's copy takes its place without a jump. Until a nano has something to show, its face says that it's thinking. No shadows, and no colour beyond the nano's own, links, a status, logos and code.
 
