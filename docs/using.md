@@ -14,6 +14,7 @@
     - Each nano keeps at one thing at a time for you.
 - [Speak a message](voice.md) instead of typing it, and [listen to the answer](voice.md#listen-to-an-answer).
 - Reply to an earlier message, yours or a nano's.
+- Point at a message for what you can do with it. On a phone, hold your finger on it, to reply, copy it, select a part of it or have an answer read aloud.
 - **Type `/`** for skills and commands, or press the button with the slash in an empty message box. Then type a part of the name, and pick one with Enter.
     - A skill goes with the message you write after it.
     - A command does something at once, and the nano doesn't read it: `/stop`, `/keep-at-it`, `/voice`, `/model`, `/skills`, or one that opens `/computer`, `/artifacts`, `/memory`, `/routines` or `/profile`. Groups have `/stop` and `/skills`. One that can't be used just then says why. If you have a skill with the same name, you get the skill.

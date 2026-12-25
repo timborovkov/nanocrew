@@ -31,7 +31,7 @@
         /* A mouse finds a nano's buttons in the space below its words, which has to be as high as they are. */
         > :is([data-from='nano'], [data-from='peer']):has(.chat-actions)
             + :is([data-from='nano'], [data-from='tool'], [data-from='card']) {
-            @apply mt-7;
+            @apply pointer-fine:mt-7;
         }
 
         /* It takes no height, so its turn begins right beside it. */
@@ -59,11 +59,6 @@
         > * + [data-from='note'],
         > [data-from='speaker'] + * {
             @apply mt-1;
-        }
-
-        /* A finger's button is in the space below a message, so there's always enough of it. */
-        > .chat-message:has(.chat-actions) + :not([data-from='note']) {
-            @apply pointer-coarse:mt-8;
         }
     }
 
@@ -133,24 +128,15 @@
         [data-from='nano']:has(.chat-below) & {
             @apply pointer-fine:static pointer-fine:-ml-1.5 pointer-fine:w-fit;
         }
-
-        /*
-         * A finger finds them in one place, whoever wrote it: on the right, on the line below. They're
-         * larger than they look, so they end where the text does and meet nothing else.
-         */
-        .chat-message & {
-            @apply pointer-coarse:top-full pointer-coarse:right-0 pointer-coarse:left-auto pointer-coarse:-mt-1.75 pointer-coarse:-mr-3 pointer-coarse:bg-transparent;
-        }
-
-        [data-from='nano']:has([data-reading]) & {
-            @apply pointer-coarse:mt-0 pointer-coarse:ml-auto;
-        }
     }
 
-    /* On the same line as a finger's button, so it leaves room for it. */
-    .chat-message:has(.chat-actions) .chat-below,
-    .chat-message:has(.chat-actions) + [data-from='note'] {
-        @apply pointer-coarse:pr-7;
+    /* The message whose menu is open, so it's clear which one a finger held. */
+    .chat-held {
+        @apply rounded-lg transition-[background-color,box-shadow] duration-150;
+
+        &[data-popup-open] {
+            @apply bg-muted ring-4 ring-muted;
+        }
     }
 
     .bubbles {
