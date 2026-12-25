@@ -3,7 +3,7 @@ use laravel::container::Inject;
 use laravel::db::Json;
 use serde_json::{Value, json};
 
-use super::browser::browser;
+use super::browser::{browser, tell_downloads};
 use crate::actions::computers;
 use crate::ai::NanoAgent;
 use crate::models::Screenshot;
@@ -39,7 +39,7 @@ pub async fn see_page(agent: &NanoAgent, call: ToolContext, sandbox: Inject<Sand
 
     let sight = browser(agent, &sandbox).see(&agent.nano.sandbox).await;
 
-    show(agent, sight).await
+    show(agent, &sandbox, sight).await
 }
 
 /// Click at a point of the last picture of the page. You get a new picture of what it became.
@@ -139,7 +139,7 @@ pub async fn scroll_page(
         .scroll(&agent.nano.sandbox, &view, (x, y), by)
         .await;
 
-    show(agent, sight).await
+    show(agent, &sandbox, sight).await
 }
 
 /// Type or press a key for whatever has the keyboard on the open page, such as after you clicked there with
@@ -179,7 +179,7 @@ pub async fn press_keys(
     let all: Vec<_> = text.into_iter().chain(keys.iter().map(|key| Keys::Key(key))).collect();
     let sight = browser(agent, &sandbox).press(&agent.nano.sandbox, &site, &all).await;
 
-    show(agent, sight).await
+    show(agent, &sandbox, sight).await
 }
 
 fn may_press(key: &str) -> bool {
@@ -210,7 +210,7 @@ async fn point(
         .use_spot(&agent.nano.sandbox, &spot, gesture)
         .await;
 
-    show(agent, sight).await
+    show(agent, sandbox, sight).await
 }
 
 /// Which of its two screens a picture is of.
@@ -257,7 +257,11 @@ pub(super) async fn seen(agent: &NanoAgent, of: Of, picture: u64) -> laravel::Re
 }
 
 /// Keep a picture for the model, which gets it with its next step. See `ai::pictures`.
-pub(super) async fn show(agent: &NanoAgent, sight: laravel::Result<Sight>) -> laravel::Result<Value> {
+pub(super) async fn show(
+    agent: &NanoAgent,
+    sandbox: &Sandbox,
+    sight: laravel::Result<Sight>,
+) -> laravel::Result<Value> {
     let Sight {
         address,
         image,
@@ -283,6 +287,10 @@ pub(super) async fn show(agent: &NanoAgent, sight: laravel::Result<Sight>) -> la
 
     if let Some(dismissed) = dismissed {
         shown["dismissed"] = json!(dismissed);
+    }
+
+    if picture.address != DESKTOP {
+        tell_downloads(agent, sandbox, &mut shown).await;
     }
 
     Ok(shown)

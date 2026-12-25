@@ -1322,6 +1322,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
     for tool in names.map(|name| name.expect("a name")) {
         let arguments = match tool {
             "run_command" => json!({ "command": "ls" }),
+            "check_command" | "stop_command" => json!({ "command": "abcdefgh1234" }),
             "write_file" => json!({ "path": "a.txt", "content": "a" }),
             "edit_file" => json!({ "path": "a.txt", "old": "a", "new": "b" }),
             "read_file" => json!({ "path": "a.txt" }),
@@ -1334,6 +1335,9 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "click_at" => json!({ "site": site, "picture": 1, "x": 1, "y": 1, "what": "More" }),
             "drag_at" => json!({ "site": site, "picture": 1, "x": 1, "y": 1, "to_x": 2, "to_y": 2, "what": "More" }),
             "scroll_page" => json!({ "picture": 1, "x": 1, "y": 1, "down": 100, "right": 0 }),
+            "choose" => json!({ "site": site, "target": "e1", "label": "More", "options": ["a"] }),
+            "upload_file" => json!({ "site": site, "target": "e1", "label": "More", "files": ["a.txt"] }),
+            "use_tab" => json!({ "tab": "t1", "close": false }),
             "press_keys" => json!({ "site": site, "text": "a", "keys": ["Enter"] }),
             "request_takeover" => json!({ "reason": "Sign in." }),
             "remember" => json!({ "fact": "Likes oats." }),

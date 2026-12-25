@@ -33,8 +33,10 @@ interface Props {
     tools?: ReactNode;
     /** What a nano's main chat can do when it's picked with `/`, besides what every chat can. */
     commands?: Command[];
-    /** The nanos that can be mentioned. A chat with one has nobody to pick. */
+    /** The nanos in a group, which a message can be for. A chat with one has none. */
     nanos?: NonNullable<Choice['nano']>[];
+    /** The other nanos, which a message to one can mention. */
+    others?: NonNullable<Choice['nano']>[];
     /** Shown above the box, unless there's a list there. */
     note?: ReactNode;
     /** Starts a voice chat, where there can be one. */
@@ -54,6 +56,7 @@ export default function Composer({
     tools,
     commands = NOT_HERE,
     nanos,
+    others = [],
     note,
     onTalk,
     message: written,
@@ -62,7 +65,7 @@ export default function Composer({
     const { message, ...speaking } = useSpeaking(chat, name, written, box);
     const { text, picks, answers, sending, problem, write, add, remove, reply } = message;
     const label = `Message ${name}`;
-    const mention = useMention(message, nanos ?? [], box);
+    const mention = useMention(message, nanos ?? others, box, nanos !== undefined);
     const skills = useSkillPicker(message, [...commands, ...everywhere(name, chat)], nanos);
     const chipId = useId();
 

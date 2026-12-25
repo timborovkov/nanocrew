@@ -4,6 +4,7 @@ use app::actions::delegation::{MAX_ASKS, MAX_DEPTH};
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, group_chats, groups, nano_choices, runs};
 use app::ai::NanoAgent;
+use app::ai::team::Team;
 use app::models::{ApprovalMode, Exchange, ExchangeStatus, Nano, Run, RunStatus, Skill, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -132,6 +133,29 @@ async fn a_nano_asks_another_and_carries_on_with_the_answer(_app: Application) -
     assert_eq!(asked["entries"][0]["trigger"], "request");
     assert_eq!(asked["entries"][0]["text"], "Where is it?");
     assert_eq!(asked["teamwork"]["exchanges"][0]["answer"], "In the <attic>.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_knows_that_a_mention_in_its_own_chat_is_another_nano(_app: Application) -> laravel::Result<()> {
+    let (user, pip, scout) = pair().await?;
+    let group = groups::start(space_of(&user), &user, "Trip", &[pip.id, scout.id])
+        .await?
+        .expect("a group");
+    let _fake = NanoAgent::fake().reply("Hi.").prevent_stray_prompts();
+    runs::enqueue(&pip, owner(&pip).await?, Trigger::Message, "@Scout, look").await?;
+    settle().await?;
+
+    let mut run = Run::query().first_or_fail().await?;
+    let mentions = "writes @ and one of those names";
+    let guide = Team::of(&pip, &run).await?.guide("");
+    assert!(guide.contains(&format!("<nano id=\"{}\" name=\"Scout\">", scout.id)));
+    assert!(guide.contains(mentions));
+
+    // In a group, it's who the message is for...
+    run.group_id = Some(group.id);
+    assert!(!Team::of(&pip, &run).await?.guide("").contains(mentions));
 
     Ok(())
 }

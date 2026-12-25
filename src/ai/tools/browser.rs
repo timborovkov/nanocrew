@@ -2,6 +2,7 @@ use laravel::ai::{self, ToolContext};
 use laravel::container::Inject;
 use serde_json::{Value, json};
 
+use crate::actions::browser_files;
 use crate::actions::computers::take_screenshot as keep_screenshot;
 use crate::ai::NanoAgent;
 use crate::services::sandbox::{Act, Page, Sandbox, Target, UNTRUSTED};
@@ -20,7 +21,7 @@ pub async fn open_page(
 
     let page = browser(agent, &sandbox).open_page(&agent.nano.sandbox, &address).await;
 
-    untrusted(agent, agent.used(page)?)
+    untrusted(agent, &sandbox, agent.used(page)?).await
 }
 
 /// Read the page that's open in your browser again. Lists what you can click or type in, each with
@@ -31,7 +32,7 @@ pub async fn read_page(agent: &NanoAgent, call: ToolContext, sandbox: Inject<San
 
     let page = browser(agent, &sandbox).read_page(&agent.nano.sandbox).await;
 
-    untrusted(agent, agent.used(page)?)
+    untrusted(agent, &sandbox, agent.used(page)?).await
 }
 
 /// Click something on the open page, then read the page again.
@@ -62,7 +63,7 @@ pub async fn click(
         .use_control(&agent.nano.sandbox, &target, Act::Click)
         .await;
 
-    untrusted(agent, agent.used(page)?)
+    untrusted(agent, &sandbox, agent.used(page)?).await
 }
 
 /// Type in a field on the open page, replacing what's there, then read the page again.
@@ -103,7 +104,99 @@ pub async fn type_text(
         .use_control(&agent.nano.sandbox, &target, act)
         .await;
 
-    untrusted(agent, agent.used(page)?)
+    untrusted(agent, &sandbox, agent.used(page)?).await
+}
+
+/// Choose from a list on the open page, one that the page shows as a combobox or listbox with its options under
+/// it, then read the page again.
+#[ai::tool(sequential)]
+pub async fn choose(
+    agent: &NanoAgent,
+    call: ToolContext,
+    sandbox: Inject<Sandbox>,
+    /// The site it's on: the start of the page's address, such as https://example.com. Nothing happens
+    /// if the browser is on another site by then.
+    #[validate(min_length = 1, max_length = 2000)]
+    site: String,
+    /// The list's ref from the page, such as e5. Not that of an option.
+    #[validate(min_length = 1, max_length = 20)]
+    target: String,
+    /// The list's name, exactly as the page lists it.
+    #[validate(max_length = 1000)]
+    label: String,
+    /// The options to choose, exactly as the page lists them. Most lists take one. In the others, only these
+    /// are chosen afterwards.
+    #[validate(min_items = 1, max_items = 50)]
+    options: Vec<String>,
+) -> laravel::Result<Value> {
+    agent.check(&call, "choose", json!({ "site": site })).await?;
+
+    let target = Target {
+        site: &site,
+        reference: &target,
+        label: &label,
+    };
+    let page = browser(agent, &sandbox)
+        .use_control(&agent.nano.sandbox, &target, Act::Choose(&options))
+        .await;
+
+    untrusted(agent, &sandbox, agent.used(page)?).await
+}
+
+/// Upload files from /workspace to the open page, then read the page again. Use it instead of clicking what
+/// asks for a file. Often the page only sends them once you click its button for that.
+#[ai::tool(sequential)]
+pub async fn upload_file(
+    agent: &NanoAgent,
+    call: ToolContext,
+    sandbox: Inject<Sandbox>,
+    /// The site it's on: the start of the page's address, such as https://example.com. Nothing happens
+    /// if the browser is on another site by then.
+    #[validate(min_length = 1, max_length = 2000)]
+    site: String,
+    /// The ref of the field or button for picking a file, such as e5.
+    #[validate(min_length = 1, max_length = 20)]
+    target: String,
+    /// Its text, exactly as the page lists it.
+    #[validate(max_length = 1000)]
+    label: String,
+    /// The paths of the files in /workspace. Up to 10 of 25 MB each, and 100 MB together.
+    #[validate(min_items = 1, max_items = 10)]
+    files: Vec<String>,
+) -> laravel::Result<Value> {
+    agent.check(&call, "upload_file", json!({ "site": site })).await?;
+
+    let lent = agent.used(browser_files::lend(&sandbox, &agent.nano, &files).await)?;
+    let target = Target {
+        site: &site,
+        reference: &target,
+        label: &label,
+    };
+    let page = browser(agent, &sandbox)
+        .use_control(&agent.nano.sandbox, &target, Act::Upload(&lent))
+        .await;
+
+    untrusted(agent, &sandbox, agent.used(page)?).await
+}
+
+/// Go to another tab of your browser, or close one, then read the page in front. A page tells you which other
+/// tabs there are. When a click opens a new one, you're there already.
+#[ai::tool(sequential)]
+pub async fn use_tab(
+    agent: &NanoAgent,
+    call: ToolContext,
+    sandbox: Inject<Sandbox>,
+    /// Which one, such as t1.
+    #[validate(min_length = 2, max_length = 10)]
+    tab: String,
+    /// Whether to close it. The last one stays open.
+    close: bool,
+) -> laravel::Result<Value> {
+    agent.check(&call, "use_tab", json!({})).await?;
+
+    let page = browser(agent, &sandbox).use_tab(&agent.nano.sandbox, &tab, close).await;
+
+    untrusted(agent, &sandbox, agent.used(page)?).await
 }
 
 /// Take a screenshot of the open page for your owner. They see it in the chat. You don't, so read or see the
@@ -150,10 +243,28 @@ pub(super) fn browser<'a>(agent: &NanoAgent, sandbox: &'a Sandbox) -> &'a Sandbo
 }
 
 /// A page can lead anywhere by itself, so where it ended up is checked too.
-fn untrusted(agent: &NanoAgent, page: Page) -> laravel::Result<Value> {
+async fn untrusted(agent: &NanoAgent, sandbox: &Sandbox, mut page: Page) -> laravel::Result<Value> {
     if let Some(reason) = agent.gate.refuses_page(&page.address) {
         return Err(laravel::abort_with(403, reason));
     }
 
-    Ok(json!({ "warning": UNTRUSTED, "page": page }))
+    page.other_tabs
+        .retain(|tab| agent.gate.refuses_page(&tab.address).is_none());
+    let mut told = json!({ "warning": UNTRUSTED, "page": page });
+    tell_downloads(agent, sandbox, &mut told).await;
+
+    Ok(told)
+}
+
+/// Whatever the browser downloaded goes to the nano's files, and the nano hears of it with the page. What it did
+/// on the page is done by then, so it hears of that in any case.
+pub(super) async fn tell_downloads(agent: &NanoAgent, sandbox: &Sandbox, told: &mut Value) {
+    match browser_files::fetch(sandbox, &agent.nano).await {
+        Ok(None) => {}
+        Ok(Some(fetched)) => told["downloads"] = json!(fetched),
+        Err(error) => {
+            told["downloads"] = json!({ "note": "Something was downloaded, but it couldn't be saved." });
+            laravel::report(error);
+        }
+    }
 }

@@ -41,7 +41,7 @@ pub async fn see_desktop(agent: &NanoAgent, call: ToolContext, sandbox: Inject<S
 
     let sight = sandbox.see_desktop(&agent.nano.sandbox).await;
 
-    show(agent, sight).await
+    show(agent, &sandbox, sight).await
 }
 
 /// Do one thing on the desktop, going by your last picture of it. You get a new picture of what it became.
@@ -119,5 +119,5 @@ pub async fn use_desktop(
         .use_desktop(&agent.nano.sandbox, &view, &action, looked_like)
         .await;
 
-    show(agent, sight).await
+    show(agent, &sandbox, sight).await
 }

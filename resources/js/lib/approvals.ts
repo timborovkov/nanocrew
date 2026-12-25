@@ -41,6 +41,8 @@ export function stricter(one: ApprovalMode, other: ApprovalMode): ApprovalMode {
 
 const TOOLS: Record<string, string> = {
     run_command: 'Run commands',
+    check_command: 'Check on running commands',
+    stop_command: 'Stop running commands',
     write_file: 'Write files',
     edit_file: 'Edit files',
     web_search: 'Search the web',
@@ -51,6 +53,9 @@ const TOOLS: Record<string, string> = {
     click_at: 'Click at a point on web pages',
     drag_at: 'Drag things on web pages',
     press_keys: 'Type and press keys on web pages',
+    choose: 'Choose from lists on web pages',
+    upload_file: 'Upload files to web pages',
+    use_tab: 'Switch and close tabs',
     list_files: 'List files',
     read_file: 'Read files',
     read_page: 'Read the open page',
@@ -263,6 +268,8 @@ const QUESTIONS: Record<string, string> = {
     click_at: 'Click here?',
     drag_at: 'Drag this?',
     press_keys: 'Type this?',
+    choose: 'Choose this?',
+    upload_file: 'Upload this?',
     use_desktop: 'Do this on its desktop?',
     create_routine: 'Set up this routine?',
     change_routine: 'Change this routine?',

@@ -36,7 +36,7 @@ Click its picture in its Profile, or while you make a new one.
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/group-dark.webp"><img src="images/group-light.webp" alt="A group chat about a gift box. Scout finds the cheapest box, Ledger works out the cost, and Pip writes a line for the shop when Jonas asks." width="480"></picture>
 
 - Put up to ten in a group chat, and mention the ones you want an answer from.
-- They ask each other for help, or just pass something on.
+- They ask each other for help, or just pass something on. Type `@` in a nano's chat to pick another one it should turn to.
 - **A nano can lead a team.** Pick Manager under New nano, or ask any nano to get you some help. It can make other nanos and write their instructions, change them, stop them, and archive or restore them. When it asks you first, the card shows exactly what would change. The chat has a link to each nano it made.
     - One message from you can lead to ten new nanos, and to 40 messages between nanos. If they reach that, the chat says so, and your next message starts over.
     - You can turn this off for a nano in its Profile, under Can manage other nanos.
@@ -47,6 +47,8 @@ Click its picture in its Profile, or while you make a new one.
     - A file that a nano hasn't read yet stays, in a group for up to 7 days. If a group is full, write a message to all of its nanos, and there's room again within an hour or so.
 
 ## Its computer
+
+A command that takes long, such as a build, goes on in the background. Meanwhile the nano does something else or waits for it, and you can write to it. **Stop** ends the command too.
 
 Browse, preview, upload, download and delete the files on a nano's computer, or stop and reset it. You can give nanos [more tools, a browser or a desktop](computers.md), and let them [work in your repositories](computers.md#github-gitlab-and-other-tools). Watch it work in its browser or on its desktop, and take over whenever you like.
 

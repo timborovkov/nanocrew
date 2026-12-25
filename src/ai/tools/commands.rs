@@ -1,0 +1,107 @@
+//! Running commands on the computer, and seeing to the ones that take long.
+
+use std::time::Duration;
+
+use laravel::ai::{self, ToolContext};
+use laravel::container::Inject;
+use laravel::task;
+use serde_json::{Value, json};
+
+use crate::actions::steering;
+use crate::ai::NanoAgent;
+use crate::services::sandbox::Sandbox;
+
+/// How long one look at a command may wait for it to end.
+const DEFAULT_WAIT: u64 = 60;
+const LOOKS_FOR_MESSAGES_EVERY: Duration = Duration::from_secs(2);
+
+/// Run a shell command on your computer: a private Linux container whose files persist in
+/// /workspace. Returns the exit code with stdout and stderr combined. One that takes long goes on in the
+/// background: then there's no exit code, and `running` is what to give check_command. Don't start it again. Of a
+/// long output you get the start and the end, and the name of a file with more of it: use grep, or sed -n, to
+/// read what you need there. Never use your web browser from here: it has tools of its own. A script that needs a
+/// browser has to start another one, which isn't signed in to anything.
+#[ai::tool(sequential)]
+pub(crate) async fn run_command(
+    agent: &NanoAgent,
+    call: ToolContext,
+    sandbox: Inject<Sandbox>,
+    /// The command, run with sh.
+    #[validate(min_length = 1, max_length = 10_000)]
+    command: String,
+    /// How many seconds to wait before it goes on in the background. Leave it out for most commands. Use 5 for
+    /// something that never ends by itself, such as a server.
+    #[validate(minimum = 1, maximum = 600)]
+    wait: Option<u64>,
+) -> laravel::Result<Value> {
+    agent.check(&call, "run_command", json!({})).await?;
+
+    let wait = wait.map(Duration::from_secs);
+    let result = sandbox
+        .run_for(&agent.nano.sandbox, &command, agent.gate.run_id(), wait)
+        .await;
+
+    Ok(json!(agent.used(result)?))
+}
+
+/// See how far a command is that went on in the background. Returns once it's over, with its exit code and the
+/// end of its output, or after `wait` seconds with what it said last. Wait long for something long, instead of
+/// looking often. While you have other work, do that first. Once you end your turn, nobody tells you when a
+/// command is over, and your computer may turn off, so stay with one that matters.
+#[ai::tool(sequential)]
+pub(crate) async fn check_command(
+    agent: &NanoAgent,
+    call: ToolContext,
+    sandbox: Inject<Sandbox>,
+    /// What `running` said.
+    #[validate(min_length = 1, max_length = 40)]
+    command: String,
+    /// How many seconds to wait for it to end. Leave it out for 60, and use 0 to only look.
+    #[validate(maximum = 600)]
+    wait: Option<u64>,
+) -> laravel::Result<Value> {
+    agent.check(&call, "check_command", json!({})).await?;
+
+    let wait = Duration::from_secs(wait.unwrap_or(DEFAULT_WAIT));
+    let computer = &agent.nano.sandbox;
+    // Its owner shouldn't have to wait for it too...
+    let result = task::select! {
+        seen = sandbox.wait_for_command(computer, &command, wait) => seen,
+        () = someone_writes(agent) => sandbox.wait_for_command(computer, &command, Duration::ZERO).await,
+    };
+
+    Ok(json!(agent.used(result)?))
+}
+
+/// Returns once there's a message that would join this work.
+async fn someone_writes(agent: &NanoAgent) {
+    let Some(steering) = &agent.steering else {
+        return std::future::pending().await;
+    };
+
+    loop {
+        // Not right away, because one that's over shouldn't be missed for this...
+        task::sleep(LOOKS_FOR_MESSAGES_EVERY).await;
+
+        if steering::has_news(&agent.nano, steering).await {
+            return;
+        }
+    }
+}
+
+/// End a command that goes on in the background, with everything it started. Returns what it said last.
+#[ai::tool(sequential)]
+pub(crate) async fn stop_command(
+    agent: &NanoAgent,
+    call: ToolContext,
+    sandbox: Inject<Sandbox>,
+    /// What `running` said.
+    #[validate(min_length = 1, max_length = 40)]
+    command: String,
+) -> laravel::Result<Value> {
+    agent.check(&call, "stop_command", json!({})).await?;
+
+    Ok(json!(
+        agent.used(sandbox.stop_command(&agent.nano.sandbox, &command).await)?
+    ))
+}

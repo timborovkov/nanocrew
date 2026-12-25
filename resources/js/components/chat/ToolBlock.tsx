@@ -50,6 +50,8 @@ import type { Question, Service, ToolUse } from '@/lib/types';
 const ICONS: Record<string, LucideIcon> = {
     place_call: PhoneIcon,
     run_command: SquareTerminalIcon,
+    check_command: SquareTerminalIcon,
+    stop_command: SquareTerminalIcon,
     give_files: PaperclipIcon,
     list_files: FolderIcon,
     read_file: FileTextIcon,
@@ -68,6 +70,9 @@ const ICONS: Record<string, LucideIcon> = {
     use_desktop: AppWindowIcon,
     drag_at: GlobeIcon,
     press_keys: GlobeIcon,
+    choose: GlobeIcon,
+    upload_file: GlobeIcon,
+    use_tab: GlobeIcon,
     take_screenshot: CameraIcon,
     request_takeover: HandIcon,
     remember: BookmarkIcon,
@@ -258,6 +263,10 @@ function statusOf(
 
     if (!use.output) {
         return working ? whileRunning(use, startingComputer) : 'stopped';
+    }
+
+    if (view.goesOn) {
+        return 'still running';
     }
 
     if (view.exitCode === null) {

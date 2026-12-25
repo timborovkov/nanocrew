@@ -6,11 +6,15 @@ import { choicesFor, fillMention, typedMention } from '@/lib/mentions';
 import type { Choice } from '@/lib/mentions';
 import type { MessageForm } from '@/lib/message';
 
-/** Offers names while someone types an `@` in a message. */
+/**
+ * Offers names while someone types an `@` in a message. In a group, that decides who it goes to. In a
+ * nano's own chat it's only words, which the nano knows what to do with.
+ */
 export function useMention(
     message: MessageForm,
     nanos: NonNullable<Choice['nano']>[],
     box: RefObject<HTMLTextAreaElement | null>,
+    isGroup: boolean,
 ) {
     const id = useId();
     const [cursor, setCursor] = useState<number | null>(null);
@@ -18,7 +22,7 @@ export function useMention(
 
     const typed =
         cursor === null || nanos.length === 0 ? undefined : typedMention(message.text, cursor);
-    const choices = choicesFor(typed, nanos);
+    const choices = choicesFor(typed, nanos, isGroup);
     const active = Math.min(marked, choices.length - 1);
     const isOpen = choices.length > 0;
 
@@ -29,9 +33,11 @@ export function useMention(
 
         const filled = fillMention(message.text, typed, name);
 
+        const picked = isGroup && nano ? { id: nano.id, name, at: typed.at } : undefined;
+
         // Once React has put the new text in the box...
         flushSync(() => {
-            message.write(filled.text, filled.cursor, nano && { id: nano.id, name, at: typed.at });
+            message.write(filled.text, filled.cursor, picked);
             setCursor(null);
         });
         box.current?.focus();

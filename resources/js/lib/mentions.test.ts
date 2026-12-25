@@ -20,7 +20,9 @@ const nano = (id: number, name: string) => ({
 });
 const crew = [nano(1, 'Pip'), nano(2, 'Scout'), nano(3, 'Scout'), nano(4, 'Mary Ann')];
 const choices = (text: string) =>
-    choicesFor(typedMention(text, text.length), crew).map((choice) => choice.nano?.id ?? 'all');
+    choicesFor(typedMention(text, text.length), crew, true).map(
+        (choice) => choice.nano?.id ?? 'all',
+    );
 
 test('typing @ offers everybody', () => {
     expect(choices('Hey @')).toEqual([1, 2, 3, 4, 'all']);
@@ -30,6 +32,14 @@ test('typing on narrows it down', () => {
     expect(choices('@sc')).toEqual([2, 3]);
     expect(choices('@Mary A')).toEqual([4]);
     expect(choices('@every')).toEqual(['all']);
+});
+
+test('a chat with one nano has no everyone', () => {
+    const typed = (text: string) =>
+        choicesFor(typedMention(text, text.length), crew, false).map(({ name }) => name);
+
+    expect(typed('Ask @')).toEqual(['Pip', 'Scout', 'Scout', 'Mary Ann']);
+    expect(typed('@every')).toEqual([]);
 });
 
 test('other text offers nothing', () => {
