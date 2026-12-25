@@ -49,6 +49,7 @@ pub mod pages;
 pub mod passkeys;
 pub mod people;
 pub mod pictures;
+pub mod pins;
 pub mod places;
 pub mod previews;
 pub mod push;
