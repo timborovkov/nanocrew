@@ -20,7 +20,7 @@ export default function DrawingImage({ source, title, cost }: Props) {
             <div className="my-auto flex flex-col items-center gap-4 py-10 text-center text-body text-muted-foreground">
                 {cost === 'slow' ? (
                     <>
-                        <p>This drawing has a lot in it, so it may take a while.</p>
+                        <p>This drawing may slow the page down.</p>
                         <Button variant="secondary" onClick={() => setIsWanted(true)}>
                             Show it
                         </Button>

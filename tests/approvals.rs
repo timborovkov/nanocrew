@@ -2166,8 +2166,10 @@ async fn the_checking_model_gets_the_owners_words_from_this_chat(app: Applicatio
 #[laravel::test]
 async fn whoever_is_asked_about_an_artifact_sees_which_and_what(app: Application) -> laravel::Result<()> {
     app.swap(Sandbox::fake());
-    let (_, nano) = nano(ApprovalMode::Ask).await?;
-    let (_, other) = self::nano(ApprovalMode::Ask).await?;
+    let (user, nano) = nano(ApprovalMode::Auto).await?;
+    let (_, other) = self::nano(ApprovalMode::Auto).await?;
+    // Only their owner sees artifacts, so nobody is asked unless they want to be...
+    rule(&user, RuleKind::Tool, "change_artifact", Effect::Ask).await?;
     let make = async |nano: &Nano, title: &str| {
         pages::make_source(nano, PageKind::Document, None, title, "Ten boxes".to_owned(), false).await
     };

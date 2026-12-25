@@ -18,6 +18,8 @@ pub enum ArtifactKind {
     Code,
     /// A diagram, a logo or another picture, as one SVG element with an xmlns and a viewBox. It's shown on
     /// white as an image, so scripts, links, web fonts and pictures from elsewhere do nothing in it.
+    /// Without patterns, masks, filters, pictures and animations it shows at once. With them, your owner
+    /// has to press a button first.
     Drawing,
 }
 

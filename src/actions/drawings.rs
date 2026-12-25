@@ -1,42 +1,33 @@
-//! What it costs a browser to show a drawing. A few hundred characters of SVG can stand for millions of
-//! shapes, and whoever opens the chat would wait for all of them.
+//! Which drawings a browser may show by itself.
+//!
+//! A few hundred characters of SVG can stand for millions of shapes, and whoever opens the chat would wait for
+//! all of them. Nobody can tell what every SVG costs, so only one that's plain by construction shows by itself
+//! (`Plain`). Everything else waits until someone asks for it. Counting what all the others repeat (`count`)
+//! only finds the worst of them, which can't be kept at all.
 
 use std::collections::HashMap;
-use std::io::Cursor;
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
-use image::ImageReader;
 use roxmltree::{Document, Error, Node};
 use serde::Serialize;
 
 const SVG: &str = "http://www.w3.org/2000/svg";
 const XLINK: &str = "http://www.w3.org/1999/xlink";
+const XML: &str = "http://www.w3.org/XML/1998/namespace";
 
-/// All of this is counted in plain shapes. One that costs more than `MOST` can't be kept, and one that costs
-/// more than `EASY` waits until someone asks for it.
-const MOST: u64 = 10_000;
+/// Both are in plain shapes. What costs more than `EASY` doesn't show by itself, and what costs more than
+/// `MOST` can't be kept.
 const EASY: u64 = 1_000;
+const MOST: u64 = 10_000;
 
-/// One step of a filter, which goes over every pixel.
-const FILTER: u64 = 200;
-/// Something that's drawn on a layer of its own first.
+/// What makes up for another shape: a layer of its own, so many corners, letters or dashes, and a filter.
 const LAYER: u64 = 20;
-/// How many dashes make up for another shape. A line can have a million.
-const DASHES: f64 = 500.0;
-/// How many numbers in a path make up for another shape.
-const POINTS: u64 = 20;
-/// What puts a group on a layer of its own.
-const LAYERED: [&str; 6] = [
-    "opacity",
-    "clip-path",
-    "mask",
-    "mix-blend-mode",
-    "isolation",
-    "will-change",
-];
+const CORNERS: u64 = 20;
+const LETTERS: u64 = 10;
+const DASHES: f64 = 20.0;
+const FILTER: u64 = 200;
+
 const MAX_ATTRIBUTES: usize = 100;
-const MAX_PIXELS: u64 = 16_000_000;
+const MAX_RULES: usize = 100;
 
 /// Whether a browser may draw it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -44,7 +35,7 @@ const MAX_PIXELS: u64 = 16_000_000;
 pub enum Drawing {
     /// As soon as someone opens it.
     Easy,
-    /// Only when someone asks for it, because it takes a while.
+    /// Only when someone asks for it, because it may take a while.
     Slow,
     /// Never. It's from before drawings were counted, or from a changed backup.
     TooMuch,
@@ -52,10 +43,14 @@ pub enum Drawing {
 
 impl Drawing {
     pub fn of(source: &str) -> Self {
-        match parse(source).and_then(|document| count(&document)) {
-            Ok(cost) if cost <= EASY => Self::Easy,
-            Ok(_) => Self::Slow,
+        let Ok(document) = parse(source) else {
+            return Self::TooMuch;
+        };
+
+        match count(&document) {
             Err(_) => Self::TooMuch,
+            Ok(_) if Plain::read(&document).is_some_and(|plain| plain.cost() <= EASY) => Self::Easy,
+            Ok(_) => Self::Slow,
         }
     }
 }
@@ -97,460 +92,489 @@ fn check_attributes(source: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// What an element and everything in it come to.
+/// What an element of a plain drawing comes to, without what it refers to.
 #[derive(Clone, Copy, Default)]
-struct Sum {
-    shapes: u64,
-    points: u64,
+struct Size {
     cost: u64,
+    corners: u64,
 }
 
-/// How often what an element refers to is drawn.
-enum Times {
-    /// In place of the element.
-    Inside,
-    Once,
-    /// For every shape in it, because those inherit it.
-    PerShape,
-    /// For every corner of every shape in it.
-    PerPoint,
+impl Size {
+    fn add(&mut self, other: Self, times: u64) {
+        self.cost = self.cost.saturating_add(other.cost.saturating_mul(times));
+        self.corners = self.corners.saturating_add(other.corners.saturating_mul(times));
+    }
+}
+
+/// How one element draws another one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum By {
+    Use,
+    Marker,
+    Clip,
+    Gradient,
 }
 
 struct Link<'a> {
-    id: &'a str,
-    times: Times,
+    from: usize,
+    to: &'a str,
+    by: By,
 }
 
-#[derive(Default)]
-struct Own<'a> {
-    sum: Sum,
+/// A drawing that has only what's in the lists here. What it refers to doesn't refer to anything itself,
+/// except to gradients, which can't hold anything. So its cost is what's in it, and once more for each time
+/// something else draws it.
+struct Plain<'a, 'input> {
+    /// In the order of the document, so everything in an element comes right after it.
+    nodes: Vec<Node<'a, 'input>>,
+    sizes: Vec<Size>,
     links: Vec<Link<'a>>,
-    /// The shortest dashes that it, and everything in it, may be drawn with.
-    dashes: Option<f64>,
-    /// Whether it's a group. Of a `<style>`, whether it could put groups on layers of their own.
-    holds_others: bool,
-    /// The largest number in it, so no line in it is longer than that from one corner to the next.
+    ids: HashMap<&'a str, usize>,
+    /// The shortest round of dashes that each element gives itself and everything in it.
+    dashes: Vec<Option<f64>>,
+    /// The largest number in it, so no line is much longer than that from one corner to the next.
     reach: f64,
 }
 
-enum State {
-    Counting,
-    Counted(Sum),
-}
+/// Those that hold others. Nothing that's only for lines may be on one, because what's in it would inherit it.
+const GROUPS: [&str; 7] = ["svg", "g", "defs", "symbol", "use", "marker", "clipPath"];
+const LINES: [&str; 4] = ["path", "line", "polyline", "polygon"];
+const SHAPES: [&str; 3] = ["rect", "circle", "ellipse"];
+const WORDS: [&str; 4] = ["text", "tspan", "title", "desc"];
+const GRADIENTS: [&str; 2] = ["linearGradient", "radialGradient"];
 
-/// How many plain shapes it comes to, or why it can't be kept. It looks at each element once, whatever
-/// they stand for.
-pub fn count(document: &Document) -> Result<u64, String> {
-    let mut by_id = HashMap::new();
-    let mut owns = HashMap::new();
+/// Attributes that say what something is, or where. A longer line or a larger number costs more.
+const MEASURED: [&str; 21] = [
+    "d",
+    "points",
+    "x",
+    "y",
+    "x1",
+    "y1",
+    "x2",
+    "y2",
+    "cx",
+    "cy",
+    "r",
+    "rx",
+    "ry",
+    "fx",
+    "fy",
+    "dx",
+    "dy",
+    "width",
+    "height",
+    "viewBox",
+    "transform",
+];
+const HARMLESS: [&str; 20] = [
+    "id",
+    "class",
+    "type",
+    "role",
+    "version",
+    "aria-label",
+    "aria-labelledby",
+    "aria-hidden",
+    "offset",
+    "gradientUnits",
+    "gradientTransform",
+    "spreadMethod",
+    "refX",
+    "refY",
+    "markerWidth",
+    "markerHeight",
+    "markerUnits",
+    "clipPathUnits",
+    "orient",
+    "preserveAspectRatio",
+];
 
-    for node in document.descendants() {
-        if node.is_pi() {
-            return Err("Leave out processing instructions, such as <?xml-stylesheet?>.".to_owned());
+/// What can be an attribute, in a `style`, or in a `<style>`.
+const PROPERTIES: [&str; 30] = [
+    "fill",
+    "fill-opacity",
+    "fill-rule",
+    "clip-rule",
+    "stroke",
+    "stroke-width",
+    "stroke-opacity",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-miterlimit",
+    "stroke-dashoffset",
+    "stop-color",
+    "stop-opacity",
+    "color",
+    "opacity",
+    "display",
+    "visibility",
+    "overflow",
+    "shape-rendering",
+    "text-rendering",
+    "text-anchor",
+    "dominant-baseline",
+    "alignment-baseline",
+    "letter-spacing",
+    "font",
+    "font-family",
+    "font-size",
+    "font-weight",
+    "font-style",
+    "text-transform",
+];
+
+impl<'a, 'input> Plain<'a, 'input> {
+    /// Nothing if there's anything in it that isn't plain.
+    fn read(document: &'a Document<'input>) -> Option<Self> {
+        if document.descendants().any(|node| node.is_pi()) {
+            return None;
         }
 
-        if node.is_element() {
-            owns.insert(node.id(), read(node)?);
+        let nodes: Vec<_> = document.descendants().filter(Node::is_element).collect();
 
-            // Browsers take the first one too...
-            if let Some(id) = node.attribute("id") {
-                by_id.entry(id).or_insert(node);
-            }
+        if nodes.len() as u64 > EASY {
+            return None;
         }
+
+        let mut plain = Self {
+            sizes: vec![Size::default(); nodes.len()],
+            dashes: vec![None; nodes.len()],
+            nodes,
+            links: Vec::new(),
+            ids: HashMap::new(),
+            reach: 1.0,
+        };
+
+        for at in 0..plain.nodes.len() {
+            plain.element(at)?;
+        }
+
+        plain.styles()?;
+
+        Some(plain)
     }
 
-    let root = document.root_element();
-    let styles = read_styles(document, &by_id)?;
+    fn element(&mut self, at: usize) -> Option<()> {
+        let node = self.nodes[at];
+        let name = node.tag_name().name();
+        let is_known = GROUPS.contains(&name)
+            || LINES.contains(&name)
+            || SHAPES.contains(&name)
+            || WORDS.contains(&name)
+            || GRADIENTS.contains(&name)
+            || matches!(name, "stop" | "style");
 
-    if let Some(root) = owns.get_mut(&root.id()) {
-        root.dashes = shorter(root.dashes, styles.dashes);
-    }
+        // One in another isn't plain...
+        if !is_known || node.tag_name().namespace() != Some(SVG) || (name == "svg") != (at == 0) {
+            return None;
+        }
 
-    // It may be meant for one group, but any of them could match...
-    if styles.holds_others {
-        owns.values_mut()
-            .filter(|own| own.holds_others)
-            .for_each(|own| own.charge(LAYER));
-    }
+        self.sizes[at].cost += 1;
 
-    let reach = owns.values().map(|own| own.reach).fold(styles.reach, f64::max);
-    let mut states = HashMap::new();
-    // Not a function that calls itself, because a drawing can be very deep...
-    let mut open = vec![root];
+        if WORDS.contains(&name) {
+            let letters: usize = node
+                .children()
+                .filter(Node::is_text)
+                .filter_map(|text| text.text())
+                .map(str::len)
+                .sum();
+            self.sizes[at].cost += letters as u64 / LETTERS;
+        }
 
-    while let Some(&node) = open.last() {
-        let Own { sum, links, dashes, .. } = &owns[&node.id()];
-        let targets = || links.iter().filter_map(|link| by_id.get(link.id).copied());
-        let children = || node.children().filter(Node::is_element);
+        for attribute in node.attributes() {
+            let (key, value) = (attribute.name(), attribute.value());
 
-        match states.get(&node.id()) {
-            Some(State::Counted(_)) => {
-                open.pop();
-            }
-            Some(State::Counting) => {
-                let counted = |node: Node| match states.get(&node.id()) {
-                    Some(State::Counted(sum)) => *sum,
-                    _ => Sum::default(),
-                };
-                let mut sum = *sum;
-
-                for part in children().map(counted) {
-                    sum.add(part);
+            match (attribute.namespace(), key) {
+                (Some(XML), "space" | "lang") => {}
+                (None | Some(XLINK), "href") if name == "use" => {
+                    self.links.push(Link {
+                        from: at,
+                        to: value.strip_prefix('#').filter(|id| is_plain_id(id))?,
+                        by: By::Use,
+                    });
                 }
-
-                for link in links {
-                    if let Some(target) = by_id.get(link.id) {
-                        sum.draw(&link.times, *target, counted(*target));
+                (None, "id") => {
+                    // Which one counts isn't worth knowing...
+                    if self.ids.insert(value, at).is_some() {
+                        return None;
                     }
                 }
+                (None, "style") => self.declarations(at, value)?,
+                (None, _) if MEASURED.contains(&key) => self.measure(at, key, value)?,
+                (None, _) if HARMLESS.contains(&key) || key.starts_with("data-") => {}
+                (None, _) => self.property(at, key, value)?,
+                _ => return None,
+            }
+        }
 
-                if let Some(length) = dashes {
-                    sum.dash(*length, reach);
+        Some(())
+    }
+
+    fn measure(&mut self, at: usize, key: &str, value: &str) -> Option<()> {
+        let (count, largest) = numbers(value);
+        let is_length = !matches!(key, "d" | "points" | "transform" | "viewBox");
+
+        // How long an em is depends on too much, and only words need it...
+        if is_length && !WORDS.contains(&self.nodes[at].tag_name().name()) {
+            let is_share = value.trim_end().ends_with('%');
+            let number: f64 = value.trim().trim_end_matches("px").trim_end_matches('%').parse().ok()?;
+
+            if is_share && number.abs() > 100.0 {
+                return None;
+            }
+        }
+
+        self.reach = self.reach.max(largest);
+
+        if matches!(key, "d" | "points") {
+            self.sizes[at].corners += count;
+            self.sizes[at].cost += count / CORNERS;
+        }
+
+        Some(())
+    }
+
+    fn declarations(&mut self, at: usize, style: &'a str) -> Option<()> {
+        for declaration in style.split(';').map(str::trim).filter(|part| !part.is_empty()) {
+            let (name, value) = declaration.split_once(':')?;
+            self.property(at, name.trim(), value)?;
+        }
+
+        Some(())
+    }
+
+    fn property(&mut self, at: usize, name: &str, value: &'a str) -> Option<()> {
+        let element = self.nodes[at].tag_name().name();
+        let value = value.trim().trim_end_matches("!important").trim_end();
+        let link = value
+            .strip_prefix("url(")
+            .and_then(|rest| rest.strip_suffix(')'))
+            .map(|id| id.trim_matches(['"', '\'']));
+
+        if let Some(id) = link {
+            let by = match name {
+                "fill" | "stroke" => By::Gradient,
+                "marker-start" | "marker-mid" | "marker-end" if LINES.contains(&element) => By::Marker,
+                "clip-path" => By::Clip,
+                _ => return None,
+            };
+
+            self.links.push(Link {
+                from: at,
+                to: id.strip_prefix('#').filter(|id| is_plain_id(id))?,
+                by,
+            });
+
+            return Some(());
+        }
+
+        if matches!(name, "clip-path" | "marker-start" | "marker-mid" | "marker-end") {
+            return (value == "none").then_some(());
+        }
+
+        if name == "stroke-dasharray" {
+            if let Some(length) = dashes(value)? {
+                self.dashes[at] = Some(self.dashes[at].map_or(length, |shortest| shortest.min(length)));
+            }
+
+            return Some(());
+        }
+
+        if !PROPERTIES.contains(&name) || !is_plain_value(value) {
+            return None;
+        }
+
+        // A shape is just painted lighter, but a group is drawn apart first...
+        if name == "opacity" && GROUPS.contains(&element) {
+            self.sizes[at].cost += LAYER;
+        }
+
+        Some(())
+    }
+
+    /// What a `<style>` says goes for each element it names, as if it were written there.
+    fn styles(&mut self) -> Option<()> {
+        let mut rules = 0;
+
+        for at in 0..self.nodes.len() {
+            if self.nodes[at].tag_name().name() != "style" {
+                continue;
+            }
+
+            let mut parts = self.nodes[at].children();
+            let css = parts.next().and_then(|text| text.text()).unwrap_or_default();
+
+            // A comment could hide in a text, or a text in a comment...
+            if parts.next().is_some() || css.contains(['\\', '@']) || css.contains("/*") {
+                return None;
+            }
+
+            for rule in css.split('}').filter(|rule| !rule.trim().is_empty()) {
+                let (selectors, declarations) = rule.split_once('{')?;
+
+                if declarations.contains('{') {
+                    return None;
                 }
 
-                states.insert(node.id(), State::Counted(sum));
-                open.pop();
-            }
-            None => {
-                states.insert(node.id(), State::Counting);
+                for selector in selectors.split(',').map(str::trim) {
+                    rules += 1;
 
-                for next in children().chain(targets()) {
-                    match states.get(&next.id()) {
-                        Some(State::Counting) => {
-                            return Err(format!(
-                                "<{}> refers to something that it's part of itself, so it would never end.",
-                                node.tag_name().name()
-                            ));
-                        }
-                        Some(State::Counted(_)) => {}
-                        None => open.push(next),
+                    if rules > MAX_RULES {
+                        return None;
+                    }
+
+                    let matching = self.matching(selector)?;
+
+                    for element in matching {
+                        self.declarations(element, declarations)?;
                     }
                 }
             }
         }
+
+        Some(())
     }
 
-    match states.get(&root.id()) {
-        Some(State::Counted(sum)) if sum.cost <= MOST => Ok(sum.cost),
-        _ => Err(format!(
-            "That's too much for a browser to draw: it comes to more than {MOST} shapes, counting every \
-             <use>, pattern, marker, mask and filter as often as it's drawn. Make it simpler."
-        )),
-    }
-}
+    /// The elements that a plain selector names: `rect`, `.box` or `#total`.
+    fn matching(&self, selector: &str) -> Option<Vec<usize>> {
+        let (kind, name) = match selector.chars().next()? {
+            kind @ ('.' | '#') => (Some(kind), &selector[1..]),
+            _ => (None, selector),
+        };
 
-impl Sum {
-    fn add(&mut self, other: Self) {
-        self.shapes = self.shapes.saturating_add(other.shapes);
-        self.points = self.points.saturating_add(other.points);
-        self.cost = self.cost.saturating_add(other.cost);
+        if name.contains(['.', ':']) || !is_plain_id(name) {
+            return None;
+        }
+
+        let is_meant = |node: &Node| match kind {
+            Some('.') => node
+                .attribute("class")
+                .is_some_and(|all| all.split_whitespace().any(|one| one == name)),
+            Some(_) => node.attribute("id") == Some(name),
+            None => node.tag_name().name() == name,
+        };
+
+        Some((0..self.nodes.len()).filter(|at| is_meant(&self.nodes[*at])).collect())
     }
 
+    /// Everything in an element, itself included.
+    fn within(&self, at: usize) -> std::ops::Range<usize> {
+        at..at + self.nodes[at].descendants().filter(Node::is_element).count()
+    }
+
+    /// In plain shapes, or more than there can be if something refers further than one step.
+    fn cost(&self) -> u64 {
+        let mut total = Size::default();
+
+        for size in &self.sizes {
+            total.add(*size, 1);
+        }
+
+        // What each one comes to that something refers to...
+        let mut targets: HashMap<usize, Size> = HashMap::new();
+        // ...and all that's drawn by reference, which can inherit dashes from either place.
+        let mut again = Size::default();
+
+        for Link { from, to, by } in &self.links {
+            // Nothing is drawn for what isn't there...
+            let Some(&target) = self.ids.get(to) else { continue };
+            let name = self.nodes[target].tag_name().name();
+            let fits = match by {
+                By::Gradient => GRADIENTS.contains(&name),
+                By::Marker => name == "marker",
+                By::Clip => name == "clipPath",
+                By::Use => matches!(name, "g" | "symbol" | "text") || LINES.contains(&name) || SHAPES.contains(&name),
+            };
+
+            if !fits {
+                return u64::MAX;
+            }
+
+            let size = match targets.get(&target) {
+                Some(size) => *size,
+                None => {
+                    let Some(size) = self.size_of(target) else {
+                        return u64::MAX;
+                    };
+                    targets.insert(target, size);
+                    size
+                }
+            };
+
+            match by {
+                By::Gradient => total.cost = total.cost.saturating_add(size.cost / LAYER),
+                By::Marker => again.add(size, self.sizes[*from].corners + 2),
+                By::Clip => {
+                    again.add(size, 1);
+                    total.cost = total.cost.saturating_add(LAYER);
+                }
+                By::Use => again.add(size, 1),
+            }
+        }
+
+        total.add(again, 1);
+        total.cost.saturating_add(self.dashed(again))
+    }
+
+    /// What's drawn once more with each reference, if nothing in there refers any further.
+    fn size_of(&self, target: usize) -> Option<Size> {
+        let within = self.within(target);
+        let mut size = Size::default();
+
+        if self
+            .links
+            .iter()
+            .any(|link| link.by != By::Gradient && within.contains(&link.from))
+        {
+            return None;
+        }
+
+        for part in &self.sizes[within] {
+            size.add(*part, 1);
+        }
+
+        Some(size)
+    }
+
+    /// What the dashes come to, if every line went from one end of the drawing to the other.
     #[expect(
         clippy::cast_precision_loss,
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss
     )]
-    fn dash(&mut self, length: f64, reach: f64) {
+    fn dashed(&self, again: Size) -> u64 {
         // A rectangle and a circle have a few corners that nobody wrote down...
-        let corners = self.points.saturating_add(self.shapes.saturating_mul(4)) as f64;
+        let rounds = |size: Size, length: f64| {
+            size.corners.saturating_add(size.cost.saturating_mul(4)) as f64 * self.reach / length
+        };
+        let own = self.dashes.iter().enumerate().filter_map(|(at, length)| {
+            let length = (*length)?;
+            let mut size = Size::default();
+            self.sizes[self.within(at)].iter().for_each(|part| size.add(*part, 1));
+
+            Some(rounds(size, length))
+        });
+        let shortest = self.dashes.iter().flatten().copied().reduce(f64::min);
+        let others = shortest.map_or(0.0, |length| rounds(again, length));
 
         // Too large a number becomes the largest there is...
-        self.cost = self.cost.saturating_add((corners * reach / length / DASHES) as u64);
-    }
-
-    fn draw(&mut self, times: &Times, target: Node, sum: Self) {
-        let each = match target.tag_name().name() {
-            "linearGradient" | "radialGradient" => sum.shapes / POINTS,
-            "filter" => target
-                .children()
-                .filter(Node::is_element)
-                .map(|step| match step.tag_name().name() {
-                    "feMorphology" => FILTER * 5,
-                    _ => FILTER,
-                })
-                .fold(sum.cost, u64::saturating_add),
-            _ => sum.cost.saturating_add(LAYER),
-        };
-        let times = match times {
-            Times::Inside => return self.add(sum),
-            Times::Once => 1,
-            Times::PerShape => self.shapes,
-            Times::PerPoint => self.shapes.saturating_add(self.points),
-        };
-
-        self.cost = self.cost.saturating_add(each.saturating_mul(times.max(1)));
+        ((own.sum::<f64>() + others) / DASHES) as u64
     }
 }
 
-/// What an element is by itself, and what it refers to.
-fn read<'a>(node: Node<'a, '_>) -> Result<Own<'a>, String> {
-    let name = node.tag_name().name();
-    let is_ours = node.tag_name().namespace() == Some(SVG);
-
-    if name == "foreignObject" || node.tag_name().namespace() == Some("http://www.w3.org/1999/xhtml") {
-        return Err("Leave out <foreignObject> and HTML. Write words in a drawing with <text>.".to_owned());
-    }
-
-    let mut own = Own::default();
-
-    // Drawing programs leave notes of their own, which nothing shows...
-    if !is_ours {
-        return Ok(own);
-    }
-
-    let holds_others = matches!(name, "svg" | "g" | "defs" | "symbol" | "a" | "use" | "switch");
-    let moves = matches!(
-        name,
-        "animate" | "animateTransform" | "animateMotion" | "set" | "discard"
-    );
-
-    own.sum.shapes = u64::from(!holds_others);
-    own.holds_others = holds_others;
-
-    for attribute in node.attributes() {
-        let (key, value) = (attribute.name(), attribute.value());
-
-        match (attribute.namespace(), key) {
-            (None | Some(XLINK), "href") if moves => {
-                return Err(format!("Put <{name}> inside what it moves, without an href."));
-            }
-            (None | Some(XLINK), "href") if name != "a" => own.follow(name, value)?,
-            (None, "attributeName") if moves => own.animate(value)?,
-            // Corners...
-            (None, "d" | "points" | "values" | "from" | "to" | "by") => {
-                own.measure(value);
-                links_in(value)?;
-            }
-            (None, "style") => own.style(value, holds_others)?,
-            (None, _) => own.property(key, value, holds_others)?,
-            _ => {}
-        }
-    }
-
-    if matches!(name, "text" | "tspan" | "textPath") {
-        own.sum.points = node
-            .children()
-            .filter_map(|child| child.text())
-            .map(|text| text.len() as u64)
-            .sum();
-    }
-
-    own.charge(1 + own.sum.points / POINTS);
-
-    Ok(own)
+fn is_plain_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|char| char.is_alphanumeric() || "_-.:".contains(char))
 }
 
-impl<'a> Own<'a> {
-    fn charge(&mut self, cost: u64) {
-        self.sum.cost = self.sum.cost.saturating_add(cost);
-    }
+/// Whether it's only words, numbers and colours. Nothing that's kept elsewhere, and nothing from above.
+fn is_plain_value(value: &str) -> bool {
+    let functions = value.split('(').rev().skip(1);
+    let are_colours = functions
+        .map(|before| before.rsplit([' ', ',', ')']).next().unwrap_or_default().trim())
+        .all(|name| matches!(name, "rgb" | "rgba" | "hsl" | "hsla"));
 
-    fn measure(&mut self, text: &str) {
-        let (count, largest) = numbers(text);
-
-        self.sum.points += count;
-        self.reach = self.reach.max(largest);
-    }
-
-    fn follow(&mut self, name: &str, address: &'a str) -> Result<(), String> {
-        let address = address.trim();
-
-        if let Some(id) = address.strip_prefix('#') {
-            self.links.push(Link {
-                id: plain_id(id)?,
-                times: Times::Inside,
-            });
-        } else if matches!(name, "image" | "feImage") && address.starts_with("data:") {
-            self.charge(LAYER + pixels(address)? / 100_000);
-        } else if !address.is_empty() {
-            return Err(
-                "A drawing can't load anything. Refer to what's in it with href=\"#id\", and put pictures in \
-                 as data:image/png;base64."
-                    .to_owned(),
-            );
-        }
-
-        Ok(())
-    }
-
-    fn animate(&mut self, what: &str) -> Result<(), String> {
-        let what = what.trim();
-
-        if what.ends_with("href")
-            || [
-                "style",
-                "class",
-                "filter",
-                "mask",
-                "clip-path",
-                "pathLength",
-                "stroke-dasharray",
-            ]
-            .contains(&what)
-        {
-            return Err(format!("A drawing can't animate {what}."));
-        }
-
-        Ok(())
-    }
-
-    fn style(&mut self, style: &'a str, holds_others: bool) -> Result<(), String> {
-        check_css(style)?;
-
-        // Something kept under a name can be used by everything inside...
-        if style.contains("--") || style.contains("/*") {
-            return Err("Put comments and your own CSS properties in <style>, not on an element.".to_owned());
-        }
-
-        for (name, value) in style.split(';').filter_map(|part| part.split_once(':')) {
-            self.property(name.trim(), value, holds_others)?;
-        }
-
-        Ok(())
-    }
-
-    /// The same thing can be an attribute or in a style.
-    fn property(&mut self, name: &str, value: &'a str, holds_others: bool) -> Result<(), String> {
-        let name = name.to_ascii_lowercase();
-        let times = || match name.as_str() {
-            "filter" | "mask" | "clip-path" => Times::Once,
-            "marker" | "marker-mid" => Times::PerPoint,
-            _ => Times::PerShape,
-        };
-        let is_by_itself = matches!(name.as_str(), "filter" | "mask" | "clip-path" | "opacity" | "all");
-
-        if is_by_itself && (value.contains("inherit") || value.contains("var(")) {
-            return Err(format!("Give {name} its value right there, without inherit or var()."));
-        }
-
-        let links = links_in(value)?;
-
-        if name == "filter" {
-            let written = value.matches('(').count().saturating_sub(links.len());
-            self.charge(FILTER.saturating_mul(written as u64));
-        }
-
-        if holds_others && LAYERED.contains(&name.as_str()) {
-            self.charge(LAYER);
-        }
-
-        if name == "stroke-dasharray" {
-            self.dashes = shorter(self.dashes, dashes(value)?);
-        } else {
-            // Only paths have more corners than their shape...
-            self.reach = self.reach.max(numbers(value).1);
-        }
-
-        self.links
-            .extend(links.into_iter().map(|id| Link { id, times: times() }));
-
-        Ok(())
-    }
-}
-
-/// What a `<style>` says goes for every element here, so it can't have what's costly.
-fn read_styles(document: &Document, by_id: &HashMap<&str, Node>) -> Result<Own<'static>, String> {
-    let mut own = Own::default();
-
-    for style in document.descendants().filter(|node| node.has_tag_name((SVG, "style"))) {
-        let css: String = style.children().filter_map(|child| child.text()).collect();
-
-        check_css(&css)?;
-
-        let lowercase = css.to_ascii_lowercase();
-
-        for costly in ["filter", "path(", "inherit", "mix-blend-mode", "isolation"] {
-            if lowercase.contains(costly) {
-                return Err(format!(
-                    "Leave {costly} out of <style>. Put it on the element that needs it."
-                ));
-            }
-        }
-
-        own.reach = own.reach.max(numbers(&css).1);
-
-        // Without comments too, which can stand between a name and its colon. What looks like one can also be
-        // part of a text, so both count...
-        let plain = without_comments(&lowercase);
-
-        for part in [&lowercase, &plain]
-            .into_iter()
-            .flat_map(|css| css.split(['{', ';', '}']))
-        {
-            let Some((name, value)) = part.split_once(':') else {
-                continue;
-            };
-            let name = name.trim();
-
-            if name.ends_with("stroke-dasharray") {
-                own.dashes = shorter(own.dashes, dashes(value)?);
-            }
-
-            own.holds_others |= LAYERED.iter().any(|layered| name.ends_with(layered)) && !name.ends_with("-opacity");
-        }
-
-        for id in links_in(&css)? {
-            let is_gradient = by_id
-                .get(id)
-                .is_none_or(|node| matches!(node.tag_name().name(), "linearGradient" | "radialGradient"));
-
-            if !is_gradient {
-                return Err(format!(
-                    "A <style> can only refer to gradients. Put url(#{id}) on the element that needs it."
-                ));
-            }
-        }
-    }
-
-    Ok(own)
-}
-
-fn without_comments(css: &str) -> String {
-    let mut parts = css.split("/*");
-    let first = parts.next().unwrap_or_default().to_owned();
-
-    parts.fold(first, |css, part| {
-        css + part.split_once("*/").map_or("", |(_, after)| after)
-    })
-}
-
-/// What could hide something from the rest here.
-fn check_css(css: &str) -> Result<(), String> {
-    let lowercase = css.to_ascii_lowercase();
-
-    if ["\\", "data:", "@import"].iter().any(|hides| lowercase.contains(hides)) {
-        return Err("Leave out backslashes, data: and @import in styles.".to_owned());
-    }
-
-    Ok(())
-}
-
-/// Every id in a `url(#id)`.
-fn links_in(value: &str) -> Result<Vec<&str>, String> {
-    let lowercase = value.to_ascii_lowercase();
-    let wrong = || "Refer to something in the drawing as url(#id). Nothing else can go in url().".to_owned();
-
-    lowercase
-        .match_indices("url(")
-        .map(|(at, found)| {
-            let (inside, _) = value[at + found.len()..].split_once(')').ok_or_else(wrong)?;
-            let inside = inside.trim().trim_matches(['"', '\'']);
-
-            plain_id(inside.strip_prefix('#').ok_or_else(wrong)?)
-        })
-        .collect()
-}
-
-/// Browsers decode an id that's referred to, so one that looks unknown here could be known there.
-fn plain_id(id: &str) -> Result<&str, String> {
-    let is_plain = |char: char| char.is_alphanumeric() || "_-.:".contains(char);
-
-    if id.is_empty() || !id.chars().all(is_plain) {
-        return Err("Use only letters, digits, - and _ in an id you refer to.".to_owned());
-    }
-
-    Ok(id)
+    are_colours && !value.contains(['\\', '{', '@']) && !value.contains("/*") && !value.contains("inherit")
 }
 
 /// How many numbers and commands there are, which is at least as many as there are corners, and the largest
@@ -561,12 +585,7 @@ fn numbers(text: &str) -> (u64, f64) {
     let mut rest = text;
 
     while let Some(first) = rest.chars().next() {
-        let length = if first == '#' {
-            // A colour...
-            rest[1..]
-                .find(|char: char| !char.is_ascii_alphanumeric())
-                .map_or(rest.len(), |end| end + 1)
-        } else if first.is_ascii_digit() || first == '.' {
+        let length = if first.is_ascii_digit() || first == '.' {
             let length = number_length(rest.as_bytes());
             count += 1;
             largest = largest.max(rest[..length].parse().unwrap_or(0.0));
@@ -603,12 +622,12 @@ fn number_length(text: &[u8]) -> usize {
     length
 }
 
-/// How long one round of dashes is, or nothing if the line isn't dashed.
-fn dashes(value: &str) -> Result<Option<f64>, String> {
-    let value = value.trim().trim_end_matches("!important").trim();
-
-    if matches!(value, "" | "none") {
-        return Ok(None);
+/// How long one round of dashes is. Nothing inside if the line isn't dashed, and nothing at all if it's not
+/// plain numbers.
+#[expect(clippy::option_option, reason = "a plain line is something else than an unknown one")]
+fn dashes(value: &str) -> Option<Option<f64>> {
+    if value == "none" {
+        return Some(None);
     }
 
     let lengths: Option<Vec<f64>> = value
@@ -616,214 +635,377 @@ fn dashes(value: &str) -> Result<Option<f64>, String> {
         .filter(|part| !part.is_empty())
         .map(|part| part.trim_end_matches("px").parse().ok())
         .collect();
-    let length: f64 = lengths
-        .ok_or("Give stroke-dasharray plain numbers, such as 4 2.")?
-        .iter()
-        .sum();
+    let length: f64 = lengths?.iter().sum();
 
     // Dashes of no length at all are a plain line...
-    Ok((length > 0.0).then_some(length))
+    Some((length > 0.0).then_some(length))
 }
 
-fn shorter(one: Option<f64>, other: Option<f64>) -> Option<f64> {
-    match (one, other) {
-        (Some(one), Some(other)) => Some(one.min(other)),
-        (one, other) => one.or(other),
+/// What an element and everything in it draw, as far as it can be counted.
+#[derive(Clone, Copy, Default)]
+struct Sum {
+    shapes: u64,
+    cost: u64,
+}
+
+enum State {
+    Counting,
+    Counted(Sum),
+}
+
+/// About how many shapes it comes to when everything that refers to something else draws it again, or why it
+/// can't be kept. It looks at each element once, whatever they stand for, and misses some that are slow.
+pub fn count(document: &Document) -> Result<u64, String> {
+    let nodes = || document.descendants().filter(Node::is_element);
+    let mut by_id = HashMap::new();
+
+    for node in nodes() {
+        // Browsers take the first one too...
+        if let Some(id) = node.attribute("id") {
+            by_id.entry(id).or_insert(node);
+        }
+    }
+
+    let links: HashMap<_, _> = nodes().map(|node| (node.id(), links_of(node, &by_id))).collect();
+    let root = document.root_element();
+    let mut states = HashMap::new();
+    // Not a function that calls itself, because a drawing can be very deep...
+    let mut open = vec![root];
+
+    while let Some(&node) = open.last() {
+        let children = || node.children().filter(Node::is_element);
+        let links = &links[&node.id()];
+
+        match states.get(&node.id()) {
+            Some(State::Counted(_)) => {
+                open.pop();
+            }
+            Some(State::Counting) => {
+                let counted = |node: Node| match states.get(&node.id()) {
+                    Some(State::Counted(sum)) => *sum,
+                    _ => Sum::default(),
+                };
+                let mut sum = Sum { shapes: 1, cost: 1 };
+                let inside = links.iter().filter(|(_, by)| *by == By::Use).map(|(target, _)| *target);
+
+                for part in children().chain(inside).map(counted) {
+                    sum.shapes = sum.shapes.saturating_add(part.shapes);
+                    sum.cost = sum.cost.saturating_add(part.cost);
+                }
+
+                for (target, by) in links {
+                    let each = match target.tag_name().name() {
+                        "filter" => target.children().filter(Node::is_element).count() as u64 * FILTER,
+                        "linearGradient" | "radialGradient" => 0,
+                        _ => counted(*target).cost,
+                    };
+                    let times = match by {
+                        By::Use => 0,
+                        By::Clip => 1,
+                        // Every shape in it inherits those...
+                        By::Marker | By::Gradient => sum.shapes,
+                    };
+
+                    sum.cost = sum.cost.saturating_add(each.saturating_mul(times));
+                }
+
+                states.insert(node.id(), State::Counted(sum));
+                open.pop();
+            }
+            None => {
+                states.insert(node.id(), State::Counting);
+
+                for next in children().chain(links.iter().map(|(target, _)| *target)) {
+                    match states.get(&next.id()) {
+                        Some(State::Counting) => {
+                            return Err(format!(
+                                "<{}> refers to something that it's part of itself, so it would never end.",
+                                node.tag_name().name()
+                            ));
+                        }
+                        Some(State::Counted(_)) => {}
+                        None => open.push(next),
+                    }
+                }
+            }
+        }
+    }
+
+    match states.get(&root.id()) {
+        Some(State::Counted(sum)) if sum.cost <= MOST => Ok(sum.cost),
+        _ => Err(format!(
+            "That's too much for a browser to draw: it comes to more than {MOST} shapes, counting every \
+             <use>, pattern, marker, mask and filter as often as it's drawn. Make it simpler."
+        )),
     }
 }
 
-/// How large a picture is that comes with the drawing. A small file can hold a huge one.
-fn pixels(address: &str) -> Result<u64, String> {
-    let refused = || {
-        format!(
-            "A picture in a drawing has to be a PNG, JPEG, GIF or WebP as data:image/png;base64, with up to {} \
-             megapixels.",
-            MAX_PIXELS / 1_000_000
-        )
-    };
-    let (_, encoded) = address.split_once(";base64,").ok_or_else(refused)?;
-    let encoded: String = encoded.chars().filter(|char| !char.is_ascii_whitespace()).collect();
-    let bytes = STANDARD.decode(encoded).map_err(|_| refused())?;
-    let (width, height) = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()
-        .and_then(|reader| reader.into_dimensions().ok())
-        .ok_or_else(refused)?;
-    let pixels = u64::from(width) * u64::from(height);
+/// What an element refers to, in its attributes and its `style`.
+fn links_of<'a, 'input>(
+    node: Node<'a, 'input>,
+    by_id: &HashMap<&str, Node<'a, 'input>>,
+) -> Vec<(Node<'a, 'input>, By)> {
+    let mut links = Vec::new();
+    let name = node.tag_name().name();
 
-    if pixels > MAX_PIXELS {
-        return Err(refused());
+    for attribute in node.attributes() {
+        let (key, value) = (attribute.name(), attribute.value());
+
+        // A link and what moves something name it without drawing it...
+        if key == "href" && !name.starts_with("animate") && !matches!(name, "a" | "set" | "mpath") {
+            links.extend(value.trim().strip_prefix('#').map(|id| (id, By::Use)));
+        }
+
+        for (before, after) in value.match_indices("url(").map(|(at, _)| value.split_at(at)) {
+            let id = after[4..].split(')').next().unwrap_or_default();
+            let property = if key == "style" {
+                before
+                    .rsplit(';')
+                    .next()
+                    .and_then(|part| part.split(':').next())
+                    .unwrap_or_default()
+            } else {
+                key
+            };
+            let by = match property.trim() {
+                "filter" | "mask" | "clip-path" => By::Clip,
+                _ => By::Gradient,
+            };
+
+            links.extend(id.trim().trim_matches(['"', '\'']).strip_prefix('#').map(|id| (id, by)));
+        }
     }
 
-    Ok(pixels)
+    links
+        .into_iter()
+        .filter_map(|(id, by)| Some((*by_id.get(id)?, by)))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fmt::Write;
     use std::time::{Duration, Instant};
 
     use super::*;
+
+    const FULL: &str = "<rect width='800' height='600'/>";
 
     fn svg(inside: &str) -> String {
         format!("<svg xmlns=\"{SVG}\" viewBox=\"0 0 800 600\">{inside}</svg>")
     }
 
-    fn cost(inside: &str) -> Result<u64, String> {
-        count(&Document::parse(&svg(inside)).expect("well-formed XML"))
+    fn many(count: usize, one: impl Fn(usize) -> String) -> String {
+        (0..count).fold(String::new(), |all, at| all + &one(at))
     }
 
-    /// Each one holds two of the one before.
-    fn doubled(levels: usize, one: impl Fn(usize) -> String) -> String {
-        (1..=levels).fold(String::new(), |all, level| all + &one(level))
+    /// Each group holds two of the one before.
+    fn doubled(levels: usize) -> String {
+        let groups = many(levels, |at| {
+            format!("<g id='a{}'><use href='#a{at}'/><use href='#a{at}'/></g>", at + 1)
+        });
+
+        format!("<path id='a0' d='M0 0h9'/>{groups}")
     }
 
     #[test]
-    fn a_drawing_costs_what_it_stands_for() {
-        let twice = |level: usize| {
-            let before = level - 1;
-            format!("<g id='a{level}'><use href='#a{before}'/><use href='#a{before}'/></g>")
+    fn what_nanos_usually_draw_shows_by_itself() {
+        let chart = format!(
+            "<title>Sales</title><style>.bar{{fill:#c2562b}} .axis, line{{stroke:#999;stroke-width:1}}
+             text{{font:600 12px 'Inter', sans-serif; fill:rgba(0, 0, 0, .7)}}</style>
+             <g stroke='#ddd' stroke-dasharray='4 4'>{}</g>{}",
+            many(6, |at| format!("<line x1='40' x2='760' y1='{0}' y2='{0}'/>", at * 90)),
+            many(24, |at| format!(
+                "<rect class='bar' x='{}' y='99' width='20' height='{at}' rx='3'/>
+                 <text x='{}' dy='.35em' text-anchor='middle'>{at}</text>",
+                at * 30,
+                at * 30
+            ))
+        );
+        let flowchart = format!(
+            "<defs><marker id='arrow' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='6' markerHeight='6'
+             orient='auto-start-reverse'><path d='M 0 0 L 10 5 L 0 10 z' fill='context-stroke'/></marker></defs>{}",
+            many(14, |at| format!(
+                "<g transform='translate({at} 9)'><rect width='120' height='44' rx='8' fill='#fff' stroke='#333'/>
+                 <text x='60' y='26' style='font-size:13px; font-weight:bold'>Step {at}</text></g>
+                 <path d='M 60 44 C 60 60, 80 70, 80 90' fill='none' stroke='#333' marker-end='url(#arrow)'/>"
+            ))
+        );
+        let logo = "<defs><linearGradient id='warm' x1='0' y1='0' x2='1' y2='1' gradientUnits='objectBoundingBox'>
+                    <stop offset='0%' stop-color='#ffb347'/><stop offset='100%' style='stop-color:#c2562b'/>
+                    </linearGradient><clipPath id='round'><circle cx='50' cy='50' r='50'/></clipPath>
+                    <symbol id='leaf' viewBox='0 0 9 9'><path d='M0 0q9 0 9 9' fill='url(#warm)'/></symbol></defs>
+                    <g clip-path='url(#round)' opacity='.9'><rect width='100%' height='100%' fill='url(#warm)'/>
+                    <use href='#leaf' x='9' width='20' height='20'/><use href='#leaf' x='40' width='20'/></g>";
+        let icon = "<g fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round'>
+                    <path d='M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6'/><circle cx='12' cy='12' r='10'/></g>";
+
+        for typical in [&chart, &flowchart, logo, icon] {
+            assert_eq!(Drawing::of(&svg(typical)), Drawing::Easy, "{typical}");
+        }
+    }
+
+    #[test]
+    fn whatever_draws_the_same_again_and_again_does_not() {
+        let pattern = |id: usize, inside: &str| {
+            format!("<pattern id='p{id}' width='790' height='590' patternUnits='userSpaceOnUse'>{inside}</pattern>")
         };
-        let uses = |levels| format!("<path id='a0' d='M0 0h9'/>{}", doubled(levels, twice));
+        let marker = |id: usize, inside: &str| format!("<marker id='m{id}'>{inside}</marker>");
+        let line = "<path d='M0 0h9h9h9h9h9v4'/>";
 
-        assert!(cost(&uses(3)).expect("few shapes") < 200);
-        assert!(cost(&uses(14)).expect_err("too many").contains("too much"));
-        assert!(cost(&uses(1_000)).expect_err("too many").contains("too much"));
-        assert_eq!(Drawing::of(&svg(&uses(3))), Drawing::Easy);
-        assert_eq!(Drawing::of(&svg(&uses(8))), Drawing::Slow);
-        assert_eq!(Drawing::of(&svg(&uses(26))), Drawing::TooMuch);
+        for hostile in [
+            doubled(8),
+            doubled(26),
+            doubled(1_000),
+            pattern(0, line)
+                + &many(9, |at| {
+                    let shapes = FULL.repeat(12);
+                    let fills = format!("<use fill='url(#p{at})' href='#g{at}'/>");
+                    format!("<g id='g{at}'>{shapes}</g>{}", pattern(at + 1, &fills))
+                })
+                + "<rect width='800' height='600' fill='url(#p9)'/>",
+            pattern(0, line)
+                + &many(17, |at| {
+                    format!("<g fill='url(#p{at})'>{}</g>", pattern(at + 1, &FULL.repeat(2)))
+                })
+                + "<rect width='800' height='600' fill='url(#p17)'/>",
+            marker(0, line)
+                + &many(12, |at| {
+                    format!("<g marker-mid='url(#m{at})'>{}</g>", marker(at + 1, line))
+                })
+                + "<path marker-mid='url(#m12)' d='M0 0h9h9v4'/>",
+            marker(0, line)
+                + &many(12, |at| {
+                    let uses = format!("<use marker-mid='url(#m{at})' href='#q{at}'/>");
+                    format!("<path id='q{at}' d='M0 0h9h9v4'/>{}", marker(at + 1, &uses))
+                })
+                + "<path marker-mid='url(#m12)' d='M0 0h9h9v4'/>",
+            marker(0, &line.repeat(9)) + &format!("<path marker-mid='url(#m0)' d='M0 0{}'/>", "h9".repeat(400)),
+            format!("<text id='t'><a>{}</a></text>", "words ".repeat(9_000))
+                + &many(300, |at| format!("<use href='#t' y='{at}'/>")),
+            format!("<text id='t'>{}</text>", "words ".repeat(900))
+                + &many(300, |at| format!("<use href='#t' y='{at}'/>")),
+            format!("<path id='v' d='M0 0{}'/>", "L9 9".repeat(3_000)) + &"<use href='#v'/>".repeat(100),
+            FULL.repeat(1_100),
+            format!("{}{FULL}{}", "<g opacity='.9'>".repeat(300), "</g>".repeat(300)),
+            format!(
+                "<style>g{{opacity:.9}}</style>{}{FULL}{}",
+                "<g>".repeat(300),
+                "</g>".repeat(300)
+            ),
+            format!("<clipPath id='c'>{line}</clipPath>") + &format!("<g clip-path='url(#c)'>{FULL}</g>").repeat(99),
+        ] {
+            assert!(parse(&svg(&hostile)).is_ok(), "{hostile}");
+            assert_ne!(
+                Drawing::of(&svg(&hostile)),
+                Drawing::Easy,
+                "{}",
+                &hostile[..hostile.len().min(300)]
+            );
+        }
     }
 
     #[test]
-    fn everything_that_is_drawn_more_than_once_counts() {
-        let full = "<rect width='800' height='600'";
-        let many = |count: usize, one: &str| one.repeat(count);
+    fn only_what_is_on_the_lists_shows_by_itself() {
+        let style = |css: &str| format!("<style>{css}</style><g><path d='M0 0h9'/><text>a</text></g>");
+        let shadows = "1px 3px 60px red,".repeat(1_000);
+
+        for unknown in [
+            style(&format!("text{{text-shadow:{shadows} 0 0 red}}")),
+            style("svg{background:radial-gradient(circle,#f01,#000)}"),
+            style("svg{box-shadow:inset 0 0 200px #f00}"),
+            style("g:not(z g a){fill:red}"),
+            style("g:has(path){fill:red}"),
+            style("g path{fill:red}"),
+            style("path:not(z~path+a){fill:red}"),
+            style("*{fill:red}"),
+            style("path{filter:blur(9px)}"),
+            style("path{f\\69lter:blur(9px)}"),
+            style("path{fill:var(--a)}"),
+            style("path{--a:red}"),
+            style("svg{animation:a 1s infinite}@keyframes a{to{fill:red}}"),
+            style("@import 'a.css';"),
+            style("/*'*/path{filter:blur(9px)}/*'*/"),
+            style(&"path{fill:red}".repeat(MAX_RULES + 1)),
+            format!("{FULL}<g style='mix-blend-mode:difference'>{FULL}</g>"),
+            "<g style='fill:red;filter:blur(9px)'/>".to_owned(),
+            "<g filter='url(#f)'/>".to_owned(),
+            "<g mask='url(#f)'/>".to_owned(),
+            "<g clip-path='inherit'/>".to_owned(),
+            "<g fill='url(#f) red'/>".to_owned(),
+            "<g fill='URL(#f)'/>".to_owned(),
+            "<g marker-end='url(#f)'/>".to_owned(),
+            "<g onload='alert(1)'/>".to_owned(),
+            "<filter id='f'><feTurbulence numOctaves='9999'/></filter>".to_owned(),
+            "<pattern id='p'/><rect width='9' height='9' fill='url(#p)'/>".to_owned(),
+            "<rect width='9' height='9'><animate attributeName='x' values='0;9' dur='1s'/></rect>".to_owned(),
+            "<image href='data:image/png;base64,AA=='/>".to_owned(),
+            "<foreignObject/>".to_owned(),
+            "<script>for(;;){}</script>".to_owned(),
+            format!("<svg>{FULL}</svg>"),
+            "<use href='https://example.com/a.svg#b'/>".to_owned(),
+            "<use href='#%61'/>".to_owned(),
+            "<linearGradient id='a' href='#b'/><linearGradient id='b'/>".to_owned(),
+            "<g id='a'/><g id='a'/>".to_owned(),
+            "<circle r='900em' stroke='red' stroke-dasharray='9'/>".to_owned(),
+            "<circle r='90' stroke='red' stroke-dasharray='.1em'/>".to_owned(),
+            "<circle r='90' pathLength='1e9' stroke='red' stroke-dasharray='1'/>".to_owned(),
+            "<circle r='9e9' stroke='red' stroke-dasharray='1'/>".to_owned(),
+            "<path d='M0 0L800 600' stroke='red' stroke-dasharray='.0001'/>".to_owned(),
+            "<circle r='300' stroke='red' stroke-width='600' stroke-dasharray='.02'/>".to_owned(),
+            "<path id='a' d='M0 0L800 600'/><g stroke-dasharray='.01'><use href='#a'/></g>".to_owned(),
+            "<g stroke-dasharray='.0001'><path d='M0 0L800 600' stroke='red'/></g>".to_owned(),
+            "<text xmlns='http://www.w3.org/1999/xhtml'>a</text>".to_owned(),
+            "<?xml-stylesheet href='data:text/css,a'?>".to_owned(),
+        ] {
+            assert!(parse(&svg(&unknown)).is_ok(), "{unknown}");
+            assert_ne!(
+                Drawing::of(&svg(&unknown)),
+                Drawing::Easy,
+                "{}",
+                &unknown[..unknown.len().min(300)]
+            );
+        }
+    }
+
+    #[test]
+    fn the_worst_ones_can_not_be_kept() {
+        let refused = |inside: &str| count(&parse(&svg(inside)).expect("well-formed XML")).is_err();
         let nested = |tag: &str, by: &str| {
-            let inner = format!("<{tag} id='a0'><path d='M0 0h9'/></{tag}>");
-            inner
-                + &doubled(14, |level| {
-                    let shape = format!("{full} {by}='url(#a{})'/>", level - 1);
-                    format!("<{tag} id='a{level}'>{shape}{shape}</{tag}>")
-                })
-                + &format!("{full} {by}='url(#a14)'/>")
+            let levels = many(20, |at| {
+                let shape = format!("<rect {by}='url(#a{at})'/>");
+                format!("<{tag} id='a{}'>{shape}{shape}</{tag}>", at + 1)
+            });
+
+            format!("<{tag} id='a0'><path d='M0 0h9'/></{tag}>{levels}<rect {by}='url(#a20)'/>")
         };
 
         for hostile in [
+            doubled(26),
+            doubled(1_000),
             nested("pattern", "fill"),
             nested("pattern", "style='x:1' stroke"),
             nested("mask", "mask"),
             nested("clipPath", "clip-path"),
             nested("marker", "marker-end"),
-            // Every shape in it inherits the pattern...
             format!(
-                "<pattern id='p'>{}</pattern><g fill='url(#p)'>{}</g>",
-                many(200, "<path d='M0 0h9'/>"),
-                many(200, "<path d='M0 0h9'/>")
+                "<filter id='f'>{}</filter><rect filter='url(#f)'/>",
+                "<feFlood/>".repeat(100)
             ),
-            format!(
-                "<pattern id='p'>{}</pattern><g style='FILL: URL( \"#p\" )'>{}</g>",
-                many(200, "<path d='M0 0h9'/>"),
-                many(200, "<path d='M0 0h9'/>")
-            ),
-            format!(
-                "<marker id='m'>{}</marker><path marker-mid='url(#m)' d='M0 0{}'/>",
-                many(50, "<path d='M0 0h9'/>"),
-                many(1_000, "L9 9")
-            ),
-            format!(
-                "<filter id='f'>{}</filter>{full} filter='url(#f)'/>",
-                many(100, "<feGaussianBlur stdDeviation='9'/>")
-            ),
-            many(100, &format!("{full} filter='blur(9px)'/>")),
-            many(100, &format!("{full} style='filter:blur(9px)'/>")),
-            many(1_000, "<g opacity='.5'>") + full + "/>" + &many(1_000, "</g>"),
-            format!(
-                "<style>g{{opacity:.9}}</style>{}{full}/>{}",
-                many(600, "<g>"),
-                many(600, "</g>")
-            ),
-            format!(
-                "<style>g{{opacity/**/:.9}}</style>{}{full}/>{}",
-                many(600, "<g>"),
-                many(600, "</g>")
-            ),
-            format!(
-                "<path id='v' d='M0 0{}'/>{}",
-                many(3_000, "L9 9"),
-                many(100, "<use href='#v'/>")
-            ),
-            many(20, "<path stroke-dasharray='.001' d='M0 0L800 600'/>"),
-            format!(
-                "<g stroke-dasharray='.001'>{}</g>",
-                many(20, "<path d='M0 0L800 600'/>")
-            ),
-            format!(
-                "<style>path{{stroke-dasharray:.001}}</style>{}",
-                many(20, "<path d='M0 0L800 600'/>")
-            ),
-            many(20, "<path pathLength='1e6' stroke-dasharray='1' d='M0 0L800 600'/>"),
+            "<g id='a'><use href='#a'/></g>".to_owned(),
+            "<pattern id='a'><path fill='url(#a)' d='M0 0h9'/></pattern><path fill='url(#a)'/>".to_owned(),
         ] {
-            assert!(cost(&hostile).is_err(), "{}", &hostile[..hostile.len().min(200)]);
+            assert!(refused(&hostile), "{}", &hostile[..hostile.len().min(300)]);
         }
+
+        assert!(!refused(&doubled(8)));
+        assert!(!refused("<rect id='a'><animate href='#a' attributeName='x'/></rect>"));
+        assert_eq!(Drawing::of(&svg(&doubled(26))), Drawing::TooMuch);
+        assert_eq!(Drawing::of(&svg(&doubled(8))), Drawing::Slow);
     }
 
     #[test]
-    fn nothing_hides_from_the_count() {
-        for wrong in [
-            "<g id='a'><use href='#a'/></g>",
-            "<pattern id='a'><path fill='url(#a)' d='M0 0h9'/></pattern><path fill='url(#a)'/>",
-            "<style>path{fill:url(#p)}</style><pattern id='p'/>",
-            "<style>path{f\\69lter:blur(9px)}</style>",
-            "<style>path{filter:blur(9px)}</style>",
-            "<style>@import 'a.css'</style>",
-            "<path style='--p:url(#p)'/>",
-            "<path style='fill:u\\72l(#p)'/>",
-            "<use href='#%61'/>",
-            "<use href='data:image/svg+xml,a#a'/>",
-            "<image href='data:image/svg+xml;base64,PHN2Zy8+'/>",
-            "<foreignObject/>",
-            "<style xmlns='http://www.w3.org/1999/xhtml'/>",
-            "<use href='#a'><set attributeName='href' to='#b'/></use>",
-            "<path><set attributeName='fill' to='url(#p)'/></path>",
-            "<set href='#a' attributeName='x' to='1'/>",
-            "<g mask='inherit'/>",
-            "<?xml-stylesheet href='data:text/css,a'?>",
-        ] {
-            assert!(cost(wrong).is_err(), "{wrong}");
-        }
-    }
-
-    #[test]
-    fn ordinary_drawings_are_easy() {
-        let cards = (0..12).fold(String::new(), |mut all, at| {
-            let _ = write!(
-                all,
-                "<g transform='translate({at} 0)'><rect class='card' width='90' height='60' rx='8'/>\
-                 <text x='9' y='20'>Step {at}</text><path stroke-dasharray='4 4' marker-end='url(#arrow)' \
-                 d='M90 30h30'/></g>"
-            );
-            all
-        });
-        let drawing = format!(
-            "<title>Steps</title><style>:root{{--ink:#123456}} .card{{fill:url(#warm);stroke:var(--ink)}} \
-             text{{font:600 14px sans-serif;opacity:.9}}</style><defs><linearGradient id='warm'>\
-             <stop offset='0' stop-color='#fff'/><stop offset='1'/></linearGradient><marker id='arrow'>\
-             <path d='M0 0L9 4L0 9z'/></marker><filter id='soft'><feDropShadow dx='0' dy='2'/></filter></defs>\
-             <g filter='url(#soft)'>{cards}</g><circle r='4'><animate attributeName='r' values='4;8;4' \
-             dur='2s'/></circle><a href='https://example.com'><text>More</text></a>"
-        );
-
-        assert!(cost(&drawing).expect("fine") <= EASY);
-    }
-
-    #[test]
-    fn counting_is_quick_whatever_it_stands_for() {
-        let links = (0..4_000).fold(String::new(), |mut all, at| {
-            let _ = write!(all, "<g id='a{at}'><use href='#a{}'/></g>", at + 1);
-            all
-        });
-        let deep = "<g>".repeat(25_000) + &"</g>".repeat(25_000);
-        let attributes = (0..20_000).fold(String::new(), |all, at| all + &format!(" a{at}=''"));
+    fn looking_at_one_is_quick_whatever_it_stands_for() {
+        let attributes = many(20_000, |at| format!(" a{at}=''"));
         let quotes = "font-family:'a';".repeat(200);
         assert!(parse(&svg(&format!("<style>{quotes}</style>"))).is_ok());
         let begun = Instant::now();
@@ -832,18 +1014,24 @@ mod tests {
         // An apostrophe in a comment hides nothing...
         assert!(parse(&svg(&format!("<!-- don't --><g{attributes}/>"))).is_err());
 
-        let _ = Drawing::of(&svg(&links));
-        let _ = Drawing::of(&svg(&deep));
-        let _ = Drawing::of(&svg(&"<path id='a' fill='url(#a)'/>".repeat(6_000)));
+        for long in [
+            many(4_000, |at| format!("<g id='a{at}'><use href='#a{}'/></g>", at + 1)),
+            many(990, |at| format!("<use id='a{at}' href='#b'/>")) + "<g id='b'/>",
+            "<g>".repeat(25_000) + &"</g>".repeat(25_000),
+            "<g>".repeat(900) + &"</g>".repeat(900),
+            "<path id='a' fill='url(#a)'/>".repeat(6_000),
+        ] {
+            let _ = Drawing::of(&svg(&long));
+        }
 
         assert!(begun.elapsed() < Duration::from_secs(20));
     }
 
     #[test]
     fn numbers_are_read_as_browsers_do() {
-        assert_eq!(numbers("M1.5.5-1e3 #999999 2"), (5, 1_000.0));
-        assert_eq!(dashes("4, 2px"), Ok(Some(6.0)));
-        assert_eq!(dashes("none"), Ok(None));
-        assert!(dashes("calc(1px)").is_err());
+        assert_eq!(numbers("M1.5.5-1e3 2"), (5, 1_000.0));
+        assert_eq!(dashes("4, 2px"), Some(Some(6.0)));
+        assert_eq!(dashes("none"), Some(None));
+        assert_eq!(dashes("calc(1px)"), None);
     }
 }

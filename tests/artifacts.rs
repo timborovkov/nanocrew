@@ -545,11 +545,12 @@ async fn a_drawing_that_would_freeze_a_browser_is_never_shown(app: Application) 
     let address = format!("/pages/{}", page.id);
     assert_eq!(open(&app, &user, &chat).await["pages"][0]["preview"], json!([]));
     assert_eq!(open(&app, &user, &address).await["shown"]["drawing"], "slow");
+    let link = share(&app, &user, &page, true).await?;
+    assert_eq!(props(&app.get(&link).await.assert_ok().text())["drawing"], "slow");
 
     // One from a backup or from before wasn't counted when it was saved...
     pages::change_source(&page, 1, None, Rewrite::Whole(CUP.to_owned()), false).await?;
     assert_eq!(open(&app, &user, &address).await["shown"]["drawing"], "easy");
-    let link = share(&app, &user, &page, true).await?;
     PageRevision::query()
         .filter(PageRevision::page_id.eq(page.id))
         .update()
