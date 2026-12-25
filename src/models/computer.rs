@@ -60,6 +60,8 @@ pub struct Computer {
     /// cleared away, or that was tried.
     #[default]
     pub may_have_left: bool,
+    /// Who connected it to their Tailscale network, for as long as it is.
+    pub tailnet_by: Option<u64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

@@ -32,6 +32,21 @@ ADD --checksum=sha256:dc79baf37de1cd59e48ea51176ab2e2f86822da14fc1f7aec7a9c5f679
 
 FROM gh-${TARGETARCH} AS gh
 
+FROM scratch AS tailscale-amd64
+ADD --checksum=sha256:c5913f5e0ffe507759df6bdc318c6668b808dd798dd48ccdb085403c3b702eb7 \
+    https://pkgs.tailscale.com/stable/tailscale_1.106.6_amd64.tgz /tailscale.tgz
+
+FROM scratch AS tailscale-arm64
+ADD --checksum=sha256:76acc25127c51ea02241030e996e986144d8b9e1097140bba84bd37853ed0c28 \
+    https://pkgs.tailscale.com/stable/tailscale_1.106.6_arm64.tgz /tailscale.tgz
+
+FROM tailscale-${TARGETARCH} AS tailscale-archive
+
+FROM debian:trixie-slim AS tailscale
+COPY --from=tailscale-archive /tailscale.tgz /
+RUN tar --extract --gzip --file /tailscale.tgz --strip-components 1 --no-same-owner --directory /usr/local/bin \
+        --wildcards '*/tailscale' '*/tailscaled'
+
 # As one archive of that commit, because GitHub sometimes sends busy networks something else for single files.
 FROM scratch AS nvm-archive
 ADD --checksum=sha256:d3dbb948b1bd2bef7311977300c28dcb2e3ea4449e8a34c0164af84832d0681c \
@@ -99,6 +114,16 @@ RUN useradd --create-home --uid 1001 --shell /bin/bash nano \
     && install --directory --mode 1777 /tmp/.X11-unix \
     && install --directory /usr/local/lib/nanocrew
 COPY --chmod=644 pipe.py /usr/local/lib/nanocrew/pipe.py
+
+# Only runs once someone connects it. It has a user of its own, so a nano can use the connection, but can't
+# read its key or change what it lets in.
+RUN useradd --create-home --uid 1003 --shell /usr/sbin/nologin tailscale \
+    && chmod 700 /home/tailscale \
+    && install --directory --owner tailscale --mode 755 /run/tailscale
+COPY --from=tailscale /usr/local/bin/tailscaled /usr/local/lib/nanocrew/tailscaled
+COPY --from=tailscale /usr/local/bin/tailscale /usr/local/bin/tailscale
+COPY --chmod=755 on-tailnet.sh /usr/local/lib/nanocrew/on-tailnet
+COPY --chmod=644 tailnet.conf /etc/ssh/ssh_config.d/nanocrew.conf
 COPY --chmod=755 browser.sh /usr/local/lib/nanocrew/chromium
 COPY --from=ports --chmod=644 /no_ports.so /usr/local/lib/nanocrew/no_ports.so
 

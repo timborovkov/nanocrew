@@ -79,6 +79,25 @@ Not every tool has a sign-in with a code. For one that opens a page instead, the
 
 This needs an image of `nanocrew-computer` from after commands and browser [were kept apart](#if-you-have-an-older-image). Build it again to get the tools above.
 
+## Your own machines and servers
+
+A nano can work on your other machines, for example over SSH. There are two ways, and both need [internet access](#internet-access).
+
+**A server with a public address.** Ask the nano to make an SSH key and show you the public half. Add that to `~/.ssh/authorized_keys` on the server, for a user made for the nano. The key stays on the nano's computer.
+
+**Machines that aren't open to the internet**, with [Tailscale](https://tailscale.com). It's off until you connect it, for each nano by itself.
+
+1. In Tailscale's [access rules](https://login.tailscale.com/admin/acls), add a tag such as `tag:nano`, and say which machines and ports it may reach. Many networks have a rule that lets every device reach every other. Change that one first, or the nano can reach everything.
+2. Make an [auth key](https://login.tailscale.com/admin/settings/keys) with that tag. Leave Reusable off, because it only has to work once.
+3. In the nano's Computer panel, press Connect under Tailscale and enter the key. Nanocrew doesn't keep it, and refuses one without a tag.
+4. Tell the nano what to do: "Look why the disk on `shop` is full." It still needs a way to log in there, with its public key as above or with [Tailscale SSH](https://tailscale.com/kb/1193/tailscale-ssh).
+
+The nano is a device of its own in your network. Nothing there can connect to its computer. `ssh`, `scp`, `rsync` and Git over SSH find your machines by name, and other programs can use the proxy at `socks5h://127.0.0.1:1055`. The nano's browser and its other tools for the web don't go through it.
+
+It stays connected when the computer slept, stopped or was replaced. It ends when you press Disconnect, reset the computer, switch [where computers run](places.md) or leave the space, and it isn't in backups. The device can stay in Tailscale's list after that. Remove it there. Before you connect one, read [what a nano can do with that](security.md#your-own-machines).
+
+This needs a newer image of `nanocrew-computer`. Build or download it again if Connect says so.
+
 ## A desktop
 
 The desktop is for you and the nano: its files, a terminal, a text editor, and LibreOffice for documents, tables and slides. If its model can look at pictures, the nano clicks, types and opens files there by itself, and you can watch. The image has everything `nanocrew-computer` has and is about 0.7 GB larger:
@@ -104,7 +123,7 @@ In a nano's Computer panel, press Desktop under the screen, then Open desktop. T
 
 ## When a computer is replaced
 
-A nano gets a new container when its image or one of the settings above changes, and once after some updates. That happens the next time it uses its computer. If a command is still running there or someone controls the screen, it waits for that, unless `SANDBOX_NETWORK` changed. Files in `/workspace` are kept, and so is the nano's home folder, with the tools it installed and what they're signed in to. With another image than ours, only `/workspace` is.
+A nano gets a new container when its image or one of the settings above changes, and once after some updates. That happens the next time it uses its computer. If a command is still running there or someone controls the screen, it waits for that, unless `SANDBOX_NETWORK` changed. Files in `/workspace` are kept, and so is the nano's home folder, with the tools it installed and what they're signed in to, and its connection to Tailscale. With another image than ours, only `/workspace` is.
 
 For a new image, it goes on with the old one while the new one downloads, and moves once nothing runs there any more, or after a day. Other settings count right away, and so does an image that [keeps commands and browser apart](#if-you-have-an-older-image) for the first time. A computer from before Nanocrew kept the home folder moves right away too.
 

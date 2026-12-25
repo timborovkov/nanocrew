@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use laravel::Error;
 use laravel::time::Timestamp;
 
-use super::docker::{browser_volume, home_volume, open_browser_volume};
+use super::docker::{browser_volume, home_volume, open_browser_volume, tailnet_volume};
 use crate::config::services::SandboxConfig;
 
 /// The volumes with nanos' files, for backups. It never asks the database which place nanos use, because a
@@ -199,12 +199,13 @@ impl Workspaces {
     }
 
     /// A nano's volumes. Only its workspace goes into backups, not what its browser and its tools are signed in to.
-    pub fn volumes(name: &str) -> [String; 4] {
+    pub fn volumes(name: &str) -> [String; 5] {
         [
             name.to_owned(),
             open_browser_volume(name),
             browser_volume(name),
             home_volume(name),
+            tailnet_volume(name),
         ]
     }
 
