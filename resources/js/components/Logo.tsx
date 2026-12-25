@@ -9,7 +9,7 @@ export function Mark({ className = 'size-4', label }: { className?: string; labe
             role={label ? 'img' : undefined}
             aria-label={label}
             aria-hidden={label ? undefined : true}
-            className={cn('shrink-0 fill-logo', className)}
+            className={cn('shrink-0 fill-foreground', className)}
         >
             <path d={MARK} />
         </svg>
@@ -25,7 +25,7 @@ export default function Logo({ className = 'h-8' }: { className?: string }) {
             aria-label="Nanocrew"
             className={cn('aspect-[822/160] shrink-0', className)}
         >
-            <path d={MARK} className="fill-logo" />
+            <path d={MARK} className="fill-foreground" />
             <path d={WORD} transform="translate(205 30)" className="fill-foreground" />
         </svg>
     );

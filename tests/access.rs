@@ -7,10 +7,10 @@ use app::actions::tasks::Change;
 use app::actions::{groups, invites, lists, members, spaces, tasks};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
-    ApprovalRule, Block, Can, Effect, FieldKind, GroupMessage, McpServer, Memory, ModelConnection, Nano, Page,
-    PagePicture, PageRevision, Passkey, Provider, PushSubscription, RecordsPart, RecordsView, Routine, RuleKind, Run,
-    Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart,
-    TaskStatus, TelegramAccount, Trigger, Upload, User,
+    ApprovalRule, Block, Can, Effect, FieldKind, GroupMessage, McpServer, Memory, ModelConnection, Nano, NanoPicture,
+    Page, PagePicture, PageRevision, Passkey, Provider, PushSubscription, RecordsPart, RecordsView, Routine, RuleKind,
+    Run, Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange,
+    TaskPart, TaskStatus, TelegramAccount, Trigger, Upload, User,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -69,6 +69,8 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /import", SignedIn),
     ("GET /nanos/{nano}", Members),
     ("PATCH /nanos/{nano}", Members),
+    ("POST /nanos/{nano}/picture", Members),
+    ("GET /nanos/{nano}/pictures/{picture}", Members),
     ("POST /nanos/{nano}/messages", Members),
     ("GET /nanos/{nano}/uploads/{upload}", Members),
     ("POST /nanos/{nano}/approvals", Members),
@@ -449,6 +451,13 @@ impl World {
             .filter(TaskChange::part.eq(TaskPart::Status))
             .first_or_fail()
             .await?;
+        create!(NanoPicture {
+            nano_id: nano.id,
+            key: format!("{PICTURE}{}", page.id),
+            media_type: "image/png",
+            image: vec![1_u8],
+        })
+        .await?;
         let memory = create!(Memory {
             space_id: space.id,
             nano_id: Some(nano.id),

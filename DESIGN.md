@@ -6,7 +6,8 @@ Read this before you build or change a screen. It describes what's there. Exact 
 
 Nanocrew is a place to talk with teammates, so a chat looks like a messenger and not like a control panel. What people wrote stands out. What a nano did is there for whoever wants to look, in one quiet line.
 
-- **Calm.** Warm greys, one orange, system fonts. The nanos' faces are the only picture on most screens.
+- **Each nano has a colour.** On its page everything is tinted in it, softly, so you know whose room you're in before you read a word. Everywhere else is plain grey, with black for the main button.
+- **Quick.** What someone does shows at once, before the server has answered, and moves to where it belongs.
 - **One thing to do.** Each screen has at most one filled button, for what people came to do.
 - **Space instead of lines.** Things belong together because they're close, not because there's a box round them.
 - **Honest.** A screen says what's happening, what it costs and what went wrong, in plain words.
@@ -17,24 +18,34 @@ Use them by role, with Tailwind's names, like `bg-card` or `text-muted-foregroun
 
 | Role                       | Light                | Dark                 | Use it for                                                                                                |
 | -------------------------- | -------------------- | -------------------- | --------------------------------------------------------------------------------------------------------- |
-| `background`, `foreground` | `#fefcfb`, `#201915` | `#13100e`, `#f0ece7` | The page and its text                                                                                     |
-| `card`                     | `#f8f5f1`            | `#1c1815`            | A list or a row that stands apart from the page                                                           |
-| `popover`                  | `#ffffff`            | `#221d1a`            | Menus and dialogs, over `overlay`                                                                         |
-| `sidebar`                  | `#f8f6f4`            | `#1a1512`            | The list of nanos                                                                                         |
-| `muted`, `accent`          | `#f1eeec`, `#eee9e6` | `#262220`, `#302b29` | Under the pointer, and what's chosen in a list                                                            |
-| `muted-foreground`         | `#675d56`            | `#b0a8a0`            | Hints, times, what a nano did                                                                             |
-| `faint-foreground`         | `#6d625b`            | `#a39992`            | Less than that, like the slashes in a path. No text is fainter                                            |
-| `primary`                  | `#bd4419`            | `#ee7e51`            | The one main button, a switch or box that's on, and how far something is                                  |
-| `secondary`                | `#e5e0dd`            | `#312d2a`            | Other buttons that need a surface                                                                         |
-| `link`, `ring`             | `#a73b15`, `#cf5423` | `#f6996f`, `#e77140` | Links, and the ring round what has the focus                                                              |
+| `background`, `foreground` | `#ffffff`, `#15171a` | `#0f1012`, `#f1f2f4` | The page and its text                                                                                     |
+| `card`                     | `#f6f7f9`            | `#17191c`            | A list or a row that stands apart from the page                                                           |
+| `popover`                  | `#ffffff`            | `#1d1f23`            | Menus and dialogs, over `overlay`, and where a message is written                                         |
+| `sidebar`                  | `#f4f5f7`            | `#16181b`            | The list of nanos                                                                                         |
+| `muted`, `accent`          | `#f0f1f4`, `#eaecef` | `#212428`, `#282b30` | Under the pointer, and what's chosen in a list                                                            |
+| `muted-foreground`         | `#565c65`            | `#a7adb6`            | Hints, times, what a nano did                                                                             |
+| `faint-foreground`         | `#5c626b`            | `#9ca2ac`            | Less than that, like the slashes in a path. No text is fainter                                            |
+| `primary`                  | `#15171a`            | `#f1f2f4`            | The one main button, a switch or box that's on, and how far something is                                  |
+| `secondary`                | `#e6e8ec`            | `#2b2e34`            | Other buttons that need a surface                                                                         |
+| `link`, `ring`             | `#3451c6`, `#6f7783` | `#a3b4ff`, `#8b93a0` | Links, and the ring round what has the focus                                                              |
 | `destructive`              | `#a8032f`            | `#f98a8f`            | Errors, and what can't be undone                                                                          |
 | `warning`                  | `#845800`            | `#eab358`            | What needs a look but isn't broken                                                                        |
 | `status-working`           | `#166b57`            | `#6ac9ad`            | Busy or fine right now                                                                                    |
 | `status-review`            | `#3e66b3`            | `#8eb1f1`            | Waiting for someone to look at it, only as the sign of a column                                           |
-| `border`, `input`          | `#e3ddd7`, `#cec5be` | `#362f2b`, `#504540` | A line that has to be there, and the edge of a field                                                      |
-| `chat-user`, `chat-nano`   | `#211d1b`, `#eceae8` | `#514c49`, `#282423` | Your bubbles, and a nano's                                                                                |
+| `border`, `input`          | `#e2e4e8`, `#c9cdd4` | `#2a2d32`, `#40454d` | A line that has to be there, and the edge of a field                                                      |
+| `chat-user`, `chat-nano`   | `#23262b`, `#eff1f4` | `#3e434c`, `#22252a` | Your bubbles, and a nano's                                                                                |
+| `logo-tile`                | `#ffffff`            | `#ffffff`            | Under the logo of another app                                                                             |
 | `series-1` to `series-6`   | see the file         | see the file         | Charts, in this order, which works with a colour deficiency. Faint, the ground behind a person's initials |
 | `code-…`                   | see the file         | see the file         | Code only                                                                                                 |
+
+### A nano's own colour
+
+Someone can pick any colour for a nano. `tint` in `lib/colors.ts` takes only its hue and how strong it is, and makes two shades that are equally light for every colour, `--lite` and `--deep`. So text stays readable whichever they picked.
+
+- The class `tinted` mixes the roles above from them. `AppLayout` puts it round everything on a nano's page, and the page for a new nano has it round its form. Components keep using the same names and need to know nothing about it.
+- A group, the settings, lists and everything else that isn't one nano's stay grey. In a group only each nano's bubbles have its colour (`tinted-words`).
+- Menus and dialogs stay grey too.
+- When you change a mix, check it with at least a dozen hues, and with a grey, in both themes.
 
 Colour never says something alone. A status also has a word or an icon.
 
@@ -57,44 +68,58 @@ Weight is `font-medium` for titles and names, and `font-semibold` for the two la
 ## Space, corners, lines
 
 - **Space** goes by Tailwind's steps of 4 px. Usual are `gap-2` between things that belong together, `space-y-4` between fields, and `space-y-8` between sections. Screens have `p-5`, or `p-8` from 768 px.
-- **Corners** come from `--radius`, 8 px. `rounded-lg` for buttons and fields, `rounded-xl` for cards and rows, `rounded-2xl` for bubbles. They're squarer than elsewhere, like the faces.
+- **Corners** come from `--radius`, 10 px. `rounded-lg` for buttons and fields, `rounded-xl` for cards and rows, `rounded-2xl` for bubbles. A face or a logo has 28% of its size.
 - **Lines** separate areas that scroll by themselves: the bar at the top, the sidebar, a panel. A list of rows can have one edge round it and a line between the rows. For all else, use space.
 - **Shadows** only lift what floats, like a menu or a chart's hint.
 
 ## Motion
 
-It shows where something came from, and is over in 100 to 200 ms. Menus and dialogs fade and grow a little, and a sheet slides in. A nano's face pulses while it works. Nothing moves just to be seen. With `prefers-reduced-motion`, nothing does: use `motion-safe:` for anything that repeats.
+It shows where something came from, or that someone is at work. `resources/css/motion.css` has all of it.
+
+- **What's new moves in, what was there stands still.** A sent message rises from the box it was written in, a reply grows from its nano's side. Both take 420 ms with `--spring`, which goes a little too far and settles. A chat that was just opened doesn't move.
+- **Things glide between places.** The ground under the chosen row in the sidebar moves to the next one, and a panel slides in from its side, with `--glide`.
+- **A nano at work is alive.** Its face breathes and looks around, or its pattern keeps changing, and the step it's on shimmers. It stops when the work does.
+- **Buttons give a little** when they're pressed, and a logo tilts under the pointer.
+- **Never wait for a movement.** Everything can be used while it moves. Menus and dialogs take 100 to 200 ms.
+- With `prefers-reduced-motion`, nothing moves. `app.css` sees to that for all of CSS. What JavaScript moves has to ask for itself.
+
+### While something loads
+
+- A page that takes longer than 150 ms shows its shape: `Loading`, from the address someone goes to. A quicker one just appears, because a flash of grey is worse than nothing.
+- The sidebar and the colours change at once, also before that. `useVisiting` says where someone is going.
+- The bar at the top is only for what someone changes or starts, and for pages without such a shape.
 
 ## Icons and faces
 
 - Icons come from `lucide-react`: `size-4` in a button, `size-3.5` in a line of a chat. An icon alone only works for what everyone knows, like closing or copying, and always has an `aria-label`. Otherwise add a word.
-- A nano's face is a `Glyph`: five by five squares, mirrored, the same each time for the same number. Its owner picks one of twelve faces and six colours. `GroupFace` shows several.
-- The six colours belong to the faces. Don't use them for anything else, or people look for a nano that isn't there.
+- A nano's face is a `Face`: a picture its owner uploaded, one of twelve drawn characters (`Character`), or a pattern of five by five squares, the same each time for the same number. It's always on a tile in the nano's colour with round corners. `GroupFace` shows several.
+- A character has three colours and no more: the light, the deep and the ink of its nano. A new one goes in `Character.tsx`, `lib/characters.ts` and `PICTURES` in `src/models/nano.rs`.
 - A column and a priority on the board of tasks have signs of seven by seven squares, in `tasks/signs.tsx`. Their colours are the ones for a status. The empty board shows them too, instead of the logo.
-- The logo comes from `resources/brand/`, in `components/Logo.tsx`: `Logo` where someone signs in, and `Mark` beside the name in the sidebar, on errors and on the first empty screen. Its orange is `fill-logo` (`--color-logo`), and nothing else has that colour. Never redraw it by hand: change the drawing there, and `bun run brand` makes the rest.
-- Next to its nano's name a face is decoration, so it's hidden from screen readers. Don't use photos, drawings or emojis in its place.
+- Next to its nano's name a face is decoration, so it's hidden from screen readers.
+- Another app has its logo, in `AppLogo`, wherever it's named: in the list of apps, on a card and on the line of a tool. The files are in `public/apps/`, from [Simple Icons](https://simpleicons.org). An app without one gets its first letter. A server's logo goes by its address, never by the name someone gave it, or a stranger's could pass for one people trust.
+- Our logo comes from `resources/brand/`, in `components/Logo.tsx`: `Logo` where someone signs in, and `Mark` beside the name in the sidebar, on errors and on the first empty screen. In the app it has the colour of the text, so it goes with every nano. The files for use elsewhere are black, or white on dark. Never redraw it by hand: change the drawing there, and `bun run brand` makes the rest.
 
 ## The parts, and when to use which
 
 Look here before you make one. Controls are in `components/ui/`, the others beside it.
 
-| You need                            | Use                                                                                          |
-| ----------------------------------- | -------------------------------------------------------------------------------------------- |
-| The main thing to do                | `Button`, once on a screen                                                                   |
-| Something else to do                | `Button` with `variant="outline"` or `secondary`, or `ghost` in a bar or a row               |
-| To delete something in a row        | `destructive-ghost`, which is quiet until pointed at                                         |
-| A question before something happens | `ConfirmButton`. Its text says what will happen or be lost. Only what can't be undone is red |
-| A field                             | `Field` round `Input`, `Textarea` or `Choice`. It ties the label, hint and error together    |
-| One of a few                        | `Choice`. With two that are on and off, `SwitchField`, which also says what it does          |
-| Several of a few                    | `Checkbox`                                                                                   |
-| More things to do with one item     | `DropdownMenu` on a button with three dots                                                   |
-| Something short to fill in          | `Dialog`                                                                                     |
-| Something to look at beside a chat  | `SidePanel`. It covers the screen below 1024 px                                              |
-| What went wrong                     | `Problem`, next to what caused it. It's read out at once                                     |
-| A state in a word or two            | `Badge`                                                                                      |
-| Something to copy                   | `CopyLine`                                                                                   |
-| To show that it's loading           | `Skeleton` where the shape is known, `Spinner` in a button, `Progress` if you know how far   |
-| A screen's bar                      | `PageHeader`, 56 px high, with the way back on a phone                                       |
+| You need                            | Use                                                                                                              |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| The main thing to do                | `Button`, once on a screen                                                                                       |
+| Something else to do                | `Button` with `variant="outline"` or `secondary`, or `ghost` in a bar or a row                                   |
+| To delete something in a row        | `destructive-ghost`, which is quiet until pointed at                                                             |
+| A question before something happens | `ConfirmButton`. Its text says what will happen or be lost. Only what can't be undone is red                     |
+| A field                             | `Field` round `Input`, `Textarea` or `Choice`. It ties the label, hint and error together                        |
+| One of a few                        | `Choice`. With two that are on and off, `SwitchField`, which also says what it does                              |
+| Several of a few                    | `Checkbox`                                                                                                       |
+| More things to do with one item     | `DropdownMenu` on a button with three dots                                                                       |
+| Something short to fill in          | `Dialog`                                                                                                         |
+| Something to look at beside a chat  | `SidePanel`. It covers the screen below 1024 px                                                                  |
+| What went wrong                     | `Problem`, next to what caused it. It's read out at once                                                         |
+| A state in a word or two            | `Badge`                                                                                                          |
+| Something to copy                   | `CopyLine`                                                                                                       |
+| To show that it's loading           | `Loading` for a page, `Skeleton` where the shape is known, `Spinner` in a button, `Progress` if you know how far |
+| A screen's bar                      | `PageHeader`, 56 px high, with the way back on a phone                                                           |
 
 ### A chat
 
@@ -109,7 +134,9 @@ Look here before you make one. Controls are in `components/ui/`, the others besi
 
 When the words of a link name another site than the one it goes to, that one follows in `text-label`, in brackets (`SiteOf`).
 
-The chat's column is 768 px wide at most, and a message 576 px, so lines stay readable. Your messages are dark and on the right, a nano's light and on the left. No shadows, and no colour beyond the faces, links, the main button, a status and code.
+The chat's column is 768 px wide at most, and a message 576 px, so lines stay readable. Your messages are on the right in the stronger colour, a nano's on the left on white. The last bubble of a row has a sharp corner at the side of whoever said it. A nano's face stands beside where its turn begins, except on a phone, which has no room for it.
+
+A sent message shows at once (`JustSent`), and the server's copy takes its place without a jump. Until a nano has something to show, its face says that it's thinking. No shadows, and no colour beyond the nano's own, links, a status, logos and code.
 
 ### A board
 
@@ -168,11 +195,12 @@ This comes from a screen that had all of it and was thrown away.
 - **A line round everything.** If all things have a border, none stands out. Start without, and add one where two things run into each other.
 - **Five columns squeezed next to each other.** At 200 px, titles break after two words. Show fewer, let them scroll, or make it a list.
 - **Form fields as a toolbar.** Five dropdowns above a list look like work to do. Show the one filter people use, and put the rest in a menu.
-- **A filled accent where nothing is the main action.** Orange says "press this". A label, a chosen tab or a count isn't something to press. The orange `Badge` for new tools in `connections/ServerTools.tsx` still breaks this, so don't copy it.
+- **A filled accent where nothing is the main action.** Black says "press this". A label, a chosen tab or a count isn't something to press. The filled `Badge` for new tools in `connections/ServerTools.tsx` still breaks this, so don't copy it.
 - **Pictures with made-up filler.** "Task 1, Task 2, Lorem ipsum" hides what breaks. Try a screen with real sentences, a long title, a name with an accent, nothing at all, and more than fits. Use the same for pictures in the docs and in a pull request.
 
 ## Before you're done
 
 - Both themes, at 1280 and 390 px, with little and with a lot in it
 - With the keyboard only, and on a plain `http` address
+- On a nano's page: with a yellow, a blue and a grey nano
 - Compare it with the chat. Is it as calm?

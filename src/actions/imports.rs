@@ -15,7 +15,7 @@ use crate::actions::nanos::Profile;
 use crate::actions::routines::{self, Starts};
 use crate::actions::skills::{self, Contents};
 use crate::actions::{groups, memories, nanos, spaces};
-use crate::models::{Color, Group, Nano, User};
+use crate::models::{Group, Nano, User};
 use crate::services::feed::Feed;
 use crate::services::imports::{self, File, Found, NewBot, NewGroup, NewRoutine, NewSkill, Source, free_name};
 
@@ -257,8 +257,9 @@ async fn make_one(
             name: bot.name.clone(),
             role: bot.role.clone(),
             job: bot.job.clone(),
-            color,
+            color: color.to_owned(),
             glyph,
+            picture: None,
         };
         let nano = nanos::hire_into(user, space_id, profile, conversation_id).await?;
         let mut to_do = bot.to_do.clone();
@@ -475,17 +476,10 @@ fn conversation_id(user: &User, space_id: u64, key: &str, bot: &str) -> String {
 }
 
 /// A face for each, so they're easy to tell apart.
-fn look(index: usize) -> (Color, u32) {
-    let colors = [
-        Color::Orange,
-        Color::Teal,
-        Color::Blue,
-        Color::Amber,
-        Color::Pink,
-        Color::Green,
-    ];
+fn look(index: usize) -> (&'static str, u32) {
+    const COLORS: [&str; 6] = ["#4a5fd0", "#0d7a64", "#c2356b", "#c98a1b", "#8b5cf6", "#74a83f"];
 
-    (colors[index % colors.len()], index as u32 + 1)
+    (COLORS[index % COLORS.len()], index as u32 + 1)
 }
 
 #[cfg(test)]

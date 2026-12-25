@@ -5,6 +5,7 @@ mod browser;
 #[expect(dead_code, reason = "most of it is for connections")]
 mod support;
 
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -16,7 +17,7 @@ use app::actions::skills::Contents;
 use app::actions::{chats, groups, invites, members, memories, pages, runs, spaces, starter_skills};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, ModelConnection, Nano, NanoChoice,
+    ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, ModelConnection, Nano, NanoChoice, NanoPicture,
     PushSubscription, Routine, RuleKind, Run, RunStatus, SignIn, Skill, Space, SpaceMember, TelegramAccount,
     TelegramBot, TelegramCode, ToolRule, Trigger, User,
 };
@@ -24,6 +25,7 @@ use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::login;
 use browser::{Browser, Unfinished};
+use image::{ImageFormat, RgbImage};
 use laravel::ai::{Agent, Reply};
 use laravel::auth::RememberToken;
 use laravel::cache;
@@ -85,7 +87,10 @@ async fn begin(browser: &Browser<'_>, method: &str, url: &str, body: &Value) -> 
 /// Send something that's all there while its sender is still logged in, and log them out before it can be
 /// saved.
 async fn send_and_log_out(browser: &Browser<'_>, method: &str, url: &str, body: &Value) -> laravel::Result<u16> {
-    let request = begin(browser, method, url, body).await;
+    finish_logged_out(begin(browser, method, url, body).await).await
+}
+
+async fn finish_logged_out(request: Unfinished) -> laravel::Result<u16> {
     let answer = db::transaction(async |_tx| {
         Device::query().delete().await?;
         let answer = tokio::spawn(request.finish());
@@ -145,6 +150,16 @@ async fn nothing_that_lets_something_in_is_saved_for_someone_who_is_logged_out_m
                 json!({ "approval_mode": "never" }),
             ),
             (
+                "PATCH",
+                format!("/nanos/{}", nano.id),
+                json!({ "color": "#12ab9f", "picture": "fox" }),
+            ),
+            (
+                "POST",
+                "/nanos".to_owned(),
+                json!({ "space_id": nano.space_id, "name": "Rex" }),
+            ),
+            (
                 "PUT",
                 format!("/settings/connections/{}/tools", server.id),
                 json!({ "tools": [{ "id": tool.id, "fingerprint": tool.fingerprint }], "rule": "allow" }),
@@ -177,12 +192,50 @@ async fn nothing_that_lets_something_in_is_saved_for_someone_who_is_logged_out_m
         assert_eq!(ApprovalRule::find_or_fail(rule.id).await?.effect, Effect::Ask);
         assert_ne!(User::find_or_fail(user.id).await?.approval_mode, ApprovalMode::Never);
         assert_eq!(NanoChoice::query().count().await?, 0);
+        assert_eq!(Nano::query().count().await?, 1);
+        let same = Nano::find_or_fail(nano.id).await?;
+        assert_eq!((same.color, same.picture), (nano.color, None));
         assert_ne!(McpTool::find_or_fail(tool.id).await?.rule, ToolRule::Allow);
         assert!(!McpServer::find_or_fail(server.id).await?.all_nanos);
         assert_eq!(PushSubscription::query().count().await?, 0);
         assert_eq!(TelegramCode::query().count().await?, 0);
 
         someone_here(app, &user, &all).await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn an_uploaded_face_is_not_saved_for_someone_who_is_logged_out_meanwhile() -> laravel::Result<()> {
+    let disk = OnDisk::new();
+    let app = disk.app();
+    app.command("migrate --force").await.assert_successful();
+    let app = &app;
+
+    app.scope(async || {
+        let user = User::factory().create().await?;
+        let nano = Nano::factory().of(&user).create().await?;
+        let url = format!("/nanos/{}/picture", nano.id);
+        let mut file = Cursor::new(Vec::new());
+        RgbImage::new(4, 4)
+            .write_to(&mut file, ImageFormat::Png)
+            .expect("a picture");
+        let file = file.into_inner();
+
+        let mut there = Browser::new(app);
+        there.log_in(&user).await;
+        let request = there.begin_upload(&url, "picture", &file).await;
+        assert_eq!(finish_logged_out(request).await?, 401);
+        assert_eq!(NanoPicture::query().count().await?, 0);
+        assert_eq!(Nano::find_or_fail(nano.id).await?.picture, None);
+
+        let mut here = Browser::new(app);
+        here.log_in(&user).await;
+        let request = here.begin_upload(&url, "picture", &file).await;
+        assert!(request.finish().await < 400);
+        assert_eq!(NanoPicture::query().count().await?, 1);
+
+        Ok(())
     })
     .await
 }

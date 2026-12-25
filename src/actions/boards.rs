@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use super::tasks::{Doer, kept_since};
 use crate::models::{
-    Byline, Color, Nano, Person, Role, Task, TaskChange, TaskComment, TaskPart, TaskPriority, TaskStatus, User,
+    Byline, Nano, Person, Role, Task, TaskChange, TaskComment, TaskPart, TaskPriority, TaskStatus, User,
 };
 
 /// How many tasks a column shows at first, and at most.
@@ -88,8 +88,10 @@ struct ShownDoer {
 
 #[derive(Debug, Serialize)]
 struct Face {
+    id: u64,
     glyph: u32,
-    color: Color,
+    color: String,
+    picture: Option<String>,
 }
 
 #[derive(db::FromRow)]
@@ -108,7 +110,8 @@ struct Row {
     person_name: Option<String>,
     nano_name: Option<String>,
     glyph: Option<u32>,
-    color: Option<Color>,
+    color: Option<String>,
+    picture: Option<String>,
     comments: u64,
     found: u64,
 }
@@ -123,7 +126,12 @@ impl Row {
         let nano = self.doer_nano_id.zip(self.nano_name).map(|(id, name)| ShownDoer {
             key: format!("nano-{id}"),
             name,
-            face: self.glyph.zip(self.color).map(|(glyph, color)| Face { glyph, color }),
+            face: self.glyph.zip(self.color).map(|(glyph, color)| Face {
+                id,
+                glyph,
+                color,
+                picture: self.picture,
+            }),
         });
 
         let gone = self.doer_name.map(|name| ShownDoer {
@@ -164,7 +172,7 @@ pub async fn load(space_id: u64, viewer: Viewer, look: &Look) -> laravel::Result
     let most = look.most.unwrap_or(SHOWN).clamp(1, MAX_SHOWN);
 
     let rows: Vec<Row> = db::query!(
-        "SELECT shown.*, users.name AS person_name, nanos.name AS nano_name, nanos.glyph, nanos.color,
+        "SELECT shown.*, users.name AS person_name, nanos.name AS nano_name, nanos.glyph, nanos.color, nanos.picture,
             (SELECT COUNT(*) FROM task_comments WHERE task_comments.task_id = shown.id) AS comments
         FROM (
             SELECT id, number, version, title, status, priority, due_on, maker_id, doer_id, doer_nano_id, doer_name,
@@ -345,7 +353,8 @@ pub async fn detail(space_id: u64, viewer: Viewer, number: u32) -> laravel::Resu
         doer_name: task.doer_name,
         person_name: person.map(|person| person.name),
         glyph: nano.as_ref().map(|nano| nano.glyph),
-        color: nano.as_ref().map(|nano| nano.color),
+        color: nano.as_ref().map(|nano| nano.color.clone()),
+        picture: nano.as_ref().and_then(|nano| nano.picture.clone()),
         nano_name: nano.map(|nano| nano.name),
         comments,
         found: 1,

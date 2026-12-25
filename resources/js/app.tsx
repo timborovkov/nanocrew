@@ -10,8 +10,10 @@ import { watchInstall } from '@/lib/install';
 import { watchConnection } from '@/lib/online';
 import { readRefusals } from '@/lib/refusals';
 import { resumeSharing } from '@/lib/share';
+import { tabTitle } from '@/lib/titles';
 import { watchVersion } from '@/lib/updates';
 import { guardTyping } from '@/lib/use-stay';
+import { showsWhatComes } from '@/lib/visiting';
 import { isForMembers, startWorker } from '@/lib/worker';
 
 readRefusals();
@@ -29,7 +31,14 @@ if (guardGoingBack()) {
     resumeSharing();
     void createInertiaApp({
         serverHead: true,
-        progress: { color: 'var(--primary)' },
+        title: (title, page) => tabTitle(title, page.url),
+        progress: { color: 'var(--foreground)' },
+        defaults: {
+            visitOptions: (href, { method = 'get' }) => ({
+                // Where the page itself shows what's coming, a bar on top would say it twice...
+                showProgress: method !== 'get' || !showsWhatComes(href),
+            }),
+        },
         layout: (name) => {
             const alone = ['Error', 'Invite', 'Pages/Shared'];
 

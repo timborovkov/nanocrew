@@ -28,11 +28,13 @@ pub struct Nano {
     pub role_by: Option<u64>,
     pub job_by: Option<u64>,
     pub introduction_by: Option<u64>,
-    #[default]
-    pub color: Color,
-    /// Which pattern its face is drawn from.
+    /// Like `#3aa58c`. Its chat gets its colours from this too.
+    pub color: String,
+    /// Which pattern its face is drawn from, while it has no picture.
     #[default]
     pub glyph: u32,
+    /// One of `PICTURES`, or the key of its `NanoPicture`.
+    pub picture: Option<String>,
     #[serde(skip)]
     pub conversation_id: String,
     #[serde(skip)]
@@ -47,16 +49,25 @@ pub struct Nano {
     pub creator: BelongsTo<User>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
-#[serde(rename_all = "snake_case")]
-pub enum Color {
-    #[default]
-    Orange,
-    Teal,
-    Blue,
-    Amber,
-    Pink,
-    Green,
+/// The colour of a nano nobody picked one for.
+pub const COLOR: &str = "#4a5fd0";
+
+/// The pictures there are to pick from. The page draws them, in `lib/characters.ts`.
+pub const PICTURES: [&str; 12] = [
+    "robot", "cat", "fox", "bear", "owl", "frog", "rabbit", "panda", "ghost", "octopus", "penguin", "alien",
+];
+
+/// A picture someone gave a nano, made anew by `actions::pictures`.
+#[model]
+pub struct NanoPicture {
+    pub id: u64,
+    pub nano_id: u64,
+    pub key: String,
+    pub media_type: String,
+    #[serde(skip)]
+    pub image: Vec<u8>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
@@ -162,6 +173,7 @@ impl NanoFactory {
             creator: User::factory(),
             name: fake.name(),
             job: "Keep the workspace tidy.",
+            color: COLOR,
             conversation_id: laravel::str::uuid7().to_string(),
             sandbox: format!("nanocrew-{}", laravel::str::uuid7()),
         })

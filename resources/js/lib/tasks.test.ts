@@ -103,13 +103,18 @@ test('whoever does it now stays in the list, even if they could not be picked', 
         { id: 1, name: 'Ann' },
         { id: 2, name: 'Ben' },
     ];
-    const nanos = [{ id: 2, name: 'Scout', glyph: 4, color: 'teal' as const }];
+    const nanos = [{ id: 2, name: 'Scout', glyph: 4, color: '#0d7a64', picture: 'fox' }];
     const archived = { key: 'nano-9', name: 'Old one', face: null };
 
     expect(doersOf(people, nanos, 1)).toEqual([
         { value: 'person-1', label: 'Ann (you)', name: 'Ann', face: null },
         { value: 'person-2', label: 'Ben', name: 'Ben', face: null },
-        { value: 'nano-2', label: 'Scout', name: 'Scout', face: { glyph: 4, color: 'teal' } },
+        {
+            value: 'nano-2',
+            label: 'Scout',
+            name: 'Scout',
+            face: { id: 2, glyph: 4, color: '#0d7a64', picture: 'fox' },
+        },
     ]);
     expect(doersOf(people, nanos, 1, archived).at(-1)).toEqual({
         value: 'nano-9',

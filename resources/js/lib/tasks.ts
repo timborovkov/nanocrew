@@ -1,5 +1,5 @@
 import { reveal } from '@/lib/reveal';
-import type { Color } from '@/lib/types';
+import type { Look as NanoLook } from '@/lib/types';
 
 export type TaskStatus = 'todo' | 'doing' | 'review' | 'done' | 'wont_do';
 export type TaskPriority = 'low' | 'normal' | 'high' | 'urgent';
@@ -27,7 +27,7 @@ export interface Doer {
     key: string;
     name: string;
     /** Only a nano has one. */
-    face: { glyph: number; color: Color } | null;
+    face: (NanoLook & { id: number }) | null;
 }
 
 export interface TaskCard {
@@ -309,10 +309,7 @@ interface Named {
     name: string;
 }
 
-interface NamedNano extends Named {
-    glyph: number;
-    color: Color;
-}
+type NamedNano = Named & NanoLook;
 
 export interface DoerOption extends Omit<Doer, 'key'> {
     value: string;
@@ -333,11 +330,11 @@ export function doersOf(
             name,
             face: null,
         })),
-        ...nanos.map(({ id, name, glyph, color }) => ({
+        ...nanos.map(({ id, name, glyph, color, picture }) => ({
             value: `nano-${id}`,
             label: reveal(name),
             name,
-            face: { glyph, color },
+            face: { id, glyph, color, picture },
         })),
     ];
 

@@ -12,10 +12,22 @@ interface Written {
     answers?: Answered;
 }
 
+/** A message that's shown in the chat from the moment it's sent. */
+export interface Outgoing extends Written {
+    kind: 'said';
+    key: 'outgoing';
+    /** When it was sent. */
+    at: string;
+    /** Their newest message before it, which tells when this one is there. */
+    after?: string;
+}
+
 /** The message someone is writing in one chat. */
 export interface MessageDraft extends Written {
     /** What's on its way to the server. It comes back here if it doesn't get there. */
     sending?: Written;
+    /** The same, until the chat has it and it has come to rest there. */
+    outgoing?: Outgoing;
     /** How many times files were added that aren't ready yet. */
     preparing: number;
     problem?: string;
@@ -97,12 +109,19 @@ export function shrinkAll(files: File[]): Promise<File[]> {
 }
 
 /** Move the draft out of the way of the next one while it's being sent. */
-export function startSending(chat: string): Written {
+export function startSending(chat: string, after?: string): Written {
     const { text, picks, mentions, answers } = readDraft(chat);
     const sending = { text, picks, mentions, answers };
 
     changeDraft(chat, () => ({
         sending,
+        outgoing: {
+            ...sending,
+            kind: 'said',
+            key: 'outgoing',
+            at: new Date().toISOString(),
+            after,
+        },
         text: '',
         picks: [],
         mentions: [],
@@ -114,8 +133,17 @@ export function startSending(chat: string): Written {
 }
 
 export function finishSending(chat: string): void {
-    readDraft(chat).sending?.picks.forEach(release);
     changeDraft(chat, () => ({ sending: undefined }));
+}
+
+/** The chat shows the message itself from now on. */
+export function land(chat: string, sent: Written): void {
+    sent.picks.forEach(release);
+    changeDraft(chat, ({ outgoing }) => ({
+        // Another one may have left since...
+        outgoing:
+            outgoing?.text === sent.text && outgoing.picks === sent.picks ? undefined : outgoing,
+    }));
 }
 
 /** Put a message that didn't arrive back, before anything written since. */
@@ -123,6 +151,7 @@ export function returnSending(chat: string, problem: string): void {
     changeDraft(chat, (draft) => ({
         ...inOne(draft),
         sending: undefined,
+        outgoing: undefined,
         picks: [...(draft.sending?.picks ?? []), ...draft.picks],
         problem,
     }));

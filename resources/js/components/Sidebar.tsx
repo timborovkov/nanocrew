@@ -11,9 +11,10 @@ import {
     SquareKanbanIcon,
     UsersIcon,
 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef } from 'react';
+import type { ReactNode, RefObject } from 'react';
 
-import Glyph from '@/components/Glyph';
+import Face from '@/components/Face';
 import GroupFace from '@/components/groups/GroupFace';
 import { Mark } from '@/components/Logo';
 import SpaceMenu from '@/components/spaces/SpaceMenu';
@@ -32,10 +33,16 @@ import { cn } from '@/lib/utils';
 
 const iconLink = cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'text-muted-foreground');
 
-export default function Sidebar({ className }: { className?: string }) {
-    const { props, url } = usePage<SharedProps>();
-    const path = url.split('?')[0];
-    const nanoId = path?.match(/^\/nanos\/(\d+)$/)?.[1];
+interface Props {
+    /** Where someone is, or already on their way to. */
+    path: string;
+    className?: string;
+}
+
+export default function Sidebar({ path, className }: Props) {
+    const { props } = usePage<SharedProps>();
+    const list = useRef<HTMLUListElement>(null);
+    const nanoId = path.match(/^\/nanos\/(\d+)$/)?.[1];
 
     return (
         <nav
@@ -81,7 +88,11 @@ export default function Sidebar({ className }: { className?: string }) {
             >
                 <SquareKanbanIcon className="size-4 text-muted-foreground" /> Tasks
             </Link>
-            <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
+            <ul
+                ref={list}
+                className="relative isolate min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-2"
+            >
+                <Glider list={list} path={path} />
                 {props.crew.map((member) => (
                     <li key={member.id}>
                         <Row member={member} selected={path === `/nanos/${member.id}`} />
@@ -126,8 +137,35 @@ export default function Sidebar({ className }: { className?: string }) {
     );
 }
 
+/** The ground under the row that's open. It glides to the next one, so the eye can follow. */
+function Glider({ list, path }: { list: RefObject<HTMLUListElement | null>; path: string }) {
+    const ground = useRef<HTMLLIElement>(null);
+
+    // On every render, because a new nano or a longer name can move the rows too...
+    useLayoutEffect(() => {
+        const row = list.current?.querySelector<HTMLElement>('[aria-current=page]');
+        const style = ground.current?.style;
+
+        if (row && style) {
+            style.translate = `0 ${row.offsetTop}px`;
+            style.height = `${row.offsetHeight}px`;
+        }
+
+        style?.setProperty('opacity', row ? '1' : '0');
+    });
+
+    return (
+        <li
+            ref={ground}
+            role="presentation"
+            data-path={path}
+            className="glider absolute inset-x-2 top-0 -z-10 rounded-xl bg-sidebar-accent opacity-0"
+        />
+    );
+}
+
 /** The nanos set aside, folded away until someone looks for one. */
-function Shelf({ nanos, path }: { nanos: Archived[]; path: string | undefined }) {
+function Shelf({ nanos, path }: { nanos: Archived[]; path: string }) {
     return (
         <details className="group/shelf shrink-0 px-2">
             <summary className="flex cursor-pointer list-none items-center gap-1 rounded-lg px-3 py-2 text-body-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
@@ -142,7 +180,7 @@ function Shelf({ nanos, path }: { nanos: Archived[]; path: string | undefined })
                             aria-current={path === `/nanos/${nano.id}` ? 'page' : undefined}
                             className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-3 py-1.5 outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-sidebar-accent"
                         >
-                            <Glyph seed={nano.glyph} color={nano.color} className="size-6" />
+                            <Face nano={nano} className="size-6" />
                             <span className="truncate text-body text-muted-foreground">
                                 {nano.name}
                             </span>
@@ -180,14 +218,7 @@ function Row({ member, selected }: { member: Member; selected: boolean }) {
         <RowLink
             href={`/nanos/${member.id}`}
             selected={selected}
-            face={
-                <Glyph
-                    seed={member.glyph}
-                    color={member.color}
-                    className="size-8"
-                    busy={member.status === 'working'}
-                />
-            }
+            face={<Face nano={member} className="size-10" busy={member.status === 'working'} />}
             name={member.name}
             at={member.at}
             status={member.status}
@@ -225,7 +256,7 @@ function RowLink({ href, selected, face, name, at, status, preview }: RowLinkPro
         <Link
             href={href}
             aria-current={selected ? 'page' : undefined}
-            className="flex items-center gap-3 rounded-lg px-2.5 py-2 outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-sidebar-accent"
+            className="flex items-center gap-3 rounded-xl px-2.5 py-2 outline-none not-aria-[current=page]:hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
         >
             {face}
             <span className="min-w-0 flex-1">

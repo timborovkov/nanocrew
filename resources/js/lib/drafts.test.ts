@@ -6,6 +6,7 @@ import {
     forgetDrafts,
     FILES_GONE,
     holdsFiles,
+    land,
     leaveDraft,
     readDraft,
     returnSending,
@@ -74,6 +75,33 @@ test('leaving keeps the text, and a message on its way', () => {
 
     returnSending('/nanos/5', 'No connection.');
     expect(names('/nanos/5')).toEqual(['sent.txt']);
+});
+
+test('a sent message shows until the chat has it', () => {
+    changeDraft('/nanos/20', () => ({ text: 'Sent' }));
+    const sent = startSending('/nanos/20', 'before');
+
+    expect(readDraft('/nanos/20').outgoing).toMatchObject({ text: 'Sent', after: 'before' });
+
+    finishSending('/nanos/20');
+    expect(readDraft('/nanos/20').outgoing).toBeDefined();
+
+    changeDraft('/nanos/20', () => ({ text: 'Another' }));
+    const next = startSending('/nanos/20', 'sent');
+    // The first one coming to rest doesn't take the second one away...
+    land('/nanos/20', sent);
+    expect(readDraft('/nanos/20').outgoing?.text).toBe('Another');
+
+    land('/nanos/20', next);
+    expect(readDraft('/nanos/20').outgoing).toBeUndefined();
+});
+
+test('a message that did not arrive no longer shows in the chat', () => {
+    changeDraft('/nanos/21', () => ({ text: 'Sent' }));
+    startSending('/nanos/21');
+    returnSending('/nanos/21', 'No connection.');
+
+    expect(readDraft('/nanos/21').outgoing).toBeUndefined();
 });
 
 test('picked mentions go with their message', () => {

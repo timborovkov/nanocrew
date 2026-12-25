@@ -21,7 +21,7 @@ export default function Login({ can_register, passkey_origin, sso }: Props) {
     const { problem } = usePage().flash;
 
     return (
-        <AuthPage title="Log in" tab="Log in to Nanocrew">
+        <AuthPage title="Log in">
             {typeof problem === 'string' && <Problem text={problem} className="text-body" />}
             {sso?.required && (
                 <>

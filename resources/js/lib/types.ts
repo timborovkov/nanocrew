@@ -221,22 +221,28 @@ export interface SkillBefore {
 
 export type Status = 'ready' | 'working' | 'waiting' | 'takeover';
 
-export type Color = 'orange' | 'teal' | 'blue' | 'amber' | 'pink' | 'green';
+/** How a nano looks. */
+export interface Look {
+    /** Like `#3aa58c`. */
+    color: string;
+    /** Which pattern its face is, while it has no picture. */
+    glyph: number;
+    /** The name of a drawn one, or the key of one someone gave it. */
+    picture: string | null;
+}
 
 /** One nano in the sidebar. */
-export interface Member {
+export interface Member extends Look {
     id: number;
     name: string;
     role: string;
-    color: Color;
-    glyph: number;
     status: Status;
     preview: string;
     at: string | null;
 }
 
 /** The parts of a nano that say who it is. */
-export type Face = Pick<Member, 'id' | 'name' | 'color' | 'glyph'>;
+export type Face = Pick<Member, 'id' | 'name' | keyof Look>;
 
 /** One group in the sidebar. */
 export interface ListedGroup {
@@ -253,7 +259,7 @@ export interface ListedGroup {
 /** One nano set aside. */
 export type Archived = Face;
 
-export interface Nano {
+export interface Nano extends Look {
     id: number;
     name: string;
     role: string;
@@ -261,8 +267,6 @@ export interface Nano {
     job: string;
     /** How other nanos see it, in one line. */
     introduction: string;
-    color: Color;
-    glyph: number;
     /** When it asks first, or null to follow the account. */
     approval_mode: ApprovalMode | null;
     /** What you hear while you're not looking. */

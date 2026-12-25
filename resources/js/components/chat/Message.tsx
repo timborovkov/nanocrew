@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import MessageActions from '@/components/chat/MessageActions';
+import { tint } from '@/lib/colors';
 import { messageId } from '@/lib/jump';
 import { cn } from '@/lib/utils';
 
@@ -21,6 +22,12 @@ interface Props {
     quote?: ReactNode;
     /** Under the message, such as whether it was read. */
     note?: string;
+    /** Says its note only once it has lasted, because it's often over at once. */
+    noteLater?: boolean;
+    /** Whether it just came, so it moves into its place. */
+    isNew?: boolean;
+    /** The colour of the nano that says it, where there are several. */
+    color?: string;
     /** Left out where it can't be answered. */
     onReply?: () => void;
     /** One or more elements with the class `bubble`. */
@@ -40,6 +47,9 @@ export default function Message({
     heading,
     quote,
     note,
+    noteLater = false,
+    isNew = false,
+    color,
     onReply,
     children,
 }: Props) {
@@ -52,7 +62,13 @@ export default function Message({
             aria-label={label ?? (isOwn ? 'Your message' : 'Nano’s message')}
             data-from={from}
             data-first={first || undefined}
-            className={cn('chat-message group/message', isOwn && 'self-end')}
+            data-enter={isNew || undefined}
+            style={color ? tint(color) : undefined}
+            className={cn(
+                'chat-message group/message',
+                isOwn && 'self-end',
+                color && 'tinted-words',
+            )}
         >
             {heading && (
                 <p
@@ -74,6 +90,7 @@ export default function Message({
                     className={cn(
                         'mt-1 px-1 text-label wrap-anywhere text-muted-foreground',
                         isOwn && 'text-right',
+                        noteLater && 'after-a-while',
                     )}
                 >
                     {note}

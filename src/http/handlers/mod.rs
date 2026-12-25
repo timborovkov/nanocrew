@@ -34,6 +34,7 @@ pub mod memories;
 pub mod messages;
 pub mod model_choices;
 pub mod model_connections;
+pub mod nano_pictures;
 pub mod nanos;
 pub mod notifications;
 pub mod old_files;

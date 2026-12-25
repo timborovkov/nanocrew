@@ -3,7 +3,9 @@ import { PlugIcon } from 'lucide-react';
 
 import ChatCard from '@/components/chat/ChatCard';
 import ToolLine from '@/components/chat/ToolLine';
+import AppLogo from '@/components/connections/AppLogo';
 import { Button } from '@/components/ui/button';
+import { logoOf } from '@/lib/appLogos';
 import { connectAddress, connectionTo } from '@/lib/offers';
 import type { Offer } from '@/lib/offers';
 import { reveal } from '@/lib/reveal';
@@ -25,6 +27,7 @@ export default function OfferCard({ nanoId, offer, services }: Props) {
         return (
             <ToolLine
                 icon={PlugIcon}
+                logo={logoOf(connection.app)}
                 title={`${name} is connected`}
                 status={
                     <Link
@@ -43,6 +46,7 @@ export default function OfferCard({ nanoId, offer, services }: Props) {
         <ChatCard
             label={`Connect ${offer.name}`}
             title={`Connect ${offer.name}`}
+            logo={<AppLogo app={offer.app} name={offer.name} />}
             actions={
                 <Button
                     nativeButton={false}

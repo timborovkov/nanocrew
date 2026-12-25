@@ -3,6 +3,7 @@
 @import './tokens.css';
 @import './app-screen.css';
 @import './chat.css';
+@import './motion.css';
 @import './pages.css';
 
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
@@ -40,7 +41,7 @@
     --color-code-type: var(--code-type);
     --color-code-attribute: var(--code-attribute);
     --color-code-removed: var(--code-removed);
-    --color-logo: var(--logo);
+    --color-logo-tile: var(--logo-tile);
     --color-link: var(--link);
     --color-destructive: var(--destructive);
     --color-warning: var(--warning);

@@ -1,55 +1,62 @@
-import type { Color } from '@/lib/types';
+import type { Look } from '@/lib/types';
 
-export interface Profile {
+export interface Profile extends Look {
     name: string;
     role: string;
     job: string;
-    color: Color;
-    glyph: number;
 }
 
 /** Starting points for a new nano. All of it can be edited before and after. */
 export const STARTERS: [Profile, ...Profile[]] = [
-    { name: '', role: '', job: '', color: 'orange', glyph: 1 },
+    { name: '', role: '', job: '', color: '#4a5fd0', glyph: 1, picture: 'robot' },
     {
         name: 'Pip',
         role: 'Note keeper',
         job: 'Turn my rough notes into tidy Markdown files in /workspace/notes, one file per topic.\n\nAdd to a file that already covers the topic instead of starting a new one. Keep my wording where it matters, and tell me which files you changed.',
-        color: 'teal',
+        color: '#0d7a64',
         glyph: 2,
+        picture: 'owl',
     },
     {
         name: 'Quill',
         role: 'Editor',
         job: 'Edit what I paste so it reads clearly.\n\nKeep my meaning and my tone. Cut what isn’t needed, prefer short sentences, and never add facts. Give me the edited text first, then the changes worth knowing about.',
-        color: 'pink',
+        color: '#c2356b',
         glyph: 5,
+        picture: 'cat',
     },
     {
         name: 'Bolt',
         role: 'Coder',
         job: 'Write and fix small scripts and programs in /workspace.\n\nRead what’s there before you change it. Keep changes small, run the code to check that it works, and tell me what you ran and what you couldn’t check.',
-        color: 'blue',
+        color: '#8b5cf6',
         glyph: 9,
+        picture: 'octopus',
     },
     {
         name: 'Juno',
         role: 'Planner',
         job: 'Help me plan my week.\n\nKeep my open tasks in /workspace/tasks.md. When I mention something I need to do, add it. When I ask what’s next, give me the three things that matter most and why.',
-        color: 'amber',
+        color: '#c98a1b',
         glyph: 11,
+        picture: 'fox',
     },
 ];
 
+const LOOK = ['color', 'glyph', 'picture'] as const;
+
 /** Move to another starting point, but keep every part they already wrote themselves. */
 export function switchStarter(current: Profile, from: Profile, to: Profile): Profile {
-    const lookKept = current.color !== from.color || current.glyph !== from.glyph;
+    const lookKept = LOOK.some((part) => current[part] !== from[part]);
+
+    const { color, glyph, picture } = lookKept ? current : to;
 
     return {
         name: current.name === from.name ? to.name : current.name,
         role: current.role === from.role ? to.role : current.role,
         job: current.job === from.job ? to.job : current.job,
-        color: lookKept ? current.color : to.color,
-        glyph: lookKept ? current.glyph : to.glyph,
+        color,
+        glyph,
+        picture,
     };
 }

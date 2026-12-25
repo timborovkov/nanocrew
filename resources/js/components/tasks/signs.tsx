@@ -1,4 +1,4 @@
-import Glyph from '@/components/Glyph';
+import NanoFace from '@/components/Face';
 import { reveal } from '@/lib/reveal';
 import type { Doer, TaskPriority, TaskStatus } from '@/lib/tasks';
 import { cn } from '@/lib/utils';
@@ -89,14 +89,14 @@ const TINTS = [
     'fill-(--series-6)/20',
 ];
 
-/** A nano has its pixels. A person has their initials in a circle, always in the same colour. */
+/** A nano has its own face. A person has their initials in a circle, always in the same colour. */
 export function Face({
     name,
     face,
     className = 'size-5',
 }: Pick<Doer, 'name' | 'face'> & { className?: string }) {
     if (face) {
-        return <Glyph seed={face.glyph} color={face.color} className={className} />;
+        return <NanoFace nano={face} className={className} />;
     }
 
     const words = reveal(name).trim().split(/\s+/);
