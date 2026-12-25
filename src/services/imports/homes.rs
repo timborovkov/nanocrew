@@ -14,6 +14,7 @@ use super::documents::{Count, MAX_BYTES, MAX_VALUES, decode};
 use super::raw::{Bot, Routine, Skill, Start};
 use super::{File, MAX_BOTS, Skipped, Source, TOO_MANY, TOO_SLOW};
 use crate::actions::skill_imports::read_manifest;
+use crate::services::hidden;
 use crate::services::tarball::{self, MAX_PATH};
 use crate::services::zip::{LINK, Zip, is_zip};
 
@@ -532,6 +533,11 @@ impl Agent {
         }
 
         folders
+    }
+
+    /// Whether it's in the folder that has what all agents share, and not only one that goes with it.
+    fn is_inside(&self) -> bool {
+        self.folder.starts_with(&self.home)
     }
 
     /// Whether it's the one OpenClaw starts with.
@@ -1462,14 +1468,14 @@ fn give_jobs(homes: &Homes, files: &Files, bots: &mut [Bot], values: &mut usize,
                     .min_by_key(|at| {
                         let agent = &homes.agents[**at];
 
-                        (agent.is_apart, agent.id != "main")
+                        (!agent.is_inside(), agent.id != "main")
                     })
                     .copied()
             })
             .collect();
         let stray = stray(homes, &here, &ids, &whose);
 
-        if let Some((at, id)) = stray.filter(|(at, id)| *id != "main" || homes.agents[*at].is_apart) {
+        if let Some((at, id)) = stray {
             bots[at].to_do.push(format!(
                 "Its routines were for “{id}” there. Check that they’re meant for this one."
             ));
@@ -1487,6 +1493,7 @@ fn give_jobs(homes: &Homes, files: &Files, bots: &mut [Bot], values: &mut usize,
                 .iter()
                 .copied()
                 .filter(|at| homes.agents[*at].is_apart && !whose.contains(&Some(*at)))
+                .filter(|at| stray.is_none_or(|(stray, _)| stray != *at))
                 .collect();
 
             if !others.is_empty() {
@@ -1498,7 +1505,9 @@ fn give_jobs(homes: &Homes, files: &Files, bots: &mut [Bot], values: &mut usize,
             }
 
             for at in others {
-                let name = bots[main].name.clone();
+                let folder = homes.agents[main].folder.trim_end_matches('/');
+                let is_same = hidden::strip(&bots[main].name).trim() == hidden::strip(&bots[at].name).trim();
+                let name = if is_same { folder } else { &bots[main].name }.to_owned();
                 bots[at].to_do.push(format!(
                     "It isn’t clear if the routines for “main” are for this one. They come over with “{name}”. Check \
                      where they belong."
