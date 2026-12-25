@@ -47,6 +47,13 @@ const MAX_IN_VAIN: usize = 3;
 const MAX_ATTEMPTS: u32 = 7;
 const FIRST_PAUSE_SECONDS: i64 = 30;
 
+/// How long a mail waits at most for a key that nobody answers for. One that needs the same key as many
+/// others may never have a try of its own.
+const MAX_KEY_WAIT: SignedDuration = SignedDuration::from_hours(1);
+
+/// How many failures make a mail the first to go when there are too many. Below that, it may well be theirs.
+const GIVEN_UP_AFTER: u32 = 3;
+
 /// How many batches one round looks through before it handles what's there.
 const MAX_BATCHES: usize = 20;
 
@@ -277,22 +284,50 @@ async fn keep_one(mailbox: &Mailbox, listed: &Listed) -> laravel::Result<()> {
 }
 
 /// Make room for a new mail: the one that failed most often is the least likely to be theirs, and of
-/// several the last that came. Returns false if none failed yet.
+/// several the last that came. What failed for one that needs the same key counts too, as that was only
+/// tried once for all of them. Returns false if none failed often enough.
 async fn give_one_up(account: &MailAccount) -> laravel::Result<bool> {
     let failed = IncomingMail::query()
         .filter(IncomingMail::mail_account_id.eq(Some(account.id)))
         .filter(IncomingMail::handled.eq(false))
         .filter(IncomingMail::holds_others.eq(false))
         .filter(IncomingMail::attempts.gt(0_u32))
-        .order_by(IncomingMail::attempts.desc())
+        .get()
+        .await?;
+    let mut of_key: HashMap<&str, u32> = HashMap::new();
+
+    for mail in &failed {
+        if let Some(key) = &mail.silent_key {
+            *of_key.entry(key).or_default() += mail.attempts;
+        }
+    }
+
+    let failures = |mail: &IncomingMail| {
+        let key = mail.silent_key.as_deref().and_then(|key| of_key.get(key));
+
+        key.copied().unwrap_or(mail.attempts)
+    };
+    let Some(worst) = failed.iter().max_by_key(|mail| (failures(mail), mail.id)) else {
+        return Ok(false);
+    };
+
+    if failures(worst) < GIVEN_UP_AFTER {
+        return Ok(false);
+    }
+
+    let Some(key) = &worst.silent_key else {
+        return mark(worst).await;
+    };
+    let last = IncomingMail::query()
+        .filter(IncomingMail::mail_account_id.eq(Some(account.id)))
+        .filter(IncomingMail::handled.eq(false))
+        .filter(IncomingMail::holds_others.eq(false))
+        .filter(IncomingMail::silent_key.eq(Some(key.clone())))
         .order_by(IncomingMail::id.desc())
         .first()
         .await?;
 
-    match failed {
-        Some(mail) => mark(&mail).await,
-        None => Ok(false),
-    }
+    mark(last.as_ref().unwrap_or(worst)).await
 }
 
 /// The names of keys, looked up for one round. One that nobody answered for isn't asked about again in it.
@@ -300,6 +335,8 @@ struct Lookups<'a> {
     room: &'a Mailroom,
     silent: Mutex<HashSet<String>>,
     in_vain: AtomicUsize,
+    /// The last name that a mail needed and nobody answered for.
+    missed: Mutex<Option<String>>,
 }
 
 impl<'a> Lookups<'a> {
@@ -308,11 +345,21 @@ impl<'a> Lookups<'a> {
             room,
             silent: Mutex::default(),
             in_vain: AtomicUsize::new(0),
+            missed: Mutex::default(),
         }
     }
 
     fn silent(&self) -> MutexGuard<'_, HashSet<String>> {
         self.silent.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The name that the mail before this call missed, if any.
+    fn take_missed(&self) -> Option<String> {
+        self.missed.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+
+    fn miss(&self, name: &str) {
+        *self.missed.lock().unwrap_or_else(PoisonError::into_inner) = Some(name.to_owned());
     }
 
     /// How many names were asked about without an answer.
@@ -324,6 +371,8 @@ impl<'a> Lookups<'a> {
 impl Dns for Lookups<'_> {
     async fn txt(&self, name: &str) -> Result<Vec<String>, Unreachable> {
         if self.silent().contains(name) {
+            self.miss(name);
+
             return Err(Unreachable);
         }
 
@@ -336,6 +385,7 @@ impl Dns for Lookups<'_> {
             self.in_vain.fetch_sub(1, Ordering::Relaxed);
         } else {
             self.silent().insert(name.to_owned());
+            self.miss(name);
         }
 
         found
@@ -398,8 +448,8 @@ async fn handle(room: &Mailroom, mailbox: &Mailbox, login: &Login) -> laravel::R
             let was_in_vain = match take(room, &names, mailbox, login, &mail).await {
                 Ok(Took::Done) => false,
                 // It may not be theirs at all, so it can't hold up what is...
-                Ok(Took::Unclear { was_asked }) => {
-                    put_off(&mail, NO_KEY_NOW, false).await?;
+                Ok(Took::Unclear { was_asked, key }) => {
+                    wait_for_key(&mail, key, was_asked).await?;
 
                     was_asked
                 }
@@ -447,6 +497,8 @@ enum Took {
     /// round, nobody was asked.
     Unclear {
         was_asked: bool,
+        /// The name of the key that nobody answered for.
+        key: Option<String>,
     },
     /// It's proven to be theirs, and then something went wrong. What they sent later waits for it.
     Stuck,
@@ -488,6 +540,7 @@ async fn take(
     // The server's clock can be behind, but it was here at the latest when we saw it...
     let received = received.max(row.created_at);
     let asked_before = names.in_vain();
+    names.take_missed();
     let verdict = verify::sender(&mail, names, received).await;
 
     let judged = match judge(mailbox, &whose, &mail, verdict) {
@@ -511,6 +564,7 @@ async fn take(
         Judged::Refused(why, proof) => close(row, &whose, Some(&why), proof.as_deref()).await,
         Judged::Unclear => Ok(Took::Unclear {
             was_asked: names.in_vain() > asked_before,
+            key: names.take_missed(),
         }),
     };
 
@@ -688,20 +742,47 @@ fn not_passed_on(why: &str) -> String {
 /// Try again later, or give up after a few times.
 async fn put_off(row: &IncomingMail, why: &'static str, holds_others: bool) -> laravel::Result<()> {
     if row.attempts + 1 >= MAX_ATTEMPTS {
-        return match whose(row).await? {
-            Some(whose) => refuse(row, &whose, why).await.map(|_| ()),
-            None => mark(row).await.map(|_| ()),
-        };
+        return give_up(row, why).await;
     }
 
     update!(IncomingMail::query().filter(IncomingMail::id.eq(row.id)) {
         attempts: row.attempts + 1,
         holds_others: holds_others,
+        silent_key: None::<String>,
         not_before: Some(laravel::now().timestamp() + SignedDuration::from_secs(FIRST_PAUSE_SECONDS << row.attempts)),
     })
     .await?;
 
     Ok(())
+}
+
+/// Try again later, because nobody answered for the key it needs. If that was asked for another mail, it's no
+/// failure of this one.
+async fn wait_for_key(row: &IncomingMail, key: Option<String>, was_asked: bool) -> laravel::Result<()> {
+    let now = laravel::now().timestamp();
+    let was_put_off = row.not_before.is_some();
+    let attempts = row.attempts + u32::from(was_asked);
+
+    if attempts >= MAX_ATTEMPTS || (was_put_off && row.created_at < now - MAX_KEY_WAIT) {
+        return give_up(row, NO_KEY_NOW).await;
+    }
+
+    update!(IncomingMail::query().filter(IncomingMail::id.eq(row.id)) {
+        attempts: attempts,
+        holds_others: false,
+        silent_key: key,
+        not_before: Some(now + SignedDuration::from_secs(FIRST_PAUSE_SECONDS << row.attempts)),
+    })
+    .await?;
+
+    Ok(())
+}
+
+async fn give_up(row: &IncomingMail, why: &'static str) -> laravel::Result<()> {
+    match whose(row).await? {
+        Some(whose) => refuse(row, &whose, why).await.map(drop),
+        None => mark(row).await.map(drop),
+    }
 }
 
 /// Send the second code to whoever proved that the first came from them.
