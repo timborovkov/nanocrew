@@ -7,6 +7,7 @@ use crate::actions::connections::{self, NewServer};
 use crate::actions::devices::Login;
 use crate::actions::sign_ins::{self, Failed, Purpose, TypedClient};
 use crate::http::handlers::connections::{self as pages, no_way_in, refused};
+use crate::http::handlers::managed_apps;
 use crate::models::{McpServer, McpServerPolicy, ServerKind, SignIn, User};
 use crate::services::addresses::Address;
 use crate::services::mcp::Credential;
@@ -42,6 +43,10 @@ pub async fn store(
     let address = connections::read_address(user.id, &mcp_server.address)
         .await?
         .map_err(|reason| refused("secret", reason))?;
+
+    if mcp_server.sign_in == SignIn::Managed {
+        return managed_apps::sign_in_again(&session, &user, &mcp_server).await;
+    }
 
     if mcp_server.sign_in == SignIn::Oauth {
         let purpose = Purpose::Again {
@@ -148,7 +153,7 @@ pub async fn document() -> Json<serde_json::Value> {
     Json(about)
 }
 
-async fn check_again(server_id: u64) -> laravel::Result<Response> {
+pub async fn check_again(server_id: u64) -> laravel::Result<Response> {
     let server = McpServer::find_or_fail(server_id).await?;
     // The page says how it went...
     let _ = connections::check(&server).await?;

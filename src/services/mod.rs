@@ -5,6 +5,7 @@ pub mod apps;
 pub mod archive;
 pub mod backing_up;
 pub mod chatgpt;
+pub mod composio;
 pub mod controls;
 pub mod csv;
 pub mod feed;

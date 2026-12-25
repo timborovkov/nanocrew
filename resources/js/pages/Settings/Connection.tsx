@@ -40,7 +40,10 @@ export default function Connection({ server, tools, ...signIn }: Props) {
                     <ArrowLeftIcon /> Connections
                 </Link>
                 <Name key={server.name} server={server} />
-                <p className="text-body-sm break-all text-muted-foreground">{server.address}</p>
+                <p className="text-body-sm break-all text-muted-foreground">
+                    {server.sign_in === 'managed' && 'Through Composio, at '}
+                    {server.address}
+                </p>
                 {server.kind === 'api' && <Described address={server.description_address} />}
                 <Actions server={server} signIn={signIn} />
             </section>
@@ -160,6 +163,8 @@ function Remove({ server }: { server: Server }) {
             onConfirm={() => router.delete(`/settings/connections/${server.id}`)}
         >
             Your nanos lose its tools, and what you signed in with is deleted here.
+            {server.sign_in === 'managed' &&
+                ' Composio is told to end the sign-in and forget it too.'}
             {(server.sign_in === 'token' || server.sign_in === 'header') &&
                 ' To stop it from working anywhere, also delete it at the service.'}
         </ConfirmButton>

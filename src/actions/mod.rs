@@ -28,6 +28,7 @@ pub mod list_changes;
 pub mod list_files;
 pub mod lists;
 pub mod mail;
+pub mod managed_apps;
 pub mod managing;
 pub mod marks;
 pub mod members;

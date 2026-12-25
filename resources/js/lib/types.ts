@@ -706,7 +706,8 @@ export interface Server {
     name: string;
     address: string;
     host: string;
-    sign_in: ServerSignIn;
+    /** `managed` goes through Composio. */
+    sign_in: ServerSignIn | 'managed';
     header_name: string | null;
     needs_sign_in: boolean;
     problem: string | null;

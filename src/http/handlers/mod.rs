@@ -35,6 +35,7 @@ pub mod lists;
 pub mod mail_accounts;
 pub mod mail_codes;
 pub mod mailboxes;
+pub mod managed_apps;
 pub mod memories;
 pub mod messages;
 pub mod model_choices;
