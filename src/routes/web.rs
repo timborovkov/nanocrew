@@ -3,7 +3,7 @@ use laravel::http::middleware::{LimitBody, LimitUploads, PreventRequestForgery, 
 use laravel::prelude::*;
 use laravel::session::StartSession;
 
-use crate::actions::sign_ins;
+use crate::actions::{sign_ins, sso};
 use crate::http::handlers::{
     apis, approval_rules, approval_settings, approvals, archives, backup_downloads, backups, chatgpt_sign_ins,
     computer_places, computers, confirmations, connection_checks, connection_sign_ins, connection_tests,
@@ -13,9 +13,9 @@ use crate::http::handlers::{
     passkey_logins, passkeys, passwords, place_computers, place_files, place_keys, place_tests, push_subscriptions,
     registrations, restored_records, restored_tasks, routine_github, routine_owners, routine_runs, routine_webhooks,
     routines, screens, screenshots, search_settings, sessions, settings, shared_memories, shares, skill_imports,
-    skill_settings, skill_updates, skill_vouches, skills, space_invites, space_members, spaces, starter_skills, stops,
-    subagent_stops, task_comments, task_moves, tasks, telegram_accounts, telegram_bots, telegram_codes, timezones,
-    uploads, usage, vouches, watches,
+    skill_settings, skill_updates, skill_vouches, skills, space_invites, space_members, spaces, sso_accounts,
+    sso_confirmations, sso_logins, sso_settings, starter_skills, stops, subagent_stops, task_comments, task_moves,
+    tasks, telegram_accounts, telegram_bots, telegram_codes, timezones, uploads, usage, vouches, watches,
 };
 use crate::http::middleware::{
     limit_challenges, limit_confirmations, limit_pictures, limit_visits, refuse_nanos_browser,
@@ -28,6 +28,11 @@ pub fn routes(route: &mut Router) {
         .post("/invite", invites::store)
         .middleware(Throttle::per_minute(30).bucket("invites"));
 
+    // For guests, and for people who connect it to their account...
+    route
+        .get(sso::CALLBACK_PATH, sso_logins::show)
+        .middleware(Throttle::per_minute(30).bucket("sso-answers"));
+
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", sessions::create);
         route.post("/login", sessions::store);
@@ -37,6 +42,9 @@ pub fn routes(route: &mut Router) {
                 route.post("/login/passkey/challenge", passkey_logins::create);
                 route.post("/login/passkey", passkey_logins::store);
             });
+        route
+            .post("/login/sso", sso_logins::store)
+            .middleware(Throttle::per_minute(30).bucket("sso"));
         route.get("/register", registrations::create);
         route.post("/register", registrations::store);
         route
@@ -249,6 +257,17 @@ pub fn routes(route: &mut Router) {
                 route.post("/settings/passkeys/challenge", passkeys::create);
                 route.post("/settings/passkeys", passkeys::store);
             });
+        route.middleware(Throttle::per_minute(30).bucket("sso")).group(|route| {
+            route.post("/settings/login/confirm/sso", sso_confirmations::store);
+            route.post("/settings/login/sso", sso_accounts::store);
+        });
+        route.delete("/settings/login/sso", sso_accounts::destroy);
+        route.get("/settings/sso", sso_settings::show);
+        route.put("/settings/sso", sso_settings::update);
+        route.delete("/settings/sso", sso_settings::destroy);
+        route.delete("/settings/sso/accounts/{sso_account}", sso_settings::disconnect);
+        route.post("/settings/sso/required", sso_settings::require);
+        route.delete("/settings/sso/required", sso_settings::stop_requiring);
         route.patch("/settings/passkeys/{passkey}", passkeys::update);
         route.delete("/settings/passkeys/{passkey}", passkeys::destroy);
         route.put("/settings/login/password", passwords::update);

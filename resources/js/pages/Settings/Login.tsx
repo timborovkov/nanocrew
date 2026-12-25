@@ -1,12 +1,15 @@
-import { Head } from '@inertiajs/react';
-import { useRef, useState } from 'react';
+import { Head, usePage } from '@inertiajs/react';
+import { useState } from 'react';
 
 import ConfirmDialog from '@/components/login/ConfirmDialog';
 import Devices from '@/components/login/Devices';
 import Passkeys from '@/components/login/Passkeys';
 import PasswordForm from '@/components/login/PasswordForm';
+import SsoAccount from '@/components/login/SsoAccount';
+import Problem from '@/components/Problem';
 import { passkeySupport } from '@/lib/passkeys';
-import type { LoggedInDevice, SavedPasskey } from '@/lib/types';
+import type { LoggedInDevice, SavedPasskey, SsoCard } from '@/lib/types';
+import { useConfirm } from '@/lib/use-confirm';
 
 interface Props {
     /** The server's address, if passkeys can work there. */
@@ -14,41 +17,44 @@ interface Props {
     passkeys: SavedPasskey[];
     devices: LoggedInDevice[];
     currentDevice: number | null;
+    hasPassword: boolean;
+    /** Nothing while the install has no single sign-on. */
+    sso: SsoCard | null;
 }
 
-export default function Login({ passkeyOrigin, passkeys, devices, currentDevice }: Props) {
-    /** What waits until they showed that it's them. An answer may come after they cancelled. */
-    const waiting = useRef<() => void>(undefined);
-    const [asking, setAsking] = useState(false);
-
-    function confirm(then: () => void) {
-        waiting.current = then;
-        setAsking(true);
-    }
-
-    function close() {
-        waiting.current = undefined;
-        setAsking(false);
-    }
+export default function Login({
+    passkeyOrigin,
+    passkeys,
+    devices,
+    currentDevice,
+    hasPassword,
+    sso,
+}: Props) {
+    // Kept, because the page reads its props again soon after it opens, and this is gone then...
+    const [{ problem }] = useState(usePage().flash);
+    const { confirm, dialog } = useConfirm();
 
     return (
         <div className="space-y-8">
             <Head title="Login" />
-            <Passkeys origin={passkeyOrigin} passkeys={passkeys} confirm={confirm} />
-            <PasswordForm confirm={confirm} />
+            {typeof problem === 'string' && <Problem text={problem} />}
+            {sso && <SsoAccount sso={sso} hasPassword={hasPassword} confirm={confirm} />}
+            <Passkeys
+                origin={passkeyOrigin}
+                passkeys={passkeys}
+                onlyWay={sso?.required ? sso.name : undefined}
+                confirm={confirm}
+            />
+            <PasswordForm isFirst={!hasPassword} confirm={confirm} />
             <Devices devices={devices} current={currentDevice} confirm={confirm} />
             <ConfirmDialog
-                open={asking}
+                {...dialog}
+                hasPassword={hasPassword}
+                provider={sso?.connected ? sso.name : undefined}
                 hasPasskey={
                     passkeySupport(passkeyOrigin) === 'ready' &&
                     passkeys.some(({ elsewhere }) => !elsewhere)
                 }
-                onClose={close}
-                onConfirmed={() => {
-                    const then = waiting.current;
-                    close();
-                    then?.();
-                }}
             />
         </div>
     );

@@ -168,7 +168,7 @@ pub async fn send_away(
     let app_url = &laravel::config().app.url;
 
     // They come back to that address, and their session would be somewhere else...
-    if host(&url::to("/")) != host(app_url) {
+    if !is_at_home() {
         return Err(refused(
             "address",
             format!("Open Nanocrew at {app_url} to sign in, because the server sends you back there."),
@@ -183,6 +183,11 @@ pub async fn send_away(
         )),
         Err(problem) => Err(refused("address", explain(problem))),
     }
+}
+
+/// Whether this page is open at the server's own address.
+pub fn is_at_home() -> bool {
+    host(&url::to("/")) == host(&laravel::config().app.url)
 }
 
 fn host(address: &str) -> Option<String> {

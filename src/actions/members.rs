@@ -77,11 +77,16 @@ pub async fn add(user: &User, space_id: u64) -> laravel::Result<()> {
 
 /// Tell the open pages of everyone there, and of whoever joined.
 pub async fn announce(user: &User, space_id: u64) -> laravel::Result<()> {
-    let feed = laravel::resolve::<Feed>().await?;
-    feed.moved(user);
-    feed.space_changed(space_id);
+    let person = Person::from(user);
 
-    Ok(())
+    db::after_commit(async move || {
+        let feed = laravel::resolve::<Feed>().await?;
+        feed.moved(person);
+        feed.space_changed(space_id);
+
+        Ok(())
+    })
+    .await
 }
 
 /// Let someone else decide too.

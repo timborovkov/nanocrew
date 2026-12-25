@@ -2,6 +2,7 @@ import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import Field from '@/components/Field';
+import SsoLogin from '@/components/login/SsoLogin';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import {
@@ -22,6 +23,10 @@ const URL = '/settings/login/confirm';
 
 interface Props {
     open: boolean;
+    /** Someone who came with single sign-on has none. */
+    hasPassword: boolean;
+    /** Where they log in with single sign-on, if they do. */
+    provider?: string;
     /** Whether they have a passkey that works here. */
     hasPasskey: boolean;
     onClose: () => void;
@@ -33,19 +38,85 @@ export default function ConfirmDialog({ open, onClose, ...props }: Props) {
     return (
         <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
             <DialogContent>
-                <Confirm onClose={onClose} {...props} />
+                {props.hasPassword ? (
+                    <Confirm onClose={onClose} {...props} />
+                ) : (
+                    <ConfirmElsewhere onClose={onClose} {...props} />
+                )}
             </DialogContent>
         </Dialog>
     );
 }
 
+function Header() {
+    return (
+        <DialogHeader>
+            <DialogTitle>Is it you?</DialogTitle>
+            <DialogDescription>
+                This changes how people log in, so show that it’s you first. That counts for ten
+                minutes.
+            </DialogDescription>
+        </DialogHeader>
+    );
+}
+
+function WithPasskey({ label, onConfirmed }: { label: string; onConfirmed: () => void }) {
+    const { start, busy, error } = usePasskey<PasskeyRequest>(`${URL}/passkey`);
+
+    return (
+        <div className="space-y-2">
+            <Button
+                type="button"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => start({ respond: askForPasskey, onSuccess: onConfirmed })}
+            >
+                {label}
+            </Button>
+            <Problem text={error} />
+        </div>
+    );
+}
+
+/** For someone without a password. */
+function ConfirmElsewhere({ provider, hasPasskey, onClose, onConfirmed }: Omit<Props, 'open'>) {
+    return (
+        <div className="space-y-4">
+            <Header />
+            {hasPasskey && <WithPasskey label="Use a passkey" onConfirmed={onConfirmed} />}
+            {provider && (
+                <>
+                    <p className="text-body wrap-anywhere">
+                        Log in with {provider} again. You come back to Settings, under Login, and
+                        can do this then.
+                    </p>
+                    <SsoLogin
+                        label={`Log in with ${provider}`}
+                        action={`${URL}/sso`}
+                        size="default"
+                    />
+                </>
+            )}
+            {!provider && !hasPasskey && (
+                <p className="text-body">
+                    You have no password or passkey to do that with. Ask whoever runs this server
+                    for a new password.
+                </p>
+            )}
+            <DialogFooter>
+                <Button type="button" variant="ghost" onClick={onClose}>
+                    Cancel
+                </Button>
+            </DialogFooter>
+        </div>
+    );
+}
+
 function Confirm({ hasPasskey, onClose, onConfirmed }: Omit<Props, 'open'>) {
     const form = useForm({ password: '' });
-    const passkey = usePasskey<PasskeyRequest>(`${URL}/passkey`);
 
     function submit(event: FormEvent) {
         event.preventDefault();
-        passkey.clear();
         form.post(URL, {
             preserveScroll: true,
             preserveState: true,
@@ -66,13 +137,7 @@ function Confirm({ hasPasskey, onClose, onConfirmed }: Omit<Props, 'open'>) {
 
     return (
         <form onSubmit={submit} className="space-y-4">
-            <DialogHeader>
-                <DialogTitle>Is it you?</DialogTitle>
-                <DialogDescription>
-                    This changes who can log in as you, so show that it’s you first. That counts for
-                    ten minutes.
-                </DialogDescription>
-            </DialogHeader>
+            <Header />
             <Field label="Your password" error={form.errors.password}>
                 {(control) => (
                     <Input
@@ -85,21 +150,7 @@ function Confirm({ hasPasskey, onClose, onConfirmed }: Omit<Props, 'open'>) {
                     />
                 )}
             </Field>
-            {hasPasskey && (
-                <div className="space-y-2">
-                    <Button
-                        type="button"
-                        variant="secondary"
-                        disabled={passkey.busy}
-                        onClick={() =>
-                            passkey.start({ respond: askForPasskey, onSuccess: onConfirmed })
-                        }
-                    >
-                        Use a passkey instead
-                    </Button>
-                    <Problem text={passkey.error} />
-                </div>
-            )}
+            {hasPasskey && <WithPasskey label="Use a passkey instead" onConfirmed={onConfirmed} />}
             <DialogFooter>
                 <Button type="button" variant="ghost" onClick={onClose}>
                     Cancel

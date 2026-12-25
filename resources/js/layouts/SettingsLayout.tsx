@@ -17,6 +17,7 @@ const PAGES: { href: string; label: string; forOwner?: boolean }[] = [
     // These count for the whole install, so only whoever runs that sees them...
     { href: '/settings/computers', label: 'Computers', forOwner: true },
     { href: '/settings/backups', label: 'Backups', forOwner: true },
+    { href: '/settings/sso', label: 'Single sign-on', forOwner: true },
     { href: '/settings/usage', label: 'Usage' },
     { href: '/settings/approvals', label: 'Approvals' },
     { href: '/settings/search', label: 'Web search' },

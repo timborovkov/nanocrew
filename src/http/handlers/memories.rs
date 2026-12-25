@@ -1,6 +1,8 @@
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::validation::invalid;
 
+use crate::actions::devices::Login;
 use crate::actions::memories::{self, Saved};
 use crate::models::{Memory, MemoryPolicy, Nano, NanoPolicy, User};
 
@@ -24,17 +26,27 @@ pub struct EditMemory {
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     nano: Nano,
+    session: Session,
     Valid(input): Valid<NewMemory>,
 ) -> laravel::Result<Redirect> {
-    reply(memories::save(nano.space_id, Some(nano.id), &user, &input.text).await?)
+    reply(
+        Login::of(&session)
+            .transaction(async || memories::save(nano.space_id, Some(nano.id), &user, &input.text).await)
+            .await?,
+    )
 }
 
 pub async fn update(
     Authenticated(user): Authenticated<User>,
     memory: Memory,
+    session: Session,
     Valid(input): Valid<EditMemory>,
 ) -> laravel::Result<Redirect> {
-    reply(memories::correct(&memory, &user, Some(&input.seen), &input.text).await?)
+    reply(
+        Login::of(&session)
+            .transaction(async || memories::correct(&memory, &user, Some(&input.seen), &input.text).await)
+            .await?,
+    )
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, memory: Memory) -> laravel::Result<Redirect> {
