@@ -41,3 +41,7 @@ the MIT License above. Copyright (c) 2012 Lea Verou, Copyright (c) Titus Wormer.
 The animations of menus and dialogs come from tw-animate-css,
 https://github.com/Wombosvideo/tw-animate-css, also under the MIT License above.
 Copyright (c) 2025 Wombosvideo.
+
+The logos of other apps in public/apps come from Simple Icons,
+https://github.com/simple-icons/simple-icons, version 16.41.0, under CC0 1.0. Each
+logo is a trademark of its owner, and is only there to name that service.

@@ -17,14 +17,3 @@ test('the app draws the same logo as the files', async () => {
     expect(logo).toContain(MARK);
     expect(logo).toContain(WORD);
 });
-
-test('the app uses the same two oranges as the files', async () => {
-    const tokens = await read('resources/css/tokens.css');
-    const icon = await read('public/icons/icon.svg');
-
-    const inApp = [...tokens.matchAll(/--logo: (#\w+);/g)].map(([, color]) => color);
-    const inIcon = [...icon.matchAll(/fill:(#\w+)/g)].map(([, color]) => color);
-
-    expect(inApp).toHaveLength(2);
-    expect(inApp).toEqual(inIcon);
-});

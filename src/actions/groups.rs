@@ -13,7 +13,7 @@ use crate::actions::nanos::PARTICIPANT;
 use crate::actions::runs::{self, Place};
 use crate::actions::{delegation, people, previews, shared_files, uploads, waiting};
 use crate::ai::skills;
-use crate::models::{Color, Group, GroupMessage, Nano, Person, Run, RunStatus, Seat, SharedFile, Trigger, User};
+use crate::models::{Group, GroupMessage, Nano, Person, Run, RunStatus, Seat, SharedFile, Trigger, User};
 
 /// What a nano answers with when it leaves a message to the others.
 pub const PASS: &str = "NO_RESPONSE";
@@ -44,8 +44,9 @@ pub struct Listed {
 pub struct Face {
     id: u64,
     name: String,
-    color: Color,
+    color: String,
     glyph: u32,
+    picture: Option<String>,
 }
 
 impl From<Nano> for Face {
@@ -55,6 +56,7 @@ impl From<Nano> for Face {
             name: nano.name,
             color: nano.color,
             glyph: nano.glyph,
+            picture: nano.picture,
         }
     }
 }

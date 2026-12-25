@@ -4,7 +4,6 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 
 import Field from '@/components/Field';
-import Glyph from '@/components/Glyph';
 import LookPicker from '@/components/LookPicker';
 import NanoModel from '@/components/models/NanoModel';
 import NanoUsage from '@/components/usage/NanoUsage';
@@ -27,7 +26,6 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
     Select,
     SelectContent,
@@ -40,8 +38,9 @@ import { Textarea } from '@/components/ui/textarea';
 import { MODE_IDS, MODES } from '@/lib/approvals';
 import { afterSave, isChanged, isStale, type } from '@/lib/edit';
 import type { Edit } from '@/lib/edit';
+import { shrink } from '@/lib/files';
 import { inBackground, inTurn } from '@/lib/saves';
-import type { ApprovalMode, Nano, Notify, SharedProps } from '@/lib/types';
+import type { ApprovalMode, Look, Nano, Notify, SharedProps } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 const stay = { preserveScroll: true, preserveState: true };
@@ -58,21 +57,7 @@ export default function ProfilePanel({ nano }: { nano: Nano }) {
         <div className="relative space-y-6 p-4">
             <MoreActions nano={nano} />
             <div className="flex flex-col items-center pt-2">
-                <Popover>
-                    <PopoverTrigger
-                        aria-label="Change look"
-                        className="mb-3 rounded-2xl p-2 outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50"
-                    >
-                        <Glyph seed={nano.glyph} color={nano.color} className="size-19" />
-                    </PopoverTrigger>
-                    <PopoverContent>
-                        <LookPicker
-                            color={nano.color}
-                            glyph={nano.glyph}
-                            onPick={(look) => saveChoice(nano, look)}
-                        />
-                    </PopoverContent>
-                </Popover>
+                <NanoLook nano={nano} />
                 <InlineText
                     nano={nano}
                     field="name"
@@ -95,6 +80,53 @@ export default function ProfilePanel({ nano }: { nano: Nano }) {
             <Introduction nano={nano} />
             <NanoUsage nano={nano} />
             <Instructions nano={nano} />
+        </div>
+    );
+}
+
+/** Shows at once, everywhere the face is. The server's answer comes after. */
+function NanoLook({ nano }: { nano: Nano }) {
+    const [problem, setProblem] = useState<string>();
+
+    function change(look: Partial<Look>) {
+        setProblem(undefined);
+        inTurn((done) =>
+            router.patch(profileUrl(nano), look, {
+                ...inBackground,
+                optimistic: ({ crew }) => ({
+                    nano: { ...nano, ...look },
+                    crew: (crew as SharedProps['crew']).map((member) =>
+                        member.id === nano.id ? { ...member, ...look } : member,
+                    ),
+                }),
+                onFinish: done,
+            }),
+        );
+    }
+
+    function upload(picture: File) {
+        setProblem(undefined);
+        inTurn((done) =>
+            router.post(
+                `${profileUrl(nano)}/picture`,
+                { picture },
+                {
+                    ...inBackground,
+                    onError: (errors) => setProblem(errors.picture),
+                    onFinish: done,
+                },
+            ),
+        );
+    }
+
+    return (
+        <div className="mb-3">
+            <LookPicker
+                look={nano}
+                problem={problem}
+                onPick={change}
+                onPhoto={(file) => void shrink(file).then(upload)}
+            />
         </div>
     );
 }

@@ -18,7 +18,8 @@ export default function SidePanel({ label, onClose, children }: Props) {
     useEffect(() => {
         if (!panel.current?.contains(document.activeElement)) {
             opener.current = document.activeElement;
-            panel.current?.focus();
+            // It's still past the edge, and mustn't pull the page there...
+            panel.current?.focus({ preventScroll: true });
         }
 
         return () => {
@@ -44,7 +45,7 @@ export default function SidePanel({ label, onClose, children }: Props) {
             tabIndex={-1}
             aria-label={label}
             onKeyDown={closeOnEscape}
-            className="outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring fixed inset-0 z-20 flex flex-col bg-background lg:static lg:w-96 lg:shrink-0 lg:border-l"
+            className="side-panel outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring fixed inset-0 z-20 flex flex-col bg-background lg:static lg:w-96 lg:shrink-0 lg:border-l"
         >
             <header className="flex h-14 shrink-0 items-center border-b px-4">
                 <h2 className="flex-1 text-body-lg font-medium">{label}</h2>

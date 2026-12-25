@@ -6,13 +6,20 @@ import PageLayout from '@/layouts/PageLayout';
 import SettingsLayout from '@/layouts/SettingsLayout';
 import { guardGoingBack } from '@/lib/goingBack';
 import { readRefusals } from '@/lib/refusals';
+import { showsWhatComes } from '@/lib/visiting';
 
 readRefusals();
 
 if (guardGoingBack()) {
     void createInertiaApp({
         serverHead: true,
-        progress: { color: 'var(--primary)' },
+        progress: { color: 'var(--foreground)' },
+        defaults: {
+            visitOptions: (href, { method = 'get' }) => ({
+                // Where the page itself shows what's coming, a bar on top would say it twice...
+                showProgress: method !== 'get' || !showsWhatComes(href),
+            }),
+        },
         layout: (name) => {
             const alone = ['Error', 'Invite', 'Pages/Shared'];
 

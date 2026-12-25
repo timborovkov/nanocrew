@@ -6,8 +6,8 @@ use app::actions::nanos::open_conversation;
 use app::actions::{groups, invites, lists, members, spaces};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
-    ApprovalRule, Block, Can, Effect, FieldKind, GroupMessage, McpServer, Memory, ModelConnection, Nano, Page,
-    PagePicture, PageRevision, Provider, PushSubscription, RecordsPart, RecordsView, Routine, RuleKind, Run,
+    ApprovalRule, Block, Can, Effect, FieldKind, GroupMessage, McpServer, Memory, ModelConnection, Nano, NanoPicture,
+    Page, PagePicture, PageRevision, Provider, PushSubscription, RecordsPart, RecordsView, Routine, RuleKind, Run,
     Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, TelegramAccount, Trigger, Upload, User,
 };
 use app::services::sandbox::Sandbox;
@@ -62,6 +62,8 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /import", SignedIn),
     ("GET /nanos/{nano}", Members),
     ("PATCH /nanos/{nano}", Members),
+    ("POST /nanos/{nano}/picture", Members),
+    ("GET /nanos/{nano}/pictures/{picture}", Members),
     ("POST /nanos/{nano}/messages", Members),
     ("GET /nanos/{nano}/uploads/{upload}", Members),
     ("POST /nanos/{nano}/approvals", Members),
@@ -383,6 +385,13 @@ impl World {
             media_type: "image/png",
             width: 1,
             height: 1,
+            image: vec![1_u8],
+        })
+        .await?;
+        create!(NanoPicture {
+            nano_id: nano.id,
+            key: format!("{PICTURE}{}", page.id),
+            media_type: "image/png",
             image: vec![1_u8],
         })
         .await?;

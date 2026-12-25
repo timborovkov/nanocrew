@@ -1,7 +1,7 @@
 import { Fragment } from 'react';
 import type { RefObject } from 'react';
 
-import { UserBubble } from '@/components/chat/Bubble';
+import { JustSent, UserBubble } from '@/components/chat/Bubble';
 import CardLink from '@/components/chat/CardLink';
 import ChatError from '@/components/chat/ChatError';
 import ChatRemark from '@/components/chat/ChatRemark';
@@ -11,11 +11,21 @@ import DayHeading from '@/components/chat/DayHeading';
 import SignInCard from '@/components/chat/SignInCard';
 import Timeline from '@/components/chat/Timeline';
 import WaitingNote from '@/components/chat/WaitingNote';
-import Glyph from '@/components/Glyph';
+import Face from '@/components/Face';
 import { passedCard } from '@/lib/activity';
-import { currentEntries, ownCards } from '@/lib/chat';
+import type { Line } from '@/lib/activity';
+import {
+    currentEntries,
+    isThinking,
+    landing,
+    newestOwn,
+    ownCards,
+    continuesTurn,
+    startsOfTurns,
+} from '@/lib/chat';
 import { dayHeadings } from '@/lib/days';
 import { LoadEarlier, useReach } from '@/lib/earlier';
+import type { Outgoing } from '@/lib/drafts';
 import { useDraft } from '@/lib/feed';
 import { useLines } from '@/lib/lines';
 import { answered } from '@/lib/replies';
@@ -29,16 +39,21 @@ interface Props {
     chat: Chat;
     services: Service[];
     scroller: RefObject<HTMLDivElement | null>;
+    /** What was just sent, until the chat has it. */
+    outgoing?: Outgoing;
     /** Left out while the nano can't be written to. */
     onReply?: (answers: Answered) => void;
 }
 
-export default function Conversation({ nano, chat, services, scroller, onReply }: Props) {
-    const { cards, queued, teamwork, helpers, working, error, note } = chat;
+export default function Conversation({ nano, chat, services, scroller, outgoing, onReply }: Props) {
+    const arriving = landing(outgoing, newestOwn(chat.entries, chat.queued));
+    const queued = chat.queued.filter(({ key }) => key !== arriving);
+    const { cards, teamwork, helpers, working, error, note } = chat;
     const reach = useReach(chat, currentEntries(chat, useDraft(nano.id)));
     const { entries, runs, gapsBefore, jump } = reach;
-    const { lines, keep, toggle } = useLines(entries, { cards, runs, gapsBefore });
-    const headings = dayHeadings(entries);
+    const { lines: all, keep, toggle } = useLines(entries, { cards, runs, gapsBefore });
+    const lines = all.filter(({ key }) => key !== arriving);
+    const headings = dayHeadings([...entries.filter(({ key }) => key !== arriving), outgoing]);
     const first = firstOfWriter(lines, queued, headings);
     const own = ownCards(cards);
     const passed = queued.length > 0 ? own[0] : passedCard(lines);
@@ -49,9 +64,9 @@ export default function Conversation({ nano, chat, services, scroller, onReply }
             onReply && ((message: Parameters<typeof answered>[0]) => onReply(answered(message))),
     };
 
-    if (entries.length === 0 && queued.length === 0 && !error) {
+    if (entries.length === 0 && chat.queued.length === 0 && !outgoing && !error) {
         return (
-            <ChatStart face={<Glyph seed={nano.glyph} color={nano.color} className="size-12" />}>
+            <ChatStart face={<Face nano={nano} className="size-20" />}>
                 Say hello, or give {nano.name} something to do.
             </ChatStart>
         );
@@ -63,11 +78,14 @@ export default function Conversation({ nano, chat, services, scroller, onReply }
             <Timeline
                 scroller={scroller}
                 loading={reach.loading}
+                starting={outgoing !== undefined}
+                faces
                 notice={passed && <CardLink card={passed} count={own.length} scroller={scroller} />}
             >
                 {lines.map((line) => (
                     <Fragment key={line.key}>
                         {line.kind === 'said' && <DayHeading text={headings.get(line.key)} />}
+                        <TurnFace nano={nano} lines={lines} line={line} working={working} />
                         <ChatLine
                             {...actions}
                             line={line}
@@ -98,9 +116,65 @@ export default function Conversation({ nano, chat, services, scroller, onReply }
                         queued
                     />
                 ))}
+                {outgoing ? (
+                    <JustSent outgoing={outgoing} day={headings.get(outgoing.key)} />
+                ) : (
+                    // It goes on below what it already said, or begins anew...
+                    <Thinking
+                        nano={nano}
+                        shown={isThinking(working, lines)}
+                        continues={queued.length === 0 && continuesTurn(lines)}
+                    />
+                )}
                 {error && <ChatError>{error}</ChatError>}
                 {note && <ChatRemark>{note}</ChatRemark>}
             </Timeline>
         </>
+    );
+}
+
+interface TurnFaceProps {
+    nano: Nano;
+    lines: Line[];
+    line: Line;
+    working: boolean;
+}
+
+/** Its face, beside the line where it takes over from someone else. */
+function TurnFace({ nano, lines, line, working }: TurnFaceProps) {
+    const turns = startsOfTurns(lines);
+
+    return (
+        turns.has(line.key) && (
+            <span data-from="face">
+                <Face
+                    nano={nano}
+                    className="size-8"
+                    busy={working && line.key === [...turns].at(-1)}
+                />
+            </span>
+        )
+    );
+}
+
+interface ThinkingProps {
+    nano: Nano;
+    shown: boolean;
+    /** Whether it's below something it already said. */
+    continues: boolean;
+}
+
+/** Its face where the next message will be, so the wait has someone in it. */
+function Thinking({ nano, shown, continues }: ThinkingProps) {
+    return (
+        shown && (
+            <p role="status" data-from="thinking" data-continues={continues || undefined}>
+                {!continues && <Face nano={nano} className="size-8" busy lively />}
+                <span className="shimmer text-body-sm">
+                    <span className="sr-only">{nano.name} is </span>
+                    {continues ? 'Still at it' : 'Thinking'}
+                </span>
+            </p>
+        )
     );
 }

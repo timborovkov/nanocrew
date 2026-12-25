@@ -9,14 +9,16 @@ import ChatStart from '@/components/chat/ChatStart';
 import DayHeading from '@/components/chat/DayHeading';
 import SignInCard from '@/components/chat/SignInCard';
 import Speaker from '@/components/chat/Speaker';
+import { JustSent } from '@/components/chat/Bubble';
 import Timeline from '@/components/chat/Timeline';
 import WaitingNote from '@/components/chat/WaitingNote';
 import GroupFace from '@/components/groups/GroupFace';
 import SentTo from '@/components/groups/SentTo';
 import { passedCard } from '@/lib/activity';
 import type { Line } from '@/lib/activity';
-import { ownCards } from '@/lib/chat';
+import { landing, newestOwn, ownCards } from '@/lib/chat';
 import { dayHeadings } from '@/lib/days';
+import type { Outgoing } from '@/lib/drafts';
 import { useGroupDrafts } from '@/lib/feed';
 import { cardsOf, currentLines, nanosOf, sentTo, thinking } from '@/lib/groups';
 import { useLines } from '@/lib/lines';
@@ -29,24 +31,29 @@ interface Props {
     chat: GroupChat;
     services: Service[];
     scroller: RefObject<HTMLDivElement | null>;
+    /** What was just sent, until the chat has it. */
+    outgoing?: Outgoing;
 }
 
 const SPEAKER = 'flex max-w-full items-center gap-1.5 text-label text-muted-foreground';
 
-export default function GroupConversation({ group, chat, services, scroller }: Props) {
+export default function GroupConversation({ group, chat, services, scroller, outgoing }: Props) {
     const { members, teamwork, helpers, runs } = chat;
     const entries = currentLines(chat, useGroupDrafts(group.id));
     const cards = cardsOf(members);
     const own = ownCards(cards);
-    const { lines, keep, toggle } = useLines(entries, { cards, runs });
+    const { lines: all, keep, toggle } = useLines(entries, { cards, runs });
+    const arriving = landing(outgoing, newestOwn(chat.lines));
+    const lines = all.filter(({ key }) => key !== arriving);
     const speakers = nanosOf(lines, entries, members);
     const sent = new Map(entries.map((entry) => [entry.key, entry]));
-    const headings = dayHeadings(entries);
+    const headings = dayHeadings([...entries.filter(({ key }) => key !== arriving), outgoing]);
     const first = firstOfWriter(lines, [], headings);
     const passed = passedCard(lines);
 
     if (
         entries.length === 0 &&
+        !outgoing &&
         !members.some(({ working, error, note }) => working || error || note)
     ) {
         return (
@@ -75,7 +82,7 @@ export default function GroupConversation({ group, chat, services, scroller }: P
                 <ChatLine
                     line={line}
                     first={first.has(line.key)}
-                    nano={{ id: id ?? 0, name: name ?? '' }}
+                    nano={{ id: id ?? 0, name: name ?? '', color: member?.color }}
                     group={group.name}
                     exchanges={teamwork.exchanges}
                     helpers={helpers}
@@ -94,13 +101,15 @@ export default function GroupConversation({ group, chat, services, scroller }: P
     return (
         <Timeline
             scroller={scroller}
+            starting={outgoing !== undefined}
             notice={passed && <CardLink card={passed} count={own.length} scroller={scroller} />}
         >
             {lines.map((line, index) => (
                 <Fragment key={line.key}>{show(line, lines[index - 1])}</Fragment>
             ))}
+            {outgoing && <JustSent outgoing={outgoing} day={headings.get(outgoing.key)} />}
             {thinking(members, entries).map((member) => (
-                <p key={member.id} data-from="speaker" className={SPEAKER}>
+                <p key={member.id} data-from="speaker" data-enter className={SPEAKER}>
                     <Speaker face={member} name={`${member.name} is working`} busy />
                 </p>
             ))}

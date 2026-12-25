@@ -1,4 +1,5 @@
 import { wantsTakeover } from '@/lib/screen';
+import type { Line } from '@/lib/activity';
 import type { Card, Chat, Draft, Entry, ToolUse } from '@/lib/types';
 
 /** Everything to show in a chat: what's saved, then what the nano is writing right now. */
@@ -80,6 +81,65 @@ function isSameCall(saved: ToolUse, drafted: ToolUse): boolean {
     }
 
     return !isOver && JSON.stringify(saved.arguments) === JSON.stringify(drafted.arguments);
+}
+
+/** The key of the newest message that whoever is looking wrote. */
+export function newestOwn(
+    entries: readonly Entry[],
+    queued: readonly { key: string; writer?: string | null }[] = [],
+): string | undefined {
+    const own = entries.findLast(
+        (entry) =>
+            entry.kind === 'said' &&
+            entry.by === 'user' &&
+            !entry.writer &&
+            !entry.routine &&
+            entry.trigger !== 'recovery',
+    );
+
+    return (queued.findLast(({ writer }) => !writer) ?? own)?.key;
+}
+
+/**
+ * The key of a message that's still on its way to its place, though the chat has it by now. Showing both
+ * would double it.
+ */
+export function landing(
+    outgoing: { after?: string } | undefined,
+    newest: string | undefined,
+): string | undefined {
+    return outgoing && newest !== outgoing.after ? newest : undefined;
+}
+
+/** Whether the nano is at work with nothing on screen that says so. */
+export function isThinking(working: boolean, lines: Line[]): boolean {
+    const last = lines.at(-1);
+
+    return (
+        working &&
+        !lines.some((line) => line.kind === 'said' && !line.entry.at) &&
+        !(last?.kind === 'used' && last.running && !last.use.output)
+    );
+}
+
+/** The keys of the lines where the nano takes over from someone else, or from a note in between. */
+export function startsOfTurns(lines: Line[]): Set<string> {
+    return new Set(
+        lines.flatMap((line, index) =>
+            isNanos(line) && !isNanos(lines[index - 1]) ? [line.key] : [],
+        ),
+    );
+}
+
+/** Whether what comes next belongs to the turn the nano is already on. */
+export function continuesTurn(lines: Line[]): boolean {
+    return isNanos(lines.at(-1));
+}
+
+function isNanos(line: Line | undefined): boolean {
+    return line?.kind === 'said'
+        ? line.entry.by === 'assistant'
+        : line?.kind === 'used' || line?.kind === 'fold' || line?.kind === 'card';
 }
 
 /** What waits for whoever is looking. Other people's are only theirs to answer. */

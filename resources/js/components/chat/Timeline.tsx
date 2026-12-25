@@ -15,13 +15,32 @@ interface Props {
     loading?: boolean;
     /** Something to float above the chat. */
     notice?: ReactNode;
+    /** Whether there's a face beside the messages, which needs its room. */
+    faces?: boolean;
+    /** Whether the chat begins right now, so even its first message moves into its place. */
+    starting?: boolean;
     children: ReactNode;
 }
 
 /** The scrolling part of a chat. It follows new messages, unless someone scrolled up to read. */
-export default function Timeline({ scroller, loading, notice, children }: Props) {
+export default function Timeline({
+    scroller,
+    loading,
+    notice,
+    faces,
+    starting = false,
+    children,
+}: Props) {
     const content = useRef<HTMLDivElement>(null);
     const [atEnd, setAtEnd] = useState(true);
+    const [live, setLive] = useState(starting);
+
+    useEffect(() => {
+        // What's there from the start stands still. Only what comes after it moves...
+        const frame = requestAnimationFrame(() => setLive(true));
+
+        return () => cancelAnimationFrame(frame);
+    }, []);
 
     useEffect(() => {
         const box = scroller.current;
@@ -108,7 +127,13 @@ export default function Timeline({ scroller, loading, notice, children }: Props)
                 className="h-full overflow-y-auto overscroll-contain outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
             >
                 <div ref={content} className="chat-column pt-5 pb-3">
-                    <div className="chat-log">{children}</div>
+                    <div
+                        data-faces={faces || undefined}
+                        data-live={live || undefined}
+                        className="chat-log"
+                    >
+                        {children}
+                    </div>
                 </div>
             </div>
             <div className="pointer-events-none absolute inset-x-0 top-2 flex flex-col items-center gap-2">

@@ -1,6 +1,6 @@
 import { UsersIcon } from 'lucide-react';
 
-import Glyph from '@/components/Glyph';
+import Face from '@/components/Face';
 import type { Choice } from '@/lib/mentions';
 import { cn } from '@/lib/utils';
 
@@ -37,13 +37,9 @@ export default function MentionList({ id, choices, active, onPick }: Props) {
                     )}
                 >
                     {choice.nano ? (
-                        <Glyph
-                            seed={choice.nano.glyph}
-                            color={choice.nano.color}
-                            className="size-5"
-                        />
+                        <Face nano={choice.nano} className="size-6" />
                     ) : (
-                        <UsersIcon className="size-5 text-muted-foreground" />
+                        <UsersIcon className="size-6 p-0.5 text-muted-foreground" />
                     )}
                     <span className="truncate">{choice.name}</span>
                     {choice.nano?.role && (

@@ -552,6 +552,8 @@ async fn move_into_spaces(app: &Application, chosen: &[Chosen]) -> laravel::Resu
         assert_eq!(nano.creator_id, user_id);
         assert_eq!([nano.name_by, nano.role_by, nano.job_by], [Some(user_id); 3]);
         assert_eq!((nano.name, nano.job), (name, job));
+        // By its name in the old database, and as it is since...
+        assert_eq!(nano.color, "#e0643c");
         assert_eq!(
             nano.space_id,
             spaces::of(&User::find_or_fail(user_id).await?).await?[0].id

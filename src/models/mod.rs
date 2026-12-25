@@ -47,7 +47,7 @@ pub use mcp_tool::{McpTool, Review, ToolRule};
 pub use memory::{Memory, MemoryPolicy};
 pub use message_request::MessageRequest;
 pub use model_connection::{ListedModel, ModelConnection, ModelConnectionPolicy, Provider};
-pub use nano::{Color, Nano, NanoPolicy, Notify};
+pub use nano::{COLOR, Nano, NanoPicture, NanoPolicy, Notify, PICTURES};
 pub use nano_choice::NanoChoice;
 pub use page::{Page, PagePicture, PagePolicy, PageRevision};
 pub use person::Person;

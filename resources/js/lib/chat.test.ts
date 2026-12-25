@@ -1,6 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 
-import { chatStatus, currentEntries } from '@/lib/chat';
+import { linesOf } from '@/lib/activity';
+import {
+    chatStatus,
+    currentEntries,
+    isThinking,
+    landing,
+    newestOwn,
+    startsOfTurns,
+} from '@/lib/chat';
 import type { Chat, Draft, Entry, ToolUse } from '@/lib/types';
 
 const tool = (id: string, output: string | null = null): ToolUse => ({
@@ -143,4 +151,51 @@ test('chatStatus says what matters most first', () => {
     );
     expect(chatStatus({ ...idle, working: true })).toBe('Working');
     expect(chatStatus({ ...idle, working: true, cards: [card] })).toBe('Needs your OK');
+});
+
+describe('what was just sent', () => {
+    const own = (key: string, writer: string | null = null): Entry =>
+        ({ ...said(key), by: 'user', writer }) as Entry;
+
+    test('is the same message once a newer one of theirs is there', () => {
+        const before = [own('one'), said('Hi'), own('from Jonas', 'Jonas')];
+        const after = newestOwn(before);
+
+        expect(after).toBe('one');
+        expect(landing({ after }, newestOwn(before))).toBeUndefined();
+        expect(landing({ after }, newestOwn([...before, own('two')]))).toBe('two');
+        expect(landing({ after }, newestOwn(before, [{ key: 'queued' }]))).toBe('queued');
+        expect(landing(undefined, 'two')).toBeUndefined();
+    });
+});
+
+describe('the turns of a nano', () => {
+    const lines = (entries: Entry[]) =>
+        linesOf(entries, {
+            cards: [],
+            runs: { 1: { status: 'running' } as unknown as Chat['runs'][string] },
+            folds: false,
+            opened: new Set(),
+            kept: new Set(),
+        });
+    const used = (id: string, output: string | null): Entry => ({
+        ...tool(id, output),
+        kind: 'used',
+    });
+    const own: Entry = { ...said('Question'), by: 'user', at: 'then' } as Entry;
+    const saved: Entry = { ...said('Answer'), at: 'then' } as Entry;
+
+    test('begin where it takes over', () => {
+        const all = lines([own, saved, used('a', 'x'), { ...own, key: 'two' }, used('b', 'x')]);
+
+        expect(startsOfTurns(all).size).toBe(2);
+        expect(startsOfTurns(all)).toContain('Answer');
+    });
+
+    test('it thinks until there is something to see', () => {
+        expect(isThinking(true, lines([own]))).toBe(true);
+        expect(isThinking(true, lines([own, used('a', 'done')]))).toBe(true);
+        expect(isThinking(true, lines([own, said('Being written')]))).toBe(false);
+        expect(isThinking(false, lines([own]))).toBe(false);
+    });
 });

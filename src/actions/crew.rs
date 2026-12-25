@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::{previews, runs};
-use crate::models::{Color, Nano, Person, Run, RunStatus};
+use crate::models::{Nano, Person, Run, RunStatus};
 
 const PREVIEW_CHARS: usize = 120;
 
@@ -18,8 +18,9 @@ pub struct Member {
     id: u64,
     name: String,
     role: String,
-    color: Color,
+    color: String,
     glyph: u32,
+    picture: Option<String>,
     status: Status,
     /// The start of the latest message.
     preview: String,
@@ -32,8 +33,9 @@ pub struct Member {
 pub struct Archived {
     id: u64,
     name: String,
-    color: Color,
+    color: String,
     glyph: u32,
+    picture: Option<String>,
 }
 
 /// What a chat in the sidebar is up to.
@@ -156,6 +158,7 @@ pub async fn load(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
                 role: nano.role,
                 color: nano.color,
                 glyph: nano.glyph,
+                picture: nano.picture,
                 status: Status::of(runs, viewer),
                 at: latest.as_ref().map(|message| message.created_at),
                 preview: latest.map_or_else(String::new, |message| message.preview()),
@@ -179,6 +182,7 @@ pub async fn archived(space_id: u64) -> laravel::Result<Vec<Archived>> {
             name: nano.name,
             color: nano.color,
             glyph: nano.glyph,
+            picture: nano.picture,
         })
         .collect())
 }

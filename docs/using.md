@@ -11,6 +11,13 @@
 - A nano keeps working if you close the tab, and picks up again if the server restarts.
 - Archive a nano you don't need now, and restore it later with everything it had.
 
+## How a nano looks
+
+Click its picture in its Profile, or while you make a new one.
+
+- **A picture.** Upload one, or pick a character or a pattern. Nanocrew cuts an upload to a square, makes it small, and leaves out what a photo says about where it was taken. Everyone in the space sees it.
+- **A colour.** Pick any, or type its code. The nano's chat gets that colour too. What doesn't belong to one nano, such as the settings, stays grey.
+
 ## Several nanos
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/group-dark.webp"><img src="images/group-light.webp" alt="A group chat about a gift box. Scout finds the cheapest box, Ledger works out the cost, and Pip writes a line for the shop when Jonas asks." width="480"></picture>
