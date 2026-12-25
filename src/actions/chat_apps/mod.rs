@@ -1,4 +1,4 @@
-//! Writing to nanos from Slack, and from other apps like it later on.
+//! Writing to nanos from Slack, WhatsApp and other apps like them.
 //!
 //! Someone links their account there with a code, and from then on what they write to the bot goes to the
 //! nano they picked. Yes and no to what a nano asks is only said here or in Telegram.

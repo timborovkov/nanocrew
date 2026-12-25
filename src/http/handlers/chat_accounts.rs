@@ -21,17 +21,18 @@ pub async fn shown(user: &User, kind: ChatKind) -> laravel::Result<Option<Value>
     }))
 }
 
-/// Make a code that links a Slack account.
+/// Make a code that links an account in one of these apps.
 ///
 /// The code is in this answer and nowhere else. A redirect would have to leave it in the session.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
+    Params(kind): Params<ChatKind>,
     session: Session,
     Valid(input): Valid<NewCode>,
 ) -> laravel::Result<Json<Value>> {
     let nano = usable(&user, input.nano_id).await?;
-    let Some(app) = setup::current(ChatKind::Slack).await? else {
-        return Err(laravel::abort_with(409, "Slack isn’t set up yet."));
+    let Some(app) = setup::current(kind).await? else {
+        return Err(laravel::abort_with(409, format!("{} isn’t set up yet.", kind.name())));
     };
 
     let offered = accounts::offer(app.kind, &user, &Login::of(&session), &nano).await?;
@@ -44,10 +45,11 @@ pub async fn store(
 
 pub async fn update(
     Authenticated(user): Authenticated<User>,
+    Params(kind): Params<ChatKind>,
     session: Session,
     Valid(input): Valid<Choices>,
 ) -> laravel::Result<Redirect> {
-    let Some(mut account) = accounts::of(ChatKind::Slack, &user).await? else {
+    let Some(mut account) = accounts::of(kind, &user).await? else {
         return Err(laravel::abort(404));
     };
 
@@ -66,8 +68,11 @@ pub async fn update(
     Ok(Redirect::back())
 }
 
-pub async fn destroy(Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
-    let Some(account) = accounts::of(ChatKind::Slack, &user).await? else {
+pub async fn destroy(
+    Authenticated(user): Authenticated<User>,
+    Params(kind): Params<ChatKind>,
+) -> laravel::Result<Redirect> {
+    let Some(account) = accounts::of(kind, &user).await? else {
         return Err(laravel::abort(404));
     };
 

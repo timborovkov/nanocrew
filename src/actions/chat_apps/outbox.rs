@@ -4,7 +4,7 @@ use laravel::time::{SignedDuration, Timestamp};
 
 use super::setup;
 use crate::models::{ChatApp, ChatKind, ChatOutgoing};
-use crate::services::slack::{Api, Refusal};
+use crate::services::chat_apps::{self, Api, Refusal};
 
 /// How many messages one round sends. Slack takes about one a second in a chat.
 const BATCH: usize = 20;
@@ -16,13 +16,15 @@ const MAX_WAIT_SECONDS: i64 = 300;
 
 /// Queue something, in Markdown. It goes out once the transaction it's in is done.
 pub async fn put(kind: ChatKind, chat: &str, text: &str, nano_id: Option<u64>) -> laravel::Result<()> {
-    create!(ChatOutgoing {
-        kind: kind,
-        chat: chat,
-        text: text,
-        nano_id: nano_id,
-    })
-    .await?;
+    for piece in chat_apps::pieces(kind, text) {
+        create!(ChatOutgoing {
+            kind: kind,
+            chat: chat,
+            text: piece,
+            nano_id: nano_id,
+        })
+        .await?;
+    }
 
     Ok(())
 }
@@ -77,7 +79,14 @@ async fn next(kind: ChatKind) -> laravel::Result<Vec<ChatOutgoing>> {
 /// Send one. Returns false if the others have to wait too.
 async fn deliver(app: &ChatApp, api: &Api, mut message: ChatOutgoing, now: Timestamp) -> laravel::Result<bool> {
     match api.say(&message.chat, &message.text).await {
-        Ok(()) => message.delete().await?,
+        Ok(()) => {
+            message.delete().await?;
+
+            // Slack says on its line whether all is well. Here, only this does...
+            if app.kind == ChatKind::Whatsapp && app.problem.is_some() {
+                setup::note(app.kind, None).await?;
+            }
+        }
         Err(Refusal::TooFast { seconds }) => {
             pause(app, seconds).await?;
 

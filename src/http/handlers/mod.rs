@@ -111,3 +111,4 @@ pub mod vouches;
 pub mod waiting_mails;
 pub mod watches;
 pub mod webhooks;
+pub mod whatsapp;

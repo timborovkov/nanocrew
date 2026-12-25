@@ -3,12 +3,21 @@ import { useState } from 'react';
 
 import CodeToSend from '@/components/messaging/CodeToSend';
 import NanoSelect from '@/components/messaging/NanoSelect';
-import type { SlackApp } from '@/components/messaging/types';
 import { Button } from '@/components/ui/button';
 import type { SharedProps } from '@/lib/types';
 
-/** Get a code that links a Slack account. As with Telegram's, it's never a prop. */
-export default function LinkSlack({ app }: { app: SlackApp }) {
+interface Props {
+    /** Where to get a code. */
+    url: string;
+    /** Opens the chat to send it in, and what that's called. */
+    open: (message: string) => string;
+    label: string;
+    /** Whose chat it is. */
+    owner: string;
+}
+
+/** Get a code that links an account in a chat app. As with Telegram's, it's never a prop. */
+export default function LinkChat({ url, open, label, owner }: Props) {
     const { crew } = usePage<SharedProps>().props;
     const { data, setData, post, processing, response } = useHttp<
         { nano_id: number | null },
@@ -22,9 +31,7 @@ export default function LinkSlack({ app }: { app: SlackApp }) {
 
     function offer() {
         setError(undefined);
-        post('/settings/messaging/slack/code').catch(() =>
-            setError('That didn’t work. Check your connection and try again.'),
-        );
+        post(url).catch(() => setError('That didn’t work. Check your connection and try again.'));
     }
 
     return (
@@ -40,14 +47,14 @@ export default function LinkSlack({ app }: { app: SlackApp }) {
             {response && (
                 <CodeToSend text={`link ${response.code}`}>
                     <a
-                        href={app.address}
+                        href={open(`link ${response.code}`)}
                         target="_blank"
                         rel="noreferrer"
                         className="font-medium text-link hover:underline"
                     >
-                        Open the app in Slack
+                        {label}
                     </a>{' '}
-                    ({app.workspace}) and send it this message:
+                    ({owner}) and send it this message:
                 </CodeToSend>
             )}
             {error && (

@@ -21,6 +21,12 @@ pub async fn ask(run: &Run, nano: &Nano) -> laravel::Result<Vec<u64>> {
         let Some(so_far) = answers::said_so_far(run, nano, unanswered(&account).await?).await? else {
             continue;
         };
+
+        // They hear it some other way, as they do about anything they didn't ask for there...
+        if !accounts::is_open(&account) {
+            continue;
+        }
+
         let said = Answer {
             requests: Vec::new(),
             said: so_far.said,
@@ -51,7 +57,9 @@ pub async fn answer(run: &Run, nano: &Nano, status: RunStatus, error: Option<&st
     let mut is_answered = false;
 
     for account in accounts::all_of(run).await? {
-        if let Some(answer) = answers::answer(run, nano, unanswered(&account).await?, status, error).await? {
+        if let Some(answer) = answers::answer(run, nano, unanswered(&account).await?, status, error).await?
+            && accounts::is_open(&account)
+        {
             say(&account, nano, run.chat(), &answer).await?;
             is_answered = true;
         }
@@ -94,7 +102,7 @@ pub async fn notify(
     let text = lines.join("\n\n");
 
     for account in accounts::all_of(person).await? {
-        if account.notices && !told.contains(&account.id) {
+        if account.notices && accounts::is_open(&account) && !told.contains(&account.id) {
             outbox::put(account.kind, &account.chat, &text, nano.map(|nano| nano.id)).await?;
         }
     }

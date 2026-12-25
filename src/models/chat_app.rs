@@ -11,14 +11,16 @@ use super::{Nano, User};
 #[serde(rename_all = "snake_case")]
 pub enum ChatKind {
     Slack,
+    Whatsapp,
 }
 
 impl ChatKind {
-    pub const ALL: [Self; 1] = [Self::Slack];
+    pub const ALL: [Self; 2] = [Self::Slack, Self::Whatsapp];
 
     pub const fn name(self) -> &'static str {
         match self {
             Self::Slack => "Slack",
+            Self::Whatsapp => "WhatsApp",
         }
     }
 }
@@ -28,10 +30,10 @@ impl ChatKind {
 pub struct ChatApp {
     pub id: u64,
     pub kind: ChatKind,
-    /// The team there that it's in. People from anywhere else don't get in.
+    /// The team or business account there that it's in. People from anywhere else don't get in.
     pub workspace: String,
     pub workspace_name: String,
-    /// What it's called there, and who it is when it writes.
+    /// What it's called there, which for WhatsApp is its number, and who it is when it writes.
     pub app: String,
     pub bot: String,
     /// Decrypted only when they're used, so a changed `APP_KEY` doesn't break the settings page.
@@ -43,6 +45,9 @@ pub struct ChatApp {
     pub send_after: Option<Timestamp>,
     #[serde(skip)]
     pub listen_after: Option<Timestamp>,
+    /// When the first message came, for an app that calls us instead of us listening to it.
+    #[serde(skip)]
+    pub heard_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -77,7 +82,8 @@ pub struct ChatAccount {
     pub nano_id: Option<u64>,
     /// Whether they also hear there about work they didn't ask for there.
     pub notices: bool,
-    /// The last message of theirs that arrived, to find what came while nobody listened.
+    /// When the last message of theirs was sent, as that app says it. It helps to find what came while nobody
+    /// listened, and says how long they can still be written to.
     #[serde(skip)]
     pub read_up_to: String,
     pub created_at: Timestamp,
@@ -102,7 +108,7 @@ pub struct ChatCode {
     pub updated_at: Timestamp,
 }
 
-/// Something on its way there, in Markdown. It's gone once it has arrived.
+/// Something on its way there, written as that app wants it. It's gone once it has arrived.
 #[model(table = "chat_outgoing")]
 pub struct ChatOutgoing {
     pub id: u64,

@@ -15,6 +15,7 @@
 - [On your phone and computer](phone.md)
 - [Telegram](telegram.md)
 - [Slack](slack.md)
+- [WhatsApp](whatsapp.md)
 - [Email](mail.md)
 - [Notifications](notifications.md)
 - [Share a space with others](sharing.md)

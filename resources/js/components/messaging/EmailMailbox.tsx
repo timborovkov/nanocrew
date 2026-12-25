@@ -72,10 +72,7 @@ export default function EmailMailbox({ mailbox }: { mailbox: Mailbox | null }) {
     }
 
     return (
-        <section aria-labelledby="mailbox">
-            <h2 id="mailbox" className="mb-1 text-heading3 font-medium">
-                Mailbox
-            </h2>
+        <>
             <p className="mb-4 text-body text-muted-foreground">
                 Everyone on this install shares one. Use a mailbox made just for this, at any
                 provider that offers IMAP and SMTP. Nothing in it is changed or deleted, and only
@@ -176,7 +173,7 @@ export default function EmailMailbox({ mailbox }: { mailbox: Mailbox | null }) {
                     )}
                 </div>
             </form>
-        </section>
+        </>
     );
 }
 
