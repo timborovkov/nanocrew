@@ -208,13 +208,19 @@ async fn agrees_to_encrypt<S: AsyncRead + AsyncWrite + Unpin>(
     }
 }
 
+/// Without the flush, the end of a long one can stay behind here while both sides wait for each other.
+async fn answer(wire: &mut (impl AsyncWrite + Unpin), bytes: &[u8]) -> std::io::Result<()> {
+    wire.write_all(bytes).await?;
+    wire.flush().await
+}
+
 async fn imap<S: AsyncRead + AsyncWrite + Unpin>(
     mut wire: BufReader<S>,
     state: &Arc<Mutex<Behaviour>>,
     is_greeted: bool,
 ) {
     if !is_greeted {
-        let _ = wire.write_all(b"* OK Welcome\r\n").await;
+        let _ = answer(&mut wire, b"* OK Welcome\r\n").await;
     }
 
     loop {
@@ -233,7 +239,7 @@ async fn imap<S: AsyncRead + AsyncWrite + Unpin>(
             .and_then(|start| start.rsplit_once('{'))
             .map(|(start, count)| (start.to_owned(), count.parse::<usize>().expect("a number")))
         {
-            let _ = wire.write_all(b"+ Go on\r\n").await;
+            let _ = answer(&mut wire, b"+ Go on\r\n").await;
             let mut piece = vec![0; count];
             wire.read_exact(&mut piece).await.expect("a piece");
             pieces.push(String::from_utf8(piece).expect("text"));
@@ -242,11 +248,11 @@ async fn imap<S: AsyncRead + AsyncWrite + Unpin>(
             command = format!("{start}?{}", String::from_utf8(rest).expect("text").trim_end());
         }
 
-        let Some(answer) = imap_answer(&command, &pieces, state) else {
+        let Some(found) = imap_answer(&command, &pieces, state) else {
             return;
         };
 
-        if wire.write_all(&answer).await.is_err() {
+        if answer(&mut wire, &found).await.is_err() {
             return;
         }
     }
@@ -367,7 +373,7 @@ async fn smtp<S: AsyncRead + AsyncWrite + Unpin>(
     is_greeted: bool,
 ) {
     if !is_greeted {
-        let _ = wire.write_all(b"220 mail\r\n").await;
+        let _ = answer(&mut wire, b"220 mail\r\n").await;
     }
 
     let (mut from, mut to) = (String::new(), String::new());
@@ -388,7 +394,7 @@ async fn smtp<S: AsyncRead + AsyncWrite + Unpin>(
         };
         let between = |line: &str| line.split(['<', '>']).nth(1).unwrap_or_default().to_owned();
 
-        let answer = if line.starts_with("EHLO") {
+        let reply = if line.starts_with("EHLO") {
             "250-mail\r\n250-SIZE 1000000\r\n250 AUTH LOGIN PLAIN\r\n"
         } else if let Some(sent) = line.strip_prefix("AUTH PLAIN ") {
             if BASE64_STANDARD.decode(sent).expect("base64") == format!("\0{BOX}\0{password}").as_bytes() {
@@ -403,7 +409,7 @@ async fn smtp<S: AsyncRead + AsyncWrite + Unpin>(
             to = between(line);
             refusal.unwrap_or("250 Ok\r\n")
         } else if line == "DATA" {
-            let _ = wire.write_all(b"354 Go on\r\n").await;
+            let _ = answer(&mut wire, b"354 Go on\r\n").await;
             let mut raw = String::new();
 
             loop {
@@ -429,7 +435,7 @@ async fn smtp<S: AsyncRead + AsyncWrite + Unpin>(
             "250 Ok\r\n"
         };
 
-        if wire.write_all(answer.as_bytes()).await.is_err() {
+        if answer(&mut wire, reply.as_bytes()).await.is_err() {
             return;
         }
     }
