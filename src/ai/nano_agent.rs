@@ -13,6 +13,7 @@ use super::caching::Caching;
 use super::checker;
 use super::connections::Connections;
 use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, remember};
+use super::page_pictures::PagePictures;
 use super::pictures;
 use super::repeats::Repeats;
 use super::skills as skill_list;
@@ -101,6 +102,7 @@ pub struct NanoAgent {
     /// The conversation so far, when the framework can't tell which part to load.
     earlier: Slot,
     thinking: Thinking,
+    pub(super) pictures: PagePictures,
     repeats: Repeats,
     /// Whether it may use the desktop of its computer.
     has_desktop: bool,
@@ -141,6 +143,7 @@ impl NanoAgent {
             caching: Caching::default(),
             earlier: Slot::default(),
             thinking: Thinking::default(),
+            pictures: PagePictures::default(),
             repeats: Repeats::default(),
             can_see: false,
             has_desktop: false,
@@ -234,6 +237,11 @@ impl NanoAgent {
             summarizer: Some(summarizer),
             ..self
         }
+    }
+
+    /// The pictures of pages it has seen in this run.
+    pub fn seeing(self, pictures: PagePictures) -> Self {
+        Self { pictures, ..self }
     }
 
     /// Whether a routine is behind the run, and the slot its conversation will be in.
@@ -520,6 +528,8 @@ impl Agent for NanoAgent {
                 step = pictures::include(step, self.nano.id, self.gate.run_id()).await?;
             }
         }
+
+        step = self.pictures.include(step);
 
         // A subagent has a last turn too...
         if is_last {
