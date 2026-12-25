@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import {
     changedLines,
     changesIn,
-    findSkills,
+    findChoices,
     lookAt,
     skillNote,
     slashQuery,
@@ -34,12 +34,15 @@ test('a closed list opens again once something else was typed', () => {
     expect(closedAfter('', '/re')).toBeUndefined();
 });
 
-test('names that start with what was typed go first', () => {
-    const names = (query: string) => findSkills(skills, query).map(({ name }) => name);
+test('the exact name goes first, then names that start with what was typed', () => {
+    const names = (query: string) => findChoices(skills, query).map(({ name }) => name);
 
     expect(names('Rep')).toEqual(['report', 'weekly-report']);
     expect(names('')).toHaveLength(3);
     expect(names('x')).toEqual([]);
+    expect(
+        findChoices([{ name: 'stop-loss' }, { name: 'stop' }], 'stop').map(({ name }) => name),
+    ).toEqual(['stop', 'stop-loss']);
 });
 
 test('it says who has a skill', () => {
