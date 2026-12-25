@@ -6,6 +6,7 @@ use laravel::validation::invalid;
 use crate::actions::devices::Login;
 use crate::actions::web_search::{self, BadChoice};
 use crate::models::{InstallPolicy, Person, SearchService, User};
+use crate::services::search::built_in;
 
 #[laravel::input]
 #[validate(authorize(InstallPolicy::manage))]
@@ -30,6 +31,8 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
         "Settings/Search",
         props! {
             service => current.service,
+            // Only Nanocrew's image has one, so it's no choice elsewhere...
+            hasBuiltIn => built_in::is_here(),
             // It can say how someone's own network is laid out...
             address => current.address.filter(|_| manages),
             hasKey => manages && current.encrypted_key.is_some(),
@@ -53,6 +56,7 @@ pub async fn update(session: Session, Valid(input): Valid<SearchSettings>) -> la
     )
     .await?
     {
+        Err(BadChoice::Service(problem)) => invalid!("service" => problem),
         Err(BadChoice::Address(problem)) => invalid!("address" => problem),
         Err(BadChoice::Key(problem)) => invalid!("key" => problem),
         Ok(()) => {}

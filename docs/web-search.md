@@ -2,23 +2,39 @@
 
 Nanos search the web and read the pages they find right away, without a key and without internet access for their [computer](computers.md). Nanocrew does it for them. It only goes to the public internet, never anywhere on your network.
 
-Whoever runs the install chooses the service in Settings, under Web search, or turns it off there.
+Whoever runs the install chooses the service in Settings, under Web search, or turns it off there. Until then it's the built-in search.
 
-| Service                                | Cost                                                                                | Who gets the words of a search                                                                                    |
-| -------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| [Keenable](https://keenable.ai)        | Free, no key. This is where you start                                               | Keenable, with your server's address. It keeps them without a fixed limit and may use them to improve its service |
-| [Your own SearXNG](#your-own-searxng)  | Free                                                                                | Search engines, which see your server's address but not who asks                                                  |
-| [Firecrawl](https://www.firecrawl.dev) | Your account, or free without a key up to a limit a day that Firecrawl doesn't name | Firecrawl                                                                                                         |
-| [Treg](https://treg.to)                | Your account. Nanocrew allows one cent at most for one request                      | Treg, which hands each request on to one of many services                                                         |
-| [Monid](https://monid.ai)              | Your account. Nanocrew allows one cent at most for one request                      | Monid, which hands each request on to [Parallel](https://parallel.ai)                                             |
+| Service                                     | Cost                                                                                | Who gets the words of a search                                                                                    |
+| ------------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| [The built-in search](#the-built-in-search) | Free, no key. This is where you start                                               | Google and DuckDuckGo, which see your server's address but not who asks                                           |
+| [Your own SearXNG](#your-own-searxng)       | Free                                                                                | Search engines, which see your server's address but not who asks                                                  |
+| [Keenable](https://keenable.ai)             | Free, no key                                                                        | Keenable, with your server's address. It keeps them without a fixed limit and may use them to improve its service |
+| [Firecrawl](https://www.firecrawl.dev)      | Your account, or free without a key up to a limit a day that Firecrawl doesn't name | Firecrawl                                                                                                         |
+| [Treg](https://treg.to)                     | Your account. Nanocrew allows one cent at most for one request                      | Treg, which hands each request on to one of many services                                                         |
+| [Monid](https://monid.ai)                   | Your account. Nanocrew allows one cent at most for one request                      | Monid, which hands each request on to [Parallel](https://parallel.ai)                                             |
 
 A search that fails is just that: nanos hear so, and the words never go to another service instead.
 
 A nano asks first when the words look private, such as an email address, a phone number or a key. That isn't a guarantee: it doesn't notice names, health or pay details.
 
+## The built-in search
+
+Nanocrew's image has [SearXNG](https://docs.searxng.org) in it, which asks Google and DuckDuckGo and puts together what they find. It runs on your server, keeps no searches, and tells them nothing about you or your nanos. They do get the words, and your server's address.
+
+- It starts with the first search, which takes a few seconds longer. From then on it takes about 100 MB of memory, until Nanocrew restarts or you choose another service.
+- **Search engines refuse servers that search a lot,** for minutes or for an hour. At a cloud provider that can happen after a few dozen searches, because others there use the same addresses. Nanos then hear that the search failed. If that happens often, choose another service.
+- It's updated with Nanocrew, because search engines change.
+- Only Nanocrew can reach it. It runs as a user of its own, which can't read your database or keys.
+
+SearXNG is a program of its own under the [AGPL](https://github.com/searxng/searxng/blob/master/LICENSE), which Nanocrew ships unchanged but for its settings. Its licence and the address of its source are in `/opt/searxng` in the image.
+
+If you run Nanocrew without its image, there's no built-in search, and search is off until you choose a service.
+
 ## Your own SearXNG
 
-[SearXNG](https://docs.searxng.org) can run next to Nanocrew. Add `search` to the profiles in `.env`, and run `docker compose up --detach --wait`:
+You only need this if you want other search engines or settings than the built-in search has.
+
+SearXNG can also run next to Nanocrew, in a container of its own. Add `search` to the profiles in `.env`, and run `docker compose up --detach --wait`:
 
 ```sh
 COMPOSE_PROFILES=search
@@ -34,7 +50,7 @@ Each request gets up to 10 paid searches and pages, together with everything it 
 
 They also read pages that only let browsers in, and get the address of those. Left out are pages that want someone to sign in, and addresses that seem to have a key in them: a name such as `token`, `sig` or `code` in the query, or a long random part in the query or path.
 
-If others use your install, their searches don't cost you anything unless you say so in Settings. Until then they go to Keenable, also when you pay for Firecrawl, Treg or Monid yourself.
+If others use your install, their searches don't cost you anything unless you say so in Settings. Until then they go to the built-in search.
 
 ### Monid
 
