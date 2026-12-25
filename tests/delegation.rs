@@ -187,7 +187,7 @@ async fn nanos_that_keep_asking_each_other_run_out(_app: Application) -> laravel
     let mut fake = NanoAgent::fake();
 
     // Whoever it is asks the other, whatever they're told...
-    for turn in 0..60 {
+    for turn in 0..120 {
         let other = if turn % 2 == 0 { &scout } else { &pip };
 
         fake = fake.script([asks(other, "Your turn"), asks(&pip, "Or yours"), Reply::text("Hm.")]);

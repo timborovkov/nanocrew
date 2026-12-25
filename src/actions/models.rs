@@ -86,6 +86,12 @@ pub async fn approval_model(user: &User) -> laravel::Result<MainModel> {
     })
 }
 
+impl MainModel {
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+}
+
 fn is_closed(server: Option<&String>) -> bool {
     server.is_none() && chosen_model::server_model().is_some()
 }

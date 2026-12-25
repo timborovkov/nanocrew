@@ -7,7 +7,7 @@ use crate::actions::approvals::{self, Question};
 use crate::actions::delegation::Errand;
 use crate::actions::waiting::Step;
 use crate::actions::{groups, list_changes};
-use crate::models::{Group, Nano, Review, Run};
+use crate::models::{Group, Nano, NanoChange, PartName, Review, Run};
 use crate::services::hidden::reveal;
 
 /// A piece of what a run asks, for a channel to draw its own way. Hidden characters are spelled out.
@@ -103,6 +103,10 @@ pub async fn describe(run: &Run, nano: &Nano, asked: &[Question]) -> laravel::Re
             parts.push(words("\nIt would change to:"));
         }
 
+        if let Some(change) = &question.nano {
+            parts.extend(changed_parts(change));
+        }
+
         let (change, more) = match &question.list {
             Some(change) if question.tool == "delete_records" => list_changes::first_few(change),
             Some(change) => (change.what.clone(), None),
@@ -110,7 +114,10 @@ pub async fn describe(run: &Run, nano: &Nano, asked: &[Question]) -> laravel::Re
         };
         let inputs = [
             question.request.clone().unwrap_or_default(),
-            if change.is_empty() {
+            // Those parts say it all...
+            if question.nano.is_some() {
+                String::new()
+            } else if change.is_empty() {
                 readable(&question.arguments)
             } else {
                 reveal(&change)
@@ -213,6 +220,13 @@ pub fn name(question: &Question) -> String {
         "save_records" => "Save to a list",
         "delete_records" => "Delete from a list",
         "ask_nano" => "Ask another nano",
+        "tell_nano" => "Tell another nano something",
+        "list_nanos" => "Look at the other nanos",
+        "create_nano" => return about_nano("Make a nano called", question),
+        "change_nano" => return about_nano("Change", question),
+        "set_nano_aside" => return about_nano("Set aside", question),
+        "bring_back_nano" => return about_nano("Bring back", question),
+        "stop_nano" => return about_nano("Stop", question),
         "give_files" => "Give files to others",
         "offer_app" => "Offer to connect an app",
         "use_skill" => "Load a skill",
@@ -222,6 +236,42 @@ pub fn name(question: &Question) -> String {
         other => return format!("Use {}", reveal(other)),
     }
     .to_owned()
+}
+
+fn about_nano(what: &str, question: &Question) -> String {
+    match &question.nano {
+        Some(change) => format!("{what} “{}”", reveal(&change.name)),
+        None => format!("{what} a nano"),
+    }
+}
+
+/// Each part of a nano that would change, whole, with what it says now.
+fn changed_parts(change: &NanoChange) -> Vec<Part> {
+    let mut parts = Vec::new();
+
+    for part in &change.parts {
+        let name = match part.what {
+            PartName::Name => "Name",
+            PartName::Role => "Role",
+            PartName::Instructions => "Instructions",
+            PartName::Introduction => "Introduction",
+            PartName::Color => "Color",
+            PartName::Picture => "Picture",
+            PartName::Model => "Model",
+        };
+
+        if let Some(before) = part.before.as_ref().filter(|before| !before.is_empty()) {
+            parts.push(words(format!("\n{name} now:\n")));
+            parts.push(Part::Block(reveal(before)));
+            parts.push(words("\nIt would change to:\n"));
+        } else {
+            parts.push(words(format!("\n{name}:\n")));
+        }
+
+        parts.push(Part::Block(reveal(&part.after)));
+    }
+
+    parts
 }
 
 /// Who else gets a change to a skill, as `whoElse` in `resources/js/lib/skills.ts` says it.

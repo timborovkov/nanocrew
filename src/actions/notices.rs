@@ -123,16 +123,27 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
         return Ok(());
     }
 
-    if status == RunStatus::Stopped || run.exchange_id.is_some() || delegation::goes_on(&run.chain).await? {
+    if status == RunStatus::Stopped || delegation::is_awaited(run).await? {
         return Ok(());
     }
+
+    // What another nano told it to do is work of its own, and began there...
+    let told = match run.exchange_id {
+        Some(_) if delegation::is_open(run).await? => return Ok(()),
+        Some(id) => delegation::brought(id).await?,
+        None if delegation::goes_on(&run.chain).await? => return Ok(()),
+        None => None,
+    };
 
     let (failure, note) = if status == RunStatus::Completed {
         (None, error)
     } else {
         (error, None)
     };
-    let first = delegation::beginning(run).await?;
+    let first = match told {
+        Some(told) => told,
+        None => delegation::beginning(run).await?,
+    };
     let speaker = match status {
         RunStatus::Completed => subagents::speaker(run).await?,
         _ => None,

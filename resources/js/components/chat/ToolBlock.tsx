@@ -16,17 +16,20 @@ import {
     ShapesIcon,
     SplitIcon,
     SquareTerminalIcon,
+    UsersIcon,
     WrenchIcon,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 import ArtifactCard from '@/components/artifacts/ArtifactCard';
+import NanoLine from '@/components/chat/NanoLine';
 import OfferCard from '@/components/chat/OfferCard';
 import Sources from '@/components/chat/Sources';
 import ToolInput from '@/components/chat/ToolInput';
 import ToolLine, { ToolStatus, ToolText } from '@/components/chat/ToolLine';
 import Screenshot from '@/components/Screenshot';
 import { logoOf } from '@/lib/appLogos';
+import { nanoDeed } from '@/lib/managing';
 import { offeredApp } from '@/lib/offers';
 import { MAKING, savedPage } from '@/lib/pages';
 import {
@@ -79,6 +82,12 @@ const ICONS: Record<string, LucideIcon> = {
     use_skill: BookOpenIcon,
     save_skill: BookOpenIcon,
     change_skill: BookOpenIcon,
+    list_nanos: UsersIcon,
+    create_nano: UsersIcon,
+    change_nano: UsersIcon,
+    set_nano_aside: UsersIcon,
+    bring_back_nano: UsersIcon,
+    stop_nano: UsersIcon,
     offer_app: PlugIcon,
     start_subagent: SplitIcon,
     message_subagent: SplitIcon,
@@ -105,6 +114,11 @@ interface Props {
 export default function ToolBlock(props: Props) {
     const page = savedPage(props.use);
     const offer = offeredApp(props.use);
+    const deed = nanoDeed(props.use);
+
+    if (deed) {
+        return <NanoLine deed={deed} />;
+    }
 
     if (offer) {
         return <OfferCard nanoId={props.nanoId} offer={offer} services={props.services} />;

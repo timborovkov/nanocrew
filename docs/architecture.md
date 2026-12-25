@@ -48,6 +48,7 @@ The owner chooses Ask, Auto or Never ask, and rules for single tools and sites. 
 - A click is bound to what the owner saw. A page can change between the question and the answer, and then the same button may do something else.
 - While a nano waits for its owner to take over the browser, the page stays as it is, so they never type a password on a page they didn't expect.
 - Work for another nano follows the strictest mode of everyone who asked. Otherwise a nano that must ask first could get around that by asking a trusted one.
+- A nano that manages others can't make one with looser approvals than its own. What it writes into another's instructions stays marked as a nano's words, so it never passes for something the owner said.
 
 ## Content from outside
 

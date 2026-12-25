@@ -219,10 +219,24 @@ export interface Question {
     artifact?: string | null;
     /** What it would do to a list. */
     list?: ListChange | null;
+    /** What it would do to another nano. */
+    nano?: NanoChange | null;
     /** Whether it can't go ahead, whatever the answer is, because its tool changed or is gone. */
     outdated: boolean;
     /** Whether it uses a service for another nano that can't use it itself. */
     lent: boolean;
+}
+
+/** What a call would do to another nano. A nano wrote what comes after, and maybe what's there now. */
+export interface NanoChange {
+    /** Empty for a new one. */
+    nano: number | null;
+    name: string;
+    parts: {
+        what: 'name' | 'role' | 'instructions' | 'introduction' | 'color' | 'picture' | 'model';
+        before: string | null;
+        after: string;
+    }[];
 }
 
 /** What a call would do to a list, in words. Others may have written much of it. */
@@ -299,6 +313,12 @@ export interface Nano extends Look {
     job: string;
     /** How other nanos see it, in one line. */
     introduction: string;
+    /** The nano that wrote some of those texts, until a person says they look right. */
+    written_by_nano: string | null;
+    /** Stands for those texts as they are. */
+    text_version: string;
+    /** Whether it can make other nanos and change them. */
+    manages: boolean;
     /** When it asks first, or null to follow the account. */
     approval_mode: ApprovalMode | null;
     /** What you hear while you're not looking. */
@@ -450,6 +470,8 @@ export interface Exchange {
     asked_id: number | null;
     asked_name: string;
     status: 'open' | 'answered' | 'failed' | 'stopped';
+    /** Whether an answer comes back. */
+    awaits_answer: boolean;
     request: string;
     answer: string | null;
     /** Why it failed, which the nano that asked isn't told. */
