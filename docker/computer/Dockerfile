@@ -32,11 +32,15 @@ ADD --checksum=sha256:dc79baf37de1cd59e48ea51176ab2e2f86822da14fc1f7aec7a9c5f679
 
 FROM gh-${TARGETARCH} AS gh
 
-FROM scratch AS nvm
-ADD --chmod=644 --checksum=sha256:8c0bc6548cde57706635d080161aeb5c7bf90052a62f25f70e5a126a984d4280 \
-    https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/nvm.sh /nvm.sh
-ADD --chmod=755 --checksum=sha256:eda3c10d8bcff0d328d2cdd15235c7806f9797031631cfca34a2c26c64d5ed86 \
-    https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/nvm-exec /nvm-exec
+# As one archive of that commit, because GitHub sometimes sends busy networks something else for single files.
+FROM scratch AS nvm-archive
+ADD --checksum=sha256:d3dbb948b1bd2bef7311977300c28dcb2e3ea4449e8a34c0164af84832d0681c \
+    https://github.com/nvm-sh/nvm/archive/2c3c81460220c3164d991cfcd68f130dc85e25e2.tar.gz /nvm.tar.gz
+
+FROM debian:trixie-slim AS nvm
+COPY --from=nvm-archive /nvm.tar.gz /
+RUN mkdir /nvm && tar --extract --gzip --file /nvm.tar.gz --strip-components 1 --no-same-owner --directory /nvm \
+        --wildcards '*/nvm.sh' '*/nvm-exec' '*/LICENSE.md'
 
 # For PowerPoint files. Debian only has what it needs, not the library itself.
 FROM scratch AS pptx
@@ -79,7 +83,7 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 RUN ln -s bun /usr/local/bin/bunx
-COPY --from=nvm / /usr/local/lib/nvm
+COPY --from=nvm /nvm /usr/local/lib/nvm
 COPY --chmod=755 nvm.sh /usr/local/bin/nvm
 RUN --mount=from=gh,target=/tmp/gh dpkg --install /tmp/gh/gh.deb
 
