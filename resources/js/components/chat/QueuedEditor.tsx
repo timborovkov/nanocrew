@@ -80,7 +80,7 @@ export default function QueuedEditor({
                         onClose();
                     }
                 }}
-                className="field-sizing-content max-h-40 w-full resize-none rounded-lg border border-input bg-background px-1.5 py-1.5 text-base/5 outline-none focus-visible:border-muted-foreground md:text-body"
+                className="field-sizing-content max-h-40 w-full resize-none rounded-lg border border-input bg-background px-1.5 py-1.5 text-base/5 outline-none focus:border-muted-foreground md:text-body"
             />
             <div className="mt-1.5 flex flex-wrap items-center justify-end gap-1.5 pl-1.5">
                 {isGone ? (

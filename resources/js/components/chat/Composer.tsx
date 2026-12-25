@@ -79,7 +79,7 @@ export default function Composer({
             ) : (
                 note
             )}
-            <div className="chat-box focus-within:border-muted-foreground">
+            <div className="chat-box">
                 {answers && (
                     <ReplyChip
                         id={chipId}
