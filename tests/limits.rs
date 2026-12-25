@@ -1,4 +1,4 @@
-//! What happens when a nano uses all the steps a run gets.
+//! What happens when a nano goes round in circles, and gets one last turn to say how far it got.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -8,7 +8,7 @@ use app::actions::{
     approvals, chats, group_chats, groups, memories, nano_choices, routine_cards, routine_runs, routines, runs,
     subagents,
 };
-use app::ai::{MAX_STEPS, NanoAgent};
+use app::ai::{NanoAgent, SAME_STEPS};
 use app::models::{
     ApprovalMode, Effect, Exchange, ExchangeStatus, GroupMessage, MessageRequest, ModelConnection, Nano, Provider,
     PushMessage, RuleKind, Run, RunStatus, Subagent, TelegramAccount, TelegramOutgoing, Trigger, UsageRecord, User,
@@ -22,6 +22,9 @@ use laravel::http::client::{self, Request};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::Value;
+
+/// The same step over and over, and then the last turn.
+const MAX_STEPS: usize = SAME_STEPS + 1;
 
 const SUMMARY: &str = "I sorted half of the files. The other half is left.";
 
@@ -90,7 +93,7 @@ fn lists_files() -> Reply {
     Reply::call("run_command", json!({ "command": "ls" }))
 }
 
-/// As many commands as a run gets steps for, and then this.
+/// The same command until that's enough, and then this.
 fn at_the_limit(last: Reply) -> Vec<Reply> {
     let mut replies: Vec<_> = (1..MAX_STEPS).map(|_| lists_files()).collect();
     replies.push(last);
@@ -246,7 +249,7 @@ async fn the_last_turn_is_for_saying_how_far_it_got(app: Application) -> laravel
     let requests = requests.lock().expect("lock").clone();
     let next = requests.last().expect("a request").to_string();
     assert!(next.contains("Sort my files") && next.contains(SUMMARY));
-    assert!(!next.contains("automatic note") && !next.contains("I have reached the limit"));
+    assert!(!next.contains("automatic note") && !next.contains("I keep doing the same things"));
     assert!(!runs_of(&nano).await?[1].reached_limit);
 
     Ok(())
@@ -270,7 +273,7 @@ async fn a_last_turn_without_an_answer_is_not_the_end_of_it(app: Application) ->
         assert_eq!(sandbox.commands().len(), MAX_STEPS - 1);
         let error = chat(&nano).await?["error"].as_str().unwrap_or_default().to_owned();
         assert!(
-            error.contains("reached the limit") && error.contains("“go on”"),
+            (error.contains("got stuck") || error.contains("cut off")) && error.contains("“go on”"),
             "{error}"
         );
 
@@ -305,7 +308,7 @@ async fn nobody_is_asked_about_a_call_on_the_last_turn(app: Application) -> lara
 }
 
 #[laravel::test]
-async fn an_answer_from_the_owner_gives_new_steps(app: Application) -> laravel::Result<()> {
+async fn an_answer_from_the_owner_is_something_new(app: Application) -> laravel::Result<()> {
     let (_, nano) = nano(false).await?;
     app.swap(Sandbox::fake());
     let recall = || Reply::call("recall_memory", json!({ "query": "tea" }));
@@ -337,7 +340,7 @@ async fn an_answer_from_the_owner_gives_new_steps(app: Application) -> laravel::
 }
 
 #[laravel::test]
-async fn calls_that_are_refused_on_the_way_share_the_same_steps(app: Application) -> laravel::Result<()> {
+async fn calls_that_are_refused_are_the_same_step_again_too(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano(true).await?;
     app.swap(Sandbox::fake());
     // The rules turn this one down without asking, and that starts a new round with the model...
@@ -347,12 +350,12 @@ async fn calls_that_are_refused_on_the_way_share_the_same_steps(app: Application
         .await
         .assert_redirect();
     let recall = || Reply::call("recall_memory", json!({ "query": "tea" }));
-    let mut first: Vec<_> = (0..10).map(|_| recall()).collect();
-    first.push(lists_files());
-    // More than are left, so it only stops there if both rounds count...
-    let mut rest: Vec<_> = (0..MAX_STEPS - 5).map(|_| recall()).collect();
-    rest.push(Reply::text("All sorted."));
-    let _fake = NanoAgent::fake().script(first).script(rest).prevent_stray_prompts();
+    let mut fake = NanoAgent::fake().script([recall(), lists_files()]);
+    // It only stops there if all rounds count...
+    for _ in 0..MAX_STEPS / 2 + 1 {
+        fake = fake.script([recall(), lists_files()]);
+    }
+    let _fake = fake.prevent_stray_prompts();
 
     runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
     settle(&nano).await?;
@@ -400,17 +403,19 @@ async fn a_stop_and_a_restart_still_count_at_the_limit(app: Application) -> lara
 async fn a_message_that_comes_too_late_gets_its_own_run(app: Application) -> laravel::Result<()> {
     let (_, nano) = nano(true).await?;
     let sandbox = app.swap(Sandbox::fake_that_never_finishes());
-    let mut replies = at_the_limit(Reply::text(SUMMARY));
-    for reply in &mut replies[..MAX_STEPS - 2] {
-        *reply = Reply::call("recall_memory", json!({ "query": "tea" }));
-    }
+    // The same command first and last, and the same look at its memory in between...
+    let recall = || Reply::call("recall_memory", json!({ "query": "tea" }));
+    let mut replies = vec![lists_files()];
+    replies.extend((2..MAX_STEPS).map(|_| recall()));
+    replies.extend([lists_files(), Reply::text(SUMMARY)]);
     let _fake = NanoAgent::fake().script(replies).reply("Hi!").prevent_stray_prompts();
 
     runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
+    sandbox.finish_command();
 
     // Written during the last command, so only the last turn is still to come...
     for _ in 0..500 {
-        if chat(&nano).await?["entries"].as_array().map_or(0, Vec::len) == MAX_STEPS {
+        if chat(&nano).await?["entries"].as_array().map_or(0, Vec::len) == MAX_STEPS + 1 {
             break;
         }
 
@@ -471,7 +476,7 @@ async fn a_notification_does_not_call_it_done(app: Application) -> laravel::Resu
     }
 
     let notices = notices().await?;
-    assert_eq!(notices[0]["title"], json!("Ada: reached its limit"));
+    assert_eq!(notices[0]["title"], json!("Ada: got stuck"));
     assert_eq!(notices[0]["body"], json!(SUMMARY));
     assert_eq!(notices[1]["title"], json!("Ada: couldn’t finish"));
 
@@ -503,9 +508,9 @@ async fn a_routine_at_its_limit_says_so_everywhere(app: Application) -> laravel:
     }
 
     let sent = sent_to_telegram().await?;
-    assert_eq!(sent[0], format!("Ada: Tidy (reached its limit)\n{SUMMARY}"));
-    assert!(sent[1].starts_with("Ada: Tidy\nIt reached the limit"), "{}", sent[1]);
-    assert_eq!(notices().await?[0]["title"], json!("Ada: Tidy (reached its limit)"));
+    assert_eq!(sent[0], format!("Ada: Tidy (got stuck)\n{SUMMARY}"));
+    assert!(sent[1].starts_with("Ada: Tidy\nIt got stuck"), "{}", sent[1]);
+    assert_eq!(notices().await?[0]["title"], json!("Ada: Tidy (got stuck)"));
 
     // The newest first...
     let cards = serde_json::to_value(routine_cards::load(&nano, &user).await?)?;
@@ -516,10 +521,7 @@ async fn a_routine_at_its_limit_says_so_everywhere(app: Application) -> laravel:
     );
     assert_eq!(runs[0]["status"], json!("failed"));
     let error = chat(&nano).await?["error"].as_str().unwrap_or_default().to_owned();
-    assert!(
-        error.starts_with("The routine “Tidy” failed. It reached the limit"),
-        "{error}"
-    );
+    assert!(error.starts_with("The routine “Tidy” failed. It got stuck"), "{error}");
 
     Ok(())
 }
@@ -548,7 +550,7 @@ async fn whoever_wrote_in_telegram_hears_about_the_limit(app: Application) -> la
 
     let sent = sent_to_telegram().await?;
     assert_eq!(sent.len(), 1);
-    assert!(sent[0].contains("reached the limit") && sent[0].contains("“go on”"));
+    assert!(sent[0].contains("got stuck") && sent[0].contains("“go on”"));
 
     Ok(())
 }
@@ -728,39 +730,7 @@ async fn only_what_the_owner_wrote_decides_which_memories_are_shown(app: Applica
 }
 
 #[laravel::test]
-async fn a_run_gets_one_lot_of_time_and_says_when_it_is_up(app: Application) -> laravel::Result<()> {
-    let _fake = NanoAgent::fake().reply("All sorted.").prevent_stray_prompts();
-    let (_, nano) = nano(true).await?;
-    app.swap(Sandbox::fake());
-    let minute: u64 = 60_000;
-
-    // What it worked before its owner answered counts, however long they took...
-    for (worked, status) in [(30 * minute, RunStatus::Failed), (29 * minute, RunStatus::Completed)] {
-        let held = laravel::resolve::<Runner>().await?.reserve(nano.id);
-        let run = runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
-        db::table("runs")
-            .filter(db::col("id").eq(run.id))
-            .update(db::values! { worked_ms: worked })
-            .await?;
-        app.travel(3.hours());
-        drop(held);
-        runs::start(&nano).await?;
-        settle(&nano).await?;
-
-        let run = Run::find_or_fail(run.id).await?;
-        assert_eq!(run.status, status);
-        assert_eq!(
-            run.error
-                .is_some_and(|error| error.contains("ran out of time") && error.contains("“go on”")),
-            status == RunStatus::Failed
-        );
-    }
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn a_yes_is_never_too_late(app: Application) -> laravel::Result<()> {
+async fn however_long_it_worked_a_run_goes_on(app: Application) -> laravel::Result<()> {
     let (_, nano) = nano(false).await?;
     let sandbox = app.swap(Sandbox::fake());
     let _fake = NanoAgent::fake()
@@ -771,7 +741,7 @@ async fn a_yes_is_never_too_late(app: Application) -> laravel::Result<()> {
     settle(&nano).await?;
     db::table("runs")
         .filter(db::col("id").eq(run.id))
-        .update(db::values! { worked_ms: 30 * 60_000 })
+        .update(db::values! { worked_ms: 5 * 24 * 60 * 60_000_i64 })
         .await?;
 
     let asked = chat(&nano).await?;
@@ -787,17 +757,18 @@ async fn a_yes_is_never_too_late(app: Application) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Uses all steps, with this many calls that the rules turn down.
+/// Gets stuck, with this many calls that the rules turn down.
 fn blocked(calls: usize, answer: &str) -> AgentFake<NanoAgent> {
     blocked_after(NanoAgent::fake(), calls, answer).prevent_stray_prompts()
 }
 
 fn blocked_after(fake: AgentFake<NanoAgent>, calls: usize, answer: &str) -> AgentFake<NanoAgent> {
+    let recall = || Reply::call("recall_memory", json!({ "query": "tea" }));
     // Each refusal starts a new round with the model...
-    let fake = (0..calls).fold(fake, |fake, _| fake.script([lists_files()]));
-    let mut rest: Vec<_> = (calls + 1..MAX_STEPS)
-        .map(|_| Reply::call("recall_memory", json!({ "query": "tea" })))
-        .collect();
+    let fake = (1..calls).fold(fake.script([recall(), lists_files()]), |fake, _| {
+        fake.script([lists_files()])
+    });
+    let mut rest: Vec<_> = (calls + 1..MAX_STEPS).map(|_| recall()).collect();
     rest.push(Reply::text(answer));
 
     fake.script(rest)
@@ -815,9 +786,9 @@ async fn block_commands(app: &Application, user: &User) {
 async fn the_owner_hears_when_their_rules_stood_in_the_way(app: Application) -> laravel::Result<()> {
     // One more or one less than half of what it tried. With an answer, it's no failure...
     for (calls, answer, status, shown_as) in [
-        (20, "Not all of it.", RunStatus::Completed, Some("note")),
-        (19, "Not all of it.", RunStatus::Completed, None),
-        (20, "", RunStatus::Failed, Some("error")),
+        (21, "Not all of it.", RunStatus::Completed, Some("note")),
+        (20, "Not all of it.", RunStatus::Completed, None),
+        (21, "", RunStatus::Failed, Some("error")),
     ] {
         let (user, nano) = nano(true).await?;
         app.swap(Sandbox::fake());
@@ -850,7 +821,7 @@ async fn the_owner_hears_when_their_rules_stood_in_the_way(app: Application) -> 
 
 #[laravel::test]
 async fn that_goes_with_what_a_routine_came_to(app: Application) -> laravel::Result<()> {
-    let _fake = blocked(20, SUMMARY);
+    let _fake = blocked(21, SUMMARY);
     let (mut user, nano) = nano(true).await?;
     app.swap(Sandbox::fake());
     block_commands(&app, &user).await;
@@ -870,10 +841,8 @@ async fn that_goes_with_what_a_routine_came_to(app: Application) -> laravel::Res
 
     let sent = sent_to_telegram().await?;
     assert_eq!(sent.len(), 1);
-    assert!(sent[0].starts_with(&format!(
-        "Ada: Tidy (reached its limit)\n{SUMMARY}\n\nMost of what it tried"
-    )));
-    assert_eq!(notices().await?[0]["title"], json!("Ada: Tidy (reached its limit)"));
+    assert!(sent[0].starts_with(&format!("Ada: Tidy (got stuck)\n{SUMMARY}\n\nMost of what it tried")));
+    assert_eq!(notices().await?[0]["title"], json!("Ada: Tidy (got stuck)"));
     let cards = serde_json::to_value(routine_cards::load(&nano, &user).await?)?;
     let result = cards[0]["runs"][0]["result"].as_str().expect("a result").to_owned();
     assert!(
@@ -912,10 +881,10 @@ async fn a_member_of_a_group_answers_at_its_limit(app: Application) -> laravel::
     let runner = laravel::resolve::<Runner>().await?;
 
     for (answer, title, shown_as) in [
-        (SUMMARY, "Ada in Launch: reached its limit", "note"),
+        (SUMMARY, "Ada in Launch: got stuck", "note"),
         ("", "Ada in Launch: couldn’t finish", "error"),
     ] {
-        let fake = blocked(20, answer);
+        let fake = blocked(21, answer);
         let held = runner.reserve(ada.id);
         groups::post(&group, &user, "@Ada sort my files", &[ada.id])
             .await?
@@ -1175,7 +1144,7 @@ async fn a_nano_that_was_asked_tells_the_asker_about_its_limit(app: Application)
 
     let read = requests[MAX_STEPS + 2]["messages"].as_array().expect("messages");
     let read = read.last().expect("a message").to_string();
-    assert!(read.contains("Scout reached the limit of what it can do in one go, so this may not be all of it:"));
+    assert!(read.contains("Scout got stuck. This may not be all of it:"));
     assert!(read.contains(SUMMARY) && read.contains("[Sent "));
     assert_is_for_a_nano(&read);
     assert_eq!(
@@ -1198,7 +1167,7 @@ async fn the_note_for_the_owner_never_goes_to_the_asker(app: Application) -> lar
         block_commands(&app, &user).await;
         let asks = Reply::call("ask_nano", json!({ "id": scout.id, "request": "Sort the files" }));
         let fake = NanoAgent::fake().script([asks, Reply::text("I asked Scout.")]);
-        let fake = blocked_after(fake, 20, answer)
+        let fake = blocked_after(fake, 21, answer)
             .reply("Scout couldn't do it all.")
             .prevent_stray_prompts();
 
@@ -1345,7 +1314,7 @@ async fn a_subagent_at_its_limit_is_unfinished(app: Application) -> laravel::Res
         assert_eq!(requests.len(), asked + 1);
         let read = requests[asked]["messages"].to_string();
         assert!(read.contains(result), "{read}");
-        assert_eq!(read.contains("reached the limit"), status == "unfinished", "{read}");
+        assert_eq!(read.contains("got stuck"), status == "unfinished", "{read}");
 
         if asked == MAX_STEPS {
             let messages = requests[asked - 1]["messages"].as_array().expect("messages");

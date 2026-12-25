@@ -19,7 +19,7 @@ const LONG: SignedDuration = SignedDuration::from_mins(1);
 
 const PREVIEW_CHARS: usize = 280;
 
-const LIMITED: &str = "A nano reached its limit, so it may not be done.";
+const LIMITED: &str = "A nano got stuck, so it may not be done.";
 const FAILED: &str = "A nano couldn’t finish.";
 
 /// A run waits for its owner. Call it in the transaction that makes it wait.
@@ -183,7 +183,7 @@ async fn nano_done(
                     "{}: {}{}",
                     nano.name,
                     first.routine_name.as_deref().unwrap_or("Routine"),
-                    if reached_limit { " (reached its limit)" } else { "" }
+                    if reached_limit { " (got stuck)" } else { "" }
                 ));
                 text.push("\n");
                 text.append(Rich::markdown(&came_to));
@@ -209,14 +209,14 @@ async fn nano_done(
         chat: run.chat(),
         name: nano.name.clone(),
         what: match (&first.routine_name, error) {
-            (Some(name), None) if reached_limit => format!("{name} (reached its limit)"),
+            (Some(name), None) if reached_limit => format!("{name} (got stuck)"),
             (Some(name), _) => name.clone(),
-            (None, None) if reached_limit => "reached its limit".to_owned(),
+            (None, None) if reached_limit => "got stuck".to_owned(),
             (None, None) => "done".to_owned(),
             (None, Some(_)) => "couldn’t finish".to_owned(),
         },
         plainly: match (is_routine, error) {
-            (true, None) if reached_limit => "A routine reached its limit, so it may not be done.",
+            (true, None) if reached_limit => "A routine got stuck, so it may not be done.",
             (false, None) if reached_limit => LIMITED,
             (true, None) => "A routine has something for you.",
             (true, Some(_)) => "A routine failed.",
@@ -265,7 +265,7 @@ async fn group_done(
             && notify(first, &nano).await? == Notify::Everything
         {
             found = Some(if limited.contains(&id) {
-                (nano, reply.text, "reached its limit", LIMITED)
+                (nano, reply.text, "got stuck", LIMITED)
             } else {
                 (nano, reply.text, "done", "A nano is done.")
             });

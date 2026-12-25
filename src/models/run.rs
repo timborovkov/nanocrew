@@ -7,6 +7,8 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::ai::summary::Summary;
+
 use super::{GithubEvent, Nano, OnBehalf, User};
 
 /// One piece of work for a nano, from the message that asked for it to the final reply.
@@ -121,11 +123,17 @@ pub struct Run {
     pub expired: bool,
     /// Why it failed. On a completed run, something its owner should know besides the answer.
     pub error: Option<String>,
-    /// It used all the steps a run gets, so there may be work left.
+    /// It went round in circles or was cut off, so there may be work left.
     #[default]
     pub reached_limit: bool,
     /// What its owner should know about a limit on work between nanos that it ran into.
     pub limit_note: Option<String>,
+    /// What stands in for all messages of its conversation up to `summary_until`, once it got long. Only for
+    /// the run's person, because it can say what others may not see.
+    #[serde(skip)]
+    pub summary: Option<Json<Summary>>,
+    #[serde(skip)]
+    pub summary_until: Option<u64>,
     /// How many searches and pages this run asked a service for that costs money.
     #[default]
     pub paid_lookups: u32,

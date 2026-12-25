@@ -374,18 +374,18 @@ pub async fn settle(run: &Run, nano: &Nano, status: RunStatus, ending: &Ending) 
     close(&exchange, status, &answer, &Mark::of(nano, run).await?).await
 }
 
-/// What the asker reads when a nano used all its steps.
+/// What the asker reads when a nano got stuck.
 fn at_the_limit(name: &str, said: &str, is_blocked: bool) -> String {
     let limit = if is_blocked {
-        format!("Most of what {name} tried wasn't allowed, and it reached the limit of what it can do in one go")
+        format!("Most of what {name} tried wasn't allowed, so it got stuck")
     } else {
-        format!("{name} reached the limit of what it can do in one go")
+        format!("{name} got stuck")
     };
 
     if said.is_empty() {
         format!("{limit}. It didn't say what is done and what isn't.")
     } else {
-        format!("{limit}, so this may not be all of it:\n\n{said}")
+        format!("{limit}. This may not be all of it:\n\n{said}")
     }
 }
 

@@ -8,7 +8,7 @@ use std::time::Duration;
 use app::actions::nanos::open_conversation;
 use app::actions::skills::{self, Contents};
 use app::actions::{chats, groups, memories, nano_choices, runs};
-use app::ai::MAX_STEPS;
+use app::ai::SAME_STEPS;
 use app::models::{ApprovalMode, ModelConnection, Nano, Run, RunStatus, Subagent, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -673,9 +673,12 @@ async fn a_subagent_has_thinking_of_its_own(app: Application) -> laravel::Result
     Ok(())
 }
 
+/// The same step over and over, and then the last turn.
+const MAX_STEPS: usize = SAME_STEPS + 1;
+
 /// The last turn is asked with a line and a note that aren't kept.
 #[laravel::test]
-async fn it_goes_on_after_the_limit(app: Application) -> laravel::Result<()> {
+async fn it_goes_on_after_it_got_stuck(app: Application) -> laravel::Result<()> {
     app.swap(Sandbox::fake());
     let (_, nano) = nano(true).await?;
     remembers(&nano, "Likes oats").await?;

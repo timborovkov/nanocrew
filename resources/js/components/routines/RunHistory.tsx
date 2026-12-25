@@ -54,7 +54,7 @@ function startedBy({ webhook, github_event: event }: RoutineRun): string | undef
 
 function Run({ run, owner, timezone }: RunProps) {
     const { started_at: start, status, expired, reached_limit: atLimit, result } = run;
-    const state = atLimit && status === 'completed' ? 'Reached its limit' : RUN_STATES[status];
+    const state = atLimit && status === 'completed' ? 'Got stuck' : RUN_STATES[status];
 
     return (
         <li className="space-y-0.5 py-2">

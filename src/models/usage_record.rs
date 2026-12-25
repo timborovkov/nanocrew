@@ -48,6 +48,8 @@ pub enum Purpose {
     Work,
     /// Checking what a nano on Auto wants to do.
     Check,
+    /// Summing up the older part of a long conversation.
+    Summary,
     /// Writing down what someone said.
     Listen,
     /// Reading something aloud.

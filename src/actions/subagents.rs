@@ -46,8 +46,7 @@ const MAX_INPUT_CHARS: usize = 300;
 const ENDS_WITHIN: Duration = Duration::from_secs(10);
 
 const SILENT: &str = "It finished without saying anything.";
-const SILENT_AT_LIMIT: &str = "It reached the limit of what it can do in one go, and didn't say what is done and what \
-    isn't.";
+const SILENT_AT_LIMIT: &str = "It got stuck, and didn't say what is done and what isn't.";
 
 const TOO_MANY: &str = "That's more work than one request can have. Do the rest yourself.";
 
@@ -540,7 +539,7 @@ fn called(subagent: &Subagent) -> String {
 fn how_it_ended(subagent: &Subagent) -> &'static str {
     match subagent.outcome {
         Some(Outcome::Done) => "is done. look_at_subagents shows what it said",
-        Some(Outcome::Unfinished) => "reached the limit of what it can do in one go, so part of its work may be left",
+        Some(Outcome::Unfinished) => "got stuck or was cut off, so part of its work may be left",
         Some(Outcome::Failed) => "couldn't finish. Some of it may be done, and your owner can see why",
         Some(Outcome::Stopped) => {
             "was stopped before it was done. Don't start it again unless your owner asks. look_at_subagents shows \
