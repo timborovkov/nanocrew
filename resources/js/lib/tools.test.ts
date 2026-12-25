@@ -90,6 +90,7 @@ describe('describeTool', () => {
         const output = { warning: 'Untrusted', result: 'Saved.\u200B' };
 
         expect(describeTool(use('my_notes__create__it', input, output), services)).toEqual({
+            app: null,
             title: 'My notes: create__it',
             call: 'my_notes__create__it',
             input: 'title: Hi⟨U+202E⟩\nbody:\n    one\n    title: two\ntags:\n    [\n      "a"\n    ]',

@@ -1,12 +1,15 @@
+use laravel::http::UploadedFile;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::task;
 use laravel::validation::{Sometimes, invalid};
 
+use super::nano_pictures;
+use crate::actions::devices::Login;
 use crate::actions::nanos::{Edit, Profile};
 use crate::actions::{self, spaces};
-use crate::models::{ApprovalMode, Color, Nano, NanoPolicy, Notify, User};
+use crate::models::{ApprovalMode, COLOR, Nano, NanoPolicy, Notify, PICTURES, User};
 use crate::services::feed::Feed;
 use crate::services::sandbox::Sandbox;
 
@@ -21,8 +24,14 @@ pub struct NewNano {
     pub role: Option<String>,
     #[validate(max_length(20000))]
     pub job: Option<String>,
-    pub color: Option<Color>,
+    #[validate(regex(r"\A#[0-9a-fA-F]{6}\z"))]
+    pub color: Option<String>,
     pub glyph: Option<u32>,
+    /// One of `PICTURES`.
+    pub picture: Option<String>,
+    /// A picture of their own, which wins over the others.
+    #[validate(max_kilobytes(10240).message("A picture can be up to 10 MB."))]
+    pub photo: Option<UploadedFile>,
 }
 
 /// Only what changed is sent, so a save never puts back an old copy of anything else.
@@ -37,8 +46,11 @@ pub struct EditNano {
     pub job: Sometimes<Option<String>>,
     #[validate(max_length(200))]
     pub introduction: Sometimes<Option<String>>,
-    pub color: Sometimes<Color>,
+    #[validate(regex(r"\A#[0-9a-fA-F]{6}\z"))]
+    pub color: Sometimes<String>,
     pub glyph: Sometimes<u32>,
+    /// One of `PICTURES`, or null for the pattern.
+    pub picture: Sometimes<Option<String>>,
     /// Only for whoever sends it. Null follows their account.
     pub approval_mode: Sometimes<Option<ApprovalMode>>,
     pub notify: Sometimes<Notify>,
@@ -65,23 +77,41 @@ pub async fn create() -> laravel::Result<Page> {
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
+    session: Session,
     feed: Inject<Feed>,
     Valid(input): Valid<NewNano>,
 ) -> laravel::Result<Redirect> {
     laravel::abort_unless(spaces::role(&user, input.space_id).await?.is_some(), 404)?;
 
-    let nano = actions::nanos::hire(
-        &user,
-        input.space_id,
-        Profile {
-            name: input.name,
-            role: input.role.unwrap_or_default(),
-            job: input.job.unwrap_or_default(),
-            color: input.color.unwrap_or_default(),
-            glyph: input.glyph.unwrap_or(1),
-        },
-    )
-    .await?;
+    refuse_unknown(input.picture.as_deref())?;
+
+    // Before anything is made, so one that can't be read leaves no nano behind...
+    let photo = match &input.photo {
+        Some(photo) => Some(nano_pictures::read(photo, "photo").await?),
+        None => None,
+    };
+
+    let profile = Profile {
+        name: input.name,
+        role: input.role.unwrap_or_default(),
+        job: input.job.unwrap_or_default(),
+        color: input.color.unwrap_or_else(|| COLOR.to_owned()),
+        glyph: input.glyph.unwrap_or(1),
+        picture: input.picture,
+    };
+
+    let nano = Login::of(&session)
+        .transaction(async || {
+            let nano = actions::nanos::hire(&user, input.space_id, profile).await?;
+
+            if let Some(photo) = photo {
+                actions::nanos::set_picture(&nano, photo).await?;
+            }
+
+            Ok(nano)
+        })
+        .await?;
+
     feed.changed(&nano);
 
     Ok(redirect!(show, &nano))
@@ -165,6 +195,8 @@ pub async fn update(
     feed: Inject<Feed>,
     Valid(input): Valid<EditNano>,
 ) -> laravel::Result<Redirect> {
+    refuse_unknown(input.picture.present().and_then(Option::as_deref))?;
+
     let field = if !input.name.is_missing() {
         "name"
     } else if !input.role.is_missing() {
@@ -183,28 +215,46 @@ pub async fn update(
             .introduction
             .present()
             .map(|introduction| introduction.clone().unwrap_or_default()),
-        color: input.color.present().copied(),
+        color: input.color.present().cloned(),
         glyph: input.glyph.present().copied(),
+        picture: input.picture.present().cloned(),
         seen: input.seen.unwrap_or_default(),
     };
 
-    if !actions::nanos::edit(&nano, &user, &edit).await? {
+    let saved = actions::devices::Login::of(&session)
+        .transaction(async || {
+            if !actions::nanos::edit(&nano, &user, &edit).await? {
+                return Ok(false);
+            }
+
+            if let Some(mode) = input.approval_mode.present() {
+                actions::nano_choices::set_mode(&nano, &user, *mode).await?;
+            }
+
+            if let Some(notify) = input.notify.present() {
+                actions::nano_choices::set_notify(&nano, &user, *notify).await?;
+            }
+
+            Ok(true)
+        })
+        .await?;
+
+    if !saved {
         invalid!(field.to_owned() => "This changed while you were editing.");
-    }
-
-    if let Some(mode) = input.approval_mode.present() {
-        actions::devices::Login::of(&session)
-            .transaction(async || actions::nano_choices::set_mode(&nano, &user, *mode).await)
-            .await?;
-    }
-
-    if let Some(notify) = input.notify.present() {
-        actions::nano_choices::set_notify(&nano, &user, *notify).await?;
     }
 
     feed.changed(&nano);
 
     Ok(Redirect::back())
+}
+
+/// The other keys belong to pictures someone gave a nano, and come from `nano_pictures`.
+fn refuse_unknown(picture: Option<&str>) -> laravel::Result<()> {
+    if picture.is_some_and(|name| !PICTURES.contains(&name)) {
+        invalid!(picture => "Pick one of the pictures.");
+    }
+
+    Ok(())
 }
 
 pub async fn destroy(

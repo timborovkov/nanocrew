@@ -33,6 +33,8 @@ pub enum SearchService {
     Firecrawl,
     /// Costs money, and passes each request on to one of many services.
     Treg,
+    /// Costs money, and passes each request on to the one service that Nanocrew chose there.
+    Monid,
 }
 
 impl SearchService {
@@ -43,6 +45,12 @@ impl SearchService {
             Self::Searxng => "SearXNG",
             Self::Firecrawl => "Firecrawl",
             Self::Treg => "Treg",
+            Self::Monid => "Monid",
         }
+    }
+
+    /// Whether it does nothing without a key, so it always costs money.
+    pub fn needs_key(self) -> bool {
+        matches!(self, Self::Treg | Self::Monid)
     }
 }

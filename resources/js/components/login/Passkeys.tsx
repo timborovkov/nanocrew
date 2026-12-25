@@ -19,11 +19,13 @@ interface Props {
     /** The server's address, if passkeys can work there. */
     origin: string | null;
     passkeys: SavedPasskey[];
+    /** The provider everyone has to log in with, if whoever runs the install wants that. */
+    onlyWay?: string;
     /** Have them show that it's them, and then do this. */
     confirm: (then: () => void) => void;
 }
 
-export default function Passkeys({ origin, passkeys, confirm }: Props) {
+export default function Passkeys({ origin, passkeys, onlyWay, confirm }: Props) {
     const { start, busy, error } = usePasskey<NewPasskey>(URL);
     const [failure, setFailure] = useState<string>();
     const support = passkeySupport(origin);
@@ -52,8 +54,9 @@ export default function Passkeys({ origin, passkeys, confirm }: Props) {
                 Passkeys
             </h2>
             <p className="mb-4 text-body text-muted-foreground">
-                Log in with your fingerprint, face, PIN or security key instead of your password.
-                The password keeps working.
+                {onlyWay
+                    ? `Everyone here logs in with ${onlyWay}, so a passkey only shows that it’s still you.`
+                    : 'Log in with your fingerprint, face, PIN or security key. Your other ways to log in keep working.'}
             </p>
             {passkeys.length > 0 && (
                 <ul className="mb-4 divide-y rounded-xl border">

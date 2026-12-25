@@ -41,14 +41,20 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Only someone who shows who they are pushes out another device when there are too many (`Came`), never a browser that was remembered.
 - Whatever keeps a connection open for someone ends with `devices::until_logged_out`.
 - Sessions are never kept in cookies alone (`config::session`), because a late answer would bring one back after logging out.
-- A request can go on for long after `know_device` let it in, and its sender may be logged out meanwhile. So whatever lets someone or something in, such as an invite, a shared page, a key, a connection or a code for Telegram, says what nanos may do without asking, or answers a card, takes the request's `devices::Login` and saves in `Login::transaction`, which looks again under the lock that logging out takes.
-- `watch_body` covers everything else until all of a body is there. The few milliseconds after that are fine for the rest, such as routines, skills and joining a space with an invite. A handler that waits for another server after that calls `Login::ensure` before it saves. A sign-in somewhere else only ends in the login that began it (`Login::device_id`).
+- A request can go on for long after `know_device` let it in, and its sender may be logged out meanwhile. So whatever lets someone or something in, such as an invite, a shared page, a key, a connection or a code for Telegram, says what nanos may do without asking, answers a card, or steers nanos from then on, takes the request's `devices::Login` and saves in `Login::transaction`, which looks again under the lock that logging out takes. Joining a space, hiring a nano, its profile, memories, skills, routines and which nano answers in Telegram all steer them.
+- `watch_body` covers everything else until all of a body is there. The few milliseconds after that are fine for the rest: a message, starting a routine once, lists, pages, and whatever only ends or deletes something. What tells pages about a change waits for the transaction with `db::after_commit`. A handler that waits for another server after that saves in `Login::transaction`. Only what can't be undone and isn't one save, like switching places, calls `Login::ensure` right before it instead. A sign-in somewhere else only ends in the login that began it (`Login::device_id`).
 - Whatever changes how someone logs in takes a `Confirmation` and saves in its `transaction`, which checks it and the `Login` once more. That goes by a cookie only the browser that confirmed gets, never by the session alone, because whoever copied its cookies before is in the same one. It counts for one `Purpose`, and downloading a backup is another.
 - Never keep in a session what someone may do because they showed who they are.
 - Where passkeys work comes from `APP_URL` alone (`Site::here`), never from a request. `passkeys::owner` is the one place that says whose passkey answered.
 - What a device sends is a stranger's until `services::passkeys` has checked all of it. Every refusal says the same, so nobody learns who has an account, also when its count went back, which only warns its owner.
 - A passkey's challenge is for one reason, one session and five minutes, and `challenges::use_up` lets it count once. It isn't kept in the session, because requests at the same time overwrite each other there.
 - The password stays a way in, so nothing may leave someone with only a passkey, which stops working when the address changes.
+- Single sign-on goes through `actions::sso`, and `services::oidc` is the one place that checks what a provider says. A login there belongs to an account only through its `SsoAccount`, by issuer and subject, never by email.
+- Someone connects a provider while logged in, or with their password on the way to it. Only the first of these replaces what they connected before (`Shown`), or a stolen password would shut its owner out. `connect` checks that the login or password still counts when they come back.
+- `sso::join` is the one way single sign-on makes an account, and only with an invite, an allowed domain the provider vouches for, or open sign-up.
+- A sign-in at the provider is for one `Purpose` and one session, for ten minutes, and `sso::finish` lets it count once. Its return address comes from `APP_URL` alone. The provider can hold back its answer until someone changes the setting, so whatever saves something from it, also `sso_at`, asks `sso::still` or compares its `mark` in that transaction.
+- Whether single sign-on is required is read from the database each time (`sso::required`), so `stop-requiring-sso` works beside a running server. While it is, `know_device` ends every login whose `Device::sso_at` is missing or older than `SSO_DAYS`, so a new way to log in needs no check of its own. What notifies someone in a browser asks `devices::that_hear`.
+- While single sign-on is required, nothing may change the provider, or nobody could get in. Whoever came with it may have no password (`User::has_password`), so nothing may leave them without the provider, unless whoever runs the install turns it off. `reset-password` on the server is the way back for anyone.
 
 ### Whose work it is
 
@@ -206,6 +212,15 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - A tool that shows any of that calls `Gate::saw_outside`, right after it found the list, because an error can say others' words too. Changing or deleting someone else's record counts as that as well, before the decision. That mark is why changing a list is `Reach::Keeps`: it asks only once something from outside is in sight or once it's many records, and a rule can allow it.
 - Text on its way to a CSV file is a `csv::Cell::Text`, which no spreadsheet runs.
 
+### Tasks
+
+- A task (`models::Task`) belongs to a space, and everyone there works from the same board. All changes go through `actions::tasks`, which checks the limits and that whoever changes or deletes one saw its latest `version`, writes a line in its history and announces it. `actions::boards` reads what the page shows.
+- Undoing a move (`tasks::take_back`) needs no version. It names the move, and only works while that's the task's last one. Moved back to a finished column, a task gets back whoever did it, also if they're gone.
+- Text saved from the page never replaces one its writer hadn't seen when they pressed Save (`write` in `lib/use-task-saves.ts`). Moves go by what's on screen once it's their turn.
+- Moving a task or naming who does it never starts anything, and no nano knows of the board.
+- When someone leaves or a nano is deleted, their open tasks become free, and finished ones keep who did them.
+- Each text of a task keeps a `Byline`: who wrote it, for whom, and whether others had a hand in it. Text that someone changed stays marked as from others, because part of it may still be theirs. Whatever gives a nano this text has to look at that (`Byline::is_from_others`).
+
 ### Models and what they cost
 
 - A provider key never leaves the server. Props get `ConnectionCard`, and errors go through `ChosenModel::explain`, which drops the provider's own words.
@@ -320,7 +335,12 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Use the colours and text sizes from `resources/css/tokens.css`, never raw values, so both themes work. Text keeps a contrast of 4.5:1. A new text size also goes in `SIZES` in `lib/utils.ts`.
 - What a chat shows is built from a few parts in `components/chat/`: `Message`, `ToolLine`, `ChatCard`, `Speaker` and `Timeline`. [DESIGN.md](DESIGN.md#a-chat) says what each is for. Anything new in a chat uses them, or says in `data-from` what it is, and `chat.css` sets the space and corners from that.
 - `lib/activity.ts` decides which lines show and which calls fold, in a nano's chat and in a group. Whatever failed, needs the owner, shows a page or hands work to others never folds.
-- No shadows in a chat, and no colour beyond the faces, links, the main button, a status and code.
+- No shadows in a chat, and no colour beyond the nano's own, links, a status, logos and code.
+- A nano can have any colour. Only `tint` in `lib/colors.ts` turns it into shades, and `tinted` in `tokens.css` into roles, so text stays readable. Never use `nano.color` for anything else.
+- A nano's face is always a `Face`. An uploaded one is drawn anew by `pictures::redraw_face`, and only its space gets to see it.
+- Never prefetch a page. A nano may ask for an OK between the pointer on its row and the click, and nothing reads the older copy again.
+- `lib/theme.ts` gives the bar on top of the installed app the colour of the page under it. What can't use `tokens.css`, such as the page for no connection in `public/sw.js`, the manifest and `app.html`, repeats its values, and `logo.test.ts` compares them.
+- What a page changes shows before the server has answered: a sent message (`outgoing` in `lib/drafts.ts`), a look, where someone is going (`lib/visiting.ts`). What's new in a chat moves in with `data-enter`, and `motion.css` has every movement.
 - Code goes through `CodeText`, which gets the highlighter and the language only when they're needed. A new language is a line in `lib/highlighter.ts`. Code that waits for its owner's OK stays plain.
 - Something that opens beside a chat is a panel: add it to `resources/js/panels/index.ts`. A settings page goes in `layouts/SettingsLayout.tsx`. `Settings/Appearance` is a small example.
 - React Doctor must report nothing. Never disable a rule, inline or in config. Fix the code.
@@ -339,7 +359,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - `src/http/handlers/` — Request handlers organized by resource.
 - `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`).
 - `src/models/` — Database models and factories.
-- `src/actions/` — Spaces, their members and invites, hiring, archiving and retiring nanos, their memory, groups, work between nanos, connecting servers and signing in to them, making and sharing pages, lists, doing runs, Telegram and what other channels share with it, notifications, taking in messages and files, importing from other apps, reading chats and transcripts.
+- `src/actions/` — Spaces, their members and invites, hiring, archiving and retiring nanos, their memory, groups, work between nanos, connecting servers and signing in to them, making and sharing pages, lists, tasks and the board of them, doing runs, Telegram and what other channels share with it, notifications, taking in messages and files, importing from other apps, reading chats and transcripts.
 - `src/ai/` — The nano agent, its tools, and the model a run uses.
 - `src/services/` — The Docker sandbox and the places it can be, the runner, the feed, model providers, MCP servers, and APIs.
 - `src/config/` — Application configuration structs.

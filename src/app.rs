@@ -9,7 +9,7 @@ use serde_json::json;
 use crate::actions::devices;
 use crate::actions::telegram::{inbox, outbox};
 use crate::actions::{
-    backup_schedules, bringing, github_deliveries, lists, members, nanos, places, push, routine_runs, subagents,
+    backup_schedules, bringing, github_deliveries, lists, members, nanos, places, push, routine_runs, subagents, tasks,
     uploads, usage,
 };
 use crate::config::services::{Proxies, TrustedProxies};
@@ -112,6 +112,11 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(1.day(), lists::forget_deleted)
                 .name("forget-deleted-records")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
+                .every(1.day(), tasks::forget_deleted)
+                .name("forget-deleted-tasks")
                 .immediately()
                 .when(|host| host.is_server());
             ticks

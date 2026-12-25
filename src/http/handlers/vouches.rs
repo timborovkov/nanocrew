@@ -1,6 +1,8 @@
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::validation::invalid;
 
+use crate::actions::devices::Login;
 use crate::actions::routines;
 use crate::models::{GithubEvent, Routine, RoutinePolicy};
 
@@ -18,8 +20,12 @@ pub struct Vouch {
     pub github: Vec<GithubEvent>,
 }
 
-pub async fn store(routine: Routine, Valid(seen): Valid<Vouch>) -> laravel::Result<Redirect> {
-    let vouched = routines::vouch(&routine, &seen.name, &seen.instruction, &seen.only_when, &seen.github).await?;
+pub async fn store(routine: Routine, session: Session, Valid(seen): Valid<Vouch>) -> laravel::Result<Redirect> {
+    let vouched = Login::of(&session)
+        .transaction(async || {
+            routines::vouch(&routine, &seen.name, &seen.instruction, &seen.only_when, &seen.github).await
+        })
+        .await?;
 
     if !vouched {
         invalid!(instruction => "This changed in the meantime. Read it again first.");

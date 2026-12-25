@@ -2,7 +2,7 @@ use laravel::http::client;
 use laravel::http::client::reqwest::Url;
 use serde_json::Value;
 
-use super::{Found, ask, found, unreadable};
+use super::{Charge, Found, ask, found, unreadable};
 use crate::services::addresses::Address;
 
 const NAME: &str = "SearXNG";
@@ -48,7 +48,12 @@ async fn answer(server: &Address, query: &str) -> Result<Value, String> {
     let address = Url::parse_with_params(&address, [("q", query), ("format", "json")])
         .map_err(|_| "The address of SearXNG isn't valid.".to_owned())?;
     let (name, value) = server.guard();
-    let answer = ask(NAME, client::get(address.as_str()).redact_url().header(name, value)).await?;
+    let answer = ask(
+        NAME,
+        Charge::Free,
+        client::get(address.as_str()).redact_url().header(name, value),
+    )
+    .await?;
 
     if answer.status == 403 {
         return Err(NO_JSON.to_owned());

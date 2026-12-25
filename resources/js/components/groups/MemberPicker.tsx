@@ -1,8 +1,8 @@
 import { useId } from 'react';
 
-import Glyph from '@/components/Glyph';
+import Face from '@/components/Face';
 import { Checkbox } from '@/components/ui/checkbox';
-import type { Face } from '@/lib/types';
+import type { Face as Known } from '@/lib/types';
 
 /** The server has the same limits, in `handlers/groups.rs`. */
 export const MIN_MEMBERS = 2;
@@ -15,7 +15,7 @@ interface Props {
     error?: string;
 }
 
-type Member = Face & { role?: string };
+type Member = Known & { role?: string };
 
 /** Tick who is in a group. */
 export default function MemberPicker({ nanos, selected, onChange, error }: Props) {
@@ -80,7 +80,7 @@ function Choice({ nano, checked, disabled, onToggle }: ChoiceProps) {
                 onCheckedChange={(join) => onToggle(nano.id, join)}
             />
             <label htmlFor={id} className="flex min-w-0 flex-1 items-center gap-2 py-2.5">
-                <Glyph seed={nano.glyph} color={nano.color} className="size-6" />
+                <Face nano={nano} className="size-7" />
                 <span className="min-w-0 truncate text-body">{nano.name}</span>
                 <span className="min-w-0 flex-1 basis-0 truncate text-body-sm text-muted-foreground">
                     {nano.role}

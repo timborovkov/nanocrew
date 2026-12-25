@@ -79,7 +79,7 @@ impl inertia::Middleware for HandleInertiaRequests {
     }
 }
 
-/// The space a page is about: the one its nano or group is in, or the one they opened last.
+/// The space a page is about: the one its nano or group is in, the one in its address, or the one they opened last.
 async fn shown(request: &Request, user: &User) -> laravel::Result<SpaceCard> {
     let id = |name: &str| request.route(name).and_then(|id| id.parse::<u64>().ok());
     // Two tabs can show nanos from two spaces...
@@ -88,7 +88,7 @@ async fn shown(request: &Request, user: &User) -> laravel::Result<SpaceCard> {
     } else if let Some(id) = id("group") {
         Group::find(id).await?.map(|group| group.space_id)
     } else {
-        None
+        id("space")
     };
 
     if let Some(space_id) = space_id

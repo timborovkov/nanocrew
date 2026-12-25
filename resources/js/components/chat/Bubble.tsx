@@ -1,14 +1,15 @@
 import { ClockIcon } from 'lucide-react';
 
+import DayHeading from '@/components/chat/DayHeading';
 import Files from '@/components/chat/Files';
 import Markdown from '@/components/chat/Markdown';
 import Message from '@/components/chat/Message';
 import QuoteLine from '@/components/chat/QuoteLine';
+import type { Outgoing } from '@/lib/drafts';
 import type { HiddenRuns as Hidden, Nano, Quote, Said, SentFile } from '@/lib/types';
-import { cn } from '@/lib/utils';
 
 export interface Actions {
-    nano: Pick<Nano, 'id' | 'name'>;
+    nano: Pick<Nano, 'id' | 'name'> & { color?: string };
     /** Left out where messages can't be answered. */
     onReply?: (
         message: Pick<Said, 'key' | 'by' | 'writer' | 'text' | 'files' | 'forwarded'>,
@@ -47,6 +48,8 @@ export function Bubble({ entry, author, ...actions }: BubbleProps) {
             <Message
                 name={key}
                 from="nano"
+                color={author ? actions.nano.color : undefined}
+                isNew
                 label={author && `Message from ${author}`}
                 text={text}
                 heading={routine && <RoutineName name={routine} />}
@@ -126,7 +129,7 @@ interface UserBubbleProps extends Actions {
     files: SentFile[];
     quote: Quote | null;
     forwarded?: boolean;
-    /** Whether the nano hasn't read it yet. It's an outline until then. */
+    /** Whether the nano hasn't read it yet. */
     queued?: boolean;
     /** The skill that went along with it. */
     skill?: string | null;
@@ -158,6 +161,7 @@ export function UserBubble({
             heading={[first && writer, forwarded && 'Forwarded'].filter(Boolean).join(' · ')}
             quote={quote && onJump && <QuoteLine quote={quote} nano={nano.name} onJump={onJump} />}
             note={notes.join(', ')}
+            noteLater={queued}
             onReply={
                 onReply &&
                 (() => onReply({ key: name, by: 'user', writer, text, files, forwarded }))
@@ -165,16 +169,40 @@ export function UserBubble({
         >
             {files.length > 0 && <Files own files={files} />}
             {text && (
-                <p
-                    dir="auto"
-                    className={cn(
-                        'bubble whitespace-pre-wrap',
-                        queued && 'bg-transparent text-foreground inset-ring inset-ring-input',
-                    )}
-                >
+                <p dir="auto" className="bubble whitespace-pre-wrap">
                     {text}
                 </p>
             )}
         </Message>
+    );
+}
+
+/** What they just sent, which shows before the server has it, under the day if it's the first of one. */
+export function JustSent({ outgoing, day }: { outgoing: Outgoing; day?: string }) {
+    const { text, picks } = outgoing;
+
+    return (
+        <>
+            <DayHeading text={day} />
+            <Message name={outgoing.key} from="owner" text="" isNew note="Sending" noteLater>
+                {picks.length > 0 && (
+                    <Files
+                        own
+                        files={picks.map(({ id, file, preview }) => ({
+                            id,
+                            name: file.name,
+                            size: file.size,
+                            image: preview !== undefined,
+                            href: preview ?? '',
+                        }))}
+                    />
+                )}
+                {text.trim() && (
+                    <p dir="auto" className="bubble whitespace-pre-wrap">
+                        {text.trim()}
+                    </p>
+                )}
+            </Message>
+        </>
     );
 }

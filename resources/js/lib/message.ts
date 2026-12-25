@@ -5,6 +5,7 @@ import {
     addFiles,
     changeDraft,
     finishSending,
+    land,
     leaveDraft,
     readDraft,
     returnSending,
@@ -15,6 +16,7 @@ import {
 import type { MessageDraft } from '@/lib/drafts';
 import { fileCount, MAX_FILES, release } from '@/lib/files';
 import type { Picked } from '@/lib/files';
+import type { Outgoing } from '@/lib/drafts';
 import { keepMentions } from '@/lib/mentions';
 import type { Mention } from '@/lib/mentions';
 import type { Answered } from '@/lib/replies';
@@ -40,6 +42,8 @@ export interface MessageForm {
     answers?: Answered;
     /** What's being sent right now, in a few words. */
     sending?: string;
+    /** The message that was just sent, until the chat has it. */
+    outgoing?: Outgoing;
     /** Why files were left out, or why the last send failed. */
     problem?: string;
     canSend: boolean;
@@ -52,8 +56,18 @@ export interface MessageForm {
     send: () => void;
 }
 
-/** `chat` is the address of the chat it goes to, such as `/nanos/1`. */
-export function useMessage(chat: string, onSent: () => void): MessageForm {
+/** How long a sent message takes to get to its place in the chat. The same as in motion.css. */
+const FLIGHT = 420;
+
+/**
+ * `chat` is the address of the chat it goes to, such as `/nanos/1`, and `newest` the key of what they
+ * wrote there last. `onSent` is called as soon as the message shows.
+ */
+export function useMessage(
+    chat: string,
+    newest: string | undefined,
+    onSent: () => void,
+): MessageForm {
     const read = () => readDraft(chat);
     const draft = useSyncExternalStore(subscribe, read, read);
     const isOpen = useRef(false);
@@ -99,11 +113,9 @@ export function useMessage(chat: string, onSent: () => void): MessageForm {
         if (problem) {
             changeDraft(chat, () => ({ problem }));
         } else {
-            post(chat, () => {
-                if (isOpen.current) {
-                    onSent();
-                }
-            });
+            post(chat, newest);
+            // Once it's on the page...
+            requestAnimationFrame(onSent);
         }
     }
 
@@ -113,6 +125,7 @@ export function useMessage(chat: string, onSent: () => void): MessageForm {
         picked: draft.mentions.map(({ id }) => id),
         answers: draft.answers,
         sending: draft.sending && (draft.sending.text || fileCount(draft.sending.picks.length)),
+        outgoing: draft.outgoing,
         problem: draft.problem,
         canSend,
         write: (text, cursor, mention) =>
@@ -158,8 +171,10 @@ function whyTooMuch({ text, picks }: { text: string; picks: Picked[] }): string 
 }
 
 /** Send the draft. It carries on if they open another page, and ends in exactly one way. */
-function post(chat: string, onSent: () => void): void {
-    const { text, picks, mentions, answers } = startSending(chat);
+function post(chat: string, newest: string | undefined): void {
+    const sent = startSending(chat, newest);
+    const { text, picks, mentions, answers } = sent;
+    const start = performance.now();
     let isOver = false;
 
     const end = (problem?: string) => {
@@ -173,7 +188,7 @@ function post(chat: string, onSent: () => void): void {
             returnSending(chat, problem);
         } else {
             finishSending(chat);
-            onSent();
+            setTimeout(() => land(chat, sent), FLIGHT - (performance.now() - start));
         }
     };
 

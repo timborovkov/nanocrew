@@ -12,19 +12,22 @@ export const NANOS = {
         role: 'Looks after customers',
         job: 'You answer the customers of a coffee roaster and write its newsletter.',
         glyph: 3,
-        color: 'orange',
+        color: '#c2356b',
+        picture: 'cat',
     },
     Scout: {
         role: 'Buys what we need',
         job: 'You find suppliers for a coffee roaster, compare their offers and order.',
         glyph: 24,
-        color: 'blue',
+        color: '#4a5fd0',
+        picture: 'fox',
     },
     Ledger: {
         role: 'Keeps the books',
         job: 'You keep the books of a coffee roaster and look for costs that seem wrong.',
         glyph: 11,
-        color: 'teal',
+        color: '#0d7a64',
+        picture: 'owl',
     },
 } as const;
 

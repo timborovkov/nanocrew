@@ -58,9 +58,9 @@ export default function Devices({ devices, current, confirm }: Props) {
                 action="Log out"
                 onConfirm={endOthers}
             >
-                You stay logged in here. Every other browser needs your password or a passkey again.
-                A linked Telegram account stays linked, and open invites still let someone in. Look
-                at them under{' '}
+                You stay logged in here. Everywhere else, you have to log in again. A linked
+                Telegram account stays linked, and open invites still let someone in. Look at them
+                under{' '}
                 <Link href="/settings/messaging" className="text-link hover:underline">
                     Messaging
                 </Link>{' '}

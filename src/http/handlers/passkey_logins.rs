@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use crate::actions::challenges::Reason;
 use crate::actions::passkeys::{self, Answer};
+use crate::actions::sso;
 use crate::http::handlers::sessions;
 use crate::models::User;
 use crate::services::passkeys::Site;
@@ -45,9 +46,15 @@ pub fn here() -> laravel::Result<Site> {
     Site::here().ok_or_else(|| laravel::abort(404))
 }
 
+async fn ensure_allowed() -> laravel::Result<()> {
+    laravel::abort_if(sso::required().await?.is_some(), 404)
+}
+
 /// Ask for any passkey of this install. The answer is the same for everyone, so nobody learns from it
 /// who has an account.
 pub async fn create(session: Session) -> laravel::Result<Json<Value>> {
+    ensure_allowed().await?;
+
     Ok(Json(passkeys::to_use(None, &here()?, &session).await?))
 }
 
@@ -56,6 +63,8 @@ pub async fn store(
     session: Session,
     Valid(answer): Valid<PasskeyAnswer>,
 ) -> laravel::Result<Redirect> {
+    ensure_allowed().await?;
+
     let Some(user) = answer.owner(Reason::LogIn, &session).await? else {
         invalid!(passkey => "That passkey doesn’t work here. Log in with your password instead.");
     };

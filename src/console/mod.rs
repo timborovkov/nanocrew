@@ -1,6 +1,8 @@
 mod backup;
 mod inspire;
+mod passwords;
 mod restore;
+mod sso;
 
 use laravel::schedule::{self, Schedule};
 

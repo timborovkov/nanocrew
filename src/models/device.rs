@@ -19,6 +19,8 @@ pub struct Device {
     #[serde(skip)]
     #[default]
     pub is_remembered: bool,
+    /// When they last logged in there with single sign-on, for when that's required.
+    pub sso_at: Option<Timestamp>,
     pub last_seen_at: Timestamp,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

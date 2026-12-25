@@ -5,6 +5,7 @@ mod browser;
 #[expect(dead_code, reason = "most of it is for connections")]
 mod support;
 
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -13,16 +14,19 @@ use app::actions::confirmations::{self, Purpose};
 use app::actions::devices::{self, Browser as Seen, Came};
 use app::actions::nanos::open_conversation;
 use app::actions::skills::Contents;
-use app::actions::{chats, groups, members, pages, runs};
+use app::actions::{chats, groups, imports, invites, members, memories, pages, runs, spaces, starter_skills};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, ModelConnection, Nano, NanoChoice, Provider,
-    PushSubscription, Routine, RuleKind, Run, RunStatus, SignIn, Skill, SpaceMember, TelegramBot, TelegramCode,
-    ToolRule, Trigger, User,
+    ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, ModelConnection, Nano, NanoChoice, NanoPicture,
+    Provider, PushSubscription, Routine, RuleKind, Run, RunStatus, SignIn, Skill, Space, SpaceMember, TelegramAccount,
+    TelegramBot, TelegramCode, ToolRule, Trigger, User,
 };
+use app::services::imports::{File, Source};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::login;
 use browser::{Browser, Unfinished};
+use image::{ImageFormat, RgbImage};
 use laravel::ai::{Agent, Reply};
 use laravel::auth::RememberToken;
 use laravel::cache;
@@ -73,8 +77,6 @@ impl Drop for OnDisk {
     }
 }
 
-/// Send something that's all there while its sender is still logged in, and log them out before it can be
-/// saved.
 async fn begin(browser: &Browser<'_>, method: &str, url: &str, body: &Value) -> Unfinished {
     if body.is_null() {
         browser.ready(method, url).await
@@ -83,8 +85,13 @@ async fn begin(browser: &Browser<'_>, method: &str, url: &str, body: &Value) -> 
     }
 }
 
+/// Send something that's all there while its sender is still logged in, and log them out before it can be
+/// saved.
 async fn send_and_log_out(browser: &Browser<'_>, method: &str, url: &str, body: &Value) -> laravel::Result<u16> {
-    let request = begin(browser, method, url, body).await;
+    finish_logged_out(begin(browser, method, url, body).await).await
+}
+
+async fn finish_logged_out(request: Unfinished) -> laravel::Result<u16> {
     let answer = db::transaction(async |_tx| {
         Device::query().delete().await?;
         let answer = tokio::spawn(request.finish());
@@ -144,6 +151,16 @@ async fn nothing_that_lets_something_in_is_saved_for_someone_who_is_logged_out_m
                 json!({ "approval_mode": "never" }),
             ),
             (
+                "PATCH",
+                format!("/nanos/{}", nano.id),
+                json!({ "color": "#12ab9f", "picture": "fox" }),
+            ),
+            (
+                "POST",
+                "/nanos".to_owned(),
+                json!({ "space_id": nano.space_id, "name": "Rex" }),
+            ),
+            (
                 "PUT",
                 format!("/settings/connections/{}/tools", server.id),
                 json!({ "tools": [{ "id": tool.id, "fingerprint": tool.fingerprint }], "rule": "allow" }),
@@ -176,12 +193,50 @@ async fn nothing_that_lets_something_in_is_saved_for_someone_who_is_logged_out_m
         assert_eq!(ApprovalRule::find_or_fail(rule.id).await?.effect, Effect::Ask);
         assert_ne!(User::find_or_fail(user.id).await?.approval_mode, ApprovalMode::Never);
         assert_eq!(NanoChoice::query().count().await?, 0);
+        assert_eq!(Nano::query().count().await?, 1);
+        let same = Nano::find_or_fail(nano.id).await?;
+        assert_eq!((same.color, same.picture), (nano.color, None));
         assert_ne!(McpTool::find_or_fail(tool.id).await?.rule, ToolRule::Allow);
         assert!(!McpServer::find_or_fail(server.id).await?.all_nanos);
         assert_eq!(PushSubscription::query().count().await?, 0);
         assert_eq!(TelegramCode::query().count().await?, 0);
 
         someone_here(app, &user, &all).await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn an_uploaded_face_is_not_saved_for_someone_who_is_logged_out_meanwhile() -> laravel::Result<()> {
+    let disk = OnDisk::new();
+    let app = disk.app();
+    app.command("migrate --force").await.assert_successful();
+    let app = &app;
+
+    app.scope(async || {
+        let user = User::factory().create().await?;
+        let nano = Nano::factory().of(&user).create().await?;
+        let url = format!("/nanos/{}/picture", nano.id);
+        let mut file = Cursor::new(Vec::new());
+        RgbImage::new(4, 4)
+            .write_to(&mut file, ImageFormat::Png)
+            .expect("a picture");
+        let file = file.into_inner();
+
+        let mut there = Browser::new(app);
+        there.log_in(&user).await;
+        let request = there.begin_upload(&url, &[], ("picture", file.as_slice())).await;
+        assert_eq!(finish_logged_out(request).await?, 401);
+        assert_eq!(NanoPicture::query().count().await?, 0);
+        assert_eq!(Nano::find_or_fail(nano.id).await?.picture, None);
+
+        let mut here = Browser::new(app);
+        here.log_in(&user).await;
+        let request = here.begin_upload(&url, &[], ("picture", file.as_slice())).await;
+        assert!(request.finish().await < 400);
+        assert_eq!(NanoPicture::query().count().await?, 1);
+
+        Ok(())
     })
     .await
 }
@@ -233,6 +288,65 @@ async fn a_card_is_not_answered_by_someone_who_is_logged_out_meanwhile() -> lara
     .await
 }
 
+#[tokio::test]
+async fn an_import_makes_nothing_for_someone_who_is_logged_out_meanwhile() -> laravel::Result<()> {
+    let disk = OnDisk::new();
+    let app = disk.app();
+    app.command("migrate --force").await.assert_successful();
+    app.swap(Sandbox::fake());
+    let app = &app;
+
+    app.scope(async || {
+        let user = User::factory().create().await?;
+        let hired = Nano::factory().of(&user).create().await?;
+        let export = json!({
+            "format": "grok-bot-export", "version": 1,
+            "bots": [
+                { "export_id": "1", "name": "Ann", "instructions": "Write." },
+                { "export_id": "2", "name": "Ben", "instructions": "Check." },
+            ],
+        })
+        .to_string();
+        let files = async || {
+            Ok(vec![File {
+                name: "export.json".to_owned(),
+                bytes: export.clone().into_bytes(),
+            }])
+        };
+        let found = imports::read(&user, files(), Source::GrokBot).await?.expect("bots");
+        let chosen: Vec<&str> = found.bots.iter().map(|bot| bot.id.as_str()).collect();
+        let (space_id, chosen, seen) = (hired.space_id.to_string(), chosen.join(","), found.fingerprint());
+        let fields = [
+            ("space_id", space_id.as_str()),
+            ("from", "grok_bot"),
+            ("chosen", chosen.as_str()),
+            ("seen", seen.as_str()),
+            ("key", "a-key"),
+        ];
+        let file = ("files[]", export.as_bytes());
+
+        let mut there = Browser::new(app);
+        there.log_in(&user).await;
+        let request = there.begin_upload("/import", &fields, file).await;
+        // Only one is made at a time, so it can wait for long once all of it is there...
+        let turn = imports::hold().await;
+        let answer = tokio::spawn(request.finish());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        Device::query().delete().await?;
+        drop(turn);
+        assert_eq!(answer.await?, 401);
+        assert_eq!(Nano::query().count().await?, 1);
+
+        let mut here = Browser::new(app);
+        here.log_in(&user).await;
+        assert_eq!(here.begin_upload("/import", &fields, file).await.finish().await, 200);
+        assert_eq!(Nano::query().count().await?, 3);
+
+        Ok(())
+    })
+    .await
+}
+
 /// Two tabs of the same browser log out everywhere else at once. Only one of them can, and the browser
 /// still has to get past what it had under way.
 #[tokio::test]
@@ -268,6 +382,173 @@ async fn two_at_once_leave_the_browser_logged_in() -> laravel::Result<()> {
 
         assert_eq!(refused, 1);
         browser.look("/settings/login").await.assert_status(307);
+
+        Ok(())
+    })
+    .await
+}
+
+/// The same for what stays and steers nanos from then on.
+#[tokio::test]
+async fn nothing_that_lasts_is_saved_for_someone_who_is_logged_out_meanwhile() -> laravel::Result<()> {
+    let disk = OnDisk::new();
+    let app = disk.app();
+    app.command("migrate --force").await.assert_successful();
+    let app = &app;
+
+    app.scope(async || {
+        let user = User::factory().create().await?;
+        let nano = Nano::factory().of(&user).create().await?;
+        let friend = User::factory().create().await?;
+        members::add(&friend, nano.space_id).await?;
+        let theirs = Routine::factory()
+            .for_(Routine::user, &friend)
+            .for_(Routine::nano, &nano)
+            .create()
+            .await?;
+        let mine = Routine::factory()
+            .for_(Routine::user, &user)
+            .for_(Routine::nano, &nano)
+            .create()
+            .await?;
+        let skill = Skill::factory().for_(Skill::user, &user).create().await?;
+        let seen = Contents::of(&skill).await?.fingerprint();
+        memories::save(nano.space_id, Some(nano.id), &user, "They like tea").await?;
+        let memory = memories::own(&nano).await?.remove(0);
+        create!(TelegramAccount {
+            user_id: user.id,
+            telegram_id: 7,
+            name: "@ada_l",
+            nano_id: None::<u64>,
+            notices: true,
+        })
+        .await?;
+        create!(TelegramBot {
+            telegram_id: 123_456,
+            username: "crew_bot",
+            encrypted_token: encrypt_string("token")?,
+            encrypted_secret: None,
+        })
+        .await?;
+        let starter = "plan-check";
+        let steps = starter_skills::find(starter).expect("a starter").fingerprint();
+
+        let all = [
+            (
+                "POST",
+                "/nanos".to_owned(),
+                json!({ "space_id": nano.space_id, "name": "Nova" }),
+            ),
+            (
+                "PATCH",
+                format!("/nanos/{}", nano.id),
+                json!({ "job": "Something else", "seen": nano.job }),
+            ),
+            (
+                "POST",
+                format!("/nanos/{}/memories", nano.id),
+                json!({ "text": "They like coffee" }),
+            ),
+            (
+                "PATCH",
+                format!("/memories/{}", memory.id),
+                json!({ "text": "They like water", "seen": memory.text }),
+            ),
+            (
+                "POST",
+                format!("/spaces/{}/memories", nano.space_id),
+                json!({ "text": "We like milk" }),
+            ),
+            (
+                "POST",
+                format!("/nanos/{}/routines", nano.id),
+                json!({
+                    "name": "News",
+                    "instruction": "Read the news",
+                    "when": { "kind": "daily", "time": "08:00" },
+                }),
+            ),
+            (
+                "POST",
+                format!("/routines/{}/vouch", mine.id),
+                json!({ "name": mine.name, "instruction": mine.instruction }),
+            ),
+            (
+                "PATCH",
+                format!("/routines/{}", mine.id),
+                json!({ "instruction": "Do more" }),
+            ),
+            ("POST", format!("/routines/{}/owner", theirs.id), Value::Null),
+            (
+                "POST",
+                "/settings/skills".to_owned(),
+                json!({ "name": "tidy-up", "description": "When it is messy", "steps": "Tidy up." }),
+            ),
+            (
+                "POST",
+                format!("/settings/skills/starters/{starter}"),
+                json!({ "seen": steps }),
+            ),
+            (
+                "PATCH",
+                format!("/settings/skills/{}", skill.id),
+                json!({ "all_nanos": false, "nano_ids": [nano.id] }),
+            ),
+            (
+                "POST",
+                format!("/settings/skills/{}/vouch", skill.id),
+                json!({ "seen": seen }),
+            ),
+            (
+                "PUT",
+                format!("/settings/skills/{}", skill.id),
+                json!({ "name": "other", "description": "When", "steps": "Do it.", "seen": seen }),
+            ),
+            (
+                "PATCH",
+                "/settings/messaging/account".to_owned(),
+                json!({ "nano_id": nano.id }),
+            ),
+        ];
+
+        nobody_logged_out(app, &user, &all).await?;
+        someone_here(app, &user, &all).await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn nobody_joins_a_space_after_they_are_logged_out() -> laravel::Result<()> {
+    let disk = OnDisk::new();
+    let app = disk.app();
+    app.command("migrate --force").await.assert_successful();
+    let app = &app;
+
+    app.scope(async || {
+        let owner = User::factory().create().await?;
+        let nano = Nano::factory().of(&owner).create().await?;
+        let space = Space::find_or_fail(nano.space_id).await?;
+        let (_, token) = invites::invite(&space, &login(), &owner, None)
+            .await?
+            .expect("an invite");
+        let user = User::factory().create().await?;
+        let open = json!({ "token": token });
+
+        let mut there = Browser::new(app);
+        there.log_in(&user).await;
+        there.post("/invite", open.clone()).await.assert_redirect();
+        assert_eq!(
+            send_and_log_out(&there, "POST", "/invite/join", &Value::Null).await?,
+            401
+        );
+        assert!(spaces::role(&user, space.id).await?.is_none());
+
+        // The invite is still there for them...
+        let mut here = Browser::new(app);
+        here.log_in(&user).await;
+        here.post("/invite", open).await.assert_redirect();
+        here.post("/invite/join", json!({})).await.assert_redirect();
+        assert!(spaces::role(&user, space.id).await?.is_some());
 
         Ok(())
     })

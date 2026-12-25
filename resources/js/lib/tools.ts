@@ -13,6 +13,8 @@ export interface ToolView {
     title: string;
     /** The exact name of a connected tool, because others can have the same title. */
     call?: string;
+    /** The app from our list that it goes to. */
+    app?: string | null;
     /** Whether the title is a shell command. */
     command?: boolean;
     /** What it wants to write, so its owner can check before saying yes. */
@@ -83,6 +85,7 @@ export function describeTool(
         return {
             title: `${service.name}: ${service.tool}`,
             call: service.call,
+            app: service.app,
             input: [request ?? requestOf(use), readable(use.arguments)].filter(Boolean).join('\n'),
             output: reveal(returned || plain),
         };
@@ -403,6 +406,7 @@ export function serviceCall(name: string, services: Service[]) {
         // One that was removed since is only known by the name in the call...
         name: reveal(service?.name ?? slug),
         id: service?.id,
+        app: service?.app,
         call: reveal(name),
         tool: toolLabel(name.slice(at + 2)),
         review: service?.to_review[name],

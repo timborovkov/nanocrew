@@ -1,6 +1,7 @@
 import { Link, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
+import AppLogo from '@/components/connections/AppLogo';
 import PublicList from '@/components/connections/PublicList';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -85,13 +86,16 @@ function AppButton({ app, connected, onPick }: AppButtonProps) {
         <button
             type="button"
             onClick={onPick}
-            className="flex h-full w-full flex-col rounded-xl border px-4 py-3 text-left outline-none hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="flex h-full w-full items-center gap-3 rounded-xl border p-3 text-left outline-none transition-colors hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
         >
-            <span className="flex w-full items-center justify-between gap-2 text-body font-medium">
-                {app.name}
-                {connected && <Badge variant="secondary">Connected</Badge>}
+            <AppLogo app={app.id} name={app.name} className="size-10" />
+            <span className="min-w-0 flex-1">
+                <span className="flex w-full items-center justify-between gap-2 text-body font-medium">
+                    {app.name}
+                    {connected && <Badge variant="secondary">Connected</Badge>}
+                </span>
+                <span className="block text-body-sm text-muted-foreground">{app.about}</span>
             </span>
-            <span className="text-body-sm text-muted-foreground">{app.about}</span>
         </button>
     );
 }

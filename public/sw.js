@@ -293,13 +293,13 @@ const PAGE = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Can’t reach Nanocrew</title>
 <style>
-:root { color-scheme: light; --back: #fefcfb; --text: #1e1915; --soft: #635a54; --line: #cbc3bd; --logo: #d4532a; }
-[data-theme=dark] { color-scheme: dark; --back: #13100e; --text: #f0ebe7; --soft: #b0a7a0; --line: #514842; --logo: #ee7549; }
-body { display: grid; place-content: center; justify-items: center; gap: 1rem; min-height: 100dvh; margin: 0; padding: 1.5rem; box-sizing: border-box; background: var(--back); color: var(--text); font: 0.875rem/1.5 ui-sans-serif, system-ui, sans-serif; text-align: center; }
-svg { width: 3rem; fill: var(--logo); }
+:root { color-scheme: light; --background: #ffffff; --foreground: #15171a; --muted-foreground: #565c65; }
+[data-theme=dark] { color-scheme: dark; --background: #0f1012; --foreground: #f1f2f4; --muted-foreground: #a7adb6; }
+body { display: grid; place-content: center; justify-items: center; gap: 1rem; min-height: 100dvh; margin: 0; padding: 1.5rem; box-sizing: border-box; background: var(--background); color: var(--foreground); font: 0.875rem/1.5 ui-sans-serif, system-ui, sans-serif; text-align: center; }
+svg { width: 3rem; fill: currentColor; }
 h1 { margin: 0; font-size: 1.25rem; font-weight: 600; }
-p { margin: 0; max-width: 22rem; color: var(--soft); }
-button { min-height: 2.5rem; padding: 0 1rem; border: 1px solid var(--line); border-radius: 0.5rem; background: none; color: inherit; font: inherit; font-weight: 500; }
+p { margin: 0; max-width: 22rem; color: var(--muted-foreground); }
+button { min-height: 2.5rem; padding: 0 1rem; border: 0; border-radius: 0.625rem; background: var(--foreground); color: var(--background); font: inherit; font-weight: 500; }
 </style>
 </head>
 <body>

@@ -10,7 +10,6 @@ import ReplyChip from '@/components/chat/ReplyChip';
 import SkillPicker, { useSkillPicker } from '@/components/chat/SkillPicker';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/spinner';
 import { useMention } from '@/lib/mention-box';
 import type { Choice } from '@/lib/mentions';
 import { MAX_TEXT, MESSAGE_BOX } from '@/lib/message';
@@ -62,14 +61,9 @@ export default function Composer({
         >
             <Problem text={problem} className="mb-2" />
             <DictationStatus {...speaking} />
-            {sending && (
-                <p
-                    role="status"
-                    className="mb-2 animate-in truncate text-body-sm text-muted-foreground delay-500 fill-mode-backwards fade-in"
-                >
-                    Sending {sending}
-                </p>
-            )}
+            <p role="status" className="sr-only">
+                {sending && `Sending ${sending}`}
+            </p>
             {mention.isOpen ? (
                 <MentionList {...mention.list} />
             ) : skills.isOpen ? (
@@ -137,9 +131,9 @@ export default function Composer({
                         size="icon"
                         aria-label="Send"
                         disabled={!canSend}
-                        className="disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
+                        className="rounded-xl transition-transform not-disabled:hover:scale-105 not-disabled:active:scale-90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
                     >
-                        {sending ? <Spinner /> : <ArrowUpIcon />}
+                        <ArrowUpIcon />
                     </Button>
                 </div>
             </div>

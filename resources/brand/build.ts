@@ -3,11 +3,9 @@
  */
 import { Resvg } from '@resvg/resvg-js';
 
-const ORANGE = '#d4532a';
-// Orange on a dark ground needs more light to look the same.
-const LIGHT_ORANGE = '#ee7549';
-const INK = '#241d19';
-const PAPER = '#fff8f2';
+// The same as the app's text, light and dark.
+const INK = '#15171a';
+const PAPER = '#f1f2f4';
 
 const here = import.meta.dir;
 const icons = `${here}/../../public/icons`;
@@ -16,8 +14,8 @@ const [mark, word, tagline] = await Promise.all(['mark', 'word', 'tagline'].map(
 
 /** The colour of the mark and of the word, by what the file's name ends in. */
 const versions: Record<string, [mark: string, word: string]> = {
-    '': [ORANGE, INK],
-    '-on-dark': [LIGHT_ORANGE, PAPER],
+    '': [INK, INK],
+    '-on-dark': [PAPER, PAPER],
     '-black': ['#000', '#000'],
     '-white': ['#fff', '#fff'],
 };
@@ -50,7 +48,7 @@ await Bun.write(
     `${icons}/icon.svg`,
     svg(
         '0 0 160 160',
-        `<style>path{fill:${ORANGE}}@media (prefers-color-scheme:dark){path{fill:${LIGHT_ORANGE}}}</style><path d="${mark}"/>`,
+        `<style>path{fill:${INK}}@media (prefers-color-scheme:dark){path{fill:${PAPER}}}</style><path d="${mark}"/>`,
     ),
 );
 
@@ -60,9 +58,14 @@ await Bun.write(`${icons}/512.png`, png(tile(512, 256, 112)));
 await Bun.write(`${icons}/maskable.png`, png(tile(512, 256)));
 await Bun.write(`${icons}/apple-touch.png`, png(tile(180, 96)));
 await Bun.write(`${icons}/badge.png`, png(square(96, 80, '#fff')));
+// It can't tell a dark tab from a light one, so it brings its own ground...
 await Bun.write(
     `${here}/../../public/favicon.ico`,
-    ico([16, 32, 48].map((size) => [size, png(square(size, size, ORANGE))])),
+    ico([
+        [16, png(tile(16, 12, 3))],
+        [32, png(tile(32, 16, 7))],
+        [48, png(tile(48, 32, 10))],
+    ]),
 );
 
 await Bun.write(
@@ -70,7 +73,7 @@ await Bun.write(
     png(
         svg(
             '0 0 1280 640',
-            `<rect width="1280" height="640" fill="${ORANGE}"/>` +
+            `<rect width="1280" height="640" fill="${INK}"/>` +
                 path(word, PAPER, 'translate(88 240)') +
                 path(tagline, PAPER, 'translate(90 390) scale(1.1)') +
                 path(mark, PAPER, 'translate(792 240) scale(2.5)'),
@@ -120,7 +123,7 @@ function square(size: number, inner: number, color: string, behind = ''): string
 
 /** An app's icon. Without rounded corners it fills the square, for systems that cut their own. */
 function tile(size: number, inner: number, radius = 0): string {
-    const ground = `<rect width="${size}" height="${size}" rx="${radius}" fill="${ORANGE}"/>`;
+    const ground = `<rect width="${size}" height="${size}" rx="${radius}" fill="${INK}"/>`;
 
     return square(size, inner, PAPER, ground);
 }

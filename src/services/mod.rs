@@ -13,6 +13,7 @@ pub mod github_payload;
 pub mod hidden;
 pub mod imports;
 pub mod mcp;
+pub mod oidc;
 pub mod own_sites;
 pub mod page_text;
 pub mod passkeys;

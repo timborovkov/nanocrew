@@ -7,7 +7,7 @@ use crate::actions::approvals::Gate;
 use crate::actions::devices::Login;
 use crate::models::{Person, Run, SearchService, SearchSetting, User};
 use crate::services::addresses::Address;
-use crate::services::search::{Found, Lookup, ServicePage, firecrawl, keenable, searxng, treg};
+use crate::services::search::{Found, Lookup, ServicePage, firecrawl, keenable, monid, searxng, treg};
 
 /// How many searches and pages one request may pay for, with everything it leads to.
 pub const MAX_PAID: u32 = 10;
@@ -16,9 +16,6 @@ pub const MAX_PAID: u32 = 10;
 const LATELY: SignedDuration = SignedDuration::from_hours(30 * 24);
 
 const OFF: &str = "Web search is turned off. Whoever installed Nanocrew can turn it on in Settings, under Web search.";
-
-const NO_KEY: &str = "Treg needs a key, and none is saved, so this wasn't done. Whoever installed Nanocrew can enter one \
-    in Settings, under Web search.";
 
 /// What a search found, and who was asked.
 pub struct Results {
@@ -40,7 +37,7 @@ pub struct Current {
 /// What's wrong with a choice, by the field it's about.
 pub enum BadChoice {
     Address(String),
-    Key(&'static str),
+    Key(String),
 }
 
 pub async fn current() -> laravel::Result<Current> {
@@ -91,19 +88,21 @@ pub async fn choose(
 
             own = Some(server.url);
         }
-        SearchService::Firecrawl | SearchService::Treg => {
+        SearchService::Firecrawl | SearchService::Treg | SearchService::Monid => {
             let key = key.map(str::trim).filter(|key| !key.is_empty());
 
             encrypted_key = match key {
                 Some(key) if !is_key(key) => {
-                    return Ok(Err(BadChoice::Key("That doesn’t look like a key. Copy all of it.")));
+                    return Ok(Err(BadChoice::Key(
+                        "That doesn’t look like a key. Copy all of it.".to_owned(),
+                    )));
                 }
                 Some(key) => Some(encrypt_string(key)?),
                 None => current.encrypted_key.filter(|_| current.service == service),
             };
 
-            if service == SearchService::Treg && encrypted_key.is_none() {
-                return Ok(Err(BadChoice::Key("Treg needs a key.")));
+            if service.needs_key() && encrypted_key.is_none() {
+                return Ok(Err(BadChoice::Key(format!("{} needs a key.", service.label()))));
             }
         }
     }
@@ -175,6 +174,7 @@ pub async fn search(gate: &Gate, query: &str) -> laravel::Result<Results> {
         },
         SearchService::Firecrawl => firecrawl::search(key.as_deref(), query).await,
         SearchService::Treg => treg::search(key.as_deref().unwrap_or_default(), query).await,
+        SearchService::Monid => monid::search(key.as_deref().unwrap_or_default(), query).await,
     };
     let Lookup { mut found, cost } = answer.map_err(|reason| laravel::abort_with(422, reason))?;
     found.retain(|found| !gate.blocks(&found.address));
@@ -209,10 +209,10 @@ pub async fn read_page(gate: &Gate, address: &str) -> laravel::Result<Option<(&'
         pay(gate).await?;
     }
 
-    let page = if service == SearchService::Treg {
-        treg::read(key.as_deref().unwrap_or_default(), address).await
-    } else {
-        firecrawl::read(key.as_deref(), address).await
+    let page = match service {
+        SearchService::Treg => treg::read(key.as_deref().unwrap_or_default(), address).await,
+        SearchService::Monid => monid::read(key.as_deref().unwrap_or_default(), address).await,
+        _ => firecrawl::read(key.as_deref(), address).await,
     };
 
     page.map(|page| Some((service.label(), page)))
@@ -264,21 +264,28 @@ async fn pay(gate: &Gate) -> laravel::Result<()> {
 impl Current {
     /// Whether someone pays for each search.
     fn costs(&self) -> bool {
-        self.encrypted_key.is_some() || self.service == SearchService::Treg
+        self.encrypted_key.is_some() || self.service.needs_key()
     }
 
     /// Whether it also reads pages that Nanocrew can't.
     fn reads_pages(&self) -> bool {
         match self.service {
             SearchService::Firecrawl => true,
-            SearchService::Treg => self.encrypted_key.is_some(),
+            SearchService::Treg | SearchService::Monid => self.encrypted_key.is_some(),
             SearchService::Off | SearchService::Keenable | SearchService::Searxng => false,
         }
     }
 
     fn key(&self) -> laravel::Result<Option<String>> {
-        if self.service == SearchService::Treg && self.encrypted_key.is_none() {
-            return Err(laravel::abort_with(422, NO_KEY));
+        if self.service.needs_key() && self.encrypted_key.is_none() {
+            return Err(laravel::abort_with(
+                422,
+                format!(
+                    "{} needs a key, and none is saved, so this wasn't done. Whoever installed Nanocrew can enter one \
+                     in Settings, under Web search.",
+                    self.service.label()
+                ),
+            ));
         }
 
         let key = self.encrypted_key.as_deref().map(decrypt_string).transpose();

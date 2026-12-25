@@ -3,6 +3,7 @@ import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 
 import Attempt from '@/components/Attempt';
+import SiteOf from '@/components/SiteOf';
 import { isTooMuch, refuseHuge, safeUrl } from '@/lib/markdown';
 import { reveal } from '@/lib/reveal';
 
@@ -30,16 +31,19 @@ export default function PageText({ text }: { text: string }) {
                                 // The page's title is the only heading of the first level...
                                 h1: 'h2',
                                 img: ({ alt }) => alt,
-                                a: ({ href, children }) =>
+                                a: ({ href, children, node }) =>
                                     href ? (
-                                        <a
-                                            href={href}
-                                            title={reveal(shownAddress(href))}
-                                            target="_blank"
-                                            rel="noreferrer noopener nofollow"
-                                        >
-                                            {children}
-                                        </a>
+                                        <>
+                                            <a
+                                                href={href}
+                                                title={reveal(shownAddress(href))}
+                                                target="_blank"
+                                                rel="noreferrer noopener nofollow"
+                                            >
+                                                {children}
+                                            </a>
+                                            <SiteOf href={href} link={node} />
+                                        </>
                                     ) : (
                                         <span>{children}</span>
                                     ),

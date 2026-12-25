@@ -168,9 +168,14 @@ pub async fn switch(mut account: TelegramAccount, nano: &Nano) -> laravel::Resul
 }
 
 pub async fn tell(person: impl Into<Person>) -> laravel::Result<()> {
-    laravel::resolve::<Feed>().await?.person_changed(person);
+    let person = person.into();
 
-    Ok(())
+    db::after_commit(async move || {
+        laravel::resolve::<Feed>().await?.person_changed(person);
+
+        Ok(())
+    })
+    .await
 }
 
 fn hash(code: &str) -> String {
