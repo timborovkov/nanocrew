@@ -204,7 +204,7 @@ mod tests {
 
     #[test]
     fn pieces_are_whole_sentences_and_the_first_is_short() {
-        let text = "Am 24. Dezember kostet es z. B. 1.95 Euro. ".repeat(20);
+        let text = "Am 24. August kostet es z. B. 1.95 Euro. ".repeat(20);
         let pieces = pieces(&text);
 
         assert!(pieces[0].chars().count() <= FIRST_CHARS);
