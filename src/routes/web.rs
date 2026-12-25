@@ -11,7 +11,7 @@ use crate::http::handlers::{
     images, imports, invited_accounts, invites, joins, list_exports, list_imports, lists, mail_accounts, mail_codes,
     mailboxes, memories, messages, model_choices, model_connections, nano_pictures, nanos, notifications, old_files,
     open_spaces, page_links, page_records, page_versions, pages, passkey_logins, passkeys, passwords, place_computers,
-    place_files, place_keys, place_tests, push_subscriptions, queued_messages, queued_places, queues, registrations,
+    place_files, place_keys, place_tests, push_subscriptions, queued_messages, queued_places, queues, registered_apps, registrations,
     restored_records, restored_tasks, routine_github, routine_owners, routine_runs, routine_webhooks, routines,
     screens, screenshots, search_settings, sent_messages, sessions, settings, shared_memories, shares, skill_imports,
     skill_settings, skill_updates, skill_vouches, skills, space_invites, space_members, spaces, sso_accounts,
@@ -350,7 +350,11 @@ pub fn routes(route: &mut Router) {
             route.get(sign_ins::CALLBACK_PATH, connection_sign_ins::show);
             route.post("/settings/connections/{mcp_server}/sign-in", connection_sign_ins::store);
             route.post("/settings/connections/{mcp_server}/check", connection_checks::store);
+            route.post("/settings/registered-apps", registered_apps::store);
+            route.put("/settings/registered-apps/{registered_app}", registered_apps::update);
         });
+        route.delete("/settings/registered-apps/{registered_app}", registered_apps::destroy);
+        route.post("/settings/registered-apps/{registered_app}/share", registered_apps::share);
         route.get("/settings/connections", connections::index);
         route.get("/settings/connections/{mcp_server}", connections::show);
         route.patch("/settings/connections/{mcp_server}", connections::update);

@@ -58,6 +58,7 @@ pub mod push_subscriptions;
 pub mod queued_messages;
 pub mod queued_places;
 pub mod queues;
+pub mod registered_apps;
 pub mod registrations;
 pub mod restored_records;
 pub mod restored_tasks;
