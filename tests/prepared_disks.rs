@@ -52,6 +52,8 @@ struct Machine {
     status: &'static str,
     from_disk: bool,
     has_image: bool,
+    /// The version of it.
+    version: &'static str,
     /// Whether a nano has files on it.
     has_files: bool,
     created_at: &'static str,
@@ -246,6 +248,7 @@ impl Railway {
                 },
                 from_disk: disk.is_some(),
                 has_image: disk.is_some(),
+                version: self.version,
                 has_files: self.fails == "disk used" && is_from_disk,
                 created_at: "2999-01-01T00:00:00.000Z",
                 container: None,
@@ -321,17 +324,22 @@ impl Railway {
                 (1, "manifest unknown".to_owned())
             } else {
                 machine.has_image = true;
+                machine.version = self.downloads.unwrap_or(self.version);
                 (0, String::new())
             }
-        } else if command.contains("RepoDigests") {
-            let version = self.downloads.unwrap_or(self.version);
-            (0, format!(r#"["ghcr.io/someone/computer@{version}"]"#))
         } else if command.contains("'image' 'inspect'") {
-            if machine.has_image {
-                (
-                    0,
-                    r#"sha256:new {"User":"","Labels":{"nanocrew.apart":"1","nanocrew.browser":"1"}}"#.to_owned(),
-                )
+            let digests = format!(r#"["ghcr.io/someone/computer@{}"]"#, machine.version);
+
+            if !command.contains("json .Config") {
+                (0, digests)
+            } else if machine.has_image {
+                let id = if machine.version == NEW {
+                    "sha256:new"
+                } else {
+                    "sha256:old"
+                };
+                let labels = r#"{"nanocrew.apart":"1","nanocrew.browser":"1"}"#;
+                (0, format!(r#"{id} {{"User":"","Labels":{labels}}} {digests}"#))
             } else {
                 missing
             }
@@ -404,6 +412,7 @@ impl Machine {
             status: "RUNNING",
             from_disk: false,
             has_image,
+            version: NEW,
             has_files: true,
             created_at: "2020-01-01T00:00:00.000Z",
             container: Some((true, settings.to_owned())),
@@ -930,6 +939,64 @@ async fn a_working_computer_goes_on_while_its_new_image_downloads(_app: Applicat
     assert_eq!(railway.ran("nano-1", "'pull'"), 1);
 
     Ok(())
+}
+
+#[laravel::test]
+async fn a_computer_moves_to_a_newer_version_of_its_image_by_itself(_app: Application) -> laravel::Result<()> {
+    let old = "sha256:old none 1g 1 512 home tailscale apart";
+    let railway = railway();
+    at(&railway).machines.push(Machine {
+        version: OLD,
+        ..Machine::of_nano(old, true)
+    });
+    let _http = fake(&railway);
+    let computers = computers();
+
+    // Nobody knows of a newer one yet...
+    computers.start("nano-1").await?;
+    assert_eq!(at(&railway).ran("nano-1", "'pull'"), 0);
+
+    at(&railway).fails = "registry";
+    computers.prepare(false).await;
+    computers.start("nano-1").await?;
+    assert_eq!(at(&railway).ran("nano-1", "'pull'"), 0);
+
+    at(&railway).fails = "";
+    let computers = self::computers();
+    computers.prepare(false).await;
+    at(&railway).programs = 4;
+    computers.start("nano-1").await?;
+    assert_eq!(at(&railway).machines[0].container, Some((true, old.to_owned())));
+
+    for _ in 0..50 {
+        if at(&railway).machines[0].version == NEW {
+            break;
+        }
+
+        sleep(Duration::from_millis(100)).await;
+    }
+
+    // It's there, but something the nano started still runs...
+    computers.start("nano-1").await?;
+    assert_eq!(at(&railway).machines[0].container, Some((true, old.to_owned())));
+
+    at(&railway).programs = 3;
+    computers.start("nano-1").await?;
+    computers.start("nano-1").await?;
+
+    let settings = "sha256:new none 1g 1 512 home tailscale apart";
+    assert_eq!(at(&railway).machines[0].container, Some((true, settings.to_owned())));
+    assert_eq!(at(&railway).ran("nano-1", "'pull'"), 1);
+
+    for _ in 0..50 {
+        if at(&railway).ran("nano-1", "'image' 'prune'") == 1 {
+            return Ok(());
+        }
+
+        sleep(Duration::from_millis(100)).await;
+    }
+
+    panic!("the old image is still there");
 }
 
 #[laravel::test]
