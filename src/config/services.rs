@@ -23,8 +23,8 @@ pub struct SandboxConfig {
     #[env("SANDBOX_IMAGE", default = "ghcr.io/timborovkov/nanocrew-desktop")]
     pub image: String,
 
-    /// The Docker network nanos join. `none` keeps them offline.
-    #[env("SANDBOX_NETWORK", default = "none")]
+    /// The Docker network nanos join. `none` keeps them offline, and `auto` lets the place decide.
+    #[env("SANDBOX_NETWORK", default = "auto")]
     pub network: String,
 
     /// The most memory a computer may use. None of it is set aside. A desktop needs 1.5 GB.

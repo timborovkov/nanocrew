@@ -15,8 +15,8 @@ Give Nanocrew a project of its own. The token it needs can change everything in 
     # Something long and random that only you know. Without it, nobody can sign up.
     SIGN_UP_CODE=
 
-    # Optional: internet access for nanos' computers, which their browser needs.
-    # SANDBOX_NETWORK=bridge
+    # Optional: no internet access for nanos' computers. Their browser needs it.
+    # SANDBOX_NETWORK=none
 
     # Optional: the address people open, if it isn't the domain from step 2.
     # APP_URL=https://nanos.example.com

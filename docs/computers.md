@@ -2,11 +2,11 @@
 
 Each nano has a computer: a Docker container of its own, with a folder called `/workspace` for its files. It comes with tools for code and documents, and a desktop. You don't have to set anything for that. The steps here are for whoever runs the install and wants something else. All settings go in [`.env`](configure.md), followed by `docker compose up --detach --wait`.
 
-| What you want                                                            | What to set                          |
-| ------------------------------------------------------------------------ | ------------------------------------ |
-| [Tools](#whats-installed), and [a desktop](#a-desktop)                   | nothing                              |
-| [Internet access](#internet-access), and [a web browser](#a-web-browser) | `SANDBOX_NETWORK=bridge`             |
-| [Smaller computers](#smaller-computers)                                  | `SANDBOX_IMAGE` and `SANDBOX_MEMORY` |
+| What you want                                                            | What to set                                                         |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| [Tools](#whats-installed), and [a desktop](#a-desktop)                   | nothing                                                             |
+| [Internet access](#internet-access), and [a web browser](#a-web-browser) | nothing at a provider, `SANDBOX_NETWORK=bridge` on your own machine |
+| [Smaller computers](#smaller-computers)                                  | `SANDBOX_IMAGE` and `SANDBOX_MEMORY`                                |
 
 ## What's installed
 
@@ -33,12 +33,14 @@ It has all the rest, and is about 0.7 GB smaller. Without a browser, `SANDBOX_ME
 
 ## Internet access
 
-A computer starts out offline, so a nano can't install anything on it. Nanos can still [search the web and read pages](web-search.md), because Nanocrew does that for them.
+At [a provider](places.md), computers have internet access, because each is a machine of its own with nothing of yours beside it. On your own machine they start out offline, so a nano can't install anything there. It can still [search the web and read pages](web-search.md), because Nanocrew does that for it.
 
-`SANDBOX_NETWORK=bridge` gives every command a nano runs internet access, not only the browser.
+`SANDBOX_NETWORK` decides it for every place: `bridge` turns internet access on and `none` turns it off. It counts for every command a nano runs, not only for the browser.
+
+With internet access, a nano that was tricked by something it read could send out what's on its computer. To rule that out, use `none`.
 
 > [!WARNING]
-> With `bridge`, nanos can also reach the machine they run on, everything on its private network and, on a cloud server, the metadata address `169.254.169.254`, which can hand out the server's credentials. [Block those first](server.md#nanos-with-internet-access) on a server, or anywhere else that matters, and use that network instead of `bridge`.
+> With `bridge` on your own machine or server, nanos can also reach the machine they run on, everything on its private network and, on a cloud server, the metadata address `169.254.169.254`, which can hand out the server's credentials. [Block those first](server.md#nanos-with-internet-access) on a server, or anywhere else that matters, and use that network instead of `bridge`.
 
 ## A web browser
 

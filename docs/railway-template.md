@@ -65,5 +65,5 @@ Keep the service at one replica. The token can change everything in its environm
 
 ### Why Deploy Nanocrew on Railway?
 
-Railway runs the app, its storage and every nano's computer in one project. Nanos' sandboxes are kept off the project's private network, and have no internet access unless you turn it on. Set `SANDBOX_NETWORK=bridge` to let them use their web browser.
+Railway runs the app, its storage and every nano's computer in one project. Nanos' sandboxes are kept off the project's private network, and have internet access for their web browser, which `SANDBOX_NETWORK=none` turns off.
 ```
