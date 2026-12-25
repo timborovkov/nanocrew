@@ -7,25 +7,19 @@ Give Nanocrew a project of its own. The token it needs can change everything in 
 ## Set it up
 
 1. Create a service from this repository. It builds the `Dockerfile` and starts right away. That first start doesn't matter, because nothing it saves is kept.
-2. In the service's settings, under Networking, generate a domain. The variables below use it.
+2. In the service's settings, under Networking, generate a domain.
 3. Attach a volume at `/app/storage`. The database, uploads and the key that protects saved provider keys are there, so without it every deploy starts from nothing.
-4. Set these variables on the service. `openssl rand -hex 16` makes a good `SIGN_UP_CODE`:
+4. Set one variable on the service. `openssl rand -hex 16` makes a good `SIGN_UP_CODE`:
 
     ```sh
-    APP_URL=https://${{RAILWAY_PUBLIC_DOMAIN}}
-    TRUSTED_PROXIES=*
     # Something long and random that only you know. Without it, nobody can sign up.
     SIGN_UP_CODE=
 
-    # Optional: more tools, and a browser. The browser needs internet access.
-    # SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-computer
-    # SANDBOX_NETWORK=bridge
-    # SANDBOX_MEMORY=1g
+    # Optional: no internet access for nanos' computers. Their browser needs it.
+    # SANDBOX_NETWORK=none
 
-    # Optional, instead of the image and memory above: all of that and a desktop.
-    # SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-desktop
-    # SANDBOX_MEMORY=2g
-    # SANDBOX_PROCESSES=512
+    # Optional: the address people open, if it isn't the domain from step 2.
+    # APP_URL=https://nanos.example.com
 
     # Optional: a key of your own for what's saved, instead of the one on the volume.
     # APP_KEY=
@@ -36,7 +30,7 @@ Give Nanocrew a project of its own. The token it needs can change everything in 
 7. Open your domain, and sign up with your `SIGN_UP_CODE`. The first account owns the install, and the code keeps strangers from getting there first.
 8. [Connect a model](models.md) in Settings, under Models, and hire your first nano.
 
-[Computers](computers.md) says what each image has, and what internet access and a desktop mean for you.
+[Computers](computers.md) says what they have, how to make them smaller, and what internet access and a desktop mean for you.
 
 ## Look after it
 

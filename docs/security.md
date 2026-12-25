@@ -6,8 +6,8 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 
 - **Nanocrew controls Docker, which amounts to root on the machine.** The app doesn't run as root in its container, but its user can open Docker's socket, and whoever can do that has root. So someone who breaks into Nanocrew has the whole machine. Run it only where that's fine, and [on a server](server.md) without anything else you care about.
 - Don't expose it to the internet without HTTPS in front.
-- Nanos' computers start with no network, no Linux capabilities, and memory, CPU and process limits.
-- With [internet access](computers.md#internet-access), a nano can also reach your machine and private network, until you [block those](server.md#nanos-with-internet-access).
+- Nanos' computers start with no Linux capabilities, and memory, CPU and process limits. On your machine they have no network. [At a provider](places.md) they have internet access unless you turn it off, so a nano that was tricked could send out what's on its computer.
+- With [internet access](computers.md#internet-access) on your machine, a nano can also reach that machine and private network, until you [block those](server.md#nanos-with-internet-access).
 - Containers share your machine's kernel. They aren't as strong a boundary as a virtual machine, which nanos get [at a provider](places.md).
 
 ## When nanos ask you

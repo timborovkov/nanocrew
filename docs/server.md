@@ -7,7 +7,7 @@ You need a server with [Docker](https://docs.docker.com/engine/install/), and a 
 
 ## Set it up
 
-There's no release to download yet, so for now you need a copy of the repository, and build Nanocrew from it. That needs 4 GB of free memory and 10 GB of disk space, and takes about 10 minutes on four cores.
+There's no release to download yet, so for now you need a copy of the repository, and build Nanocrew from it. That needs 4 GB of free memory and 15 GB of disk space, and takes about 10 minutes on four cores.
 
 ```sh
 git clone https://github.com/timborovkov/nanocrew && cd nanocrew
