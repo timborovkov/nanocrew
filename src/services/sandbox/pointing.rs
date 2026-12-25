@@ -73,6 +73,19 @@ pub enum Keys<'a> {
 }
 
 impl View {
+    /// All of a desktop, which never scrolls and is no page.
+    pub(super) fn of_desktop(width: u32, height: u32) -> Self {
+        Self {
+            in_sight: super::DESKTOP.to_owned(),
+            width,
+            height,
+        }
+    }
+
+    pub(super) const fn holds(&self, (x, y): (u32, u32)) -> bool {
+        x < self.width && y < self.height
+    }
+
     /// Where a point of the picture is on the page. Its owner may have zoomed in, so they can differ.
     fn on_page(&self, (x, y): (u32, u32)) -> laravel::Result<Place> {
         let mut sizes = self.in_sight.lines().skip(2).map(|size| size.parse::<f64>().ok());
@@ -80,7 +93,7 @@ impl View {
             return Err(changed());
         };
 
-        if x >= self.width || y >= self.height {
+        if !self.holds((x, y)) {
             return Err(laravel::abort_with(
                 422,
                 format!(
@@ -181,7 +194,7 @@ impl Sandbox {
         if let Some(then) = spot.looked_like {
             let now = self.see(name).await?;
 
-            if now.view != *spot.view || !looks_alike(then, &now.image, spot.at) {
+            if now.view != *spot.view || !looks_alike(then, &now.image, Some(spot.at)) {
                 return Err(changed());
             }
         }
@@ -395,8 +408,8 @@ fn in_a_frame() -> laravel::Error {
     )
 }
 
-/// Whether two pictures show about the same around a point.
-fn looks_alike(then: &[u8], now: &[u8], (x, y): (u32, u32)) -> bool {
+/// Whether two pictures show about the same around a point, or everywhere.
+pub(super) fn looks_alike(then: &[u8], now: &[u8], around: Option<(u32, u32)>) -> bool {
     let read = |bytes: &[u8]| -> Option<GrayImage> {
         let image = image::load_from_memory_with_format(bytes, ImageFormat::Jpeg).ok()?;
 
@@ -410,8 +423,13 @@ fn looks_alike(then: &[u8], now: &[u8], (x, y): (u32, u32)) -> bool {
         return false;
     }
 
-    let columns = x.saturating_sub(AROUND)..(x + AROUND).min(then.width());
-    let rows = y.saturating_sub(AROUND)..(y + AROUND).min(then.height());
+    let (columns, rows) = match around {
+        Some((x, y)) => (
+            x.saturating_sub(AROUND)..(x + AROUND).min(then.width()),
+            y.saturating_sub(AROUND)..(y + AROUND).min(then.height()),
+        ),
+        None => (0..then.width(), 0..then.height()),
+    };
     let dots: Vec<_> = rows.flat_map(|y| columns.clone().map(move |x| (x, y))).collect();
     let unlike = dots
         .iter()
@@ -470,13 +488,14 @@ mod tests {
         let lit_up = picture(|x, y| if button(x, y) { 60 } else { 240 });
         let gone = picture(|_, _| 240);
 
-        assert!(looks_alike(&then, &then, (130, 95)));
-        assert!(looks_alike(&then, &elsewhere, (130, 95)));
-        assert!(looks_alike(&then, &lit_up, (130, 95)));
-        assert!(!looks_alike(&then, &gone, (130, 95)));
-        assert!(!looks_alike(&then, b"no picture", (130, 95)));
+        assert!(looks_alike(&then, &then, Some((130, 95))));
+        assert!(looks_alike(&then, &elsewhere, Some((130, 95))));
+        assert!(looks_alike(&then, &lit_up, Some((130, 95))));
+        assert!(!looks_alike(&then, &gone, Some((130, 95))));
+        assert!(!looks_alike(&then, b"no picture", Some((130, 95))));
+        assert!(looks_alike(&then, &lit_up, None) && !looks_alike(&then, &picture(|_, _| 0), None));
         // At the edge there's less to compare...
-        assert!(looks_alike(&then, &then, (299, 199)));
+        assert!(looks_alike(&then, &then, Some((299, 199))));
     }
 
     #[test]

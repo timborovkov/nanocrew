@@ -6,7 +6,7 @@ Each nano has a computer: a Docker container of its own, with a folder called `/
 | ----------------------------------------------------------------------------------------------------------------- | ------------------- | ------ | --------------- |
 | [Python, Node.js, Git, and libraries for Excel, Word, PowerPoint and PDF files, and charts](#an-image-with-tools) | `nanocrew-computer` | `512m` | not needed      |
 | [A web browser](#a-web-browser)                                                                                   | `nanocrew-computer` | `1g`   | needed          |
-| [A desktop for you to use](#a-desktop)                                                                            | `nanocrew-desktop`  | `2g`   | not needed      |
+| [A desktop for you and your nanos](#a-desktop)                                                                    | `nanocrew-desktop`  | `2g`   | not needed      |
 
 ## An image with tools
 
@@ -55,7 +55,7 @@ Commands can't get to this browser. A script that needs one, with Playwright or 
 
 ## A desktop
 
-The desktop is for you: a nano's files, a terminal, a text editor, and LibreOffice for documents, tables and slides. Nanos don't use it themselves yet. The image has everything `nanocrew-computer` has and is about 0.7 GB larger:
+The desktop is for you and the nano: its files, a terminal, a text editor, and LibreOffice for documents, tables and slides. If its model can look at pictures, the nano clicks, types and opens files there by itself, and you can watch. The image has everything `nanocrew-computer` has and is about 0.7 GB larger:
 
 ```sh
 docker build --target desktop --tag nanocrew-desktop docker/computer

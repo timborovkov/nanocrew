@@ -897,7 +897,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let browser = laravel::resolve::<Sandbox>().await?.browser().await;
     let (approved, reviewed) = (run.approved, run.review.take());
     let (shown, thinking, gate) = (Shown::default(), Thinking::default(), Gate::of(run));
-    let can_see = browser == Browser::Ready && !is_subagents && model.can_see().await?;
+    let has_desktop = !is_subagents && computers::has_desktop(&nano).await?;
+    let can_see = (has_desktop || browser == Browser::Ready) && !is_subagents && model.can_see().await?;
     let repeats = Repeats::default();
     let summarizer = Arc::new(Summarizer::new(Arc::clone(&model), nano.clone(), run.id));
     let gate = if is_subagents { gate.apart() } else { gate };
@@ -945,6 +946,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .taking_in(steering(run, progress))
             .continuing(shown.clone(), thinking.clone(), repeats.clone())
             .that_sees(can_see)
+            .with_desktop(has_desktop)
             .summed_up_by(Arc::clone(&summarizer))
             .working_on(in_routine, earlier.clone())
             .working_with(team.clone())

@@ -5,13 +5,13 @@ use laravel::db;
 use laravel::model::create;
 use laravel::time::{Timestamp, ToSpan};
 use serde::Serialize;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::{Instant, timeout, timeout_at};
 
 use super::bringing::Before;
 use crate::models::{Nano, Person, Screenshot};
 use crate::services::controls::Controls;
 use crate::services::feed::FeedEvent;
-use crate::services::sandbox::{Browser, Desktop, Folder, Sandbox, Stage, View};
+use crate::services::sandbox::{Browser, DESKTOP, Desktop, Folder, Sandbox, ScreenOf, Stage, View};
 
 const MAX_PREVIEW_BYTES: usize = 256 * 1024;
 const KEPT_SCREENSHOTS: u64 = 50;
@@ -32,6 +32,8 @@ pub struct Computer {
     /// Whether the browser lost its sign-ins, because it moved to where commands can't get to it.
     browser_moved: bool,
     screenshot: Option<Latest>,
+    /// The screen that the nano used last, so its owner sees that one.
+    last_used: ScreenOf,
     /// The open folder, as the page asked for it.
     folder: String,
     /// What's in the folder. Nothing while the computer is off.
@@ -112,8 +114,14 @@ pub async fn load(
         .first::<Latest>()
         .await?;
 
+    let last_used = match &screenshot {
+        Some(latest) if latest.address == DESKTOP => ScreenOf::Desktop,
+        _ => ScreenOf::Browser,
+    };
+
     let mut computer = Computer {
         state,
+        last_used,
         browser,
         desktop: Desktop::Missing,
         browser_moved: false,
@@ -179,6 +187,20 @@ pub async fn starting_changed(name: &str, space_ids: &[u64]) -> laravel::Result<
         .await?;
 
     Ok(nano.map(|nano| FeedEvent::Changed { nano_id: nano.id }))
+}
+
+/// Whether a nano's computer has a desktop it can use. One that nobody knows about yet counts as having none.
+pub async fn has_desktop(nano: &Nano) -> laravel::Result<bool> {
+    let sandbox = laravel::resolve::<Sandbox>().await?;
+
+    if sandbox.last_known_desktop(&nano.sandbox) == Desktop::Ready {
+        return Ok(true);
+    }
+
+    // Work never waits long for this, or fails because of it, such as when the computer is off...
+    let asked = timeout(PATIENCE, sandbox.desktop(&nano.sandbox, true)).await;
+
+    Ok(matches!(asked, Ok(Ok(Desktop::Ready))))
 }
 
 /// Take a screenshot and keep it, dropping the oldest ones. `refuses` says why the page at an address

@@ -7,7 +7,7 @@ use super::browser::browser;
 use crate::actions::computers;
 use crate::ai::NanoAgent;
 use crate::models::Screenshot;
-use crate::services::sandbox::{Gesture, Keys, Sandbox, Sight, Spot, UNTRUSTED, View};
+use crate::services::sandbox::{DESKTOP, Gesture, Keys, Sandbox, Sight, Spot, UNTRUSTED, View};
 
 /// What `press_keys` takes. Nothing that uses the clipboard, which may hold something the owner copied.
 const KEYS: [&str; 14] = [
@@ -133,7 +133,7 @@ pub async fn scroll_page(
 ) -> laravel::Result<Value> {
     agent.check(&call, "scroll_page", json!({})).await?;
 
-    let (_, view) = seen(agent, picture).await?;
+    let (_, view) = seen(agent, Of::Page, picture).await?;
     let by = (right.clamp(-FARTHEST, FARTHEST), down.clamp(-FARTHEST, FARTHEST));
     let sight = browser(agent, &sandbox)
         .scroll(&agent.nano.sandbox, &view, (x, y), by)
@@ -199,7 +199,7 @@ async fn point(
     gesture: Gesture,
     was_allowed: bool,
 ) -> laravel::Result<Value> {
-    let (screenshot, view) = seen(agent, picture).await?;
+    let (screenshot, view) = seen(agent, Of::Page, picture).await?;
     let spot = Spot {
         site,
         view: &view,
@@ -213,12 +213,24 @@ async fn point(
     show(agent, sight).await
 }
 
-/// The picture that a point is on. Only the last one of this run counts.
-async fn seen(agent: &NanoAgent, picture: u64) -> laravel::Result<(Screenshot, View)> {
+/// Which of its two screens a picture is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Of {
+    Page,
+    Desktop,
+}
+
+/// The picture that a point is on. Only the last one of that screen in this run counts.
+pub(super) async fn seen(agent: &NanoAgent, of: Of, picture: u64) -> laravel::Result<(Screenshot, View)> {
+    let is_of = match of {
+        Of::Page => Screenshot::address.ne(DESKTOP),
+        Of::Desktop => Screenshot::address.eq(DESKTOP),
+    };
     let last = Screenshot::query()
         .filter(Screenshot::nano_id.eq(agent.nano.id))
         .filter(Screenshot::run_id.eq(agent.gate.run_id()))
         .filter(Screenshot::view.is_not_null())
+        .filter(is_of)
         .order_by(Screenshot::id.desc())
         .first()
         .await?;
@@ -230,15 +242,22 @@ async fn seen(agent: &NanoAgent, picture: u64) -> laravel::Result<(Screenshot, V
             Some((last, view))
         })
         .ok_or_else(|| {
-            laravel::abort_with(
-                422,
-                "That isn't your last picture of the page, so nothing was done. Look at it again with see_page.",
-            )
+            let reason = match of {
+                Of::Page => {
+                    "That isn't your last picture of the page, so nothing was done. Look at it again with see_page."
+                }
+                Of::Desktop => {
+                    "That isn't your last picture of the desktop, so nothing was done. Look at it again with \
+                     see_desktop."
+                }
+            };
+
+            laravel::abort_with(422, reason)
         })
 }
 
 /// Keep a picture for the model, which gets it with its next step. See `ai::pictures`.
-async fn show(agent: &NanoAgent, sight: laravel::Result<Sight>) -> laravel::Result<Value> {
+pub(super) async fn show(agent: &NanoAgent, sight: laravel::Result<Sight>) -> laravel::Result<Value> {
     let Sight {
         address,
         image,
@@ -246,7 +265,9 @@ async fn show(agent: &NanoAgent, sight: laravel::Result<Sight>) -> laravel::Resu
         dismissed,
     } = agent.used(sight)?;
 
-    if let Some(reason) = agent.gate.refuses_page(&address) {
+    if address != DESKTOP
+        && let Some(reason) = agent.gate.refuses_page(&address)
+    {
         return Err(laravel::abort_with(403, reason));
     }
 

@@ -19,7 +19,9 @@ use super::skills as skill_list;
 use super::summary::Summarizer;
 use super::team::{self, Team};
 use super::thinking::Thinking;
-use super::tools::{apps, artifacts, browser, files, goals, lists, nanos, pages, routines, seeing, skills, web};
+use super::tools::{
+    apps, artifacts, browser, desktop, files, goals, lists, nanos, pages, routines, seeing, skills, web,
+};
 use crate::actions::approvals::Gate;
 use crate::actions::delegation::{plain, quoted};
 use crate::actions::history::{Slot, complete};
@@ -85,6 +87,8 @@ pub struct NanoAgent {
     earlier: Slot,
     thinking: Thinking,
     repeats: Repeats,
+    /// Whether it may use the desktop of its computer.
+    has_desktop: bool,
     /// Whether its model can look at pictures.
     can_see: bool,
     /// Sums up what's too long to send.
@@ -122,6 +126,7 @@ impl NanoAgent {
             thinking: Thinking::default(),
             repeats: Repeats::default(),
             can_see: false,
+            has_desktop: false,
             summarizer: None,
             in_routine: false,
             can_search: true,
@@ -196,6 +201,10 @@ impl NanoAgent {
 
     pub fn that_sees(self, can_see: bool) -> Self {
         Self { can_see, ..self }
+    }
+
+    pub fn with_desktop(self, has_desktop: bool) -> Self {
+        Self { has_desktop, ..self }
     }
 
     pub fn summed_up_by(self, summarizer: Arc<Summarizer>) -> Self {
@@ -282,6 +291,11 @@ impl NanoAgent {
                 tools.push(seeing::scroll_page::tool());
                 tools.push(seeing::press_keys::tool());
             }
+        }
+
+        if self.has_desktop && self.can_see {
+            tools.push(desktop::see_desktop::tool());
+            tools.push(desktop::use_desktop::tool());
         }
 
         if let Some(team) = &self.team {

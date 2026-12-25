@@ -54,7 +54,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 59] = [
+const TOOLS: [&str; 61] = [
     "run_command",
     "write_file",
     "edit_file",
@@ -71,6 +71,8 @@ const TOOLS: [&str; 59] = [
     "read_page",
     "see_page",
     "scroll_page",
+    "see_desktop",
+    "use_desktop",
     "take_screenshot",
     "request_takeover",
     "remember",
@@ -191,8 +193,11 @@ impl Declared {
             // They only say where its own work is. The check uses what needs no yes, and tells the gate what it read...
             "finish_goal" | "wait_for" | "ask_owner" => Self::LOOKS,
             // The last one is in chats from before there were subagents...
-            "list_files" | "read_file" | "read_page" | "see_page" | "scroll_page" | "split_off" => Self::READS,
-            "run_command" => Self::new(Reach::Acts, true),
+            "list_files" | "read_file" | "read_page" | "see_page" | "scroll_page" | "see_desktop" | "split_off" => {
+                Self::READS
+            }
+            // There's a terminal on it, so whoever uses it can run anything...
+            "run_command" | "use_desktop" => Self::new(Reach::Acts, true),
             "write_file" | "edit_file" => Self::new(Reach::Acts, false),
             "web_search" => Self::new(Reach::Searches("query"), true),
             "open_page" | "fetch_page" => Self::new(Reach::Visits("address"), true),
@@ -221,7 +226,7 @@ impl Declared {
         "request_takeover",
     ];
     /// The tools that run commands, or did in chats from before there were subagents.
-    pub const RUN_COMMANDS: [&'static str; 2] = ["run_command", "split_off"];
+    pub const RUN_COMMANDS: [&'static str; 3] = ["run_command", "use_desktop", "split_off"];
 
     /// Whether a call uses something on the page that's open, so it means nothing on another one.
     pub fn uses_page(tool: &str) -> bool {
@@ -604,6 +609,7 @@ impl Standing {
             _ if effect == Effect::Allow => &[],
             "click_at" | "drag_at" => &["click"],
             "press_keys" => &["type_text", "click"],
+            "use_desktop" => &["run_command"],
             _ => &[],
         };
 
@@ -761,6 +767,18 @@ mod tests {
         }
 
         assert!(Declared::of("launch").brings_outside);
+    }
+
+    #[test]
+    fn a_no_to_commands_is_one_to_the_desktop_but_a_yes_is_not() {
+        let decide = |effect| {
+            let rules = vec![rule(RuleKind::Tool, "run_command", effect)];
+
+            standing(ApprovalMode::Ask, false, rules).decide("use_desktop", &json!({}))
+        };
+
+        assert!(matches!(decide(Effect::Block), Verdict::Refuse(_)));
+        assert_eq!(decide(Effect::Allow), Verdict::Ask);
     }
 
     #[test]

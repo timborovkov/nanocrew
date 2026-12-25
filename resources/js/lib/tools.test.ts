@@ -53,6 +53,25 @@ describe('describeTool', () => {
         expect(describeTool(use('click_at', { ...at, x: 'left' })).picture?.points).toEqual([]);
     });
 
+    test('what a nano does on its desktop says all that it types, presses or opens', () => {
+        const at = { picture: 7, x: 10, y: 20, what: 'Save it' };
+        const click = describeTool(use('use_desktop', { ...at, action: 'click', text: 'rm' }));
+        const typed = describeTool(
+            use('use_desktop', { ...at, action: 'type', text: 'rm -r \u202E/' }),
+        );
+
+        expect(click.title).toBe('On its desktop: click');
+        expect(click.input).toBe('Save it');
+        expect(click.picture).toEqual({ id: 7, points: [[10, 20]] });
+        expect(typed.input).toBe('Text: rm -r ⟨U+202E⟩/\n\nSave it');
+        expect(typed.picture?.points).toEqual([]);
+        expect(
+            describeTool(
+                use('use_desktop', { ...at, action: 'press', keys: ['Control+a', 'Delete'] }),
+            ).input,
+        ).toContain('Keys: Control+a, Delete');
+    });
+
     test('files name who got them, and hide nothing in their names', () => {
         const give = (value: unknown) =>
             describeTool(use('give_files', { files: ['a\u202Eb.md', 5] }, value));

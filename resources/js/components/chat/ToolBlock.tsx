@@ -1,4 +1,5 @@
 import {
+    AppWindowIcon,
     BookmarkIcon,
     BookOpenIcon,
     CameraIcon,
@@ -61,6 +62,8 @@ const ICONS: Record<string, LucideIcon> = {
     see_page: GlobeIcon,
     scroll_page: GlobeIcon,
     click_at: GlobeIcon,
+    see_desktop: AppWindowIcon,
+    use_desktop: AppWindowIcon,
     drag_at: GlobeIcon,
     press_keys: GlobeIcon,
     take_screenshot: CameraIcon,

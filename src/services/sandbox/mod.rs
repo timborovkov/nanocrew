@@ -13,6 +13,7 @@ mod e2b;
 mod fake;
 mod files;
 mod from_page;
+mod hands;
 mod places;
 mod pointing;
 mod railway;
@@ -43,6 +44,7 @@ pub use desktop::Desktop;
 pub use docker::UNAVAILABLE;
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES, plain_path};
 pub use from_page::FromPage;
+pub use hands::{Action, Button, Chord, DESKTOP};
 pub use places::{Build, Key};
 pub use pointing::{Gesture, Keys, Sight, Spot, View};
 pub use screen::{Screen, ScreenInput, ScreenOf};
@@ -811,6 +813,11 @@ impl Sandbox {
     /// Whether the fake has a desktop too.
     pub fn add_desktop(&self, desktop: Desktop) {
         self.with_fake(|fake| fake.add_desktop(desktop));
+    }
+
+    /// What was done on the fake's desktop.
+    pub fn done_on_desktop(&self) -> Vec<Action> {
+        self.with_fake(Fake::done_on_desktop).unwrap_or_default()
     }
 
     /// Every byte that was sent to the fake's screen.
