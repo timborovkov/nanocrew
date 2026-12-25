@@ -1478,3 +1478,38 @@ async fn monid_says_why_it_brought_nothing(app: Application) -> laravel::Result<
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_subagent_pays_for_searches_from_the_share_of_its_nano(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (owner, nano) = nano(ApprovalMode::Never).await?;
+    app.put("/settings/search")
+        .acting_as(&owner)
+        .json(json!({ "service": "monid", "key": MONID_KEY }))
+        .await
+        .assert_redirect();
+    let http = client::fake()
+        .with(MONID_RUN, monid_run(200, json!({ "results": [] })))
+        .prevent_stray_requests();
+    let start = Reply::call("start_subagent", json!({ "name": "One", "task": "Search" }));
+    let _fake = NanoAgent::fake()
+        .script(
+            (0..9)
+                .map(|n| search(&format!("oats {n}")))
+                .chain([start, Reply::text("Started.")]),
+        )
+        .script([search("barley"), search("rye"), Reply::text("Tried.")])
+        .reply("It tried.");
+
+    runs::enqueue(&nano, &owner, Trigger::Message, "Go").await?;
+    settle(&nano).await?;
+
+    http.assert_sent_count(10);
+    let chat = serde_json::to_value(chats::load(&nano, &owner).await?)?;
+    let id = chat["subagents"][0]["id"].as_u64().expect("an id");
+    let opened = serde_json::to_string(&subagents::open(id, &[nano.id], None, &owner).await?)?;
+    assert_eq!(opened.matches("All 10 paid searches").count(), 1, "{opened}");
+    assert!(!opened.contains(MONID_KEY), "{opened}");
+
+    Ok(())
+}
