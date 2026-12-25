@@ -41,7 +41,7 @@ use tokio::sync::{OwnedMutexGuard, watch};
 use tokio::time::{Instant, sleep, timeout};
 
 pub use bring::Bringing;
-pub use browser::{Act, BROWSER_MARK, Browser, OpenPage, Page, PageMark, Tab, Target, UNTRUSTED};
+pub use browser::{Act, BROWSER_MARK, Browser, Filling, OpenPage, Page, PageMark, Tab, Target, UNTRUSTED};
 pub use carrying::{Download, Downloads};
 pub use desktop::Desktop;
 pub use docker::UNAVAILABLE;

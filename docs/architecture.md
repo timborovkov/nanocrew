@@ -186,7 +186,7 @@ A model that takes pictures can also look at the page and point at it (`ai/tools
 
 ### The desktop
 
-Here it's the other way around: whatever a nano runs can see it all. So nobody signs in there, and it's kept apart from the browser.
+A nano uses it too, with `use_desktop`, if its model can see. Here it's the other way around: whatever a nano runs can see it all. So nobody signs in there, and it's kept apart from the browser.
 
 - Chromium hands every link and file it doesn't open itself to `xdg-open`. If that opened LibreOffice, a stranger's document would be open next to the nano's sign-ins.
 - The screen has a user, a size and settings of its own. Otherwise a program on it could end it, make it huge or pass it on.

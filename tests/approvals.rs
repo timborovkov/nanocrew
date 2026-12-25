@@ -1361,6 +1361,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "click_at" => json!({ "site": site, "picture": 1, "x": 1, "y": 1, "what": "More" }),
             "drag_at" => json!({ "site": site, "picture": 1, "x": 1, "y": 1, "to_x": 2, "to_y": 2, "what": "More" }),
             "scroll_page" => json!({ "picture": 1, "x": 1, "y": 1, "down": 100, "right": 0 }),
+            "fill_form" => json!({ "site": site, "fields": [{ "target": "e1", "label": "More", "value": "a" }] }),
             "choose" => json!({ "site": site, "target": "e1", "label": "More", "options": ["a"] }),
             "upload_file" => json!({ "site": site, "target": "e1", "label": "More", "files": ["a.txt"] }),
             "use_tab" => json!({ "tab": "t1", "close": false }),
