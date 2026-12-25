@@ -977,7 +977,9 @@ async fn a_restored_install_goes_on_backing_up() -> laravel::Result<()> {
     let inside = Command::new("tar").arg("--list").arg("--file").arg(&newest).output()?;
     let inside = String::from_utf8_lossy(&inside.stdout).into_owned();
     assert!(!inside.contains("nanocrew-") && !inside.contains("backups"), "{inside}");
-    assert!(size < 2 * fs::metadata(install.at("app/database.sqlite"))?.len() + 1_000_000);
+    // The live file says nothing about that, because most of it can still be in the log beside it...
+    let database = fs::metadata(unpacked.join("database.sqlite"))?.len();
+    assert!(size < database + 100_000, "{size} bytes for a database of {database}");
 
     let mut new = Install::empty().await?;
     new.app
