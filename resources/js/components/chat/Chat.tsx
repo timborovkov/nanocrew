@@ -7,15 +7,18 @@ import Conversation from '@/components/chat/Conversation';
 import DropZone from '@/components/chat/DropZone';
 import GoalCard from '@/components/chat/GoalCard';
 import { KeepAtItButton } from '@/components/chat/KeepAtIt';
+import MeetingCard from '@/components/chat/MeetingCard';
 import MessageQueue from '@/components/chat/MessageQueue';
 import VoiceChatBar, { useTalking } from '@/components/chat/VoiceChatBar';
 import ModelHint from '@/components/models/ModelHint';
 import { newestOwn, ownCards } from '@/lib/chat';
 import { useMessage } from '@/lib/message';
+import type { Command } from '@/lib/commands';
 import { hasOwnAtWork } from '@/lib/subagents';
 import type { Answered } from '@/lib/replies';
 import { useVoiceChat } from '@/lib/voice-chat';
 import type { Chat as ChatData, Nano, Service } from '@/lib/types';
+import { PANELS } from '@/panels';
 
 interface Props {
     nano: Nano;
@@ -34,6 +37,40 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
 
     const talk = useVoiceChat(`/nanos/${nano.id}`);
     const startTalking = useTalking(`/nanos/${nano.id}`, nano.name);
+
+    const canKeepAt = !chat.goal || message.keepsAt;
+
+    function toggleKeepAt() {
+        message.keepAt(!message.keepsAt);
+        box.current?.focus();
+    }
+
+    const commands: Command[] = [
+        ...(canKeepAt
+            ? [
+                  {
+                      name: 'keep-at-it',
+                      description: message.keepsAt
+                          ? 'Don’t keep at the next message after all'
+                          : 'Go on with your next message until it’s done',
+                      run: toggleKeepAt,
+                  },
+              ]
+            : []),
+        ...(startTalking
+            ? [{ name: 'voice', description: 'Talk instead of typing', run: startTalking }]
+            : []),
+        ...PANELS.map(({ id, about }) => ({
+            name: id,
+            description: about,
+            run: () => onOpenPanel(id),
+        })),
+        {
+            name: 'model',
+            description: 'Choose its model, in its profile',
+            run: () => onOpenPanel('profile'),
+        },
+    ];
 
     function reply(answer: Answered) {
         message.reply(answer);
@@ -61,6 +98,9 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
             ) : (
                 <>
                     <ModelHint nano={nano} />
+                    {chat.meetings.map((meeting) => (
+                        <MeetingCard key={meeting.id} meeting={meeting} />
+                    ))}
                     {chat.goal && <GoalCard key={chat.goal.id} goal={chat.goal} />}
                     <MessageQueue
                         chat={`/nanos/${nano.id}`}
@@ -84,16 +124,14 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
                             // It has all the time it needs, so there's nothing to wait for...
                             canQueue={chat.queue.is_busy && !message.keepsAt}
                             tools={
-                                (!chat.goal || message.keepsAt) && (
+                                canKeepAt && (
                                     <KeepAtItButton
                                         isOn={message.keepsAt}
-                                        onToggle={() => {
-                                            message.keepAt(!message.keepsAt);
-                                            box.current?.focus();
-                                        }}
+                                        onToggle={toggleKeepAt}
                                     />
                                 )
                             }
+                            commands={commands}
                             onTalk={startTalking}
                             message={message}
                             box={box}

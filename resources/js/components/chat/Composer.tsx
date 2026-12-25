@@ -9,9 +9,10 @@ import MentionList from '@/components/chat/MentionList';
 import Picks from '@/components/chat/Picks';
 import ReplyChip from '@/components/chat/ReplyChip';
 import SendButtons from '@/components/chat/SendButtons';
-import SkillPicker, { useSkillPicker } from '@/components/chat/SkillPicker';
+import SkillPicker, { SlashButton, useSkillPicker } from '@/components/chat/SkillPicker';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
+import type { Command } from '@/lib/commands';
 import { useMention } from '@/lib/mention-box';
 import type { Choice } from '@/lib/mentions';
 import { MAX_TEXT, MESSAGE_BOX } from '@/lib/message';
@@ -29,6 +30,8 @@ interface Props {
     canQueue: boolean;
     /** Buttons beside the one for files. */
     tools?: ReactNode;
+    /** What this chat can do when it's picked with `/`, besides what every chat can. */
+    commands?: Command[];
     /** The nanos that can be mentioned. A chat with one has nobody to pick. */
     nanos?: NonNullable<Choice['nano']>[];
     /** Shown above the box, unless there's a list there. */
@@ -48,6 +51,7 @@ export default function Composer({
     working,
     canQueue,
     tools,
+    commands = [],
     nanos,
     note,
     onTalk,
@@ -55,11 +59,17 @@ export default function Composer({
     box,
 }: Props) {
     const { message, ...speaking } = useSpeaking(chat, name, written, box);
-    const { text, picks, answers, sending, problem, write, add, remove, reply, send } = message;
+    const { text, picks, answers, sending, problem, write, add, remove, reply } = message;
     const label = `Message ${name}`;
     const mention = useMention(message, nanos ?? [], box);
-    const skills = useSkillPicker(message, nanos);
+    const skills = useSkillPicker(message, [...commands, ...everywhere(name, chat)], nanos);
     const chipId = useId();
+
+    function send(options?: { queued: boolean }) {
+        if (!skills.runWritten()) {
+            message.send(options);
+        }
+    }
 
     return (
         <form
@@ -146,6 +156,11 @@ export default function Composer({
                         )}
                     />
                     <div className="ml-auto flex gap-1">
+                        <SlashButton
+                            message={message}
+                            isOpen={skills.isOpen}
+                            onPress={() => box.current?.focus()}
+                        />
                         <MicButton {...speaking} />
                         {working && (
                             // On a phone it makes room for the words beside it...
@@ -154,7 +169,7 @@ export default function Composer({
                             </div>
                         )}
                         <SendButtons
-                            message={message}
+                            message={{ ...message, send }}
                             working={working}
                             canQueue={canQueue}
                             onSend={() => box.current?.focus()}
@@ -197,16 +212,37 @@ function FileButton({ onFiles }: { onFiles: (files: File[]) => void }) {
     );
 }
 
+/** The commands of every chat. Stop is last, so nobody picks it by pressing Enter too soon. */
+function everywhere(name: string, chat: string): Command[] {
+    return [
+        {
+            name: 'skills',
+            description: 'See, add and change your skills',
+            run: () => router.visit('/settings/skills'),
+        },
+        {
+            name: 'stop',
+            description: `Stop what ${name} is doing for you here`,
+            run: () => stop(chat),
+        },
+    ];
+}
+
+function stop(chat: string) {
+    // Async, or it would cancel a message that's on its way...
+    const options = { async: true, preserveScroll: true, preserveState: true };
+
+    router.post(`${chat}/stop`, {}, options);
+}
+
 function StopButton({ name, chat }: { name: string; chat: string }) {
-    function stop() {
-        // Async, or it would cancel a message that's on its way...
-        const options = { async: true, preserveScroll: true, preserveState: true };
-
-        router.post(`${chat}/stop`, {}, options);
-    }
-
     return (
-        <Button variant="secondary" size="icon" aria-label={`Stop ${name}`} onClick={stop}>
+        <Button
+            variant="secondary"
+            size="icon"
+            aria-label={`Stop ${name}`}
+            onClick={() => stop(chat)}
+        >
             <SquareIcon className="size-3 fill-current" />
         </Button>
     );

@@ -38,6 +38,8 @@ pub mod mail_accounts;
 pub mod mail_codes;
 pub mod mailboxes;
 pub mod managed_apps;
+pub mod meeting_settings;
+pub mod meetings;
 pub mod memories;
 pub mod messages;
 pub mod model_choices;

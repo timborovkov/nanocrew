@@ -1,12 +1,5 @@
 import { reveal } from '@/lib/reveal';
-import type {
-    Skill,
-    SkillBefore,
-    SkillChoice,
-    SkillContents,
-    SkillSource,
-    ToolUse,
-} from '@/lib/types';
+import type { Skill, SkillBefore, SkillContents, SkillSource, ToolUse } from '@/lib/types';
 
 /** How many equal lines stay around a change, so it's clear where it is. */
 const AROUND = 2;
@@ -36,13 +29,20 @@ export function telegramNote(name: string): string | undefined {
         : undefined;
 }
 
-/** The skills that fit, with the ones whose name starts that way first. */
-export function findSkills(skills: SkillChoice[], query: string): SkillChoice[] {
+/** What fits: the one with exactly that name first, then those that start that way, then the rest. */
+export function findChoices<Choice extends { name: string }>(
+    choices: Choice[],
+    query: string,
+): Choice[] {
     const wanted = query.toLowerCase();
-    const starts = skills.filter(({ name }) => name.startsWith(wanted));
-    const holds = skills.filter(({ name }) => !name.startsWith(wanted) && name.includes(wanted));
+    const isExact = ({ name }: Choice) => name === wanted;
+    const starts = ({ name }: Choice) => name.startsWith(wanted);
 
-    return [...starts, ...holds];
+    return [
+        ...choices.filter(isExact),
+        ...choices.filter((choice) => starts(choice) && !isExact(choice)),
+        ...choices.filter((choice) => !starts(choice) && choice.name.includes(wanted)),
+    ];
 }
 
 /** Which nanos have a skill, in a few words. */

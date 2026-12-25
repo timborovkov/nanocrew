@@ -1,6 +1,6 @@
 # What it costs
 
-Nanocrew is free. You pay your model's provider, and the places you choose for [computers](places.md) and [web search](web-search.md), if those cost anything.
+Nanocrew is free. You pay your model's provider, and the places you choose for [computers](places.md), [web search](web-search.md) and [meetings](meetings.md), if those cost anything.
 
 Settings, under Usage, counts every answer from a model: which one, how many tokens, and about what it cost. An answer that was stopped or failed halfway may be missing or only partly counted, because the provider often doesn't say what it took. Work from before Nanocrew counted usage isn't there.
 

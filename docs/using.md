@@ -14,6 +14,9 @@
     - Each nano keeps at one thing at a time for you.
 - [Speak a message](voice.md) instead of typing it, and [listen to the answer](voice.md#listen-to-an-answer).
 - Reply to an earlier message, yours or a nano's.
+- **Type `/`** for skills and commands, or press the button with the slash in an empty message box. Then type a part of the name, and pick one with Enter.
+    - A skill goes with the message you write after it.
+    - A command does something at once, and the nano doesn't read it: `/stop`, `/keep-at-it`, `/voice`, `/model`, `/skills`, or one that opens `/computer`, `/artifacts`, `/memory`, `/routines` or `/profile`. Groups have `/stop` and `/skills`. If you have a skill with the same name, you get the skill.
 - Send files. They go into the nano's workspace, and the model sees images.
 - Each thing a nano did is one line. Open it for every step.
 - A nano keeps working if you close the tab, and picks up again if the server restarts.
@@ -56,6 +59,10 @@ Browse, preview, upload, download and delete the files on a nano's computer, or 
 ## Routines
 
 Give a nano work to do by itself, on up to five schedules each, or [when another app calls](routines.md). Set it up yourself, or ask in the chat.
+
+## Meetings
+
+Give a nano the link to a Zoom, Google Meet or Microsoft Teams meeting, and say what you want from it. It joins, listens, and writes the meeting up in your chat. Whoever installed Nanocrew has to [set this up](meetings.md) first.
 
 ## Artifacts
 
