@@ -10,6 +10,7 @@ import { useVisiting } from '@/lib/visiting';
 /** Add a settings page here, and its route in `src/routes/web.rs`. */
 const PAGES: { href: string; label: string; forOwner?: boolean }[] = [
     { href: '/settings/appearance', label: 'Appearance' },
+    { href: '/settings/login', label: 'Login' },
     { href: '/settings/space', label: 'Space' },
     { href: '/settings/connections', label: 'Connections' },
     { href: '/settings/memory', label: 'Memory' },
@@ -55,8 +56,6 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
                         <Link
                             key={href}
                             href={href}
-                            prefetch
-                            cacheFor="5s"
                             aria-current={path.startsWith(href) ? 'page' : undefined}
                             className="rounded-lg px-3 py-1.5 text-body whitespace-nowrap text-muted-foreground hover:text-foreground pointer-coarse:py-2.5 aria-[current=page]:bg-accent aria-[current=page]:text-foreground"
                         >

@@ -1,10 +1,12 @@
 use laravel::http::UploadedFile;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::task;
 use laravel::validation::{Sometimes, invalid};
 
 use super::nano_pictures;
+use crate::actions::devices::Login;
 use crate::actions::nanos::{Edit, Profile};
 use crate::actions::{self, spaces};
 use crate::models::{ApprovalMode, COLOR, Nano, NanoPolicy, Notify, PICTURES, User};
@@ -75,6 +77,7 @@ pub async fn create() -> laravel::Result<Page> {
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
+    session: Session,
     feed: Inject<Feed>,
     Valid(input): Valid<NewNano>,
 ) -> laravel::Result<Redirect> {
@@ -88,23 +91,26 @@ pub async fn store(
         None => None,
     };
 
-    let nano = actions::nanos::hire(
-        &user,
-        input.space_id,
-        Profile {
-            name: input.name,
-            role: input.role.unwrap_or_default(),
-            job: input.job.unwrap_or_default(),
-            color: input.color.unwrap_or_else(|| COLOR.to_owned()),
-            glyph: input.glyph.unwrap_or(1),
-            picture: input.picture,
-        },
-    )
-    .await?;
+    let profile = Profile {
+        name: input.name,
+        role: input.role.unwrap_or_default(),
+        job: input.job.unwrap_or_default(),
+        color: input.color.unwrap_or_else(|| COLOR.to_owned()),
+        glyph: input.glyph.unwrap_or(1),
+        picture: input.picture,
+    };
 
-    if let Some(photo) = photo {
-        actions::nanos::set_picture(&nano, photo).await?;
-    }
+    let nano = Login::of(&session)
+        .transaction(async || {
+            let nano = actions::nanos::hire(&user, input.space_id, profile).await?;
+
+            if let Some(photo) = photo {
+                actions::nanos::set_picture(&nano, photo).await?;
+            }
+
+            Ok(nano)
+        })
+        .await?;
 
     feed.changed(&nano);
 
@@ -185,6 +191,7 @@ pub async fn show(
 pub async fn update(
     Authenticated(user): Authenticated<User>,
     nano: Nano,
+    session: Session,
     feed: Inject<Feed>,
     Valid(input): Valid<EditNano>,
 ) -> laravel::Result<Redirect> {
@@ -214,17 +221,23 @@ pub async fn update(
         seen: input.seen.unwrap_or_default(),
     };
 
-    if !actions::nanos::edit(&nano, &user, &edit).await? {
-        invalid!(field.to_owned() => "This changed while you were editing.");
-    }
+    Login::of(&session)
+        .transaction(async || {
+            if !actions::nanos::edit(&nano, &user, &edit).await? {
+                invalid!(field.to_owned() => "This changed while you were editing.");
+            }
 
-    if let Some(mode) = input.approval_mode.present() {
-        actions::nano_choices::set_mode(&nano, &user, *mode).await?;
-    }
+            if let Some(mode) = input.approval_mode.present() {
+                actions::nano_choices::set_mode(&nano, &user, *mode).await?;
+            }
 
-    if let Some(notify) = input.notify.present() {
-        actions::nano_choices::set_notify(&nano, &user, *notify).await?;
-    }
+            if let Some(notify) = input.notify.present() {
+                actions::nano_choices::set_notify(&nano, &user, *notify).await?;
+            }
+
+            Ok(())
+        })
+        .await?;
 
     feed.changed(&nano);
 

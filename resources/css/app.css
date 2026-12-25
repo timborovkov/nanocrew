@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import './tokens.css';
+@import './app-screen.css';
 @import './chat.css';
 @import './motion.css';
 @import './pages.css';
@@ -85,5 +86,14 @@
             animation-duration: 1ms !important;
             animation-iteration-count: 1 !important;
         }
+    }
+}
+
+/* An iPhone zooms in on a field with smaller words than this, and stays there. */
+@media (pointer: coarse) {
+    input,
+    textarea,
+    select {
+        font-size: 1rem;
     }
 }

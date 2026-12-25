@@ -16,7 +16,7 @@ export default function Loading({ path, nano }: Props) {
             <p role="status" className="sr-only">
                 Loading
             </p>
-            <div className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
+            <div className="app-bar flex shrink-0 items-center gap-3 border-b px-4">
                 {nano ? (
                     <>
                         <Face nano={nano} className="size-8" />

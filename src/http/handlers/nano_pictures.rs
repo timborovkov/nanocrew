@@ -1,8 +1,10 @@
 use laravel::http::UploadedFile;
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::validation::invalid;
 
 use super::images::inline;
+use crate::actions::devices::Login;
 use crate::actions::nanos;
 use crate::actions::pictures::{self, Redrawn};
 use crate::models::{Nano, NanoPicture, NanoPolicy, User};
@@ -18,8 +20,18 @@ pub struct NewPicture {
     pub picture: UploadedFile,
 }
 
-pub async fn store(nano: Nano, feed: Inject<Feed>, Valid(input): Valid<NewPicture>) -> laravel::Result<Redirect> {
-    nanos::set_picture(&nano, read(&input.picture, "picture").await?).await?;
+pub async fn store(
+    nano: Nano,
+    session: Session,
+    feed: Inject<Feed>,
+    Valid(input): Valid<NewPicture>,
+) -> laravel::Result<Redirect> {
+    // Drawing it anew can take a while, and they may be logged out by then...
+    let picture = read(&input.picture, "picture").await?;
+
+    Login::of(&session)
+        .transaction(async || nanos::set_picture(&nano, picture).await)
+        .await?;
     feed.changed(&nano);
 
     Ok(Redirect::back())

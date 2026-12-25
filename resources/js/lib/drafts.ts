@@ -1,4 +1,4 @@
-import { release } from '@/lib/files';
+import { choose, pick, release, shrink } from '@/lib/files';
 import type { Picked } from '@/lib/files';
 import type { Mention } from '@/lib/mentions';
 import type { Answered } from '@/lib/replies';
@@ -33,6 +33,10 @@ export interface MessageDraft extends Written {
     problem?: string;
 }
 
+/** Said where files were picked before the page was loaded again. */
+export const FILES_GONE =
+    'The page was loaded again, so the files you picked are gone. Add them again.';
+
 const EMPTY: MessageDraft = { text: '', picks: [], mentions: [], preparing: 0 };
 
 const PREFIX = 'draft-';
@@ -40,6 +44,9 @@ const PREFIX = 'draft-';
 // Kept outside the page, by the chat's address, so a draft survives a look at another chat...
 const drafts = new Map<string, MessageDraft>();
 const listeners = new Set<() => void>();
+
+/** Goes up when all drafts are forgotten, so nothing that was still getting ready ends up in a new one. */
+let round = 0;
 
 export function subscribe(listener: () => void): () => void {
     listeners.add(listener);
@@ -65,6 +72,40 @@ export function changeDraft(
     drafts.set(chat, changed);
     remember(chat, changed);
     listeners.forEach((listener) => listener());
+}
+
+/**
+ * Add files once they're small enough. `isWanted` says whether they still go there by then.
+ * Someone else may be here by then too, and they never get them.
+ */
+export async function addFiles(
+    chat: string,
+    files: Promise<File[]>,
+    isWanted: () => boolean,
+): Promise<void> {
+    const started = round;
+    changeDraft(chat, ({ preparing }) => ({ preparing: preparing + 1 }));
+
+    const ready = await files;
+
+    if (started !== round) {
+        return;
+    }
+
+    changeDraft(chat, ({ picks, preparing, problem }) => {
+        const chosen = choose(isWanted() ? ready : [], picks.length);
+
+        return {
+            preparing: preparing - 1,
+            picks: [...picks, ...chosen.files.map(pick)],
+            problem: chosen.problem ?? problem,
+        };
+    });
+}
+
+/** Make them small first, because a photo over the limit may fit afterwards. */
+export function shrinkAll(files: File[]): Promise<File[]> {
+    return Promise.all(files.map((file) => shrink(file).catch(() => file)));
 }
 
 /** Move the draft out of the way of the next one while it's being sent. */
@@ -135,13 +176,14 @@ function nameOf(chat: string): string {
     return `${PREFIX}${chat}`;
 }
 
-/** Keep the words through a reload of the page, in this tab only. Files can't be kept that way. */
+/** Keep the words through a reload of the page, in this tab only. Of files, only how many there were. */
 function remember(chat: string, draft: MessageDraft): void {
     // A message on its way may not get there before the page is gone...
-    const kept = inOne(draft);
+    const files = draft.picks.length + (draft.sending?.picks.length ?? 0);
+    const kept = { ...inOne(draft), ...(files > 0 && { files }) };
 
     try {
-        if (kept.text || kept.answers) {
+        if (kept.text || kept.answers || files > 0) {
             sessionStorage.setItem(nameOf(chat), JSON.stringify(kept));
         } else {
             sessionStorage.removeItem(nameOf(chat));
@@ -153,13 +195,16 @@ function remember(chat: string, draft: MessageDraft): void {
 
 function restored(chat: string): MessageDraft {
     try {
-        const kept = JSON.parse(sessionStorage.getItem(nameOf(chat)) ?? '{}') as Partial<Written>;
+        const kept = JSON.parse(sessionStorage.getItem(nameOf(chat)) ?? '{}') as Partial<
+            Written & { files: number }
+        >;
 
         return {
             ...EMPTY,
             text: kept.text ?? '',
             mentions: kept.mentions ?? [],
             answers: kept.answers,
+            ...(kept.files && { problem: FILES_GONE }),
         };
     } catch {
         return EMPTY;
@@ -173,6 +218,7 @@ export function forgetDrafts(): void {
     }
 
     drafts.clear();
+    round += 1;
 
     try {
         // Also of chats nobody opened since the page was loaded...
@@ -182,6 +228,13 @@ export function forgetDrafts(): void {
     } catch {
         // Nothing was kept without permission for it...
     }
+}
+
+/** Whether files are picked in some chat, or a message is on its way. Neither lasts longer than the page. */
+export function holdsFiles(): boolean {
+    return [...drafts.values()].some(
+        ({ picks, sending, preparing }) => picks.length > 0 || sending || preparing > 0,
+    );
 }
 
 /** Let go of picked files. The text stays, and so does a message that's being sent. */

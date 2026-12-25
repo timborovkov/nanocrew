@@ -51,7 +51,7 @@ export default function Sidebar({ path, className }: Props) {
                 className,
             )}
         >
-            <header className="flex items-center gap-1 px-3 pt-3 pb-2">
+            <header className="flex items-center gap-1 px-3 pt-[calc(0.75rem+var(--safe-top))] pb-2">
                 <Link
                     href="/"
                     className="flex min-w-0 flex-1 items-center gap-2.5 px-2 py-1 text-heading3 pointer-coarse:py-2.5 font-semibold"
@@ -247,8 +247,6 @@ function RowLink({ href, selected, face, name, at, status, preview }: RowLinkPro
     return (
         <Link
             href={href}
-            prefetch
-            cacheFor="5s"
             aria-current={selected ? 'page' : undefined}
             className="flex items-center gap-3 rounded-xl px-2.5 py-2 outline-none not-aria-[current=page]:hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
         >

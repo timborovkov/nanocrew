@@ -3,6 +3,7 @@ use laravel::model::{create, update};
 use serde::Serialize;
 
 use super::chatgpt;
+use crate::actions::devices::Login;
 use crate::ai::chosen_model::{self, access};
 use crate::models::{ListedModel, ModelConnection, NanoChoice, Provider, User};
 use crate::services::addresses::Address;
@@ -180,44 +181,45 @@ pub async fn read_access(
 }
 
 /// Save a provider that answered. Someone's first one becomes their main model.
-pub async fn save(user: &User, connected: Connected) -> laravel::Result<ModelConnection> {
+pub async fn save(user: &User, login: &Login, connected: Connected) -> laravel::Result<ModelConnection> {
     let Connected { access, models } = connected;
     let checked = models.is_some();
     let models = models.unwrap_or_default();
     let first_model = first_model(&access, &models);
     let secret = Secret::of(&access)?;
 
-    db::transaction(async |_tx| {
-        let connection = create!(ModelConnection {
-            user: user,
-            provider: access.provider,
-            address: access.address.map(|address| address.url),
-            encrypted_key: secret.encrypted,
-            key_hint: secret.hint,
-            models: models,
-            checked: checked,
-            version: new_version(),
-        })
-        .await?;
-
-        let mut user = User::find_or_fail(user.id).await?;
-
-        if let (None, Some(model)) = (user.model_connection_id, first_model) {
-            update!(user {
-                model_connection_id: Some(connection.id),
-                model_name: Some(model),
+    login
+        .transaction(async || {
+            let connection = create!(ModelConnection {
+                user: user,
+                provider: access.provider,
+                address: access.address.map(|address| address.url),
+                encrypted_key: secret.encrypted,
+                key_hint: secret.hint,
+                models: models,
+                checked: checked,
+                version: new_version(),
             })
             .await?;
-        }
 
-        Ok(connection)
-    })
-    .await
+            let mut user = User::find_or_fail(user.id).await?;
+
+            if let (None, Some(model)) = (user.model_connection_id, first_model) {
+                update!(user {
+                    model_connection_id: Some(connection.id),
+                    model_name: Some(model),
+                })
+                .await?;
+            }
+
+            Ok(connection)
+        })
+        .await
 }
 
 /// Use a new key or address. Returns false if someone else changed the connection in the meantime,
 /// because the key that was kept might belong to an address that's gone.
-pub async fn replace(connection: &ModelConnection, connected: Connected) -> laravel::Result<bool> {
+pub async fn replace(connection: &ModelConnection, login: &Login, connected: Connected) -> laravel::Result<bool> {
     let Connected { access, models } = connected;
     let secret = Secret::of(&access)?;
     let address = access.address.map(|address| address.url);
@@ -229,16 +231,20 @@ pub async fn replace(connection: &ModelConnection, connected: Connected) -> lara
     };
 
     // Every column each time, so a key can't end up beside another edit's address...
-    let updated = ModelConnection::query()
-        .filter(ModelConnection::id.eq(connection.id))
-        .filter(ModelConnection::version.eq(&connection.version))
-        .update()
-        .address(address)
-        .encrypted_key(secret.encrypted)
-        .key_hint(secret.hint)
-        .models(models.unwrap_or(kept))
-        .checked(checked)
-        .version(new_version())
+    let updated = login
+        .transaction(async || {
+            ModelConnection::query()
+                .filter(ModelConnection::id.eq(connection.id))
+                .filter(ModelConnection::version.eq(&connection.version))
+                .update()
+                .address(address)
+                .encrypted_key(secret.encrypted)
+                .key_hint(secret.hint)
+                .models(models.unwrap_or(kept))
+                .checked(checked)
+                .version(new_version())
+                .await
+        })
         .await?;
 
     Ok(updated == 1)

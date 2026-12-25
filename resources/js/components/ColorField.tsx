@@ -14,6 +14,13 @@ interface Props {
 /** How far an arrow key goes. */
 const STEP = 0.025;
 
+const ARROWS: Record<string, [across: number, up: number]> = {
+    ArrowLeft: [-STEP, 0],
+    ArrowRight: [STEP, 0],
+    ArrowUp: [0, STEP],
+    ArrowDown: [0, -STEP],
+};
+
 /** Any colour: a few to start from, a field of all hues, and its code for whoever knows it. */
 export default function ColorField({ color, onPick, onTry }: Props) {
     const name = useId();
@@ -40,51 +47,48 @@ export default function ColorField({ color, onPick, onTry }: Props) {
                 ))}
             </div>
             <Hues color={color} onPick={onPick} onTry={onTry} />
-            <Code key={color} color={color} onPick={onPick} />
+            <Code color={color} onPick={onPick} />
         </fieldset>
     );
 }
 
 /** Every hue from left to right, and from plain at the bottom to strong at the top. */
 function Hues({ color, onPick, onTry }: Props) {
-    const [held, setHeld] = useState<string>();
-    const shown = held ?? color;
-    const { hue, strength } = placeOf(shown);
+    // A grey has no hue, so where someone is stays here until they leave...
+    const [aim, setAim] = useState<{ hue: number; strength: number }>();
+    const { hue, strength } = aim ?? placeOf(color);
+    const shown = aim ? colorAt(hue, strength) : color;
+
+    function go(hue: number, strength: number) {
+        setAim({ hue, strength });
+        onTry(colorAt(hue, strength));
+    }
 
     function follow(event: PointerEvent<HTMLDivElement>) {
         const area = event.currentTarget.getBoundingClientRect();
         const within = (part: number) => Math.min(1, Math.max(0, part));
-        const next = colorAt(
+
+        go(
             // The last hue is the first one again...
             Math.min(0.999, within((event.clientX - area.left) / area.width)),
             within(1 - (event.clientY - area.top) / area.height),
         );
-
-        setHeld(next);
-        onTry(next);
     }
 
-    function letGo(settled?: string) {
-        setHeld(undefined);
+    function settle() {
         onTry(undefined);
 
-        if (settled) {
-            onPick(settled);
+        if (shown !== color) {
+            onPick(shown);
         }
     }
 
     function move(event: KeyboardEvent) {
-        const [across, up] =
-            {
-                ArrowLeft: [-STEP, 0],
-                ArrowRight: [STEP, 0],
-                ArrowUp: [0, STEP],
-                ArrowDown: [0, -STEP],
-            }[event.key] ?? [];
+        const [across, up] = ARROWS[event.key] ?? [];
 
         if (across !== undefined && up !== undefined) {
             event.preventDefault();
-            onPick(colorAt((hue + across + 1) % 1, Math.min(1, Math.max(STEP, strength + up))));
+            go((hue + across + 1) % 1, Math.min(1, Math.max(STEP, strength + up)));
         }
     }
 
@@ -100,13 +104,24 @@ function Hues({ color, onPick, onTry }: Props) {
             aria-valuetext={shown}
             className="color-hues relative h-24 cursor-crosshair touch-none rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
             onKeyDown={move}
+            // Holding a key down is one change...
+            onKeyUp={({ key }) => key in ARROWS && settle()}
+            onBlur={() => {
+                settle();
+                setAim(undefined);
+            }}
             onPointerDown={(event) => {
                 event.currentTarget.setPointerCapture(event.pointerId);
                 follow(event);
             }}
-            onPointerMove={(event) => held && follow(event)}
-            onPointerUp={() => letGo(held)}
-            onPointerCancel={() => letGo()}
+            onPointerMove={(event) =>
+                event.currentTarget.hasPointerCapture(event.pointerId) && follow(event)
+            }
+            onPointerUp={settle}
+            onPointerCancel={() => {
+                setAim(undefined);
+                onTry(undefined);
+            }}
         >
             <span
                 className="pointer-events-none absolute size-5 -translate-1/2 rounded-full border-3 border-popover shadow-md"
@@ -121,14 +136,16 @@ function Hues({ color, onPick, onTry }: Props) {
 }
 
 function Code({ color, onPick }: Pick<Props, 'color' | 'onPick'>) {
-    const [text, setText] = useState(color);
+    /** While someone types. */
+    const [typed, setTyped] = useState<string>();
+    const text = typed ?? color;
     const read = readColor(text);
 
     function settle() {
+        setTyped(undefined);
+
         if (read && read !== color) {
             onPick(read);
-        } else {
-            setText(color);
         }
     }
 
@@ -140,7 +157,7 @@ function Code({ color, onPick }: Pick<Props, 'color' | 'onPick'>) {
             maxLength={9}
             spellCheck={false}
             className="font-mono"
-            onChange={({ target }) => setText(target.value)}
+            onChange={({ target }) => setTyped(target.value)}
             onBlur={settle}
             onKeyDown={(event) => {
                 if (event.key === 'Enter') {

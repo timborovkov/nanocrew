@@ -1,5 +1,7 @@
+import { isInstalled, isIPhone } from '@/lib/install';
+
 /** What this browser can do about notifications. */
-export type Support = 'ready' | 'denied' | 'insecure' | 'missing';
+export type Support = 'ready' | 'denied' | 'insecure' | 'install' | 'missing';
 
 export function pushSupport(): Support {
     if (!window.isSecureContext) {
@@ -7,7 +9,10 @@ export function pushSupport(): Support {
     }
 
     if (!('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window)) {
-        return 'missing';
+        // An iPhone only has them in an app on the Home Screen...
+        return isIPhone(navigator.userAgent, navigator.maxTouchPoints) && !isInstalled()
+            ? 'install'
+            : 'missing';
     }
 
     return Notification.permission === 'denied' ? 'denied' : 'ready';

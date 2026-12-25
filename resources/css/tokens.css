@@ -70,6 +70,14 @@
 
     --radius: 0.625rem;
 
+    /* What a notch, the bar at the bottom of a phone, and its keyboard take. */
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+    --keyboard: 0px;
+    --visible: calc(100dvh - var(--keyboard));
+
     /* A chat's column, and the widest thing in it. */
     --chat-column: 48rem;
     --chat-measure: 36rem;
@@ -171,7 +179,12 @@
 
 /* What one nano of several said, where the rest belongs to nobody. */
 .tinted-words {
-    --chat-nano: color-mix(in srgb, var(--lite) 26%, light-dark(#ffffff, #1b1d21));
+    --chat-nano: color-mix(in srgb, var(--lite) 26%, #ffffff);
+}
+
+/* With more of it, the quieter words in a bubble would be hard to read. */
+[data-theme='dark'] .tinted-words {
+    --chat-nano: color-mix(in srgb, var(--lite) 18%, #1b1d21);
 }
 
 /* Every hue there is, for picking one. The same as `colorAt` in lib/colors.ts. */

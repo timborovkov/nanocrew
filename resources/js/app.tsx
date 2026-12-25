@@ -4,14 +4,29 @@ import { createInertiaApp, router } from '@inertiajs/react';
 import AppLayout from '@/layouts/AppLayout';
 import PageLayout from '@/layouts/PageLayout';
 import SettingsLayout from '@/layouts/SettingsLayout';
+import { watchWork } from '@/lib/busy';
 import { guardGoingBack } from '@/lib/goingBack';
+import { watchInstall } from '@/lib/install';
+import { watchConnection } from '@/lib/online';
 import { readRefusals } from '@/lib/refusals';
+import { resumeSharing } from '@/lib/share';
 import { tabTitle } from '@/lib/titles';
+import { watchVersion } from '@/lib/updates';
 import { showsWhatComes } from '@/lib/visiting';
+import { isForMembers, startWorker } from '@/lib/worker';
 
 readRefusals();
 
+if (isForMembers(window.location.pathname)) {
+    watchWork();
+    watchConnection();
+    startWorker();
+    watchInstall();
+    watchVersion();
+}
+
 if (guardGoingBack()) {
+    resumeSharing();
     void createInertiaApp({
         serverHead: true,
         title: (title, page) => tabTitle(title, page.url),

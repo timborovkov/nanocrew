@@ -14,7 +14,6 @@ import Timeline from '@/components/chat/Timeline';
 import WaitingNote from '@/components/chat/WaitingNote';
 import Face from '@/components/Face';
 import { passedCard } from '@/lib/activity';
-import type { Line } from '@/lib/activity';
 import {
     isThinking,
     landing,
@@ -58,6 +57,8 @@ export default function Conversation({ nano, chat, services, scroller, outgoing,
     const places = placesOf(entries, subagents);
     const headings = dayHeadings([...entries.filter(({ key }) => key !== arriving), outgoing]);
     const first = firstOfWriter(lines, queued, headings);
+    const turns = startsOfTurns(lines);
+    const lastTurn = [...turns].at(-1);
     const own = ownCards(cards);
     const passed = queued.length > 0 ? own[0] : passedCard(lines);
     const actions = {
@@ -88,7 +89,15 @@ export default function Conversation({ nano, chat, services, scroller, outgoing,
                 {lines.map((line) => (
                     <Fragment key={line.key}>
                         {line.kind === 'said' && <DayHeading text={headings.get(line.key)} />}
-                        <TurnFace nano={nano} lines={lines} line={line} working={working} />
+                        {turns.has(line.key) && (
+                            <span data-from="face">
+                                <Face
+                                    nano={nano}
+                                    className="size-8"
+                                    busy={working && line.key === lastTurn}
+                                />
+                            </span>
+                        )}
                         <ChatLine
                             {...actions}
                             line={line}
@@ -136,30 +145,6 @@ export default function Conversation({ nano, chat, services, scroller, outgoing,
                 {note && <ChatRemark>{note}</ChatRemark>}
             </Timeline>
         </>
-    );
-}
-
-interface TurnFaceProps {
-    nano: Nano;
-    lines: Line[];
-    line: Line;
-    working: boolean;
-}
-
-/** Its face, beside the line where it takes over from someone else. */
-function TurnFace({ nano, lines, line, working }: TurnFaceProps) {
-    const turns = startsOfTurns(lines);
-
-    return (
-        turns.has(line.key) && (
-            <span data-from="face">
-                <Face
-                    nano={nano}
-                    className="size-8"
-                    busy={working && line.key === [...turns].at(-1)}
-                />
-            </span>
-        )
     );
 }
 
