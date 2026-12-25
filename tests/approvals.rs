@@ -4,7 +4,9 @@ use app::actions::approvals::{Gate, Offer};
 use app::actions::messaging::asked::{self, Part};
 use app::actions::nanos::open_conversation;
 use app::actions::routines::{self, Author, Change, Saved};
-use app::actions::{approvals, chats, groups, memories, models, nano_choices, pages, routine_runs, runs, webhooks};
+use app::actions::{
+    approvals, chats, goals, groups, memories, models, nano_choices, pages, routine_runs, runs, webhooks,
+};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
     ApprovalMode, ApprovalRule, ChatId, Effect, Memory, ModelConnection, Nano, PageKind, Person, Provider, Routine,
@@ -1352,6 +1354,9 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "message_subagent" => json!({ "id": 1, "text": "Say tea." }),
             "look_at_subagents" => json!({}),
             "stop_subagent" => json!({ "id": 1 }),
+            "finish_goal" => json!({ "proof": "There is tea." }),
+            "wait_for" => json!({ "minutes": 5, "reason": "Tea" }),
+            "ask_owner" => json!({ "question": "Tea?" }),
             "make_page" => json!({ "title": "Tea", "blocks": [{ "kind": "text", "text": "Tea" }] }),
             "change_page" => json!({ "id": 1, "revision": 1, "title": "Tea" }),
             "make_artifact" => json!({ "title": "Tea", "kind": "document", "source": "Tea" }),
@@ -1375,6 +1380,12 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
         let (user, nano) = nano(ApprovalMode::Never).await?;
         // Someone to ask...
         let other = Nano::factory().of(&user).create().await?;
+        let keeps_at = matches!(tool, "finish_goal" | "wait_for" | "ask_owner");
+
+        if keeps_at {
+            goals::set(&nano, (&user).into(), "Tea").await?;
+        }
+
         let step = slow_step(tool, arguments);
         // This one always pauses for its owner, so what comes after is a prompt of its own...
         let fake = if tool == "request_takeover" {
@@ -1382,7 +1393,14 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
                 .script::<NanoAgent>([step])
                 .script::<NanoAgent>([Reply::text("OK.")])
         } else {
-            ai::fake().script::<NanoAgent>([step, Reply::text("OK.")])
+            let fake = ai::fake().script::<NanoAgent>([step, Reply::text("OK.")]);
+
+            // One that keeps at something goes on a few times, and then asks its owner...
+            if keeps_at {
+                (0..3).fold(fake, |fake, _| fake.script::<NanoAgent>([Reply::text("OK.")]))
+            } else {
+                fake
+            }
         };
         let _fake = fake.prevent_stray_prompts();
 

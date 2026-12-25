@@ -38,6 +38,7 @@ const chat = (entries: Entry[], saved: Draft = draft(1)): Chat => ({
     pass: 'NO_RESPONSE',
     queued: [],
     queue: { is_busy: false, asker: null, paused: null, problem: null, messages: [] },
+    goal: null,
     draft: saved,
     working: true,
     starting_computer: false,

@@ -4,6 +4,7 @@ import { useId, useRef } from 'react';
 import type { ClipboardEvent, KeyboardEvent, ReactNode, RefObject } from 'react';
 
 import { DictationLine, DictationStatus, MicButton } from '@/components/chat/Dictation';
+import { KeepAtItLine } from '@/components/chat/KeepAtIt';
 import MentionList from '@/components/chat/MentionList';
 import Picks from '@/components/chat/Picks';
 import ReplyChip from '@/components/chat/ReplyChip';
@@ -26,6 +27,8 @@ interface Props {
     working: boolean;
     /** Whether a message can wait until something is done. */
     canQueue: boolean;
+    /** Buttons beside the one for files. */
+    tools?: ReactNode;
     /** The nanos that can be mentioned. A chat with one has nobody to pick. */
     nanos?: NonNullable<Choice['nano']>[];
     /** Shown above the box, unless there's a list there. */
@@ -42,6 +45,7 @@ export default function Composer({
     placeholder,
     working,
     canQueue,
+    tools,
     nanos,
     note,
     message: written,
@@ -91,10 +95,12 @@ export default function Composer({
                         }}
                     />
                 )}
+                <KeepAtItLine isOn={message.keepsAt} />
                 <DictationLine {...speaking} />
                 {picks.length > 0 && <Picks picks={picks} onRemove={remove} />}
                 <div className={cn('flex items-end gap-1', canQueue && 'max-sm:flex-wrap')}>
                     {!nanos && <FileButton onFiles={add} />}
+                    {tools}
                     <textarea
                         {...skills.control}
                         {...mention.control}

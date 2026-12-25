@@ -2,6 +2,7 @@ pub mod apps;
 pub mod artifacts;
 pub mod browser;
 pub mod files;
+pub mod goals;
 pub mod lists;
 pub mod nanos;
 pub mod pages;

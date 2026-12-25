@@ -210,7 +210,8 @@ impl ChosenModel {
             return Err(RunFailure::new(
                 "The reply broke off before it was finished. Try again in a minute.",
                 "the reply ended without a normal finish reason",
-            ));
+            )
+            .that_passes());
         }
 
         Ok(())
@@ -334,6 +335,8 @@ fn usable<'a>(ai: &'a Ai, name: &str) -> Option<&'a ProviderConfig> {
 pub struct RunFailure {
     reason: Cow<'static, str>,
     detail: String,
+    /// Whether the same thing may well work later, without anyone doing something about it.
+    passes: bool,
 }
 
 impl fmt::Display for RunFailure {
@@ -349,7 +352,17 @@ impl RunFailure {
         Self {
             reason: reason.into(),
             detail: detail.into(),
+            passes: false,
         }
+    }
+
+    fn that_passes(self) -> Self {
+        Self { passes: true, ..self }
+    }
+
+    /// Whether what ended a run may be over by itself after a while. None if nobody knows.
+    pub fn may_pass(error: &laravel::Error) -> Option<bool> {
+        error.downcast_ref::<Self>().map(|failure| failure.passes)
     }
 
     /// What to tell the owner about an error that ended a run.
@@ -384,6 +397,7 @@ impl RunFailure {
             "The model took too long to answer, so it stopped. Write “go on” to let it carry on.",
             "the model took too long",
         )
+        .that_passes()
     }
 
     pub fn no_summary() -> Self {
@@ -423,6 +437,7 @@ impl RunFailure {
                     "The model's provider is limiting how much you can send. Try again in a minute.",
                     "rate limited",
                 )
+                .that_passes()
             });
         }
 
@@ -435,10 +450,7 @@ impl RunFailure {
         }
 
         if let Some(error) = connection_error(error) {
-            return Some(Self::new(
-                providers::unreachable(error),
-                "couldn't connect to the provider",
-            ));
+            return Some(Self::new(providers::unreachable(error), "couldn't connect to the provider").that_passes());
         }
 
         error
@@ -481,7 +493,7 @@ impl RunFailure {
     }
 
     fn busy(detail: String) -> Self {
-        Self::new("The model's provider is having trouble. Try again in a minute.", detail)
+        Self::new("The model's provider is having trouble. Try again in a minute.", detail).that_passes()
     }
 }
 

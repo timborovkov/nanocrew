@@ -9,6 +9,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::actions::goals;
 use crate::actions::history;
 use crate::actions::list_changes::Fields;
 use crate::actions::skills::{self, Contents, read_name};
@@ -902,6 +903,11 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
                 words.now.push(source.prompt.clone());
             }
         }
+    }
+
+    // The nano went on by itself with something they asked for, maybe long ago...
+    if let Some(goal) = goals::words_behind(run).await? {
+        words.now.push(goal);
     }
 
     // What they added while that work went on, such as what to leave alone...

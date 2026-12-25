@@ -5,6 +5,7 @@ pub mod computer;
 pub mod device;
 pub mod exchange;
 pub mod github_event;
+pub mod goal;
 pub mod group;
 
 pub mod list;
@@ -48,6 +49,7 @@ pub use computer::{Brought, Computer, ComputerPlace, Place};
 pub use device::Device;
 pub use exchange::{Exchange, ExchangeStatus};
 pub use github_event::{GithubEvent, GithubEvents};
+pub use goal::{Goal, GoalPolicy, GoalStatus};
 pub use group::{Group, GroupMessage, GroupPolicy, Seat};
 pub use list::{Field, FieldKind, List, ListPolicy, Record};
 pub use list_block::{BreakdownPart, Can, Measure, Period, RecordsPart, RecordsView, Total, TotalsPart};

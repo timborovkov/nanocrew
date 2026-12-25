@@ -11,6 +11,8 @@ interface Written {
     mentions: Mention[];
     /** The message it answers. */
     answers?: Answered;
+    /** Whether the nano keeps at it until it's done. */
+    keepsAt?: boolean;
 }
 
 /** A message that's shown in the chat from the moment it's sent. */
@@ -111,8 +113,8 @@ export function shrinkAll(files: File[]): Promise<File[]> {
 
 /** Move the draft out of the way of the next one while it's being sent. */
 export function startSending(chat: string, shown?: Pick<Outgoing, 'after'>): Written {
-    const { text, picks, mentions, answers } = readDraft(chat);
-    const sending = { text, picks, mentions, answers };
+    const { text, picks, mentions, answers, keepsAt } = readDraft(chat);
+    const sending = { text, picks, mentions, answers, keepsAt };
 
     changeDraft(chat, () => ({
         sending,
@@ -130,6 +132,7 @@ export function startSending(chat: string, shown?: Pick<Outgoing, 'after'>): Wri
         picks: [],
         mentions: [],
         answers: undefined,
+        keepsAt: undefined,
         problem: undefined,
     }));
 
@@ -162,7 +165,13 @@ export function returnSending(chat: string, problem: string): void {
 }
 
 /** The words that are on their way, with those written since after them. */
-function inOne({ sending, text, mentions, answers }: MessageDraft): Omit<Written, 'picks'> {
+function inOne({
+    sending,
+    text,
+    mentions,
+    answers,
+    keepsAt,
+}: MessageDraft): Omit<Written, 'picks'> {
     const joined = [sending?.text, text].filter(Boolean).join('\n');
     const moved = joined.length - text.length;
 
@@ -173,6 +182,7 @@ function inOne({ sending, text, mentions, answers }: MessageDraft): Omit<Written
             ...mentions.map((mention) => ({ ...mention, at: mention.at + moved })),
         ],
         answers: answers ?? sending?.answers,
+        keepsAt: keepsAt ?? sending?.keepsAt,
     };
 }
 
@@ -208,6 +218,7 @@ function restored(chat: string): MessageDraft {
             text: kept.text ?? '',
             mentions: kept.mentions ?? [],
             answers: kept.answers,
+            keepsAt: kept.keepsAt,
             ...(kept.files && { problem: FILES_GONE }),
         };
     } catch {

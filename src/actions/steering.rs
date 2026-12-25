@@ -16,11 +16,11 @@ pub async fn allowed(nano: &Nano) -> laravel::Result<bool> {
         .await
 }
 
-/// Whether the owner's messages can join a run. Only work they asked for in the nano's own chat
-/// takes them in. Anything else, such as a group, keeps to its task, and leaves the messages that
+/// Whether the owner's messages can join a run. Only work they asked for in the nano's own chat,
+/// or that it goes on with there, takes them in. Anything else, such as a group, keeps to its task, and leaves the messages that
 /// joined other work alone when it ends.
 pub fn takes_in(run: &Run) -> bool {
-    run.trigger == Trigger::Message && run.subagent_id.is_none()
+    matches!(run.trigger, Trigger::Message | Trigger::Goal) && run.subagent_id.is_none()
 }
 
 /// What a run needs to take in messages while it works.

@@ -5,6 +5,8 @@ import ChatHeader from '@/components/chat/ChatHeader';
 import Composer from '@/components/chat/Composer';
 import Conversation from '@/components/chat/Conversation';
 import DropZone from '@/components/chat/DropZone';
+import GoalCard from '@/components/chat/GoalCard';
+import { KeepAtItButton } from '@/components/chat/KeepAtIt';
 import MessageQueue from '@/components/chat/MessageQueue';
 import ModelHint from '@/components/models/ModelHint';
 import { newestOwn } from '@/lib/chat';
@@ -54,6 +56,7 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
             ) : (
                 <>
                     <ModelHint nano={nano} />
+                    {chat.goal && <GoalCard key={chat.goal.id} goal={chat.goal} />}
                     <MessageQueue
                         chat={`/nanos/${nano.id}`}
                         who={nano.name}
@@ -66,7 +69,19 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
                         working={
                             chat.working || chat.teamwork.is_own || hasOwnAtWork(chat.subagents)
                         }
-                        canQueue={chat.queue.is_busy}
+                        // It has all the time it needs, so there's nothing to wait for...
+                        canQueue={chat.queue.is_busy && !message.keepsAt}
+                        tools={
+                            (!chat.goal || message.keepsAt) && (
+                                <KeepAtItButton
+                                    isOn={message.keepsAt}
+                                    onToggle={() => {
+                                        message.keepAt(!message.keepsAt);
+                                        box.current?.focus();
+                                    }}
+                                />
+                            )
+                        }
                         message={message}
                         box={box}
                     />

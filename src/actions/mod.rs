@@ -18,6 +18,7 @@ pub mod deliveries;
 pub mod devices;
 pub mod drawings;
 pub mod github_deliveries;
+pub mod goals;
 pub mod group_chats;
 pub mod groups;
 pub mod history;

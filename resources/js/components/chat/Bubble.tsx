@@ -70,6 +70,10 @@ export function Bubble({ entry, author, ...actions }: BubbleProps) {
         return <RoutineStart name={routine} instruction={text} />;
     }
 
+    if (trigger === 'goal') {
+        return <p className="chat-note wrap-anywhere">{text}</p>;
+    }
+
     return trigger === 'recovery' ? (
         <p className="chat-note">The server restarted, so it picked up where it left off.</p>
     ) : (

@@ -5,7 +5,7 @@ use laravel::validation::invalid;
 
 use crate::actions::devices::Login;
 use crate::actions::message_queue::{self, Words};
-use crate::actions::{replies, runs, uploads};
+use crate::actions::{goals, replies, runs, uploads};
 use crate::models::{ChatId, Nano, NanoPolicy, Trigger, User};
 
 /// Room for four files of the largest size, and the message.
@@ -27,6 +27,8 @@ pub struct NewMessage {
     pub reply_to: Option<String>,
     /// It waits until the work that's going on is done.
     pub queued: Option<bool>,
+    /// The nano keeps at it until it's done, however long that takes.
+    pub keep_at_it: Option<bool>,
 }
 
 pub async fn store(
@@ -49,7 +51,17 @@ pub async fn store(
         invalid!("reply_to" => "The message you answered isn’t in this chat any more.");
     }
 
-    if input.queued == Some(true) {
+    if input.keep_at_it == Some(true) {
+        if message.trim().is_empty() {
+            invalid!("message" => "Write what to keep at.");
+        }
+
+        if goals::open(nano.id, &user).await?.is_some() {
+            invalid!("message" => "This nano keeps at something else already. End that first.");
+        }
+
+        runs::enqueue_goal(&nano, &user, &message, &input.files).await?;
+    } else if input.queued == Some(true) {
         let words = Words {
             text: &message,
             files: &input.files,

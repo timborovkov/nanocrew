@@ -6,6 +6,12 @@
 
 - Send messages while a nano works, and it reads them at its next step. Or stop it. You can go on chatting while it waits for your OK.
 - Or queue a message, with Queue or Ctrl+Enter (⌘+Enter on a Mac). It gets a turn of its own when the work is done, in a group once everyone is done. Until then you can edit, move or delete it, or send it after all, and only you see it. After a stop or a problem, the queue waits until you press Resume. Up to 20 can wait in each chat.
+- **Keep at it.** For something big, press ∞ in the message box before you send. The nano goes on by itself until it's done, for days or weeks if it takes that.
+    - A line above the message box says how it's going, since when, and what it used if the prices are known. There's no limit on what it may use, so pause or end it there when you want. You can go on chatting meanwhile.
+    - It can wait for things, such as a build or a reply, and it tries again by itself when its model can't be reached.
+    - When it says that it's done, a second look at the work decides, by a copy of it that didn't do any of that. If something is missing, it goes on.
+    - You hear about it when it needs you or is done, and otherwise at most once a day. What you allow it stays the same, so on Ask first it still waits for your OK.
+    - Each nano keeps at one thing at a time for you.
 - [Speak a message](voice.md) instead of typing it, and [listen to the answer](voice.md#listen-to-an-answer).
 - Reply to an earlier message, yours or a nano's.
 - Send files. They go into the nano's workspace, and the model sees images.

@@ -71,6 +71,7 @@ const FOR_OTHERS: Record<string, string> = {
     message_subagent: 'Write to a subagent',
     stop_subagent: 'Stop a subagent',
     split_off: 'Split off work',
+    finish_goal: 'Have its work checked',
 };
 
 const EMAILS = { send: 'Send an email', draft: 'Save a draft of an email' };
@@ -326,6 +327,23 @@ export function describeTool(
             return { title: 'Check on its subagents', output: plain };
         case 'stop_subagent':
             return { title: `Stop ${asText(result.name) || 'a subagent'}`, output: plain };
+        case 'finish_goal':
+            return {
+                title: 'Have its work checked',
+                input: text('proof'),
+                output:
+                    result.done === true
+                        ? 'It’s done.'
+                        : asText(result.missing) || asText(result.unclear) || plain,
+            };
+        case 'wait_for':
+            return {
+                title: 'Wait before it goes on',
+                input: text('reason'),
+                output: asText(result.until) ? `Until ${asText(result.until)}` : plain,
+            };
+        case 'ask_owner':
+            return { title: 'Say that it needs you', input: text('question'), output: '' };
         case 'split_off':
             return { title: 'Split off work', output: plain };
         case 'request_takeover':

@@ -231,6 +231,8 @@ pub enum Trigger {
     Subagent,
     /// Subagents have ended, and the nano reads what came of it.
     Report,
+    /// The nano goes on with what it keeps at. See `Goal`.
+    Goal,
 }
 
 impl Trigger {
@@ -245,7 +247,8 @@ impl Trigger {
             | Self::Answer
             | Self::Routine
             | Self::Subagent
-            | Self::Report => false,
+            | Self::Report
+            | Self::Goal => false,
         }
     }
 
@@ -261,7 +264,8 @@ impl Trigger {
             | Self::Answer
             | Self::Routine
             | Self::Subagent
-            | Self::Report => false,
+            | Self::Report
+            | Self::Goal => false,
         }
     }
 }

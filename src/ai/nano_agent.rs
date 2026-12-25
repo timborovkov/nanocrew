@@ -10,6 +10,7 @@ use laravel::container::Inject;
 use serde_json::{Value, json};
 
 use super::caching::Caching;
+use super::checker;
 use super::connections::Connections;
 use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, remember};
 use super::pictures;
@@ -18,13 +19,13 @@ use super::skills as skill_list;
 use super::summary::Summarizer;
 use super::team::{self, Team};
 use super::thinking::Thinking;
-use super::tools::{apps, artifacts, browser, files, lists, nanos, pages, routines, seeing, skills, web};
+use super::tools::{apps, artifacts, browser, files, goals, lists, nanos, pages, routines, seeing, skills, web};
 use crate::actions::approvals::Gate;
 use crate::actions::delegation::{plain, quoted};
 use crate::actions::history::{Slot, complete};
 use crate::actions::steering::{self, Steering};
-use crate::actions::{people, places, subagents};
-use crate::models::{ApprovalMode, Nano};
+use crate::actions::{self, people, places, subagents};
+use crate::models::{ApprovalMode, Goal, GoalStatus, Nano};
 use crate::services::sandbox::{Browser, Sandbox};
 
 /// How long the model may take for one answer. There's no limit on a run.
@@ -98,6 +99,10 @@ pub struct NanoAgent {
     pub(crate) team: Option<Team>,
     /// Whether it's a subagent, which knows only its task and has no chat or memory.
     is_subagent: bool,
+    /// Whether it checks someone's work, which a subagent does then.
+    is_checker: bool,
+    /// What it keeps at for whoever it works for. See `actions::goals`.
+    pub(crate) goal: Option<Goal>,
     /// Whether it may only answer now.
     on_last_turn: AtomicBool,
 }
@@ -122,6 +127,8 @@ impl NanoAgent {
             can_search: true,
             team: None,
             is_subagent: false,
+            is_checker: false,
+            goal: None,
             on_last_turn: AtomicBool::new(false),
             working_for: None,
         }
@@ -150,6 +157,19 @@ impl NanoAgent {
     /// Whether it's a subagent with this nano's computer. Its gate has to be `Gate::apart`.
     pub fn as_subagent(self, is_subagent: bool) -> Self {
         Self { is_subagent, ..self }
+    }
+
+    pub fn keeping_at(self, goal: Option<Goal>) -> Self {
+        Self { goal, ..self }
+    }
+
+    /// One that looks at what this one did, with what this one may do without asking.
+    pub(super) fn checker(&self, nano: Nano) -> Self {
+        Self {
+            is_checker: true,
+            can_search: self.can_search,
+            ..Self::new(nano, self.gate.apart(), self.browser).as_subagent(true)
+        }
     }
 
     pub fn taking_in(self, steering: Option<Steering>) -> Self {
@@ -287,6 +307,13 @@ impl NanoAgent {
             if team.gets_files() {
                 tools.push(team::give_files::tool());
             }
+        }
+
+        // Whether it's still under way is looked up when it uses one...
+        if self.goal.as_ref().is_some_and(|goal| goal.status == GoalStatus::Active) {
+            tools.push(goals::finish_goal::tool());
+            tools.push(goals::wait_for::tool());
+            tools.push(goals::ask_owner::tool());
         }
 
         for tool in self.connections.tools() {
@@ -438,6 +465,7 @@ impl Agent for NanoAgent {
             step = memory::include(self, step).await?;
             step = skill_list::include(self, step).await?;
             step = subagents::include(self, step).await?;
+            step = actions::goals::include(self, step).await?;
 
             // After the ones before, which go with what someone wrote last...
             if self.can_see {
@@ -526,6 +554,10 @@ impl NanoAgent {
             (false, true) => format!("\n\n{ONLY_FETCH} {WEB}"),
             (false, false) => "\n\nYou can't look anything up on the web.".to_owned(),
         };
+
+        if self.is_checker {
+            return format!("{}{web}", checker::INSTRUCTIONS);
+        }
 
         format!(
             "You are a subagent of {}, a nano. It gave you a task, and works on other things meanwhile, as other \

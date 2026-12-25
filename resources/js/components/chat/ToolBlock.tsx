@@ -9,6 +9,7 @@ import {
     GlobeIcon,
     HandIcon,
     ImageIcon,
+    InfinityIcon,
     ListIcon,
     PaperclipIcon,
     PlugIcon,
@@ -100,6 +101,9 @@ const ICONS: Record<string, LucideIcon> = {
     look_at_subagents: SplitIcon,
     stop_subagent: SplitIcon,
     split_off: SplitIcon,
+    finish_goal: InfinityIcon,
+    wait_for: InfinityIcon,
+    ask_owner: InfinityIcon,
 };
 
 interface Props {

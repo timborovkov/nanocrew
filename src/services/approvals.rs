@@ -54,7 +54,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 56] = [
+const TOOLS: [&str; 59] = [
     "run_command",
     "write_file",
     "edit_file",
@@ -111,6 +111,9 @@ const TOOLS: [&str; 56] = [
     "save_skill",
     "change_skill",
     "offer_app",
+    "finish_goal",
+    "wait_for",
+    "ask_owner",
 ];
 
 #[derive(Serialize)]
@@ -185,6 +188,8 @@ impl Declared {
             "offer_app" => Self::LOOKS,
             // Subagents only get tools that need no yes, and what shows their words hands on their mark...
             "start_subagent" | "message_subagent" | "look_at_subagents" | "stop_subagent" => Self::LOOKS,
+            // They only say where its own work is. The check uses what needs no yes, and tells the gate what it read...
+            "finish_goal" | "wait_for" | "ask_owner" => Self::LOOKS,
             // The last one is in chats from before there were subagents...
             "list_files" | "read_file" | "read_page" | "see_page" | "scroll_page" | "split_off" => Self::READS,
             "run_command" => Self::new(Reach::Acts, true),

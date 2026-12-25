@@ -5,7 +5,7 @@ use laravel::db::{self, values};
 use serde_json::json;
 
 use crate::actions::uploads::{self, Stored};
-use crate::actions::{delegation, groups, replies, routine_runs, routines, subagents};
+use crate::actions::{delegation, goals, groups, replies, routine_runs, routines, subagents};
 use crate::ai::skills;
 use crate::models::{Nano, Person, Run, Trigger, Upload};
 use crate::services::sandbox::{MAX_WRITE_BYTES, Sandbox};
@@ -139,6 +139,7 @@ impl Delivery {
             Trigger::Request | Trigger::Answer => delegation::told(run).await? + &files,
             Trigger::Subagent => subagents::task_told(nano, run),
             Trigger::Report => subagents::told(run).await?,
+            Trigger::Goal => goals::told(run),
             // Nor can a mail's...
             Trigger::Mail => as_mailed(&run.prompt) + &more,
             Trigger::Message | Trigger::Recovery | Trigger::Routine => words + &more,

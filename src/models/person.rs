@@ -1,6 +1,6 @@
 use super::{
-    ApprovalRule, Exchange, MailAccount, McpServer, ModelConnection, PushSubscription, QueuedMessage, Routine, Run,
-    SpaceMember, Subagent, TelegramAccount, UsageRecord, User,
+    ApprovalRule, Exchange, Goal, MailAccount, McpServer, ModelConnection, PushSubscription, QueuedMessage, Routine,
+    Run, SpaceMember, Subagent, TelegramAccount, UsageRecord, User,
 };
 
 /// Whose models, keys, connections, rules and timezone count, and whose yes.
@@ -53,6 +53,13 @@ impl From<&Subagent> for Person {
 impl From<&Exchange> for Person {
     fn from(exchange: &Exchange) -> Self {
         Self(exchange.user_id)
+    }
+}
+
+/// Whoever asked for it.
+impl From<&Goal> for Person {
+    fn from(goal: &Goal) -> Self {
+        Self(goal.user_id)
     }
 }
 
