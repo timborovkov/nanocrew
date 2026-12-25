@@ -13,6 +13,7 @@ import {
     lookForShares,
     readSharing,
     receive,
+    remove,
     resumeSharing,
     sharesAreFor,
     takeFor,
@@ -35,6 +36,8 @@ afterEach(() => {
 const file = (name: string, bytes = 1) => new File([new Uint8Array(bytes)], name);
 const names = (chat: string) => readDraft(chat).picks.map((picked) => picked.file.name);
 const share = (id: string, text = id, files: File[] = []) => ({ id, text, files });
+
+const texts = () => readSharing().shares.map(({ text }) => text);
 
 /** Give it to a chat that's open, and wait for its files. */
 async function put(chat: string, text: string, files: File[] = []) {
@@ -126,10 +129,10 @@ describe('a chat', () => {
         receive([share('a')]);
         chooseChat('/nanos/1');
         expect(readSharing().isOpening).toBe(true);
-        expect(readSharing().shared).toBeUndefined();
+        expect(readSharing().shares).toEqual([]);
 
         chooseAgain();
-        expect(readSharing()).toMatchObject({ isOpening: false, shared: { text: 'a' } });
+        expect(readSharing()).toMatchObject({ isOpening: false, shares: [{ text: 'a' }] });
     });
 });
 
@@ -137,21 +140,41 @@ describe('what waits', () => {
     test('grows, in order, also when a photo takes long', async () => {
         const { photo, finish } = slowPhoto();
         receive([share('one', 'one', [photo])]);
-        expect(readSharing().shared?.files).toEqual([photo]);
+        expect(readSharing().shares[0]?.files).toEqual([photo]);
 
         receive([share('two', 'two', [file('b.txt')])]);
         await finish();
 
-        const { shared } = readSharing();
-        expect(shared?.text).toBe('one\ntwo');
-        expect(shared?.files.map(({ name }) => name)).toEqual(['photo.png', 'b.txt']);
+        expect(texts()).toEqual(['one', 'two']);
+        expect(
+            readSharing().shares.flatMap(({ files }) => files.map((shared) => shared.name)),
+        ).toEqual(['photo.png', 'b.txt']);
     });
 
     test('is there once, however often the worker gives it', () => {
         receive([share('one')]);
         receive([share('one'), share('two')]);
 
-        expect(readSharing().shared?.text).toBe('one\ntwo');
+        expect(texts()).toEqual(['one', 'two']);
+    });
+
+    test('stays apart in the message too', () => {
+        receive([share('one'), share('two')]);
+        chooseChat('/nanos/1');
+
+        expect(takeFor('/nanos/1')?.text).toBe('one\n\ntwo');
+    });
+
+    test('can be removed one by one', () => {
+        receive([share('one'), share('two'), { ...share('film', ''), isLeftOut: true }]);
+        remove('one');
+        expect(texts()).toEqual(['two', '']);
+        expect(browser.told.at(-1)).toEqual({ done: ['one'] });
+
+        // Nothing is left to choose a chat for...
+        remove('two');
+        expect(isSharing()).toBe(false);
+        expect(browser.told.at(-1)).toEqual({ done: ['two', 'film'] });
     });
 
     test('keeps the page from loading again by itself', () => {
@@ -216,7 +239,7 @@ describe('a load of the page', () => {
         await lookForShares();
 
         expect(browser.told.at(-1)).toEqual({ person: '1' });
-        expect(readSharing().shared?.files).toHaveLength(1);
+        expect(readSharing().shares[0]?.files).toHaveLength(1);
     });
 
     test('puts it in the chat that was chosen, or lets them choose again', async () => {
@@ -227,7 +250,7 @@ describe('a load of the page', () => {
         await lookForShares();
 
         expect(takeFor('/nanos/1')?.text).toBe('one');
-        expect(readSharing().shared?.text).toBe('two');
+        expect(texts()).toEqual(['two']);
     });
 
     test('only asks by itself in a tab where something waited', async () => {

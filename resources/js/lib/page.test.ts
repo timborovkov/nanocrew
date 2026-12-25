@@ -91,6 +91,14 @@ describe('something shared', () => {
         say('before', { visit: { async: false } });
         expect(told.at(-1)).toMatchObject({ keep: [{ id: 'a' }] });
     });
+
+    test('goes to the worker again when the page is on its way out', () => {
+        const { ask, told, window } = open();
+        ask(share);
+        window.dispatchEvent(new Event('pagehide'));
+
+        expect(told.at(-1)).toMatchObject({ keep: [{ id: 'a' }] });
+    });
 });
 
 describe('a notification', () => {

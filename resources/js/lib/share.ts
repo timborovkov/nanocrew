@@ -27,7 +27,7 @@ interface Waiting extends Share {
 
 /** Everything that waits for someone to choose a chat, in the order it came. */
 interface Sharing {
-    shared?: Shared & { isLeftOut: boolean };
+    shares: Share[];
     /** A chat is on its way to the screen, to take it. */
     isOpening: boolean;
     /** Nothing is here yet, but the worker may have something. */
@@ -55,7 +55,7 @@ let person: string | undefined;
 /** The worker keeps it too, until it's in a chat or dropped. So it survives a load of the page. */
 let waiting: Waiting[] = [];
 let hasLooked = false;
-let sharing: Sharing = { isOpening: false, isLooking: true };
+let sharing: Sharing = { shares: [], isOpening: false, isLooking: true };
 const listeners = new Set<() => void>();
 
 function change(next: Waiting[]): void {
@@ -63,24 +63,12 @@ function change(next: Waiting[]): void {
 
     waiting = next;
     sharing = {
-        ...(open.length > 0 && {
-            shared: { ...inOne(open), isLeftOut: open.some(({ isLeftOut }) => isLeftOut) },
-        }),
+        shares: open,
         isOpening: open.length < next.length,
         isLooking: !hasLooked,
     };
     keep('sessionStorage', NAME, next.length > 0 ? 'yes' : '');
     listeners.forEach((listener) => listener());
-}
-
-function inOne(shares: Shared[]): Shared {
-    return {
-        text: shares
-            .map(({ text }) => text)
-            .filter(Boolean)
-            .join('\n'),
-        files: shares.flatMap(({ files }) => files),
-    };
 }
 
 function subscribe(listener: () => void): () => void {
@@ -148,7 +136,7 @@ function finishFiles(id: string, files: File[]): void {
 
 /** Give everything to a chat, which takes it when it opens. Says no if there's nothing left to give. */
 export function chooseChat(chat: string): boolean {
-    if (!sharing.shared) {
+    if (sharing.shares.length === 0) {
         return false;
     }
 
@@ -173,7 +161,10 @@ export function takeFor(chat: string): { text: string; files: Promise<File[]> } 
     finish(taken);
 
     return {
-        text: inOne(taken).text,
+        text: taken
+            .map(({ text }) => text)
+            .filter(Boolean)
+            .join('\n\n'),
         files: Promise.all(taken.map(({ ready }) => ready)).then((files) => files.flat()),
     };
 }
@@ -181,6 +172,17 @@ export function takeFor(chat: string): { text: string; files: Promise<File[]> } 
 /** They don't want to share it after all. */
 export function drop(): void {
     finish(waiting);
+}
+
+/** They don't want this one. What was too much only matters next to something that isn't. */
+export function remove(id: string): void {
+    const others = waiting.filter((share) => share.id !== id);
+
+    finish(
+        others.every(({ isLeftOut }) => isLeftOut)
+            ? waiting
+            : waiting.filter((share) => share.id === id),
+    );
 }
 
 function finish(done: Waiting[]): void {

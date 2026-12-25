@@ -88,16 +88,19 @@ function start(pages: ReturnType<typeof page>[] = []) {
         fire,
         visit: (path: string, mode = 'navigate') =>
             fire('fetch', { request: { url: ORIGIN + path, method: 'GET', mode } }),
-        share: (fields: Record<string, string | File>) => {
+        share: (fields: Record<string, string | File> | null, from = 'about:client') => {
             const form = new FormData();
-            Object.entries(fields).forEach(([name, value]) => form.append(name, value));
+            Object.entries(fields ?? {}).forEach(([name, value]) => form.append(name, value));
 
             return fire('fetch', {
                 request: {
                     url: `${ORIGIN}/share`,
                     method: 'POST',
                     mode: 'navigate',
-                    formData: () => Promise.resolve(form),
+                    referrer: from,
+                    headers: new Headers(),
+                    formData: () =>
+                        fields ? Promise.resolve(form) : Promise.reject(new TypeError('No form')),
                 },
             });
         },
@@ -216,6 +219,43 @@ describe('sharing', () => {
         setSystemTime(Date.now() + 90_000);
         expect(await tell({ person: '1' })).toHaveLength(1);
         setSystemTime(Date.now() + 2 * 60_000);
+        expect(await tell({ person: '1' })).toEqual([]);
+    });
+
+    test('waits longer for the first page, such as without a connection', async () => {
+        const { share, tell } = start();
+        await share(shared);
+
+        setSystemTime(Date.now() + 30 * 60_000);
+        expect(await tell({ person: '1' })).toHaveLength(1);
+        setSystemTime(Date.now() + 2 * 60_000);
+        expect(await tell({ person: '1' })).toEqual([]);
+
+        await share(shared);
+        setSystemTime(Date.now() + 60 * 60_000);
+        expect(await tell({ person: '1' })).toEqual([]);
+    });
+
+    test('takes nothing from another site', async () => {
+        const open = app('1');
+        const { share, tell } = start([open]);
+
+        expect((await share(shared, 'https://elsewhere.test/'))?.status).toBe(303);
+        expect(open.asked).toEqual([]);
+        expect(await tell({ person: '1' })).toEqual([]);
+
+        // A phone says nothing about where it comes from...
+        for (const from of ['', 'about:client', `${ORIGIN}/share`]) {
+            // oxlint-disable-next-line no-await-in-loop -- They come one after the other.
+            expect((await share(shared, from))?.status).toBe(204);
+        }
+    });
+
+    test('opens the page when there is no form in it', async () => {
+        const { share, tell } = start();
+        const answer = await share(null);
+
+        expect(answer?.headers.get('location')).toBe('/share');
         expect(await tell({ person: '1' })).toEqual([]);
     });
 

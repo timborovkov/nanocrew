@@ -21,8 +21,11 @@ let waiting = [];
 /** Whoever the pages last said is signed in. Empty for nobody, and missing while they haven't said. */
 let person;
 
-/** How long it waits without hearing of it, so it isn't there for whoever comes next. */
+/** How long it waits once a page has it, so it isn't there for whoever comes next. */
 const SHARED_FOR = 2 * 60_000;
+
+/** How long it waits for the first page, which may take a while without a connection. */
+const UNSEEN_FOR = 60 * 60_000;
 
 /** How much waits at most, because any site can send something here. What came first stays. */
 const MOST = 10;
@@ -86,13 +89,19 @@ async function load(request) {
 
 /** Keep what was shared out of the server until someone has chosen a chat and pressed Send. */
 async function takeIn(request) {
-    const form = await request.formData();
+    // Something that isn't a form at all has nothing to keep...
+    const form = isFromElsewhere(request) ? undefined : await request.formData().catch(() => undefined);
+
+    if (!form) {
+        return Response.redirect('/share', 303);
+    }
+
     const words = ['title', 'text', 'url'].map((name) => String(form.get(name) ?? '').trim());
 
     const share = {
         id: crypto.randomUUID(),
         person,
-        at: Date.now(),
+        until: Date.now() + UNSEEN_FOR,
         // Most apps put the address in the text too...
         text: words
             .filter(
@@ -122,6 +131,8 @@ async function takeIn(request) {
         makeRoom(share);
 
         if (isTheirs && (await ask(taker.page, { share }, BUSY)) === 'taken') {
+            startClock(share);
+
             return new Response(null, { status: 204 });
         }
     }
@@ -129,11 +140,27 @@ async function takeIn(request) {
     return Response.redirect('/share', 303);
 }
 
+/**
+ * Whether another site sent it. A phone's share menu says nothing about where it comes from, and a site
+ * can keep quiet too. So this only stops the simplest ones: people see each share before it goes anywhere.
+ */
+function isFromElsewhere({ referrer, headers }) {
+    return (
+        headers.get('sec-fetch-site') === 'cross-site' ||
+        (/^https?:/.test(referrer) && new URL(referrer).origin !== self.location.origin)
+    );
+}
+
+function startClock(share) {
+    share.until = Math.min(share.until, Date.now() + SHARED_FOR);
+}
+
 /** What someone shared is only for them. Nobody can sign in without a page that said who was here. */
 function nowHere(next) {
     person = next;
     waiting = waiting.filter((share) => {
         share.person ??= person;
+        startClock(share);
 
         return person !== '' && share.person === person;
     });
@@ -141,10 +168,10 @@ function nowHere(next) {
 
 /** Hold on to what a page has, before what came since, and let go of what's too old. */
 function keep(shares) {
-    const isNew = ({ id, at }) =>
-        Date.now() - at < SHARED_FOR && !shares.some((share) => share.id === id);
+    const until = Date.now() + SHARED_FOR;
+    const isNew = (old) => Date.now() < old.until && !shares.some(({ id }) => id === old.id);
 
-    waiting = [...shares.map((share) => ({ ...share, at: Date.now() })), ...waiting.filter(isNew)];
+    waiting = [...shares.map((share) => ({ ...share, until })), ...waiting.filter(isNew)];
 }
 
 /** Leave the last one out if it's too much, and only say that there was something. */

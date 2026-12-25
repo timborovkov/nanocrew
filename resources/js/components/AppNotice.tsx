@@ -37,7 +37,7 @@ function useNotice(): Notice | undefined {
     const isSharePage = usePage().url.split('?')[0] === '/share';
     const isReachable = useReachable();
     const held = useHeld();
-    const { shared } = useSharing();
+    const { shares } = useSharing();
     const isOld = useIsOld();
 
     if (!isReachable) {
@@ -52,7 +52,7 @@ function useNotice(): Notice | undefined {
         };
     }
 
-    if (shared && !isSharePage) {
+    if (shares.length > 0 && !isSharePage) {
         return {
             text: 'What you shared is waiting for a chat.',
             button: 'Choose one',

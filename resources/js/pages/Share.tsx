@@ -1,5 +1,5 @@
 import { Head, router, usePage } from '@inertiajs/react';
-import { FileIcon } from 'lucide-react';
+import { FileIcon, XIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -10,13 +10,13 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { choose, fileSize } from '@/lib/files';
 import { reveal } from '@/lib/reveal';
-import { chooseAgain, chooseChat, drop, lookForShares, useSharing } from '@/lib/share';
-import type { Shared } from '@/lib/share';
+import { chooseAgain, chooseChat, drop, lookForShares, remove, useSharing } from '@/lib/share';
+import type { Share, Shared } from '@/lib/share';
 import type { SharedProps } from '@/lib/types';
 
 /** Where someone lands who shared something with the installed app. It only fills in a message. */
-export default function Share() {
-    const { shared, isOpening, isLooking } = useSharing();
+export default function ShareWithNano() {
+    const { shares, isOpening, isLooking } = useSharing();
     const [name, setName] = useState('');
     const [problem, setProblem] = useState<string>();
 
@@ -58,8 +58,8 @@ export default function Share() {
                         <p role="status" className="flex items-center gap-2 text-muted-foreground">
                             <Spinner aria-hidden /> Opening {name}…
                         </p>
-                    ) : shared ? (
-                        <Chats shared={shared} isLeftOut={shared.isLeftOut} onPick={open} />
+                    ) : shares.length > 0 ? (
+                        <Chats shares={shares} onPick={open} />
                     ) : isLooking ? (
                         <Spinner aria-label="Loading" />
                     ) : (
@@ -74,19 +74,20 @@ export default function Share() {
 }
 
 interface ChatsProps {
-    shared: Shared;
-    /** Something was too much, so it isn't here. */
-    isLeftOut: boolean;
+    shares: Share[];
     onPick: (chat: string, name: string) => void;
 }
 
-function Chats({ shared, isLeftOut, onPick }: ChatsProps) {
+function Chats({ shares, onPick }: ChatsProps) {
     const { crew, groups, space, spaces } = usePage<SharedProps>().props;
-    const { problem } = choose(shared.files, 0);
+    const shown = shares.filter(({ text, files }) => text !== '' || files.length > 0);
+    const files = shown.flatMap((share) => share.files);
+    const isLeftOut = shown.length < shares.length && shares.some((share) => share.isLeftOut);
+    const { problem } = choose(files, 0);
     // A group takes no files...
-    const open = shared.files.length === 0 ? groups : [];
+    const open = files.length === 0 ? groups : [];
 
-    if (shared.text === '' && shared.files.length === 0) {
+    if (shown.length === 0) {
         return (
             <>
                 <p role="alert">
@@ -101,11 +102,20 @@ function Chats({ shared, isLeftOut, onPick }: ChatsProps) {
 
     return (
         <>
-            <Content {...shared} />
+            {shown.length > 1 && (
+                <p>These are {shown.length} separate shares. All of them go in your message.</p>
+            )}
+            {shown.map((share) => (
+                <Content
+                    key={share.id}
+                    {...share}
+                    onRemove={shown.length > 1 ? () => remove(share.id) : undefined}
+                />
+            ))}
             {isLeftOut && (
                 <p role="alert">
                     What you shared last was too much together with this, so it isn’t here. Choose a
-                    chat for this first, then share it again.
+                    chat for this or remove it first, then share it again.
                 </p>
             )}
             {problem && <p role="alert">{problem} The rest is left out.</p>}
@@ -153,21 +163,40 @@ function Drop({ children }: { children: string }) {
     );
 }
 
-function Content({ text, files }: Shared) {
+interface ContentProps extends Shared {
+    onRemove?: () => void;
+}
+
+function Content({ text, files, onRemove }: ContentProps) {
     return (
-        <div className="space-y-2 rounded-xl border p-3 text-body">
-            {text && (
-                <p className="max-h-52 overflow-y-auto wrap-anywhere whitespace-pre-wrap">
-                    {reveal(text)}
-                </p>
+        <div className="flex gap-2 rounded-xl border p-3 text-body">
+            <div className="min-w-0 flex-1 space-y-2">
+                {text && (
+                    <p className="max-h-52 overflow-y-auto wrap-anywhere whitespace-pre-wrap">
+                        {reveal(text)}
+                    </p>
+                )}
+                {files.map((file) => (
+                    <p key={`${file.name}-${file.size}`} className="flex items-center gap-2">
+                        <FileIcon className="size-4 shrink-0 text-muted-foreground" />
+                        <span className="min-w-0 truncate">{reveal(file.name)}</span>
+                        <span className="shrink-0 text-muted-foreground">
+                            {fileSize(file.size)}
+                        </span>
+                    </p>
+                ))}
+            </div>
+            {onRemove && (
+                <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="-my-1 -mr-1"
+                    aria-label="Remove this one"
+                    onClick={onRemove}
+                >
+                    <XIcon />
+                </Button>
             )}
-            {files.map((file) => (
-                <p key={`${file.name}-${file.size}`} className="flex items-center gap-2">
-                    <FileIcon className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 truncate">{reveal(file.name)}</span>
-                    <span className="shrink-0 text-muted-foreground">{fileSize(file.size)}</span>
-                </p>
-            ))}
         </div>
     );
 }

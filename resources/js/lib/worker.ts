@@ -44,6 +44,8 @@ export function startWorker(): void {
             handOver();
         }
     });
+    // Or someone loads it again...
+    window.addEventListener('pagehide', handOver);
 
     // Once the page itself is there, because that's what someone waits for...
     window.addEventListener('load', () => {
