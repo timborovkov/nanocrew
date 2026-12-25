@@ -7,6 +7,7 @@ import Field from '@/components/Field';
 import LookPicker from '@/components/LookPicker';
 import NanoModel from '@/components/models/NanoModel';
 import SwitchField from '@/components/SwitchField';
+import NanoVoice from '@/components/NanoVoice';
 import NanoUsage from '@/components/usage/NanoUsage';
 import {
     AlertDialog,
@@ -85,6 +86,7 @@ export default function ProfilePanel({ nano }: { nano: Nano }) {
                 checked={nano.manages}
                 onChange={(manages) => saveChoice(nano, { manages })}
             />
+            <NanoVoice nano={nano} />
             <Introduction nano={nano} />
             <NanoUsage nano={nano} />
             <Instructions nano={nano} />

@@ -24,17 +24,35 @@ export interface SharedProps {
 export interface Voice {
     listens: 'model' | 'browser' | 'off';
     /** The model that listens. Empty if nothing connected can, and then it's up to their browser. */
-    listener: Listener | null;
+    listener: VoiceModel | null;
     /** The model they picked, if its connection is gone. Nothing else listens until they pick again. */
     gone: string | null;
     /** Whether they know that their voice goes there. */
     told: boolean;
     sends_at_once: boolean;
+    aloud: Aloud;
 }
 
-/** A model that turns speech into text, and who gets the sound. */
-export interface Listener {
-    /** Changes when the sound would go somewhere else. */
+/** How someone hears what their nanos write. */
+export interface Aloud {
+    speaks: 'model' | 'device' | 'off';
+    /** The model that speaks. Empty if nothing connected can, and then it's up to their device. */
+    speaker: VoiceModel | null;
+    /** The model they picked, if its connection is gone. Nothing else speaks until they pick again. */
+    gone: string | null;
+    /** Whether they know that the text goes there. */
+    told: boolean;
+    /** The voice they picked for that model. */
+    voice: string | null;
+    /** The voice it has if they picked none. */
+    usual_voice: string | null;
+    /** One of the device's own, by its name. */
+    device_voice: string | null;
+}
+
+/** A model that listens or speaks, and who gets the sound or the text for it. */
+export interface VoiceModel {
+    /** Changes when that would go somewhere else. */
     id: string;
     provider: Provider;
     /** The provider's name, or the host of their own server. */
@@ -326,6 +344,12 @@ export interface Nano extends Look {
     archived_at: string | null;
     model_connection_id: number | null;
     model_name: string | null;
+    /** What reads its answers to you, or null for the voice you picked for every nano. */
+    voice: string | null;
+    /** What has that voice: a model, or `device`. */
+    voice_model: string | null;
+    /** Whether that happens by itself, while its chat is open. */
+    reads_aloud: boolean;
 }
 
 export interface Memory {
@@ -973,6 +997,8 @@ export interface Figures {
     unpriced: number;
     /** How long someone spoke. */
     seconds: number;
+    /** How much was read aloud. */
+    characters: number;
 }
 
 export type UsageRange = 'today' | 'week' | 'month' | 'all';

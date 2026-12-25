@@ -60,6 +60,16 @@ pub struct EditNano {
     pub manages: Sometimes<bool>,
     /// What `Nano::text_version` was when they said that all of what a nano wrote looks right.
     pub looks_right: Sometimes<String>,
+    /// What reads its answers to them, or null for the voice they picked for every nano.
+    #[validate(max_length(200))]
+    pub voice: Sometimes<Option<String>>,
+    /// What has that voice: a model, or `device`.
+    #[validate(max_length(200))]
+    pub voice_model: Option<String>,
+    pub reads_aloud: Sometimes<bool>,
+    /// Where they just read that its answers go, now that it reads them aloud.
+    #[validate(max_length(2300))]
+    pub told: Option<String>,
     /// What the text said when the owner started editing it. Texts are sent one at a time.
     pub seen: Option<String>,
 }
@@ -186,6 +196,7 @@ pub async fn show(
         404,
     )?;
     let (looked_at, scrolled, planned) = (nano.clone(), nano.clone(), nano.clone());
+    let hearer = user.clone();
     let (viewer, reader, looker) = (user.clone(), user.clone(), user.clone());
     let open = Beside {
         artifact: place.artifact,
@@ -248,6 +259,7 @@ pub async fn show(
             isShared => spaces::is_shared(nano.space_id).await?,
             nanoUsage => actions::usage::of_nano(&nano, &user).await?,
             accountApprovalMode => user.approval_mode,
+            voices => inertia::optional(async move || actions::voice::voices(&hearer).await),
             modelGroups => inertia::optional(async move || actions::models::groups(user.id).await),
         },
     ))
@@ -307,12 +319,25 @@ pub async fn update(
                 actions::nano_choices::set_notify(&nano, &user, *notify).await?;
             }
 
+            if let Some(voice) = input.voice.present() {
+                let voice = voice.clone().zip(input.voice_model.clone());
+                actions::nano_choices::set_voice(&nano, &user, voice).await?;
+            }
+
+            if let Some(reads) = input.reads_aloud.present() {
+                actions::nano_choices::set_reads_aloud(&nano, &user, *reads).await?;
+            }
+
             Ok(true)
         })
         .await?;
 
     if !saved {
         invalid!(field.to_owned() => "This changed while you were editing.");
+    }
+
+    if let Some(told) = &input.told {
+        actions::voice::agree_to_speaker(&user, &actions::devices::Login::of(&session), told).await?;
     }
 
     feed.changed(&nano);

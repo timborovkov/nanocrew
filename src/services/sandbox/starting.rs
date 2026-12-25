@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::broadcast::{self, Receiver, Sender};
+use tokio::time::Instant;
 
 const BUFFERED_CHANGES: usize = 256;
 
@@ -23,6 +24,39 @@ pub struct Starts {
 pub struct Start<'a> {
     starts: &'a Starts,
     name: &'a str,
+    parts: Mutex<Parts>,
+    /// Whether a prepared disk was used, and why not.
+    disk: Mutex<Option<String>>,
+}
+
+/// How long each part of some work took, for the log. That says nothing about whose it is.
+pub struct Parts {
+    began: Instant,
+    since: Instant,
+    done: Vec<String>,
+}
+
+impl Parts {
+    pub fn new() -> Self {
+        Self {
+            began: Instant::now(),
+            since: Instant::now(),
+            done: Vec::new(),
+        }
+    }
+
+    /// This part is done now, and took all the time since the one before.
+    pub fn did(&mut self, part: &str) {
+        let took = self.since.elapsed().as_secs_f64();
+        self.done.push(format!("{part} {took:.1} s"));
+        self.since = Instant::now();
+    }
+
+    pub fn told(&self) -> String {
+        let all = self.since.duration_since(self.began).as_secs_f64();
+
+        format!("{all:.1} s: {}", self.done.join(", "))
+    }
 }
 
 impl Default for Starts {
@@ -38,7 +72,12 @@ impl Starts {
     /// Nothing shows until there's something to do, because every command makes sure that the computer
     /// is on.
     pub fn begin<'a>(&'a self, name: &'a str) -> Start<'a> {
-        Start { starts: self, name }
+        Start {
+            starts: self,
+            name,
+            parts: Mutex::new(Parts::new()),
+            disk: Mutex::default(),
+        }
     }
 
     pub fn stage(&self, name: &str) -> Option<Stage> {
@@ -68,10 +107,28 @@ impl Start<'_> {
             self.starts.changed(self.name);
         }
     }
+
+    /// Note how long a part took that's done now.
+    pub fn did(&self, part: &str) {
+        self.parts.lock().unwrap_or_else(PoisonError::into_inner).did(part);
+    }
+
+    /// Note whether a new machine came from a prepared disk, and why not.
+    pub fn disk(&self, what: impl Into<String>) {
+        *self.disk.lock().unwrap_or_else(PoisonError::into_inner) = Some(what.into());
+    }
 }
 
 impl Drop for Start<'_> {
     fn drop(&mut self) {
+        let parts = self.parts.get_mut().unwrap_or_else(PoisonError::into_inner);
+
+        if !parts.done.is_empty() {
+            let disk = self.disk.get_mut().unwrap_or_else(PoisonError::into_inner);
+            let disk = disk.as_deref().unwrap_or("not needed");
+            tracing::info!(took = parts.told(), disk, "started a computer, or got this far");
+        }
+
         let shown = self.starts.stages().remove(self.name);
 
         if shown.is_some() {

@@ -16,6 +16,13 @@ pub struct NanoChoice {
     pub model_name: Option<String>,
     /// What they want to hear about it, or everything if this is empty.
     pub notify: Option<Notify>,
+    /// The voice it's read with, and the model that has it, or `device`. Any other model reads it with the
+    /// voice they picked for all of their nanos.
+    pub voice: Option<String>,
+    pub voice_model: Option<String>,
+    /// Whether its answers are read aloud by themselves, while its chat is open.
+    #[default]
+    pub reads_aloud: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

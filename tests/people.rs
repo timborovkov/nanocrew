@@ -579,6 +579,11 @@ async fn only_the_one_it_works_for_sees_what_a_nano_asks(app: Application) -> la
     assert_eq!(theirs["entries"][0]["writer"], json!(ben.name));
     assert_eq!(theirs["entries"][1]["private"], json!(true));
     assert!(!theirs.to_string().contains("secret-of-ben"), "{theirs}");
+    app.post(format!("/nanos/{}/readings", nano.id))
+        .acting_as(&ann)
+        .json(json!({ "key": theirs["entries"][1]["key"] }))
+        .await
+        .assert_not_found();
 
     let own = chat(&nano, &ben).await?;
     let card = &own["cards"][0];

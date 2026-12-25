@@ -27,6 +27,7 @@ import { dayHeadings } from '@/lib/days';
 import { LoadEarlier, useReach } from '@/lib/earlier';
 import type { Outgoing } from '@/lib/drafts';
 import { useDraft } from '@/lib/feed';
+import { useReadingAloud } from '@/lib/listening';
 import { useLines } from '@/lib/lines';
 import { placesOf } from '@/lib/subagents';
 import { answered } from '@/lib/replies';
@@ -47,6 +48,7 @@ interface Props {
 }
 
 export default function Conversation({ nano, chat, services, scroller, outgoing, onReply }: Props) {
+    useReadingAloud(nano, chat);
     const arriving = landing(outgoing, newestOwn(chat.entries, chat.queued));
     const queued = chat.queued.filter(({ key }) => key !== arriving);
     const { cards, teamwork, subagents, working, error, note } = chat;
@@ -63,6 +65,7 @@ export default function Conversation({ nano, chat, services, scroller, outgoing,
     const passed = queued.length > 0 ? own[0] : passedCard(lines);
     const actions = {
         nano,
+        place: `/nanos/${nano.id}`,
         onJump: jump,
         onReply:
             onReply && ((message: Parameters<typeof answered>[0]) => onReply(answered(message))),

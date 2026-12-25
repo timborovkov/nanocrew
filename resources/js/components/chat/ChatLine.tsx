@@ -39,6 +39,7 @@ export default function ChatLine({
     onToggle,
     onReply,
     onJump,
+    place,
 }: Props) {
     switch (line.kind) {
         case 'said': {
@@ -54,6 +55,7 @@ export default function ChatLine({
                     first={first}
                     onReply={onReply}
                     onJump={onJump}
+                    place={place}
                 />
             );
         }

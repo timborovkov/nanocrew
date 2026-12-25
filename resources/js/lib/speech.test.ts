@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
+import { ALOUD } from '@/lib/aloud.fake';
 import {
     barHeight,
     clock,
@@ -26,6 +27,7 @@ const voice: Voice = {
     gone: null,
     told: false,
     sends_at_once: false,
+    aloud: ALOUD,
 };
 const browser = { isSecure: true, records: true, recognises: true, isIPhone: false };
 

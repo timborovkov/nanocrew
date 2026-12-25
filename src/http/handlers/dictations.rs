@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use crate::actions::devices::Login;
 use crate::actions::voice::{self, Unheard};
 use crate::models::User;
-use crate::services::voice::Turns;
-use crate::services::voice::listen::{Failure, Sound};
+use crate::services::voice::listen::Sound;
+use crate::services::voice::{Failure, Turns};
 
 #[laravel::input]
 #[validate(authenticated)]
