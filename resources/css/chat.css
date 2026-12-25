@@ -28,6 +28,12 @@
             @apply mt-1;
         }
 
+        /* A mouse finds a nano's buttons in the space below its words, which has to be as high as they are. */
+        > :is([data-from='nano'], [data-from='peer']):has(.chat-actions)
+            + :is([data-from='nano'], [data-from='tool'], [data-from='card']) {
+            @apply mt-7;
+        }
+
         /* It takes no height, so its turn begins right beside it. */
         > [data-from='face'] {
             @apply relative h-0 w-10 max-sm:invisible;
@@ -117,20 +123,6 @@
         /* A nano's words are as wide as the chat, so theirs are in the space below. */
         :is([data-from='nano'], [data-from='peer']) & {
             @apply top-full -left-1.5 z-10 rounded-lg bg-background;
-        }
-
-        /* There, what follows begins on the left. */
-        [data-from='peer'] &,
-        [data-from='nano']:has(
-                + :is(
-                    [data-from='nano'],
-                    [data-from='tool'],
-                    [data-from='card'],
-                    [data-from='note']
-                )
-            )
-            & {
-            @apply right-0 left-auto;
         }
 
         [data-from='nano']:has([data-reading]) & {

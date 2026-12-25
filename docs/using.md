@@ -22,6 +22,7 @@
 - A nano keeps working if you close the tab, and picks up again if the server restarts.
 - Archive a nano you don't need now, and restore it later with everything it had.
 - **Pin** a nano or a group to keep it on top of the list. Point at it, or look at its right side on a phone, and press the pin. Others in the space don't see your pins.
+- **Hide the list** with the button at its top right, for more room. The same button at the top left of the page brings it back. On a phone the list is a page of its own.
 - **Search the list** once you have six or more nanos and groups. It looks at names, roles and who is in a group, and finds archived nanos too. Enter opens the first one.
 
 ## How a nano looks

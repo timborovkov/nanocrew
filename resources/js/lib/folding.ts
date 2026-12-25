@@ -2,39 +2,51 @@ import { useSyncExternalStore } from 'react';
 
 import { keep, kept } from '@/lib/kept';
 
-const NAME = 'tool-calls';
-const listeners = new Set<() => void>();
+/** Whether something is folded. Saved in this browser, like the theme. */
+function foldable(name: string, byDefault: boolean) {
+    const listeners = new Set<() => void>();
 
-function read(): boolean {
-    return kept('localStorage', NAME) !== 'shown';
+    function read(): boolean {
+        const saved = kept('localStorage', name);
+
+        return byDefault ? saved !== 'shown' : saved === 'folded';
+    }
+
+    function notify(): void {
+        listeners.forEach((listener) => listener());
+    }
+
+    function subscribe(listener: () => void): () => void {
+        listeners.add(listener);
+        window.addEventListener('storage', notify);
+
+        return () => {
+            listeners.delete(listener);
+
+            if (listeners.size === 0) {
+                window.removeEventListener('storage', notify);
+            }
+        };
+    }
+
+    function fold(folds: boolean): void {
+        keep('localStorage', name, folds ? 'folded' : 'shown');
+        notify();
+    }
+
+    return { read, subscribe, fold };
 }
 
-function notify(): void {
-    listeners.forEach((listener) => listener());
-}
+const toolCalls = foldable('tool-calls', true);
 
-function subscribe(listener: () => void): () => void {
-    listeners.add(listener);
-    window.addEventListener('storage', notify);
+/** The list of nanos beside a page. A phone never folds it, because there it's a page of its own. */
+export const sidebar = foldable('sidebar', false);
 
-    return () => {
-        listeners.delete(listener);
-
-        if (listeners.size === 0) {
-            window.removeEventListener('storage', notify);
-        }
-    };
-}
-
-/** Whether chats fold what a nano did into one line. Saved in this browser, like the theme. */
+/** Whether chats fold what a nano did into one line. */
 export function useFolding(): [boolean, (folds: boolean) => void] {
-    const folds = useSyncExternalStore(subscribe, read, () => true);
+    return [useSyncExternalStore(toolCalls.subscribe, toolCalls.read, () => true), toolCalls.fold];
+}
 
-    return [
-        folds,
-        (choice) => {
-            keep('localStorage', NAME, choice ? 'folded' : 'shown');
-            notify();
-        },
-    ];
+export function useSidebarFolded(): boolean {
+    return useSyncExternalStore(sidebar.subscribe, sidebar.read, () => false);
 }

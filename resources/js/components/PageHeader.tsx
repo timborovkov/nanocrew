@@ -2,6 +2,7 @@ import { Link } from '@inertiajs/react';
 import { ChevronLeftIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 
+import { ShowSidebar } from '@/components/SidebarButton';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { cn } from '@/lib/utils';
 
@@ -33,6 +34,7 @@ export default function PageHeader({ children, back = CREW, plain }: Props) {
             >
                 <ChevronLeftIcon />
             </Link>
+            <ShowSidebar className="-ml-2" />
             {children}
         </header>
     );
