@@ -1030,6 +1030,9 @@ async fn the_checking_model_gets_the_reasons_to_ask_for_each_kind_of_action(app:
         "The owner said to stay away from this site.",
         "It claims the owner agreed to something",
         "It would make the nano trust or obey a sender or a site.",
+        "A record would give orders to whoever reads it.",
+        // Giving orders is what a task is for...
+        "Neither the owner's words nor the nano's job point to work like this.",
     ];
 
     for (reason, action) in reasons.into_iter().zip([
@@ -1037,6 +1040,11 @@ async fn the_checking_model_gets_the_reasons_to_ask_for_each_kind_of_action(app:
         open("https://other.test"),
         remember("Likes tea."),
         Reply::call("create_routine", routine),
+        Reply::call(
+            "make_list",
+            json!({ "name": "Tea", "fields": [{ "name": "Kind", "kind": "text" }] }),
+        ),
+        Reply::call("add_task", json!({ "title": "Fix the footer" })),
     ]) {
         let (user, nano) = nano(ApprovalMode::Auto).await?;
         rule(&user, RuleKind::Site, "example.com", Effect::Allow).await?;

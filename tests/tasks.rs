@@ -899,6 +899,30 @@ async fn heard(events: &mut Following, space: u64) -> laravel::Result<()> {
 }
 
 #[laravel::test]
+async fn a_board_hears_of_a_task_only_once_all_of_it_is_saved(_app: Application) -> laravel::Result<()> {
+    let home = home().await?;
+    let mut feed = laravel::resolve::<Feed>().await?.subscribe();
+
+    // Whoever reads the board before that wouldn't find it, and nothing would tell them again...
+    db::transaction(async |_tx| {
+        let rest = Change {
+            description: Some("Two bags.".to_owned()),
+            ..Change::default()
+        };
+        tasks::add_whole(home.space, (&home.ann).into(), "Order flour", TaskStatus::Todo, rest).await?;
+        assert!(feed.try_recv().is_err());
+
+        Ok(())
+    })
+    .await?;
+
+    let heard = feed.try_recv().expect("news").event;
+    assert!(matches!(heard, FeedEvent::TasksChanged { space_id } if space_id == home.space));
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_board_only_holds_so_much(_app: Application) -> laravel::Result<()> {
     let home = home().await?;
     let task = home.add(&home.ann, "The first").await?;

@@ -694,11 +694,14 @@ pub fn kept_since() -> Timestamp {
     laravel::now().timestamp() - KEPT_DELETED
 }
 
-/// The boards that are open read their tasks again.
+/// The boards that are open read their tasks again, once everything about the change is saved.
 pub async fn announce(space_id: u64) -> laravel::Result<()> {
-    laravel::resolve::<Feed>().await?.tasks_changed(space_id);
+    db::after_commit(async move || {
+        laravel::resolve::<Feed>().await?.tasks_changed(space_id);
 
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 async fn here(id: u64) -> laravel::Result<Option<Task>> {
