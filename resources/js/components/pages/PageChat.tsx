@@ -4,6 +4,7 @@ import ArchivedNotice from '@/components/chat/ArchivedNotice';
 import Composer from '@/components/chat/Composer';
 import Conversation from '@/components/chat/Conversation';
 import DropZone from '@/components/chat/DropZone';
+import MessageQueue from '@/components/chat/MessageQueue';
 import ModelHint from '@/components/models/ModelHint';
 import { newestOwn } from '@/lib/chat';
 import { useMessage } from '@/lib/message';
@@ -50,10 +51,17 @@ export default function PageChat({ nano, chat, services }: Props) {
                 ) : (
                     <>
                         <ModelHint nano={nano} />
+                        <MessageQueue
+                            chat={`/nanos/${nano.id}`}
+                            who={nano.name}
+                            queue={chat.queue}
+                            onLeave={() => box.current?.focus()}
+                        />
                         <Composer
                             name={nano.name}
                             chat={`/nanos/${nano.id}`}
                             working={chat.working || chat.teamwork.is_own}
+                            canQueue={chat.queue.is_busy}
                             message={message}
                             box={box}
                         />

@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::actions::delegation::{self, Aftermath};
 use crate::actions::devices::Login;
-use crate::actions::{nanos, push, routines, runs, spaces, tasks, telegram, uploads};
+use crate::actions::{message_queue, nanos, push, routines, runs, spaces, tasks, telegram, uploads};
 use crate::models::{
     Group, List, Memory, Nano, NanoChoice, Person, Role, Routine, Space, SpaceInvite, SpaceMember, User,
 };
@@ -168,6 +168,7 @@ pub async fn remove(member: &SpaceMember, by: impl Into<Person>) -> laravel::Res
             .filter(SpaceInvite::used_at.is_null())
             .delete()
             .await?;
+        message_queue::forget(person, space_id).await?;
         forget_choices(&nanos, person).await?;
         push::forget(person, &nanos).await?;
         telegram::accounts::leave(person, &nanos).await?;

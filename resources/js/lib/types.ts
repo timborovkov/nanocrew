@@ -533,6 +533,27 @@ export interface Earlier {
     gap_after: boolean;
 }
 
+/** A message that gets a turn of its own once the work before it is done. */
+export interface QueuedMessage {
+    id: number;
+    text: string;
+    files: { name: string; size: number }[];
+    reply_to: Quote | null;
+}
+
+/** What whoever is looking has queued in one chat, in the order it goes. */
+export interface Queue {
+    /** Whether something is going on that a message could wait for. */
+    is_busy: boolean;
+    /** The nano that needs their answer, if that's all a message waits for. */
+    asker: string | null;
+    /** Why nothing goes until they say so. */
+    paused: 'stopped' | 'failed' | null;
+    /** Why the message whose turn it was couldn't go. */
+    problem: string | null;
+    messages: QueuedMessage[];
+}
+
 export interface Chat {
     entries: Entry[];
     /** How the runs behind the entries went, by their ID. */
@@ -560,6 +581,7 @@ export interface Chat {
     error: string | null;
     /** Something to know about the latest run, though it did not fail. */
     note: string | null;
+    queue: Queue;
 }
 
 export interface Group {
@@ -598,6 +620,7 @@ export interface GroupChat {
     asking: number | null;
     quiet: boolean;
     pass: string;
+    queue: Queue;
 }
 
 export type ServerSignIn = 'none' | 'token' | 'header' | 'oauth';

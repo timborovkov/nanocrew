@@ -1342,6 +1342,14 @@ async fn adjust(
             .await?;
     }
 
+    // The old install may have sent these since...
+    if has_table(database, "queued_messages").await? {
+        database
+            .query("UPDATE queued_messages SET paused = 'stopped' WHERE paused IS NULL")
+            .update()
+            .await?;
+    }
+
     if pause_routines {
         database
             .query("UPDATE routines SET active = 0, next_run_at = NULL")
@@ -1484,6 +1492,10 @@ impl Contents {
             contents
                 .uploads
                 .extend(names(database, "SELECT path FROM shared_files WHERE path <> ''").await?);
+        }
+        if has("queued_messages") {
+            let paths = "SELECT json_extract(file.value, '$.path') FROM queued_messages, json_each(files) AS file";
+            contents.uploads.extend(names(database, paths).await?);
         }
         if has("migrations") {
             contents.migrations = names(database, "SELECT migration FROM migrations").await?;
