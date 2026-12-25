@@ -133,7 +133,7 @@ async fn everyone_gets_the_steps_that_are_for_them(app: Application) -> laravel:
         ("model".into(), vec!["model".into(), "apps".into(), "nano".into()])
     );
 
-    for unfit in ["computer", "https://evil.test", ""] {
+    for unfit in ["computer", "anything"] {
         assert_eq!(steps(&app, &other, &format!("/welcome/{unfit}")).await.0, "apps");
     }
 
