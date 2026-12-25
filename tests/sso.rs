@@ -100,6 +100,7 @@ async fn someone_from_an_allowed_domain_gets_an_account_once(app: Application) -
     let made = User::query().order_by(User::id.desc()).first_or_fail().await?;
     assert_eq!((&*made.name, &*made.email), ("ann from Example", "ann@example.com"));
     assert!(!made.has_password && made.id != installer.id);
+    assert!(made.welcomed_at.is_none());
 
     // Only their own space is theirs, and the next time it's the same account, whatever their email is...
     assert_eq!(spaces::of(&made).await?.len(), 1);

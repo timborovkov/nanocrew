@@ -1,3 +1,4 @@
+use axum::http::{HeaderMap, header};
 use laravel::cookie::Cookie;
 use laravel::prelude::*;
 use laravel::session::Session;
@@ -5,6 +6,7 @@ use laravel::validation::invalid;
 
 use crate::actions::devices::Login;
 use crate::actions::push::{self, Subscriber};
+use crate::http::handlers::settings;
 use crate::models::{PushSubscription, PushSubscriptionPolicy, User};
 
 /// Remembers which subscription is this browser's.
@@ -26,6 +28,7 @@ pub struct Browser {
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     session: Session,
+    headers: HeaderMap,
     Valid(input): Valid<Browser>,
 ) -> laravel::Result<impl IntoResponse> {
     let subscriber = Subscriber {
@@ -36,8 +39,15 @@ pub async fn store(
         device_id: Login::of(&session).device_id(),
     };
 
+    // Any page can ask for it, and a browser may keep to itself which one did...
+    let page = if headers.contains_key(header::REFERER) {
+        Redirect::back()
+    } else {
+        redirect!(settings::general)
+    };
+
     match push::subscribe(&user, &Login::of(&session), &subscriber).await? {
-        Ok(id) => Ok(Redirect::back().with_cookie(Cookie::new(COOKIE, id.to_string()).forever())),
+        Ok(id) => Ok(page.with_cookie(Cookie::new(COOKIE, id.to_string()).forever())),
         Err(problem) => invalid!("endpoint" => problem),
     }
 }

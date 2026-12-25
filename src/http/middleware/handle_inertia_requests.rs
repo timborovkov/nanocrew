@@ -2,7 +2,7 @@ use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
 
 use crate::actions::spaces::{self, SpaceCard};
-use crate::actions::{crew, groups, models, spending, voice};
+use crate::actions::{crew, groups, models, push, spending, voice, welcome};
 use crate::models::{Group, Nano, User};
 use crate::services::own_sites;
 
@@ -60,6 +60,10 @@ impl inertia::Middleware for HandleInertiaRequests {
             None => None,
         };
 
+        let has_model = main_model.as_ref().is_some_and(|model| model.name().is_some());
+        let has_nano = !crew.is_empty();
+        let (settler, answered, is_signed_in) = (user.clone(), user.clone(), user.is_some());
+
         let timezone = user.as_ref().and_then(|user| user.timezone.clone());
 
         Ok(props! {
@@ -76,6 +80,19 @@ impl inertia::Middleware for HandleInertiaRequests {
             timezone => timezone,
             onHold => on_hold,
             runsInstall => runs_install,
+            wasAnswered => inertia::lazy(async move || match &answered {
+                Some(user) => welcome::was_answered(user).await,
+                None => Ok(false),
+            }),
+            setup => inertia::lazy(async move || match &settler {
+                Some(user) => welcome::setup(user, has_model, has_nano).await,
+                None => Ok(None),
+            }),
+            // So any page can turn on notifications. The first time makes it, so only when it's asked for...
+            pushKey => inertia::optional(async move || match is_signed_in {
+                true => push::public_key().await.map(Some),
+                false => Ok(None),
+            }),
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
         })
     }

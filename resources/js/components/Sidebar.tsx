@@ -30,6 +30,7 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
+import SetupList from '@/components/welcome/SetupList';
 import { hasMany, listCrew, nameOf, pinnedOf, withPin } from '@/lib/crew';
 import type { Listed } from '@/lib/crew';
 import { forgetDictation } from '@/lib/dictation';
@@ -92,13 +93,17 @@ export default function Sidebar({ path, className }: Props) {
             </Link>
             {/* A search is only for the space it was typed in... */}
             <Chats key={props.space.id} path={path} />
-            <Link
-                // From a nano's own page, what they connect starts out as only for that one...
-                href={`/settings/connections${nanoId ? `?nano=${nanoId}` : ''}`}
-                className="mx-3 mt-2 flex shrink-0 items-center gap-2 rounded-lg px-2 py-2 pointer-coarse:min-h-10 text-body outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring"
-            >
-                <PlugIcon className="size-4 text-muted-foreground" /> Connect apps
-            </Link>
+            <SetupList />
+            {/* The list above has it until there's one... */}
+            {props.setup?.has_app !== false && (
+                <Link
+                    // From a nano's own page, what they connect starts out as only for that one...
+                    href={`/settings/connections${nanoId ? `?nano=${nanoId}` : ''}`}
+                    className="mx-3 mt-2 flex shrink-0 items-center gap-2 rounded-lg px-2 py-2 pointer-coarse:min-h-10 text-body outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                    <PlugIcon className="size-4 text-muted-foreground" /> Connect apps
+                </Link>
+            )}
             <footer className="flex items-center gap-1 px-3 py-2">
                 <span className="min-w-0 flex-1 truncate px-2 text-body-sm text-muted-foreground">
                     {props.userName}

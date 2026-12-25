@@ -220,6 +220,57 @@ async fn signing_in_connects_the_plan_and_keeps_its_tokens_secret(app: Applicati
 }
 
 #[laravel::test]
+async fn whoever_left_from_the_welcome_comes_back_to_it(app: Application) -> laravel::Result<()> {
+    let user = User::factory().newcomer().create().await?;
+    let host = "localhost:8000";
+    let come_back = async |started: &Started, answer: String| {
+        let _http = openai(tokens(&started.id_token("me"), "1", 3600));
+        app.get(answer).header("host", host).acting_as(&user).await
+    };
+    let refuse = |started: &Started| {
+        let state = started.asked("state").expect("a state");
+        format!("/auth/callback?error=access_denied&state={state}")
+    };
+    // A link that opens a new tab says it in its address...
+    let started = start(&app, &user, host, "/settings/chatgpt/sign-in?welcome=true").await;
+    come_back(&started, refuse(&started))
+        .await
+        .assert_redirect_to("/welcome/model")
+        .assert_session_where("chatgpt_refusal", |reason: Value| reason.is_string());
+
+    let left = app
+        .get("/settings/chatgpt/sign-in")
+        .header("host", host)
+        .header("referer", "http://localhost:8000/welcome/model")
+        .acting_as(&user)
+        .await;
+    let started = Started {
+        asked: Url::parse(left.header("location").expect("a redirect"))?,
+    };
+    // One from the settings meanwhile still ends there...
+    let other = start(&app, &user, host, "/settings/chatgpt/sign-in").await;
+    come_back(&other, refuse(&other))
+        .await
+        .assert_redirect_to("/settings/models");
+    come_back(&started, started.answer())
+        .await
+        .assert_redirect_to("/welcome/model")
+        .assert_session_missing("chatgpt_refusal");
+    assert_eq!(ModelConnection::query().count().await?, 1);
+
+    // Pasting the address goes by where it began too...
+    let started = start(&app, &user, host, "/settings/chatgpt/sign-in?welcome=true").await;
+    let _http = openai(tokens(&started.id_token("me"), "2", 3600));
+    app.post("/settings/chatgpt/sign-in")
+        .acting_as(&user)
+        .json(json!({ "address": format!("http://127.0.0.1:1455{}", started.answer()) }))
+        .await
+        .assert_redirect_to("/welcome/model");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn someone_on_another_machine_pastes_the_address(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let started = start(&app, &user, "crew.example.com", "/settings/chatgpt/sign-in").await;

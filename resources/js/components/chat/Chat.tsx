@@ -11,6 +11,7 @@ import DropZone from '@/components/chat/DropZone';
 import GoalCard from '@/components/chat/GoalCard';
 import { KeepAtItButton } from '@/components/chat/KeepAtIt';
 import MeetingCard from '@/components/chat/MeetingCard';
+import Suggestions from '@/components/chat/Suggestions';
 import MessageQueue from '@/components/chat/MessageQueue';
 import VoiceChatBar, { useTalking } from '@/components/chat/VoiceChatBar';
 import ModelHint from '@/components/models/ModelHint';
@@ -100,6 +101,10 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
                 scroller={scroller}
                 outgoing={message.outgoing}
                 onReply={nano.archived_at ? undefined : reply}
+                ideas={
+                    !nano.archived_at &&
+                    !talk && <Suggestions role={nano.role} message={message} box={box} />
+                }
             />
             {nano.archived_at ? (
                 <ArchivedNotice nano={nano} />

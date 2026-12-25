@@ -3,12 +3,10 @@ import { useState } from 'react';
 
 import SwitchField from '@/components/SwitchField';
 import { Button } from '@/components/ui/button';
-import { pushSupport, subscribe, unsubscribe } from '@/lib/push';
+import { pushSupport, unsubscribe } from '@/lib/push';
 import type { Support } from '@/lib/push';
 import { ifOffline, inBackground, inTurn } from '@/lib/saves';
-
-const DEVICES_URL = '/settings/notifications/devices';
-const FAILED = 'This browser couldn’t turn them on. Try again, or use another browser.';
+import { DEVICES_URL, useTurnOn } from '@/lib/use-turn-on';
 
 const PROBLEMS: Record<Exclude<Support, 'ready'>, string> = {
     denied: 'Notifications are blocked for this site. Allow them in your browser’s settings, then reload this page.',
@@ -42,35 +40,8 @@ export default function Notifications(props: NotificationsProps) {
 }
 
 function Devices({ pushKey, pushDevices, thisDevice }: NotificationsProps) {
-    const [error, setError] = useState<string>();
-    const [busy, setBusy] = useState(false);
+    const { turnOn, isBusy, error, setError } = useTurnOn();
     const support = pushSupport();
-
-    async function turnOn() {
-        setError(undefined);
-        setBusy(true);
-
-        try {
-            const browser = await subscribe(pushKey);
-
-            if (!browser) {
-                setBusy(false);
-                setError('You didn’t allow notifications, so they stay off.');
-
-                return;
-            }
-
-            router.post(DEVICES_URL, browser, {
-                ...inBackground,
-                ...ifOffline(setError),
-                onError: (errors) => setError(errors.endpoint ?? FAILED),
-                onFinish: () => setBusy(false),
-            });
-        } catch {
-            setBusy(false);
-            setError(FAILED);
-        }
-    }
 
     function remove(id: number) {
         setError(undefined);
@@ -124,7 +95,7 @@ function Devices({ pushKey, pushDevices, thisDevice }: NotificationsProps) {
             )}
             {thisDevice === null &&
                 (support === 'ready' ? (
-                    <Button disabled={busy} onClick={turnOn}>
+                    <Button disabled={isBusy} onClick={() => turnOn(pushKey)}>
                         Turn on in this browser
                     </Button>
                 ) : (

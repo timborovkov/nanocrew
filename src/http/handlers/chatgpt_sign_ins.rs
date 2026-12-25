@@ -4,8 +4,9 @@ use laravel::session::Session;
 
 use crate::actions::chatgpt;
 use crate::actions::devices::Login;
+use crate::actions::welcome::Step;
 use crate::app::host_of;
-use crate::http::handlers::model_connections;
+use crate::http::handlers::{model_connections, welcome};
 use crate::models::{ModelConnection, ModelConnectionPolicy, Provider, User};
 use crate::services::chatgpt::{self as openai, Attempt, Callback};
 use crate::services::providers::Refusal;
@@ -17,6 +18,9 @@ pub const REFUSAL: &str = "chatgpt_refusal";
 pub struct SignIn {
     /// The connection to sign in to again.
     pub connection: Option<u64>,
+    /// Whether the link is on the welcome. One that opens a new tab doesn't say where it was.
+    #[default]
+    pub welcome: bool,
 }
 
 #[laravel::input]
@@ -50,7 +54,8 @@ pub async fn create(
     // An account that can't be read any more is added to its connection like a new one...
     let account = connection.as_ref().and_then(chatgpt::open);
     let again = connection.as_ref().map(|connection| connection.id);
-    let attempt = Attempt::new(local_port(&request), again, account.as_ref());
+    let mut attempt = Attempt::new(local_port(&request), again, account.as_ref());
+    attempt.from_welcome = input.welcome || welcome::is_from(request.headers());
     let url = attempt.url(&openai::host_id(), account.as_ref())?;
 
     chatgpt::begin(&user, &Login::of(&session), &attempt).await?;
@@ -63,7 +68,6 @@ pub async fn show(user: Option<Authenticated<User>>, session: Session, request: 
     let address = request.full_url();
     let callback = Callback::read(&address);
 
-    let page = redirect!(model_connections::index);
     let waiting = match user {
         Some(Authenticated(user)) => chatgpt::waiting(&user, &Login::of(&session), &callback)
             .await?
@@ -71,6 +75,7 @@ pub async fn show(user: Option<Authenticated<User>>, session: Session, request: 
         None => None,
     };
 
+    let page = back(waiting.as_ref().is_some_and(|(_, attempt)| attempt.from_welcome));
     let result = match waiting {
         Some((user, attempt)) if chatgpt::claim(&user, &Login::of(&session), &attempt).await? => {
             chatgpt::finish(user, Login::of(&session), attempt, callback).await?
@@ -108,11 +113,17 @@ pub async fn store(
         return Err(model_connections::refused(Refusal::address(openai::START_AGAIN)));
     }
 
+    let page = back(attempt.from_welcome);
     chatgpt::finish(user, Login::of(&session), attempt, callback)
         .await?
         .map_err(model_connections::refused)?;
 
-    Ok(redirect!(model_connections::index))
+    Ok(page)
+}
+
+/// Where a sign-in began, and so where it ends.
+fn back(from_welcome: bool) -> Redirect {
+    welcome::back(from_welcome, Step::Model, redirect!(model_connections::index))
 }
 
 /// Whether ChatGPT can send this browser straight back here.

@@ -30,6 +30,19 @@ async fn the_manifest_has_what_browsers_ask_for(app: Application) -> laravel::Re
             .assert_header("cache-control", "public, max-age=86400");
     }
 
+    // What Android shows before someone installs it...
+    let screenshots = manifest["screenshots"].as_array().expect("screenshots");
+    let shapes: Vec<_> = screenshots.iter().map(|shot| &shot["form_factor"]).collect();
+    assert_eq!(shapes, ["narrow", "wide"]);
+
+    for screenshot in screenshots {
+        app.get(screenshot["src"].as_str().expect("an address"))
+            .await
+            .assert_ok()
+            .assert_header("content-type", "image/jpeg")
+            .assert_header("cache-control", "public, max-age=86400");
+    }
+
     Ok(())
 }
 

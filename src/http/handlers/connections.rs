@@ -1,3 +1,4 @@
+use axum::http::HeaderMap;
 use laravel::http::Response;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
@@ -6,8 +7,10 @@ use laravel::validation::{InvalidInput, Sometimes};
 use crate::actions::connections::{self, NewServer};
 use crate::actions::devices::Login;
 use crate::actions::sign_ins::{self, Purpose};
+use crate::actions::welcome::Step;
 use crate::actions::{connection_names, managed_apps, registered_apps, spaces};
 use crate::http::handlers::connection_sign_ins::{self, read_client, read_secret};
+use crate::http::handlers::welcome;
 use crate::models::{McpServer, McpServerPolicy, ServerKind, SignIn, User};
 use crate::services::apps::APPS;
 use crate::services::mcp::{Credential, Failure, read_header_name};
@@ -88,6 +91,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(wanted): Quer
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     session: Session,
+    headers: HeaderMap,
     Valid(input): Valid<NewConnection>,
 ) -> laravel::Result<Response> {
     let address = connections::read_address(user.id, &input.address)
@@ -103,6 +107,7 @@ pub async fn store(
         let purpose = Purpose::Add {
             name,
             nano_ids: input.nano_ids,
+            from_welcome: welcome::is_from(&headers),
         };
         let client = read_client(input.client_id, input.client_secret)?;
 
@@ -130,7 +135,19 @@ pub async fn store(
     };
     let server = connections::add(&user, &Login::of(&session), new, Ok(&line)).await?;
 
-    Ok(redirect!(show, &server).into_response())
+    Ok(added(&server, welcome::is_from(&headers)).into_response())
+}
+
+/// Where people go once something is connected: its own page, or back to the welcome.
+pub fn added(server: &McpServer, from_welcome: bool) -> Redirect {
+    welcome::back(from_welcome, Step::Apps, redirect!(show, server))
+}
+
+/// Where a sign-in ends that didn't work out.
+pub fn not_added(purpose: Option<&Purpose>) -> Redirect {
+    let from_welcome = matches!(purpose, Some(Purpose::Add { from_welcome: true, .. }));
+
+    welcome::back(from_welcome, Step::Apps, redirect!(index))
 }
 
 #[laravel::query]

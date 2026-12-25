@@ -89,3 +89,4 @@ pub mod waiting;
 pub mod web_pages;
 pub mod web_search;
 pub mod webhooks;
+pub mod welcome;

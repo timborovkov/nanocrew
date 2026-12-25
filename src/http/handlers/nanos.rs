@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 
-use laravel::http::UploadedFile;
+use laravel::http::{Response, UploadedFile};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::task;
 use laravel::validation::{Sometimes, invalid};
 
-use super::nano_pictures;
+use super::{nano_pictures, welcome};
 use crate::actions::devices::Login;
 use crate::actions::nanos::{Edit, Profile};
 use crate::actions::{self, page_lists, pages, spaces};
@@ -84,10 +84,15 @@ pub struct DeleteNano {
     pub keep_memory: Option<bool>,
 }
 
-/// The crew itself is a shared prop, because the sidebar shows it on every page.
+/// The crew itself is a shared prop, because the sidebar shows it on every page. Someone new gets the
+/// welcome first.
 #[laravel::auth::page(home)]
-pub async fn index() -> laravel::Result<Page> {
-    Ok(inertia::render("Nanos/Index", props! {}))
+pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
+    if user.welcomed_at.is_none() {
+        return Ok(redirect!(welcome::show).into_response());
+    }
+
+    Ok(inertia::render("Nanos/Index", props! {}).into_response())
 }
 
 pub async fn create() -> laravel::Result<Page> {
@@ -126,6 +131,8 @@ pub async fn store(
             if let Some(photo) = photo {
                 actions::nanos::set_picture(&nano, photo).await?;
             }
+
+            actions::welcome::end(&user).await?;
 
             Ok(nano)
         })

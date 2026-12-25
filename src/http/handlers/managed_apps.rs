@@ -1,3 +1,4 @@
+use axum::http::HeaderMap;
 use laravel::http::Response;
 use laravel::inertia;
 use laravel::prelude::*;
@@ -11,6 +12,7 @@ use crate::actions::managed_apps::{self, Failed, Finished};
 use crate::actions::sign_ins::Purpose;
 use crate::http::handlers::connection_sign_ins::{check_again, is_at_home};
 use crate::http::handlers::connections::{self as pages, NAME_IS_TAKEN, refused};
+use crate::http::handlers::welcome;
 use crate::models::{InstallPolicy, McpServer, McpServerPolicy, ServerKind, SignIn, User};
 use crate::services::composio::is_id;
 
@@ -64,6 +66,7 @@ pub async fn destroy(Authenticated(user): Authenticated<User>) -> laravel::Resul
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     session: Session,
+    headers: HeaderMap,
     Valid(input): Valid<NewManagedApp>,
 ) -> laravel::Result<Response> {
     if !is_id(&input.app) {
@@ -77,6 +80,7 @@ pub async fn store(
     let purpose = Purpose::Add {
         name: input.name,
         nano_ids: input.nano_ids,
+        from_welcome: welcome::is_from(&headers),
     };
 
     send_away(&session, &user, &input.app, purpose).await
@@ -121,6 +125,8 @@ pub async fn show(
         Err(Failed { problem, purpose }) => {
             inertia::flash("problem", problem)?;
 
+            let page = pages::not_added(purpose.as_ref());
+
             // So a second try starts with the same choice...
             if let Some(Purpose::Add {
                 nano_ids: Some(nano_ids),
@@ -130,15 +136,19 @@ pub async fn show(
                 inertia::flash("nano_ids", nano_ids)?;
             }
 
-            return Ok(redirect!(pages::index).into_response());
+            return Ok(page.into_response());
         }
     };
 
     match finished.purpose.clone() {
-        Purpose::Add { name, nano_ids } => {
+        Purpose::Add {
+            name,
+            nano_ids,
+            from_welcome,
+        } => {
             let server = add(&user, &session, finished, name, nano_ids).await?;
 
-            Ok(redirect!(pages::show, &server).into_response())
+            Ok(pages::added(&server, from_welcome).into_response())
         }
         Purpose::Again { server_id } => {
             // Removed while its owner was away, so nobody needs the new sign-in...

@@ -43,7 +43,7 @@ if (guardGoingBack()) {
                 return undefined;
             }
 
-            if (name === 'Pages/Show') {
+            if (name === 'Pages/Show' || name === 'Welcome') {
                 return PageLayout;
             }
 

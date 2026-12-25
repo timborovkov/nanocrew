@@ -71,6 +71,8 @@ bun run pictures
 
 It needs Chrome, or another browser built on it whose path is in `BUN_CHROME_PATH`. It starts a Nanocrew of its own in a new folder, with a stand-in for the model, and deletes it at the end. It never touches your database, and doesn't read your `.env`. The story is in [`docs/images/make/story.ts`](images/make/story.ts). Look at every picture before you commit it.
 
+It also makes the two pictures in `public/icons/` that Android and Chrome show when they ask whether to install the app. `bun docs/images/make/screenshots.ts` makes only those, from the pictures that are there.
+
 ## Find your way
 
 [AGENTS.md](../AGENTS.md) has the rules every change keeps to, for people and for coding agents. [How it works inside](architecture.md) explains them, and [DESIGN.md](../DESIGN.md) how screens look. [CONTRIBUTING.md](../CONTRIBUTING.md) says how to send a change.

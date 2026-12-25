@@ -280,6 +280,8 @@ const LIVE_PROPS = [
     'spaces',
     'nanos',
     'crew',
+    'setup',
+    'wasAnswered',
     'groups',
     'archived',
     'chat',

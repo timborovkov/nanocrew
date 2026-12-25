@@ -118,6 +118,27 @@ fn push_service(answers: &[u16]) -> (client::HttpFake, Arc<Mutex<Vec<Request>>>)
 }
 
 #[laravel::test]
+async fn a_browser_goes_back_to_the_page_it_was_on(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    for (from, to) in [
+        (Some("/welcome/nano"), "/welcome/nano"),
+        (Some("/settings/general"), "/settings/general"),
+        (Some("https://evil.test/page"), "/"),
+        (None, "/settings/general"),
+    ] {
+        let sent = app.post("/settings/notifications/devices").acting_as(&user);
+        let sent = match from {
+            Some(from) => sent.from(from),
+            None => sent,
+        };
+        sent.json(browser(ENDPOINT)).await.assert_redirect_to(to);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_long_task_that_is_done_reaches_the_browser(app: Application) -> laravel::Result<()> {
     let (_push, requests) = push_service(&[]);
     let _model = NanoAgent::fake()

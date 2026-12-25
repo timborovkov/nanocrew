@@ -65,6 +65,11 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /logout", SignedIn),
     ("POST /invite/join", SignedIn),
     ("GET /", SignedIn),
+    ("GET /welcome", SignedIn),
+    ("GET /welcome/{step}", SignedIn),
+    ("DELETE /welcome", SignedIn),
+    ("POST /welcome/model-test", SignedIn),
+    ("DELETE /setup", SignedIn),
     ("GET /share", SignedIn),
     ("GET /nanos/new", SignedIn),
     ("POST /nanos", SignedIn),
@@ -780,6 +785,7 @@ impl World {
             .replace("{reading}/{piece}", &format!("{}/0", self.reading))
             .replace("{reading}", &self.reading)
             .replace("{place}", "railway")
+            .replace("{step}", "apps")
             .replace("{chat_app}", "slack")
             .replace("{backup}", "nanocrew-0.1.0-20261230-030000.tar")
             .replace("starters/{name}", "starters/weekly-report");

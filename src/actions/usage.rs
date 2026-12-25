@@ -34,7 +34,8 @@ const KEEP_TRYING_DAYS: i64 = 14;
 pub struct Meter {
     /// Whose use it is, which isn't always the nano's owner.
     pub person: Person,
-    pub nano_id: u64,
+    /// The nano it's for, if there's one.
+    pub nano_id: Option<u64>,
     pub nano_name: String,
     pub purpose: Purpose,
     /// The connection it goes through, unless it's the server's own key.
@@ -55,7 +56,7 @@ impl Meter {
                     None => chosen_model::main_server_provider(),
                 };
 
-                if let Some(hold) = spending::before_asking(meter.person, Some(meter.nano_id), provider).await? {
+                if let Some(hold) = spending::before_asking(meter.person, meter.nano_id, provider).await? {
                     return Err(RunFailure::held(&hold).into());
                 }
 
@@ -85,7 +86,7 @@ impl Meter {
 
             create!(UsageRecord {
                 user_id: self.person.id(),
-                nano_id: Some(self.nano_id),
+                nano_id: self.nano_id,
                 nano_name: self.nano_name,
                 connection_id: self.connection.map(|(id, _)| id),
                 provider: provider,
@@ -226,6 +227,15 @@ impl Range {
             Self::ThisMonth => Some(today.first_of_month()),
             Self::All => None,
         }
+    }
+}
+
+/// What to call something that asked a model for no nano in particular.
+fn without_a_nano(purpose: Purpose) -> &'static str {
+    match purpose {
+        Purpose::Speak => "Reading aloud",
+        Purpose::Test => "Trying out a model",
+        _ => "Dictation",
     }
 }
 
@@ -393,13 +403,7 @@ pub async fn report(user: &User, selection: Selection) -> laravel::Result<Report
         .collect();
     let name = |row: &Row| {
         let Some(id) = row.nano_id else {
-            let what = if row.purpose == Purpose::Speak {
-                "Reading aloud"
-            } else {
-                "Dictation"
-            };
-
-            return what.to_owned();
+            return without_a_nano(row.purpose).to_owned();
         };
 
         match names.get(&id) {
@@ -414,7 +418,7 @@ pub async fn report(user: &User, selection: Selection) -> laravel::Result<Report
     let mut totals = Figures::default();
     let mut days: BTreeMap<Date, Figures> = BTreeMap::new();
     let mut models: BTreeMap<String, ModelUsage> = BTreeMap::new();
-    let mut nanos: BTreeMap<(Option<u64>, bool), NanoUsage> = BTreeMap::new();
+    let mut nanos: BTreeMap<(Option<u64>, Option<&str>), NanoUsage> = BTreeMap::new();
     // What each of them used of each model...
     let mut shares: BTreeMap<_, BTreeMap<String, Figures>> = BTreeMap::new();
 
@@ -447,7 +451,8 @@ pub async fn report(user: &User, selection: Selection) -> laravel::Result<Report
             })
             .figures
             .add(row);
-        let user = (row.nano_id, row.nano_id.is_none() && row.purpose == Purpose::Speak);
+        let what = row.nano_id.is_none().then(|| without_a_nano(row.purpose));
+        let user = (row.nano_id, what);
         nanos
             .entry(user)
             .or_insert_with(|| NanoUsage {

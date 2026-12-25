@@ -1,12 +1,14 @@
 # Connect a model
 
-Nanos think with a model from a provider you choose. Connect one in Settings, under Models: Anthropic, OpenAI, OpenRouter, Gemini, xAI, or any server that works like OpenAI's, such as Ollama. Then pick a model for all your nanos, or one for each.
+Nanos think with a model from a provider you choose. Nanocrew asks for one after you sign up, and you can connect more in Settings, under Models: Anthropic, OpenAI, OpenRouter, Gemini, xAI, or any server that works like OpenAI's, such as Ollama. Then pick a model for all your nanos, or one for each.
+
+While you're setting up, **Try it** asks the model one short question, so you know that it answers. Your provider may charge a tiny amount for that.
 
 Everyone connects their own. A key is only used for the work of the person it belongs to.
 
 ## A ChatGPT plan
 
-With a Go, Plus, Pro or Business plan you don't need a key. Choose ChatGPT plan under Add provider and sign in. This uses OpenAI's [sign-in for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source), which is a preview.
+With a Go, Plus, Pro or Business plan you don't need a key. Choose ChatGPT plan among the providers and sign in. This uses OpenAI's [sign-in for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source), which is a preview.
 
 OpenAI only sends you back to `127.0.0.1`. So if Nanocrew runs on another machine, your browser ends up at a page that can't load. Copy that page's address into Nanocrew to finish.
 

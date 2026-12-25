@@ -1,3 +1,4 @@
+use axum::http::HeaderMap;
 use laravel::prelude::*;
 
 use crate::actions::{chatgpt, models};
@@ -8,6 +9,7 @@ use crate::models::{ModelConnection, ModelConnectionPolicy, Provider, User};
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     model_connection: ModelConnection,
+    headers: HeaderMap,
 ) -> laravel::Result<Redirect> {
     user.authorize(ModelConnectionPolicy::manage, &model_connection).await?;
 
@@ -21,5 +23,5 @@ pub async fn store(
 
     models::refresh(&model_connection, connected.models).await?;
 
-    Ok(redirect!(model_connections::index))
+    Ok(model_connections::back(&headers))
 }
