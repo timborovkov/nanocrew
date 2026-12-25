@@ -1076,7 +1076,7 @@ export interface Figures {
     characters: number;
 }
 
-export type UsageRange = 'today' | 'week' | 'month' | 'all';
+export type UsageRange = 'week' | 'month' | 'this_month' | 'all';
 
 export interface UsageChoice {
     value: string;
@@ -1094,7 +1094,8 @@ export interface UsageReport {
     /** Only the days with something on them. */
     days: (Figures & { date: string })[];
     models: (Figures & { key: string; model: string; provider: string; on_plan: boolean })[];
-    nanos: (Figures & { id: number | null; name: string })[];
+    /** Each with its models, the one it used most first. */
+    nanos: (Figures & { id: number | null; name: string; models: string[] })[];
     nano_choices: UsageChoice[];
     model_choices: UsageChoice[];
 }

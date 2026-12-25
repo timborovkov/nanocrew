@@ -1,5 +1,6 @@
 //! What nanos used, and what that costs.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
@@ -205,10 +206,12 @@ async fn price(records: Vec<UsageRecord>, prices: &Prices) -> laravel::Result<()
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, serde::Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum Range {
-    Today,
     Week,
-    #[default]
+    /// The last 30 days.
     Month,
+    /// Since the first, like a spending limit.
+    #[default]
+    ThisMonth,
     All,
 }
 
@@ -218,9 +221,9 @@ impl Range {
         let today = today();
 
         match self {
-            Self::Today => Some(today),
             Self::Week => Some(today - 6.days()),
             Self::Month => Some(today - 29.days()),
+            Self::ThisMonth => Some(today.first_of_month()),
             Self::All => None,
         }
     }
@@ -279,6 +282,8 @@ pub struct NanoUsage {
     /// Empty for dictating and reading aloud, which are for no nano in particular.
     pub id: Option<u64>,
     pub name: String,
+    /// The one it used most first.
+    pub models: Vec<String>,
     #[serde(flatten)]
     pub figures: Figures,
 }
@@ -358,8 +363,14 @@ impl Figures {
         }
     }
 
-    fn tokens(&self) -> i64 {
-        self.input_tokens + self.output_tokens
+    /// Most first: by what it cost, and by tokens and calls where that isn't known.
+    fn compare(&self, other: &Self) -> Ordering {
+        let size = |figures: &Self| (figures.input_tokens + figures.output_tokens, figures.calls);
+
+        other
+            .cost
+            .total_cmp(&self.cost)
+            .then_with(|| size(other).cmp(&size(self)))
     }
 }
 
@@ -404,6 +415,8 @@ pub async fn report(user: &User, selection: Selection) -> laravel::Result<Report
     let mut days: BTreeMap<Date, Figures> = BTreeMap::new();
     let mut models: BTreeMap<String, ModelUsage> = BTreeMap::new();
     let mut nanos: BTreeMap<(Option<u64>, bool), NanoUsage> = BTreeMap::new();
+    // What each of them used of each model...
+    let mut shares: BTreeMap<_, BTreeMap<String, Figures>> = BTreeMap::new();
 
     for row in &rows {
         let key = row.model_key();
@@ -434,21 +447,38 @@ pub async fn report(user: &User, selection: Selection) -> laravel::Result<Report
             })
             .figures
             .add(row);
+        let user = (row.nano_id, row.nano_id.is_none() && row.purpose == Purpose::Speak);
         nanos
-            .entry((row.nano_id, row.nano_id.is_none() && row.purpose == Purpose::Speak))
+            .entry(user)
             .or_insert_with(|| NanoUsage {
                 id: row.nano_id,
                 name: name(row),
+                models: Vec::new(),
                 figures: Figures::default(),
             })
             .figures
             .add(row);
+        shares
+            .entry(user)
+            .or_default()
+            .entry(row.model.clone())
+            .or_default()
+            .add(row);
     }
 
     let mut models: Vec<_> = models.into_values().collect();
+    for (user, share) in shares {
+        let mut share: Vec<_> = share.into_iter().collect();
+        share.sort_by(|(_, one), (_, other)| one.compare(other));
+
+        if let Some(nano) = nanos.get_mut(&user) {
+            nano.models = share.into_iter().map(|(model, _)| model).collect();
+        }
+    }
+
     let mut nanos: Vec<_> = nanos.into_values().collect();
-    models.sort_by_key(|model| std::cmp::Reverse(model.figures.tokens()));
-    nanos.sort_by_key(|nano| std::cmp::Reverse(nano.figures.tokens()));
+    models.sort_by(|one, other| one.figures.compare(&other.figures));
+    nanos.sort_by(|one, other| one.figures.compare(&other.figures));
 
     Ok(Report {
         range: selection.range,

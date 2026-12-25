@@ -4,7 +4,7 @@ use laravel::session::Session;
 use laravel::validation::InvalidInput;
 
 use crate::actions::devices::Login;
-use crate::actions::models;
+use crate::actions::{models, usage};
 use crate::http::handlers::chatgpt_sign_ins;
 use crate::models::{ModelConnection, ModelConnectionPolicy, Provider, User};
 use crate::services::providers::{Access, Connected, Refusal};
@@ -42,6 +42,10 @@ pub async fn index(
             connections => connections,
             chatGptReturnsHere => chatgpt_sign_ins::returns_here(&request),
             chatGptRefusal => session.get::<String>(chatgpt_sign_ins::REFUSAL),
+            plans => inertia::lazy(async move || usage::plans(user_id).await),
+            keys => inertia::lazy(async move || usage::limited_keys(user_id).await),
+            // Asks the provider, so the page doesn't wait for it...
+            allowances => inertia::defer(async move || usage::allowances(user_id).await),
             modelGroups => inertia::optional(async move || models::groups(user_id).await),
         },
     ))

@@ -23,7 +23,7 @@ export default function Limits({ plans, keys, allowances }: LimitsProps) {
     return (
         <section aria-labelledby="limits" className="space-y-3">
             <h2 id="limits" className="text-heading3 font-medium">
-                Limits
+                What’s left
             </h2>
             {plans.map((plan) => (
                 <Card key={plan.id} title="ChatGPT plan" detail={plan.account}>
