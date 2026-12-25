@@ -97,7 +97,7 @@ canvas.drawString(100, 700, 'Sold 7')
 canvas.save()
 print(pandas.read_excel('sales.xlsx').sold.sum(), pypdf.PdfReader('sales.pdf').pages[0].extract_text().strip())
 END
-        python3 report.py && file --brief --mime-type sales.png && pdftotext sales.pdf - | head -1";
+        python report.py && file --brief --mime-type sales.png && pdftotext sales.pdf - | head -1";
 
     let sandbox = Sandbox::docker(config(&computer_image(), "512m", 60));
     let name = new_name();
@@ -109,6 +109,7 @@ END
             "git init --quiet app && cd app && npm init --yes >/dev/null && git add . \
              && node -p 'require(\"./package.json\").name' && git status --short \
              && command -v curl jq rg sqlite3 unzip nano rustup >/dev/null \
+             && fc-list | grep -q NotoColorEmoji \
              && gh --version >/dev/null && bun --version >/dev/null && nvm --version >/dev/null \
              && echo 'int main() { return 0; }' >main.cc && g++ main.cc && ./a.out",
         )

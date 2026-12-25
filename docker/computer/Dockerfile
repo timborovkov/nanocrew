@@ -55,9 +55,9 @@ LABEL nanocrew.browser="1"
 
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
-        bzip2 ca-certificates chromium curl file fonts-dejavu-core fonts-liberation g++ \
+        bzip2 ca-certificates chromium curl file fonts-dejavu-core fonts-liberation fonts-noto-color-emoji g++ \
         git jq less libatomic1 libssl-dev make matchbox-window-manager nano openssh-client patch pkg-config \
-        poppler-utils procps python3 python3-bs4 \
+        poppler-utils procps python-is-python3 python3 python3-bs4 \
         python3-docx python3-httpx python3-lxml python3-matplotlib python3-numpy python3-openpyxl \
         python3-pandas python3-pil python3-pip python3-pypdf python3-pytest python3-reportlab \
         python3-requests python3-typing-extensions python3-venv python3-xlrd python3-xlsxwriter \
