@@ -1,14 +1,37 @@
 # Import from another app
 
-Bring your bots over from Grok Bot. Choose **Import** beside **New nano**.
+Bring your bots over from Grok Bot, OpenClaw, Hermes, or an assistant such as ChatGPT or Claude. Choose **Import** beside **New nano**, and then where they are now. You see every text that was found, and nothing is made before you press **Import**.
+
+## From Grok Bot
 
 1. **Ask one of your bots.** Copy the prompt and send it to any of your Grok Bots. It asks the other bots how they're set up, and writes everything into one `.zip`. The prompt tells it to change nothing and to leave out passwords and keys.
 2. **Bring what it made.** Choose the `.zip` or the files in it, or paste the bot's whole reply. Up to 20 files, 10 MB each. If a bot was too long for one file, choose all its parts together.
-3. **Choose what comes over.** You see every text in it, and nothing is made before you press Import.
+3. **Choose what comes over.**
+
+## From OpenClaw
+
+1. **Save its routines.** OpenClaw keeps them in a database that Nanocrew doesn't read. Run `openclaw automations list --all --json > ~/.openclaw/automations.json` while OpenClaw is running, to write them into the folder. Older versions have them in `cron/jobs.json`, which works without this.
+2. **Choose the `.openclaw` folder** in your home folder. It's hidden: on a Mac, press Cmd, Shift and the full stop in the window where you choose it.
+
+Every agent becomes a nano, also one that works outside of `.openclaw`, if you choose the folder that has both. Its instructions are its `SOUL.md` and `AGENTS.md`, and its memory is `USER.md`, `MEMORY.md` and the newest 30 daily notes. Notes in folders inside `memory` stay behind, and you're told how many. Files you never changed are left out. OpenClaw's own profiles, such as `.openclaw-work`, work the same way. If an agent's instructions mention files a nano doesn't have, such as `HEARTBEAT.md`, you're told which.
+
+## From Hermes
+
+Choose the `.hermes` folder in your home folder. Every profile becomes a nano, with its `SOUL.md`, its memory, its routines, and the skills that didn't come with Hermes.
+
+## Folders and backups
+
+When you choose a folder, only the files with instructions, memory, skills and routines are sent. Your browser leaves everything else on your computer, such as settings, keys and chats. Notes go whole, whatever is in them, and the server takes out what looks like a key or a password. If a skill has other files, such as scripts, or there are other texts right beside an agent's own, only their names are sent, so that you know what's missing. In a `.zip` or `.tar.gz`, a folder that's only a link to somewhere else stays behind too, and is named.
+
+You can also use a backup. Your browser opens a `.zip` itself and sends the same files as from a folder. A `.tar.gz` of up to 10 MB is sent whole, with the keys and chats in it. Nanocrew doesn't open those, and keeps nothing of them. If you'd rather not send them, or it's larger, unpack it and choose the folder.
+
+## From ChatGPT, Claude or another assistant
+
+Copy the prompt, send it to the assistant, and paste its whole reply. It writes down your instructions, what it remembers about you, and what it often does for you. An assistant can only tell what it can see, so check that nothing important is missing. If it had to stop in the middle, write "go on", and paste both replies one after the other.
 
 ## What becomes of it
 
-| In Grok Bot                           | Here                                                                                                   |
+| There                                 | Here                                                                                                   |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | Name, title, instructions             | A nano's name, role and instructions                                                                   |
 | Memories, and what it knows about you | The nano's own memory, up to 16,000 characters                                                         |

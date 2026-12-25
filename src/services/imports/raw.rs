@@ -20,6 +20,9 @@ pub struct Bot {
     pub files: Vec<String>,
     /// The names of fields that nothing here reads.
     pub unknown: Vec<String>,
+    /// What to say about it besides, in our own words.
+    pub to_do: Vec<String>,
+    pub left_out: Vec<String>,
 }
 
 #[derive(Clone, Default, Eq, Hash, PartialEq, Serialize)]
@@ -47,6 +50,8 @@ pub struct Start {
     /// In one word.
     pub trigger: String,
     pub cron: String,
+    /// How many minutes apart it runs, if that's how it's set.
+    pub minutes: Option<u32>,
     /// When it runs, in words.
     pub said: String,
     pub timezone: String,
@@ -83,6 +88,8 @@ impl Bot {
         self.apps.extend(part.apps);
         self.files.extend(part.files);
         self.unknown.extend(part.unknown);
+        self.to_do.extend(part.to_do);
+        self.left_out.extend(part.left_out);
     }
 }
 
