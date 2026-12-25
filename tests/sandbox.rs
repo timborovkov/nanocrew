@@ -109,13 +109,26 @@ END
             "git init --quiet app && cd app && npm init --yes >/dev/null && git add . \
              && node -p 'require(\"./package.json\").name' && git status --short \
              && command -v curl jq rg sqlite3 unzip nano rustup >/dev/null \
-             && fc-list | grep -q NotoColorEmoji \
              && gh --version >/dev/null && bun --version >/dev/null && nvm --version >/dev/null \
              && echo 'int main() { return 0; }' >main.cc && g++ main.cc && ./a.out",
         )
         .await?;
+    // Slides name fonts that nobody may ship, and text can be in any language...
+    let fonts = sandbox
+        .run(
+            &name,
+            "for font in Arial Helvetica 'Helvetica Neue' Calibri Cambria 'Segoe UI' Inter Roboto Lato; do \
+                 fc-match -f '%{family[0]}\\n' \"$font\"; done; \
+             for language in ru el ar he hi th ja ko zh-cn und-zsye; do \
+                 fc-list \":lang=$language\" | grep -q . || echo \"nothing for $language\"; done",
+        )
+        .await?;
     sandbox.destroy(&name).await?;
 
+    assert_eq!(
+        fonts.output,
+        "Liberation Sans\nNimbus Sans\nNimbus Sans\nCarlito\nCaladea\nOpen Sans\nInter\nRoboto\nLato\n"
+    );
     assert_eq!(
         (report.exit_code, report.output.as_str()),
         (Some(0), "Sales\n7 Sold 7\nimage/png\nSold 7\n")

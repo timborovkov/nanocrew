@@ -55,18 +55,22 @@ LABEL nanocrew.browser="1"
 
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
-        bzip2 ca-certificates chromium curl file fonts-dejavu-core fonts-liberation fonts-noto-color-emoji g++ \
+        bzip2 ca-certificates chromium curl file fonts-crosextra-caladea \
+        fonts-crosextra-carlito fonts-dejavu-core fonts-inter fonts-lato fonts-liberation fonts-noto-cjk \
+        fonts-noto-color-emoji fonts-noto-core fonts-open-sans fonts-roboto-unhinted g++ \
         git jq less libatomic1 libssl-dev make matchbox-window-manager nano openssh-client patch pkg-config \
-        poppler-utils procps python-is-python3 python3 python3-bs4 \
+        poppler-utils procps python3 python3-bs4 \
         python3-docx python3-httpx python3-lxml python3-matplotlib python3-numpy python3-openpyxl \
         python3-pandas python3-pil python3-pip python3-pypdf python3-pytest python3-reportlab \
         python3-requests python3-typing-extensions python3-venv python3-xlrd python3-xlsxwriter \
         python3-yaml ripgrep rsync rustup sqlite3 tigervnc-standalone-server tree unzip wget xvfb \
         xz-utils zip \
     && rm -rf /var/lib/apt/lists/* \
+    && ln -s python3 /usr/bin/python \
     && useradd --create-home --uid 1000 browser \
     && echo '{}' > /etc/agent-browser.json
 
+COPY --chmod=644 fonts.conf /etc/fonts/local.conf
 COPY --from=agent /agent-browser /usr/local/bin/agent-browser
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
@@ -133,7 +137,7 @@ RUN programs() { find / -xdev \( -path /proc -o -path /sys -o -path /tmp \) -pru
     && programs > /tmp/before \
     && apt-get update \
     && apt-get install --yes --no-install-recommends \
-        adwaita-icon-theme dbus-bin dbus-daemon dbus-session-bus-common fonts-crosextra-caladea fonts-crosextra-carlito \
+        adwaita-icon-theme dbus-bin dbus-daemon dbus-session-bus-common \
         libreoffice-calc libreoffice-gtk3 libreoffice-impress libreoffice-writer librsvg2-common mousepad ristretto \
         thunar xfce4-panel xfce4-settings xfce4-terminal xfdesktop4 xfwm4 \
     && rm -rf /var/lib/apt/lists/* \

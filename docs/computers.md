@@ -13,7 +13,7 @@ Each nano has a computer: a Docker container of its own, with a folder called `/
 It has:
 
 - **For code:** Git, the GitHub CLI, Python, Node.js, nvm for other versions of it, Bun, a C and C++ compiler, and rustup, which gets Rust when a nano first needs it
-- **For files:** libraries for Excel, Word, PowerPoint and PDF files, and for charts, and a font with emoji
+- **For files:** libraries for Excel, Word, PowerPoint and PDF files, and for charts, and fonts for most languages, emoji and slides
 - **For you and nanos:** the text editor `nano`, ripgrep, jq and SQLite
 
 Building larger projects takes more than the usual limits. Set `SANDBOX_MEMORY=2g` or more, and `SANDBOX_PROCESSES=512`.
