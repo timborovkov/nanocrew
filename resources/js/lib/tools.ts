@@ -1,3 +1,5 @@
+import { emailOf } from '@/lib/emails';
+import type { Email } from '@/lib/emails';
 import { countFiles } from '@/lib/files';
 import { languageOf } from '@/lib/highlight';
 import { withoutMarks } from '@/lib/markdown';
@@ -21,6 +23,8 @@ export interface ToolView {
     input?: string;
     /** What that is written in, if it's code. */
     inputLanguage?: string;
+    /** An email that it sends or saves. Everything else that it sends is in the `input` then. */
+    email?: Email;
     /** What came back. */
     output?: string;
     /** What that is written in, if it's code. */
@@ -58,6 +62,8 @@ const FOR_OTHERS: Record<string, string> = {
     split_off: 'Split off work',
 };
 
+const EMAILS = { send: 'Send an email', draft: 'Save a draft of an email' };
+
 /** Describe a tool call for the chat. A model writes the arguments, so they can be anything. */
 export function describeTool(
     use: ToolUse,
@@ -83,12 +89,18 @@ export function describeTool(
 
     if (service) {
         const returned = asText(result.result).trimEnd();
+        const email = emailOf(use.tool, use.arguments);
+        const inputs = readable(email?.rest ?? use.arguments);
 
         return {
-            title: `${service.name}: ${service.tool}`,
-            call: service.call,
+            title: email
+                ? `${EMAILS[email.does]} with ${service.name}`
+                : `${service.name}: ${service.tool}`,
+            // Its owner has to know the exact name of one they haven't looked at...
+            call: email && !service.review ? undefined : service.call,
             app: service.app,
-            input: [request ?? requestOf(use), readable(use.arguments)].filter(Boolean).join('\n'),
+            email,
+            input: [request ?? requestOf(use), inputs].filter(Boolean).join('\n'),
             output: reveal(returned || plain),
         };
     }

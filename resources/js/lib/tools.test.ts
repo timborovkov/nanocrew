@@ -123,6 +123,29 @@ describe('describeTool', () => {
         expect(describeTool(use('gone__create', {}), services).title).toBe('gone: Create');
     });
 
+    test('shows an email as one, with all that goes along', () => {
+        const mail = {
+            id: 1,
+            slug: 'mail',
+            name: 'Work mail',
+            app: 'gmail',
+            needs_sign_in: false,
+            to_review: {},
+        };
+        const input = { to: ['bo@example.org'], subject: 'Lunch', body: 'Hi', send_at: 'noon' };
+        const call = use('mail__send_email', input);
+        const view = describeTool(call, [mail]);
+
+        expect(view.title).toBe('Send an email with Work mail');
+        expect(view.call).toBeUndefined();
+        expect(view.email?.text).toBe('Hi');
+        expect(view.input).toBe('send_at: noon');
+
+        // Until its owner looked at the tool, they see its exact name...
+        const unseen = { ...mail, to_review: { mail__send_email: 'new' as const } };
+        expect(describeTool(call, [unseen]).call).toBe('mail__send_email');
+    });
+
     test('shows what a call asks of an API', () => {
         const input = (value: unknown, denied = false) =>
             describeTool({ ...use('pets__get_pet', { id: 7 }, value), denied }).input;
