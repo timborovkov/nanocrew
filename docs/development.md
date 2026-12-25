@@ -50,6 +50,22 @@ TEST_COMPUTER_IMAGE=nanocrew-desktop cargo test --test sandbox -- --include-igno
 
 The last line tests the desktop's image as an ordinary computer too.
 
+## Make a release
+
+1. Set the new version in `Cargo.toml`, and run `cargo check` so that `Cargo.lock` has it too.
+2. Add a heading with exactly that version to [`CHANGELOG.md`](../CHANGELOG.md), like `## 0.2.0`, and say what's new for whoever uses Nanocrew. If someone has to do something when they update, say that first.
+3. Merge that, and wait until CI passed on `main`.
+4. Tag that commit:
+
+    ```sh
+    git switch main && git pull
+    git tag v0.2.0 && git push origin v0.2.0
+    ```
+
+[The release workflow](../.github/workflows/release.yml) checks all of that, builds the image for both kinds of processor, and publishes it. Then it makes the release on GitHub, with what `CHANGELOG.md` says and the `compose.yaml` that [the install guide](install.md) downloads.
+
+A version like `0.2.0-beta.1` is a test. Nobody gets it without asking for it by name.
+
 ## Update the built-in search
 
 Each Tuesday, [a workflow](../.github/workflows/searxng.yml) looks for a SearXNG that has been out for five days, tries it, and opens a pull request. Search engines often refuse GitHub's servers, so search once yourself before you merge. To do the same by hand you need [uv](https://docs.astral.sh/uv/):

@@ -12,13 +12,13 @@ It helps to know:
 
 - what someone could do with it, and what they need for that
 - the steps to see it, on an install of your own
-- the commit you tried it on (`git rev-parse HEAD`)
+- the version you tried it on, or the commit if you built it yourself (`git rev-parse HEAD`)
 
 Only try it on your own install, and never with other people's data. Please give us time to fix it before you write about it.
 
 ## What's supported
 
-There's no release yet. Fixes go into the `main` branch, and nothing older gets them. So [update](docs/updates.md) before you report something.
+Only the [latest release](https://github.com/timborovkov/nanocrew/releases/latest) gets fixes, as a new release. So [update](docs/updates.md) before you report something.
 
 ## What we know already
 

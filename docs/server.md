@@ -7,13 +7,13 @@ You need a server with [Docker](https://docs.docker.com/engine/install/), and a 
 
 ## Set it up
 
-There's no release to download yet, so for now you need a copy of the repository, and build Nanocrew from it. That needs 4 GB of free memory and 15 GB of disk space, and takes about 10 minutes on four cores.
+Make a folder for Nanocrew, download its `compose.yaml`, and make a code that keeps strangers from signing up first:
 
 ```sh
-git clone https://github.com/timborovkov/nanocrew && cd nanocrew
+mkdir nanocrew && cd nanocrew
+curl --fail --location --remote-name https://github.com/timborovkov/nanocrew/releases/latest/download/compose.yaml
 touch .env && chmod 600 .env
 echo "SIGN_UP_CODE=$(head -c 16 /dev/urandom | base64)" >> .env
-printf 'COMPOSE_FILE=compose.yaml:compose.build.yaml\nCOMPOSE_PATH_SEPARATOR=:\n' >> .env
 ```
 
 Look into `.env`: there has to be a long code after `SIGN_UP_CODE=`. Then add your domain to that file, without anything after it, not even a `/`:
@@ -26,7 +26,7 @@ COMPOSE_PROFILES=https
 `COMPOSE_PROFILES=https` also starts [Caddy](https://caddyserver.com), which gets a certificate for that domain and renews it. Then start it:
 
 ```sh
-docker compose up --build --detach --wait
+docker compose up --detach --wait
 ```
 
 This only waits for Nanocrew, not for the certificate. If your domain doesn't open, `docker compose logs caddy` says why. Usually the domain doesn't point to this server yet, or a firewall blocks port 80 or 443.
@@ -35,7 +35,7 @@ Open your domain and sign up with the code from `.env`. With an `https://` addre
 
 Nanocrew itself is only published on `127.0.0.1`. Keep it that way: Docker opens the ports it publishes past firewalls like `ufw`.
 
-All other settings are in [Settings in `.env`](configure.md).
+All other settings are in [Settings in `.env`](configure.md). You can also [build Nanocrew yourself](install.md#build-it-yourself) instead of downloading its image.
 
 ## Your own proxy
 

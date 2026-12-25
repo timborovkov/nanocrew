@@ -1,6 +1,7 @@
 name: Release
 
-# Publishes the image that compose.yaml downloads. Nothing but a version tag starts it.
+# Publishes the image that compose.yaml downloads, and then a release with that file and what's new from
+# CHANGELOG.md. Nothing but a version tag starts it.
 on:
     push:
         tags: ['v[0-9]*.[0-9]*.[0-9]*']
@@ -74,6 +75,9 @@ jobs:
             - name: Check that the tag is the version in Cargo.toml
               run: grep --quiet --line-regexp --fixed-strings "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
 
+            - name: Check that CHANGELOG.md says what's new
+              run: grep --quiet --line-regexp --fixed-strings "## ${GITHUB_REF_NAME#v}" CHANGELOG.md
+
             - name: Build
               env:
                   SOURCE: ${{ github.server_url }}/${{ github.repository }}
@@ -110,6 +114,8 @@ jobs:
         timeout-minutes: 5
         permissions:
             packages: write
+        outputs:
+            newest: ${{ steps.newest.outputs.version }}
         steps:
             - name: Log in
               env:
@@ -156,3 +162,31 @@ jobs:
                   fi
 
                   docker buildx imagetools create "${tags[@]}" "$IMAGE:$version-amd64" "$IMAGE:$version-arm64"
+
+    release:
+        name: Write the release
+        needs: publish
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+            contents: write
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            # The guides download compose.yaml from the latest release, so only the newest version may be that.
+            - name: Publish it with compose.yaml
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  NEWEST: ${{ needs.publish.outputs.newest }}
+              run: |
+                  version="${GITHUB_REF_NAME#v}"
+                  awk -v heading="## $version" '$0 == heading { found = 1; next } /^## / { found = 0 } found' CHANGELOG.md > notes.md
+
+                  kind=(--latest=false)
+                  if [[ "$version" == "$NEWEST" ]]; then kind=(--latest); fi
+                  if [[ "$version" == *-* ]]; then kind+=(--prerelease); fi
+
+                  gh release create "$GITHUB_REF_NAME" compose.yaml --verify-tag \
+                      --title "Nanocrew $version" --notes-file notes.md "${kind[@]}"
