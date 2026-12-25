@@ -296,7 +296,7 @@ async fn download(
 ///
 /// The fields are YAML, but a skill only needs text from it. Anything else is skipped, and that's safe:
 /// nothing in there gives a skill more rights.
-fn read_manifest(text: &str) -> Option<(HashMap<String, String>, &str)> {
+pub fn read_manifest(text: &str) -> Option<(HashMap<String, String>, &str)> {
     let text = text.trim_start_matches('\u{feff}').trim_start();
     let (first, mut rest) = text.split_once('\n')?;
 
