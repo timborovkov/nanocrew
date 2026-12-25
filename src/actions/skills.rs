@@ -199,12 +199,14 @@ pub enum Author {
         /// Whether a stranger's words may have shaped it, and its owner didn't say yes to it.
         unchecked: bool,
     },
+    /// It comes from another app, so its owner still has to read it.
+    Import,
 }
 
 impl Author {
     fn nano_id(self) -> Option<u64> {
         match self {
-            Self::Owner => None,
+            Self::Owner | Self::Import => None,
             Self::Nano { id, .. } => Some(id),
         }
     }
@@ -215,6 +217,7 @@ impl Author {
         match self {
             Self::Owner => was && contents.has_hidden(),
             Self::Nano { unchecked, .. } => was || unchecked,
+            Self::Import => true,
         }
     }
 }
