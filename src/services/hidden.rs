@@ -50,6 +50,26 @@ pub fn has_hidden(text: &str) -> bool {
 
 /// Spell out what `has_hidden` finds, as the page does.
 pub fn reveal(text: &str) -> String {
+    replace(text, |char| format!("⟨U+{:04X}⟩", u32::from(char)))
+}
+
+/// Leave out what `has_hidden` finds.
+pub fn strip(text: &str) -> String {
+    let mut text = replace(text, |_| String::new());
+
+    // What was between two of them may have kept the second one in its place...
+    for _ in 0..10 {
+        if !has_hidden(&text) {
+            break;
+        }
+
+        text = replace(&text, |_| String::new());
+    }
+
+    text
+}
+
+fn replace(text: &str, by: impl Fn(char) -> String) -> String {
     let mut shown = String::with_capacity(text.len());
     let mut last = 0;
 
@@ -68,11 +88,7 @@ pub fn reveal(text: &str) -> String {
 
         if let Some(hidden) = hidden {
             shown.push_str(&text[last..hidden.start]);
-
-            for char in text[hidden.clone()].chars() {
-                shown.push_str(&format!("⟨U+{:04X}⟩", u32::from(char)));
-            }
-
+            shown.extend(text[hidden.clone()].chars().map(&by));
             last = hidden.end;
         }
     }
@@ -110,6 +126,7 @@ mod tests {
         for (text, revealed) in cases {
             assert_eq!(has_hidden(&text), text != revealed, "{revealed}");
             assert_eq!(reveal(&text), revealed);
+            assert!(!has_hidden(&strip(&text)), "{revealed}");
         }
     }
 

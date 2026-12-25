@@ -855,7 +855,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         if run.prompt_saved || deliveries::recognise(&nano, run).await? {
             begin().prompt(INTERRUPTED).meta(meta(run, Trigger::Recovery))
         } else {
-            deliver(begin(), run, &nano, progress).await?
+            deliver(begin(), run, &nano, progress, true).await?
         }
     };
 
@@ -909,7 +909,15 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             Err(error)
                 if RunFailure::may_be_an_image(&error) && deliveries::forget_unanswered_images(&nano).await? =>
             {
-                return Err(RunFailure::refused_image().into());
+                // A person can send something else. Between nanos, the file on its computer has to do...
+                if run.trigger == Trigger::Message || so_far.steps > 0 {
+                    return Err(RunFailure::refused_image().into());
+                }
+
+                laravel::report(error);
+                deliveries::take_back(&nano, run).await?;
+                prompt = deliver(begin(), run, &nano, progress, false).await?;
+                continue;
             }
             Err(error) => return Err(model.explain(error)),
             Ok(Outcome::NeedsApproval) => {}
@@ -957,12 +965,13 @@ fn steering(run: &Run, progress: &Progress) -> Option<Steering> {
     steering::takes_in(run).then(|| Steering::new(run, progress.announcer()))
 }
 
-/// Give the model the message a run is for, with its files.
+/// Give the model the message a run is for, with its files. Not every model can look at images.
 async fn deliver(
     agent: ForUser<NanoAgent>,
     run: &Run,
     nano: &Nano,
     progress: &Progress,
+    with_images: bool,
 ) -> laravel::Result<PendingPrompt<NanoAgent>> {
     // The owner is back, so the nano can read what it missed...
     if is_message(run) {
@@ -973,7 +982,13 @@ async fn deliver(
 
     deliveries::forget_older_images(nano).await?;
 
-    let delivery = Arc::new(Delivery::prepare(nano, run).await?);
+    let mut delivery = Delivery::prepare(nano, run).await?;
+
+    if !with_images {
+        delivery.drop_images();
+    }
+
+    let delivery = Arc::new(delivery);
     let prompt = delivery
         .attachments()
         .fold(agent.prompt(delivery.text()), PendingPrompt::attach)

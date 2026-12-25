@@ -6,9 +6,10 @@ use app::actions::nanos::open_conversation;
 use app::actions::{groups, invites, lists, members, spaces};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
-    ApprovalRule, Block, Can, Effect, FieldKind, IncomingMail, MailAccount, McpServer, Memory, ModelConnection, Nano,
-    Page, PagePicture, PageRevision, Provider, PushSubscription, RecordsPart, RecordsView, Routine, RuleKind, Run,
-    Screenshot, Skill, SpaceInvite, SpaceMember, TelegramAccount, Trigger, Upload, User, WaitingMail,
+    ApprovalRule, Block, Can, Effect, FieldKind, GroupMessage, IncomingMail, MailAccount, McpServer, Memory,
+    ModelConnection, Nano, Page, PagePicture, PageRevision, Provider, PushSubscription, RecordsPart, RecordsView,
+    Routine, RuleKind, Run, Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, TelegramAccount, Trigger, Upload,
+    User, WaitingMail,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -57,6 +58,9 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /", SignedIn),
     ("GET /nanos/new", SignedIn),
     ("POST /nanos", SignedIn),
+    ("GET /import", SignedIn),
+    ("POST /import/preview", SignedIn),
+    ("POST /import", SignedIn),
     ("GET /nanos/{nano}", Members),
     ("PATCH /nanos/{nano}", Members),
     ("POST /nanos/{nano}/messages", Members),
@@ -96,6 +100,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("PATCH /groups/{group}", Members),
     ("DELETE /groups/{group}", MakerOrOwners),
     ("POST /groups/{group}/messages", Members),
+    ("GET /groups/{group}/files/{shared_file}", Members),
     ("POST /groups/{group}/stop", Members),
     ("GET /groups/{group}/watch", Members),
     ("GET /pages/{page}", Members),
@@ -311,6 +316,24 @@ impl World {
             path: FILE,
         })
         .await?;
+        let given = create!(GroupMessage {
+            group_id: group.id,
+            nano_id: Some(nano.id),
+            author: Some(nano.name.clone()),
+            text: "Here",
+            recipients: Vec::<u64>::new(),
+        })
+        .await?;
+        let shared_file = create!(SharedFile {
+            group_message_id: Some(given.id),
+            source: "/workspace/a.txt",
+            folder: "shared/Pip-1",
+            name: "a.txt",
+            media_type: "text/plain",
+            size: 2_u64,
+            path: FILE,
+        })
+        .await?;
         let screenshot = create!(Screenshot {
             nano_id: nano.id,
             address: "https://news.example.com",
@@ -470,6 +493,7 @@ impl World {
             ids: vec![
                 ("{nano}", nano.id),
                 ("{group}", group.id),
+                ("{shared_file}", shared_file.id),
                 ("{upload}", upload.id),
                 ("{screenshot}", screenshot.id),
                 ("{page}", page.id),

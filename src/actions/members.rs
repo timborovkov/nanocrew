@@ -8,7 +8,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::delegation::{self, Aftermath};
-use crate::actions::{mail, nanos, push, routines, runs, spaces, telegram};
+use crate::actions::{mail, nanos, push, routines, runs, spaces, telegram, uploads};
 use crate::models::{
     Group, List, Memory, Nano, NanoChoice, Person, Role, Routine, Space, SpaceInvite, SpaceMember, User,
 };
@@ -257,18 +257,25 @@ pub async fn clear_deleted(runner: Inject<Runner>, sandbox: Inject<Sandbox>) -> 
             }
         }
 
-        db::transaction(async |_tx| {
+        let groups = Group::query().filter(Group::space_id.eq(space.id));
+        let groups: Vec<u64> = groups.pluck(Group::id).await?;
+
+        let is_gone = db::transaction(async |_tx| {
             if !nanos_in(space.id).await?.is_empty() {
-                return Ok(());
+                return Ok(false);
             }
 
             Group::query().filter(Group::space_id.eq(space.id)).delete().await?;
             Memory::query().filter(Memory::space_id.eq(space.id)).delete().await?;
             Space::query().filter(Space::id.eq(space.id)).delete().await?;
 
-            Ok(())
+            Ok(true)
         })
         .await?;
+
+        for group_id in groups.into_iter().filter(|_| is_gone) {
+            uploads::remove_group(group_id).await?;
+        }
     }
 
     Ok(())

@@ -2802,6 +2802,7 @@ dependencies = [
  "base64 0.23.1",
  "cronexpr",
  "encoding_rs",
+ "flate2",
  "futures-util",
  "hickory-resolver",
  "hmac",

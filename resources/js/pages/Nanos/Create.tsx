@@ -1,4 +1,4 @@
-import { Head, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, useForm, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
@@ -7,6 +7,7 @@ import Glyph from '@/components/Glyph';
 import LookPicker from '@/components/LookPicker';
 import PageHeader from '@/components/PageHeader';
 import { Button } from '@/components/ui/button';
+import { buttonVariants } from '@/components/ui/button-variants';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Textarea } from '@/components/ui/textarea';
@@ -34,7 +35,10 @@ export default function Create() {
         <div className="flex h-full flex-col">
             <Head title="New nano" />
             <PageHeader>
-                <h1 className="text-heading3 font-medium">New nano</h1>
+                <h1 className="flex-1 text-heading3 font-medium">New nano</h1>
+                <Link href="/import" className={buttonVariants({ variant: 'ghost' })}>
+                    Import instead
+                </Link>
             </PageHeader>
             <div className="min-h-0 flex-1 overflow-y-auto p-5 md:p-8">
                 <form autoComplete="off" onSubmit={create} className="mx-auto max-w-lg space-y-5">

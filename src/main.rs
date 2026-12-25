@@ -32,7 +32,7 @@ fn main() -> ExitCode {
             // The system lets go of it when the process ends...
             std::mem::forget(lock);
 
-            ai::warn_if_undecided();
+            ai::warn_without_model();
 
             // Only a warning, so it never keeps the server from starting...
             if let Err(error) = registrations::warn_if_unclaimed().await {

@@ -187,7 +187,7 @@ impl ChatId {
 }
 
 /// What asked for a run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum Trigger {
     /// The owner wrote a message.

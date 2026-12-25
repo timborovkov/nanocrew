@@ -6,7 +6,8 @@ use laravel::storage::{self, Disk, FileResponse};
 use laravel::stream::StreamExt;
 use serde::Serialize;
 
-use crate::models::{Nano, Run, Upload};
+use crate::actions::shared_files;
+use crate::models::{Nano, Run, SharedFile, Upload};
 
 /// The disk that nothing on the web can reach, except through `serve`.
 const DISK: &str = "local";
@@ -19,17 +20,17 @@ const MAX_NAME_BYTES: usize = 200;
 /// Longer than any message takes to be saved after its files are.
 const ORPHAN_AGE: Duration = Duration::from_hours(1);
 
-/// How much one nano's files may take up together.
+/// How much the files that people send one nano may take up together.
 const MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
 
 const BINARY: &str = "application/octet-stream";
 
 /// A file on disk that no message has yet.
 pub struct Kept {
-    name: String,
-    media_type: String,
-    size: u64,
-    path: String,
+    pub(super) name: String,
+    pub(super) media_type: String,
+    pub(super) size: u64,
+    pub(super) path: String,
 }
 
 /// A file, as a chat shows it.
@@ -39,6 +40,8 @@ pub struct Sent {
     pub name: String,
     pub size: u64,
     pub image: bool,
+    /// Where someone gets it, unless it's no longer kept.
+    pub href: Option<String>,
 }
 
 impl From<&Upload> for Sent {
@@ -48,6 +51,51 @@ impl From<&Upload> for Sent {
             name: upload.name.clone(),
             size: upload.size,
             image: upload.is_image(),
+            href: (!upload.path.is_empty()).then(|| format!("/nanos/{}/uploads/{}", upload.nano_id, upload.id)),
+        }
+    }
+}
+
+/// A file on disk that came with a message, or was given to a group.
+pub struct Stored {
+    pub name: String,
+    pub media_type: String,
+    pub size: u64,
+    path: String,
+    pub workspace_path: String,
+    pub is_image: bool,
+    /// Whether another nano gave it.
+    pub is_shared: bool,
+    /// The message in a group that it came with.
+    pub group_message_id: Option<u64>,
+}
+
+impl From<&Upload> for Stored {
+    fn from(upload: &Upload) -> Self {
+        Self {
+            name: upload.name.clone(),
+            media_type: upload.media_type.clone(),
+            size: upload.size,
+            path: upload.path.clone(),
+            workspace_path: upload.workspace_path(),
+            is_image: upload.is_image(),
+            is_shared: upload.folder.is_some(),
+            group_message_id: None,
+        }
+    }
+}
+
+impl From<&SharedFile> for Stored {
+    fn from(file: &SharedFile) -> Self {
+        Self {
+            name: file.name.clone(),
+            media_type: file.media_type.clone(),
+            size: file.size,
+            path: file.path.clone(),
+            workspace_path: file.workspace_path(),
+            is_image: file.is_image(),
+            is_shared: true,
+            group_message_id: file.group_message_id,
         }
     }
 }
@@ -58,20 +106,28 @@ pub async fn fit(nano: &Nano, files: &[UploadedFile]) -> laravel::Result<bool> {
 }
 
 pub async fn has_room(nano: &Nano, new: u64) -> laravel::Result<bool> {
-    let kept = Upload::query().filter(Upload::nano_id.eq(nano.id)).get().await?;
+    let kept = Upload::query()
+        .filter(Upload::nano_id.eq(nano.id))
+        .filter(Upload::folder.is_null())
+        .get()
+        .await?;
     let total: u64 = kept.iter().map(|upload| upload.size).sum();
 
     Ok(total + new <= MAX_TOTAL_BYTES)
 }
 
-/// Remove files a crash left behind before their message was saved.
+/// Remove files a crash left behind before their message was saved, and what's no longer kept.
 pub async fn sweep() -> laravel::Result<()> {
+    shared_files::forget_unsent().await?;
+
     let disk = disk()?;
     let mut paths = disk.all_files(FOLDER);
 
     while let Some(path) = paths.next().await {
         let path = path?;
-        let wanted = Upload::query().filter(Upload::path.eq(&path)).exists().await?;
+        // In this order, because one that waits for an answer can become an upload in between...
+        let wanted = SharedFile::query().filter(SharedFile::path.eq(&path)).exists().await?
+            || Upload::query().filter(Upload::path.eq(&path)).exists().await?;
 
         if !wanted
             && disk
@@ -84,7 +140,8 @@ pub async fn sweep() -> laravel::Result<()> {
         }
     }
 
-    Ok(())
+    // Last, so a run that's just reading one still has it until the next time...
+    shared_files::forget_old().await
 }
 
 /// Save files to disk, all or none.
@@ -105,18 +162,28 @@ pub async fn keep(nano: &Nano, files: &[UploadedFile]) -> laravel::Result<Vec<Ke
 }
 
 async fn keep_one(nano: &Nano, file: &UploadedFile) -> laravel::Result<Kept> {
-    save(nano, file.client_name(), file.content_type(), file.bytes().await?).await
+    save(
+        &folder(nano.id),
+        file.client_name(),
+        file.content_type(),
+        file.bytes().await?,
+    )
+    .await
 }
 
 /// Save a file that didn't come from a browser. What it is comes from its contents.
 pub async fn keep_bytes(nano: &Nano, name: &str, bytes: Vec<u8>) -> laravel::Result<Kept> {
-    let media_type = infer::get(&bytes).map(|found| found.mime_type());
-
-    save(nano, name, media_type, bytes).await
+    keep_in(&folder(nano.id), name, bytes).await
 }
 
-async fn save(nano: &Nano, name: &str, media_type: Option<&str>, bytes: Vec<u8>) -> laravel::Result<Kept> {
-    let path = format!("{}/{}", folder(nano.id), laravel::str::uuid7());
+pub(super) async fn keep_in(folder: &str, name: &str, bytes: Vec<u8>) -> laravel::Result<Kept> {
+    let media_type = infer::get(&bytes).map(|found| found.mime_type());
+
+    save(folder, name, media_type, bytes).await
+}
+
+async fn save(folder: &str, name: &str, media_type: Option<&str>, bytes: Vec<u8>) -> laravel::Result<Kept> {
+    let path = format!("{folder}/{}", laravel::str::uuid7());
     let size = bytes.len() as u64;
 
     disk()?.put(&path, bytes).await?;
@@ -165,39 +232,56 @@ pub async fn of_runs(run_ids: Vec<u64>) -> laravel::Result<Vec<Upload>> {
         .await
 }
 
-pub async fn read(upload: &Upload) -> laravel::Result<Vec<u8>> {
+pub async fn read(file: &Stored) -> laravel::Result<Vec<u8>> {
     // Above the framework's own limit, which is below what a message may carry...
-    Ok(disk()?.get_with_limit(&upload.path, upload.size).await?.to_vec())
+    Ok(disk()?.get_with_limit(&file.path, file.size).await?.to_vec())
+}
+
+/// Whether two files on disk of this size have the same in them.
+pub(super) async fn is_same(one: &str, other: &str, size: u64) -> laravel::Result<bool> {
+    let disk = disk()?;
+
+    Ok(disk.get_with_limit(one, size).await? == disk.get_with_limit(other, size).await?)
 }
 
 /// Send a file to its owner. Only plain images open in the browser. The rest are downloaded, so a
 /// page or script someone uploaded never runs on our origin.
-pub fn serve(upload: &Upload) -> laravel::Result<FileResponse> {
-    Ok(if upload.is_image() {
-        disk()?.response(&upload.path)?.content_type(&upload.media_type)
+pub fn serve(file: &Stored) -> laravel::Result<FileResponse> {
+    laravel::abort_if(file.path.is_empty(), 404)?;
+
+    Ok(if file.is_image {
+        disk()?.response(&file.path)?.content_type(&file.media_type)
     } else {
-        disk()?.download(&upload.path)?.content_type(BINARY)
+        disk()?.download(&file.path)?.content_type(BINARY)
     }
-    .name(&upload.name))
+    .name(&file.name))
 }
 
 pub async fn remove_all(nano_id: u64) -> laravel::Result<()> {
     disk()?.delete_directory(&folder(nano_id)).await
 }
 
+pub async fn remove_group(group_id: u64) -> laravel::Result<()> {
+    disk()?.delete_directory(&group_folder(group_id)).await
+}
+
 /// How a stored file is attached to a saved message, without copying it into the database.
-pub fn reference(upload: &Upload) -> laravel::ai::Attachment {
-    laravel::ai::Attachment::from_storage_disk(DISK, &upload.path)
-        .name(&upload.name)
-        .content_type(&upload.media_type)
+pub fn reference(file: &Stored) -> laravel::ai::Attachment {
+    laravel::ai::Attachment::from_storage_disk(DISK, &file.path)
+        .name(&file.name)
+        .content_type(&file.media_type)
 }
 
 fn disk() -> laravel::Result<Disk> {
     storage::disk(DISK)
 }
 
-fn folder(nano_id: u64) -> String {
+pub(super) fn folder(nano_id: u64) -> String {
     format!("{FOLDER}/{nano_id}")
+}
+
+pub(super) fn group_folder(group_id: u64) -> String {
+    format!("{FOLDER}/groups/{group_id}")
 }
 
 /// A file name that means the same thing everywhere it's shown, and can't leave its folder.
