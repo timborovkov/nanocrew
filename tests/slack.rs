@@ -730,7 +730,7 @@ async fn trouble_with_opening_the_line_is_shown(app: Application) -> laravel::Re
     );
 
     for _ in 0..200 {
-        app.tick("open-slack").await?;
+        app.tick("listen-to-chat-apps").await?;
 
         if app_here().await?.listen_after.is_some() {
             break;
@@ -740,7 +740,7 @@ async fn trouble_with_opening_the_line_is_shown(app: Application) -> laravel::Re
     }
 
     assert!(app_here().await?.problem.is_some());
-    app.tick("open-slack").await?;
+    app.tick("listen-to-chat-apps").await?;
     assert_eq!(slack.calls("apps.connections.open").len(), 1);
 
     Ok(())

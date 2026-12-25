@@ -13,18 +13,21 @@ pub enum ChatKind {
     Slack,
     Whatsapp,
     Teams,
+    /// Feishu too, which is what it's called in China.
+    Lark,
     /// Text messages, through Twilio.
     Sms,
 }
 
 impl ChatKind {
-    pub const ALL: [Self; 4] = [Self::Slack, Self::Whatsapp, Self::Teams, Self::Sms];
+    pub const ALL: [Self; 5] = [Self::Slack, Self::Whatsapp, Self::Teams, Self::Lark, Self::Sms];
 
     pub const fn name(self) -> &'static str {
         match self {
             Self::Slack => "Slack",
             Self::Whatsapp => "WhatsApp",
             Self::Teams => "Teams",
+            Self::Lark => "Lark",
             Self::Sms => "SMS",
         }
     }

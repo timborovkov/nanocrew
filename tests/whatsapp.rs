@@ -284,7 +284,7 @@ async fn whoever_installed_it_sets_up_whatsapp(app: Application) -> laravel::Res
     page.assert_inertia()
         .equals("whatsappApp.address", "https://wa.me/15550783881")
         .equals("whatsappApp.callback.address", "https://crew.test/api/whatsapp")
-        .equals("whatsappApp.callback.works", false);
+        .equals("whatsappApp.heard", false);
 
     // Meta still knows the token it was given before...
     let Some(Keys::WhatsApp(before)) = setup::keys(&saved) else {

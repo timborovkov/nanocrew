@@ -17,6 +17,7 @@
 - [Slack](slack.md)
 - [WhatsApp](whatsapp.md)
 - [Microsoft Teams](teams.md)
+- [Lark and Feishu](lark.md)
 - [SMS](sms.md)
 - [Email](mail.md)
 - [Notifications](notifications.md)

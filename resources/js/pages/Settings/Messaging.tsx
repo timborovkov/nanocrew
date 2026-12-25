@@ -2,6 +2,7 @@ import { Head } from '@inertiajs/react';
 
 import Channel from '@/components/messaging/Channel';
 import EmailMailbox from '@/components/messaging/EmailMailbox';
+import LarkSetup from '@/components/messaging/LarkSetup';
 import LinkChat from '@/components/messaging/LinkChat';
 import LinkedAccount from '@/components/messaging/LinkedAccount';
 import LinkedEmail from '@/components/messaging/LinkedEmail';
@@ -33,6 +34,8 @@ interface Props {
     whatsappAccount: Account | null;
     teamsApp: ChatApp | null;
     teamsAccount: Account | null;
+    larkApp: ChatApp | null;
+    larkAccount: Account | null;
     smsApp: ChatApp | null;
     smsAccount: Account | null;
     mailbox: Mailbox | null;
@@ -51,6 +54,7 @@ export default function Messaging(props: Props) {
             <Slack {...props} />
             <Whatsapp {...props} />
             <Teams {...props} />
+            <Lark {...props} />
             <Sms {...props} />
             <Email {...props} />
         </div>
@@ -153,7 +157,7 @@ function Whatsapp({ whatsappApp: app, whatsappAccount, managesBot }: Props) {
             {managesBot && (
                 <Setup
                     title={app ? 'WhatsApp number' : 'Set up WhatsApp'}
-                    open={app !== null && (app.problem !== null || app.callback?.works === false)}
+                    open={app !== null && (app.problem !== null || !app.heard)}
                 >
                     <WhatsappSetup key={app?.number ?? 'none'} app={app} />
                 </Setup>
@@ -190,9 +194,46 @@ function Teams({ teamsApp: app, teamsAccount, managesBot }: Props) {
             {managesBot && (
                 <Setup
                     title={app ? 'Teams app' : 'Set up Teams'}
-                    open={Boolean(app?.problem || app?.callback?.works === false)}
+                    open={app !== null && (app.problem !== null || !app.heard)}
                 >
                     <TeamsSetup key={app ? 'set-up' : 'new'} app={app} />
+                </Setup>
+            )}
+        </Channel>
+    );
+}
+
+function Lark({ larkApp: app, larkAccount, managesBot }: Props) {
+    return (
+        <Channel
+            name="Lark and Feishu"
+            about="Write to a nano in Lark, or in Feishu as it’s called in China. It’s the same chat as here. When it needs a yes or no, you get a link back to the app. What you write goes through their servers, and your company may be able to read it."
+            isSetUp={app !== null}
+            managed={managesBot}
+        >
+            {app && larkAccount && (
+                <LinkedAccount
+                    where="in Lark"
+                    url="/settings/messaging/apps/lark/account"
+                    address={app.address}
+                    bot={app.workspace}
+                    account={larkAccount}
+                />
+            )}
+            {app && !larkAccount && (
+                <LinkChat
+                    url="/settings/messaging/apps/lark/code"
+                    open={() => app.address}
+                    label="Open the chat in Lark"
+                    owner={app.workspace}
+                />
+            )}
+            {managesBot && (
+                <Setup
+                    title={app ? 'Lark app' : 'Set up Lark'}
+                    open={app !== null && (app.problem !== null || !app.heard)}
+                >
+                    <LarkSetup key={app ? 'set-up' : 'new'} app={app} />
                 </Setup>
             )}
         </Channel>

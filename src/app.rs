@@ -107,7 +107,7 @@ pub fn configure() -> ApplicationBuilder {
                 .when(|host| host.is_server());
             ticks
                 .every(1.second(), chat_apps::line::keep_open)
-                .name("open-slack")
+                .name("listen-to-chat-apps")
                 .when(|host| host.is_server());
             ticks
                 .every(10.seconds(), chat_apps::texts::read)

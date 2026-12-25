@@ -10,7 +10,9 @@ use laravel::stream::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::services::chat_apps::{Me, Refusal};
+use crate::models::ChatApp;
+use crate::services::chat_apps::{Incoming, Me, Refusal};
+use crate::services::chat_line::Caller;
 
 pub mod incoming;
 pub mod socket;
@@ -133,13 +135,13 @@ impl Api {
         Ok(name.to_owned())
     }
 
-    /// The latest messages in a chat after this one, the oldest first.
-    pub async fn since(&self, chat: &str, message: &str) -> Result<Vec<Value>, Refusal> {
+    /// The latest messages in a chat after this moment, the oldest first.
+    async fn missed(&self, chat: &str, moment: &str) -> Result<Vec<Value>, Refusal> {
         let most = MOST_MISSED.to_string();
         let mut answer = self
             .get(
                 "conversations.history",
-                &[("channel", chat), ("oldest", message), ("limit", &most)],
+                &[("channel", chat), ("oldest", moment), ("limit", &most)],
             )
             .await?;
         let mut messages = match answer["messages"].take() {
@@ -207,6 +209,27 @@ impl Api {
 
     fn ask(&self, request: PendingRequest) -> PendingRequest {
         request.token(&self.tokens.bot).timeout(TIMEOUT)
+    }
+}
+
+impl Caller for Api {
+    type Line = socket::Line;
+
+    async fn open(&self) -> Result<Self::Line, Refusal> {
+        socket::open(&self.line().await?).await.ok_or(Refusal::Down)
+    }
+
+    fn read(app: &ChatApp, payload: &Value) -> Option<Incoming> {
+        incoming::from_line(payload, &app.workspace).filter(|message| message.sender != app.bot)
+    }
+
+    async fn since(&self, chat: &str, moment: &str) -> Result<Vec<Incoming>, Refusal> {
+        let messages = self.missed(chat, moment).await?;
+
+        Ok(messages
+            .iter()
+            .filter_map(|message| incoming::from_chat(message, chat))
+            .collect())
     }
 }
 

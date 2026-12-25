@@ -40,6 +40,8 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             slackAccount => chat_accounts::shown(&user, ChatKind::Slack).await?,
             teamsApp => chat_apps::shown(ChatKind::Teams, manages_bot).await?,
             teamsAccount => chat_accounts::shown(&user, ChatKind::Teams).await?,
+            larkApp => chat_apps::shown(ChatKind::Lark, manages_bot).await?,
+            larkAccount => chat_accounts::shown(&user, ChatKind::Lark).await?,
             smsApp => chat_apps::shown(ChatKind::Sms, manages_bot).await?,
             smsAccount => chat_accounts::shown(&user, ChatKind::Sms).await?,
             mailbox => mailbox.as_ref().map(|mailbox| mailboxes::shown(mailbox, manages_bot)),
