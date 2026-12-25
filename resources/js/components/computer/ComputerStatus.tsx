@@ -34,7 +34,7 @@ function about({ state, browser }: Computer, archived: boolean): string {
     }
 
     if (state === 'downloading') {
-        return 'It’s downloading its software. The first time or after an update, that can take a minute or two.';
+        return 'It’s downloading its software, which can take a few minutes. That’s only the first time, and after some changes.';
     }
 
     if (state === 'starting') {

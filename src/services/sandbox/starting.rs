@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::broadcast::{self, Receiver, Sender};
+use tokio::time::Instant;
 
 const BUFFERED_CHANGES: usize = 256;
 
@@ -23,6 +24,33 @@ pub struct Starts {
 pub struct Start<'a> {
     starts: &'a Starts,
     name: &'a str,
+    parts: Mutex<Parts>,
+}
+
+/// How long each part of some work took, for the log. That says nothing about whose it is.
+pub struct Parts {
+    since: Instant,
+    done: Vec<String>,
+}
+
+impl Parts {
+    pub fn new() -> Self {
+        Self {
+            since: Instant::now(),
+            done: Vec::new(),
+        }
+    }
+
+    /// This part is done now, and took all the time since the one before.
+    pub fn did(&mut self, part: &str) {
+        let took = self.since.elapsed().as_secs_f64();
+        self.done.push(format!("{part} {took:.1} s"));
+        self.since = Instant::now();
+    }
+
+    pub fn told(&self) -> String {
+        self.done.join(", ")
+    }
 }
 
 impl Default for Starts {
@@ -38,7 +66,11 @@ impl Starts {
     /// Nothing shows until there's something to do, because every command makes sure that the computer
     /// is on.
     pub fn begin<'a>(&'a self, name: &'a str) -> Start<'a> {
-        Start { starts: self, name }
+        Start {
+            starts: self,
+            name,
+            parts: Mutex::new(Parts::new()),
+        }
     }
 
     pub fn stage(&self, name: &str) -> Option<Stage> {
@@ -68,10 +100,21 @@ impl Start<'_> {
             self.starts.changed(self.name);
         }
     }
+
+    /// Note how long a part took that's done now.
+    pub fn did(&self, part: &str) {
+        self.parts.lock().unwrap_or_else(PoisonError::into_inner).did(part);
+    }
 }
 
 impl Drop for Start<'_> {
     fn drop(&mut self) {
+        let parts = self.parts.get_mut().unwrap_or_else(PoisonError::into_inner);
+
+        if !parts.done.is_empty() {
+            tracing::info!(took = parts.told(), "started a computer, or got this far");
+        }
+
         let shown = self.starts.stages().remove(self.name);
 
         if shown.is_some() {

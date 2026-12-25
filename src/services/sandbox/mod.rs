@@ -15,6 +15,7 @@ mod files;
 mod from_page;
 mod places;
 mod railway;
+mod registry;
 mod remote;
 mod screen;
 mod starting;
@@ -284,6 +285,16 @@ impl Sandbox {
         }
 
         Ok(mode)
+    }
+
+    /// Get what new computers need where nanos have them now, before one waits for it. This can take minutes,
+    /// and starts no computer.
+    pub async fn prepare(&self) {
+        if let Ok(mode) = self.here()
+            && let Mode::Docker(docker) = &*mode
+        {
+            docker.prepare().await;
+        }
     }
 
     /// What a computer that's starting is doing. Nothing while it's on or off.

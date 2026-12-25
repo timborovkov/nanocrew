@@ -45,6 +45,14 @@ Give Nanocrew a project of its own. The token it needs can change everything in 
 - A nano's files only exist in its sandbox. Deleting the sandbox in Railway deletes them.
 - Programs a nano left running stop when its sandbox sleeps.
 
+## How computers start fast
+
+An image with a browser is more than 600 MB to download. So when Nanocrew starts, and whenever there's a new version of `SANDBOX_IMAGE`, it prepares a disk that has it already, and new computers start from that. For a few minutes this needs a sandbox of its own, called `nanocrew-prepares-…`, which no nano ever uses.
+
+The disk is a checkpoint in the same environment, called `nanocrew-image-…`. Nanocrew deletes the ones it no longer needs, and leaves all others alone. If it can't make one, a new computer downloads the image itself, and the log says why.
+
+The log also says how long each part of a start took, after `started a computer`.
+
 ## A newer image
 
-A nano keeps the version of `SANDBOX_IMAGE` its sandbox first downloaded. For a newer one, name it by its digest, like `ghcr.io/timborovkov/nanocrew-computer@sha256:…`. Every nano moves to it the next time its computer turns on, and files in `/workspace` are kept. Resetting a computer also gets a newer image, but deletes its files.
+A nano keeps the version of `SANDBOX_IMAGE` its sandbox first had. For a newer one, name it by its digest, like `ghcr.io/timborovkov/nanocrew-computer@sha256:…`. Every nano downloads it while it goes on with the old one, and moves to it once nothing runs on its computer any more, or after a day. Files in `/workspace` are kept. Resetting a computer also gets a newer image, but deletes its files.

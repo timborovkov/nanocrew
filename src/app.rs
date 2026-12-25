@@ -2,7 +2,7 @@ use laravel::foundation::ApplicationBuilder;
 use laravel::http::middleware::TrimStrings;
 use laravel::prelude::*;
 use laravel::validation::InvalidInput;
-use laravel::{Application, inertia, model};
+use laravel::{Application, inertia, model, task};
 use serde_json::json;
 
 use crate::actions::telegram::{inbox, outbox};
@@ -15,6 +15,7 @@ use crate::models::User;
 use crate::routes;
 use crate::services::addresses;
 use crate::services::runner::Runner;
+use crate::services::sandbox::Sandbox;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -114,6 +115,11 @@ pub fn configure() -> ApplicationBuilder {
                 .immediately()
                 .when(|host| host.is_server());
             ticks
+                .every(1.minute(), prepare_computers)
+                .name("prepare-computers")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
                 .every(10.minutes(), bringing::clear_cut_off)
                 .name("clear-files-cut-off")
                 .when(|host| host.is_server());
@@ -156,6 +162,11 @@ pub fn configure() -> ApplicationBuilder {
 
 async fn recover_runs(runner: Inject<Runner>) -> laravel::Result<()> {
     runner.recover().await
+}
+
+/// On its own, because the server would wait for a tick when it stops.
+async fn prepare_computers(sandbox: Inject<Sandbox>) {
+    task::spawn(async move { sandbox.prepare().await });
 }
 
 pub fn create() -> Application {
