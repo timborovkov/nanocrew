@@ -97,7 +97,9 @@ Everything a nano makes for you to look at is an artifact. It opens beside the c
 - Everyone in a space works from one board, under Tasks. Write a title in a column, and add a description, a priority, a date and who does it when you need them.
 - Drag a card to another column, with a finger after a long press, or use the menu on the card. You can also look at all of them as a table.
 - Everyone sees a change at once. Each task keeps its comments and what happened to it, and a deleted one can come back for 30 days.
-- You can name a nano as the one who does a task, but nanos don't see the board yet, so this starts nothing.
+- Nanos work on the board too. Ask one to add a task, or to split a goal into tasks. It can read tasks, change and move them, comment, and say who does what. It can't delete any. Each task's history says which nano did what.
+    - Naming a nano as the one who does a task starts nothing by itself. Ask it in its chat, such as "Do task 12", or have a nano that leads a team hand it out.
+    - A nano that has read something from outside, or what someone else wrote, asks before it changes the board, unless you chose Never ask.
 
 ## Other services
 

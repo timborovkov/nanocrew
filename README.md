@@ -42,7 +42,7 @@ They also:
 - search the web without a key or an account, through [a search that comes with Nanocrew](docs/web-search.md)
 - reach you in Telegram, Slack, WhatsApp, Microsoft Teams, Lark, by SMS, [by email](docs/mail.md) or with a notification
 
-You and the people you share a space with also have a board for what there is to do. Nanos don't see it yet.
+You, the people you share a space with and your nanos also have one board for what there is to do.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/tasks-dark.webp"><img src="docs/images/tasks-light.webp" alt="The board of Halden Coffee, with the columns To do, Doing, Review and Done. Each card says what to do and who does it, and some have a date." width="980"></picture>
 

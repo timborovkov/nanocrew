@@ -239,7 +239,9 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - A task (`models::Task`) belongs to a space, and everyone there works from the same board. All changes go through `actions::tasks`, which checks the limits and that whoever changes or deletes one saw its latest `version`, writes a line in its history and announces it. `actions::boards` reads what the page shows.
 - Undoing a move (`tasks::take_back`) needs no version. It names the move, and only works while that's the task's last one. Moved back to a finished column, a task gets back whoever did it, also if they're gone.
 - Text saved from the page never replaces one its writer hadn't seen when they pressed Save (`write` in `lib/use-task-saves.ts`). Moves go by what's on screen once it's their turn.
-- Moving a task or naming who does it never starts anything, and no nano knows of the board.
+- Moving a task or naming who does it never starts anything, also when a nano does it.
+- Nanos work on the board with the tools in `ai/tools/tasks.rs`. They never delete a task. Their changes are `Reach::Keeps`, like those of lists, and replacing a description counts towards `approvals::CHANGED_FREELY`, because the old one is gone.
+- A tool that shows what a task says, or changes one, looks at every `Byline` of it and calls `Gate::saw_outside`, for a change before it's decided. A change names the task by its number and its title, since that's what its owner reads on the card.
 - When someone leaves or a nano is deleted, their open tasks become free, and finished ones keep who did them.
 - Each text of a task keeps a `Byline`: who wrote it, for whom, and whether others had a hand in it. Text that someone changed stays marked as from others, because part of it may still be theirs. Whatever gives a nano this text has to look at that (`Byline::is_from_others`).
 

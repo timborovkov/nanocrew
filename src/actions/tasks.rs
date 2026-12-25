@@ -124,6 +124,29 @@ impl fmt::Display for Refused {
     }
 }
 
+impl From<Refused> for laravel::Error {
+    fn from(refused: Refused) -> Self {
+        laravel::abort_with(422, refused.to_string())
+    }
+}
+
+/// Add a task with everything there is to say about it, or nothing at all.
+pub async fn add_whole(
+    space_id: u64,
+    by: Byline,
+    title: &str,
+    status: TaskStatus,
+    rest: Change,
+) -> laravel::Result<Task> {
+    db::transaction(async |_tx| {
+        let task = add(space_id, by.clone(), title, status, rest.doer.flatten(), None).await??;
+        let seen = task.version;
+
+        Ok(change(&task, by.clone(), seen, rest.clone()).await??)
+    })
+    .await
+}
+
 /// Add a task to a column. `form_key` is the same each time a page tries to add it, because an
 /// answer can get lost.
 pub async fn add(

@@ -589,6 +589,33 @@ export function describeTool(
             return changeToList('Save to a list', use, list, plain);
         case 'delete_records':
             return changeToList('Delete from a list', use, list, plain);
+        case 'list_tasks':
+            return {
+                title: 'Look at the board of tasks',
+                input: readable(use.arguments),
+                output: plain,
+            };
+        case 'look_at_task':
+            return { title: taskTitle(use, asText(result.title)), output: plain };
+        case 'add_task': {
+            const { title: _, ...rest } = use.arguments;
+
+            return {
+                title: `Add a task: ${text('title')}`,
+                input: readable(rest),
+                output: plain,
+            };
+        }
+        case 'change_task':
+        case 'comment_on_task': {
+            const { task: _, current_title: called, version: __, ...rest } = use.arguments;
+
+            return {
+                title: taskTitle(use, asText(called)),
+                input: readable(rest),
+                output: plain,
+            };
+        }
         case 'save_picture':
             return {
                 title: `Save the picture at ${text('address')}`,
@@ -626,6 +653,30 @@ export function describeTool(
                 title: reveal(use.tool),
                 output: plain || (output ? JSON.stringify(output, null, 2) : ''),
             };
+    }
+}
+
+const TASK_COLUMNS: Record<string, string> = {
+    todo: 'To do',
+    doing: 'Doing',
+    review: 'Review',
+    done: 'Done',
+    wont_do: 'Won’t do',
+};
+
+/** What a call does to a task, by the name it has on the board. */
+function taskTitle({ tool, arguments: said }: ToolUse, name: string): string {
+    const number = typeof said.task === 'number' ? `task ${said.task}` : 'a task';
+    const task = name ? `${number} “${reveal(name)}”` : number;
+    const column = TASK_COLUMNS[asText(said.status)];
+
+    switch (tool) {
+        case 'look_at_task':
+            return `Read ${task}`;
+        case 'comment_on_task':
+            return `Comment on ${task}`;
+        default:
+            return column ? `Move ${task} to ${column}` : `Change ${task}`;
     }
 }
 
