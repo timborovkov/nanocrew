@@ -248,6 +248,8 @@ pub enum Trigger {
     Meeting,
     /// A phone call it made is over. See `PhoneCall`.
     Call,
+    /// A command it ended its turn for is over. See `AwaitedCommand`.
+    Command,
 }
 
 impl Trigger {
@@ -275,7 +277,8 @@ impl Trigger {
             | Self::Report
             | Self::Goal
             | Self::Meeting
-            | Self::Call => false,
+            | Self::Call
+            | Self::Command => false,
         }
     }
 
@@ -283,7 +286,7 @@ impl Trigger {
     /// depends on who sent it, say so with `marks::give` instead.
     pub fn brings_outside(self) -> bool {
         match self {
-            Self::Mail | Self::Sms | Self::Meeting | Self::Call => true,
+            Self::Mail | Self::Sms | Self::Meeting | Self::Call | Self::Command => true,
             Self::Message
             | Self::Recovery
             | Self::Group

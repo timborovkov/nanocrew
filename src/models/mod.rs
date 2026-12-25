@@ -1,5 +1,6 @@
 pub mod approval_rule;
-pub mod backup;
+pub mod awaited_command;
+mod backup;
 pub mod block;
 pub mod computer;
 pub mod device;
@@ -47,6 +48,7 @@ pub mod voice_choice;
 pub mod words;
 
 pub use approval_rule::{ApprovalMode, ApprovalRule, ApprovalRulePolicy, Effect, RuleKind};
+pub use awaited_command::AwaitedCommand;
 pub use backup::{BackupRun, BackupSchedule, BackupStatus, NanoFiles};
 pub use block::{Block, BlockKind, Card, ChartKind, Checked, NewBlock, PictureSource, Series, Tone};
 mod composio_setting;

@@ -295,6 +295,12 @@ describe('describeTool', () => {
         ).toContain('Downloaded /workspace/Downloads/a.csv');
     });
 
+    test('says what a nano waits for', () => {
+        expect(
+            describeTool(use('check_command', { command: 'a', wake_me: 'the build' })).title,
+        ).toBe('Go on once it’s over: the build');
+    });
+
     test('says why an empty page has nothing to read', () => {
         const page = {
             address: 'https://a.test/',
