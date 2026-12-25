@@ -14,7 +14,7 @@ use crate::actions::devices::Login;
 use crate::actions::nanos::Profile;
 use crate::actions::routines::{self, Starts};
 use crate::actions::skills::{self, Contents};
-use crate::actions::{groups, memories, nanos, spaces};
+use crate::actions::{groups, memories, nanos, spaces, welcome};
 use crate::models::{Group, Nano, User};
 use crate::services::feed::Feed;
 use crate::services::imports::{self, File, Found, NewBot, NewGroup, NewRoutine, NewSkill, Source, free_name};
@@ -271,6 +271,7 @@ async fn make_one(
                 picture: None,
             };
             let nano = nanos::hire_into(user, space_id, profile, conversation_id).await?;
+            welcome::end(user).await?;
             let mut to_do = bot.to_do.clone();
             let texts: Vec<&str> = bot
                 .memories

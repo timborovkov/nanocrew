@@ -1,4 +1,5 @@
 import type { ScreenKind } from '@/lib/screen';
+import type { Setup } from '@/lib/setup';
 
 /** What the server shares with every signed-in page. */
 export interface SharedProps {
@@ -22,6 +23,10 @@ export interface SharedProps {
     runsInstall: boolean;
     /** What keeps all their nanos from working. */
     onHold?: 'paused' | 'spent' | null;
+    /** What's left to set up. Missing on a page that's the same for everyone. */
+    setup?: Setup | null;
+    /** Whether a nano ever answered them. */
+    wasAnswered?: boolean;
 }
 
 /** What someone's nanos may spend, in dollars. */

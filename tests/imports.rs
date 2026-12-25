@@ -141,7 +141,7 @@ async fn nanos_of(user: &User) -> laravel::Result<Vec<Nano>> {
 
 #[laravel::test]
 async fn bots_come_over_with_all_they_have(app: Application) -> laravel::Result<()> {
-    let user = User::factory().create().await?;
+    let user = User::factory().newcomer().create().await?;
     let bytes = zip("bots/grok-bot-export-all.json", two_bots().to_string().as_bytes());
     let page = Page::open(&app, &user, bytes);
     let preview = page.preview().await;
@@ -162,6 +162,7 @@ async fn bots_come_over_with_all_they_have(app: Application) -> laravel::Result<
     );
     assert_eq!(outcome["nanos"][0]["id"], ann.id);
     assert_eq!(outcome["nanos"][0]["problem"], Value::Null);
+    assert!(User::find_or_fail(user.id).await?.welcomed_at.is_some());
 
     let group = Group::query().first_or_fail().await?;
     assert_eq!(group.name, "Paper");
