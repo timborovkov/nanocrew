@@ -66,6 +66,7 @@ On Never ask, they aren't. A page could then plant something for later chats and
 
 - [What people in your space can see](sharing.md#what-others-can-see), and [what a page's link shows](sharing.md#pages).
 - [What Telegram can see](telegram.md#good-to-know).
+- [Who gets your voice](voice.md#where-your-voice-goes) when you dictate.
 
 ## Keys and sign-ins
 

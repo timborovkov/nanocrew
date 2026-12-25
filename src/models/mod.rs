@@ -35,6 +35,7 @@ pub mod timer;
 pub mod upload;
 pub mod usage_record;
 pub mod user;
+pub mod voice_choice;
 pub mod words;
 
 pub use approval_rule::{ApprovalMode, ApprovalRule, ApprovalRulePolicy, Effect, RuleKind};
@@ -75,4 +76,5 @@ pub use timer::{MAX_TIMERS, Timer, Timers, Whens};
 pub use upload::{SharedFile, Upload};
 pub use usage_record::{Purpose, UsageRecord};
 pub use user::{InstallPolicy, User};
+pub use voice_choice::{Listens, VoiceChoice};
 pub use words::Words;

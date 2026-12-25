@@ -1,5 +1,6 @@
 import { router } from '@inertiajs/react';
 
+import { cancelDictation, forgetDictation } from '@/lib/dictation';
 import { forgetDrafts } from '@/lib/drafts';
 import { keep, kept } from '@/lib/kept';
 import { shareAgain, sharesAreFor } from '@/lib/share';
@@ -66,6 +67,7 @@ export function guardGoingBack(): boolean {
         if (!wentBack && isNewHere(first, theirs())) {
             router.clearHistory();
             forgetDrafts();
+            forgetDictation();
         }
 
         if (!wentBack) {
@@ -94,6 +96,7 @@ export function guardGoingBack(): boolean {
         if (isNewHere(person, theirs())) {
             page.clearHistory = true;
             forgetDrafts();
+            forgetDictation();
         }
 
         remember(person);
@@ -176,6 +179,8 @@ function leave(): void {
     line.textContent = 'Loading. Reload the page if this takes long.';
 
     leaving = true;
+    // Or it goes on listening behind this, and holds up the reload...
+    cancelDictation();
     document.body.style.display = 'none';
     document.documentElement.append(line);
     window.location.reload();

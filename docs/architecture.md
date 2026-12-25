@@ -75,6 +75,15 @@ An address can point anywhere, also at your own network. That's why every addres
 
 Telegram may send an update twice, so what it did and that it was handled are saved together. A file can take minutes to arrive, and someone who writes "stop" can't wait for that, so files come in a tick of their own.
 
+## Voice
+
+- What listens is worked out for every recording: the model someone picked, or else the first of their connections that can. If their pick is gone, nothing listens, because the sound would go to someone they didn't choose.
+- Each recording comes with where the person was told it goes, which also says whose key it is. If that has changed meanwhile, the server refuses it, says who would get it now, and sends nothing. The browser keeps the recording and asks.
+- The framework writes an upload to a temporary file while it comes in. `dictations.rs` deletes it as soon as it has read it, before a provider gets anything. From then on the sound is only in memory. A provider's own error is never shown or logged, since it can repeat what was said. The debug log says how long listening took, and nothing else.
+- One person can have two recordings written down at once, because each is in memory more than once (`Turns` in `services/voice/mod.rs`). The server limits the size to 14 MB, but doesn't measure the length: the browser stops after ten minutes. Where a provider doesn't say how long it was, Usage goes by what the browser says, up to ten minutes.
+- Models make words up when they hear nothing, so the browser doesn't send silence, and an answer without a letter or a digit counts as nothing.
+- `Permissions-Policy` keeps the microphone from shared pages and from anything a page embeds.
+
 ## Backups
 
 A backup has to be whole or not there, and a restore has to leave the old data or the new. So both prepare everything under other names first, and one rename makes it count. What's in `.restoring` and `.unfinished-…` afterwards says how far it got.

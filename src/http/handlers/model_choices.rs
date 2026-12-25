@@ -22,7 +22,7 @@ pub async fn main(
     Authenticated(mut user): Authenticated<User>,
     Valid(input): Valid<ModelChoice>,
 ) -> laravel::Result<Redirect> {
-    let (connection_id, model) = read(&user, input).await?.unzip();
+    let (connection_id, model) = read(&user, input).await?.map(by_id).unzip();
 
     update!(user {
         model_connection_id: connection_id,
@@ -43,7 +43,7 @@ pub async fn approvals(
     let (connection_id, model) = match (input.connection_id, &input.model) {
         (None, Some(model)) if server_model_for(&user).await?.as_ref() == Some(model) => (None, Some(model.clone())),
         (None, Some(_)) => invalid!(model => "The server doesn't have this model any more."),
-        _ => read(&user, input).await?.unzip(),
+        _ => read(&user, input).await?.map(by_id).unzip(),
     };
 
     update!(user {
@@ -65,14 +65,15 @@ pub async fn nano(
 ) -> laravel::Result<Redirect> {
     user.authorize(NanoPolicy::manage, &nano).await?;
 
-    let model = read(&user, input).await?;
+    let model = read(&user, input).await?.map(by_id);
     nano_choices::set_model(&nano, &user, model).await?;
     feed.changed(&nano);
 
     Ok(redirect!(nanos::show, &nano))
 }
 
-async fn read(user: &User, input: ModelChoice) -> laravel::Result<Option<(u64, String)>> {
+/// The connection and model they picked, if it's one of theirs.
+pub async fn read(user: &User, input: ModelChoice) -> laravel::Result<Option<(ModelConnection, String)>> {
     let Some(connection_id) = input.connection_id else {
         return Ok(None);
     };
@@ -86,5 +87,9 @@ async fn read(user: &User, input: ModelChoice) -> laravel::Result<Option<(u64, S
         invalid!(model => "That doesn't look like a model ID.");
     }
 
-    Ok(Some((connection_id, model)))
+    Ok(Some((connection, model)))
+}
+
+fn by_id((connection, model): (ModelConnection, String)) -> (u64, String) {
+    (connection.id, model)
 }
