@@ -7,11 +7,12 @@ pub mod monid;
 pub mod searxng;
 pub mod treg;
 
+use std::error::Error;
 use std::time::Duration;
 
-use laravel::http::client::PendingRequest;
 use laravel::http::client::reqwest::header::HeaderMap;
 use laravel::http::client::reqwest::redirect::Policy;
+use laravel::http::client::{self, PendingRequest, reqwest};
 use laravel::stream::StreamExt;
 use laravel::time::ToSpan;
 use serde::Serialize;
@@ -88,9 +89,29 @@ struct Answer {
     body: Value,
 }
 
+/// Whether someone pays for a request.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Charge {
+    Free,
+    Paid,
+}
+
 /// Send one request. Its answer may be no, but something came back.
-async fn ask(service: &'static str, request: PendingRequest) -> Result<Answer, String> {
-    let failed = |why: &str| format!("{service} {why}, so this wasn't done.");
+async fn ask(service: &'static str, charge: Charge, request: PendingRequest) -> Result<Answer, String> {
+    ask_within(TIMEOUT, service, charge, request).await
+}
+
+async fn ask_within(
+    limit: Duration,
+    service: &'static str,
+    charge: Charge,
+    request: PendingRequest,
+) -> Result<Answer, String> {
+    let not_done = |why: &str| format!("{service} {why}, so this wasn't done.");
+    let failed = |why: &str| match charge {
+        Charge::Free => not_done(why),
+        Charge::Paid => may_have_cost(&format!("{service} {why}, so there are no results.")),
+    };
 
     let asked = async {
         let response = request
@@ -100,7 +121,11 @@ async fn ask(service: &'static str, request: PendingRequest) -> Result<Answer, S
             .configure_transport(|transport| transport.redirect(Policy::none()))
             .stream()
             .await
-            .map_err(|_| failed("couldn't be reached"))?;
+            .map_err(|error| match charge {
+                Charge::Paid if error.is_timeout() && may_have_arrived(&error) => failed("took too long to answer"),
+                Charge::Paid if may_have_arrived(&error) => failed("broke off without an answer"),
+                _ => not_done("couldn't be reached"),
+            })?;
         let status = response.status().as_u16();
         let headers = response.headers().clone();
         let retry_after = response
@@ -126,9 +151,21 @@ async fn ask(service: &'static str, request: PendingRequest) -> Result<Answer, S
         })
     };
 
-    tokio::time::timeout(TIMEOUT, asked)
+    tokio::time::timeout(limit, asked)
         .await
         .map_err(|_| failed("took too long to answer"))?
+}
+
+/// Whether a request without an answer may have got there, and been paid for.
+fn may_have_arrived(error: &client::Error) -> bool {
+    match error.source().and_then(|cause| cause.downcast_ref::<reqwest::Error>()) {
+        Some(cause) => !cause.is_connect(),
+        None => error.is_timeout(),
+    }
+}
+
+fn may_have_cost(what: &str) -> String {
+    format!("{what} It may still have cost something, so don't simply try it again.")
 }
 
 impl Answer {
@@ -204,7 +241,6 @@ fn first(value: &Value, names: &[&str]) -> Option<String> {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use laravel::http::client;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
     use tracing::field::{Field, Visit};
@@ -309,12 +345,73 @@ mod tests {
                 .header("x-treg-token", "not-a-key")
                 .json(serde_json::json!({ "q": "oats" }));
 
-            let answer = ask("Treg", request).await.and_then(Answer::paid);
+            let answer = ask("Treg", Charge::Paid, request).await.and_then(Answer::paid);
 
             assert!(own.try_recv().is_ok_and(|heard| heard.contains("not-a-key")));
             assert!(others.try_recv().is_err(), "{status}");
             assert!(answer.is_err_and(|reason| reason.contains("answered with error 30")));
         }
+    }
+
+    #[test]
+    fn what_may_have_been_paid_for_is_not_called_undone() {
+        let app = crate::testing::create();
+
+        tokio::runtime::Runtime::new()
+            .expect("a runtime")
+            .block_on(app.scope(lose_answers));
+    }
+
+    async fn lose_answers() {
+        // It takes the request, and never says anything...
+        let hangs = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+        let hanging = format!("http://{}", hangs.local_addr().expect("its address"));
+        let (silent, _silent) = server(String::new()).await;
+        let (halfway, _halfway) = server("HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\n{".to_owned()).await;
+        let (endless, _endless) = server(format!(
+            "HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n{}",
+            " ".repeat(MAX_ANSWER_BYTES + 1)
+        ))
+        .await;
+        let gone = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+        let nowhere = format!("http://{}", gone.local_addr().expect("its address"));
+        drop(gone);
+
+        let asked = async |address: &str, seconds, charge| {
+            let request = client::post(address)
+                .configure_transport(client::reqwest::ClientBuilder::no_proxy)
+                .json(serde_json::json!({ "q": "oats" }));
+
+            ask_within(Duration::from_secs(seconds), "Monid", charge, request)
+                .await
+                .err()
+                .expect("no answer")
+        };
+
+        for (address, seconds, why) in [
+            (&hanging, 1, "took too long to answer"),
+            (&silent, 60, "broke off without an answer"),
+            (&halfway, 60, "broke off its answer"),
+            (&endless, 60, "sent too much"),
+        ] {
+            assert_eq!(
+                asked(address, seconds, Charge::Paid).await,
+                format!(
+                    "Monid {why}, so there are no results. It may still have cost something, so don't simply try it \
+                     again."
+                )
+            );
+            assert!(
+                asked(address, seconds, Charge::Free)
+                    .await
+                    .ends_with("so this wasn't done.")
+            );
+        }
+
+        assert_eq!(
+            asked(&nowhere, 60, Charge::Paid).await,
+            "Monid couldn't be reached, so this wasn't done."
+        );
     }
 
     #[test]
@@ -335,7 +432,7 @@ mod tests {
                     .header("authorization", "Bearer not-a-key")
                     .json(serde_json::json!({ "q": "oats" }));
 
-                let answer = ask("Monid", request).await.and_then(Answer::paid);
+                let answer = ask("Monid", Charge::Paid, request).await.and_then(Answer::paid);
 
                 assert!(answer.is_err_and(|reason| !reason.contains("not-a-key")));
                 assert!(heard.try_recv().is_ok_and(|heard| heard.contains("not-a-key")));

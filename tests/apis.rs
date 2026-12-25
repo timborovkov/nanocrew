@@ -1126,3 +1126,40 @@ async fn settle(nano: &Nano) -> laravel::Result<()> {
 
     Ok(())
 }
+
+#[laravel::test(app = at_home)]
+async fn the_api_of_an_app_that_costs_money_asks_too(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let described = json!({
+        "openapi": "3.1.0",
+        "info": { "title": "Monid", "version": "1" },
+        "servers": [{ "url": "https://api.monid.ai" }],
+        "paths": {
+            "/v1/run": { "post": { "requestBody": { "content": { "application/json": { "schema": {
+                "type": "object",
+            } } } } } },
+        },
+    });
+    let api = connect(
+        &app,
+        &user,
+        json!({
+            "text": described.to_string(),
+            "name": "Monid",
+            "address": "https://api.monid.ai",
+            "sign_in": "token",
+            "secret": KEY,
+        }),
+    )
+    .await?;
+    look_at_all(&api).await?;
+
+    let tools = connections::tools_of(&api).await?;
+    let rules: Vec<_> = tools
+        .iter()
+        .map(|tool| (tool.name.as_str(), connections::connected_tool(&api, tool).rule))
+        .collect();
+    assert_eq!(rules, [("post_v1_run", ToolRule::Ask)]);
+
+    Ok(())
+}

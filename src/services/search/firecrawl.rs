@@ -1,7 +1,7 @@
 use laravel::http::client;
 use serde_json::{Value, json};
 
-use super::{Answer, Found, Lookup, RESULTS, ServicePage, ask, found, unreadable};
+use super::{Answer, Charge, Found, Lookup, RESULTS, ServicePage, ask, found, unreadable};
 
 const NAME: &str = "Firecrawl";
 const ADDRESS: &str = "https://api.firecrawl.dev/v2";
@@ -66,7 +66,9 @@ async fn send(key: Option<&str>, what: &str, body: Value) -> Result<Value, Strin
         request = request.header("authorization", format!("Bearer {key}"));
     }
 
-    ask(NAME, request).await.and_then(Answer::paid)
+    let charge = if key.is_some() { Charge::Paid } else { Charge::Free };
+
+    ask(NAME, charge, request).await.and_then(Answer::paid)
 }
 
 fn credits(used: &Value) -> Option<String> {

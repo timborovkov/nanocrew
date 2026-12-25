@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::{
-    Answer, Found, Lookup, MAX_COST, RESULTS, ServicePage, TIMEOUT, ask, dollars, first, found, too_expensive,
-    unreadable,
+    Answer, Charge, Found, Lookup, MAX_COST, RESULTS, ServicePage, TIMEOUT, ask, dollars, first, found, may_have_cost,
+    too_expensive, unreadable,
 };
 
 const NAME: &str = "Monid";
@@ -28,7 +28,7 @@ pub async fn search(key: &str, query: &str) -> Result<Lookup<Vec<Found>>, String
     let keywords: String = query.chars().take(MAX_KEYWORDS_CHARS).collect();
     let mut body = json!({
         "search_queries": [keywords],
-        // The other good ones cost four times as much...
+        // The other good ones cost five times as much...
         "mode": "fast",
         // Each one after the tenth costs extra...
         "advanced_settings": { "max_results": RESULTS },
@@ -89,7 +89,7 @@ async fn run(key: &str, endpoint: &str, body: Value) -> Result<Lookup<Value>, St
             "maxCost": MAX_COST,
             "input": { "body": body },
         }));
-    let mut run = send(key, request).await.and_then(started)?;
+    let mut run = send(key, Charge::Paid, request).await.and_then(started)?;
 
     if is_going(&run) {
         run = finished(key, &run, until).await?;
@@ -98,8 +98,8 @@ async fn run(key: &str, endpoint: &str, body: Value) -> Result<Lookup<Value>, St
     outcome(run)
 }
 
-async fn send(key: &str, request: PendingRequest) -> Result<Answer, String> {
-    ask(NAME, request.header("authorization", format!("Bearer {key}"))).await
+async fn send(key: &str, charge: Charge, request: PendingRequest) -> Result<Answer, String> {
+    ask(NAME, charge, request.header("authorization", format!("Bearer {key}"))).await
 }
 
 /// The run in an answer, or why there is none. A run comes with the status of the service behind it, so
@@ -129,23 +129,25 @@ async fn finished(key: &str, run: &Value, until: Instant) -> Result<Value, Strin
         loop {
             tokio::time::sleep(LOOK_AGAIN_AFTER).await;
 
-            match send(key, client::get(&address)).await {
+            match send(key, Charge::Free, client::get(&address)).await {
                 // It's paid for, so one look that fails is no reason to give up...
                 Err(_) => {}
                 Ok(answer) if matches!(answer.status, 429 | 500..) => {}
-                Ok(answer) => {
-                    let run = started(answer)?;
-
-                    if !is_going(&run) {
-                        return Ok(run);
-                    }
+                Ok(answer) if is_going(&answer.body) => {}
+                Ok(answer) if answer.body["status"].is_string() => return Ok(answer.body),
+                Ok(_) => {
+                    return Err(may_have_cost(&format!(
+                        "{NAME} started this, but doesn't say what came of it, so there are no results."
+                    )));
                 }
             }
         }
     };
 
     tokio::time::timeout_at(until, looks).await.map_err(|_| {
-        format!("{NAME} is still working on this, and Nanocrew doesn't wait any longer. It may still cost something.")
+        may_have_cost(&format!(
+            "{NAME} is still working on this, and Nanocrew doesn't wait any longer."
+        ))
     })?
 }
 
@@ -168,8 +170,8 @@ fn outcome(mut run: Value) -> Result<Lookup<Value>, String> {
             status.unwrap_or_default()
         )),
         Some("BLOCKED") => Err(format!(
-            "{NAME} refused, because its balance or a budget set there is used up, so this wasn't done. Tell your \
-             owner."
+            "{NAME} refused, because its balance, or a budget or limit set there, is used up, so this \
+             wasn't done. Tell your owner."
         )),
         Some("FAILED" | "STOPPED" | "TIMED_OUT") => {
             Err(format!("{NAME} couldn't finish this, so there are no results."))

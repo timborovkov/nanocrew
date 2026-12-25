@@ -1423,7 +1423,7 @@ async fn monid_says_why_it_brought_nothing(app: Application) -> laravel::Result<
     let cases = [
         (
             client::response().json(json!({ "runId": "01J", "status": "BLOCKED", "reason": said })),
-            "a budget set there is used up",
+            "a budget or limit set there, is used up",
         ),
         (refused(400, "MAX_COST_EXCEEDED"), "more than $0.01 at Monid"),
         (refused(402, "WALLET_INSUFFICIENT_FUNDS"), "no credit left at Monid"),
@@ -1510,6 +1510,48 @@ async fn a_subagent_pays_for_searches_from_the_share_of_its_nano(app: Applicatio
     let opened = serde_json::to_string(&subagents::open(id, &[nano.id], None, &owner).await?)?;
     assert_eq!(opened.matches("All 10 paid searches").count(), 1, "{opened}");
     assert!(!opened.contains(MONID_KEY), "{opened}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_run_that_monid_says_no_more_about_may_have_cost_something(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (owner, nano) = nano(ApprovalMode::Never).await?;
+    app.put("/settings/search")
+        .acting_as(&owner)
+        .json(json!({ "service": "monid", "key": MONID_KEY }))
+        .await
+        .assert_redirect();
+    let http = client::fake()
+        .with(
+            MONID_RUN,
+            client::response()
+                .status(202)
+                .json(json!({ "runId": "01J", "status": "READY" })),
+        )
+        .with(
+            "api.monid.ai/v1/runs/01J",
+            client::sequence()
+                .push(client::response().status(401))
+                .push(client::response().status(403))
+                .push(client::response().status(404))
+                .push(client::response().body("<h1>Hello</h1>")),
+        )
+        .prevent_stray_requests();
+
+    let chat = work(&nano, (0..4).map(|n| search(&format!("oats {n}"))).collect()).await?;
+
+    for answer in answers(&chat) {
+        let answer = answer.to_string();
+        assert!(
+            answer.contains("It may still have cost something") && !answer.contains("wasn't done"),
+            "{answer}"
+        );
+    }
+
+    // One paid request for each, and one look at what came of it...
+    http.assert_sent_count(8);
 
     Ok(())
 }

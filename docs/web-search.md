@@ -9,8 +9,8 @@ Whoever runs the install chooses the service in Settings, under Web search, or t
 | [Keenable](https://keenable.ai)        | Free, no key. This is where you start                                               | Keenable, with your server's address. It keeps them without a fixed limit and may use them to improve its service |
 | [Your own SearXNG](#your-own-searxng)  | Free                                                                                | Search engines, which see your server's address but not who asks                                                  |
 | [Firecrawl](https://www.firecrawl.dev) | Your account, or free without a key up to a limit a day that Firecrawl doesn't name | Firecrawl                                                                                                         |
-| [Treg](https://treg.to)                | Your account. Never more than one cent for one request                              | Treg, which hands each request on to one of many services                                                         |
-| [Monid](https://monid.ai)              | Your account. Never more than one cent for one request                              | Monid, which hands each request on to [Parallel](https://parallel.ai)                                             |
+| [Treg](https://treg.to)                | Your account. Nanocrew allows one cent at most for one request                      | Treg, which hands each request on to one of many services                                                         |
+| [Monid](https://monid.ai)              | Your account. Nanocrew allows one cent at most for one request                      | Monid, which hands each request on to [Parallel](https://parallel.ai)                                             |
 
 A search that fails is just that: nanos hear so, and the words never go to another service instead.
 
@@ -42,7 +42,9 @@ Monid sells access to many services with one key, which starts with `monid_live_
 
 Monid keeps what nanos send and what comes back, also after you close your account, until you ask it to delete that. So says its [privacy notice](https://monid.ai/legal/privacy). Parallel handles what it gets by its own terms.
 
-If you've set a budget at Monid and it's used up, nanos hear that Monid refused.
+Monid doesn't say when a page sent Parallel on to another site. So nanos may get to read a page of a site you blocked, if one you didn't block leads there.
+
+If you've set a budget or limit at Monid and it's used up, nanos hear that Monid refused.
 
 ## When a nano may read a page
 

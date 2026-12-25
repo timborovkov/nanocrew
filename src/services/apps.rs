@@ -48,6 +48,9 @@ pub struct App {
     /// For an app that costs its owner money, the tools that are known not to.
     #[serde(skip)]
     free: Option<&'static [&'static str]>,
+    /// Other hosts where the same money can be spent, such as its API. Everything there costs.
+    #[serde(skip)]
+    costly_hosts: &'static [&'static str],
 }
 
 impl App {
@@ -72,6 +75,7 @@ impl App {
             also: &[],
             scope: None,
             free: None,
+            costly_hosts: &[],
         }
     }
 
@@ -118,6 +122,10 @@ impl App {
         }
     }
 
+    const fn costs_at(self, costly_hosts: &'static [&'static str]) -> Self {
+        Self { costly_hosts, ..self }
+    }
+
     const fn also(self, also: &'static [&'static str]) -> Self {
         Self { also, ..self }
     }
@@ -125,7 +133,12 @@ impl App {
     /// Whether using this tool of a server can cost its owner money, if this app is what's there. One
     /// that's new or has another name does, for all we know.
     pub fn is_costly(&self, address: &str, tool: &str) -> bool {
-        self.free.is_some_and(|free| !free.contains(&tool)) && host(address) == host(self.address)
+        let Some(host_there) = host(address) else {
+            return false;
+        };
+
+        self.costly_hosts.contains(&host_there.as_str())
+            || self.free.is_some_and(|free| !free.contains(&tool)) && host(self.address) == Some(host_there)
     }
 }
 
@@ -425,6 +438,7 @@ pub static APPS: &[App] = &[
         "monid_list_runs",
         "monid_list_workspaces",
     ])
+    .costs_at(&["api.monid.ai"])
     .also(&["web search", "scrape", "enrichment", "phone calls", "sms"]),
     App::new(
         "context7",
@@ -558,6 +572,13 @@ mod tests {
         }
 
         assert!(!is_costly(address, "monid_balance"));
+
+        // Its API has other tools, whatever they're called...
+        for address in ["https://api.monid.ai/v1", "https://API.monid.ai.:443"] {
+            for tool in ["post_v1_run", "monid_balance"] {
+                assert!(is_costly(address, tool), "{address} {tool}");
+            }
+        }
     }
 
     #[test]

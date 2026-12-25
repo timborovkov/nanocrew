@@ -1,7 +1,9 @@
 use laravel::http::client;
 use serde_json::{Value, json};
 
-use super::{Found, Lookup, MAX_COST, RESULTS, ServicePage, ask, dollars, first, found, too_expensive, unreadable};
+use super::{
+    Charge, Found, Lookup, MAX_COST, RESULTS, ServicePage, ask, dollars, first, found, too_expensive, unreadable,
+};
 
 const NAME: &str = "Treg";
 const ADDRESS: &str = "https://treg.to/call";
@@ -64,7 +66,7 @@ async fn send(key: &str, tool: &str, body: Value) -> Result<(Value, Option<Strin
         // If something on the way sends it twice, it still only costs once...
         .header("idempotency-key", laravel::str::random(32))
         .json(body);
-    let answer = ask(NAME, request).await?;
+    let answer = ask(NAME, Charge::Paid, request).await?;
 
     // It says so when a search would cost more than we let it...
     if answer.status == 402 && answer.body.to_string().contains("route_max_cost") {
