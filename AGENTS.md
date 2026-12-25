@@ -174,6 +174,8 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - What a nano gives a group is limited for each request, over all runs of its `chain` (`shared_files::given_for`), and `groups::missed` counts it once, so nobody can push out what others said.
 
 - `tell_nano` is an exchange without `awaits_answer`. Nothing comes back, and what the other nano does is work of its own, so nothing waits for it. All other limits and rules are those of a request.
+- A nano that names another one with an `@` in its reply to a group gives it a turn there (`Trigger::Mention`, from `groups::reply`). That's an exchange nobody waits for, so the mode, the mark and Stop follow it like any request. It's never the owner's words, and may be passed. Nothing else a nano says in a group wakes anyone.
+- `MAX_MENTIONS` holds for all those turns of a chain together, because every one costs something and two nanos wouldn't stop by themselves.
 - `MAX_ASKS`, `MAX_DEPTH` and `MAX_MADE` hold for a whole chain, or nanos could keep each other going for good. Whoever runs into one calls `delegation::reached_limit`, and the person reads it in the chat where the work began.
 
 ### Nanos that manage others

@@ -740,6 +740,33 @@ async fn a_group_is_told_once_when_everyone_is_done(app: Application) -> laravel
 }
 
 #[laravel::test]
+async fn nanos_that_talk_in_a_group_are_told_about_once(app: Application) -> laravel::Result<()> {
+    let (user, ada) = nano(true).await?;
+    let user = show_words(user).await?;
+    let bo = another(&user, "Bo").await?;
+    subscribe(&app, &user).await?;
+    let group = groups::start(space_of(&user), &user, "Launch", &[ada.id, bo.id])
+        .await?
+        .expect("a group");
+    let _model = NanoAgent::fake().reply("Can you, @Bo?").reply("I can.");
+
+    long(&app, &[&ada, &bo], async || {
+        groups::post(&group, &user, "@Ada who can?", &[ada.id])
+            .await?
+            .expect("sent");
+
+        Ok(())
+    })
+    .await?;
+
+    let told = queued().await?;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["body"], json!("I can."));
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_question_in_a_group_leads_there(app: Application) -> laravel::Result<()> {
     let _model = NanoAgent::fake().script([Reply::call("run_command", json!({ "command": "ls" }))]);
     let (user, ada) = nano(false).await?;

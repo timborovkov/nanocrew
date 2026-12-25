@@ -446,6 +446,7 @@ export interface Said {
         | 'sms'
         | 'recovery'
         | 'group'
+        | 'mention'
         | 'request'
         | 'answer'
         | 'routine'
@@ -717,7 +718,7 @@ export type Line = Entry & {
     nano_id: number | null;
     /** Empty for a person. */
     author: string | null;
-    /** Who a person's message went to. */
+    /** Who a person's message went to, or who a nano gave a turn by naming it. */
     recipients: number[];
 };
 

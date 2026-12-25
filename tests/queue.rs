@@ -1269,6 +1269,43 @@ async fn a_stop_holds_the_queue_of_a_group(app: Application) -> laravel::Result<
     Ok(())
 }
 
+/// The turn a nano gets because another one named it.
+async fn named_turn() -> laravel::Result<Run> {
+    for _ in 0..1000 {
+        if let Some(turn) = Run::query().filter(Run::trigger.eq(Trigger::Mention)).first().await? {
+            return Ok(turn);
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    panic!("nobody got a turn");
+}
+
+#[laravel::test]
+async fn a_turn_that_fails_holds_what_waits_for_the_discussion(app: Application) -> laravel::Result<()> {
+    let crew = crew().await?;
+    let _fake = NanoAgent::fake().reply_with(|_| "What do you say, @Scout?".to_owned());
+    let held = laravel::resolve::<Runner>()
+        .await?
+        .reserve(crew.scout.id)
+        .expect("a free nano");
+
+    crew.say(&app, "@Pip debate this", false).await;
+    crew.say(&app, "@Pip write up who won", true).await;
+
+    let turn = named_turn().await?;
+    runs::recover(turn, false).await?;
+    drop(held);
+    settle().await?;
+
+    let queue = crew.queue().await?;
+    assert_eq!(texts(&queue), ["@Pip write up who won"]);
+    assert_eq!(queue["paused"], "failed");
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn work_that_is_not_theirs_does_not_hold_a_queue(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano().await?;

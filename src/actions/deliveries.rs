@@ -146,6 +146,7 @@ impl Delivery {
         let words = match run.trigger {
             Trigger::Group => groups::told(run, nano, &given, &given_lines).await? + &more,
             // Another nano's words can't pick a skill...
+            Trigger::Mention => groups::told(run, nano, &given, &given_lines).await? + &files,
             Trigger::Request | Trigger::Answer => delegation::told(run).await? + &files,
             Trigger::Subagent => subagents::task_told(nano, run),
             Trigger::Report => subagents::told(run).await?,

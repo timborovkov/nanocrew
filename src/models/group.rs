@@ -51,7 +51,7 @@ pub struct GroupMessage {
     /// The nano's name when it said this. None for a person.
     pub author: Option<String>,
     pub text: String,
-    /// The nanos a person's message went to.
+    /// The nanos it went to: those a person wrote to, or those a nano named and got a turn for.
     pub recipients: Json<Vec<u64>>,
     /// What a nano may repeat in it from outside.
     #[serde(skip)]

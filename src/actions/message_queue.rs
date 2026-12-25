@@ -308,7 +308,15 @@ pub async fn ended(run: &Run, status: RunStatus) -> laravel::Result<()> {
         _ => Pause::Failed,
     };
 
-    if run.exchange_id.is_some() || run.subagent_id.is_some() || routine_runs::is_behind(run).await? {
+    // A nano that another one named in a group works on the same message as the rest of them...
+    let is_for_nano = match run.exchange_id {
+        Some(id) => delegation::brought(id)
+            .await?
+            .is_none_or(|brought| brought.trigger != Trigger::Mention),
+        None => false,
+    };
+
+    if is_for_nano || run.subagent_id.is_some() || routine_runs::is_behind(run).await? {
         return Ok(());
     }
 

@@ -328,6 +328,53 @@ async fn a_nano_knows_who_said_what_in_a_group(_app: Application) -> laravel::Re
     Ok(())
 }
 
+#[laravel::test(app = with_a_server_key)]
+async fn a_turn_from_another_nano_is_nobodys_own_words(_app: Application) -> laravel::Result<()> {
+    let home = home().await?;
+    let Home {
+        ann, ben, pip, scout, ..
+    } = &home;
+    let http = client::fake().with("api.anthropic.com/*", anthropic_says("Go on, @Scout"));
+
+    // Pip gives Scout a turn, and then Scout works for someone else...
+    home.say(ann, "Start", pip).await?;
+    home.say(ben, "And now?", scout).await?;
+
+    let sent = http.sent();
+    let told = sent.last().expect("a request").data()["messages"].to_string();
+    let ann_wrote = format!("<message from=\\\"Ann\\\" person=\\\"{}\\\">\\n", ann.id);
+    assert_eq!(sent.len(), 3);
+    let named = sent[1].data()["messages"].to_string();
+    assert!(named.contains("Another nano named you"), "{named}");
+    assert!(told.contains(&format!("{ann_wrote}@Pip Start")), "{told}");
+    assert_eq!(told.matches(&ann_wrote).count(), 1, "{told}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_that_leaves_gives_up_the_turn_it_was_given(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let home = home().await?;
+    let rex = named(&home.ann, "Rex").await?;
+    let _fake = NanoAgent::fake()
+        .reply("Look, @Scout")
+        .script([command("ls")])
+        .prevent_stray_prompts();
+
+    home.say(&home.ben, "Find it", &home.pip).await?;
+    assert_eq!(statuses(&home.scout).await?, [RunStatus::Waiting]);
+    app.patch(home.url())
+        .acting_as(&home.ann)
+        .json(json!({ "nanos": { "join": [rex.id], "leave": [home.scout.id] } }))
+        .await
+        .assert_redirect();
+
+    assert_eq!(Exchange::query().first_or_fail().await?.status, ExchangeStatus::Stopped);
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn what_someone_missed_from_others_marks_their_run(_app: Application) -> laravel::Result<()> {
     let home = home().await?;
