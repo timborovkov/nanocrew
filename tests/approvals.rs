@@ -9,8 +9,9 @@ use app::actions::{
 };
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ApprovalRule, CallSetting, ChatId, Effect, FromOthers, MailInbox, MeetingService, MeetingSetting,
-    Memory, ModelConnection, Nano, PageKind, Person, Provider, Routine, RuleKind, Run, RunStatus, Trigger, User, When,
+    ApprovalMode, ApprovalRule, CallSetting, ChatId, Effect, FromOthers, MailInbox, McpServer, McpTool, MeetingService,
+    MeetingSetting, Memory, ModelConnection, Nano, PageKind, Person, Provider, Routine, RuleKind, Run, RunStatus,
+    Trigger, User, When,
 };
 use app::services::approvals::{Declared, Reach, tools};
 use app::services::runner::Runner;
@@ -1370,7 +1371,9 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "remember" => json!({ "fact": "Likes oats." }),
             "correct_memory" => json!({ "id": 1, "fact": "Likes oats." }),
             "forget_memory" => json!({ "id": 1 }),
-            "recall_memory" => json!({ "query": "oats" }),
+            "recall_memory" | "find_tools" => json!({ "query": "oats" }),
+            "search_chat" => json!({ "words": "oats" }),
+            "read_chat" | "read_result" => json!({ "id": 1 }),
             "create_routine" => json!({ "name": "Tea", "instruction": "Say tea.", "when": { "kind": "manual" } }),
             "change_routine" => json!({ "id": 1, "current_name": "Tea", "active": false }),
             "delete_routine" => json!({ "id": 1, "name": "Tea" }),
@@ -1455,6 +1458,23 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
                 shared: true,
             })
             .await?;
+        }
+
+        // It's only there when there's a lot to find...
+        if tool == "find_tools" {
+            let server = McpServer::factory()
+                .for_(McpServer::user, &user)
+                .state(|server, _| server.checked_at(Some(laravel::now().timestamp())))
+                .create()
+                .await?;
+
+            for at in 0..21 {
+                McpTool::factory()
+                    .for_(McpTool::mcp_server, &server)
+                    .state(move |tool, _| tool.name(format!("tea_{at}")))
+                    .create()
+                    .await?;
+            }
         }
 
         if keeps_at {

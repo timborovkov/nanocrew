@@ -85,6 +85,11 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - A message someone queued is a `QueuedMessage` and no run, so nothing that looks at work counts it. Only `message_queue::take` turns one into a run, in the transaction that deletes it. The runner calls `message_queue::go_on` before it looks for its next run. What else ends work that a queue waits for calls `advance`.
 - Work that's stopped, or didn't end well, pauses the queue of whoever it was for, in the same transaction. Only they can let it go on.
 - A call without a result makes a provider refuse the whole chat, so none goes to the model without one. `waiting::make_way` settles a step that was cut off before anything comes after it, and `history::complete` repairs what's sent, for chats that are broken already.
+- What a model can read comes from `ChosenModel::limits`, and what a request takes from `ai::room`, never from a fixed number of characters. The latest messages may only be shortened by `Summarizer`, never dropped.
+- A run asks a model again only through `actions::tries`, which goes on from what's saved. Give a new failure its `Remedy`, and only `TryAgain` if the same request may well work in a moment. A pause, a limit or a refused request never is.
+- A backup model is only ever one that the run's person picked, because its provider reads their work and costs them money. When a run switches, everything that goes by the model switches with it (`With`, `Summarizer::go_on_with`).
+- `read_result` only has what the same run was shown before, so it needs no other check. Never save that anywhere.
+- `search_chat` and `read_chat` only look in the chat the nano is loaded for, and find what people and nanos wrote, never what tools returned. Each message brings back what was in sight when it was written (`Found::sight`).
 - Claude's thinking only goes back while everything before it is exactly what it was, or Anthropic refuses the request. `Thinking::keep_valid` in `ai/thinking.rs` sees to that, at the end of `NanoAgent::prepare_step`. Whatever changes a step's instructions, tools or messages goes before it. Only marks for caching go after.
 - After saving something a page shows, call `Feed::changed`, or `space_changed` or `person_changed` for what isn't one nano's. Only that space's members, or that person, hear it. Add the prop's name to `LIVE_PROPS` in `resources/js/lib/feed.ts`.
 - Whatever changes who is in a space calls `Feed::moved`, so open pages stop hearing about it.
@@ -265,6 +270,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - A nano without a network never sends an address it chose where nobody looks: it has no `save_picture`, and on Never ask `Standing::decide` holds `fetch_page` back.
 - An OpenAPI description is a stranger's file. `services::api::document` stops while it reads one with too much in it, and counts what's looked at afterwards: go through it with `Document::resolve` and `looks_at`, never with a loop of your own. `actions::apis` reads one at a time for the whole server, and a run never waits for that.
 - An app in `services::apps` has its address from the service's own documentation, and answered there. What `services::registry` finds is a stranger's: it's only asked when someone searches, shows as not checked, and never gets into the list.
+- When there are many connected tools, `ai::tool_catalog` only sends the ones a nano looked up. Never put them behind one tool that calls them by name: rules, cards and versions go by each tool's own.
 - A nano only offers an app from that list (`offer_app`), as a card with nothing in it but our own words and the address. Connecting it is for its owner alone, in Settings: in a shared space, the others only read whose turn it is.
 
 ### Connected tools
@@ -424,6 +430,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 
 - Run tests: `cargo test` (filter by name, e.g. `cargo test posts`)
 - Run app commands: `laravel <command>` (e.g. `laravel route:list`, `laravel list`, `laravel migrate`), or `cargo run -- <command>` if the `laravel` CLI is not installed
+- Try a model as a nano, which costs money: [docs/development.md](docs/development.md#see-how-well-a-model-does). A new behaviour of nanos gets a case in `tests/evals.rs`, with a good and a bad run
 - Lint Rust: `cargo clippy --all-targets`
 - Format Rust: `cargo fmt`
 - Check everything in the frontend: `bun run verify`

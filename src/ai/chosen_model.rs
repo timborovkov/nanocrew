@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::fmt;
+use std::time::Duration;
 
 use laravel::ai::{Agent, InsufficientCredits, Overloaded, PendingPrompt, ProviderError, RateLimited, Step};
 use laravel::cache;
@@ -8,6 +9,7 @@ use laravel::http::client::{self, ConnectionError};
 use laravel::time::ToSpan;
 
 use super::caching::Caching;
+use super::room::Limits;
 use crate::actions::spending::Hold;
 use crate::actions::usage::Meter;
 use crate::actions::{chatgpt, nano_choices};
@@ -43,6 +45,8 @@ struct Connected {
     /// the connection it came from, so a new key gets a new name.
     name: String,
     model: String,
+    /// How much it can read, if its provider said so.
+    window: Option<u64>,
 }
 
 impl ChosenModel {
@@ -96,6 +100,27 @@ impl ChosenModel {
         }
     }
 
+    /// The model someone picked to go on with when theirs doesn't answer, or nothing if they haven't. It
+    /// costs them something else and is another company, so nobody gets one without having picked it.
+    pub async fn backup_for(person: impl Into<Person>) -> laravel::Result<Option<Self>> {
+        let person = person.into();
+        let user = User::find_or_fail(person.id()).await?;
+
+        match user.backup_connection_id.zip(user.backup_model_name) {
+            Some((connection_id, model)) => Self::connected(person, connection_id, model).await,
+            None => Ok(None),
+        }
+    }
+
+    /// Whether both come from the same place.
+    pub fn is_same(&self, other: &Self) -> bool {
+        match (&self.connected, &other.connected) {
+            (Some(one), Some(other)) => (one.id, &one.model) == (other.id, &other.model),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
     async fn connected(person: Person, connection_id: u64, model: String) -> laravel::Result<Option<Self>> {
         // Never someone else's key, whatever the row says...
         let connection = ModelConnection::query()
@@ -110,11 +135,15 @@ impl ChosenModel {
 
         let access = access(&connection)
             .await?
-            .map_err(|refusal| RunFailure::new(refusal.message, "the saved connection can't be used"))?;
+            .map_err(|refusal| RunFailure::new(refusal.message, "the saved connection can't be used").only_here())?;
+
+        let window = connection.models.iter().find(|listed| listed.id == model);
+        let window = window.and_then(|listed| listed.window);
 
         Ok(Some(Self {
             person,
             connected: Some(Connected {
+                window,
                 id: connection.id,
                 name: format!("connection-{}", connection.version),
                 access,
@@ -147,6 +176,7 @@ impl ChosenModel {
                 access,
                 name,
                 model,
+                ..
             }) => prompt.provider(access.target(name.clone(), *id)).model(model.as_str()),
             None => prompt,
         }
@@ -175,6 +205,48 @@ impl ChosenModel {
             Some((provider, model)) => cache::put(&turned_away(provider, &model), &true, 1.day()).await,
             None => Ok(()),
         }
+    }
+
+    /// How much it can read and write. What it turned down before counts for most, then what its provider
+    /// says, and then the public list.
+    pub async fn limits(&self) -> laravel::Result<Limits> {
+        let Some((provider, model)) = self.asked() else {
+            return Ok(Limits::default());
+        };
+        let listed = prices::load_soon()
+            .await?
+            .and_then(|prices| prices.limits(provider, &model))
+            .unwrap_or_default();
+        let said = self.connected.as_ref().and_then(|to| to.window);
+        let window = cache::get::<u64>(&self.window_key(&model)).await?.or(said);
+
+        Ok(match window.map(usize::try_from) {
+            Some(Ok(window)) => Limits { window, ..listed },
+            _ => listed,
+        })
+    }
+
+    /// It turned down a request that was longer than this, so don't send it one again for a week.
+    pub async fn can_read(&self, window: usize) -> laravel::Result<()> {
+        match self.asked() {
+            Some((_, model)) => cache::put(&self.window_key(&model), &(window as u64), 7.days()).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Two servers can have a model of the same name, so it goes by the connection too.
+    fn window_key(&self, model: &str) -> String {
+        let to = self.connected.as_ref().map_or("server", |to| to.name.as_str());
+
+        format!("model-can-read:{to}:{model}")
+    }
+
+    /// The longest answer to ask for. Only Anthropic has to be told, and the framework's own limit for it is
+    /// too short to write a file.
+    pub fn longest_answer(&self, limits: Limits) -> Option<u32> {
+        let (provider, _) = self.asked()?;
+
+        (provider == Provider::Anthropic).then(|| limits.asked_answer())
     }
 
     fn asked(&self) -> Option<(Provider, String)> {
@@ -214,7 +286,7 @@ impl ChosenModel {
                 "The reply broke off before it was finished. Try again in a minute.",
                 "the reply ended without a normal finish reason",
             )
-            .that_passes());
+            .that_may_be_brief());
         }
 
         Ok(())
@@ -367,6 +439,18 @@ pub struct RunFailure {
     detail: String,
     /// Whether the same thing may well work later, without anyone doing something about it.
     passes: bool,
+    remedy: Remedy,
+}
+
+/// What may help against a failure right away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Remedy {
+    /// Only its owner can do something.
+    Nothing,
+    /// The same model again, in a moment. Or another one.
+    TryAgain,
+    /// This model won't answer now, but another one may.
+    AnotherModel,
 }
 
 impl fmt::Display for RunFailure {
@@ -383,11 +467,45 @@ impl RunFailure {
             reason: reason.into(),
             detail: detail.into(),
             passes: false,
+            remedy: Remedy::Nothing,
         }
     }
 
     fn that_passes(self) -> Self {
         Self { passes: true, ..self }
+    }
+
+    /// Over in a moment, as far as anyone can tell.
+    fn that_may_be_brief(self) -> Self {
+        Self {
+            passes: true,
+            remedy: Remedy::TryAgain,
+            ..self
+        }
+    }
+
+    fn only_here(self) -> Self {
+        Self {
+            remedy: Remedy::AnotherModel,
+            ..self
+        }
+    }
+
+    /// What may help right away. The error has to be explained already.
+    pub fn remedy(error: &laravel::Error) -> Remedy {
+        error
+            .downcast_ref::<Self>()
+            .map_or(Remedy::Nothing, |failure| failure.remedy)
+    }
+
+    /// How long a provider asked to be left alone, in its own error.
+    pub fn asked_to_wait(error: &laravel::Error) -> Option<Duration> {
+        let wait = match error.downcast_ref::<RateLimited>() {
+            Some(error) => error.retry_after(),
+            None => error.downcast_ref::<Overloaded>()?.retry_after(),
+        };
+
+        wait.map(Into::into)
     }
 
     /// Whether what ended a run may be over by itself after a while. None if nobody knows.
@@ -453,6 +571,16 @@ impl RunFailure {
             "This conversation got too long for the model, and it couldn’t sum it up. Try another model.",
             "the model gave no summary",
         )
+        .only_here()
+    }
+
+    pub fn too_long() -> Self {
+        Self::new(
+            "This is more than the model can read, also after it was shortened. Choose a model that can read more, or \
+             send less at once.",
+            "the request was too long for the model",
+        )
+        .only_here()
     }
 
     pub fn cannot_see() -> Self {
@@ -485,7 +613,7 @@ impl RunFailure {
                     "The model's provider is limiting how much you can send. Try again in a minute.",
                     "rate limited",
                 )
-                .that_passes()
+                .that_may_be_brief()
             });
         }
 
@@ -498,7 +626,9 @@ impl RunFailure {
         }
 
         if let Some(error) = connection_error(error) {
-            return Some(Self::new(providers::unreachable(error), "couldn't connect to the provider").that_passes());
+            return Some(
+                Self::new(providers::unreachable(error), "couldn't connect to the provider").that_may_be_brief(),
+            );
         }
 
         error
@@ -511,6 +641,10 @@ impl RunFailure {
         let code = plain_code(error.code.as_deref().unwrap_or_default());
         let detail = format!("the provider answered with status {status} and code {code}");
         let words = error.message.to_ascii_lowercase();
+
+        if status == 408 {
+            return Self::busy(detail);
+        }
 
         let reason = match status {
             _ if status == 401 || (status == 400 && providers::blames_the_key(&words)) => match provider {
@@ -530,7 +664,11 @@ impl RunFailure {
             _ => TURNED_DOWN,
         };
 
-        Self::new(reason, detail)
+        // Another model may well take what this one didn't, unless it was about what's in the request...
+        match reason {
+            TURNED_DOWN => Self::new(reason, detail),
+            _ => Self::new(reason, detail).only_here(),
+        }
     }
 
     fn out_of_credit() -> Self {
@@ -538,10 +676,11 @@ impl RunFailure {
             "The account behind this key is out of credit. Top it up with the provider, then try again.",
             "out of credit",
         )
+        .only_here()
     }
 
     fn busy(detail: String) -> Self {
-        Self::new("The model's provider is having trouble. Try again in a minute.", detail).that_passes()
+        Self::new("The model's provider is having trouble. Try again in a minute.", detail).that_may_be_brief()
     }
 }
 
@@ -603,6 +742,50 @@ mod tests {
         assert!(failed(400, "registry.ollama.ai/library/gemma does not support tools").contains("tools"));
         assert!(failed(400, "messages: too long").contains("turned the request down"));
         assert!(failed(None, "The server had an error").contains("having trouble"));
+    }
+
+    #[test]
+    fn only_what_may_be_over_soon_is_tried_again() {
+        let remedy = |error: laravel::Error| {
+            let failure = RunFailure::read(&error, Some(Provider::OpenAi)).expect("a failure");
+
+            RunFailure::remedy(&failure.into())
+        };
+        let answered = |status: Option<u16>, message: &str| {
+            remedy(ProviderError::new("connection-1", status, message, false).into())
+        };
+
+        for status in [None, Some(408), Some(500), Some(502), Some(504)] {
+            assert_eq!(answered(status, "oh no"), Remedy::TryAgain, "{status:?}");
+        }
+
+        assert_eq!(
+            remedy(Overloaded::new("connection-1", "busy", None).into()),
+            Remedy::TryAgain
+        );
+        assert_eq!(
+            remedy(RateLimited::new("connection-1", "slow down", None).into()),
+            Remedy::TryAgain
+        );
+        assert_eq!(
+            remedy(InsufficientCredits::new("connection-1", "empty").into()),
+            Remedy::AnotherModel
+        );
+
+        for (status, message) in [(401, "bad key"), (403, "no"), (404, "no such model")] {
+            assert_eq!(answered(Some(status), message), Remedy::AnotherModel, "{status}");
+        }
+
+        // The same request would be turned down again...
+        assert_eq!(answered(Some(400), "messages: something odd"), Remedy::Nothing);
+        assert_eq!(
+            RunFailure::remedy(&RunFailure::held(&Hold::Paused).into()),
+            Remedy::Nothing
+        );
+        assert_eq!(
+            RunFailure::remedy(&laravel::Error::msg("the database is gone")),
+            Remedy::Nothing
+        );
     }
 
     #[test]

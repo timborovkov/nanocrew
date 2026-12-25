@@ -56,10 +56,14 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 75] = [
+const TOOLS: [&str; 79] = [
     "run_command",
     "check_command",
     "stop_command",
+    "read_result",
+    "search_chat",
+    "read_chat",
+    "find_tools",
     "write_file",
     "edit_file",
     "web_search",
@@ -184,7 +188,8 @@ impl Declared {
     /// whatever its server says about it.
     pub fn of(tool: &str) -> Self {
         match tool {
-            "recall_memory" | "list_routines" | "take_screenshot" | "use_skill" => Self::LOOKS,
+            // What's found in a chat says itself what was in sight then...
+            "recall_memory" | "search_chat" | "read_chat" | "find_tools" | "list_routines" | "take_screenshot" | "use_skill" => Self::LOOKS,
             // The nano it asks goes by the asker's mode, and hears what may come from outside...
             "ask_nano" | "tell_nano" => Self::LOOKS,
             // What someone else wrote about them tells the gate itself...
@@ -215,6 +220,8 @@ impl Declared {
             "leave_meeting" => Self::LOOKS,
             "read_mail" => Self::READS,
             "place_call" | "answer_mail" => Self::new(Reach::SpeaksFor, false),
+            // It repeats what any other tool returned...
+            "read_result" => Self::READS,
             // They only see to what had its yes...
             "check_command" | "stop_command" => Self::READS,
             // The last one is in chats from before there were subagents...

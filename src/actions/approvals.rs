@@ -355,6 +355,15 @@ impl Gate {
         Ok(())
     }
 
+    /// It read what these runs said, which may repeat what tools say that nobody looked at.
+    pub async fn heard_from(&self, runs: &[u64]) -> laravel::Result<()> {
+        let Some(run_id) = self.run_id.filter(|_| !runs.is_empty()) else {
+            return Ok(());
+        };
+
+        unread_tools::carry_over(&Run::find_or_fail(run_id).await?, runs).await
+    }
+
     /// Nothing before the rules are known.
     fn read<T>(&self, get: impl FnOnce(&Standing) -> T) -> Option<T> {
         let standing = self.standing.lock().unwrap_or_else(PoisonError::into_inner);

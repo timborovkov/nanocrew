@@ -136,6 +136,7 @@ pub async fn choices(user_id: u64) -> laravel::Result<Vec<ModelGroup>> {
                 .map(|(id, name)| ListedModel {
                     id: (*id).to_owned(),
                     name: (*name).to_owned(),
+                    ..ListedModel::default()
                 })
                 .collect(),
             ..group

@@ -9,10 +9,10 @@ use serde_json::{Value, json};
 
 use crate::actions::app_offers::offered_app;
 use crate::actions::deliveries::CUT_SHORT;
-use crate::actions::groups;
 use crate::actions::people::Writer;
 use crate::actions::replies::{self, Quote};
 use crate::actions::uploads::Sent;
+use crate::actions::{groups, runs};
 use crate::ai::skills::sent_with;
 use crate::models::{ChatId, Nano, Person, Run, Trigger};
 use crate::services::approvals::{Declared, is_connected};
@@ -261,6 +261,11 @@ impl Saved {
     ) {
         if self.message.role == Role::User {
             let run_id = self.asked_by();
+            let said = if self.trigger == Trigger::Recovery {
+                runs::why_it_went_on(said)
+            } else {
+                said
+            };
 
             entries.push(Entry::Said {
                 key: self.key(),
@@ -383,8 +388,13 @@ pub struct Transcript {
 static DRAFT_VERSION: AtomicU64 = AtomicU64::new(1);
 
 /// A skill is its owner's, so its steps are too. Only whoever was offered an app can connect it, and the
-/// answer to that may say what they have connected. The steps of a subagent are for its person.
-const PERSONAL_TOOLS: [&str; 11] = [
+/// answer to that may say what they have connected. The steps of a subagent are for its person. What's read again
+/// may be from any of these, or from a connected tool. What's found in a chat says who their owner is.
+const PERSONAL_TOOLS: [&str; 15] = [
+    "read_result",
+    "search_chat",
+    "read_chat",
+    "find_tools",
     "use_skill",
     "save_skill",
     "change_skill",

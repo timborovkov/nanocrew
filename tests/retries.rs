@@ -1,0 +1,306 @@
+//! What a run does when its model doesn't answer.
+
+use std::sync::{Arc, Mutex};
+
+use app::actions::nanos::open_conversation;
+use app::actions::{nano_choices, runs};
+use app::models::{ModelConnection, Nano, Provider, Run, RunStatus, Trigger, User};
+use app::services::runner::Runner;
+use app::services::sandbox::Sandbox;
+use laravel::http::client::{self, FakeResponse, Request};
+use laravel::model::update;
+use laravel::testing::prelude::*;
+use serde_json::Value;
+
+type Asked = Arc<Mutex<Vec<Value>>>;
+
+async fn settle(nano: &Nano) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+
+    for _ in 0..3000 {
+        if !runner.is_active(nano.id) {
+            return Ok(());
+        }
+
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+
+    panic!("the nano never finished");
+}
+
+/// A nano whose owner has a model, and another one as a backup if they picked it.
+async fn nano(with_backup: bool) -> laravel::Result<(User, Nano)> {
+    let mut user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).trusted().create().await?;
+    open_conversation(&nano).await?;
+
+    let connection = async || {
+        ModelConnection::factory()
+            .for_(ModelConnection::user, &user)
+            .create()
+            .await
+    };
+    let main = connection().await?;
+    let backup = connection().await?;
+    assert_eq!(main.provider, Provider::Anthropic);
+    nano_choices::set_model(&nano, &user, Some((main.id, "claude-a".to_owned()))).await?;
+
+    if with_backup {
+        update!(user {
+            backup_connection_id: Some(backup.id),
+            backup_model_name: Some("claude-b".to_owned()),
+        })
+        .await?;
+    }
+
+    Ok((user, nano))
+}
+
+fn event(data: &Value) -> String {
+    format!("event: {}\ndata: {data}\n\n", data["type"].as_str().unwrap_or_default())
+}
+
+/// An answer, or only its beginning if it breaks off.
+fn answer(block: Value, delta: Value, stop: Option<&str>) -> FakeResponse {
+    let mut events = vec![
+        json!({ "type": "message_start", "message": {
+            "id": "m", "type": "message", "role": "assistant", "content": [],
+            "usage": { "input_tokens": 1, "output_tokens": 1 }
+        } }),
+        json!({ "type": "content_block_start", "index": 0, "content_block": block }),
+        json!({ "type": "content_block_delta", "index": 0, "delta": delta }),
+    ];
+
+    if let Some(stop) = stop {
+        events.extend([
+            json!({ "type": "content_block_stop", "index": 0 }),
+            json!({ "type": "message_delta", "delta": { "stop_reason": stop }, "usage": { "output_tokens": 1 } }),
+            json!({ "type": "message_stop" }),
+        ]);
+    }
+
+    client::response()
+        .header("content-type", "text/event-stream")
+        .body(events.iter().map(event).collect::<String>())
+}
+
+fn says(text: &str, stop: Option<&str>) -> FakeResponse {
+    answer(
+        json!({ "type": "text", "text": "" }),
+        json!({ "type": "text_delta", "text": text }),
+        stop,
+    )
+}
+
+fn runs_command(command: &str) -> FakeResponse {
+    answer(
+        json!({ "type": "tool_use", "id": format!("call_{command}"), "name": "run_command", "input": {} }),
+        json!({ "type": "input_json_delta", "partial_json": json!({ "command": command }).to_string() }),
+        Some("tool_use"),
+    )
+}
+
+fn refuses(status: u16, message: &str) -> FakeResponse {
+    client::response().status(status).json(json!({
+        "type": "error", "error": { "type": "some_error", "message": message }
+    }))
+}
+
+/// A model that gives these answers by the number of the request, and what it was asked.
+fn model(answers: impl Fn(usize, &Value) -> FakeResponse + Send + Sync + 'static) -> (client::HttpFake, Asked) {
+    let asked = Asked::default();
+    let seen = Arc::clone(&asked);
+    let fake = client::fake().with("*", move |request: &Request| {
+        let request = request.json::<Value>().expect("json");
+        let mut seen = seen.lock().expect("lock");
+        seen.push(request.clone());
+
+        answers(seen.len(), &request)
+    });
+
+    (fake, asked)
+}
+
+async fn work(user: &User, nano: &Nano) -> laravel::Result<Run> {
+    let run = runs::enqueue(nano, user, Trigger::Message, "Water the plants").await?;
+    settle(nano).await?;
+
+    Run::find_or_fail(run.id).await
+}
+
+fn models(asked: &Asked) -> Vec<String> {
+    let asked = asked.lock().expect("lock");
+
+    asked
+        .iter()
+        .map(|request| request["model"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+#[laravel::test]
+async fn a_busy_model_is_asked_again_and_nothing_happens_twice(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(false).await?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (_model, asked) = model(|time, _| match time {
+        1 | 3 | 4 => refuses(529, "Overloaded"),
+        2 => runs_command("water"),
+        5 => refuses(503, "no"),
+        _ => says("All watered.", Some("end_turn")),
+    });
+
+    let run = work(&user, &nano).await?;
+
+    assert_eq!((run.status, run.error), (RunStatus::Completed, None));
+    assert_eq!(sandbox.commands(), ["water"]);
+    let asked = asked.lock().expect("lock");
+    assert_eq!(asked.len(), 6);
+    // What was asked is there once, however often it was sent...
+    let last = asked[5]["messages"].to_string();
+    assert_eq!(last.matches("Water the plants").count(), 1);
+    assert_eq!(last.matches("tool_result").count(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn it_gives_up_after_three_more_tries(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(false).await?;
+    app.swap(Sandbox::fake());
+    let (_model, asked) = model(|_, _| refuses(529, "Overloaded"));
+
+    let run = work(&user, &nano).await?;
+
+    assert_eq!(run.status, RunStatus::Failed);
+    assert!(run.error.expect("a reason").contains("having trouble"));
+    assert_eq!(asked.lock().expect("lock").len(), 4);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_answer_that_broke_off_is_written_again(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(false).await?;
+    app.swap(Sandbox::fake());
+    let (_model, asked) = model(|time, _| match time {
+        1 => says("The plants are", None),
+        _ => says("The plants are watered.", Some("end_turn")),
+    });
+
+    let run = work(&user, &nano).await?;
+
+    assert_eq!((run.status, run.error), (RunStatus::Completed, None));
+    let asked = asked.lock().expect("lock");
+    assert_eq!(asked.len(), 2);
+    assert_eq!(asked[1]["messages"].to_string().matches("Water the plants").count(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_backup_goes_on_where_the_model_stopped(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(true).await?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (_model, asked) = model(|time, request| match (time, request["model"].as_str()) {
+        (1, _) => runs_command("water"),
+        (_, Some("claude-a")) => refuses(529, "Overloaded"),
+        _ => says("All watered.", Some("end_turn")),
+    });
+
+    let run = work(&user, &nano).await?;
+
+    assert_eq!((run.status, run.error), (RunStatus::Completed, None));
+    assert_eq!(sandbox.commands(), ["water"]);
+    assert_eq!(
+        models(&asked),
+        ["claude-a", "claude-a", "claude-a", "claude-a", "claude-a", "claude-b"]
+    );
+    let asked = asked.lock().expect("lock");
+    let last = asked[5]["messages"].to_string();
+    assert!(last.contains("Water the plants") && last.contains("tool_result"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_key_that_no_longer_works_goes_to_the_backup_at_once(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(true).await?;
+    app.swap(Sandbox::fake());
+    let (_model, asked) = model(|_, request| match request["model"].as_str() {
+        Some("claude-a") => refuses(401, "bad key"),
+        _ => refuses(401, "this one too"),
+    });
+
+    let run = work(&user, &nano).await?;
+
+    assert_eq!(run.status, RunStatus::Failed);
+    assert_eq!(models(&asked), ["claude-a", "claude-b"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn without_a_backup_nobody_else_gets_to_read_it(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(false).await?;
+    app.swap(Sandbox::fake());
+    let (_model, asked) = model(|_, _| refuses(401, "bad key"));
+
+    assert_eq!(work(&user, &nano).await?.status, RunStatus::Failed);
+    assert_eq!(models(&asked), ["claude-a"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_request_that_was_turned_down_is_not_sent_again(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(true).await?;
+    app.swap(Sandbox::fake());
+    let (_model, asked) = model(|_, _| refuses(400, "messages: something odd"));
+
+    let run = work(&user, &nano).await?;
+
+    assert_eq!(run.status, RunStatus::Failed);
+    assert!(!run.error.expect("a reason").contains("odd"));
+    assert_eq!(models(&asked), ["claude-a"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn someone_picks_and_removes_their_backup(app: Application) -> laravel::Result<()> {
+    let (user, _) = nano(false).await?;
+    let connection = ModelConnection::query()
+        .filter(ModelConnection::user_id.eq(user.id))
+        .first()
+        .await?
+        .expect("a connection");
+    let stranger = User::factory().create().await?;
+    let choice = json!({ "connection_id": connection.id, "model": "claude-b" });
+
+    app.put("/settings/backup-model")
+        .acting_as(&stranger)
+        .json(choice.clone())
+        .await
+        .assert_not_found();
+    app.put("/settings/backup-model")
+        .acting_as(&user)
+        .json(choice)
+        .await
+        .assert_redirect();
+    let user = User::find_or_fail(user.id).await?;
+    app.get("/settings/models")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .component("Settings/Models")
+        .equals("backupModel.name", "claude-b");
+
+    // It goes with its connection...
+    app.delete(format!("/settings/models/{}", connection.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+    let user = User::find_or_fail(user.id).await?;
+    assert_eq!((user.backup_connection_id, user.backup_model_name), (None, None));
+
+    Ok(())
+}

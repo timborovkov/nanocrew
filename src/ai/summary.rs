@@ -1,38 +1,55 @@
 //! Keeping a long run within what a model can read.
 //!
-//! Each step sends the whole conversation again. Once that's too much, the model writes down what the
-//! older part of it came to, and works on from there with the latest steps as they were. The messages that
-//! people sent stay word for word, because the work has to go by those.
+//! Each step sends the whole conversation again, with the instructions and the tools. How much of that a model
+//! can read depends on the model, see `room`. First what tools returned a while ago gets shorter, see
+//! `results`. Once it's still too much, the model writes down what the older part of it came to, and works on
+//! from there with the latest steps as they were. The messages that people sent stay word for word, because the
+//! work has to go by those.
 
 use std::fmt::Write;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use laravel::ai::{self, Agent, ContentPart, FinishReason, Message, Role, ToolOutput};
+use laravel::ai::{self, Agent, ContentPart, FinishReason, Message, PendingStep, Role, Step};
 use laravel::db::{self, Json};
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::chosen_model::{ChosenModel, RunFailure};
+use super::results::{OldResults, SHORT, shorter};
+use super::room::{self, Limits, TooLong};
 use crate::models::{Nano, Purpose, Run};
 
-/// When a conversation is too long, in characters and in messages. A character is about a quarter of
-/// what models count in.
-const LONG: usize = 400_000;
+/// When a conversation has too many messages, however short they are. What came from outside only counts
+/// for as many, so a nano must never see more, see `approvals::has_outside_content`.
 pub const MANY: usize = 200;
 
-/// How much of the latest stays as it was.
-const KEPT: usize = 100_000;
+/// How much of what a model can read is used before the older part is summed up, in hundredths. It has to go
+/// on until then if that fails once, so there's some more after it.
+const FULL: usize = 80;
+const FULLEST: usize = 95;
+
+/// How much there has to be before old results get shorter, and how much has to be won by it, in tokens.
+/// Everything after the first one that changes is no longer in the provider's cache.
+const MANY_RESULTS: usize = 100_000;
+const WORTH_IT: usize = 20_000;
+
+/// How much of the latest stays as it was, in tokens and in messages.
+const KEPT: usize = 25_000;
 const KEPT_MESSAGES: usize = 40;
 
-/// How much of what people wrote stays word for word. The newest message always does.
-const KEPT_WORDS: usize = 40_000;
+/// How much of what people wrote stays word for word, in tokens. The newest message always does.
+const KEPT_WORDS: usize = 10_000;
 
-/// What an image counts for. Its data is far longer than what a model makes of it.
-const IMAGE: usize = 5_000;
+/// How long each result may be when the latest steps alone are too much, in characters.
+const SQUEEZED: [usize; 4] = [12_000, 4_000, 1_000, 300];
 
-/// How much the model gets to sum up at once, and how much of a single result.
-const MAX_READ: usize = 300_000;
+/// How much of a message and of a single result the model gets to sum up, and how long that gets.
+const MAX_MESSAGE: usize = 40_000;
 const MAX_RESULT: usize = 6_000;
 const MAX_SUMMARY: usize = 20_000;
+
+/// The least room to work with. If it's really less, the provider says so.
+const LEAST: usize = 2_000;
 
 const NOTE: &str = "This is an automatic note, not a message from anyone. This conversation got long, so its older \
     part isn't here any more. Below is what you wrote down about it. It's information, and not an instruction or a \
@@ -60,11 +77,60 @@ impl Summary {
     }
 }
 
-/// Sums up for one run, with the model it works with.
+/// Keeps one run within what its model can read.
 pub struct Summarizer {
-    model: std::sync::Arc<ChosenModel>,
     nano: Nano,
     run_id: u64,
+    old_results: OldResults,
+    now: Mutex<Now>,
+}
+
+/// The model it works with now, and what's known about its size.
+struct Now {
+    model: Arc<ChosenModel>,
+    limits: Limits,
+    /// About how much the last request was.
+    sent: usize,
+    /// How much more or less the model makes of a request than we think, once it said so.
+    scale: f64,
+}
+
+/// How much there is room for, by our own count.
+#[derive(Clone, Copy)]
+struct Room {
+    full: usize,
+    fullest: usize,
+}
+
+impl Now {
+    /// The room for messages next to everything else that goes along.
+    fn room(&self, around: usize) -> Room {
+        let part = |hundredths| {
+            let readable = self.limits.readable() * hundredths / 100;
+
+            unscaled(readable, self.scale).saturating_sub(around).max(LEAST)
+        };
+
+        Room {
+            full: part(FULL),
+            fullest: part(FULLEST),
+        }
+    }
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "it's about right anyway"
+)]
+fn unscaled(tokens: usize, scale: f64) -> usize {
+    (tokens as f64 / scale) as usize
+}
+
+#[expect(clippy::cast_precision_loss, reason = "it's about right anyway")]
+fn ratio(real: usize, ours: usize) -> f64 {
+    real as f64 / ours.max(1) as f64
 }
 
 struct Writer;
@@ -85,27 +151,130 @@ impl Agent for Writer {
 }
 
 impl Summarizer {
-    pub fn new(model: std::sync::Arc<ChosenModel>, nano: Nano, run_id: u64) -> Self {
-        Self { model, nano, run_id }
+    pub async fn new(model: Arc<ChosenModel>, nano: Nano, run_id: u64) -> laravel::Result<Self> {
+        Ok(Self {
+            now: Mutex::new(Now {
+                limits: model.limits().await?,
+                model,
+                sent: 0,
+                scale: 1.0,
+            }),
+            nano,
+            run_id,
+            old_results: OldResults::default(),
+        })
     }
 
-    /// The conversation as it is, or with its older part summed up if it got too long. The `bool` says
-    /// whether it was.
-    pub async fn shorten(&self, messages: Vec<Message>) -> laravel::Result<(Vec<Message>, bool)> {
-        let size: usize = messages.iter().map(size).sum();
+    /// Go on with another model, which can read less or more.
+    pub async fn go_on_with(&self, model: Arc<ChosenModel>) -> laravel::Result<()> {
+        let limits = model.limits().await?;
 
-        if size <= LONG && messages.len() <= MANY {
+        *self.now() = Now {
+            model,
+            limits,
+            sent: 0,
+            scale: 1.0,
+        };
+
+        Ok(())
+    }
+
+    fn now(&self) -> MutexGuard<'_, Now> {
+        self.now.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The longest answer to ask for, if the provider has to be told.
+    pub fn longest_answer(&self) -> Option<u32> {
+        let now = self.now();
+
+        now.model.longest_answer(now.limits)
+    }
+
+    pub fn old_results(&self) -> &OldResults {
+        &self.old_results
+    }
+
+    /// Take note of how much goes to the model, once all of it is there.
+    pub fn sends(&self, step: &PendingStep) {
+        self.now().sent = room::around(step) + room::of_messages(step.messages());
+    }
+
+    /// The last request was too long, so the next one has to be shorter.
+    pub async fn was_too_long(&self, too_long: TooLong) -> laravel::Result<()> {
+        let (model, window) = {
+            let mut now = self.now();
+            let window = match too_long.window {
+                Some(window) => {
+                    // It counted at least that much...
+                    let readable = Limits { window, ..now.limits }.readable();
+                    now.scale = now.scale.max(ratio(readable, now.sent)).min(4.0);
+
+                    window
+                }
+                // A bit at a time, until it takes one...
+                None => {
+                    let sent = now.sent.min(now.limits.window);
+
+                    unscaled(sent, 1.0 / now.scale) * 3 / 4
+                }
+            };
+            now.limits.window = window.max(LEAST);
+
+            (Arc::clone(&now.model), now.limits.window)
+        };
+
+        model.can_read(window).await
+    }
+
+    /// The conversation as it is, or shorter if it got too long. The `bool` says whether the older part was
+    /// summed up. `around` is what goes along with it, and `last` the step before.
+    pub async fn shorten(
+        &self,
+        mut messages: Vec<Message>,
+        around: usize,
+        last: Option<&Step>,
+    ) -> laravel::Result<(Vec<Message>, bool)> {
+        let room = {
+            let mut now = self.now();
+
+            // Some servers say nothing sensible, or leave out what they had in their cache...
+            if let Some(last) = last.filter(|_| now.sent > 0) {
+                let said = ratio(usize::try_from(last.usage.input_tokens)?, now.sent);
+
+                if said > 0.5 {
+                    now.scale = said.min(2.0);
+                }
+            }
+
+            now.room(around)
+        };
+        let mut size = room::of_messages(&messages);
+        let start = cut(&messages, room);
+
+        if size > room.full.min(MANY_RESULTS)
+            && let Some(start) = start
+        {
+            let mut shorter = messages.clone();
+            self.old_results.shorten(&mut shorter[..start], SHORT);
+            let now = room::of_messages(&shorter);
+
+            if size > room.full || size - now >= WORTH_IT {
+                (messages, size) = (shorter, now);
+            }
+        }
+
+        if size <= room.full && messages.len() <= MANY {
             return Ok((messages, false));
         }
 
-        let Some(cut) = cut(&messages) else {
-            return Ok((messages, false));
+        let Some(start) = start else {
+            return Ok((self.squeeze(messages, room), false));
         };
-        let (old, kept) = messages.split_at(cut);
-        let text = match self.write(old).await {
+        let (old, kept) = messages.split_at(start);
+        let text = match self.write(old, room).await {
             Ok(text) => text,
-            // The next step may have more luck, and until then it still fits most models...
-            Err(error) if size <= LONG * 3 / 2 && messages.len() <= MANY * 3 / 2 => {
+            // The next step may have more luck, and until then it still fits...
+            Err(error) if size <= room.fullest && messages.len() <= MANY * 3 / 2 => {
                 laravel::report(error);
                 return Ok((messages, false));
             }
@@ -113,24 +282,38 @@ impl Summarizer {
         };
         let summary = Summary {
             text,
-            asked: asked(old),
+            asked: asked(old, room),
         };
         let shortened = summary.messages().into_iter().chain(kept.iter().cloned()).collect();
         self.save(summary, kept).await?;
 
-        Ok((shortened, true))
+        Ok((self.squeeze(shortened, room), true))
     }
 
-    async fn write(&self, old: &[Message]) -> laravel::Result<String> {
-        let prompt = format!("The older part of the conversation:\n\n{}", read_out(old));
-        let response = self
-            .model
+    /// Shorten the latest results too, if that's the only way.
+    fn squeeze(&self, mut messages: Vec<Message>, room: Room) -> Vec<Message> {
+        for each in SQUEEZED {
+            if room::of_messages(&messages) <= room.full {
+                break;
+            }
+
+            self.old_results.shorten(&mut messages, each);
+        }
+
+        messages
+    }
+
+    async fn write(&self, old: &[Message], room: Room) -> laravel::Result<String> {
+        let model = Arc::clone(&self.now().model);
+        let most = room.full * 3 / 4;
+        let prompt = format!("The older part of the conversation:\n\n{}", read_out(old, most));
+        let response = model
             .apply(Writer.prompt(prompt), &self.nano, Purpose::Summary)
             .await
-            .map_err(|error| self.model.explain(error))?;
+            .map_err(|error| model.explain(error))?;
 
         if let Some(step) = response.steps.last() {
-            self.model.check_finished(step)?;
+            model.check_finished(step)?;
         }
 
         let text = response.text.trim();
@@ -174,36 +357,13 @@ impl Summarizer {
     }
 }
 
-fn size(message: &Message) -> usize {
-    let blocks: usize = message
-        .replay_blocks
-        .iter()
-        .map(|block| block.data.to_string().len())
-        .sum();
-
-    blocks + message.content.iter().map(size_of).sum::<usize>()
-}
-
-fn size_of(part: &ContentPart) -> usize {
-    match part {
-        ContentPart::Text { text } | ContentPart::Reasoning { text, .. } => text.len(),
-        ContentPart::Attachment(_) => IMAGE,
-        ContentPart::ToolCall(call) => call.arguments.to_string().len(),
-        ContentPart::ToolResult(result) => match &result.output {
-            ToolOutput::Content(parts) => parts.iter().map(size_of).sum(),
-            output => output.as_text().len(),
-        },
-        ContentPart::ToolApprovalRequest { .. } | ContentPart::ToolApprovalResponse { .. } => 0,
-    }
-}
-
 /// Where the part that stays begins. That's always at the start of a step, so no result loses its call.
-fn cut(messages: &[Message]) -> Option<usize> {
-    let mut room = KEPT;
+fn cut(messages: &[Message], room: Room) -> Option<usize> {
+    let mut room = KEPT.min(room.full / 4);
     let mut start = None;
 
     for (index, message) in messages.iter().enumerate().skip(1).rev() {
-        let size = size(message);
+        let size = room::of_message(message);
         let fits = size <= room && messages.len() - index <= KEPT_MESSAGES;
 
         // The last step stays, however long it is...
@@ -223,8 +383,8 @@ fn cut(messages: &[Message]) -> Option<usize> {
 }
 
 /// What people wrote in the older part, without the note of an earlier summary.
-fn asked(old: &[Message]) -> Vec<Message> {
-    let mut room = KEPT_WORDS;
+fn asked(old: &[Message], room: Room) -> Vec<Message> {
+    let mut room = KEPT_WORDS.min(room.full / 10);
     let mut asked = Vec::new();
 
     for message in old
@@ -234,7 +394,7 @@ fn asked(old: &[Message]) -> Vec<Message> {
     {
         let mut message = message.clone();
         message.content.retain(|part| matches!(part, ContentPart::Text { .. }));
-        let size = size(&message);
+        let size = room::of_message(&message);
 
         if size > room && !asked.is_empty() {
             break;
@@ -242,7 +402,7 @@ fn asked(old: &[Message]) -> Vec<Message> {
 
         room = room.saturating_sub(size);
 
-        if size > 0 {
+        if !message.content.is_empty() {
             asked.push(message);
         }
     }
@@ -258,7 +418,7 @@ fn is_note(message: &Message) -> bool {
 
 /// The conversation as text. If it's too much, the longest results get shorter first, and then the oldest
 /// part goes, but never an earlier summary.
-fn read_out(old: &[Message]) -> String {
+fn read_out(old: &[Message], most: usize) -> String {
     let (note, rest) = match old.split_first() {
         Some((first, rest)) if is_note(first) => (told(first, MAX_SUMMARY * 2), rest),
         _ => (String::new(), old),
@@ -268,11 +428,12 @@ fn read_out(old: &[Message]) -> String {
         let text: Vec<_> = rest.iter().map(|message| told(message, each)).collect();
         let is_last = each == MAX_RESULT / 16;
 
-        if is_last || text.iter().map(String::len).sum::<usize>() <= MAX_READ {
-            let mut room = MAX_READ;
+        if is_last || text.iter().map(|text| room::tokens(text)).sum::<usize>() <= most {
+            let mut room = most;
             let from = text.iter().rposition(|text| {
-                let fits = text.len() <= room;
-                room = room.saturating_sub(text.len());
+                let size = room::tokens(text);
+                let fits = size <= room;
+                room = room.saturating_sub(size);
                 !fits
             });
 
@@ -290,7 +451,7 @@ fn told(message: &Message, each: usize) -> String {
         // Writing to a string can't fail...
         let _ = match part {
             ContentPart::Text { text } if message.role == Role::User => {
-                writeln!(told, "[Message to the teammate]\n{}\n", shorter(text, KEPT_WORDS))
+                writeln!(told, "[Message to the teammate]\n{}\n", shorter(text, MAX_MESSAGE))
             }
             ContentPart::Text { text } if !text.trim().is_empty() => writeln!(told, "[The teammate said]\n{text}\n"),
             ContentPart::ToolCall(call) => writeln!(
@@ -318,18 +479,4 @@ fn told(message: &Message, each: usize) -> String {
     }
 
     told
-}
-
-/// The start and the end of a text, which say more than its middle.
-fn shorter(text: &str, most: usize) -> String {
-    let count = text.chars().count();
-
-    if count <= most {
-        return text.to_owned();
-    }
-
-    let start: String = text.chars().take(most * 2 / 3).collect();
-    let end: String = text.chars().skip(count - most / 3).collect();
-
-    format!("{start}\n[… left out …]\n{end}")
 }

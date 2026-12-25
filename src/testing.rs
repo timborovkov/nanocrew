@@ -36,6 +36,7 @@ pub fn configure_without_database() -> ApplicationBuilder {
         ("INERTIA_SSR", "false"),
         ("MAIL_MAILER", "log"),
         ("MODEL_LIST_URL", "off"),
+        ("MODEL_RETRY_PAUSE", "0"),
         ("OTEL_SDK_DISABLED", "true"),
         ("QUEUE_CONNECTION", "sync"),
         ("RAILWAY_SANDBOX_TOKEN", ""),

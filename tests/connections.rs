@@ -2,6 +2,7 @@
 mod reads;
 mod support;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use app::actions::approvals::Gate;
@@ -1120,20 +1121,20 @@ async fn another_connection_does_not_cancel_a_question(app: Application) -> lara
     let user = User::factory().create().await?;
     let nano = crew_of(&user, false).await?;
     let (first, second) = (FakeServer::start().await, FakeServer::start().await);
-    let many = || {
-        (0..tool_places::MAX_TOOLS)
-            .map(|n| tool(&format!("t{n}"), "One of many."))
-            .collect()
-    };
+    let third = FakeServer::start().await;
+    let many = || (0..MAX_TOOLS).map(|n| tool(&format!("t{n}"), "One of many.")).collect();
     first.change().tools = many();
     second.change().tools = many();
+    third.change().tools = many();
     connect(&app, &user, &first).await?;
-    let last = format!("notes__t{}", tool_places::MAX_TOOLS - 1);
+    connect_as(&app, &user, &third, "Tasks").await?;
+    let last = format!("notes__t{}", MAX_TOOLS - 1);
     let fake = NanoAgent::fake().script([Reply::call(&last, json!({ "query": "milk" }))]);
     send(&app, &user, &nano).await?;
     drop(fake);
 
-    // The new one gets half of the room, and the tool in question had none left...
+    // The new one gets a third of the room, and the tool in question had none left...
+    const { assert!(MAX_TOOLS * 3 > tool_places::MAX_TOOLS) };
     connect_as(&app, &user, &second, "Wiki").await?;
     assert_eq!(outdated(&nano).await?, 0);
 
@@ -1354,7 +1355,7 @@ async fn a_server_with_endless_tools_is_kept_in_bounds(app: Application) -> lara
     let offered = app::ai::Connections::of(&nano, &Gate::new(&user), &Default::default())
         .await?
         .tools();
-    assert_eq!(offered.len(), tool_places::MAX_TOOLS);
+    assert_eq!(offered.len(), MAX_TOOLS);
 
     Ok(())
 }
@@ -1438,7 +1439,7 @@ async fn servers_share_the_room_for_tools(app: Application) -> laravel::Result<(
     let connections = app::ai::Connections::of(&nano, &Gate::new(&user), &Default::default()).await?;
     let names: Vec<_> = connections.tools().iter().map(|tool| tool.name().to_owned()).collect();
     let of_big = names.iter().filter(|name| name.starts_with("notes__")).count();
-    assert!((1..=6).contains(&of_big), "{of_big}");
+    assert!((1..=52).contains(&of_big), "{of_big}");
     assert_eq!(names.len() - of_big, 20);
 
     let guide = connections.guide(true).expect("a guide");
@@ -3808,4 +3809,82 @@ async fn an_unread_tool_marks_waiting_runs_and_replies_until_someone_looks(app: 
     assert!(!Run::query().filter(Run::outside.eq(true)).exists().await?);
 
     Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn one_of_many_tools_is_looked_up_and_still_asks(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, false).await?;
+    let server = FakeServer::start().await;
+    server.change().tools = (0..60)
+        .map(|n| tool(&format!("t{n}"), "One of many."))
+        .chain([tool("search", "Search the notes.")])
+        .collect();
+    connect(&app, &user, &server).await?;
+
+    let time = AtomicUsize::new(0);
+    let http = client::fake().with("api.anthropic.com/*", move |_: &client::Request| {
+        let (name, input) = match time.fetch_add(1, Ordering::Relaxed) {
+            0 => ("find_tools", json!({ "query": "search notes" })),
+            _ => ("notes__search", json!({ "query": "milk" })),
+        };
+
+        calls_tool(name, &input)
+    });
+    send(&app, &user, &nano).await?;
+
+    // It reads all their names, and only gets what it looked for...
+    let asked: Vec<Value> = http.sent().iter().filter_map(|request| request.json().ok()).collect();
+    let connected = |at: usize| -> Vec<_> {
+        let tools = asked[at]["tools"].as_array().expect("tools");
+        let names = tools.iter().filter_map(|tool| tool["name"].as_str());
+        names
+            .filter(|name| name.contains("__"))
+            .map(ToOwned::to_owned)
+            .collect()
+    };
+    assert_eq!(asked.len(), 2);
+    assert_eq!(connected(0), Vec::<String>::new());
+    assert!(connected(1).contains(&"notes__search".to_owned()) && connected(1).len() <= 8);
+    assert!(asked[0]["system"].to_string().contains("t59"));
+    drop(http);
+
+    assert_eq!(status(&nano).await?, RunStatus::Waiting);
+    assert_eq!(server.calls("tools/call").len(), 0);
+
+    let _fake = NanoAgent::fake().reply("Milk.");
+    say_yes(&app, &user, &nano).await?;
+    assert_eq!(server.calls("tools/call").len(), 1);
+
+    Ok(())
+}
+
+/// A model's answer that calls this tool.
+fn calls_tool(name: &str, input: &Value) -> client::FakeResponse {
+    let events = [
+        json!({ "type": "message_start", "message": {
+            "id": "m", "type": "message", "role": "assistant", "content": [],
+            "usage": { "input_tokens": 1, "output_tokens": 1 }
+        } }),
+        json!({ "type": "content_block_start", "index": 0,
+            "content_block": { "type": "tool_use", "id": format!("call_{name}"), "name": name, "input": {} } }),
+        json!({ "type": "content_block_delta", "index": 0,
+            "delta": { "type": "input_json_delta", "partial_json": input.to_string() } }),
+        json!({ "type": "content_block_stop", "index": 0 }),
+        json!({ "type": "message_delta", "delta": { "stop_reason": "tool_use" }, "usage": { "output_tokens": 1 } }),
+        json!({ "type": "message_stop" }),
+    ];
+    let body: String = events
+        .iter()
+        .map(|event| {
+            format!(
+                "event: {}\ndata: {event}\n\n",
+                event["type"].as_str().unwrap_or_default()
+            )
+        })
+        .collect();
+
+    client::response()
+        .header("content-type", "text/event-stream")
+        .body(body)
 }

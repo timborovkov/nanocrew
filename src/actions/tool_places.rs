@@ -2,12 +2,12 @@
 
 use crate::models::McpTool;
 
-/// The most tools a run gets from connections. Providers take about 128 in all, and a model picks
-/// worse the more it has.
-pub const MAX_TOOLS: usize = 100;
+/// The most tools a run can use from connections. The model only gets all of them at once if they're few, see
+/// `ai::tool_catalog`.
+pub const MAX_TOOLS: usize = 500;
 
-/// How much text those tools may be in all. It goes along each time a run calls the model.
-pub const MAX_BYTES: usize = 128 * 1024;
+/// How much text those tools may be in all.
+pub const MAX_BYTES: usize = 1024 * 1024;
 
 /// Say which tools get a place, for each server's list of tools.
 ///

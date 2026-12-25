@@ -115,6 +115,7 @@ impl Part {
         Some(ListedModel {
             id: id.to_owned(),
             name: name.to_owned(),
+            ..ListedModel::default()
         })
     }
 
@@ -169,6 +170,7 @@ pub async fn openrouter_models(part: Part) -> Option<Vec<ListedModel>> {
         (does && !id.contains(':') && is_model_id(id)).then(|| ListedModel {
             id: id.to_owned(),
             name: entry["name"].as_str().unwrap_or(id).chars().take(200).collect(),
+            ..ListedModel::default()
         })
     });
 
