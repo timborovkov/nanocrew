@@ -1,6 +1,6 @@
 # What it costs
 
-Nanocrew is free. You pay your model's provider, and the places you choose for [computers](places.md) and [web search](web-search.md), if those cost anything.
+Nanocrew is free. You pay your model's provider, and the places you choose for [computers](places.md), [web search](web-search.md) and [meetings](meetings.md), if those cost anything.
 
 Settings, under Usage, counts every answer from a model: which one, how many tokens, and about what it cost. An answer that was stopped or failed halfway may be missing or only partly counted, because the provider often doesn't say what it took. Work from before Nanocrew counted usage isn't there.
 
@@ -25,4 +25,4 @@ A limit goes by the same estimates, so set one at your provider too if you must 
 
 ## Pause everything
 
-**Pause all nanos**, also under Usage, stops all your nanos at once, whatever they're doing for you. Questions that wait for your answer end too. Until you press **Resume all nanos**, they don't answer you, your routines don't run, and events from webhooks and GitHub are refused. What they were doing doesn't start again by itself, and what a nano keeps at stays paused until you let it go on in its chat.
+**Pause all nanos**, also under Usage, stops all your nanos at once, whatever they're doing for you. Questions that wait for your answer end too, and they leave [meetings](meetings.md) they're in. Until you press **Resume all nanos**, they don't answer you, your routines don't run, and events from webhooks and GitHub are refused. What they were doing doesn't start again by itself, and what a nano keeps at stays paused until you let it go on in its chat. What it heard in a meeting is in its chat, and it reads that once you write to it again.

@@ -86,8 +86,8 @@ function Pause({ isPaused }: { isPaused: boolean }) {
                     onConfirm={() => router.post('/settings/pause', {}, options)}
                 >
                     What they’re doing for you now ends, and so do questions that wait for your
-                    answer. Until you resume them, they don’t answer you and your routines don’t
-                    run. Work they do for other people goes on.
+                    answer. They leave meetings they’re in. Until you resume them, they don’t answer
+                    you and your routines don’t run. Work they do for other people goes on.
                 </ConfirmButton>
             )}
             <Problem text={problem} />

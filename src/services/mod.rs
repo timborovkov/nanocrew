@@ -19,6 +19,7 @@ pub mod imports;
 pub mod lark;
 pub mod mail;
 pub mod mcp;
+pub mod meetings;
 pub mod oidc;
 pub mod own_sites;
 pub mod page_text;

@@ -8,10 +8,11 @@ use app::actions::{groups, invites, lists, members, readings, spaces, tasks, voi
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
     ApprovalRule, Block, Can, ChatAccount, ChatApp, ChatKind, Effect, FieldKind, Goal, GroupMessage, IncomingMail,
-    MailAccount, McpServer, Memory, ModelConnection, Nano, NanoPicture, Page, PagePicture, PageRevision, Passkey,
-    Pause, Provider, PushSubscription, QueuedMessage, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run,
-    Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart,
-    TaskStatus, TelegramAccount, Trigger, Upload, User, WaitingMail,
+    MailAccount, McpServer, Meeting, MeetingService, MeetingStatus, Memory, ModelConnection, Nano, NanoPicture, Page,
+    PagePicture, PageRevision, Passkey, Pause, Platform, Provider, PushSubscription, QueuedMessage, RecordsPart,
+    RecordsView, RegisteredApp, Routine, RuleKind, Run, Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember,
+    SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus, TelegramAccount, Trigger, Upload, User,
+    WaitingMail,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -80,6 +81,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /goals/{goal}/pause", Theirs),
     ("POST /goals/{goal}/resume", Theirs),
     ("DELETE /goals/{goal}", Theirs),
+    ("DELETE /meetings/{meeting}", Theirs),
     ("POST /nanos/{nano}/queue", Members),
     ("POST /groups/{group}/queue", Members),
     ("PATCH /queued-messages/{queued_message}", Theirs),
@@ -185,6 +187,9 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /settings/search", SignedIn),
     ("PUT /settings/search", Installer),
     ("DELETE /settings/search/key", Installer),
+    ("GET /settings/meetings", SignedIn),
+    ("PUT /settings/meetings", Installer),
+    ("DELETE /settings/meetings", Installer),
     ("GET /settings/usage", SignedIn),
     ("PUT /settings/spending-limit", SignedIn),
     ("POST /settings/pause", SignedIn),
@@ -406,6 +411,17 @@ impl World {
             media_type: "text/plain",
             size: 2_u64,
             path: FILE,
+        })
+        .await?;
+        let meeting = create!(Meeting {
+            nano_id: nano.id,
+            user_id: holder.id,
+            service: MeetingService::Vexa,
+            address: "private address",
+            platform: Platform::Zoom,
+            code: "private code",
+            purpose: "Private purpose",
+            status: MeetingStatus::Listening,
         })
         .await?;
         let goal = create!(Goal {
@@ -682,6 +698,7 @@ impl World {
                 ("{nano}", nano.id),
                 ("{group}", group.id),
                 ("{goal}", goal.id),
+                ("{meeting}", meeting.id),
                 ("{queued_message}", queued.id),
                 ("{shared_file}", shared_file.id),
                 ("{subagent}", subagent.id),

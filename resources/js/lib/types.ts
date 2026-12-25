@@ -447,7 +447,8 @@ export interface Said {
         | 'routine'
         | 'subagent'
         | 'report'
-        | 'goal';
+        | 'goal'
+        | 'meeting';
     /** The exchange with another nano that this is part of. */
     exchange_id?: number | null;
     /** The routine it belongs to. */
@@ -637,6 +638,16 @@ export interface Goal {
     cost: number | null;
 }
 
+/** A meeting that a nano is in, or still has to write up. */
+export interface Meeting {
+    id: number;
+    platform: string;
+    status: 'joining' | 'waiting' | 'listening' | 'leaving' | 'writing_up';
+    /** When it was let in. */
+    joined_at: string | null;
+    created_at: string;
+}
+
 export interface Chat {
     entries: Entry[];
     /** How the runs behind the entries went, by their ID. */
@@ -666,6 +677,8 @@ export interface Chat {
     note: string | null;
     queue: Queue;
     goal: Goal | null;
+    /** Only what whoever is looking sent it to. */
+    meetings: Meeting[];
 }
 
 export interface Group {

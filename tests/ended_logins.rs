@@ -825,6 +825,11 @@ async fn no_key_or_link_is_made_for_someone_who_is_logged_out_meanwhile() -> lar
             ("PUT", "/settings/search".to_owned(), json!({ "service": "keenable" })),
             (
                 "PUT",
+                "/settings/meetings".to_owned(),
+                json!({ "service": "recall", "key": "a-key-1234" }),
+            ),
+            (
+                "PUT",
                 "/settings/computers/railway/key".to_owned(),
                 json!({ "key": "a-token-1234" }),
             ),

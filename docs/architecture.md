@@ -108,6 +108,14 @@ For SMS, the server asks Twilio for new messages, because Twilio only calls once
 
 Anyone can write a mail in someone else's name, so only its signature (DKIM) counts. Most providers sign who wrote it, to whom, about what and the text, but not how it's laid out, and they let spaces change. Someone who passes a mail on could use that to have it read in another way. So a mail only counts if every way to read it says the same. It can also come back days later with fewer lines or signatures, which is why everything that was proven of it is remembered until it's too old. One case stays open: if a copy without the line that says a program wrote it comes before the original, it looks like a person's.
 
+## Meetings
+
+A nano can't sit in a video call itself, so a service sends a bot there. `services::meetings` speaks to Vexa and Recall.ai, and both look the same from outside it: joining, waiting, listening, over.
+
+A `Meeting` is saved before the service is asked, with a number that the service is told too. If the server stops in between, or never hears back, `meetings::follow` can still find the bot and take it out. It looks at every open meeting every ten seconds, because the services can't call a server without a public address.
+
+When a meeting is over, what was said becomes a file and a run of its own (`Trigger::Meeting`), in one transaction with the meeting's end. Such a run counts as from outside, because anyone there could have said anything. After that, `follow` deletes at the service what it kept, and tries again until that worked.
+
 ## Voice
 
 - What listens is worked out for every recording: the model someone picked, or else the first of their connections that can. If their pick is gone, nothing listens, because the sound would go to someone they didn't choose.

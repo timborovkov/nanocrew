@@ -12,7 +12,7 @@ use laravel::time::tz::Offset;
 use serde::Serialize;
 
 use crate::actions::devices::Login;
-use crate::actions::{delegation, goals, notices, spaces, usage};
+use crate::actions::{delegation, goals, meetings, notices, spaces, usage};
 use crate::ai::chosen_model;
 use crate::models::{Nano, NanoChoice, Notify, Person, Provider, User};
 use crate::services::feed::Feed;
@@ -235,7 +235,10 @@ pub async fn pause(user: &User) -> laravel::Result<()> {
 
     laravel::resolve::<Feed>().await?.person_changed(user);
 
-    aftermath.carry_out().await
+    aftermath.carry_out().await?;
+
+    // Last, because it asks another server...
+    meetings::leave_all_for(user.into()).await
 }
 
 /// Let someone's nanos work again. What they were doing stays ended.
@@ -264,13 +267,20 @@ pub async fn tell_reached() -> laravel::Result<()> {
 
     let users = User::query().filter(User::spending_limit.is_not_null()).get().await?;
 
-    for mut user in users.into_iter().filter(|user| is_new(user.limit_told_at)) {
+    for user in users.into_iter().filter(|user| is_new(user.limit_told_at)) {
         let Some(limit) = user.spending_limit else {
             continue;
         };
 
         if spent(&user, None).await? >= limit {
             db::transaction(async |_tx| {
+                let mut user = User::find_or_fail(user.id).await?;
+
+                // They may have changed it meanwhile, and then hear about the new one...
+                if user.spending_limit != Some(limit) {
+                    return Ok(());
+                }
+
                 update!(user {
                     limit_told_at: Some(now)
                 })
@@ -287,7 +297,7 @@ pub async fn tell_reached() -> laravel::Result<()> {
         .get()
         .await?;
 
-    for mut choice in choices.into_iter().filter(|choice| is_new(choice.limit_told_at)) {
+    for choice in choices.into_iter().filter(|choice| is_new(choice.limit_told_at)) {
         let (Some(limit), Some(nano)) = (choice.spending_limit, Nano::find(choice.nano_id).await?) else {
             continue;
         };
@@ -298,6 +308,12 @@ pub async fn tell_reached() -> laravel::Result<()> {
         }
 
         db::transaction(async |_tx| {
+            let mut choice = NanoChoice::find_or_fail(choice.id).await?;
+
+            if choice.spending_limit != Some(limit) {
+                return Ok(());
+            }
+
             update!(choice {
                 limit_told_at: Some(now)
             })
