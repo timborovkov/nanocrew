@@ -12,6 +12,7 @@ pub mod github;
 pub mod github_payload;
 pub mod hidden;
 pub mod imports;
+pub mod mail;
 pub mod mcp;
 pub mod oidc;
 pub mod own_sites;

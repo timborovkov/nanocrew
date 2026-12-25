@@ -1,0 +1,34 @@
+# Write to your nanos by email
+
+Nanocrew reads a mailbox at the provider you already use. It needs no domain, no mail server and no public address. It's off until whoever has the first account sets it up in Settings, under Messaging:
+
+1. Make a mailbox for this, and use it for one install only. Nanocrew doesn't delete, move or mark anything in it, and leaves alone what's already there.
+2. Find the names of your provider's IMAP and SMTP servers. They're usually on a help page called something like "Set up another email app".
+3. If your provider has app passwords, make one for Nanocrew. Your usual password often doesn't work.
+4. Enter all of it in Settings. It's tried before it's saved.
+
+Everyone then links their own address on the same page, with two codes: you send one from your address, and enter the one that comes back.
+
+After that, write to the mailbox, with files if you like. The nano you chose answers in the same thread. If your provider also delivers mail for `name+anything@`, each nano has an address of its own, like `name+ada-12@example.com`.
+
+## What works differently than in the app
+
+- You can't say yes to anything by mail. If a nano needs your answer, you get a link to the app and nothing about what it asks.
+- A mail counts as something from outside, because it can hold other people's words. It never picks a skill, and even a nano on Never ask gets a check on what it does because of one. That also goes for a routine it sets up, until you rewrite that or say it looks right.
+- You can send 30 mails an hour, each with up to 10 files of up to 10 MB.
+- Files a nano makes stay in the app, and so does the end of a very long answer.
+
+## If a mail doesn't arrive
+
+Settings says why the last mail that names your address as its sender wasn't passed on. If one was surely yours, that stays there until you've read it. Nobody else hears anything, whatever they send.
+
+- **It isn't signed well enough.** A nano only gets mail whose signature (DKIM) proves who wrote it, to whom and about what. Large providers sign that, but some work accounts leave out whom it's for. Then your provider's or your company's admin has to change it.
+- **It waits for you.** Many providers don't sign how a mail is written down, and someone could then change what it says. If Nanocrew can't rule that out, you get an answer with a link. In Settings, under Messaging, you see your mail as your nano would read it, and pass it on or delete it. It waits for two weeks, and its files aren't kept. To avoid this, write with some formatting, such as one bold word.
+- **A file was left out.** Most signatures don't cover the spaces in a text file. Your nano then only hears its name. Put it in a .zip.
+- **The mailbox was in Bcc,** or the mail is older than three days, or from before you restored a backup.
+- **Someone sends many mails in your name.** They can't get through, but if they sign them, checking them can delay yours for hours. After 2,000 that wait to be checked, new ones are dropped, and Settings tells you to send yours again.
+
+## Good to know
+
+- Mail passes through your provider's servers and this mailbox, where it isn't end-to-end encrypted. The first account can read everything in the mailbox, so tell people whose it is.
+- Whoever can send from your address can write to your nanos, but can't answer their questions. Unlink it in Settings if that may have happened. It counts at once.

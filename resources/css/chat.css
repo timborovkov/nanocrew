@@ -199,7 +199,7 @@
 
     /* Where a message is written, or why it can't be. */
     .chat-box {
-        @apply rounded-2xl border border-input bg-popover p-1.5 transition-shadow focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/20;
+        @apply rounded-2xl border border-input bg-popover p-1.5 transition-colors focus-within:border-muted-foreground;
     }
 }
 

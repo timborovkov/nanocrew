@@ -81,6 +81,7 @@ export function Bubble({ entry, author, ...actions }: BubbleProps) {
             files={files}
             quote={quote}
             forwarded={forwarded}
+            mailed={trigger === 'mail'}
             skill={skill}
         />
     );
@@ -133,6 +134,8 @@ interface UserBubbleProps extends Actions {
     files: SentFile[];
     quote: Quote | null;
     forwarded?: boolean;
+    /** Whether it came by email. */
+    mailed?: boolean;
     /** Whether the nano hasn't read it yet. */
     queued?: boolean;
     /** The skill that went along with it. */
@@ -148,6 +151,7 @@ export function UserBubble({
     files,
     quote,
     forwarded = false,
+    mailed = false,
     queued = false,
     skill,
     onReply,
@@ -162,7 +166,9 @@ export function UserBubble({
             text={text}
             label={writer ? `Message from ${writer}` : undefined}
             first={first}
-            heading={[first && writer, forwarded && 'Forwarded'].filter(Boolean).join(' · ')}
+            heading={[first && writer, forwarded && 'Forwarded', mailed && 'By email']
+                .filter(Boolean)
+                .join(' · ')}
             quote={quote && onJump && <QuoteLine quote={quote} nano={nano.name} onJump={onJump} />}
             note={notes.join(', ')}
             noteLater={queued}

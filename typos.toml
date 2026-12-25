@@ -7,4 +7,10 @@ extend-ignore-re = ["[A-Za-z0-9_-]{80,}"]
 cose = "cose"
 
 [files]
-extend-exclude = [".agents/", "bun.lock", "public/", "src/services/imports/openclaw-templates.txt"]
+extend-exclude = [
+    ".agents/",
+    "bun.lock",
+    "public/",
+    "src/services/imports/openclaw-templates.txt",
+    "tests/fixtures/signed-mails.json",
+]

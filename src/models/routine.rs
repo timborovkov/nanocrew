@@ -16,6 +16,9 @@ pub struct OnBehalf {
     pub name: String,
     /// The strictest mode on the way.
     pub mode: ApprovalMode,
+    /// Whether a mail led to it, so its runs go by `mode` also when the nano is its own.
+    #[serde(default)]
+    pub by_mail: bool,
 }
 
 /// Work a nano does again and again, or once at a set time, without being asked each time.

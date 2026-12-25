@@ -8,6 +8,7 @@ pub struct MessageRequest {
     pub id: u64,
     pub run_id: u64,
     pub telegram_account_id: Option<u64>,
+    pub mail_id: Option<u64>,
     /// The last message of the conversation that was sent on.
     #[default]
     pub sent_up_to: u64,
