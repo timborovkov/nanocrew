@@ -168,14 +168,12 @@ fn provider(answers: Vec<client::FakeResponse>) -> (client::HttpFake, Arc<Mutex<
     let seen = Arc::clone(&requests);
     let answers = Mutex::new(answers.into_iter());
 
-    let fake = client::fake()
-        .with("https://models.test/*", client::response().status(404))
-        .with("*", move |request: &Request| {
-            seen.lock().expect("lock").push(request.json::<Value>().expect("json"));
+    let fake = client::fake().with("*", move |request: &Request| {
+        seen.lock().expect("lock").push(request.json::<Value>().expect("json"));
 
-            let next = answers.lock().expect("lock").next();
-            next.unwrap_or_else(|| client::response().status(500).json(json!({})))
-        });
+        let next = answers.lock().expect("lock").next();
+        next.unwrap_or_else(|| client::response().status(500).json(json!({})))
+    });
 
     (fake, requests)
 }

@@ -29,6 +29,13 @@ async fn settle(nano: &Nano) -> laravel::Result<()> {
     panic!("the nano never finished");
 }
 
+/// Reads the list of models, which most tests do without.
+fn with_list() -> Application {
+    app::testing::configure()
+        .with_env("MODEL_LIST_URL", "https://models.test/api.json")
+        .create()
+}
+
 async fn nano(provider: Provider, model: &str) -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;
     let nano = Nano::factory().of(&user).trusted().create().await?;
@@ -131,7 +138,7 @@ fn tools(request: &Value) -> Vec<&str> {
 
 const SITE: &str = "https://example.com";
 
-#[laravel::test]
+#[laravel::test(app = with_list)]
 async fn it_sees_the_page_and_clicks_where_it_wants(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano(Provider::Anthropic, "claude-sees").await?;
     app.swap(Sandbox::fake_with_browser());
@@ -191,7 +198,7 @@ async fn it_sees_the_page_and_clicks_where_it_wants(app: Application) -> laravel
     Ok(())
 }
 
-#[laravel::test]
+#[laravel::test(app = with_list)]
 async fn a_model_that_cannot_see_is_not_offered_pictures(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano(Provider::Anthropic, "claude-blind").await?;
     app.swap(Sandbox::fake_with_browser());
@@ -207,7 +214,7 @@ async fn a_model_that_cannot_see_is_not_offered_pictures(app: Application) -> la
     Ok(())
 }
 
-#[laravel::test]
+#[laravel::test(app = with_list)]
 async fn a_provider_that_refuses_a_picture_gets_no_more(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano(Provider::Anthropic, "claude-new").await?;
     app.swap(Sandbox::fake_with_browser());

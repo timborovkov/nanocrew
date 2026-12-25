@@ -51,7 +51,7 @@ pub struct WorkConfig {
 
 #[derive(Debug, Clone, Section)]
 pub struct ModelList {
-    /// What models cost, and which can see. Tests have another address, so none reaches the real one.
+    /// What models cost, and which can see. `off` has nobody ask for it.
     #[env("MODEL_LIST_URL", default = "https://models.dev/api.json")]
     pub url: String,
 }

@@ -35,7 +35,7 @@ pub fn configure_without_database() -> ApplicationBuilder {
         ("FEATURE_STORE", "memory"),
         ("INERTIA_SSR", "false"),
         ("MAIL_MAILER", "log"),
-        ("MODEL_LIST_URL", "https://models.test/api.json"),
+        ("MODEL_LIST_URL", "off"),
         ("OTEL_SDK_DISABLED", "true"),
         ("QUEUE_CONNECTION", "sync"),
         ("RAILWAY_SANDBOX_TOKEN", ""),

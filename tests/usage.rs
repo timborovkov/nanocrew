@@ -15,6 +15,13 @@ use laravel::time::Timestamp;
 
 const PRICES: &str = "https://models.test/*";
 
+/// Reads the list of models, which most tests do without.
+fn with_list() -> Application {
+    app::testing::configure()
+        .with_env("MODEL_LIST_URL", "https://models.test/api.json")
+        .create()
+}
+
 async fn nano() -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;
     let nano = Nano::factory().of(&user).create().await?;
@@ -112,7 +119,7 @@ async fn cost_of(record: &UsageRecord) -> laravel::Result<Option<f64>> {
     Ok(record.cost)
 }
 
-#[laravel::test]
+#[laravel::test(app = with_list)]
 async fn every_step_is_written_down(_app: Application) -> laravel::Result<()> {
     let (user, nano) = nano().await?;
     let tokens = |input_tokens| Usage {
@@ -139,7 +146,7 @@ async fn every_step_is_written_down(_app: Application) -> laravel::Result<()> {
     Ok(())
 }
 
-#[laravel::test]
+#[laravel::test(app = with_list)]
 async fn an_answer_is_filed_under_its_connection(_app: Application) -> laravel::Result<()> {
     let (user, nano) = nano().await?;
     let connection = connect(&user, Provider::Anthropic).await?;
@@ -160,7 +167,7 @@ async fn an_answer_is_filed_under_its_connection(_app: Application) -> laravel::
     Ok(())
 }
 
-#[laravel::test]
+#[laravel::test(app = with_list)]
 async fn checking_a_call_counts_too(app: Application) -> laravel::Result<()> {
     let _sandbox = app.swap(Sandbox::fake());
     let (mut user, nano) = nano().await?;
@@ -183,7 +190,7 @@ async fn checking_a_call_counts_too(app: Application) -> laravel::Result<()> {
     Ok(())
 }
 
-#[laravel::test]
+#[laravel::test(app = with_list)]
 async fn work_counts_once_for_the_nano_that_did_it(_app: Application) -> laravel::Result<()> {
     let (user, pip) = nano().await?;
     let scout = Nano::factory().of(&user).create().await?;
@@ -230,7 +237,7 @@ async fn work_counts_once_for_the_nano_that_did_it(_app: Application) -> laravel
     Ok(())
 }
 
-#[laravel::test]
+#[laravel::test(app = with_list)]
 async fn answers_get_the_price_of_the_day(_app: Application) -> laravel::Result<()> {
     let (_, nano) = nano().await?;
     let http = fake_prices();
@@ -270,7 +277,7 @@ async fn answers_get_the_price_of_the_day(_app: Application) -> laravel::Result<
     Ok(())
 }
 
-#[laravel::test]
+#[laravel::test(app = with_list)]
 async fn a_model_can_answer_under_a_more_exact_name(_app: Application) -> laravel::Result<()> {
     let (_, nano) = nano().await?;
     let _http = fake_prices();
@@ -290,7 +297,7 @@ async fn a_model_can_answer_under_a_more_exact_name(_app: Application) -> larave
     Ok(())
 }
 
-#[laravel::test]
+#[laravel::test(app = with_list)]
 async fn a_model_too_new_for_the_list_gets_its_price_later(app: Application) -> laravel::Result<()> {
     let (_, nano) = nano().await?;
     let record = used(&nano, Provider::OpenAi, "gpt-x", 1_000_000).await?;
@@ -315,7 +322,7 @@ async fn a_model_too_new_for_the_list_gets_its_price_later(app: Application) -> 
     Ok(())
 }
 
-#[laravel::test]
+#[laravel::test(app = with_list)]
 async fn an_answer_without_a_count_is_not_written_down(_app: Application) -> laravel::Result<()> {
     let (_, nano) = nano().await?;
     let _fake = NanoAgent::fake().script([
@@ -330,7 +337,7 @@ async fn an_answer_without_a_count_is_not_written_down(_app: Application) -> lar
     Ok(())
 }
 
-#[laravel::test]
+#[laravel::test(app = with_list)]
 async fn prices_wait_until_the_list_can_be_reached(app: Application) -> laravel::Result<()> {
     let (_, nano) = nano().await?;
     let record = used(&nano, Provider::OpenAi, "gpt-x", 1_000_000).await?;
@@ -354,7 +361,7 @@ async fn prices_wait_until_the_list_can_be_reached(app: Application) -> laravel:
     Ok(())
 }
 
-#[laravel::test]
+#[laravel::test(app = with_list)]
 async fn the_page_adds_up_only_your_own_usage(app: Application) -> laravel::Result<()> {
     let (user, pip) = nano().await?;
     let other = Nano::factory().of(&user).create().await?;
@@ -415,7 +422,7 @@ async fn the_page_adds_up_only_your_own_usage(app: Application) -> laravel::Resu
     Ok(())
 }
 
-#[laravel::test]
+#[laravel::test(app = with_list)]
 async fn usage_outlives_the_nano(app: Application) -> laravel::Result<()> {
     let (user, mut nano) = nano().await?;
     used(&nano, Provider::OpenAi, "gpt-x", 10).await?;
@@ -441,7 +448,7 @@ async fn connect(user: &User, provider: Provider) -> laravel::Result<ModelConnec
         .await
 }
 
-#[laravel::test]
+#[laravel::test(app = with_list)]
 async fn openrouter_says_what_is_left_on_a_key(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let connection = connect(&user, Provider::OpenRouter).await?;
@@ -470,7 +477,7 @@ async fn openrouter_says_what_is_left_on_a_key(app: Application) -> laravel::Res
     Ok(())
 }
 
-#[laravel::test]
+#[laravel::test(app = with_list)]
 async fn a_key_nobody_answers_for_has_no_allowance(_app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let connection = connect(&user, Provider::OpenRouter).await?;
@@ -481,7 +488,7 @@ async fn a_key_nobody_answers_for_has_no_allowance(_app: Application) -> laravel
     Ok(())
 }
 
-#[laravel::test]
+#[laravel::test(app = with_list)]
 async fn a_plan_shows_what_nanos_used_lately(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano().await?;
     let plan = connect(&user, Provider::ChatGpt).await?;

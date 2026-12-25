@@ -70,8 +70,12 @@ struct ListedPrice {
     modalities: serde_json::Value,
 }
 
-/// Today's prices, or nothing while the list can't be reached.
+/// Today's prices, or nothing while the list can't be reached or is turned off.
 pub async fn load() -> laravel::Result<Option<Prices>> {
+    if laravel::config().section::<ModelList>().url == "off" {
+        return Ok(None);
+    }
+
     if let Some(prices) = cache::get::<Prices>(SAVED).await? {
         return Ok(Some(prices));
     }
