@@ -1322,6 +1322,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
     for tool in names.map(|name| name.expect("a name")) {
         let arguments = match tool {
             "run_command" => json!({ "command": "ls" }),
+            "check_command" | "stop_command" => json!({ "command": "abcdefgh1234" }),
             "write_file" => json!({ "path": "a.txt", "content": "a" }),
             "edit_file" => json!({ "path": "a.txt", "old": "a", "new": "b" }),
             "read_file" => json!({ "path": "a.txt" }),

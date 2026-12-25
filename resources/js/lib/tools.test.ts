@@ -236,6 +236,29 @@ describe('describeTool', () => {
         });
     });
 
+    test('shows that a command goes on', () => {
+        const far = { exit_code: null, output: 'half\n', truncated: false, running: 'abc' };
+
+        expect(describeTool(use('run_command', { command: 'make' }, far))).toMatchObject({
+            title: 'make',
+            output: 'half',
+            exitCode: undefined,
+            goesOn: true,
+        });
+        expect(describeTool(use('check_command', { command: 'abc' }, far))).toMatchObject({
+            title: 'Check on a running command',
+            goesOn: true,
+        });
+
+        const over = { exit_code: 137, output: 'half\n', truncated: false };
+        expect(describeTool(use('check_command', { command: 'abc' }, over)).exitCode).toBe(137);
+        expect(describeTool(use('stop_command', { command: 'abc' }, over))).toMatchObject({
+            title: 'Stop a running command',
+            exitCode: undefined,
+            goesOn: false,
+        });
+    });
+
     test('shows the page something led to', () => {
         const page = { address: 'https://example.com/', title: 'Example', text: 'Hi' };
 

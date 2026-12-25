@@ -17,7 +17,7 @@ use laravel::http::client::{self, Attachment, Request};
 use laravel::model::update;
 use laravel::storage;
 use laravel::testing::prelude::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[path = "support/reads.rs"]
 mod reads;
@@ -180,6 +180,48 @@ async fn a_message_sent_during_a_command_joins_the_next_step(app: Application) -
         ["Look around", "And say hi", "In French", "Both done."]
     );
     assert_eq!(queued(&nano).await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_message_ends_the_wait_for_a_command(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    let sandbox = app.swap(Sandbox::fake());
+    sandbox.go_on(true);
+    let ask = |tool: &str, arguments: Value| Reply::call(tool, arguments);
+    let id = "abcdefgh1234";
+    let _fake = NanoAgent::fake()
+        .script([
+            ask("run_command", json!({ "command": "make" })),
+            ask("check_command", json!({ "command": id, "wait": 600 })),
+            ask("stop_command", json!({ "command": id })),
+            ask("check_command", json!({ "command": "abcdefgh9999" })),
+            Reply::text("Stopped."),
+        ])
+        .prevent_stray_prompts();
+
+    runs::enqueue(&nano, &user, Trigger::Message, "Build it").await?;
+    reach(&nano, 3).await?;
+    runs::enqueue(&nano, &user, Trigger::Message, "Never mind").await?;
+    settle(&nano).await?;
+
+    assert_eq!(said(&nano).await?, ["Build it", "Never mind", "Stopped."]);
+    let chat = serde_json::to_value(chats::load(&nano, &user).await?)?;
+    let outputs: Vec<_> = chat["entries"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter(|entry| entry["kind"] == "used")
+        .map(|entry| entry["output"].to_string())
+        .collect();
+    assert_eq!(outputs.len(), 4, "{chat}");
+    assert!(outputs[0].contains(id) && outputs[1].contains(id), "{outputs:?}");
+    assert!(
+        outputs[2].contains("all of it") && !outputs[2].contains(id),
+        "{outputs:?}"
+    );
+    assert!(outputs[3].contains("no such command"), "{outputs:?}");
 
     Ok(())
 }

@@ -41,6 +41,8 @@ export function stricter(one: ApprovalMode, other: ApprovalMode): ApprovalMode {
 
 const TOOLS: Record<string, string> = {
     run_command: 'Run commands',
+    check_command: 'Check on running commands',
+    stop_command: 'Stop running commands',
     write_file: 'Write files',
     edit_file: 'Edit files',
     web_search: 'Search the web',

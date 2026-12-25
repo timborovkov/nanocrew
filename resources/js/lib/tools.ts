@@ -32,6 +32,8 @@ export interface ToolView {
     outputLanguage?: string;
     /** How the command ended, or `null` if it was cut short. */
     exitCode?: number | null;
+    /** Whether the command goes on in the background. */
+    goesOn?: boolean;
     /** The ID of the screenshot it took. */
     screenshot?: number;
     /** The picture of a page that it goes by, and where on it. */
@@ -177,8 +179,16 @@ export function describeTool(
             return {
                 title: text('command') || use.tool,
                 command: true,
-                output: asText(result.output).trimEnd() || plain,
-                exitCode: result.exit_code as number | null | undefined,
+                ...ofCommand(result, plain),
+            };
+        case 'check_command':
+            return { title: 'Check on a running command', ...ofCommand(result, plain) };
+        case 'stop_command':
+            return {
+                title: 'Stop a running command',
+                ...ofCommand(result, plain),
+                // It ended because of this, so that's no failure...
+                exitCode: undefined,
             };
         case 'remember':
             return {
@@ -755,6 +765,17 @@ const HELD_BACK = [
     'Your owner was asked to use your browser,',
 ];
 
+/** What a command came to, or how far it is. */
+function ofCommand(result: Record<string, unknown>, plain: string) {
+    const goesOn = typeof result.running === 'string';
+
+    return {
+        output: asText(result.output).trimEnd() || plain,
+        exitCode: goesOn ? undefined : (result.exit_code as number | null | undefined),
+        goesOn,
+    };
+}
+
 /** Whether a call was cut off. Goes by what the server fills in for one without a result. */
 export function wasStopped(use: ToolUse): boolean {
     return use.failed && asText(use.output?.value).startsWith('Interrupted before finishing.');
@@ -762,6 +783,8 @@ export function wasStopped(use: ToolUse): boolean {
 
 const ON_THE_COMPUTER = new Set([
     'run_command',
+    'check_command',
+    'stop_command',
     'list_files',
     'read_file',
     'write_file',
