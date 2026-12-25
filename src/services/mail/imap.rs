@@ -301,7 +301,11 @@ impl Session {
                     break;
                 };
 
-                if count > most || pieces.len() == MAX_PIECES {
+                if count > most {
+                    return Err(Trouble::TooLarge);
+                }
+
+                if pieces.len() == MAX_PIECES {
                     return Err(Trouble::Confused);
                 }
 

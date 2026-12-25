@@ -1,11 +1,20 @@
 import { useCallback, useState } from 'react';
+import type { ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { lineCount } from '@/lib/tools';
 import { cn } from '@/lib/utils';
 
+interface Props {
+    text: string;
+    /** Whether people wrote it for people, and it's no code. */
+    prose?: boolean;
+    /** What stands above it, all of it. */
+    children?: ReactNode;
+}
+
 /** What a call that waits for its owner would send. Text that doesn't fit never looks complete. */
-export default function ToolInput({ text }: { text: string }) {
+export default function ToolInput({ text, prose = false, children }: Props) {
     const [isOpen, setIsOpen] = useState(false);
     const [isCut, setIsCut] = useState(false);
     // Long lines wrap, so only the browser knows what fits...
@@ -19,11 +28,13 @@ export default function ToolInput({ text }: { text: string }) {
 
     return (
         <div className="overflow-hidden rounded-lg bg-chat-nano">
+            {children}
             <div className="relative">
                 <pre
                     ref={measure}
                     className={cn(
-                        'px-3 py-2 font-mono text-label leading-4.5 break-words whitespace-pre-wrap',
+                        'px-3 py-2 break-words whitespace-pre-wrap',
+                        prose ? 'font-sans text-body-sm' : 'font-mono text-label leading-4.5',
                         !isOpen && 'max-h-72 overflow-hidden',
                     )}
                 >

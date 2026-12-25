@@ -2109,6 +2109,59 @@ async fn a_card_shows_what_is_asked_of_an_api(app: Application) -> laravel::Resu
 }
 
 #[laravel::test]
+async fn a_card_shows_an_email_as_one(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let email = json!({
+        "to": ["bo@example.org"],
+        "subject": "Lunch\u{202e}",
+        "body": "Hi Bo,\nTo: cy@example.org",
+        "send_at": "noon",
+    });
+    let _model = NanoAgent::fake()
+        .script([Reply::call("mail__send_email", email)])
+        .prevent_stray_prompts();
+    let (user, nano) = install(false).await?;
+    link(&nano, ADA).await?;
+    let server = McpServer::factory()
+        .for_(McpServer::user, &user)
+        .state(|server, _| {
+            server
+                .name("Work mail")
+                .slug("mail")
+                .all_nanos(true)
+                .checked_at(Some(laravel::now().timestamp()))
+        })
+        .create()
+        .await?;
+    McpTool::factory()
+        .for_(McpTool::mcp_server, &server)
+        .state(|tool, _| tool.name("send_email"))
+        .create()
+        .await?;
+
+    hear(&app, &nano, telegram.text(ADA, "Ask Bo out for lunch")).await?;
+
+    let card = telegram.last_text();
+    assert!(
+        card.contains(
+            "Send an email with Work mail\nTo: bo@example.org\nSubject: Lunch⟨U+202E⟩\nsend_at: noon\nHi Bo,"
+        ),
+        "{card}"
+    );
+    // What it says can't pass for who it's for...
+    let sent = telegram.calls("sendMessage").pop().expect("a card");
+    let blocks = sent["entities"]
+        .as_array()
+        .expect("entities")
+        .iter()
+        .filter(|entity| entity["type"] == "pre")
+        .count();
+    assert_eq!(blocks, 2);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_question_from_the_app_arrives_covered(app: Application) -> laravel::Result<()> {
     let telegram = Telegram::start();
     let _sandbox = app.swap(Sandbox::fake());
