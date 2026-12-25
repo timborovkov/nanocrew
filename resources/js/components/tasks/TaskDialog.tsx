@@ -91,7 +91,7 @@ export default function TaskDialog({
             >
                 <DialogContent
                     initialFocus={false}
-                    className="h-dvh max-h-dvh max-w-full content-start gap-0 rounded-none p-0 sm:h-auto sm:max-h-[min(calc(100dvh-4rem),52rem)] sm:max-w-4xl sm:rounded-2xl"
+                    className="h-(--visible) max-h-(--visible) max-w-full content-start gap-0 rounded-none p-0 pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) max-sm:*:data-[slot=dialog-close]:top-[calc(0.5rem+var(--safe-top))] max-sm:*:data-[slot=dialog-close]:right-[calc(0.5rem+var(--safe-right))] sm:h-auto sm:max-h-[min(calc(var(--visible)-4rem),52rem)] sm:max-w-4xl sm:rounded-2xl sm:p-0"
                 >
                     <div className="flex h-11 items-center gap-1 pr-11 pl-4 pointer-coarse:h-14 pointer-coarse:pr-13 sm:pl-7">
                         <DialogTitle className="flex-1 pr-0 text-body-sm font-normal text-muted-foreground">

@@ -12,7 +12,7 @@ use crate::http::handlers::{
     model_connections, nanos, notifications, old_files, open_spaces, page_links, page_records, page_versions, pages,
     passkey_logins, passkeys, passwords, place_computers, place_files, place_keys, place_tests, push_subscriptions,
     registrations, restored_records, restored_tasks, routine_github, routine_owners, routine_runs, routine_webhooks,
-    routines, screens, screenshots, search_settings, sessions, settings, shared_memories, skill_imports,
+    routines, screens, screenshots, search_settings, sessions, settings, shared_memories, shares, skill_imports,
     skill_settings, skill_updates, skill_vouches, skills, space_invites, space_members, spaces, starter_skills, stops,
     subagent_stops, task_comments, task_moves, tasks, telegram_accounts, telegram_bots, telegram_codes, timezones,
     uploads, usage, vouches, watches,
@@ -49,6 +49,7 @@ pub fn routes(route: &mut Router) {
         route.post("/invite/join", joins::store);
 
         route.get("/", nanos::index);
+        route.get("/share", shares::create);
         route.get("/nanos/new", nanos::create);
         route.post("/nanos", nanos::store);
         route.get("/import", imports::create);

@@ -3,6 +3,7 @@ import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import { XIcon } from 'lucide-react';
 import type { ComponentProps } from 'react';
 
+import { DialogBack } from '@/components/BackCloses';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
@@ -40,10 +41,13 @@ function DialogContent({
     children,
     showCloseButton = true,
     size = 'sm',
+    onBack,
     ...props
 }: DialogPrimitive.Popup.Props & {
     size?: 'sm' | 'md';
     showCloseButton?: boolean;
+    /** What Back on a phone does, where Escape doesn't close it. */
+    onBack?: () => void;
 }) {
     return (
         <DialogPortal>
@@ -51,12 +55,13 @@ function DialogContent({
             <DialogPrimitive.Popup
                 data-slot="dialog-content"
                 className={cn(
-                    'fixed top-1/2 left-1/2 z-50 grid w-full grid-cols-1 max-w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-xl bg-popover p-4 text-body text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+                    'fixed top-[calc(var(--visible)/2)] left-1/2 max-h-[calc(var(--visible)-2rem-var(--safe-top)-var(--safe-bottom))] z-50 grid w-full grid-cols-1 max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-xl bg-popover p-4 text-body text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
                     size === 'md' ? 'sm:max-w-xl' : 'sm:max-w-sm',
                     className,
                 )}
                 {...props}
             >
+                <DialogBack onBack={onBack} />
                 {children}
                 {showCloseButton && (
                     <DialogPrimitive.Close

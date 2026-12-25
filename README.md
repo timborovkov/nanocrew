@@ -41,6 +41,8 @@ They also:
 
 You and the people you share a space with also have a board for what there is to do. Nanos don't see it yet.
 
+Install it as an app [on your phone and computer](docs/phone.md), from the browser.
+
 Use a model from Anthropic, OpenAI, OpenRouter, Gemini or xAI, one of your own with Ollama, or your ChatGPT plan.
 
 It's early, so expect rough edges. There's no release yet, so for now you build it yourself.

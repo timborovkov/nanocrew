@@ -67,6 +67,14 @@
     /* Squarer than most, like the nanos' faces. */
     --radius: 0.5rem;
 
+    /* What a notch, the bar at the bottom of a phone, and its keyboard take. */
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+    --keyboard: 0px;
+    --visible: calc(100dvh - var(--keyboard));
+
     /* A chat's column, and the widest thing in it. */
     --chat-column: 48rem;
     --chat-measure: 36rem;

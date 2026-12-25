@@ -59,6 +59,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /logout", SignedIn),
     ("POST /invite/join", SignedIn),
     ("GET /", SignedIn),
+    ("GET /share", SignedIn),
     ("GET /nanos/new", SignedIn),
     ("POST /nanos", SignedIn),
     ("GET /import", SignedIn),

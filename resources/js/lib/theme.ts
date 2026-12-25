@@ -18,7 +18,16 @@ function apply(): void {
     const theme = read();
     const system = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
 
-    document.documentElement.dataset.theme = theme === 'system' ? system : theme;
+    const shown = theme === 'system' ? system : theme;
+    const bar = document.querySelector<HTMLMetaElement>('meta[name=theme-color]');
+
+    document.documentElement.dataset.theme = shown;
+
+    if (bar) {
+        // The bar on top of the installed app...
+        bar.content = bar.dataset[shown] ?? '';
+    }
+
     listeners.forEach((listener) => listener());
 }
 

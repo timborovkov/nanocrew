@@ -4,14 +4,29 @@ import { createInertiaApp, router } from '@inertiajs/react';
 import AppLayout from '@/layouts/AppLayout';
 import PageLayout from '@/layouts/PageLayout';
 import SettingsLayout from '@/layouts/SettingsLayout';
+import { watchWork } from '@/lib/busy';
 import { guardGoingBack } from '@/lib/goingBack';
-import { guardTyping } from '@/lib/use-stay';
+import { watchInstall } from '@/lib/install';
+import { watchConnection } from '@/lib/online';
 import { readRefusals } from '@/lib/refusals';
+import { resumeSharing } from '@/lib/share';
+import { watchVersion } from '@/lib/updates';
+import { guardTyping } from '@/lib/use-stay';
+import { isForMembers, startWorker } from '@/lib/worker';
 
 readRefusals();
 
+if (isForMembers(window.location.pathname)) {
+    watchWork();
+    watchConnection();
+    startWorker();
+    watchInstall();
+    watchVersion();
+}
+
 if (guardGoingBack()) {
     guardTyping();
+    resumeSharing();
     void createInertiaApp({
         serverHead: true,
         progress: { color: 'var(--primary)' },
