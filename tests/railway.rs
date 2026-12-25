@@ -359,8 +359,9 @@ async fn waking_a_machine_and_downloading_its_image_show(_app: Application) {
         let mut seen = noting.lock().expect("a list");
         seen.push(looking.starting("nano-1"));
 
-        // Docker is ready, the image isn't there, it's downloaded, and then nothing else works...
-        let code = i32::from(!matches!(seen.len(), 1 | 3));
+        // Docker is ready, the image isn't there, nor a computer with an older one, it's downloaded, and
+        // then nothing else works...
+        let code = i32::from(!matches!(seen.len(), 1 | 4));
         client::response().body(format!(
             "{{\"type\":\"stderr\",\"seq\":1,\"data\":\"No such image\"}}\n{{\"type\":\"exit\",\"exitCode\":{code}}}\n"
         ))
@@ -370,8 +371,13 @@ async fn waking_a_machine_and_downloading_its_image_show(_app: Application) {
 
     let seen = seen.lock().expect("a list").clone();
     assert_eq!(
-        seen[..3],
-        [Some(Stage::Starting), Some(Stage::Starting), Some(Stage::Downloading)]
+        seen[..4],
+        [
+            Some(Stage::Starting),
+            Some(Stage::Starting),
+            Some(Stage::Starting),
+            Some(Stage::Downloading)
+        ]
     );
     assert_eq!(sandbox.starting("nano-1"), None);
 }
