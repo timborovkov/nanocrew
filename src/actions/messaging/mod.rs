@@ -26,6 +26,11 @@ pub fn connect_address(app: &App, nano: &Nano) -> String {
     address(&format!("/settings/connections?add={}&nano={}", app.id, nano.id))
 }
 
+/// Where someone looks at the mails that wait for them.
+pub fn waiting_address() -> String {
+    address("/settings/messaging#waiting")
+}
+
 fn address(path: &str) -> String {
     let app = &laravel::config().app.url;
 

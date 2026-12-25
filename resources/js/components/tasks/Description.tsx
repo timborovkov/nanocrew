@@ -31,7 +31,7 @@ export default function Description({ saved, draft, isGone, onType }: Props) {
                 dir="auto"
                 rows={1}
                 maxLength={10_000}
-                className="-mx-1 block field-sizing-content min-h-7 w-[calc(100%+0.5rem)] resize-none rounded-md bg-transparent px-1 py-0.5 text-base outline-none placeholder:text-muted-foreground focus-visible:bg-muted md:text-body-lg"
+                className="-mx-1 block field-sizing-content min-h-7 w-[calc(100%+0.5rem)] resize-none rounded-md bg-transparent px-1 py-0.5 text-base outline-none placeholder:text-muted-foreground focus:bg-muted md:text-body-lg"
                 value={draft ?? saved}
                 onChange={(event) => onType(event.target.value)}
                 onBlur={() => setEditing(false)}

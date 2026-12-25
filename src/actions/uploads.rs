@@ -297,7 +297,7 @@ pub(super) fn group_folder(group_id: u64) -> String {
 }
 
 /// A file name that means the same thing everywhere it's shown, and can't leave its folder.
-pub(super) fn safe_name(name: &str) -> String {
+pub fn safe_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let clean: String = base
         .chars()

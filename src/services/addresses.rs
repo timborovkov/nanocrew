@@ -12,6 +12,10 @@ const REACH_HEADER: &str = "x-nanocrew-reach";
 const OWN_NETWORK: &str = "own-network";
 const INTERNET: &str = "internet";
 
+const ON_OWN_NETWORK: &str =
+    "This address is on the server’s own network. If you run a mail server there, turn that on.";
+const OFF_LIMITS: &str = "Nanocrew can't use that address.";
+
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub const NOT_YOURS: &str = "Only the person who set up Nanocrew can use an address on its own network.";
@@ -164,6 +168,22 @@ impl Address {
     }
 }
 
+/// Where a mail server's name leads now, or why it can't be used. Whatever is on this server's own network
+/// only counts if whoever runs the install said that theirs is. What isn't encrypted never goes anywhere,
+/// so this doesn't ask about that.
+pub async fn of_mail_server(host: &str, at_home: bool) -> std::io::Result<Result<Vec<IpAddr>, &'static str>> {
+    let reach = Reach {
+        trusted: at_home,
+        encrypted: true,
+    };
+
+    Ok(match reach.look_up(host).await? {
+        Ok(found) => Ok(found.into_iter().map(|address| address.ip()).collect()),
+        Err(NOT_YOURS) => Err(ON_OWN_NETWORK),
+        Err(reason) => Err(reason),
+    })
+}
+
 /// The app's HTTP client, which keeps requests to typed-in addresses where they're allowed to go.
 pub fn client() -> Client {
     guarded(Client::new())
@@ -202,7 +222,7 @@ impl Reach {
         let ip = ip.to_canonical();
 
         if is_off_limits(ip) {
-            Err("Nanocrew can't use that address.")
+            Err(OFF_LIMITS)
         } else if is_private(ip) {
             if self.trusted { Ok(()) } else { Err(NOT_YOURS) }
         } else if self.encrypted {

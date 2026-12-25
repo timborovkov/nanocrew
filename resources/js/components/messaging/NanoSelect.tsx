@@ -11,12 +11,13 @@ import type { Member } from '@/lib/types';
 interface Props {
     crew: Member[];
     nanoId: number | null;
+    hint?: string;
     error?: string;
     onPick: (nanoId: number) => void;
 }
 
-/** Who answers in Telegram. */
-export default function NanoSelect({ crew, nanoId, error, onPick }: Props) {
+/** Who answers what someone writes from outside the app. */
+export default function NanoSelect({ crew, nanoId, hint, error, onPick }: Props) {
     const names = Object.fromEntries(crew.map(({ id, name }) => [String(id), name]));
     // One that was archived or deleted since can't answer...
     const picked = nanoId !== null && String(nanoId) in names ? String(nanoId) : null;
@@ -24,7 +25,7 @@ export default function NanoSelect({ crew, nanoId, error, onPick }: Props) {
     return (
         <Field
             label="Who answers"
-            hint={picked ? undefined : 'Nobody answers until you pick a nano.'}
+            hint={picked ? hint : 'Nobody answers until you pick a nano.'}
             error={error}
         >
             {(control) => (
