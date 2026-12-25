@@ -379,7 +379,15 @@ export interface Said {
     writer?: string | null;
     text: string;
     trigger:
-        'message' | 'recovery' | 'group' | 'request' | 'answer' | 'routine' | 'subagent' | 'report';
+        | 'message'
+        | 'mail'
+        | 'recovery'
+        | 'group'
+        | 'request'
+        | 'answer'
+        | 'routine'
+        | 'subagent'
+        | 'report';
     /** The exchange with another nano that this is part of. */
     exchange_id?: number | null;
     /** The routine it belongs to. */
@@ -786,6 +794,14 @@ export interface SkippedEvent {
     created_at: string;
 }
 
+export interface OnBehalf {
+    nano_id: number | null;
+    name: string;
+    mode: ApprovalMode;
+    /** Whether a mail led to it. */
+    by_mail?: boolean;
+}
+
 export interface Routine {
     id: number;
     /** Who it's for, if that's someone else. */
@@ -796,8 +812,8 @@ export interface Routine {
      * someone else's. */
     unchecked: boolean;
     by_nano: boolean;
-    /** The nano that asked for it. Its runs ask at least as often as that one's do. */
-    on_behalf: { nano_id: number | null; name: string; mode: ApprovalMode } | null;
+    /** The nano that asked for it, or a mail that led to it. Its runs ask at least as often as that one's do. */
+    on_behalf: OnBehalf | null;
     /** Its schedules. Without any, only its owner or an event starts it. */
     when: When[];
     /** What an event has to hold one of to start it. */

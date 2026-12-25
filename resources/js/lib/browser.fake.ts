@@ -44,6 +44,7 @@ export function fakeBrowser({ path = '/nanos/1', agent = 'Android', media = [] }
         getRegistration: () => Promise.resolve({ active: controller }),
     });
     const document = Object.assign(new EventTarget(), {
+        documentElement: { dataset: {} },
         querySelector: (selector: string) => parts.get(selector) ?? null,
     });
     const globals = {

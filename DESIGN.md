@@ -188,7 +188,7 @@ Like a helpful colleague who doesn't waste your time. Most people who read them 
 ## Accessibility
 
 - Text has a contrast of at least 4.5:1 on every surface in the table above. Check a new colour on all of them, in both themes.
-- Everything works with a keyboard, in the order it's on the screen. What has the focus shows a ring. Never remove it.
+- Everything works with a keyboard, in the order it's on the screen. What has the focus shows a ring, but only to whoever moves with the keyboard: after a click there is none (`focus-visible`, never `focus:ring`). A field someone writes in only gets a stronger border. Never remove the ring itself.
 - What opens takes the focus, Escape closes it, and the focus goes back to where it was. The parts in `components/ui/` and `SidePanel` do that.
 - Each field has a label that stays, also once something is in it. A placeholder isn't one.
 - What changes by itself is announced (`role="status"`), and what went wrong at once (`role="alert"`).

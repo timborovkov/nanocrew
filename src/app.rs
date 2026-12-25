@@ -8,6 +8,7 @@ use laravel::{Application, inertia, model, task};
 use serde_json::json;
 
 use crate::actions::devices;
+use crate::actions::mail;
 use crate::actions::telegram::{inbox, outbox};
 use crate::actions::{
     backup_schedules, bringing, github_deliveries, lists, members, nanos, places, push, routine_runs, subagents, tasks,
@@ -38,7 +39,7 @@ pub fn configure() -> ApplicationBuilder {
         })
         // A provider's key has no business in the session. People paste them into the address too...
         .with_errors(|errors, _| {
-            errors.dont_flash(["key", "address", "secret", "client_secret", "token", "auth"]);
+            errors.dont_flash(["key", "address", "secret", "client_secret", "token", "auth", "password"]);
 
             // Otherwise a refusal waits in the session for the next page load, which can be another
             // tab's, and the save looks like it worked. `lib/refusals.ts` reads the answer...
@@ -96,6 +97,19 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(1.hour(), inbox::sweep)
                 .name("sweep-telegram")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
+                .every(10.seconds(), mail::inbox::read)
+                .name("read-mail")
+                .when(|host| host.is_server());
+            ticks
+                .every(3.seconds(), mail::outbox::send)
+                .name("send-mail")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.hour(), mail::inbox::sweep)
+                .name("sweep-mail")
                 .immediately()
                 .when(|host| host.is_server());
             ticks

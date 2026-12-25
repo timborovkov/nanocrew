@@ -119,7 +119,7 @@ export default function TaskDialog({
                                 rows={1}
                                 maxLength={200}
                                 enterKeyHint="done"
-                                className="-mx-1 block field-sizing-content w-[calc(100%+0.5rem)] resize-none rounded-md bg-transparent px-1 text-heading2 font-semibold text-balance outline-none focus-visible:bg-muted"
+                                className="-mx-1 block field-sizing-content w-[calc(100%+0.5rem)] resize-none rounded-md bg-transparent px-1 text-heading2 font-semibold text-balance outline-none focus:bg-muted"
                                 value={title?.value ?? task.title}
                                 onChange={(event) =>
                                     setTitle(typed(title, task.title, event.target.value))

@@ -13,6 +13,7 @@ use laravel::time::tz::TimeZone;
 use laravel::time::{Dates, Timestamp};
 use laravel::{Error, storage, task};
 
+use crate::actions::mail::inbox;
 use crate::actions::{nanos, places};
 use crate::models::{Computer, NanoFiles, Place};
 use crate::services::archive::{self, About, DATABASE, KEY, UPLOADS};
@@ -1340,6 +1341,27 @@ async fn adjust(
             .query("UPDATE backup_schedules SET next_run_at = NULL, told = 0")
             .update()
             .await?;
+    }
+
+    // Mails that came since the backup were read already, and its numbers may belong to others by now. So
+    // reading starts again with what comes next, and nothing goes out a second time...
+    if has_table(database, "mailboxes").await? {
+        database
+            .query("UPDATE mailboxes SET numbering = NULL, read_up_to = NULL")
+            .update()
+            .await?;
+        database.query("DELETE FROM mails WHERE NOT handled").delete().await?;
+        database.query("DELETE FROM mail_outgoing").delete().await?;
+        database.query("DELETE FROM mail_codes").delete().await?;
+
+        // And someone who has one of those could send it again...
+        let (mark, expires_at) = (inbox::RESTORED, laravel::now().timestamp() + inbox::MAX_AGE);
+        db::query!(
+            database,
+            "INSERT OR REPLACE INTO mail_fingerprints (fingerprint, expires_at) VALUES ({mark}, {expires_at})"
+        )
+        .statement()
+        .await?;
     }
 
     // The old install may have sent these since...

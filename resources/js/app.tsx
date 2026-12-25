@@ -6,6 +6,7 @@ import PageLayout from '@/layouts/PageLayout';
 import SettingsLayout from '@/layouts/SettingsLayout';
 import { watchWork } from '@/lib/busy';
 import { guardGoingBack } from '@/lib/goingBack';
+import { watchPointing } from '@/lib/focus-ring';
 import { watchInstall } from '@/lib/install';
 import { watchConnection } from '@/lib/online';
 import { readRefusals } from '@/lib/refusals';
@@ -17,6 +18,7 @@ import { visitOptions } from '@/lib/visiting';
 import { isForMembers, startWorker } from '@/lib/worker';
 
 readRefusals();
+watchPointing();
 
 if (isForMembers(window.location.pathname)) {
     watchWork();

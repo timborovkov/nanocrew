@@ -35,7 +35,7 @@ export default function TaskFilters({ look, doers, onLook }: Props) {
                     type="search"
                     aria-label="Search tasks"
                     placeholder="Search"
-                    className="w-9 border-transparent bg-transparent pr-1 pl-9 hover:bg-muted focus-visible:w-36 focus-visible:bg-background not-placeholder-shown:w-36 pointer-coarse:w-10 pointer-coarse:focus-visible:w-36 sm:w-26 sm:pr-2.5 sm:pl-8 sm:focus-visible:w-52 dark:bg-transparent dark:hover:bg-muted"
+                    className="w-9 border-transparent bg-transparent pr-1 pl-9 hover:bg-muted focus:w-36 focus:bg-background not-placeholder-shown:w-36 pointer-coarse:w-10 pointer-coarse:focus:w-36 sm:w-26 sm:pr-2.5 sm:pl-8 sm:focus:w-52 dark:bg-transparent dark:hover:bg-muted"
                     defaultValue={look.find}
                     maxLength={200}
                     onChange={(event) => {

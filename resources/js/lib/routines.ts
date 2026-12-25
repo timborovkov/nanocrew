@@ -4,6 +4,7 @@ import { dateAndTime } from '@/lib/time';
 import type {
     ApprovalMode,
     GithubEvent,
+    OnBehalf,
     Routine,
     RoutineRun,
     SkippedEvent,
@@ -80,15 +81,17 @@ export function isUnchecked(routine?: Routine): routine is Routine {
     return !!routine && (routine.unchecked || !!routine.on_behalf);
 }
 
-/** What it means for a routine's runs that another nano asked for it. */
-export function askedFor({ name, mode }: { name: string; mode: ApprovalMode }): string {
+/** What it means for a routine's runs that another nano asked for it, or a mail led to it. */
+export function askedFor({ name, mode, by_mail }: Omit<OnBehalf, 'nano_id'>): string {
+    const why = by_mail ? 'An email led to this' : `${name} asked for this`;
+
     switch (mode) {
         case 'ask':
-            return `${name} asked for this, so its runs ask you before they do something.`;
+            return `${why}, so its runs ask you before they do something.`;
         case 'auto':
-            return `${name} asked for this, so a model checks what its runs do.`;
+            return `${why}, so a model checks what its runs do.`;
         default:
-            return `${name} asked for this, so its runs ask you before they use a connection that ${name} can’t.`;
+            return `${why}, so its runs ask you before they use a connection that ${name} can’t.`;
     }
 }
 
