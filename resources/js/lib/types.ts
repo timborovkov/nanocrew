@@ -19,6 +19,22 @@ export interface SharedProps {
     runsInstall: boolean;
 }
 
+/** Someone's own login at the provider this install uses. */
+export interface SsoCard {
+    name: string;
+    /** Whether it's the only way in. */
+    required: boolean;
+    connected: boolean;
+    /** What the provider calls them. */
+    email: string | null;
+}
+
+/** What pages for guests know about single sign-on. */
+export interface SsoOffer {
+    name: string;
+    required: boolean;
+}
+
 export type Place = 'local' | 'railway' | 'e2b' | 'daytona';
 
 /** Everything the backups page shows. */
@@ -205,22 +221,28 @@ export interface SkillBefore {
 
 export type Status = 'ready' | 'working' | 'waiting' | 'takeover';
 
-export type Color = 'orange' | 'teal' | 'blue' | 'amber' | 'pink' | 'green';
+/** How a nano looks. */
+export interface Look {
+    /** Like `#3aa58c`. */
+    color: string;
+    /** Which pattern its face is, while it has no picture. */
+    glyph: number;
+    /** The name of a drawn one, or the key of one someone gave it. */
+    picture: string | null;
+}
 
 /** One nano in the sidebar. */
-export interface Member {
+export interface Member extends Look {
     id: number;
     name: string;
     role: string;
-    color: Color;
-    glyph: number;
     status: Status;
     preview: string;
     at: string | null;
 }
 
 /** The parts of a nano that say who it is. */
-export type Face = Pick<Member, 'id' | 'name' | 'color' | 'glyph'>;
+export type Face = Pick<Member, 'id' | 'name' | keyof Look>;
 
 /** One group in the sidebar. */
 export interface ListedGroup {
@@ -237,7 +259,7 @@ export interface ListedGroup {
 /** One nano set aside. */
 export type Archived = Face;
 
-export interface Nano {
+export interface Nano extends Look {
     id: number;
     name: string;
     role: string;
@@ -245,8 +267,6 @@ export interface Nano {
     job: string;
     /** How other nanos see it, in one line. */
     introduction: string;
-    color: Color;
-    glyph: number;
     /** When it asks first, or null to follow the account. */
     approval_mode: ApprovalMode | null;
     /** What you hear while you're not looking. */
@@ -816,13 +836,35 @@ export type Looked =
     | { kind: 'several'; folders: string[] }
     | { kind: 'nothing'; problem: string };
 
+/** Something that lets its owner log in without a password. */
+export interface SavedPasskey {
+    id: number;
+    name: string;
+    /** The host it was made for, if that's not this one. */
+    elsewhere: string | null;
+    /** Its device said something only a copy would. */
+    copied: boolean;
+    last_used_at: string | null;
+    created_at: string;
+}
+
+/** A browser someone is logged in with. */
+export interface LoggedInDevice {
+    id: number;
+    user_agent: string;
+    last_seen_at: string;
+    created_at: string;
+}
+
 export type FeedEvent =
     | { type: 'connected' }
     | { type: 'changed'; nano_id: number }
     | { type: 'shared_changed' }
     | { type: 'list_changed'; list_id: number }
     | { type: 'page_changed'; page_id: number }
+    | { type: 'tasks_changed'; space_id: number }
     | { type: 'moved' }
+    | { type: 'logged_out' }
     | {
           type: 'draft';
           nano_id: number;

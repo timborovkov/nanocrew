@@ -1,12 +1,16 @@
-import type { Entry } from '@/lib/types';
-
 const DAY = 24 * 60 * 60 * 1000;
 
+interface Timed {
+    kind: string;
+    key: string;
+    at?: string;
+}
+
 /** What to put above the first message of each day, by the message's key: “Today 9:41 AM”. */
-export function dayHeadings(entries: Entry[], now = new Date()): Map<string, string> {
+export function dayHeadings(entries: (Timed | undefined)[], now = new Date()): Map<string, string> {
     // Tool calls and a reply that's still being written have no time...
     const timed = entries.flatMap((entry) =>
-        entry.kind === 'said' && entry.at ? [{ key: entry.key, at: new Date(entry.at) }] : [],
+        entry?.kind === 'said' && entry.at ? [{ key: entry.key, at: new Date(entry.at) }] : [],
     );
 
     return new Map(

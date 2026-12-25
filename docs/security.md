@@ -71,3 +71,7 @@ On Never ask, they aren't. A page could then plant something for later chats and
 
 - Saved API keys and sign-ins are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again and turn on notifications again, and the owner has to enter the key for the place computers run.
 - A [backup](backups.md) holds that key and everything else, so guard it like a password.
+- Changing your password, adding or removing a passkey and logging out everywhere else ask for your password or a passkey again.
+- If a passkey seems to have a copy, that login is refused, and the list in Settings, under Login, warns you.
+- With [single sign-on](single-sign-on.md), whoever controls the provider can log in as anyone who connected it. The same email address there is never enough to get into an account here.
+- **Known limit:** logging out everywhere else doesn't undo what someone did with your login before. Look at your connections, routines, Telegram and open invites too.

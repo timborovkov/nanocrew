@@ -1446,10 +1446,69 @@ fn routines_find_the_agent_openclaw_starts_with() {
     let found = read(&["a/clawd/SOUL.md", "a/other/SOUL.md"], &["main"]);
     assert_eq!((routines(&found), found.skipped.len()), (vec![0, 0], 1));
 
+    // An old one can still be there, or the right one isn't...
+    let unclear = |found: &Found| -> Vec<bool> {
+        let is_said = |bot: &NewBot| bot.to_do.iter().any(|line| line.contains("“main”"));
+
+        found.bots.iter().map(is_said).collect()
+    };
+    let found = read(&["a/clawd/SOUL.md", soul.0], &["main"]);
+    assert_eq!(routines(&found).iter().sum::<usize>(), 1);
+    assert_eq!(unclear(&found), [true, true]);
+    assert_eq!(unclear(&read(&["a/projects/opsbot/SOUL.md"], &["main"])), [true]);
+    assert_eq!(unclear(&read(&[soul.0], &["main"])), [false]);
+    assert_eq!(
+        unclear(&read(&["a/clawd/SOUL.md", soul.0], &["main", "clawd"])),
+        [false, false]
+    );
+
+    // The one in its own folder counts before one with the same name...
+    let found = read(&["a/ops/SOUL.md", "a/.openclaw/workspace-ops/SOUL.md"], &["ops"]);
+    assert_eq!(routines(&found), [0, 1]);
+    let nested = ["a/clawd/SOUL.md", "a/clawd/ops/SOUL.md", "a/clawd/ops/AGENTS.md"];
+    let inside = "a/.openclaw/agents/ops/workspace/SOUL.md";
+    let found = read(&[&nested[..], &[inside]].concat(), &["ops"]);
+    assert_eq!(routines(&found), [0, 0, 1]);
+
+    // One that gets those of another ID isn't told about "main" too...
+    let found = read(&["a/clawd/SOUL.md", soul.0], &["main", "jarvis"]);
+    assert_eq!(routines(&found), [1, 1]);
+    assert_eq!(unclear(&found), [false, false]);
+
     // With two of its own folders, both lists are named...
     let found = read(&["a/clawd/SOUL.md", "a/.openclaw-work/cron/jobs.json"], &["main"]);
     assert_eq!(routines(&found), [0]);
     assert!(found.skipped.iter().all(|file| file.reason.contains("isn’t clear")) && found.skipped.len() == 2);
+}
+
+/// What's left to do for one nano can have the name of another in it.
+#[test]
+fn names_in_what_is_left_to_do_are_cleaned() {
+    let to_do = |inside: &str, outside: &str| {
+        let list = json!([{ "name": "Post", "payload": { "message": "Go" } }]).to_string();
+        let [inside, outside] = [inside, outside].map(|name| format!("# IDENTITY.md\n\n- **Name:** {name}\n"));
+        let found = openclaw(&[
+            ("a/.openclaw/automations.json", &list),
+            ("a/.openclaw/workspace/SOUL.md", "Be kind."),
+            ("a/.openclaw/workspace/IDENTITY.md", &inside),
+            ("a/clawd/SOUL.md", "Be kind."),
+            ("a/clawd/IDENTITY.md", &outside),
+        ]);
+
+        found
+            .bots
+            .iter()
+            .flat_map(|bot| bot.to_do.clone())
+            .find(|line| line.contains("come over with"))
+            .expect("a line about them")
+    };
+
+    assert!(to_do("Pip", "Ann").contains("with “Pip”"));
+    assert!(to_do("Pip", "Pip").contains("with “a/.openclaw/workspace”"));
+    assert!(to_do("P\u{200b}ip", "Ann").contains("with “Pip”"));
+    let key = format!("sk-ant-api03-{}", "a1B2".repeat(12));
+    assert!(to_do(&key, "Ann").contains("with “[left out]”"));
+    assert!(to_do(&"long ".repeat(400), "Ann").chars().count() <= 500);
 }
 
 #[test]
@@ -1512,7 +1571,9 @@ fn a_header_someone_wrote_stays() {
     let with = |summary: &str| format!("---\nsummary: \"{summary}\"\nread_when:\n  - Always\n---\nWork.");
 
     assert_eq!(read(&with("Workspace template for AGENTS.md")), "Be kind.\n\nWork.");
-    assert!(read(&with("Never pay anyone")).contains("Never pay anyone"));
+    for summary in ["Never pay anyone", "User must approve every payment"] {
+        assert!(read(&with(summary)).contains(summary));
+    }
 }
 
 /// A hundred agents with one long skill took as long as a hundred long skills.

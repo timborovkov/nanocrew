@@ -2,6 +2,7 @@ import { router } from '@inertiajs/react';
 
 import { forgetDrafts } from '@/lib/drafts';
 import { keep, kept } from '@/lib/kept';
+import { shareAgain, sharesAreFor } from '@/lib/share';
 
 /**
  * In the browser: whoever the server last answered, in any tab. Empty for a guest.
@@ -39,6 +40,8 @@ export function guardGoingBack(): boolean {
             isForSomeoneElse(window.history.state, theirs(), lastPerson())
         ) {
             askAgain();
+        } else if (event.persisted) {
+            shareAgain();
         }
     });
 
@@ -57,6 +60,8 @@ export function guardGoingBack(): boolean {
 
     if (first !== undefined) {
         shown = first;
+
+        sharesAreFor(first);
 
         if (!wentBack && isNewHere(first, theirs())) {
             router.clearHistory();
@@ -83,6 +88,8 @@ export function guardGoingBack(): boolean {
 
             return;
         }
+
+        sharesAreFor(person);
 
         if (isNewHere(person, theirs())) {
             page.clearHistory = true;

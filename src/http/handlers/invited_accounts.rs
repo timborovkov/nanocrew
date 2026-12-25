@@ -5,7 +5,7 @@ use laravel::session::Session;
 use laravel::validation::invalid;
 
 use crate::actions::spaces::{self, NewAccount};
-use crate::actions::{invites, members};
+use crate::actions::{invites, members, sso};
 use crate::http::handlers::{invites as opened, nanos};
 use crate::models::User;
 
@@ -27,6 +27,10 @@ pub async fn store(auth: Auth<User>, session: Session, Valid(form): Valid<Invite
     let Some(token_hash) = opened::opened(&session) else {
         return Ok(redirect!(opened::show));
     };
+
+    if let Some(sso) = sso::required().await? {
+        invalid!(email => format!("Join with {} instead.", sso.name));
+    }
 
     let joined = laravel::db::transaction(async |_tx| {
         // First, and undone with the rest if something below doesn't work out...

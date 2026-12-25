@@ -187,8 +187,9 @@ function Homes({ source, processing, onRead, onProblem }: HomesProps) {
             <Step title={source === 'openclaw' ? '2. Choose its folder' : 'Choose its folder'}>
                 <Note>
                     It’s {folder} in your home folder. On a Mac, press Cmd, Shift and the full stop
-                    to see it. Only instructions, memory, skills and routines are sent. Settings,
-                    files with keys and your chats stay on your computer.
+                    to see it. Only instructions, memory, skills and routines are sent, and the
+                    names of some files beside them, so you know what’s missing. Settings, files
+                    with keys and your chats stay on your computer.
                 </Note>
                 <Note>
                     Its notes are sent as they are. What looks like a key or a password in them is

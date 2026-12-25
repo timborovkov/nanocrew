@@ -1,7 +1,9 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::session::Session;
 
 use super::skills::{refuse, saved};
+use crate::actions::devices::Login;
 use crate::actions::skills::{self, Author, Contents};
 use crate::actions::{spaces, starter_skills};
 use crate::models::User;
@@ -35,6 +37,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(name): Params
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Params(name): Params<String>,
+    session: Session,
     Valid(input): Valid<NewStarter>,
 ) -> laravel::Result<Redirect> {
     let contents = find(&name)?;
@@ -43,7 +46,11 @@ pub async fn store(
         return Err(refuse("seen", "This changed in the meantime. Read it again first."));
     }
 
-    let skill = saved(skills::add(&user, &contents, Author::Owner, input.nano_ids.as_deref(), None).await?)?;
+    let skill = saved(
+        Login::of(&session)
+            .transaction(async || skills::add(&user, &contents, Author::Owner, input.nano_ids.as_deref(), None).await)
+            .await?,
+    )?;
 
     Ok(Redirect::to(format!("/settings/skills/{}", skill.id)))
 }

@@ -3,9 +3,10 @@ import { ChevronRightIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import AppList from '@/components/connections/AppList';
+import AppLogo from '@/components/connections/AppLogo';
 import ServerForm from '@/components/connections/ServerForm';
 import Problem from '@/components/Problem';
-import { askedFor, firstChoice, toolCount } from '@/lib/connections';
+import { appOf, askedFor, firstChoice, toolCount } from '@/lib/connections';
 import type { App, Found, Preset } from '@/lib/connections';
 import type { Pickable, Server, SharedProps } from '@/lib/types';
 
@@ -40,7 +41,7 @@ export default function Connections({ servers, nanos, apps, found, redirectAddre
             {!adding && servers.length > 0 && (
                 <ul className="mb-10 space-y-3">
                     {servers.map((server) => (
-                        <ServerRow key={server.id} server={server} />
+                        <ServerRow key={server.id} server={server} app={appOf(server, apps)} />
                     ))}
                 </ul>
             )}
@@ -58,15 +59,16 @@ export default function Connections({ servers, nanos, apps, found, redirectAddre
     );
 }
 
-function ServerRow({ server }: { server: Server }) {
+function ServerRow({ server, app }: { server: Server; app?: App }) {
     const { id, name, host, tools, problem, to_review } = server;
 
     return (
         <li>
             <Link
                 href={`/settings/connections/${id}`}
-                className="flex items-center gap-4 rounded-xl border p-3 pl-4 outline-none hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="flex items-center gap-3 rounded-xl border p-3 outline-none transition-colors hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
             >
+                <AppLogo app={app?.id} name={name} className="size-10" />
                 <span className="min-w-0 flex-1">
                     <span className="block truncate text-body font-medium">{name}</span>
                     <span className="block truncate text-body-sm text-muted-foreground">

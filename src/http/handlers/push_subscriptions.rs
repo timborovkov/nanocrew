@@ -1,7 +1,9 @@
 use laravel::cookie::Cookie;
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::validation::invalid;
 
+use crate::actions::devices::Login;
 use crate::actions::push::{self, Subscriber};
 use crate::models::{PushSubscription, PushSubscriptionPolicy, User};
 
@@ -23,6 +25,7 @@ pub struct Browser {
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
+    session: Session,
     Valid(input): Valid<Browser>,
 ) -> laravel::Result<impl IntoResponse> {
     let subscriber = Subscriber {
@@ -30,9 +33,10 @@ pub async fn store(
         key: &input.key,
         auth: &input.auth,
         device: &input.device,
+        device_id: Login::of(&session).device_id(),
     };
 
-    match push::subscribe(&user, &subscriber).await? {
+    match push::subscribe(&user, &Login::of(&session), &subscriber).await? {
         Ok(id) => Ok(Redirect::back().with_cookie(Cookie::new(COOKIE, id.to_string()).forever())),
         Err(problem) => invalid!("endpoint" => problem),
     }

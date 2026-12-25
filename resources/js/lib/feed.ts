@@ -2,6 +2,7 @@ import type { ReloadOptions } from '@inertiajs/core';
 import { router } from '@inertiajs/react';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
+import { checkConnection } from '@/lib/online';
 import type { Draft, FeedEvent, Subagent } from '@/lib/types';
 
 const RELOAD_DELAY = 80;
@@ -14,12 +15,14 @@ const listeners = new Set<() => void>();
 /** What reloads the props that only some pages show, next to the ones that are always live. */
 const extras = new Set<Reloader>();
 
-/** Props that read lists. That can take a while, so they only load again when one of those changes. */
+/** Props that can take a while to read, so they only load again when what they show changes. */
 interface Watch {
     props: readonly string[];
     /** The lists they read. Without this, any. */
     lists?: readonly number[];
     page?: number;
+    /** The space whose tasks they read. */
+    tasks?: number;
 }
 
 const watches = new Set<Watch>();
@@ -65,11 +68,19 @@ function openFeed(): () => void {
             return;
         }
 
+        if (event.type === 'tasks_changed') {
+            [...watches]
+                .filter(({ tasks }) => tasks === event.space_id)
+                .forEach(({ props }) => live.request(props));
+
+            return;
+        }
+
         // Draft versions start over with the server, so old ones mean nothing now...
         if (event.type === 'connected') {
             drafts = new Map();
             notify();
-            readLists();
+            readWatched();
         }
 
         live.request(LIVE_PROPS);
@@ -80,6 +91,8 @@ function openFeed(): () => void {
         source = new EventSource('/feed');
         source.addEventListener('feed', receive);
         source.addEventListener('error', () => {
+            void checkConnection();
+
             // Browsers reconnect after a drop, but give up after an error response...
             if (source.readyState === EventSource.CLOSED) {
                 retry = setTimeout(connect, RETRY_DELAY);
@@ -91,7 +104,7 @@ function openFeed(): () => void {
     // Going back shows a page as it was then...
     const readAll = () => {
         live.request(LIVE_PROPS);
-        readLists();
+        readWatched();
     };
 
     window.addEventListener('popstate', readAll);
@@ -110,7 +123,7 @@ interface Reloader {
     stop: () => void;
 }
 
-function readLists(): void {
+function readWatched(): void {
     watches.forEach(({ props }) => live.request(props));
 }
 
@@ -211,6 +224,19 @@ export function useListProps(
     }, [props, ids, page]);
 }
 
+/** Load props that read the tasks of a space again once one of those changes. */
+export function useTaskProps(props: readonly string[], space: number): void {
+    useEffect(() => {
+        // No lists, or it would also load again for each of those...
+        const watch = { props, lists: [], tasks: space };
+        watches.add(watch);
+
+        return () => {
+            watches.delete(watch);
+        };
+    }, [props, space]);
+}
+
 /** Load a prop that only comes when it's asked for, and again once one of these lists changes. */
 export function useOptionalListProp(props: readonly string[], lists: readonly number[]): void {
     const isNeeded = lists.length > 0;
@@ -281,6 +307,11 @@ const LIVE_PROPS = [
     'pushDevices',
     'thisDevice',
     'privateNotifications',
+    'passkeys',
+    'devices',
+    'currentDevice',
+    'hasPassword',
+    'sso',
     'connections',
     'nanoUsage',
     'plans',

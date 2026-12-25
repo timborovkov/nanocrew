@@ -85,7 +85,12 @@ export function appsFor(apps: App[], search: string): [category: string, apps: A
 }
 
 export function isConnected(app: App, servers: Pick<Server, 'address'>[]): boolean {
-    return servers.some(({ address }) => address === app.address || address === app.read_only);
+    return servers.some((server) => appOf(server, [app]));
+}
+
+/** The app from our list that a server is, going by its address and never by its name. */
+export function appOf({ address }: Pick<Server, 'address'>, apps: App[]): App | undefined {
+    return apps.find((app) => address === app.address || address === app.read_only);
 }
 
 const SIGN_INS: Record<ServerSignIn, string> = {

@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 
 import { finishedLines, languageOf } from '@/lib/highlight';
 import { MOST_PIECES, prepare, tokenize } from '@/lib/highlighter';
@@ -104,22 +104,38 @@ describe('tokenize', () => {
         await prepare('css');
 
         const code = 'a\n'.repeat(10_000);
-        const started = performance.now();
+        let now = 0;
+        // Every part takes a second...
+        const clock = spyOn(performance, 'now').mockImplementation(() => (now += 1_000));
 
-        expect(joined(tokenize(code, 'css'))).toBe(code);
-        // Reading all of it takes seconds...
-        expect(performance.now() - started).toBeLessThan(1_000);
+        try {
+            const tokens = tokenize(code, 'css');
+
+            expect(joined(tokens)).toBe(code);
+            expect(clock).toHaveBeenCalledTimes(2);
+            expect(tokens.at(-1)?.kind).toBeUndefined();
+            expect(tokens.at(-1)?.text.length).toBeGreaterThan(code.length / 2);
+        } finally {
+            clock.mockRestore();
+        }
     });
 
     test('makes no more pieces than a page can draw quickly', async () => {
         await prepare('json');
 
         const code = '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15],\n'.repeat(500);
-        const tokens = tokenize(code, 'json');
+        // On a busy machine it would give up before it gets there...
+        const clock = spyOn(performance, 'now').mockReturnValue(0);
 
-        expect(tokens).toHaveLength(MOST_PIECES + 1);
-        expect(tokens.at(-1)?.kind).toBeUndefined();
-        expect(joined(tokens)).toBe(code);
+        try {
+            const tokens = tokenize(code, 'json');
+
+            expect(tokens).toHaveLength(MOST_PIECES + 1);
+            expect(tokens.at(-1)?.kind).toBeUndefined();
+            expect(joined(tokens)).toBe(code);
+        } finally {
+            clock.mockRestore();
+        }
     });
 
     test('stops at a line that is too long to read quickly', async () => {

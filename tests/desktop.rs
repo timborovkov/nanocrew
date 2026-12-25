@@ -363,7 +363,7 @@ for path in ('/home/browser/.screen/socket', '/home/screen/.screen/socket'):
     try: socket.socket(socket.AF_UNIX).connect(path); print('connects')
     except PermissionError: print('refused')
 END
-python3 /tmp/look.py 2>/dev/null"#,
+python3 /tmp/look.py 2>/tmp/errors || cat /tmp/errors"#,
             ),
         )
         .await?;
@@ -412,7 +412,10 @@ echo "$server""#;
             "for program in dbus-daemon xfwm4 xfce4-panel; do
                 for _ in $(seq 600); do pgrep -u nano -x $program >/dev/null && break; sleep 0.1; done
             done
-            for _ in $(seq 600); do pkill -u nano -x 'xfce4-panel|xfwm4|dbus-daemon' || exit 0; sleep 0.1; done; exit 1",
+            # One that is asked to end may wait for the bus, which is gone by then. A dead one still has a name...
+            for _ in $(seq 600); do
+                pkill -KILL -r R,S,D -u nano -x 'xfce4-panel|xfwm4|dbus-daemon' || exit 0; sleep 0.1
+            done; ps -eo pid,ppid,stat,comm; exit 1",
         )
         .await?;
     Viewer::connect(sandbox.desktop_screen(&name, true).await?).await?;
@@ -448,7 +451,7 @@ for _ in $(seq 300); do [ -e /tmp/taken ] && break; sleep 0.1; done",
 
     let server = attacked.output.trim().to_owned();
     assert!(server.parse::<u32>().is_ok(), "{server}");
-    assert_eq!(closed.exit_code, Some(0));
+    assert_eq!(closed.exit_code, Some(0), "{}", closed.output);
     assert_eq!(after.output, format!("{server}\n1\n"));
     assert!(refused.is_some_and(|refused| refused.contains("in the way of its screen")));
 

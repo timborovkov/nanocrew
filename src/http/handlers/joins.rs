@@ -1,6 +1,7 @@
 use laravel::prelude::*;
 use laravel::session::Session;
 
+use crate::actions::devices::Login;
 use crate::actions::invites;
 use crate::http::handlers::{invites as opened, nanos};
 use crate::models::User;
@@ -12,7 +13,11 @@ pub async fn store(Authenticated(user): Authenticated<User>, session: Session) -
     };
 
     // Someone else was faster, or it was cancelled. The page says so...
-    if invites::join(&token_hash, &user).await?.is_none() {
+    if Login::of(&session)
+        .transaction(async || invites::join(&token_hash, &user).await)
+        .await?
+        .is_none()
+    {
         return Ok(redirect!(opened::show));
     }
 

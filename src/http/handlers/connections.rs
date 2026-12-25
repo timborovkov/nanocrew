@@ -5,6 +5,7 @@ use laravel::validation::{InvalidInput, Sometimes};
 
 use crate::actions::connection_names;
 use crate::actions::connections::{self, NewServer};
+use crate::actions::devices::Login;
 use crate::actions::sign_ins::{self, Purpose};
 use crate::actions::spaces;
 use crate::http::handlers::connection_sign_ins::{self, read_client, read_secret};
@@ -114,7 +115,7 @@ pub async fn store(
         secret,
         nano_ids: input.nano_ids,
     };
-    let server = connections::add(&user, new, Ok(&line)).await?;
+    let server = connections::add(&user, &Login::of(&session), new, Ok(&line)).await?;
 
     Ok(redirect!(show, &server).into_response())
 }
@@ -151,7 +152,11 @@ pub async fn show(
 }
 
 /// Rename a server, or choose who may use it. Only what changed is sent.
-pub async fn update(mcp_server: McpServer, Valid(input): Valid<EditConnection>) -> laravel::Result<Redirect> {
+pub async fn update(
+    mcp_server: McpServer,
+    session: Session,
+    Valid(input): Valid<EditConnection>,
+) -> laravel::Result<Redirect> {
     if let Some(name) = input.name.present()
         && !connections::rename(&mcp_server, name).await?
     {
@@ -160,7 +165,7 @@ pub async fn update(mcp_server: McpServer, Valid(input): Valid<EditConnection>) 
 
     if let Some(all_nanos) = input.all_nanos.present() {
         let nano_ids = input.nano_ids.present().map(Vec::as_slice).unwrap_or_default();
-        connections::share(&mcp_server, *all_nanos, nano_ids).await?;
+        connections::share(&mcp_server, &Login::of(&session), *all_nanos, nano_ids).await?;
     }
 
     Ok(redirect!(show, &mcp_server))

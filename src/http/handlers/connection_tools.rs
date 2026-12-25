@@ -1,7 +1,9 @@
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::validation::invalid;
 
 use crate::actions::connections;
+use crate::actions::devices::Login;
 use crate::http::handlers::connections as pages;
 use crate::models::{McpServer, McpServerPolicy, ToolRule};
 
@@ -22,14 +24,14 @@ pub struct Seen {
     pub fingerprint: String,
 }
 
-pub async fn update(mcp_server: McpServer, Valid(input): Valid<Choice>) -> laravel::Result<Redirect> {
+pub async fn update(mcp_server: McpServer, session: Session, Valid(input): Valid<Choice>) -> laravel::Result<Redirect> {
     let seen: Vec<_> = input
         .tools
         .into_iter()
         .map(|tool| (tool.id, tool.fingerprint))
         .collect();
 
-    if !connections::review(&mcp_server, &seen, input.rule).await? {
+    if !connections::review(&mcp_server, &Login::of(&session), &seen, input.rule).await? {
         invalid!(rule => "This tool changed a moment ago. Look at it again.");
     }
 
