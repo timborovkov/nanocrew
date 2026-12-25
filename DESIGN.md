@@ -111,6 +111,7 @@ Look here before you make one. Controls are in `components/ui/`, the others besi
 | A question before something happens | `ConfirmButton`. Its text says what will happen or be lost. Only what can't be undone is red                     |
 | A field                             | `Field` round `Input`, `Textarea` or `Choice`. It ties the label, hint and error together                        |
 | One of a few                        | `Choice`. With two that are on and off, `SwitchField`, which also says what it does                              |
+| A few ways to look at something     | `Segments`, all in sight. The sections of a tab in the settings look the same                                    |
 | Several of a few                    | `Checkbox`                                                                                                       |
 | More things to do with one item     | `DropdownMenu` on a button with three dots                                                                       |
 | Something short to fill in          | `Dialog`                                                                                                         |

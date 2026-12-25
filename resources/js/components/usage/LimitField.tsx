@@ -3,7 +3,7 @@ import { useState } from 'react';
 import Field from '@/components/Field';
 import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
-import { progress, readLimit } from '@/lib/spending';
+import { UNCLEAR, progress, readLimit } from '@/lib/spending';
 
 interface Props {
     label: string;
@@ -47,11 +47,7 @@ function Amount({ label, hint, limit, problem, onSave }: Omit<Props, 'spent'>) {
     }
 
     return (
-        <Field
-            label={label}
-            hint={hint}
-            error={isUnclear ? 'Type an amount in dollars, such as 20.' : problem}
-        >
+        <Field label={label} hint={hint} error={isUnclear ? UNCLEAR : problem}>
             {(control) => (
                 <Input
                     {...control}
