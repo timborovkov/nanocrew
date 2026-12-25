@@ -26,7 +26,7 @@ Settings says why the last mail that names your address as its sender wasn't pas
 - **It waits for you.** Many providers don't sign how a mail is written down, and someone could then change what it says. If Nanocrew can't rule that out, you get an answer with a link. In Settings, under Messaging, you see your mail as your nano would read it, and pass it on or delete it. It waits for two weeks, and its files aren't kept. To avoid this, write with some formatting, such as one bold word.
 - **A file was left out.** Most signatures don't cover the spaces in a text file. Your nano then only hears its name. Put it in a .zip.
 - **The mailbox was in Bcc,** or the mail is older than three days, or from before you restored a backup.
-- **Someone sends many mails in your name.** They can't get through, but if they sign them, checking them can delay yours for hours. After 2,000 that wait to be checked, new ones are dropped, and Settings tells you to send yours again.
+- **Someone sends many mails in your name.** They can't get through, but if they sign them, checking them can delay yours, for minutes or, if they use many different keys, for hours. If 2,000 wait to be checked, a new one takes the place of the one that failed most often, and Settings tells you to send yours again if your nano hasn't answered it.
 
 ## Good to know
 

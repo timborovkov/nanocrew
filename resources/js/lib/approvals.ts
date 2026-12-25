@@ -1,3 +1,4 @@
+import { emailOf } from '@/lib/emails';
 import { reveal } from '@/lib/reveal';
 import { serviceCall } from '@/lib/tools';
 import type {
@@ -210,6 +211,14 @@ export function question(asked: Question[], services: Service[] = []): string {
     }
 
     const use = serviceCall(only.tool, services);
+
+    if (use && !use.review) {
+        const does = emailOf(only.tool, only.arguments)?.does;
+
+        if (does) {
+            return `${does === 'send' ? 'Send this email' : 'Save this draft'} with ${use.name}?`;
+        }
+    }
 
     return use ? `Use “${use.tool}” on ${use.name}?` : (QUESTIONS[only.tool] ?? 'Allow this?');
 }
