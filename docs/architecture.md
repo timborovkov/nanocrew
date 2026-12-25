@@ -84,9 +84,11 @@ A connected server can change its tools at any time, and can call a tool anythin
 
 An address can point anywhere, also at your own network. That's why every address goes through `Address` or `services::public_web`, and why redirects are checked again.
 
-## Telegram and notices
+## Chat apps, mail and notices
 
 Telegram may send an update twice, so what it did and that it was handled are saved together. A file can take minutes to arrive, and someone who writes "stop" can't wait for that, so files come in a tick of their own.
+
+Slack is asked for a line that this server opens, so nobody needs a public address. An event is saved before Slack hears that it arrived. Slack doesn't promise to keep what comes while no line is open, so each time one opens, the server reads what linked people wrote since their last message.
 
 Anyone can write a mail in someone else's name, so only its signature (DKIM) counts. Most providers sign who wrote it, to whom, about what and the text, but not how it's laid out, and they let spaces change. Someone who passes a mail on could use that to have it read in another way. So a mail only counts if every way to read it says the same. It can also come back days later with fewer lines or signatures, which is why everything that was proven of it is remembered until it's too old. One case stays open: if a copy without the line that says a program wrote it comes before the original, it looks like a person's.
 

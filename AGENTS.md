@@ -275,7 +275,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - A description can be anything, and many operations can share one huge part of it. So whatever `services::api::description` reads for each has a limit, and only one is read at a time for each person.
 - Known limit: a chat reply from a connected server has no size limit, only the 30 minutes a run may work (`MAX_TIME`).
 
-### Telegram and notices
+### Chat apps, mail and notices
 
 - Everything from Telegram goes through `actions::telegram::inbox`. The transaction that acts on an update also marks it as handled, and `telegram::accounts` alone decides who a sender is.
 - Files are fetched in a tick of their own, so `is_urgent` updates, a stop or an answer to a card, never wait for one.
@@ -283,6 +283,8 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Only a whole message counts as one of Telegram's commands. Any other `/name` is a message, so it picks a skill as in the app.
 - A forwarded message is a stranger's words: its run is `outside` and `forwarded`, so ask `Run::is_owners_words`, not only for the trigger. It never picks a skill. A file someone sends without forwarding it counts as their own, as in the app.
 - A Telegram card shows all of a call, with hidden characters spelled out, or it has no buttons. Pressing one goes through `runs::record_answer`, like an answer in the app. Work goes on while a card waits, so a message that joined a run goes with that run (`Run::joined`), not with whichever ends next.
+- Slack, and any app like it, goes through `actions::chat_apps` with tables that say which one a row is about (`ChatKind`). What's only true for one of them belongs in its service. Only `ChatAccount` decides who a sender is, and only with the workspace that's set up.
+- Nothing is approved there: whoever wrote gets a link to the app, and a word like "yes" is a message.
 - What people get outside the app has shared parts in `actions::messaging`, and each channel only draws and sends it. A message that waits for its answer there is a `MessageRequest`, saved with its run, with the link of the one channel it came from.
 - `answers` decides which of them a run answers and what's new since the last time. It returns something once, so queue that in the same transaction. One run can answer messages from several channels, so `notices` gives all of them their turn before it returns. `asked` puts into words what a run asks.
 - A page in Telegram is a link to it in the app (`messaging::page_address`), never the shared one. An app a nano offers is a link to its form in Settings.
@@ -391,7 +393,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - `src/http/handlers/` — Request handlers organized by resource.
 - `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`).
 - `src/models/` — Database models and factories.
-- `src/actions/` — Spaces, their members and invites, hiring, archiving and retiring nanos, their memory, groups, work between nanos, connecting servers and signing in to them, making and sharing pages, lists, tasks and the board of them, doing runs, Telegram, mail and what they share, notifications, taking in messages and files, importing from other apps, reading chats and transcripts.
+- `src/actions/` — Spaces, their members and invites, hiring, archiving and retiring nanos, their memory, groups, work between nanos, connecting servers and signing in to them, making and sharing pages, lists, tasks and the board of them, doing runs, Telegram, Slack, mail and what they share, notifications, taking in messages and files, importing from other apps, reading chats and transcripts.
 - `src/ai/` — The nano agent, its tools, and the model a run uses.
 - `src/services/` — The Docker sandbox and the places it can be, the runner, the feed, model providers, MCP servers, APIs, and mail.
 - `src/config/` — Application configuration structs.

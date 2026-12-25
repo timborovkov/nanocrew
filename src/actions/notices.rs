@@ -5,9 +5,9 @@ use laravel::time::SignedDuration;
 use crate::actions::backup_schedules::PAGE as BACKUPS;
 use crate::actions::delegation::Errand;
 use crate::actions::goals::News;
-use crate::actions::mail;
 use crate::actions::messaging::{self, answers, asked};
 use crate::actions::telegram::{accounts, cards, replies};
+use crate::actions::{chat_apps, mail};
 use crate::actions::{delegation, nano_choices, previews, push, subagents};
 use crate::models::{
     ChatId, Group, GroupMessage, Nano, Notify, Person, Routine, Run, RunStatus, TelegramAccount, Trigger, User,
@@ -27,6 +27,9 @@ const FAILED: &str = "A nano couldn’t finish.";
 pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
     let run = Run::find_or_fail(run_id).await?;
     let account = reachable(&run).await?;
+
+    // They're told in both, because a link to the app is all they get there...
+    let told = chat_apps::replies::ask(&run, nano).await?;
 
     if ask_writers(&run, nano, account.as_ref()).await? {
         return Ok(());
@@ -54,12 +57,16 @@ pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
         })
     };
 
+    let title = title(&name_in(nano, run.group_id).await?, "needs your answer", is_private);
+    let address = messaging::chat_address(run.chat());
+    chat_apps::replies::notify((&run).into(), Some(nano), &title, &body, &address, &told).await?;
+
     push::queue(
         &run,
         nano,
         run.chat(),
         &push::Notice {
-            title: title(&name_in(nano, run.group_id).await?, "needs your answer", is_private),
+            title,
             body,
             tag: "asked",
         },
@@ -103,6 +110,7 @@ async fn answer_writers(
     }
 
     is_answered |= mail::replies::answer(run, nano, status, error).await?;
+    is_answered |= chat_apps::replies::answer(run, nano, status, error).await?;
 
     Ok(is_answered)
 }
@@ -378,16 +386,20 @@ async fn about_backups(user: &User, title: &str, what: &str, problem: &str) -> l
         replies::tell(account.telegram_id, &text.replace("\n\n", "\n")).await?;
     }
 
+    let title = if is_private {
+        laravel::config().app.name.clone()
+    } else {
+        title.to_owned()
+    };
+    let body = if is_private { what.to_owned() } else { shorten(problem) };
+    chat_apps::replies::notify(user.into(), None, &title, &body, &messaging::backups_address(), &[]).await?;
+
     push::queue_for_install(
         user,
         BACKUPS,
         &push::Notice {
-            title: if is_private {
-                laravel::config().app.name.clone()
-            } else {
-                title.to_owned()
-            },
-            body: if is_private { what.to_owned() } else { shorten(problem) },
+            title,
+            body,
             tag: "backup",
         },
     )
@@ -426,17 +438,22 @@ async fn tell(person: Person, nano: &Nano, account: Option<TelegramAccount>, don
         replies::send(&account, nano, done.chat, &text).await?;
     }
 
+    let title = title(&done.name, &done.what, is_private);
+    let body = if is_private || preview.is_empty() {
+        done.plainly.to_owned()
+    } else {
+        preview
+    };
+    let address = messaging::chat_address(done.chat);
+    chat_apps::replies::notify(person, Some(nano), &title, &body, &address, &[]).await?;
+
     push::queue(
         person,
         nano,
         done.chat,
         &push::Notice {
-            title: title(&done.name, &done.what, is_private),
-            body: if is_private || preview.is_empty() {
-                done.plainly.to_owned()
-            } else {
-                preview
-            },
+            title,
+            body,
             tag: "done",
         },
     )

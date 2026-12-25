@@ -6,6 +6,7 @@ pub mod backups;
 pub mod boards;
 pub mod bringing;
 pub mod challenges;
+pub mod chat_apps;
 pub mod chatgpt;
 pub mod chats;
 pub mod computers;

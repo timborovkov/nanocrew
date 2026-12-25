@@ -5,6 +5,8 @@ pub mod approvals;
 pub mod archives;
 pub mod backup_downloads;
 pub mod backups;
+pub mod chat_accounts;
+pub mod chat_apps;
 pub mod chatgpt_sign_ins;
 pub mod computer_places;
 pub mod computers;

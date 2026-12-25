@@ -14,6 +14,7 @@
 - [Speak to your nanos, and listen to them](voice.md)
 - [On your phone and computer](phone.md)
 - [Telegram](telegram.md)
+- [Slack](slack.md)
 - [Email](mail.md)
 - [Notifications](notifications.md)
 - [Share a space with others](sharing.md)
