@@ -38,7 +38,7 @@ export default function LinkTelegram({ bot }: { bot: Bot }) {
     }
 
     return (
-        <div className="space-y-4 rounded-xl border p-4">
+        <div className="space-y-4">
             <NanoSelect
                 crew={crew}
                 nanoId={data.nano_id}

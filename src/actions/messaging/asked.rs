@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use serde_json::{Value, json};
 
 use super::chat_address;
+use super::emails::{Does, Email};
 use crate::actions::approvals::{self, Question};
 use crate::actions::delegation::Errand;
 use crate::actions::waiting::Step;
@@ -112,11 +113,14 @@ pub async fn describe(run: &Run, nano: &Nano, asked: &[Question]) -> laravel::Re
             Some(change) => (change.what.clone(), None),
             None => (String::new(), None),
         };
+        let email = email(question);
         let inputs = [
             question.request.clone().unwrap_or_default(),
             // Those parts say it all...
             if question.nano.is_some() {
                 String::new()
+            } else if let Some(email) = &email {
+                head(email)
             } else if change.is_empty() {
                 readable(&question.arguments)
             } else {
@@ -128,6 +132,11 @@ pub async fn describe(run: &Run, nano: &Nano, asked: &[Question]) -> laravel::Re
         if !inputs.is_empty() {
             parts.push(words("\n"));
             parts.push(Part::Block(inputs));
+        }
+
+        if let Some(email) = email.filter(|email| !email.text.is_empty()) {
+            parts.push(words("\n"));
+            parts.push(Part::Block(reveal(&email.text)));
         }
 
         if let Some(more) = more {
@@ -174,6 +183,28 @@ pub async fn describe(run: &Run, nano: &Nano, asked: &[Question]) -> laravel::Re
     Ok(parts)
 }
 
+fn email(question: &Question) -> Option<Email> {
+    question
+        .connected
+        .as_ref()
+        .and_then(|_| Email::of(&question.tool, &question.arguments))
+}
+
+/// Everything about an email but its text, which gets a block of its own, so that nothing in it can pass for
+/// one of these.
+fn head(email: &Email) -> String {
+    let lines = email
+        .lines
+        .iter()
+        .map(|(name, value)| format!("{name}: {}", reveal(value)));
+    let rest = readable(&Value::Object(email.rest.clone()));
+
+    lines
+        .chain((!rest.is_empty()).then_some(rest))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn words(text: impl Into<String>) -> Part {
     Part::Text(text.into())
 }
@@ -188,6 +219,16 @@ fn covers(asked: &[Question]) -> BTreeSet<&str> {
 /// What a call does, in a few words. The exact inputs are always beside it.
 pub fn name(question: &Question) -> String {
     if let Some(tool) = &question.connected {
+        // Its owner has to know the exact name of a tool they haven't looked at...
+        if let Some(email) = email(question).filter(|_| tool.review == Review::Seen) {
+            let what = match email.does {
+                Does::Send => "Send an email",
+                Does::Draft => "Save a draft of an email",
+            };
+
+            return format!("{what} with {}", reveal(&tool.server));
+        }
+
         return format!("Use {} ({})", reveal(&tool.server), reveal(&question.tool));
     }
 
