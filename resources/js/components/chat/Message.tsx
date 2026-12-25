@@ -85,7 +85,7 @@ export default function Message({
             {note && (
                 <p
                     className={cn(
-                        'mt-1 px-1 text-label wrap-anywhere text-muted-foreground',
+                        'chat-below mt-1 px-1 text-label wrap-anywhere text-muted-foreground',
                         isOwn && 'text-right',
                         noteLater && 'after-a-while',
                     )}
