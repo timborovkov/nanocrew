@@ -8,14 +8,21 @@ import { cn } from '@/lib/utils';
 interface Props {
     children: ReactNode;
     back?: { href: string; label: string };
+    /** Without a line under it, where what scrolls below fades out by itself. */
+    plain?: boolean;
 }
 
 const CREW = { href: '/', label: 'Back to your crew' };
 
 /** The bar at the top of a page. On a phone it has a way back, which is to the sidebar if nothing is closer. */
-export default function PageHeader({ children, back = CREW }: Props) {
+export default function PageHeader({ children, back = CREW, plain }: Props) {
     return (
-        <header className="app-bar @container/header flex shrink-0 items-center gap-3 border-b px-4">
+        <header
+            className={cn(
+                'app-bar @container/header flex shrink-0 items-center gap-3 px-4',
+                !plain && 'border-b',
+            )}
+        >
             <Link
                 href={back.href}
                 aria-label={back.label}

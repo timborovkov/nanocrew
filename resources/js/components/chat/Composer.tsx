@@ -116,50 +116,46 @@ export default function Composer({
                 <KeepAtItLine isOn={message.keepsAt} />
                 <DictationLine {...speaking} />
                 {picks.length > 0 && <Picks picks={picks} onRemove={remove} />}
-                <div className={cn('flex items-end gap-1', canQueue && 'max-sm:flex-wrap')}>
+                <textarea
+                    {...skills.control}
+                    {...mention.control}
+                    id={MESSAGE_BOX}
+                    ref={box}
+                    rows={1}
+                    aria-describedby={answers && chipId}
+                    aria-label={label}
+                    placeholder={placeholder ?? label}
+                    maxLength={MAX_TEXT}
+                    value={text}
+                    onChange={({ target }) => write(target.value, target.selectionStart)}
+                    onSelect={mention.onSelect}
+                    onBlur={mention.close}
+                    onKeyDown={(event) => {
+                        if (mention.onKeyDown(event) || skills.onKey(event)) {
+                            return;
+                        }
+
+                        if (isSend(event)) {
+                            event.preventDefault();
+                            send({ queued: canQueue && (event.ctrlKey || event.metaKey) });
+                        } else if (answers && !speaking.isListening && isCancel(event)) {
+                            event.preventDefault();
+                            reply(undefined);
+                        }
+                    }}
+                    onPaste={(event) => {
+                        const files = nanos ? [] : filesIn(event);
+
+                        if (files.length > 0) {
+                            event.preventDefault();
+                            add(files);
+                        }
+                    }}
+                    className="block field-sizing-content max-h-52 w-full resize-none bg-transparent px-2.5 pt-1.5 pb-3 text-body-lg outline-none placeholder:text-muted-foreground"
+                />
+                <div className="flex flex-wrap items-center gap-1 pointer-fine:[&_button]:h-9 pointer-fine:[&_button]:min-w-9 [&_button]:rounded-full">
                     {!nanos && <FileButton onFiles={add} />}
                     {tools}
-                    <textarea
-                        {...skills.control}
-                        {...mention.control}
-                        id={MESSAGE_BOX}
-                        ref={box}
-                        rows={1}
-                        aria-describedby={answers && chipId}
-                        aria-label={label}
-                        placeholder={placeholder ?? label}
-                        maxLength={MAX_TEXT}
-                        value={text}
-                        onChange={({ target }) => write(target.value, target.selectionStart)}
-                        onSelect={mention.onSelect}
-                        onBlur={mention.close}
-                        onKeyDown={(event) => {
-                            if (mention.onKeyDown(event) || skills.onKey(event)) {
-                                return;
-                            }
-
-                            if (isSend(event)) {
-                                event.preventDefault();
-                                send({ queued: canQueue && (event.ctrlKey || event.metaKey) });
-                            } else if (answers && !speaking.isListening && isCancel(event)) {
-                                event.preventDefault();
-                                reply(undefined);
-                            }
-                        }}
-                        onPaste={(event) => {
-                            const files = nanos ? [] : filesIn(event);
-
-                            if (files.length > 0) {
-                                event.preventDefault();
-                                add(files);
-                            }
-                        }}
-                        className={cn(
-                            'field-sizing-content max-h-52 min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base/5 outline-none placeholder:text-muted-foreground md:text-body pointer-coarse:min-h-10 pointer-coarse:py-2.5',
-                            // Three buttons leave no room beside it on a phone...
-                            canQueue && 'max-sm:order-first max-sm:basis-full max-sm:px-1.5',
-                        )}
-                    />
                     <div className="ml-auto flex gap-1">
                         <SlashButton
                             message={message}

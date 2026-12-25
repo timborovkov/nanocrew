@@ -20,7 +20,7 @@ export default function ChatBar({ face, name, role, status, needsOwner, children
     const isIdle = status === 'Archived' || status === 'Waiting';
 
     return (
-        <PageHeader>
+        <PageHeader plain>
             <div className="flex min-w-0 flex-1 items-center gap-2">
                 {face}
                 {/* In a narrow bar the status goes under the name, or the buttons leave no room for both. */}

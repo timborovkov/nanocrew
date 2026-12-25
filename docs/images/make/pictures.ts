@@ -39,9 +39,10 @@ interface Board {
 
 /** What someone is asked, and everything they need to decide. */
 const QUESTION = `(() => {
-    const [asked] = [...document.querySelectorAll('.chat-tool-body')].slice(-1);
+    const [asked] = [...document.querySelectorAll('.chat-tool[data-asks]')].slice(-1);
+    const [card] = [...document.querySelectorAll('.chat-card')].slice(-1);
     const { x, y, width } = asked.getBoundingClientRect();
-    const { bottom } = document.querySelector('.chat-log').getBoundingClientRect();
+    const { bottom } = card.getBoundingClientRect();
 
     return { x, y, width, height: bottom - y };
 })()`;

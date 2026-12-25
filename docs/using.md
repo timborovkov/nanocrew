@@ -107,7 +107,7 @@ Most only take a click and a sign-in. Google, Slack, HubSpot and Asana need [a o
 
 ## What they may do without asking
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/approval-dark.webp"><img src="images/approval-light.webp" alt="An email to a courier, asking for €212 back. Under it: Use “Send email” on Mail? The buttons are Allow once, Always allow and Deny." width="608"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/approval-dark.webp"><img src="images/approval-light.webp" alt="An email to a courier, asking for €212 back. Under it: Send this email with Mail? The buttons are Allow once, Always allow and Deny." width="608"></picture>
 
 Nanos ask before they run a command, change a file or use the web. In Settings, under Approvals, you can let a model check instead, or turn asking off. You can also always allow, always ask about or block a tool or a site. Before you do, read [when nanos ask you](security.md#when-nanos-ask-you).
 

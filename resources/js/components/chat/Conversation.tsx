@@ -96,7 +96,7 @@ export default function Conversation({ nano, chat, services, scroller, outgoing,
                             <span data-from="face">
                                 <Face
                                     nano={nano}
-                                    className="size-8"
+                                    className="size-10"
                                     busy={working && line.key === lastTurn}
                                 />
                             </span>
@@ -163,7 +163,7 @@ function Thinking({ nano, shown, continues }: ThinkingProps) {
     return (
         shown && (
             <p role="status" data-from="thinking" data-continues={continues || undefined}>
-                {!continues && <Face nano={nano} className="size-8" busy lively />}
+                {!continues && <Face nano={nano} className="size-8 sm:size-10" busy lively />}
                 <span className="shimmer text-body-sm">
                     <span className="sr-only">{nano.name} is </span>
                     {continues ? 'Still at it' : 'Thinking'}

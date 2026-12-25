@@ -10,7 +10,7 @@ import Attempt from '@/components/Attempt';
 import CopyButton from '@/components/chat/CopyButton';
 import CodeText from '@/components/CodeText';
 import { Button } from '@/components/ui/button';
-import { splitIntoBubbles } from '@/lib/bubbles';
+import { splitIntoPassages } from '@/lib/passages';
 import SiteOf from '@/components/SiteOf';
 import { codeIn, imageHost, isTooMuch, refuseHuge, safeUrl, settleStreaming } from '@/lib/markdown';
 
@@ -18,12 +18,12 @@ interface Props {
     text: string;
     /** Whether more of it is still on its way. */
     streaming?: boolean;
-    /** Show each paragraph in a bubble of its own, for use in a `Message`. */
-    inBubbles?: boolean;
+    /** Make each paragraph a passage of its own, for use in a `Message`. */
+    inPassages?: boolean;
 }
 
 const REMARK = [remarkGfm, remarkBreaks, refuseHuge];
-const REHYPE = [splitIntoBubbles];
+const REHYPE = [splitIntoPassages];
 
 /** Where the text ends for now, if it's still being written. */
 const EndSoFar = createContext(Infinity);
@@ -33,9 +33,12 @@ const EndSoFar = createContext(Infinity);
  * safe. An image from another site waits for a click, because asking for it can already tell that
  * site what the nano was tricked into putting in the address. What can't be drawn is shown as written.
  */
-export default memo(function Markdown({ text, streaming = false, inBubbles = false }: Props) {
+export default memo(function Markdown({ text, streaming = false, inPassages = false }: Props) {
     const asWritten = (
-        <p dir="auto" className={`wrap-anywhere whitespace-pre-wrap ${inBubbles ? 'bubble' : ''}`}>
+        <p
+            dir="auto"
+            className={`wrap-anywhere whitespace-pre-wrap ${inPassages ? 'passage' : ''}`}
+        >
             {text}
         </p>
     );
@@ -47,7 +50,7 @@ export default memo(function Markdown({ text, streaming = false, inBubbles = fal
     // Everything that reads the text happens inside the attempt, so it can't take the page along...
     return (
         <Attempt of={text} otherwise={asWritten}>
-            {inBubbles ? (
+            {inPassages ? (
                 <Drawn text={text} streaming={streaming} rehypePlugins={REHYPE} />
             ) : (
                 <div dir="auto" className="markdown">
@@ -143,7 +146,7 @@ function Code({ node }: ExtraProps) {
                     </CodeText>
                 </code>
             </pre>
-            <div className="absolute top-0.5 right-0.5 flex items-center rounded-md bg-background transition-opacity focus-within:opacity-100 pointer-coarse:top-0 pointer-coarse:right-0 pointer-fine:opacity-0 pointer-fine:group-hover/code:opacity-100">
+            <div className="absolute top-0.5 right-0.5 flex items-center rounded-md bg-(--code-ground,var(--background)) transition-opacity focus-within:opacity-100 pointer-coarse:top-0 pointer-coarse:right-0 pointer-fine:opacity-0 pointer-fine:group-hover/code:opacity-100">
                 {text && language && (
                     <span className="max-w-32 truncate ps-2 text-label text-muted-foreground">
                         {language}

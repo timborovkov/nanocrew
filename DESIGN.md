@@ -6,7 +6,7 @@ Read this before you build or change a screen. It describes what's there. Exact 
 
 Nanocrew is a place to talk with teammates, so a chat looks like a messenger and not like a control panel. What people wrote stands out. What a nano did is there for whoever wants to look, in one quiet line.
 
-- **Each nano has a colour.** On its page everything is tinted in it, softly, so you know whose room you're in before you read a word. Everywhere else is plain grey, with black for the main button.
+- **Each nano has a colour.** It's in the nano's face, and softly under what you say to it. The page itself is plain, white or nearly black, so the colour stands out and so does the text. It used to be over the whole page, and then nothing stood out.
 - **Quick.** What someone does shows at once, before the server has answered, and moves to where it belongs.
 - **One thing to do.** Each screen has at most one filled button, for what people came to do.
 - **Space instead of lines.** Things belong together because they're close, not because there's a box round them.
@@ -33,17 +33,17 @@ Use them by role, with Tailwind's names, like `bg-card` or `text-muted-foregroun
 | `status-working`           | `#166b57`            | `#6ac9ad`            | Busy or fine right now                                                                                    |
 | `status-review`            | `#3e66b3`            | `#8eb1f1`            | Waiting for someone to look at it, only as the sign of a column                                           |
 | `border`, `input`          | `#e2e4e8`, `#c9cdd4` | `#2a2d32`, `#40454d` | A line that has to be there, and the edge of a field                                                      |
-| `chat-user`, `chat-nano`   | `#23262b`, `#eff1f4` | `#3e434c`, `#22252a` | Your bubbles, and a nano's                                                                                |
+| `chat-user`, `chat-nano`   | `#e6e8ec`, `#eff1f4` | `#2f333a`, `#22252a` | Under your words, and under code and what a tool did                                                      |
 | `logo-tile`                | `#ffffff`            | `#ffffff`            | Under the logo of another app                                                                             |
 | `series-1` to `series-6`   | see the file         | see the file         | Charts, in this order, which works with a colour deficiency. Faint, the ground behind a person's initials |
 | `code-…`                   | see the file         | see the file         | Code only                                                                                                 |
 
 ### A nano's own colour
 
-Someone can pick any colour for a nano. `tint` in `lib/colors.ts` takes only its hue and how strong it is, and makes two shades that are equally light for every colour, `--lite` and `--deep`. So text stays readable whichever they picked.
+Someone can pick any colour for a nano. `tint` in `lib/colors.ts` takes only its hue and how strong it is, and makes two shades that are equally light for every colour, `--lite` and `--deep`. So text stays readable whichever they picked. `--deep` never fills anything but a face: a yellow that dark is mud. Your words are on a soft mix of a shade and the page.
 
-- The class `tinted` mixes the roles above from them. `AppLayout` puts it round everything on a nano's page, and the page for a new nano has it round its form. Components keep using the same names and need to know nothing about it.
-- A group, the settings, lists and everything else that isn't one nano's stay grey. In a group only each nano's bubbles have its colour (`tinted-words`).
+- The class `tinted` gives `chat-user` and `ring` that colour, and leaves all other roles alone. `AppLayout` puts it round everything on a nano's page, and the page for a new nano has it round its form. Components keep using the same names and need to know nothing about it.
+- A group, the settings, lists and everything else that isn't one nano's stay grey. In a group only the faces have a colour.
 - Menus and dialogs stay grey too.
 - When you change a mix, check it with at least a dozen hues, and with a grey, in both themes.
 
@@ -56,21 +56,21 @@ System fonts, so it looks at home on each device and loads at once. `font-mono` 
 | Name            | Size and line | Use it for                                           |
 | --------------- | ------------- | ---------------------------------------------------- |
 | `text-heading1` | 28 / 34       | The title of a page someone reads, and of signing in |
-| `text-heading2` | 20 / 26       | An empty screen's title, and the number on a card    |
-| `text-heading3` | 16 / 22       | A screen's title in its bar, and a section           |
-| `text-body-lg`  | 15 / 23       | The title of a panel                                 |
-| `text-body`     | 14 / 20       | Everything else                                      |
-| `text-body-sm`  | 13 / 18       | Hints and details                                    |
-| `text-label`    | 12 / 16       | Times, small labels, code in a line                  |
+| `text-heading2` | 22 / 28       | An empty screen's title, and the number on a card    |
+| `text-heading3` | 18 / 26       | A screen's title in its bar, and a section           |
+| `text-body-lg`  | 17 / 28       | What's said in a chat, and the title of a panel      |
+| `text-body`     | 15 / 22       | Everything else                                      |
+| `text-body-sm`  | 14 / 20       | Hints and details                                    |
+| `text-label`    | 13 / 18       | Times, small labels, code in a line                  |
 
 Weight is `font-medium` for titles and names, and `font-semibold` for the two largest sizes. Numbers in a column get `tabular-nums`. No capitals for whole words, and no wider letters.
 
 ## Space, corners, lines
 
 - **Space** goes by Tailwind's steps of 4 px. Usual are `gap-2` between things that belong together, `space-y-4` between fields, and `space-y-8` between sections. Screens have `p-5`, or `p-8` from 768 px.
-- **Corners** come from `--radius`, 10 px. `rounded-lg` for buttons and fields, `rounded-xl` for cards and rows, `rounded-2xl` for bubbles. A face or a logo has 28% of its size.
+- **Corners** come from `--radius`, 10 px. `rounded-lg` for buttons and fields, `rounded-xl` for cards and rows, `rounded-2xl` for cards in a chat, `rounded-3xl` for your messages, and `rounded-4xl` for the box where a message is written. A face or a logo has 28% of its size.
 - **Lines** separate areas that scroll by themselves: the bar at the top, the sidebar, a panel. A list of rows can have one edge round it and a line between the rows. For all else, use space.
-- **Shadows** only lift what floats, like a menu or a chart's hint.
+- **Shadows** only lift what floats, like a menu, a chart's hint or the message box (`shadow-box`).
 
 ## Motion
 
@@ -126,7 +126,7 @@ Look here before you make one. Controls are in `components/ui/`, the others besi
 
 | Part           | What it's for                                                                      |
 | -------------- | ---------------------------------------------------------------------------------- |
-| `Message`      | One message, its bubbles and its copy button                                       |
+| `Message`      | One message, its parts and its copy button                                         |
 | `ToolLine`     | One line for something done, which opens to show the rest                          |
 | `ChatCard`     | Something that waits for its owner, or an artifact                                 |
 | `SubagentLine` | A subagent, what it does now, and how to stop it. It opens beside the chat         |
@@ -134,15 +134,21 @@ Look here before you make one. Controls are in `components/ui/`, the others besi
 | `MessageQueue` | What waits for its turn, right above the message box, about four rows high at most |
 | `Timeline`     | The part that scrolls                                                              |
 
-The message box has one round button to send. While a nano works there's Stop, and once there's something to send, Queue and Send now in words, because an arrow can't say which. On a phone, Stop is there again once the box is empty. The button with the slash opens the same list as typing `/`, and makes room once there's text. A command in that list goes in `commands` of `Composer`.
+The message box has a line for the text and, below it, one for the buttons, so the text has all the room there is. One round button sends, black like every main button. While a nano works there's Stop, and once there's something to send, Queue and Send now in words, because an arrow can't say which. On a phone, Stop is there again once the box is empty. The button with the slash opens the same list as typing `/`, and makes room once there's text. A command in that list goes in `commands` of `Composer`.
 
 The card of an artifact shows how it starts, except HTML, which only runs once someone opens it. While that artifact is open beside the chat, it's only its title and a line, so nothing is there twice.
 
 When the words of a link name another site than the one it goes to, that one follows in `text-label`, in brackets (`SiteOf`).
 
-The chat's column is 960 px wide at most, and a message 704 px, so lines stay readable. Your messages are on the right in the stronger colour, a nano's on the left on white. The last bubble of a row has a sharp corner at the side of whoever said it. A nano's face stands beside where its turn begins, except on a phone, which has no room for it.
+The chat's column is 800 px wide at most, as wide as the message box, so what's left and right belongs together and lines stay readable. Your messages are on the right in a soft bubble of the nano's colour. Only people have bubbles.
 
-A sent message shows at once (`JustSent`), and the server's copy takes its place without a jump. Until a nano has something to show, its face says that it's thinking. No shadows, and no colour beyond the nano's own, links, a status, logos and code.
+What a nano says stands on the page itself, beside its face, whether it's a line or a long answer. In bubbles, an answer was a pile of boxes, each with another width. `lib/passages.ts` cuts it into passages, so each can move into its place. What people can do with an answer is in the space below it. With a finger it's one button with three dots, for everyone's messages in the same place: on the right, just below. On a phone there's no room for the face, except above a turn in a group.
+
+A call that waits for an OK and the question about it are one card (`data-asks`). What another nano said has a line on its left, like a quote.
+
+In a group, a nano's name stands above its turn, close to its own words and well apart from what came before, so it's clear where one ends and the next begins.
+
+A sent message shows at once (`JustSent`), and the server's copy takes its place without a jump. Until a nano has something to show, its face says that it's thinking. No shadows but the one under the message box, and no colour beyond the nano's own, links, a status, logos and code.
 
 ### A board
 
@@ -159,13 +165,15 @@ Cards in columns, for things that move from one state to the next.
 
 ## Layouts
 
+From 768 px, every page lies on a sheet with round corners, on the grey ground of the sidebar. On a phone it fills the screen. The bar of a chat has no line under it, because what scrolls there fades out.
+
 Build for 1280 px and 390 px, and look at both. Nothing may scroll sideways but a wide table or board, inside its own area.
 
-| Layout           | At 1280 px                                                                         | At 390 px                                             |
-| ---------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| `AppLayout`      | The sidebar, 288 px, beside a chat, and maybe a panel of 384 px, or a wide one     | One of them at a time. The start page is the sidebar  |
-| `SettingsLayout` | The tabs in groups, beside one column of at most 576 px                            | The tabs are a page of their own, and lead back to it |
-| `PageLayout`     | One thing over the whole screen, like a page, maybe with its nano's chat beside it | Only that one thing, with a way back                  |
+| Layout           | At 1280 px                                                                                  | At 390 px                                             |
+| ---------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `AppLayout`      | The sidebar, 288 px, beside a sheet with a chat, and maybe a panel of 384 px, or a wide one | One of them at a time. The start page is the sidebar  |
+| `SettingsLayout` | The tabs in groups, beside one column of at most 576 px                                     | The tabs are a page of their own, and lead back to it |
+| `PageLayout`     | One thing over the whole screen, like a page, maybe with its nano's chat beside it          | Only that one thing, with a way back                  |
 
 In the sidebar, what someone pinned is on top, with a little space below it instead of a title. The pin is under the time of its row. From six chats on there's a search, because a field above three rows would only be in the way.
 
