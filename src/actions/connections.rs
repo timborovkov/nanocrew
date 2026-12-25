@@ -464,6 +464,21 @@ pub async fn replace_secret(server: &McpServer, login: &Login, secret: &str) -> 
     Ok(before)
 }
 
+/// Take a server's sign-in away, and say why. Its caller saves this together with the reason for it.
+pub async fn sign_out(server: &McpServer, why: &str) -> laravel::Result<()> {
+    McpServer::query()
+        .filter(McpServer::id.eq(server.id))
+        .update()
+        .encrypted_secret(None::<String>)
+        // A check that's under way says nothing about this...
+        .version(new_version())
+        .needs_sign_in(true)
+        .problem(Some(why.to_owned()))
+        .await?;
+
+    Ok(())
+}
+
 fn new_version() -> String {
     laravel::str::uuid7().to_string()
 }

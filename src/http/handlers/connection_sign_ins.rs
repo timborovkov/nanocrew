@@ -179,7 +179,7 @@ pub async fn send_away(
         Ok(page) => Ok(inertia::location(page)?.into_response()),
         Err(Problem::NeedsClient) => Err(refused(
             "client_id",
-            "This server doesn't take new apps by itself. Enter the details of one you made there.",
+            "This one only lets in apps that someone registered there. Enter the details of yours.",
         )),
         Err(problem) => Err(refused("address", explain(problem))),
     }
@@ -199,10 +199,15 @@ fn host(address: &str) -> Option<String> {
 fn explain(problem: Problem) -> String {
     match problem {
         Problem::NeedsClient => "This server doesn't take new apps by itself.".to_owned(),
-        Problem::RefusedClient { typed: true } => {
+        Problem::RefusedClient { registered: true, .. } => {
+            "The service doesn't accept the app that's registered for signing in any more. Whoever set that \
+             up can enter a new client secret, under Apps you registered."
+                .to_owned()
+        }
+        Problem::RefusedClient { typed: true, .. } => {
             "The server doesn't accept that client ID or secret. Sign in again with the right ones.".to_owned()
         }
-        Problem::RefusedClient { typed: false } => {
+        Problem::RefusedClient { typed: false, .. } => {
             "The server doesn't know Nanocrew any more. Sign in again, and it's added as a new app.".to_owned()
         }
         Problem::Other(reason) => reason,

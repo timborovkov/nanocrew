@@ -74,6 +74,8 @@ Everything a nano makes for you to look at is an artifact. It opens beside the c
 
 Connect services such as Google Calendar, Slack, GitHub and Notion in Settings, under Connections. Pick one from a list, search the public list of MCP servers, or enter an address. An API with an OpenAPI description works too. Choose which nanos may use them, and when they ask you first.
 
+Most only take a click and a sign-in. Google, Slack, HubSpot and Asana need [a one-time set-up](connections.md#a-one-time-set-up) first.
+
 ## Bots from another app
 
 [Bring your bots over](import.md) from Grok Bot, OpenClaw, Hermes, or an assistant such as ChatGPT or Claude, with their instructions, memory, skills and routines. Look at everything that was found, and choose what comes along.

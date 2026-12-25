@@ -10,20 +10,23 @@ import { Input } from '@/components/ui/input';
 import { newApi } from '@/lib/apis';
 import { CUSTOM, appsFor, isConnected, presetOf } from '@/lib/connections';
 import type { App, Found, Preset } from '@/lib/connections';
+import { setUpOf } from '@/lib/registrars';
+import type { Registrar } from '@/lib/registrars';
 import type { Server } from '@/lib/types';
 
 interface Props {
     apps: App[];
     servers: Server[];
+    registrars: Registrar[];
     found?: Found;
     onPick: (preset: Preset) => void;
 }
 
 /** The services someone can connect, to pick one from. */
-export default function AppList({ apps, servers, found, onPick }: Props) {
+export default function AppList({ apps, servers, registrars, found, onPick }: Props) {
     const { url } = usePage();
     const [search, setSearch] = useState('');
-    const groups = appsFor(apps, search);
+    const groups = appsFor(apps, search, registrars);
 
     return (
         <section aria-labelledby="apps">
@@ -50,6 +53,7 @@ export default function AppList({ apps, servers, found, onPick }: Props) {
                                 <AppButton
                                     app={app}
                                     connected={isConnected(app, servers)}
+                                    setUp={setUpOf(app, registrars)}
                                     onPick={() => onPick(presetOf(app))}
                                 />
                             </li>
@@ -78,10 +82,12 @@ export default function AppList({ apps, servers, found, onPick }: Props) {
 interface AppButtonProps {
     app: App;
     connected: boolean;
+    /** What it takes before the first sign-in, if a click isn't enough. */
+    setUp: string | null;
     onPick: () => void;
 }
 
-function AppButton({ app, connected, onPick }: AppButtonProps) {
+function AppButton({ app, connected, setUp, onPick }: AppButtonProps) {
     return (
         <button
             type="button"
@@ -92,7 +98,15 @@ function AppButton({ app, connected, onPick }: AppButtonProps) {
             <span className="min-w-0 flex-1">
                 <span className="flex w-full items-center justify-between gap-2 text-body font-medium">
                     {app.name}
-                    {connected && <Badge variant="secondary">Connected</Badge>}
+                    {connected ? (
+                        <Badge variant="secondary">Connected</Badge>
+                    ) : (
+                        setUp && (
+                            <span className="shrink-0 text-label font-normal text-muted-foreground">
+                                {setUp}
+                            </span>
+                        )
+                    )}
                 </span>
                 <span className="block text-body-sm text-muted-foreground">{app.about}</span>
             </span>

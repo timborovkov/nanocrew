@@ -3,11 +3,10 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::{InvalidInput, Sometimes};
 
-use crate::actions::connection_names;
 use crate::actions::connections::{self, NewServer};
 use crate::actions::devices::Login;
 use crate::actions::sign_ins::{self, Purpose};
-use crate::actions::spaces;
+use crate::actions::{connection_names, registered_apps, spaces};
 use crate::http::handlers::connection_sign_ins::{self, read_client, read_secret};
 use crate::models::{McpServer, McpServerPolicy, ServerKind, SignIn, User};
 use crate::services::apps::APPS;
@@ -67,6 +66,10 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(wanted): Quer
             }),
             nanos => spaces::choices(&user).await?,
             redirectAddress => sign_ins::redirect_address(),
+            registrars => registered_apps::registrar_cards(&user).await?,
+            registeredApps => registered_apps::cards(&user).await?,
+            // To suggest who an app is for...
+            isAlone => User::query().count().await? == 1,
         },
     ))
 }
@@ -134,6 +137,10 @@ pub async fn show(
     user.authorize(McpServerPolicy::manage, &mcp_server).await?;
 
     let server = mcp_server.clone();
+    let registrar = match registered_apps::registrar_at(&server.address).await? {
+        Some(registrar) => Some(registered_apps::registrar_card(&user, registrar).await?),
+        None => None,
+    };
 
     Ok(inertia::render(
         "Settings/Connection",
@@ -147,6 +154,9 @@ pub async fn show(
             nanos => spaces::choices(&user).await?,
             server => connections::card(mcp_server).await?,
             redirectAddress => sign_ins::redirect_address(),
+            // The company it's from, if that only lets in registered apps...
+            registrar => registrar,
+            isAlone => User::query().count().await? == 1,
         },
     ))
 }
