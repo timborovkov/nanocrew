@@ -12,7 +12,7 @@ use crate::actions::subagents::{self, Shown};
 use crate::actions::transcripts::{Draft, Entry, ToolUse, Transcript};
 use crate::actions::uploads::{self, Sent};
 use crate::actions::waiting::Step;
-use crate::actions::{goals, runs};
+use crate::actions::{goals, meetings, runs};
 use crate::models::{ChatId, Nano, Person, Run, RunStatus, Trigger, User};
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
@@ -44,6 +44,7 @@ pub struct Chat {
     queue: Queue,
     /// What the nano keeps at for them.
     goal: Option<goals::Shown>,
+    meetings: Vec<meetings::Shown>,
 }
 
 /// The calls of one step that wait for one answer.
@@ -149,7 +150,12 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
         .filter(|run| {
             !matches!(
                 run.trigger,
-                Trigger::Request | Trigger::Answer | Trigger::Routine | Trigger::Report | Trigger::Goal
+                Trigger::Request
+                    | Trigger::Answer
+                    | Trigger::Routine
+                    | Trigger::Report
+                    | Trigger::Goal
+                    | Trigger::Meeting
             )
         })
         .filter(|run| !run.prompt_saved && !read.contains(&run.id))
@@ -205,6 +211,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
         note,
         queue,
         goal: goals::shown(nano, viewer).await?,
+        meetings: meetings::shown(nano, viewer).await?,
     })
 }
 

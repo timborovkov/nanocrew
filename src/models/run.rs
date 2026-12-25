@@ -238,6 +238,8 @@ pub enum Trigger {
     Report,
     /// The nano goes on with what it keeps at. See `Goal`.
     Goal,
+    /// A meeting it was in is over. See `Meeting`.
+    Meeting,
 }
 
 impl Trigger {
@@ -262,7 +264,8 @@ impl Trigger {
             | Self::Routine
             | Self::Subagent
             | Self::Report
-            | Self::Goal => false,
+            | Self::Goal
+            | Self::Meeting => false,
         }
     }
 
@@ -270,7 +273,7 @@ impl Trigger {
     /// depends on who sent it, say so with `marks::give` instead.
     pub fn brings_outside(self) -> bool {
         match self {
-            Self::Mail | Self::Sms => true,
+            Self::Mail | Self::Sms | Self::Meeting => true,
             Self::Message
             | Self::Recovery
             | Self::Group

@@ -96,7 +96,8 @@ export function newestOwn(
             !entry.writer &&
             !entry.routine &&
             entry.trigger !== 'recovery' &&
-            entry.trigger !== 'goal',
+            entry.trigger !== 'goal' &&
+            entry.trigger !== 'meeting',
     );
 
     return (queued.findLast(({ writer }) => !writer) ?? own)?.key;

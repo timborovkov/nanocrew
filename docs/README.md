@@ -21,6 +21,7 @@
 - [SMS](sms.md)
 - [Email](mail.md)
 - [Notifications](notifications.md)
+- [Have a nano join your meetings](meetings.md)
 - [Share a space with others](sharing.md)
 - [Start routines from other apps](routines.md)
 - [Bring bots over from another app](import.md)
