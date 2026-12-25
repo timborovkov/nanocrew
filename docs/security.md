@@ -64,7 +64,7 @@ If a nano uses the desktop, its model's provider gets a picture of all of it eac
 
 - A nano that's [connected to your Tailscale network](computers.md#your-own-machines-and-servers) can reach whatever your access rules let its tag reach, whenever it runs a command. Allow only the machines and ports it needs.
 - On a server, give it a user of its own that isn't an administrator. What that user can do, the nano can do.
-- Keep it on Ask, so you see each command first. On Never ask, nothing looks at what it does there.
+- Keep it on Ask, so you see each command first. On Auto, the checking model is told that commands can reach real machines, and to ask you before a change there that you didn't ask for. It can be wrong. On Never ask, nothing looks at what it does there.
 - Everyone in the space can use the connection through the nano.
 - The nano can't read what signs its computer in, or change what's let in. That runs as another user. An SSH key that the nano made is in a file it can read.
 - Tailscale's servers see the names and addresses of the devices, as for your others. The connection between them is encrypted from end to end. Nanocrew sends Tailscale no logs.

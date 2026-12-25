@@ -691,7 +691,8 @@ impl Docker {
     }
 
     /// Whether anything runs in a container but what keeps it on: its init, `sleep`, and the shell that
-    /// looks. Tailscale comes back by itself, so it doesn't count either. One can't put a newer image off for good like that.
+    /// looks. Tailscale comes back by itself, so it doesn't count either. One can't put a newer image off for
+    /// good like that.
     async fn is_busy(&self, name: &str) -> laravel::Result<bool> {
         // It starts nothing to find that out, or it would count that too...
         let script = r#"count=0

@@ -16,8 +16,8 @@ use crate::actions::skills::{self, Contents, read_name};
 use crate::actions::transcripts::{self, Transcript};
 use crate::actions::waiting::{self, Elsewhere, Moved};
 use crate::actions::{
-    connections, delegation, list_changes, managing, nano_choices, pages, people, spaces, unread_tools, uploads,
-    web_pages, web_search,
+    connections, delegation, list_changes, managing, nano_choices, pages, people, spaces, tailnets, unread_tools,
+    uploads, web_pages, web_search,
 };
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
@@ -707,6 +707,8 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
             Verdict::Ask => Finding::Asked(why_now(&standing, &call)),
             Verdict::Review if for_owner.is_some() => Finding::Asked(for_owner),
             Verdict::Review => {
+                let on_tailnet = Declared::RUN_COMMANDS.contains(&call.tool.as_str())
+                    && tailnets::is_connected(nano, &*laravel::resolve::<Sandbox>().await?).await?;
                 let action = Action {
                     tool: &call.tool,
                     arguments: &call.arguments,
@@ -716,6 +718,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
                     nano: other.as_ref(),
                     connected: standing.connected.get(&call.tool),
                     changed: standing.changed,
+                    on_tailnet,
                 };
 
                 check(run, nano, &action, &elsewhere).await?
