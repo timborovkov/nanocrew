@@ -32,6 +32,8 @@ pub struct Subscriber<'a> {
     pub key: &'a str,
     pub auth: &'a str,
     pub device: &'a str,
+    /// Where they're logged in with it.
+    pub device_id: Option<u64>,
 }
 
 /// The key browsers subscribe with. It's made the first time someone asks for it.
@@ -102,6 +104,7 @@ pub async fn subscribe(
                 public_key: from.key,
                 encrypted_auth: encrypt_string(from.auth)?,
                 device: from.device,
+                device_id: from.device_id,
             })
             .await?;
 
@@ -151,7 +154,15 @@ async fn put(person: impl Into<Person>, nano_id: Option<u64>, path: &str, notice
         body.truncate(body.floor_char_boundary(body.len() / 2));
     };
 
-    for device in devices(person.into().id()).await? {
+    let user_id = person.into().id();
+
+    let hearing = crate::actions::devices::that_hear(user_id).await?;
+
+    for device in devices(user_id).await? {
+        if !hearing.has(device.device_id) {
+            continue;
+        }
+
         create!(PushMessage {
             push_subscription_id: device.id,
             nano_id: nano_id,

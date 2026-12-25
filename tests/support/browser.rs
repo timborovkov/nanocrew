@@ -173,16 +173,43 @@ impl<'a> Browser<'a> {
     /// Send a request for real, without its body. Returns once the server waits for that.
     pub async fn begin(&self, method: &str, url: &str, body: &Value) -> Unfinished {
         let body = body.to_string();
-        let length = format!("Content-Length: {}", body.len());
+        let headers = format!("Content-Type: application/json\r\nContent-Length: {}", body.len());
 
-        self.begin_with(method, url, &length, body).await
+        self.begin_with(method, url, &headers, body.into_bytes()).await
+    }
+
+    /// The same for a form with a file.
+    pub async fn begin_upload(&self, url: &str, fields: &[(&str, &str)], file: (&str, &[u8])) -> Unfinished {
+        let mut body = String::new();
+
+        for (name, value) in fields {
+            body += &format!("--part\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n");
+        }
+
+        let (name, contents) = file;
+        body += &format!(
+            "--part\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"export.json\"\r\n\
+             Content-Type: application/octet-stream\r\n\r\n"
+        );
+        let body = [body.as_bytes(), contents, b"\r\n--part--\r\n"].concat();
+        let headers = format!(
+            "Content-Type: multipart/form-data; boundary=part\r\nContent-Length: {}",
+            body.len()
+        );
+
+        self.begin_with("POST", url, &headers, body).await
     }
 
     /// Send all of it, except for its end.
     pub async fn begin_without_end(&self, method: &str, url: &str, body: &Value) -> Unfinished {
         let body = body.to_string();
         let mut request = self
-            .begin_with(method, url, "Transfer-Encoding: chunked", "0\r\n\r\n".into())
+            .begin_with(
+                method,
+                url,
+                "Content-Type: application/json\r\nTransfer-Encoding: chunked",
+                b"0\r\n\r\n".to_vec(),
+            )
             .await;
         let piece = format!("{:x}\r\n{body}\r\n", body.len());
         request.server.write_all(piece.as_bytes()).await.expect("the body");
@@ -201,15 +228,15 @@ impl<'a> Browser<'a> {
 
         Unfinished {
             server: self.connect().await,
-            body,
+            body: body.into_bytes(),
         }
     }
 
-    async fn begin_with(&self, method: &str, url: &str, length: &str, body: String) -> Unfinished {
+    async fn begin_with(&self, method: &str, url: &str, headers: &str, body: Vec<u8>) -> Unfinished {
         let mut server = self.connect().await;
         let head = format!(
             "{method} {url} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nExpect: 100-continue\r\n\
-             Accept: application/json\r\nContent-Type: application/json\r\n{length}\r\n\
+             Accept: application/json\r\n{headers}\r\n\
              Sec-Fetch-Site: same-origin\r\nUser-Agent: {}\r\nCookie: {}\r\n\r\n",
             self.agent,
             self.raw_cookies(),
@@ -225,7 +252,7 @@ impl<'a> Browser<'a> {
 /// A request whose body is still on its way.
 pub struct Unfinished {
     server: TcpStream,
-    body: String,
+    body: Vec<u8>,
 }
 
 #[allow(dead_code, reason = "not every test file needs it")]
@@ -239,11 +266,11 @@ impl Unfinished {
 
     /// Send one more piece of a body, and give back the status without ever ending it.
     pub async fn send_more(self) -> u16 {
-        self.go_on("1\r\n \r\n").await
+        self.go_on(b"1\r\n \r\n").await
     }
 
-    async fn go_on(mut self, rest: &str) -> u16 {
-        self.server.write_all(rest.as_bytes()).await.expect("the body");
+    async fn go_on(mut self, rest: &[u8]) -> u16 {
+        self.server.write_all(rest).await.expect("the body");
         let head = read_head(&mut self.server).await;
 
         head.split(' ')

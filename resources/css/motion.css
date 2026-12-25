@@ -1,0 +1,199 @@
+/*
+ * What moves, and how. Things come from where they were made: a message from the box it was written in, a
+ * panel from its side. `prefers-reduced-motion` in app.css ends all of it.
+ */
+@layer components {
+    .face {
+        @apply relative block shrink-0 overflow-hidden rounded-[28%];
+        background: var(--face-ground);
+    }
+
+    .face-light {
+        fill: var(--face-light);
+    }
+
+    .face-deep {
+        fill: var(--face-deep);
+    }
+
+    .face-ink {
+        fill: var(--face-ink);
+    }
+
+    .face-line {
+        stroke: var(--face-ink);
+    }
+
+    .face-smile {
+        stroke: var(--face-light);
+    }
+
+    .character-eyes {
+        transform-box: fill-box;
+        transform-origin: center;
+    }
+
+    /* A nano at work looks around... */
+    .face[data-busy] {
+        animation: breathe 1.6s ease-in-out infinite;
+
+        .character-eyes {
+            animation: look-around 2.8s ease-in-out infinite;
+        }
+    }
+
+    /* A line that just came into a chat. Only what's new has this, not a chat that was just opened. */
+    .chat-log[data-live] > [data-enter] {
+        transition:
+            opacity 180ms ease-out,
+            translate 420ms var(--spring),
+            scale 420ms var(--spring);
+
+        @starting-style {
+            opacity: 0;
+            translate: 0 0.75rem;
+        }
+    }
+
+    .chat-log[data-live] > [data-from='owner'][data-enter] {
+        transform-origin: bottom right;
+
+        @starting-style {
+            opacity: 0.4;
+            translate: 0 4.5rem;
+            scale: 0.92;
+        }
+    }
+
+    .chat-log[data-live] > [data-from='nano'][data-enter] {
+        transform-origin: bottom left;
+
+        @starting-style {
+            scale: 0.94;
+        }
+    }
+
+    /* Each next paragraph of a reply that's being written. */
+    [data-enter] .bubble:not(:first-child) {
+        transition:
+            opacity 180ms ease-out,
+            translate 420ms var(--spring);
+
+        @starting-style {
+            opacity: 0;
+            translate: 0 0.5rem;
+        }
+    }
+
+    /* Something that's going on right now, such as a step. */
+    .shimmer {
+        background: linear-gradient(
+                100deg,
+                var(--muted-foreground) 35%,
+                var(--background) 50%,
+                var(--muted-foreground) 65%
+            )
+            0 0 / 250% 100%;
+        background-clip: text;
+        color: transparent;
+        animation: shimmer 1.8s linear infinite;
+
+        @media (prefers-reduced-motion: reduce) {
+            background: none;
+            color: var(--muted-foreground);
+        }
+    }
+
+    /* On its own, a line that only counts if it lasts. */
+    .after-a-while {
+        animation: appear 200ms ease-out 700ms backwards;
+    }
+
+    /* The row that's chosen in a list, which glides to the next one. */
+    .glider {
+        transition:
+            translate 340ms var(--glide),
+            height 340ms var(--glide),
+            opacity 150ms;
+    }
+
+    /* A panel beside a chat comes from its side. Below 1024 px it covers the chat. */
+    .side-panel {
+        transition:
+            translate 360ms var(--glide),
+            margin 360ms var(--glide),
+            opacity 160ms;
+
+        @starting-style {
+            opacity: 0;
+            translate: 2rem;
+
+            @media (width >= 64rem) {
+                translate: none;
+                margin-right: -24rem;
+            }
+        }
+    }
+
+    .app-logo {
+        transition:
+            rotate 300ms var(--spring),
+            scale 300ms var(--spring);
+
+        :is(button, a):hover > & {
+            rotate: -6deg;
+            scale: 1.08;
+        }
+    }
+}
+
+@keyframes breathe {
+    50% {
+        scale: 1.06;
+    }
+}
+
+@keyframes look-around {
+    0%,
+    15%,
+    100% {
+        translate: 0;
+        scale: 1;
+    }
+
+    25%,
+    45% {
+        translate: -3px 0;
+    }
+
+    55%,
+    75% {
+        translate: 3px 0;
+    }
+
+    88% {
+        scale: 1 0.1;
+    }
+}
+
+@keyframes shimmer {
+    from {
+        background-position: 100% 0;
+    }
+
+    to {
+        background-position: -25% 0;
+    }
+}
+
+/* Until it shows it takes no room, or the chat would jump each time one comes and goes. */
+@keyframes appear {
+    from {
+        position: absolute;
+        opacity: 0;
+    }
+
+    1% {
+        position: static;
+    }
+}

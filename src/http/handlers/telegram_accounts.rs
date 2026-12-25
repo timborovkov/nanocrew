@@ -1,9 +1,11 @@
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::validation::{Sometimes, invalid};
 use serde_json::json;
 
+use crate::actions::devices::Login;
 use crate::actions::telegram::{accounts, bots};
 use crate::models::{Nano, NanoPolicy, TelegramBotPolicy, User};
 
@@ -43,6 +45,7 @@ pub struct Choices {
 
 pub async fn update(
     Authenticated(user): Authenticated<User>,
+    session: Session,
     Valid(input): Valid<Choices>,
 ) -> laravel::Result<Redirect> {
     let Some(mut account) = accounts::of(user.id).await? else {
@@ -55,7 +58,10 @@ pub async fn update(
     }
 
     if let Some(nano_id) = input.nano_id.present().copied() {
-        accounts::switch(account, &usable(&user, nano_id).await?).await?;
+        let nano = usable(&user, nano_id).await?;
+        Login::of(&session)
+            .transaction(async || accounts::switch(account, &nano).await)
+            .await?;
     }
 
     Ok(Redirect::back())

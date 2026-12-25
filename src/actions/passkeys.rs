@@ -50,6 +50,19 @@ pub async fn cards(user: &User) -> laravel::Result<Vec<Card>> {
         .collect())
 }
 
+/// Where someone can use one of their passkeys, if they have one that works.
+pub async fn origin_to_use(user: &User) -> laravel::Result<Option<String>> {
+    let Some(site) = Site::here() else {
+        return Ok(None);
+    };
+    let has_one = of(user)
+        .await?
+        .iter()
+        .any(|passkey| passkey.site == site.host && passkey.copied_at.is_none());
+
+    Ok(has_one.then_some(site.origin))
+}
+
 async fn of(user: &User) -> laravel::Result<Vec<Passkey>> {
     Passkey::query()
         .filter(Passkey::user_id.eq(user.id))

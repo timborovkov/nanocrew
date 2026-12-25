@@ -547,6 +547,7 @@ async fn what_others_wrote_counts_as_outside_content(_app: Application) -> larav
         job: None,
         introduction: None,
         color: None,
+        picture: None,
         glyph: None,
         seen: nano.role.clone(),
     };

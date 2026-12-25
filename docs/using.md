@@ -11,6 +11,13 @@
 - A nano keeps working if you close the tab, and picks up again if the server restarts.
 - Archive a nano you don't need now, and restore it later with everything it had.
 
+## How a nano looks
+
+Click its picture in its Profile, or while you make a new one.
+
+- **A picture.** Upload one, or pick a character or a pattern. Nanocrew cuts an upload to a square, makes it small, and leaves out what a photo says about where it was taken. Everyone in the space sees it.
+- **A colour.** Pick any, or type its code. The nano's chat gets that colour too. What doesn't belong to one nano, such as the settings, stays grey.
+
 ## Several nanos
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/group-dark.webp"><img src="images/group-light.webp" alt="A group chat about a gift box. Scout finds the cheapest box, Ledger works out the cost, and Pip writes a line for the shop when Jonas asks." width="480"></picture>
@@ -46,6 +53,13 @@ Give a nano work to do by itself, on up to five schedules each, or [when another
 - Nanos make reports, dashboards and status boards, and keep them up to date, also from a routine. Go back to an older version, print one, or [share it with a link](sharing.md#pages) that you can turn off.
 - Ask for an expense tracker, a small CRM or a trip planner, and a nano makes a page you work in: add, change and search records, move cards on a board, and see totals that keep up. Everyone in the space sees a change at once. What was deleted can come back for 30 days. Lists go out and in as CSV files.
 
+## Tasks
+
+- Everyone in a space works from one board, under Tasks. Write a title in a column, and add a description, a priority, a date and who does it when you need them.
+- Drag a card to another column, with a finger after a long press, or use the menu on the card. You can also look at all of them as a table.
+- Everyone sees a change at once. Each task keeps its comments and what happened to it, and a deleted one can come back for 30 days.
+- You can name a nano as the one who does a task, but nanos don't see the board yet, so this starts nothing.
+
 ## Other services
 
 Connect services such as Google Calendar, Slack, GitHub and Notion in Settings, under Connections. Pick one from a list, search the public list of MCP servers, or enter an address. An API with an OpenAPI description works too. Choose which nanos may use them, and when they ask you first.
@@ -66,6 +80,7 @@ In Settings, under Login, you can:
 
 - change your password
 - add a passkey, to log in with your fingerprint, face, PIN or security key. Your password keeps working
+- connect your account at your install's [single sign-on](single-sign-on.md), if it has one
 - see where you're logged in, and log out everywhere else
 
 If you lose a device, log out everywhere else, which also ends its notifications, and remove its passkey.

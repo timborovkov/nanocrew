@@ -17,7 +17,7 @@ interface Props {
 export default function GroupHeader({ group, chat, settingsOpen, onToggleSettings }: Props) {
     return (
         <ChatBar
-            face={<GroupFace members={chat.members} className="size-6" />}
+            face={<GroupFace members={chat.members} className="size-8" />}
             name={group.name}
             status={groupStatus(chat)}
             needsOwner={ownCards(cardsOf(chat.members)).length > 0}

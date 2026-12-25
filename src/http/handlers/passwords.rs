@@ -15,7 +15,8 @@ pub struct NewPassword {
     pub password: Password,
 }
 
-/// Change the password, and log out everywhere else. Whoever knew the old one may be logged in there.
+/// Change the password, or choose one after coming with single sign-on, and log out everywhere else.
+/// Whoever knew the old one may be logged in there.
 pub async fn update(
     Authenticated(user): Authenticated<User>,
     auth: Auth<User>,

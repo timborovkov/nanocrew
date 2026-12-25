@@ -18,6 +18,10 @@ pub struct PushSubscription {
     pub encrypted_auth: String,
     /// What to call it, such as “Firefox on Linux”.
     pub device: String,
+    /// Where they were logged in with it last, as far as anyone knows.
+    #[serde(skip)]
+    #[default]
+    pub device_id: Option<u64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

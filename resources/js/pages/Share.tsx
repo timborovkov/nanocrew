@@ -3,7 +3,7 @@ import { FileIcon, XIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
-import Glyph from '@/components/Glyph';
+import Face from '@/components/Face';
 import GroupFace from '@/components/groups/GroupFace';
 import PageHeader from '@/components/PageHeader';
 import { Button } from '@/components/ui/button';
@@ -128,12 +128,12 @@ function Chats({ shares, onPick }: ChatsProps) {
                     ' For another space, open that first. What you shared waits for you.'}
             </p>
             <ul className="space-y-0.5">
-                {crew.map(({ id, name, glyph, color }) => (
+                {crew.map((nano) => (
                     <Row
-                        key={id}
-                        face={<Glyph seed={glyph} color={color} className="size-8" />}
-                        name={name}
-                        onClick={() => onPick(`/nanos/${id}`, name, ids)}
+                        key={nano.id}
+                        face={<Face nano={nano} className="size-8" />}
+                        name={nano.name}
+                        onClick={() => onPick(`/nanos/${nano.id}`, nano.name, ids)}
                     />
                 ))}
                 {open.map(({ id, name, members }) => (

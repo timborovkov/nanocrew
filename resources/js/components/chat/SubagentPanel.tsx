@@ -22,7 +22,7 @@ import { cn } from '@/lib/utils';
 interface Props {
     subagent: OpenedSubagent;
     /** The nano it works for. */
-    nano: Pick<Nano, 'id' | 'name'> & Pick<Face, 'glyph' | 'color'>;
+    nano: Pick<Nano, 'id' | 'name'> & Face;
     services: Service[];
     onClose: () => void;
 }

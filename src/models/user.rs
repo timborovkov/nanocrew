@@ -15,6 +15,9 @@ pub struct User {
     pub email_verified_at: Option<Timestamp>,
     #[serde(skip)]
     pub password: PasswordHash,
+    /// Whether they know it. Someone who came with single sign-on has one that nobody knows.
+    #[default]
+    pub has_password: bool,
     #[serde(skip)]
     pub remember_token: Option<RememberToken>,
     /// When they last logged out everywhere else. A login without a device is from before that.

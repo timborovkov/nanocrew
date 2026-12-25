@@ -8,11 +8,12 @@ use std::time::Duration;
 
 use app::actions::lists::{self, Author, Entry, NewField, Seen};
 use app::actions::nanos::open_conversation;
+use app::actions::tasks::{self, Change, Doer};
 use app::actions::{group_chats, groups, invites, page_links, pages};
 use app::ai::NanoAgent;
 use app::models::{
-    Block, Exchange, ExchangeStatus, FieldKind, Group, Nano, Page, PagePicture, PageRevision, Routine, Run, RunStatus,
-    SharedFile, Space, Trigger, Upload, User,
+    Block, Byline, Exchange, ExchangeStatus, FieldKind, Group, Nano, Page, PagePicture, PageRevision, Routine, Run,
+    RunStatus, SharedFile, Space, Task, TaskChange, TaskComment, TaskStatus, Trigger, Upload, User,
 };
 use app::services::archive::{self, About, Writer};
 use app::services::runner::Runner;
@@ -2110,6 +2111,65 @@ async fn a_group_goes_on_where_it_was() -> laravel::Result<()> {
         Ok::<_, laravel::Error>(())
     })
     .await
+}
+
+#[tokio::test]
+async fn tasks_come_back_with_what_was_said_and_deleted() -> laravel::Result<()> {
+    let old = Install::new().await?;
+    let nano = fill(&old).await?;
+
+    old.app
+        .scope(async || {
+            let user = User::find_or_fail(nano.creator_id).await?;
+            let by = Byline::of_nano(&nano, &user, true);
+            let doer = Some(Doer::Nano(nano.id));
+            let kept = tasks::add(nano.space_id, by, "From outside", TaskStatus::Todo, doer, None)
+                .await?
+                .expect("added");
+            let done = Change {
+                status: Some(TaskStatus::Done),
+                note: Some("I counted them.".to_owned()),
+                ..Change::default()
+            };
+            tasks::change(&kept, &user, 1, done).await?.expect("done");
+            tasks::comment(&kept, &user, "Thanks.", None).await?.expect("said");
+            let gone = tasks::add(nano.space_id, &user, "Gone", TaskStatus::Todo, None, None)
+                .await?
+                .expect("added");
+            tasks::remove(&gone, &user, 1).await?.expect("deleted");
+
+            laravel::Result::<()>::Ok(())
+        })
+        .await?;
+
+    old.app.command("backup --without-workspaces").await.assert_successful();
+    let new = Install::new().await?;
+    new.app
+        .command_args(["restore", &old.only_backup().to_string_lossy()])
+        .await
+        .assert_successful();
+
+    // Like the server that starts after a restore...
+    app_in(&new.folder)
+        .scope(async || {
+            let user = User::find_or_fail(nano.creator_id).await?;
+            let all = Task::query().order_by(Task::number.asc()).get().await?;
+            let [kept, gone] = &all[..] else { panic!("{all:?}") };
+            assert_eq!((kept.status, kept.doer_nano_id), (TaskStatus::Done, Some(nano.id)));
+            assert_eq!(kept.title_by.0, Byline::of_nano(&nano, &user, true));
+            assert_eq!(TaskComment::query().first_or_fail().await?.text, "Thanks.");
+            let notes = TaskChange::query().filter(TaskChange::note.eq("I counted them."));
+            assert_eq!(notes.count().await?, 1);
+
+            tasks::restore(gone, &user).await?.expect("it comes back");
+            let next = tasks::add(nano.space_id, &user, "Next", TaskStatus::Todo, None, None)
+                .await?
+                .expect("added");
+            assert_eq!(next.number, 3);
+
+            laravel::Result::<()>::Ok(())
+        })
+        .await
 }
 
 #[tokio::test]
