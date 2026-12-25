@@ -792,3 +792,16 @@ async fn it_stops_when_their_login_ends() -> laravel::Result<()> {
 
     Ok(())
 }
+
+#[laravel::test(app = without_keys)]
+async fn nobody_listens_while_they_paused_everything(app: Application) -> laravel::Result<()> {
+    let (user, _) = someone_with(Provider::OpenRouter).await?;
+    let http = hears(OPENROUTER, json!({ "text": "Hello" }));
+    app.post("/settings/pause").acting_as(&user).await.assert_redirect();
+
+    let refused = say(&app, &user, WEBM, Some(OPENROUTER_ID)).await.text();
+    assert!(refused.contains("You paused all your nanos"), "{refused}");
+    http.assert_nothing_sent();
+
+    Ok(())
+}

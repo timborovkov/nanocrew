@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use super::devices::{self, Login};
 use super::models::{self, ModelGroup};
+use super::spending;
 use crate::ai::chosen_model;
 use crate::config::ai::has_key;
 use crate::models::{Listens, ModelConnection, Person, Provider, Purpose, Speaks, UsageRecord, User, VoiceChoice};
@@ -326,6 +327,10 @@ pub async fn hear(
 
     if !agreed(Part::Listen, user, login, &listener, told).await? {
         return Ok(Err(Unheard::Moved(Box::new(listener))));
+    }
+
+    if let Some(hold) = spending::before_asking(user.into(), None, Some(listener.provider)).await? {
+        return Ok(Err(Unheard::NotSetUp(hold.reason().into_owned())));
     }
 
     let (access, base) = match listener.access().await? {

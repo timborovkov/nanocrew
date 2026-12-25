@@ -11,14 +11,14 @@ use crate::http::handlers::{
     group_messages, group_stops, groups, images, imports, invited_accounts, invites, joins, list_exports, list_imports,
     lists, mail_accounts, mail_codes, mailboxes, managed_apps, meeting_settings, meetings, memories, messages,
     model_choices, model_connections, nano_pictures, nanos, notifications, old_files, open_spaces, page_frames,
-    page_links, page_records, page_versions, pages, passkey_logins, passkeys, passwords, place_computers, place_files,
-    place_keys, place_tests, push_subscriptions, queued_messages, queued_places, queues, readings, registered_apps,
-    registrations, restored_records, restored_tasks, routine_github, routine_owners, routine_runs, routine_webhooks,
-    routines, screens, screenshots, search_settings, sent_messages, sessions, settings, shared_memories, shares,
-    skill_imports, skill_settings, skill_updates, skill_vouches, skills, space_invites, space_members, spaces,
-    sso_accounts, sso_confirmations, sso_logins, sso_settings, starter_skills, stops, subagent_stops, task_comments,
-    task_moves, tasks, telegram_accounts, telegram_bots, telegram_codes, timezones, uploads, usage, voice_settings,
-    vouches, waiting_mails, watches,
+    page_links, page_records, page_versions, pages, passkey_logins, passkeys, passwords, pauses, place_computers,
+    place_files, place_keys, place_tests, push_subscriptions, queued_messages, queued_places, queues, readings,
+    registered_apps, registrations, restored_records, restored_tasks, routine_github, routine_owners, routine_runs,
+    routine_webhooks, routines, screens, screenshots, search_settings, sent_messages, sessions, settings,
+    shared_memories, shares, skill_imports, skill_settings, skill_updates, skill_vouches, skills, space_invites,
+    space_members, spaces, spending_limits, sso_accounts, sso_confirmations, sso_logins, sso_settings, starter_skills,
+    stops, subagent_stops, task_comments, task_moves, tasks, telegram_accounts, telegram_bots, telegram_codes,
+    timezones, uploads, usage, voice_settings, vouches, waiting_mails, watches,
 };
 use crate::http::middleware::{
     limit_challenges, limit_confirmations, limit_pictures, limit_visits, refuse_nanos_browser,
@@ -252,6 +252,9 @@ pub fn routes(route: &mut Router) {
             route.put("/settings/skills/{skill}/update", skill_updates::update);
         });
         route.get("/settings/usage", usage::index);
+        route.put("/settings/spending-limit", spending_limits::update);
+        route.post("/settings/pause", pauses::store);
+        route.delete("/settings/pause", pauses::destroy);
         route.get("/settings/models", model_connections::index);
         route.post("/settings/models", model_connections::store);
         route.get("/settings/chatgpt/sign-in", chatgpt_sign_ins::create);
