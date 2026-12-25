@@ -57,6 +57,8 @@ SANDBOX_MEMORY=1g
 
 While the browser is open, you can watch it live in a nano's Computer panel. Take control to use it yourself, and hand it back when you're done. The nano waits meanwhile. It can also ask you to step in, for example to sign in or to solve a CAPTCHA. Its model doesn't see your part, but it does see what's on the page afterwards.
 
+A nano can fill in forms, choose from lists, work in several tabs and upload files from `/workspace`. What the browser downloads goes to `Downloads` among the nano's files, up to 25 MB each. That includes what you download there while you have control.
+
 The browser stays signed in, also after the computer slept or stopped. Resetting the computer signs it out everywhere. Before you sign in to anything, read [what a nano can do with that](security.md#the-browser).
 
 If a nano's model can look at pictures, it sees pages as you do. Then it can also use what has no name in a page's code: a map, a drawing, a game, a calendar. It clicks at a point, drags, scrolls and types there. The chat shows the picture it went by, with the point marked, and so does the card when it asks you first. Models without that go by the page's text and controls. That includes models on your own server.

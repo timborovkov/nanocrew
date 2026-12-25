@@ -10,6 +10,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::{Notify, mpsc};
 use tokio::time::sleep;
 
+use super::carrying::Download;
 use super::docker::{Exit, Process, did_not_start, unavailable};
 use super::starting::{Stage, Start};
 use super::{CommandOutput, Desktop, Entry, Folder, Halt, Kind, Page};
@@ -53,6 +54,8 @@ pub struct Fake {
     exposed: AtomicBool,
     browser_moved_at: Mutex<Option<Timestamp>>,
     page: Mutex<Option<Page>>,
+    downloads: Mutex<Vec<(String, Vec<u8>)>>,
+    lent: Mutex<Vec<(String, Vec<u8>)>>,
     /// What was sent to its screen, if it has one.
     typed: Arc<Mutex<Option<Vec<u8>>>>,
     screen_dropped: Arc<Notify>,
@@ -466,6 +469,42 @@ impl Fake {
         super::pointing::blank(&self.page().address)
     }
 
+    pub fn add_download(&self, name: &str, bytes: &[u8]) {
+        lock(&self.downloads).push((name.to_owned(), bytes.to_vec()));
+    }
+
+    pub fn downloads(&self) -> Vec<Download> {
+        lock(&self.downloads)
+            .iter()
+            .map(|(name, bytes)| Download {
+                name: name.clone(),
+                size: bytes.len() as u64,
+            })
+            .collect()
+    }
+
+    pub fn download(&self, name: &str) -> Vec<u8> {
+        let downloads = lock(&self.downloads);
+
+        downloads
+            .iter()
+            .find(|(other, _)| other == name)
+            .map(|(_, bytes)| bytes.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn forget_download(&self, name: &str) {
+        lock(&self.downloads).retain(|(other, _)| other != name);
+    }
+
+    pub fn lend(&self, name: &str, bytes: &[u8]) {
+        lock(&self.lent).push((name.to_owned(), bytes.to_vec()));
+    }
+
+    pub fn lent(&self) -> Vec<(String, Vec<u8>)> {
+        lock(&self.lent).clone()
+    }
+
     pub fn page(&self) -> Page {
         lock(&self.page).clone().unwrap_or_else(|| Page {
             address: "https://example.com/".to_owned(),
@@ -474,6 +513,7 @@ impl Fake {
             text: "An example page.".to_owned(),
             note: None,
             dismissed: None,
+            other_tabs: Vec::new(),
         })
     }
 }

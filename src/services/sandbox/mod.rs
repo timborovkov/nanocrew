@@ -6,6 +6,7 @@
 
 mod bring;
 mod browser;
+mod carrying;
 mod daytona;
 mod desktop;
 mod docker;
@@ -39,7 +40,8 @@ use tokio::sync::{OwnedMutexGuard, watch};
 use tokio::time::{Instant, sleep, timeout};
 
 pub use bring::Bringing;
-pub use browser::{Act, BROWSER_MARK, Browser, OpenPage, Page, PageMark, Target, UNTRUSTED};
+pub use browser::{Act, BROWSER_MARK, Browser, OpenPage, Page, PageMark, Tab, Target, UNTRUSTED};
+pub use carrying::{Download, Downloads};
 pub use desktop::Desktop;
 pub use docker::UNAVAILABLE;
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES, plain_path};
@@ -90,6 +92,8 @@ pub struct Sandbox {
     edits: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// The hosts each nano's browser may not reach.
     blocked: Mutex<HashMap<String, Vec<String>>>,
+    /// The computers whose browsers have downloads for us.
+    downloaded: Mutex<HashSet<String>>,
 }
 
 /// How computers work in one place.
@@ -382,6 +386,7 @@ impl Sandbox {
             running: Mutex::default(),
             edits: Mutex::default(),
             blocked: Mutex::default(),
+            downloaded: Mutex::default(),
         }
     }
 
@@ -865,6 +870,16 @@ impl Sandbox {
     /// Change what the fake browser has open.
     pub fn show_page(&self, page: Page) {
         self.with_fake(|fake| fake.show_page(page));
+    }
+
+    /// Leave something in the fake browser's folder for downloads.
+    pub fn add_download(&self, name: &str, bytes: &[u8]) {
+        self.with_fake(|fake| fake.add_download(name, bytes));
+    }
+
+    /// What the fake browser got to upload.
+    pub fn lent(&self) -> Vec<(String, Vec<u8>)> {
+        self.with_fake(Fake::lent).unwrap_or_default()
     }
 
     /// Make a fake computer one with an older image, whose commands can get to its browser.
