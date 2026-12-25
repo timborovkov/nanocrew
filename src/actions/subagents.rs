@@ -528,7 +528,7 @@ pub async fn told(run: &Run) -> laravel::Result<String> {
     let reports: String = reported.iter().map(as_report).collect();
     let coming: Vec<_> = to_come(run).await?.iter().map(called).collect();
     let after = if coming.is_empty() {
-        "None of them is at work any more, so finish what you were asked for.".to_owned()
+        "None of those you started for this is at work any more, so finish what you were asked for here.".to_owned()
     } else {
         format!(
             "Still to come: {}. You'll hear from them too. If there's nothing worth saying before that, reply with \

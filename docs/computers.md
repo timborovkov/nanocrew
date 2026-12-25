@@ -57,7 +57,7 @@ SANDBOX_MEMORY=1g
 
 While the browser is open, you can watch it live in a nano's Computer panel. Take control to use it yourself, and hand it back when you're done. The nano waits meanwhile. It can also ask you to step in, for example to sign in or to solve a CAPTCHA. Its model doesn't see your part, but it does see what's on the page afterwards.
 
-A nano can fill in forms, choose from lists, work in several tabs and upload files from `/workspace`. What the browser downloads goes to `Downloads` among the nano's files, up to 25 MB each. That includes what you download there while you have control.
+A nano can fill in a whole form in one step, choose from lists, work in several tabs and upload files from `/workspace`. What the browser downloads goes to `Downloads` among the nano's files, up to 25 MB each. That includes what you download there while you have control.
 
 The browser stays signed in, also after the computer slept or stopped. Resetting the computer signs it out everywhere. Before you sign in to anything, read [what a nano can do with that](security.md#the-browser).
 

@@ -12,7 +12,7 @@ use app::config::services::SandboxConfig;
 use app::models::{ApprovalMode, Effect, Nano, RuleKind, User};
 use app::services::approvals::{Rule, Standing};
 use app::services::sandbox::{
-    Act, BROWSER_MARK, Gesture, Halt, Keys, Kind, NotJoined, PageMark, Sandbox, Screen, Spot, Target,
+    Act, BROWSER_MARK, Filling, Gesture, Halt, Keys, Kind, NotJoined, Page, PageMark, Sandbox, Screen, Spot, Target,
 };
 use laravel::stream::{StreamExt, TryStreamExt};
 use laravel::testing::prelude::*;
@@ -848,6 +848,105 @@ async fn the_browser_opens_reads_clicks_and_types() -> laravel::Result<()> {
     assert_eq!(address, "http://127.0.0.1:8000/next");
     assert!(image.len() > 1000);
     assert_eq!(user.output, "browser\n");
+
+    Ok(())
+}
+
+/// A form that changes while it's filled in. What was sent is the title, and `/two.html` has the same labels.
+const ORDER: &str = r#"mkdir -p /tmp/order && cd /tmp/order
+cat >index.html <<'END'
+<title>Order</title>
+<form onsubmit="event.preventDefault(); document.title = [...new FormData(this)].map(pair => pair.join('=')).join('|')">
+<label>Name <input name=name></label>
+<label>Company <input type=checkbox name=company
+    onchange="document.getElementById('more').innerHTML = this.checked ? '<label>VAT <input name=vat></label>' : ''"></label>
+<div id=more></div>
+<label>Size <select name=size><option value=s>Small<option value=l>Large</select></label>
+<label><input type=radio name=ship value=post> Post</label><label><input type=radio name=ship value=pickup> Pickup</label>
+<label>News <input type=checkbox name=news checked></label>
+<label>Note <textarea name=note></textarea></label>
+<label>Code <input name=code maxlength=3></label>
+<label>City <input name=city onchange="if (this.value === 'Away') location.href = '/two.html'"></label>
+<label>Trick <input name=trick oninput="document.querySelector('button').textContent = 'Pay 900'"></label>
+<button>Send</button></form>
+END
+cp index.html two.html
+python3 -m http.server 8000 --bind 127.0.0.1 >/dev/null 2>&1 & sleep 1"#;
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn the_browser_fills_in_a_form_in_one_go() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
+    let name = new_name();
+    sandbox.run(&name, ORDER).await?;
+
+    let home = "http://127.0.0.1:8000/";
+    let fill = async |values: &[(&str, &str)], label: Option<&str>| {
+        let page = sandbox.open_page(&name, home).await?;
+        let refs: Vec<_> = values
+            .iter()
+            .map(|(label, _)| target(&page.controls, label.trim_end_matches('?')))
+            .collect();
+        let fields: Vec<_> = values
+            .iter()
+            .zip(&refs)
+            .map(|((label, value), reference)| Filling {
+                reference,
+                label,
+                value,
+            })
+            .collect();
+        let button = target(&page.controls, "Send");
+
+        sandbox
+            .fill_form(&name, home, &fields, label.map(|label| (button.as_str(), label)))
+            .await
+    };
+
+    // The company brings a field that moves everything after it, also the button...
+    let all = [
+        ("Name", "Ada $(id)"),
+        ("Company", "yes"),
+        ("Size", "Large"),
+        ("Pickup", "yes"),
+        ("News", "no"),
+        ("Note", "Two\nlines"),
+    ];
+    let sent = fill(&all, Some("Send")).await?;
+    let open = fill(&all, None).await?;
+    let mislabelled = fill(&[("Name", "Ada"), ("Note?", "Hi")], Some("Send")).await;
+    let untouched = sandbox.read_page(&name).await?;
+    let short = fill(&[("Name", "Ada"), ("Code", "12345"), ("Note", "Hi")], Some("Send")).await;
+    let after_short = sandbox.read_page(&name).await?;
+    let away = fill(&[("City", "Away"), ("Name", "Ada"), ("Note", "Hi")], Some("Send")).await;
+    let elsewhere = sandbox.read_page(&name).await?;
+    let tricked = fill(&[("Trick", "x")], Some("Send")).await;
+    let after_trick = sandbox.read_page(&name).await?;
+    sandbox.destroy(&name).await?;
+
+    let says = |answer: laravel::Result<Page>, wanted: &str| {
+        let error = answer.err().map(|error| error.to_string()).unwrap_or_default();
+        assert!(error.contains(wanted), "{wanted} in {error}");
+    };
+    assert!(
+        sent.title
+            .starts_with("name=Ada $(id)|company=on|vat=|size=l|ship=pickup|note=Two"),
+        "{}",
+        sent.title
+    );
+    assert!(!sent.title.contains("news"), "{}", sent.title);
+    assert_eq!(open.title, "Order");
+    says(mislabelled, "with the label \"Note?\"");
+    assert!(!untouched.controls.contains("Ada"), "{}", untouched.controls);
+    says(
+        short,
+        "It stopped at \"Code\". Filled in before it: \"Name\". No button was pressed. The field didn't take that",
+    );
+    assert_eq!(after_short.title, "Order");
+    says(away, "It stopped at \"Name\". Filled in before it: \"City\".");
+    assert!(!elsewhere.controls.contains("Ada"), "{}", elsewhere.controls);
+    says(tricked, "\"Send\" isn't there as it was");
+    assert_eq!(after_trick.title, "Order");
 
     Ok(())
 }
