@@ -16,7 +16,7 @@ const TOO_MANY: Refusal = "There are too many files in this .zip.";
 const TOO_NEW: Refusal = "This .zip is too large, or in parts.";
 const UNSAFE: Refusal = "This .zip has files with addresses outside of it, so it isn't safe to open.";
 const TWICE: Refusal = "This .zip has two files with the same name.";
-const LINK: Refusal = "It's a link and not a file.";
+pub const LINK: Refusal = "It's a link and not a file.";
 const LOCKED: Refusal = "It's locked with a password.";
 const UNKNOWN: Refusal = "It's packed in a way Nanocrew can't read.";
 const TOO_LARGE: Refusal = "It's too large.";
@@ -51,7 +51,7 @@ pub struct Entry {
     crc: u32,
     offset: usize,
     is_locked: bool,
-    is_link: bool,
+    pub is_link: bool,
 }
 
 impl<'a> Zip<'a> {

@@ -1,6 +1,8 @@
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::validation::invalid;
 
+use crate::actions::devices::Login;
 use crate::actions::telegram::bots;
 use crate::http::handlers::telegram_accounts;
 use crate::models::{TelegramBotPolicy, User};
@@ -15,12 +17,12 @@ pub struct Bot {
     pub webhook: bool,
 }
 
-pub async fn update(Valid(input): Valid<Bot>) -> laravel::Result<Redirect> {
+pub async fn update(session: Session, Valid(input): Valid<Bot>) -> laravel::Result<Redirect> {
     if input.webhook && !bots::can_be_called() {
         invalid!("webhook" => "Telegram only calls https addresses, and APP_URL isn’t one.");
     }
 
-    if let Err(problem) = bots::save(input.token.as_deref(), input.webhook).await? {
+    if let Err(problem) = bots::save(&Login::of(&session), input.token.as_deref(), input.webhook).await? {
         invalid!("token" => problem);
     }
 

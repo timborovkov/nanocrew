@@ -266,7 +266,9 @@ async fn only_owners_invite_and_not_without_end(app: Application) -> laravel::Re
     }
 
     for _ in 1..invites::MAX_OPEN {
-        invites::invite(&space, &ann, None).await?.expect("a link");
+        invites::invite(&space, &app::testing::login(), &ann, None)
+            .await?
+            .expect("a link");
     }
     app.post(&url)
         .acting_as(&ann)

@@ -47,6 +47,8 @@ pub enum FeedEvent {
     TasksChanged { space_id: u64 },
     /// The spaces this person is in are others now.
     Moved,
+    /// They logged out somewhere, or everywhere else. What's open there has to end.
+    LoggedOut,
     /// What a nano is writing right now, before it's saved.
     Draft {
         nano_id: u64,

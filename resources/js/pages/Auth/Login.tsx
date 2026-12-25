@@ -2,10 +2,18 @@ import { Form, Link } from '@inertiajs/react';
 
 import AuthPage from '@/components/AuthPage';
 import Field from '@/components/Field';
+import PasskeyLogin from '@/components/login/PasskeyLogin';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { passkeySupport } from '@/lib/passkeys';
 
-export default function Login({ can_register }: { can_register: boolean }) {
+interface Props {
+    can_register: boolean;
+    /** The server's address, if passkeys can work there. */
+    passkey_origin: string | null;
+}
+
+export default function Login({ can_register, passkey_origin }: Props) {
     return (
         <AuthPage title="Log in" tab="Log in to Nanocrew">
             <Form action="/login" method="post" className="space-y-5">
@@ -41,6 +49,7 @@ export default function Login({ can_register }: { can_register: boolean }) {
                     </>
                 )}
             </Form>
+            {passkeySupport(passkey_origin) === 'ready' && <PasskeyLogin />}
             {can_register && (
                 <p className="text-body text-muted-foreground">
                     First time here?{' '}

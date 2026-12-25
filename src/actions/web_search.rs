@@ -4,6 +4,7 @@ use laravel::model::{create, update};
 use laravel::time::{SignedDuration, Timestamp};
 
 use crate::actions::approvals::Gate;
+use crate::actions::devices::Login;
 use crate::models::{Person, Run, SearchService, SearchSetting, User};
 use crate::services::addresses::Address;
 use crate::services::search::{Found, Lookup, ServicePage, firecrawl, keenable, searxng, treg};
@@ -66,6 +67,7 @@ pub async fn current_for(person: Person) -> laravel::Result<Current> {
 /// Send searches somewhere else from now on, or say why that can't work. Without a key, a service keeps
 /// the one it has.
 pub async fn choose(
+    login: &Login,
     service: SearchService,
     address: Option<&str>,
     key: Option<&str>,
@@ -108,26 +110,32 @@ pub async fn choose(
 
     let shared = shared && encrypted_key.is_some();
 
-    match saved().await? {
-        Some(mut setting) => {
-            update!(setting {
-                service: service,
-                address: own,
-                encrypted_key: encrypted_key,
-                shared: shared,
-            })
-            .await?;
-        }
-        None => {
-            create!(SearchSetting {
-                service: service,
-                address: own,
-                encrypted_key: encrypted_key,
-                shared: shared,
-            })
-            .await?;
-        }
-    }
+    login
+        .transaction(async || {
+            match saved().await? {
+                Some(mut setting) => {
+                    update!(setting {
+                        service: service,
+                        address: own,
+                        encrypted_key: encrypted_key,
+                        shared: shared,
+                    })
+                    .await?;
+                }
+                None => {
+                    create!(SearchSetting {
+                        service: service,
+                        address: own,
+                        encrypted_key: encrypted_key,
+                        shared: shared,
+                    })
+                    .await?;
+                }
+            }
+
+            Ok(())
+        })
+        .await?;
 
     Ok(Ok(()))
 }

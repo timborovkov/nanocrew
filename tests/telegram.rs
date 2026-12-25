@@ -342,8 +342,8 @@ async fn an_old_or_replaced_code_does_not_link(app: Application) -> laravel::Res
     let telegram = Telegram::start();
     let (user, nano) = install(true).await?;
 
-    let replaced = accounts::offer(&user, &nano).await?.code;
-    let expired = accounts::offer(&user, &nano).await?.code;
+    let replaced = accounts::offer(&user, &app::testing::login(), &nano).await?.code;
+    let expired = accounts::offer(&user, &app::testing::login(), &nano).await?.code;
 
     hear(&app, &nano, telegram.text(ADA, &format!("/start {replaced}"))).await?;
     app.travel(11.minutes());
@@ -359,7 +359,7 @@ async fn an_old_or_replaced_code_does_not_link(app: Application) -> laravel::Res
 async fn guessing_codes_stops_working(app: Application) -> laravel::Result<()> {
     let telegram = Telegram::start();
     let (user, nano) = install(true).await?;
-    let code = accounts::offer(&user, &nano).await?.code;
+    let code = accounts::offer(&user, &app::testing::login(), &nano).await?.code;
 
     for _ in 0..10 {
         hear(&app, &nano, telegram.text(STRANGER, "/start WRONG")).await?;
@@ -381,7 +381,7 @@ async fn a_linked_account_cannot_be_taken_over(app: Application) -> laravel::Res
 
     let other = User::factory().create().await?;
     let theirs = add_nano(&other, "Bo", true).await?;
-    let code = accounts::offer(&other, &theirs).await?.code;
+    let code = accounts::offer(&other, &app::testing::login(), &theirs).await?.code;
 
     hear(&app, &nano, telegram.text(ADA, &format!("/start {code}"))).await?;
 
@@ -1424,7 +1424,7 @@ async fn a_reply_says_where_to_read_a_page(app: Application) -> laravel::Result<
 
     // Never where everyone can read it...
     let page = Page::find_or_fail(1).await?;
-    page_links::share(&page, 1, true).await?;
+    page_links::share(&page, &app::testing::login(), 1, true).await?;
     hear(&app, &nano, telegram.text(ADA, "Rename it")).await?;
     assert_eq!(telegram.last_text(), format!("{address}\n“Kitchen report”"));
 

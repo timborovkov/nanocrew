@@ -5,6 +5,7 @@ use laravel::model::{create, update};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::actions::devices::Login;
 use crate::actions::{apis, connection_names, sign_ins, spaces, tool_places, unread_tools};
 use crate::config::services::Connections as Settings;
 use crate::models::{McpServer, McpTool, Nano, Person, Review, ServerKind, SignIn, ToolRule, User};
@@ -398,32 +399,38 @@ pub async fn connect(
 /// Save a server that let us in, with the tools it has.
 ///
 /// It gets a number behind its name if that was taken while its owner was signing in.
-pub async fn add(user: &User, new: NewServer, opened: Result<&Session, Failure>) -> laravel::Result<McpServer> {
+pub async fn add(
+    user: &User,
+    login: &Login,
+    new: NewServer,
+    opened: Result<&Session, Failure>,
+) -> laravel::Result<McpServer> {
     let secret = new.secret.as_deref().map(laravel::crypt::encrypt_string).transpose()?;
 
     // Both at once, so a nano that wasn't picked never gets to use it in between...
-    let server = db::transaction(async |_tx| {
-        let server = create!(McpServer {
-            user: user,
-            slug: connection_names::free_slug(user.into(), &new.name).await?,
-            name: connection_names::free_name(user.into(), new.name).await?,
-            kind: new.kind,
-            address: new.address.url,
-            description_address: new.description_address,
-            sign_in: new.sign_in,
-            header_name: new.header_name,
-            encrypted_secret: secret,
-            all_nanos: new.nano_ids.is_none(),
-            needs_sign_in: false,
-            version: new_version(),
+    let server = login
+        .transaction(async || {
+            let server = create!(McpServer {
+                user: user,
+                slug: connection_names::free_slug(user.into(), &new.name).await?,
+                name: connection_names::free_name(user.into(), new.name).await?,
+                kind: new.kind,
+                address: new.address.url,
+                description_address: new.description_address,
+                sign_in: new.sign_in,
+                header_name: new.header_name,
+                encrypted_secret: secret,
+                all_nanos: new.nano_ids.is_none(),
+                needs_sign_in: false,
+                version: new_version(),
+            })
+            .await?;
+            let nano_ids = own_nanos(user, &new.nano_ids.unwrap_or_default()).await?;
+            server.nanos().sync(&nano_ids).await?;
+
+            Ok(server)
         })
         .await?;
-        let nano_ids = own_nanos(user, &new.nano_ids.unwrap_or_default()).await?;
-        server.nanos().sync(&nano_ids).await?;
-
-        Ok(server)
-    })
-    .await?;
 
     record(&server, opened).await?;
 
@@ -432,23 +439,24 @@ pub async fn add(user: &User, new: NewServer, opened: Result<&Session, Failure>)
 
 /// Use a new secret for a server, and start over with whether it works. Returns the server as it
 /// was, unless it's gone.
-pub async fn replace_secret(server: &McpServer, secret: &str) -> laravel::Result<Option<McpServer>> {
+pub async fn replace_secret(server: &McpServer, login: &Login, secret: &str) -> laravel::Result<Option<McpServer>> {
     let secret = laravel::crypt::encrypt_string(secret)?;
 
-    let before = db::transaction(async |_tx| {
-        let before = McpServer::find(server.id).await?;
-        McpServer::query()
-            .filter(McpServer::id.eq(server.id))
-            .update()
-            .encrypted_secret(Some(secret.clone()))
-            .version(new_version())
-            .needs_sign_in(false)
-            .problem(None::<String>)
-            .await?;
+    let before = login
+        .transaction(async || {
+            let before = McpServer::find(server.id).await?;
+            McpServer::query()
+                .filter(McpServer::id.eq(server.id))
+                .update()
+                .encrypted_secret(Some(secret.clone()))
+                .version(new_version())
+                .needs_sign_in(false)
+                .problem(None::<String>)
+                .await?;
 
-        Ok(before)
-    })
-    .await?;
+            Ok(before)
+        })
+        .await?;
 
     // An open chat may be asking for it...
     tell(server).await?;
@@ -707,18 +715,19 @@ pub async fn rename(server: &McpServer, name: &str) -> laravel::Result<bool> {
 }
 
 /// Choose which nanos may use a server.
-pub async fn share(server: &McpServer, all_nanos: bool, nano_ids: &[u64]) -> laravel::Result<()> {
+pub async fn share(server: &McpServer, login: &Login, all_nanos: bool, nano_ids: &[u64]) -> laravel::Result<()> {
     let nano_ids = own_nanos(server, nano_ids).await?;
 
-    db::transaction(async |_tx| {
-        McpServer::query()
-            .filter(McpServer::id.eq(server.id))
-            .update()
-            .all_nanos(all_nanos)
-            .await?;
-        server.nanos().sync(&nano_ids).await
-    })
-    .await?;
+    login
+        .transaction(async || {
+            McpServer::query()
+                .filter(McpServer::id.eq(server.id))
+                .update()
+                .all_nanos(all_nanos)
+                .await?;
+            server.nanos().sync(&nano_ids).await
+        })
+        .await?;
 
     tell(server).await
 }
@@ -762,42 +771,48 @@ pub async fn always_allow(server_id: u64, tool_id: u64, fingerprint: &str) -> la
 /// Set the rule for tools as their owner saw them, or only note that they were seen.
 ///
 /// Returns false, and changes nothing, if one of them has changed since.
-pub async fn review(server: &McpServer, seen: &[(u64, String)], rule: Option<ToolRule>) -> laravel::Result<bool> {
-    let saved = db::transaction(async |_tx| {
-        // Compared in here, because a check may store a new version at any time...
-        let tools = McpTool::query()
-            .filter(McpTool::mcp_server_id.eq(server.id))
-            .filter(McpTool::offered.eq(true))
-            .lock_for_update()
-            .get()
-            .await?;
-        let still_the_same = seen.iter().all(|(id, fingerprint)| {
-            tools
-                .iter()
-                .any(|tool| tool.id == *id && tool.fingerprint == *fingerprint)
-        });
+pub async fn review(
+    server: &McpServer,
+    login: &Login,
+    seen: &[(u64, String)],
+    rule: Option<ToolRule>,
+) -> laravel::Result<bool> {
+    let saved = login
+        .transaction(async || {
+            // Compared in here, because a check may store a new version at any time...
+            let tools = McpTool::query()
+                .filter(McpTool::mcp_server_id.eq(server.id))
+                .filter(McpTool::offered.eq(true))
+                .lock_for_update()
+                .get()
+                .await?;
+            let still_the_same = seen.iter().all(|(id, fingerprint)| {
+                tools
+                    .iter()
+                    .any(|tool| tool.id == *id && tool.fingerprint == *fingerprint)
+            });
 
-        if !still_the_same {
-            return Ok(false);
-        }
+            if !still_the_same {
+                return Ok(false);
+            }
 
-        for (id, fingerprint) in seen {
-            let tool = McpTool::query()
-                .filter(McpTool::id.eq(*id))
-                .filter(McpTool::fingerprint.eq(fingerprint));
-            let tool = tool.update().approved_fingerprint(Some(fingerprint.clone()));
+            for (id, fingerprint) in seen {
+                let tool = McpTool::query()
+                    .filter(McpTool::id.eq(*id))
+                    .filter(McpTool::fingerprint.eq(fingerprint));
+                let tool = tool.update().approved_fingerprint(Some(fingerprint.clone()));
 
-            match rule {
-                Some(rule) => tool.rule(rule).await?,
-                None => tool.await?,
-            };
+                match rule {
+                    Some(rule) => tool.rule(rule).await?,
+                    None => tool.await?,
+                };
 
-            unread_tools::forget(*id, fingerprint).await?;
-        }
+                unread_tools::forget(*id, fingerprint).await?;
+            }
 
-        Ok(true)
-    })
-    .await?;
+            Ok(true)
+        })
+        .await?;
 
     if saved {
         tell(server).await?;

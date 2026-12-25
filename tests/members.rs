@@ -105,8 +105,8 @@ async fn what_a_leaver_made_stays_and_what_was_theirs_goes(app: Application) -> 
     let made = Nano::factory().of(&ben).create().await?;
     update!(Nano::query().filter(Nano::id.eq(made.id)) { space_id: nano.space_id }).await?;
     let routine = routine(&nano, &ben).await?;
-    routines::make_key(&routine, &ben, Door::Webhook).await?;
-    routines::make_key(&routine, &ben, Door::Github).await?;
+    routines::make_key(&routine, &ben, &app::testing::login(), Door::Webhook).await?;
+    routines::make_key(&routine, &ben, &app::testing::login(), Door::Github).await?;
     memories::save(nano.space_id, None, &ben, "Likes rye.").await?;
     for person in [&ann, &ben] {
         nano_choices::set_mode(&nano, person, Some(ApprovalMode::Never)).await?;

@@ -1,3 +1,4 @@
+use laravel::cookie::EncryptCookies;
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::middleware::TrimStrings;
 use laravel::prelude::*;
@@ -5,13 +6,16 @@ use laravel::validation::InvalidInput;
 use laravel::{Application, inertia, model};
 use serde_json::json;
 
+use crate::actions::devices;
 use crate::actions::telegram::{inbox, outbox};
 use crate::actions::{
     backup_schedules, bringing, github_deliveries, lists, members, nanos, places, push, routine_runs, subagents, tasks,
     uploads, usage,
 };
 use crate::config::services::{Proxies, TrustedProxies};
-use crate::http::middleware::{HandleInertiaRequests, encrypt_history, guard_shared_pages, refuse_nanos_browser};
+use crate::http::middleware::{
+    HandleInertiaRequests, encrypt_history, guard_shared_pages, keep_new_cookies, know_device, refuse_nanos_browser,
+};
 use crate::models::User;
 use crate::routes;
 use crate::services::addresses;
@@ -156,9 +160,12 @@ pub fn configure() -> ApplicationBuilder {
                 middleware.trust_hosts(["localhost", "*.localhost", "127.0.0.1"]);
             }
 
+            middleware.replace(EncryptCookies::except([devices::COOKIE]));
             middleware.web(|web| {
+                web.prepend(keep_new_cookies);
                 web.prepend(refuse_nanos_browser);
                 web.append(guard_shared_pages);
+                web.append(know_device);
                 web.append(inertia::middleware(HandleInertiaRequests));
                 web.append(encrypt_history);
             });

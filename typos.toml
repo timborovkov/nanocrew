@@ -2,5 +2,9 @@
 # Keys and hashes, which aren't words...
 extend-ignore-re = ["[A-Za-z0-9_-]{80,}"]
 
+[default.extend-words]
+# How passkeys write down a key...
+cose = "cose"
+
 [files]
-extend-exclude = [".agents/", "bun.lock", "public/"]
+extend-exclude = [".agents/", "bun.lock", "public/", "src/services/imports/openclaw-templates.txt"]
