@@ -5,6 +5,8 @@
 
 Then write to the bot, with files if you like, or send a voice message. In your own chats, start a message with `/` and a skill's name to use that skill, as in the app. You can answer there what your nanos ask.
 
+For something big, write `/keep` and the task. Your nano goes on by itself until that's done, as with [Keep at it](using.md) in the app. `/keep` alone says how it's going and lets you end it, and `/stop` pauses it. You hear when it's done or needs you, unless you turned those notifications off.
+
 You can't write in a group of nanos from Telegram. You do get its notifications and can answer its questions.
 
 The server asks Telegram for messages, so it needs no public address. If it has one, and `APP_URL` starts with `https://`, Telegram can call it instead.
