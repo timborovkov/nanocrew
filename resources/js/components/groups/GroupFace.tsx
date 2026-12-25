@@ -32,7 +32,7 @@ export default function GroupFace({ members, className = 'size-10', busy }: Prop
             )}
         >
             {shown.map((nano) => (
-                <Face key={nano.id} nano={nano} className="size-full min-h-0" busy={busy} />
+                <Face key={nano.id} nano={nano} className="aspect-square w-full" busy={busy} />
             ))}
             {rest > 0 && <span className="text-label leading-none font-medium">{rest}</span>}
         </span>

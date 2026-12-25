@@ -104,6 +104,8 @@ function openFeed(): () => void {
     // Going back shows a page as it was then...
     const readAll = () => {
         live.request(LIVE_PROPS);
+        // What was open beside the chat isn't on the screen yet, so nothing watches it...
+        live.request(BESIDE_CHAT);
         readWatched();
     };
 
@@ -270,6 +272,8 @@ export function useLiveProp(prop: string, query: Record<string, string>): void {
 function notify(): void {
     listeners.forEach((listener) => listener());
 }
+
+const BESIDE_CHAT = ['artifact', 'views'];
 
 const LIVE_PROPS = [
     'space',

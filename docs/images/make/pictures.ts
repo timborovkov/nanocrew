@@ -10,7 +10,7 @@ import { Database } from 'bun:sqlite';
 import Camera from './camera';
 import Person from './person';
 import { startServices } from './services';
-import { ASKED, NANOS, ROUTINE, SHOP } from './story';
+import { ASKED, NANOS, ROUTINE, SHOP, TASKS } from './story';
 import type { Name } from './story';
 
 const ROOT = resolve(import.meta.dir, '../../..');
@@ -30,6 +30,11 @@ interface Waiting {
 interface Crew {
     crew: { id: number; name: Name; status: string }[];
     groups: { status: string; working: boolean }[];
+}
+
+interface Board {
+    people: { id: number; name: string }[];
+    board: { columns: { tasks: { id: number; version: number; title: string }[] }[] };
 }
 
 /** What someone is asked, and everything they need to decide. */
@@ -205,6 +210,10 @@ async function tell(camera: Camera) {
     await say(mara, nanos.Ledger, ASKED.refund);
     await camera.openChat(`/nanos/${nanos.Ledger}`, ASKED.refund, { width: 640 });
     await camera.take('approval', { cut: QUESTION, margin: 16 });
+
+    const board = await planWork(mara);
+    await camera.open(board, { width: 1400, height: 480 });
+    await camera.take('tasks');
 }
 
 /** The window down to the end of this. */
@@ -344,6 +353,37 @@ async function allow(person: Person, nano: number) {
         approve: true,
     });
     await settle(person);
+}
+
+/** Fill the board, and give back where it is. */
+async function planWork(mara: Person): Promise<string> {
+    const { space } = await mara.props<{ space: { id: number } }>('/');
+    const path = `/spaces/${space.id}/tasks`;
+
+    // One by one, because a column keeps their order...
+    await TASKS.reduce(
+        (before, task) => before.then(() => plan(mara, path, task)),
+        Promise.resolve(),
+    );
+
+    return path;
+}
+
+async function plan(mara: Person, path: string, task: (typeof TASKS)[number]) {
+    const { title, status, who, priority = 'normal', days } = task;
+    const { people } = await mara.props<Board>(path);
+    const person = people.find(({ name }) => name.startsWith(who));
+    await mara.post(path, { title, status, doer: `person-${person?.id}` });
+
+    const { board } = await mara.props<Board>(path);
+    const made = board.columns.flatMap(({ tasks }) => tasks).find((one) => one.title === title);
+    const due = days === undefined ? null : new Date(Date.now() + days * 86_400_000);
+
+    await mara.post(
+        `/tasks/${made?.id}`,
+        { version: made?.version, priority, due_on: due && due.toISOString().slice(0, 10) },
+        'PATCH',
+    );
 }
 
 /** Wait until every nano is done or needs an answer. */

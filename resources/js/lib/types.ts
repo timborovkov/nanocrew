@@ -13,10 +13,40 @@ export interface SharedProps {
     groups: ListedGroup[];
     archived: Archived[];
     mainModel: MainModel | null;
+    voice: Voice | null;
     /** Empty until the browser has said where they are. */
     timezone: string | null;
     /** Whether they may change what counts for everyone, like where computers run. */
     runsInstall: boolean;
+}
+
+/** How someone wants to speak to their nanos. */
+export interface Voice {
+    listens: 'model' | 'browser' | 'off';
+    /** The model that listens. Empty if nothing connected can, and then it's up to their browser. */
+    listener: Listener | null;
+    /** The model they picked, if its connection is gone. Nothing else listens until they pick again. */
+    gone: string | null;
+    /** Whether they know that their voice goes there. */
+    told: boolean;
+    sends_at_once: boolean;
+}
+
+/** A model that turns speech into text, and who gets the sound. */
+export interface Listener {
+    /** Changes when the sound would go somewhere else. */
+    id: string;
+    provider: Provider;
+    /** The provider's name, or the host of their own server. */
+    label: string;
+    /** Whether that's a host nobody here knows anything about. */
+    is_elsewhere: boolean;
+    model: string;
+    name: string;
+    /** Empty for the server's own key. */
+    connection_id: number | null;
+    /** Whether they picked it. */
+    picked: boolean;
 }
 
 /** Someone's own login at the provider this install uses. */
@@ -185,6 +215,8 @@ export interface Question {
     entry: MemoryEntry | null;
     /** The skill it changes, as the nano loaded it. */
     skill?: SkillBefore | null;
+    /** What the artifact is called that it changes. */
+    artifact?: string | null;
     /** What it would do to a list. */
     list?: ListChange | null;
     /** Whether it can't go ahead, whatever the answer is, because its tool changed or is gone. */
@@ -894,6 +926,8 @@ export interface Figures {
     plan_value: number;
     /** Calls outside a plan whose cost isn't known. */
     unpriced: number;
+    /** How long someone spoke. */
+    seconds: number;
 }
 
 export type UsageRange = 'today' | 'week' | 'month' | 'all';
@@ -914,7 +948,7 @@ export interface UsageReport {
     /** Only the days with something on them. */
     days: (Figures & { date: string })[];
     models: (Figures & { key: string; model: string; provider: string; on_plan: boolean })[];
-    nanos: (Figures & { id: number; name: string })[];
+    nanos: (Figures & { id: number | null; name: string })[];
     nano_choices: UsageChoice[];
     model_choices: UsageChoice[];
 }

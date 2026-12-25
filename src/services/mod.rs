@@ -30,5 +30,6 @@ pub mod search_words;
 pub mod server_lock;
 pub mod tarball;
 pub mod telegram;
+pub mod voice;
 pub mod watchers;
 pub mod zip;

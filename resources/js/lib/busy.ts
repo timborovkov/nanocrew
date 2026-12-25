@@ -1,5 +1,6 @@
 import { router } from '@inertiajs/react';
 
+import { isDictating } from '@/lib/dictation';
 import { holdsFiles, readDraft } from '@/lib/drafts';
 import { MESSAGE_BOX } from '@/lib/message';
 import { isSharing } from '@/lib/share';
@@ -65,7 +66,13 @@ export function currentWork(): Work {
 
 /** Whether they can be taken to another page. A chat keeps its words then, but lets go of its files. */
 export function mayLeave(work: Work): boolean {
-    return work.touched !== work.path && !work.dialog && work.running === 0 && !holdsFiles();
+    return (
+        work.touched !== work.path &&
+        !work.dialog &&
+        work.running === 0 &&
+        !isDictating() &&
+        !holdsFiles()
+    );
 }
 
 /** Whether they aren't in the middle of anything, not even of reading something or writing a message. */

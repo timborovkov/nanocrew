@@ -21,8 +21,9 @@ use app::actions::{chats, groups, imports, invites, members, memories, pages, ru
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, ApprovalRule, Device, Effect, IncomingMail, MailAccount, MailCode, Mailbox, McpServer, McpTool,
-    ModelConnection, Nano, NanoChoice, NanoPicture, PushSubscription, Routine, RuleKind, Run, RunStatus, SignIn, Skill,
-    Space, SpaceMember, TelegramAccount, TelegramBot, TelegramCode, ToolRule, Trigger, User, WaitingMail,
+    ModelConnection, Nano, NanoChoice, NanoPicture, Provider, PushSubscription, Routine, RuleKind, Run, RunStatus,
+    SignIn, Skill, Space, SpaceMember, TelegramAccount, TelegramBot, TelegramCode, ToolRule, Trigger, User,
+    WaitingMail,
 };
 use app::services::imports::{File, Source};
 use app::services::mail::room::Mailroom;
@@ -42,7 +43,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::testing::prelude::*;
-use provider::{BOX, PASSWORD, Provider, certificate};
+use provider::{BOX, PASSWORD, Provider as MailProvider, certificate};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use support::FakeServer;
@@ -218,7 +219,7 @@ async fn no_way_in_by_mail_is_saved_for_someone_who_is_logged_out_meanwhile() ->
     let disk = OnDisk::new();
     let app = disk.app();
     app.command("migrate --force").await.assert_successful();
-    let provider = Provider::start().await;
+    let provider = MailProvider::start().await;
     app.swap(Mailroom::fake(certificate(), [])?);
     app.swap(Sandbox::fake());
     let app = &app;
@@ -704,6 +705,11 @@ async fn no_key_or_link_is_made_for_someone_who_is_logged_out_meanwhile() -> lar
             .for_(ModelConnection::user, &user)
             .create()
             .await?;
+        let listens = ModelConnection::factory()
+            .for_(ModelConnection::user, &user)
+            .state(|made, _| made.provider(Provider::OpenAi))
+            .create()
+            .await?;
         let mut notes = McpServer::factory().for_(McpServer::user, &user).create().await?;
         update!(notes {
             address: server.address(),
@@ -757,6 +763,13 @@ async fn no_key_or_link_is_made_for_someone_who_is_logged_out_meanwhile() -> lar
                 format!("/settings/models/{}", model.id),
                 json!({ "key": "sk-ant-other" }),
             ),
+            (
+                "PUT",
+                "/settings/voice/model".to_owned(),
+                json!({ "connection_id": listens.id, "model": "gpt-transcribe" }),
+            ),
+            ("PATCH", "/settings/voice".to_owned(), json!({ "listens": "model" })),
+            ("PATCH", "/settings/voice".to_owned(), json!({ "sends_at_once": true })),
             (
                 "POST",
                 "/settings/connections".to_owned(),

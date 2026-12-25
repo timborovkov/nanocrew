@@ -96,15 +96,21 @@ pub struct Offered {
 }
 
 impl ToolUse {
-    /// The page this made, which the chat shows a card for.
+    /// The page or other artifact this made, which the chat shows a card for.
     pub fn made_page(&self) -> Option<u64> {
-        let output = self.output.as_ref().filter(|_| self.tool == "make_page")?;
+        let makes = matches!(self.tool.as_str(), "make_page" | "make_artifact");
+        let output = self.output.as_ref().filter(|_| makes)?;
 
         page_in(output)
     }
 }
 
-/// The page that `make_page` and `change_page` say they saved.
+/// Whether a tool makes or changes a page or another artifact.
+pub fn saves_page(tool: &str) -> bool {
+    matches!(tool, "make_page" | "change_page" | "make_artifact" | "change_artifact")
+}
+
+/// The one that those say they saved.
 pub fn page_in(output: &ToolOutput) -> Option<u64> {
     match output {
         ToolOutput::Json(output) => output["page"].as_u64(),
@@ -399,7 +405,17 @@ pub fn name_for_others(tool: &str) -> &str {
 }
 
 impl ToolUse {
-    fn new(key: String, run_id: Option<u64>, call: ToolCall) -> Self {
+    fn new(key: String, run_id: Option<u64>, mut call: ToolCall) -> Self {
+        // The artifact has these, and a chat with every version of one in it would take long to load...
+        if matches!(call.name.as_str(), "make_artifact" | "change_artifact") {
+            shorten(&mut call.arguments, "source");
+
+            for edit in call.arguments["edits"].as_array_mut().into_iter().flatten() {
+                shorten(edit, "find");
+                shorten(edit, "replace");
+            }
+        }
+
         Self {
             key,
             run_id,
@@ -438,9 +454,26 @@ impl ToolUse {
     }
 
     fn finish(&mut self, result: &ToolResult) {
-        self.output = Some(result.output.clone());
+        let mut output = result.output.clone();
+
+        if let ToolOutput::Json(value) = &mut output
+            && self.tool == "look_at_page"
+        {
+            shorten(value, "source");
+        }
+
+        self.output = Some(output);
         self.failed = result.failed;
         self.denied = result.denied;
+    }
+}
+
+/// Say only how many characters a text has.
+fn shorten(value: &mut Value, field: &str) {
+    if let Some(text) = value.get_mut(field)
+        && let Some(length) = text.as_str().map(|text| text.chars().count())
+    {
+        *text = json!(length);
     }
 }
 

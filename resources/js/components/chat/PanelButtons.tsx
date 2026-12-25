@@ -35,8 +35,8 @@ export default function PanelButtons({ openPanel, onOpenPanel }: Props) {
         const closed = openPanel ? null : lastPanel.current;
         lastPanel.current = openPanel;
 
-        if (closed) {
-            const button = document.getElementById(buttonId(closed));
+        if (PANELS.some(({ id }) => id === closed)) {
+            const button = document.getElementById(buttonId(closed ?? ''));
             (button?.checkVisibility() ? button : more.current)?.focus();
         }
     }, [openPanel]);

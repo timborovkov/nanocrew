@@ -3,7 +3,8 @@
  * Plain greys, with black for the main button. What belongs to a nano is `tinted` in its own colour,
  * further down. Text on any surface here keeps 4.5:1.
  */
-:root {
+:root,
+[data-theme='light'] {
     color-scheme: light;
 
     --background: #ffffff;

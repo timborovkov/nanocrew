@@ -15,7 +15,8 @@ use crate::actions::skills::{self, Contents, read_name};
 use crate::actions::transcripts::{self, Transcript};
 use crate::actions::waiting::{self, Elsewhere, Moved};
 use crate::actions::{
-    connections, delegation, list_changes, nano_choices, people, spaces, unread_tools, uploads, web_pages, web_search,
+    connections, delegation, list_changes, nano_choices, pages, people, spaces, unread_tools, uploads, web_pages,
+    web_search,
 };
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
@@ -1118,6 +1119,8 @@ pub struct Question {
     pub entry: Option<Entry>,
     /// The skill it changes.
     pub skill: Option<SkillBefore>,
+    /// What the artifact is called that it changes.
+    pub artifact: Option<String>,
     /// What it would do to a list, in words.
     pub list: Option<ListChange>,
     /// Whether it can't run any more, even with a yes, because its server's tool changed or went away.
@@ -1140,6 +1143,12 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
     } else {
         None
     };
+    let changed = |call: &PendingApproval| {
+        let changes = matches!(call.tool.as_str(), "change_page" | "change_artifact");
+
+        call.arguments["id"].as_u64().filter(|_| changes)
+    };
+    let artifacts = pages::titles(nano, pending.iter().filter_map(changed).collect()).await?;
     let questions = pending
         .into_iter()
         .filter_map(|call| {
@@ -1184,6 +1193,7 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
                 connected: now,
                 entry: item.and_then(|item| item.entry.clone()),
                 skill: item.and_then(|item| item.skill.clone()),
+                artifact: changed(&call).and_then(|id| artifacts.get(&id).cloned()),
                 list: item.and_then(|item| item.list.clone()),
                 id: call.id,
                 tool: call.tool,

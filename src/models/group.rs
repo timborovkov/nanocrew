@@ -45,6 +45,9 @@ pub struct GroupMessage {
     pub user_id: Option<u64>,
     /// Which nano said it, while that one still exists.
     pub nano_id: Option<u64>,
+    /// The run a nano wrote it in.
+    #[serde(skip)]
+    pub run_id: Option<u64>,
     /// The nano's name when it said this. None for a person.
     pub author: Option<String>,
     pub text: String,

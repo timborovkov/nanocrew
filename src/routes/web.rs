@@ -7,21 +7,22 @@ use crate::actions::{sign_ins, sso};
 use crate::http::handlers::{
     apis, approval_rules, approval_settings, approvals, archives, backup_downloads, backups, chatgpt_sign_ins,
     computer_places, computers, confirmations, connection_checks, connection_sign_ins, connection_tests,
-    connection_tools, connections, devices, feed, files, group_files, group_messages, group_stops, groups, images,
-    imports, invited_accounts, invites, joins, list_exports, list_imports, lists, mail_accounts, mail_codes, mailboxes,
-    memories, messages, model_choices, model_connections, nano_pictures, nanos, notifications, old_files, open_spaces,
-    page_links, page_records, page_versions, pages, passkey_logins, passkeys, passwords, place_computers, place_files,
-    place_keys, place_tests, push_subscriptions, registrations, restored_records, restored_tasks, routine_github,
-    routine_owners, routine_runs, routine_webhooks, routines, screens, screenshots, search_settings, sessions,
-    settings, shared_memories, shares, skill_imports, skill_settings, skill_updates, skill_vouches, skills,
+    connection_tools, connections, devices, dictations, feed, files, group_files, group_messages, group_stops, groups,
+    images, imports, invited_accounts, invites, joins, list_exports, list_imports, lists, mail_accounts, mail_codes,
+    mailboxes, memories, messages, model_choices, model_connections, nano_pictures, nanos, notifications, old_files,
+    open_spaces, page_links, page_records, page_versions, pages, passkey_logins, passkeys, passwords, place_computers,
+    place_files, place_keys, place_tests, push_subscriptions, registrations, restored_records, restored_tasks,
+    routine_github, routine_owners, routine_runs, routine_webhooks, routines, screens, screenshots, search_settings,
+    sessions, settings, shared_memories, shares, skill_imports, skill_settings, skill_updates, skill_vouches, skills,
     space_invites, space_members, spaces, sso_accounts, sso_confirmations, sso_logins, sso_settings, starter_skills,
     stops, subagent_stops, task_comments, task_moves, tasks, telegram_accounts, telegram_bots, telegram_codes,
-    timezones, uploads, usage, vouches, waiting_mails, watches,
+    timezones, uploads, usage, voice_settings, vouches, waiting_mails, watches,
 };
 use crate::http::middleware::{
     limit_challenges, limit_confirmations, limit_pictures, limit_visits, refuse_nanos_browser,
 };
 use crate::services::chatgpt::CALLBACK_PATH;
+use crate::services::voice::listen::MAX_MEGABYTES;
 
 pub fn routes(route: &mut Router) {
     route.get("/invite", invites::show);
@@ -91,6 +92,13 @@ pub fn routes(route: &mut Router) {
         route.post("/nanos/{nano}/stop", stops::store);
         route.post("/subagents/{subagent}/stop", subagent_stops::store);
         route.put("/nanos/{nano}/model", model_choices::nano);
+
+        // The provider gets a minute and a half, and the sound has to get there first...
+        route
+            .post("/dictation", dictations::store)
+            .middleware(LimitUploads::megabytes(MAX_MEGABYTES))
+            .middleware(Timeout::after(3.minutes()))
+            .middleware(Throttle::per_minute(20).bucket("dictation"));
 
         // The first start may have to download the image...
         route
@@ -291,6 +299,9 @@ pub fn routes(route: &mut Router) {
         route.get("/settings/search", search_settings::show);
         route.put("/settings/search", search_settings::update);
         route.delete("/settings/search/key", search_settings::forget_key);
+        route.get("/settings/voice", voice_settings::show);
+        route.patch("/settings/voice", voice_settings::update);
+        route.put("/settings/voice/model", voice_settings::model);
         route.get("/settings/messaging", telegram_accounts::index);
         route.patch("/settings/messaging/account", telegram_accounts::update);
         route.delete("/settings/messaging/account", telegram_accounts::destroy);

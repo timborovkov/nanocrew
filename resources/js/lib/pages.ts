@@ -1,3 +1,4 @@
+import type { Kind } from '@/lib/artifacts';
 import { reveal } from '@/lib/reveal';
 import type { ToolUse } from '@/lib/types';
 
@@ -48,14 +49,20 @@ export type Block =
     /** In place of a list, for whoever only has the link. */
     | { kind: 'private' };
 
-/** A page, as the chat and the panel list it. */
+/** An artifact, as the chat and the panel list it. */
 export interface ListedPage {
     id: number;
+    kind: Kind;
+    /** What code is written in. */
+    language: string | null;
     title: string;
     pinned: boolean;
     shared: boolean;
     saved_at: string;
-    /** The start of it, if its card is in the chat that's loaded. */
+    /**
+     * The start of it, if its card is in the chat that's loaded. If it isn't a page, that's a single
+     * text: how its source starts, or all of a small drawing.
+     */
     preview?: Block[];
 }
 
@@ -74,6 +81,8 @@ export interface PageLink {
 
 export interface OwnPage {
     id: number;
+    kind: Kind;
+    language: string | null;
     title: string;
     pinned: boolean;
     /** The number of the newest version. */
@@ -88,9 +97,14 @@ export interface Version {
     saved_at: string;
 }
 
-/** The page that a call made or changed, once it has. */
+/** The tools that make something new to look at. */
+export const MAKING = ['make_page', 'make_artifact'];
+
+const SAVING = new Set([...MAKING, 'change_page', 'change_artifact']);
+
+/** What a call made or changed for its nano's people to look at, once it has. */
 export function savedPage(use: ToolUse): number | undefined {
-    if ((use.tool !== 'make_page' && use.tool !== 'change_page') || use.failed || use.denied) {
+    if (!SAVING.has(use.tool) || use.failed || use.denied) {
         return undefined;
     }
 
@@ -153,11 +167,22 @@ export function revealed(block: Block): Block {
     }
 }
 
-/** A title that fits on one line of the chat, beside a link. */
-export function shortTitle(title: string): string {
-    const line = [...title.replaceAll(/\s+/g, ' ')];
+/** Longer than this, a title doesn't fit on one line of the chat beside a link. */
+const SHORT = 48;
 
-    return line.length > 34 ? `${line.slice(0, 33).join('')}…` : line.join('');
+/** A title that fits there. */
+export function shortTitle(title: string): string {
+    const line = title.replaceAll(/\s+/g, ' ');
+    const start = [...line].slice(0, SHORT - 1).join('');
+
+    if ([...line].length <= SHORT) {
+        return line;
+    }
+
+    // At a word, unless that would leave next to nothing...
+    const end = start.lastIndexOf(' ');
+
+    return `${end > SHORT / 2 ? start.slice(0, end) : start}…`;
 }
 
 /** A name for a chart that someone hears instead of sees. */

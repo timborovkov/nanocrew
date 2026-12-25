@@ -1,6 +1,7 @@
 import { router, usePage } from '@inertiajs/react';
 
 import { Button } from '@/components/ui/button';
+import { cancelDictation, useDictation } from '@/lib/dictation';
 import { useReachable } from '@/lib/online';
 import { useSharing } from '@/lib/share';
 import { useIsOld } from '@/lib/updates';
@@ -10,6 +11,7 @@ interface Notice {
     text: string;
     button?: string;
     onClick?: () => void;
+    onDismiss?: () => void;
 }
 
 /** A line above everything, for what's going on with the app itself. */
@@ -26,6 +28,11 @@ export default function AppNotice() {
                             {notice.button}
                         </Button>
                     )}
+                    {notice.onDismiss && (
+                        <Button variant="ghost" size="sm" onClick={notice.onDismiss}>
+                            Dismiss
+                        </Button>
+                    )}
                 </div>
             )}
         </div>
@@ -39,9 +46,20 @@ function useNotice(): Notice | undefined {
     const held = useHeld();
     const { shares } = useSharing();
     const isOld = useIsOld();
+    const dictation = useDictation();
 
     if (!isReachable) {
         return { text: 'Can’t reach Nanocrew. What you type in a chat is kept.' };
+    }
+
+    // Nothing else can be said before this is dealt with, and its chat may be gone...
+    if (dictation?.canRetry && !dictation.isOpen) {
+        return {
+            text: `What you said to ${dictation.name} isn’t written down yet.`,
+            button: 'Open chat',
+            onClick: () => router.visit(dictation.chat),
+            onDismiss: cancelDictation,
+        };
     }
 
     if (held) {

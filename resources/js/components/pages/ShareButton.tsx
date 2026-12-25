@@ -5,6 +5,13 @@ import { useId, useState } from 'react';
 import CopyButton from '@/components/chat/CopyButton';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -16,10 +23,11 @@ import {
     PopoverTrigger,
 } from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
+import { KINDS } from '@/lib/artifacts';
 import type { OwnPage, PageLink } from '@/lib/pages';
 import { inBackground, orSay } from '@/lib/saves';
 
-interface Props {
+export interface Props {
     page: OwnPage;
     /** The version on screen, which is the one that gets shared. */
     shown: number;
@@ -27,9 +35,62 @@ interface Props {
     hasLists: boolean;
 }
 
-/** Who can see the page. Only people in its space get here, and nanos have no way to do any of this. */
-export default function ShareButton({ page, shown, nanoName, hasLists }: Props) {
+/** Who can see it. Only people in its space get here, and nanos have no way to do any of this. */
+export function ShareButton({ className, ...props }: Props & { className?: string }) {
+    return (
+        <Popover>
+            <PopoverTrigger render={<Button variant="secondary" className={className} />}>
+                {props.page.link ? <GlobeIcon /> : <LockIcon />}
+                Share
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-80 max-w-[calc(100vw-1.5rem)] gap-4 p-4">
+                <PopoverHeader>
+                    <PopoverTitle>{titleOf(props.page)}</PopoverTitle>
+                    <PopoverDescription>
+                        <WhoSees page={props.page} />
+                    </PopoverDescription>
+                </PopoverHeader>
+                <ShareSettings {...props} />
+            </PopoverContent>
+        </Popover>
+    );
+}
+
+interface DialogProps extends Props {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+}
+
+/** The same, for where the button is in a menu. */
+export function ShareDialog({ open, onOpenChange, ...props }: DialogProps) {
+    return (
+        <Dialog open={open} onOpenChange={onOpenChange}>
+            <DialogContent>
+                <DialogHeader>
+                    <DialogTitle>{titleOf(props.page)}</DialogTitle>
+                    <DialogDescription>
+                        <WhoSees page={props.page} />
+                    </DialogDescription>
+                </DialogHeader>
+                <ShareSettings {...props} />
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+function titleOf({ kind }: OwnPage): string {
+    return `Share this ${KINDS[kind].toLowerCase()}`;
+}
+
+function WhoSees({ page }: { page: OwnPage }) {
     const { isShared } = usePage<{ isShared: boolean }>().props;
+
+    return page.link
+        ? 'Anyone with the link can read it, without signing in.'
+        : `Only ${isShared ? 'people in this space' : 'you'} can see it now.`;
+}
+
+function ShareSettings({ page, shown, nanoName, hasLists }: Props) {
     const id = useId();
     const [error, setError] = useState<string>();
     const [saving, setSaving] = useState(false);
@@ -47,50 +108,36 @@ export default function ShareButton({ page, shown, nanoName, hasLists }: Props) 
         router.put(url, { revision, follows }, options);
 
     return (
-        <Popover>
-            <PopoverTrigger render={<Button variant="secondary" />}>
-                {page.link ? <GlobeIcon /> : <LockIcon />}
-                Share
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-80 max-w-[calc(100vw-1.5rem)] gap-4 p-4">
-                <PopoverHeader>
-                    <PopoverTitle>Share this page</PopoverTitle>
-                    <PopoverDescription>
-                        {page.link
-                            ? 'Anyone with the link can read it, without signing in.'
-                            : `Only ${isShared ? 'people in this space' : 'you'} can see it now.`}
-                    </PopoverDescription>
-                </PopoverHeader>
-                <div className="flex items-center justify-between gap-4">
-                    <Label htmlFor={id}>Anyone with the link</Label>
-                    <Switch
-                        id={id}
-                        checked={page.link !== null}
-                        disabled={saving}
-                        onCheckedChange={(on) =>
-                            on ? share(shown, false) : router.delete(url, options)
-                        }
-                    />
-                </div>
-                {page.link && (
-                    <LinkSettings
-                        link={page.link}
-                        shown={shown}
-                        newest={page.revision}
-                        nanoName={nanoName}
-                        saving={saving}
-                        onShare={share}
-                    />
-                )}
-                {hasLists && (
-                    <p className="text-body-sm text-muted-foreground">
-                        The lists on it, and everything counted from them, never show up for someone
-                        with the link.
-                    </p>
-                )}
-                <Problem text={error} />
-            </PopoverContent>
-        </Popover>
+        <>
+            <div className="flex items-center justify-between gap-4">
+                <Label htmlFor={id}>Anyone with the link</Label>
+                <Switch
+                    id={id}
+                    checked={page.link !== null}
+                    disabled={saving}
+                    onCheckedChange={(on) =>
+                        on ? share(shown, false) : router.delete(url, options)
+                    }
+                />
+            </div>
+            {page.link && (
+                <LinkSettings
+                    link={page.link}
+                    shown={shown}
+                    newest={page.revision}
+                    nanoName={nanoName}
+                    saving={saving}
+                    onShare={share}
+                />
+            )}
+            {hasLists && (
+                <p className="text-body-sm text-muted-foreground">
+                    The lists on it, and everything counted from them, never show up for someone
+                    with the link.
+                </p>
+            )}
+            <Problem text={error} />
+        </>
     );
 }
 

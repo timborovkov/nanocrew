@@ -23,6 +23,7 @@ const PAGES: { href: string; label: string; forOwner?: boolean }[] = [
     { href: '/settings/usage', label: 'Usage' },
     { href: '/settings/approvals', label: 'Approvals' },
     { href: '/settings/search', label: 'Web search' },
+    { href: '/settings/voice', label: 'Voice' },
     { href: '/settings/messaging', label: 'Messaging' },
     { href: '/settings/notifications', label: 'Notifications' },
     { href: '/settings/timezone', label: 'Timezone' },
