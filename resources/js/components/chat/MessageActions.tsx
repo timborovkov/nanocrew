@@ -1,7 +1,7 @@
 import { CheckIcon, CopyIcon, EllipsisIcon, ReplyIcon } from 'lucide-react';
 import { useRef, useState } from 'react';
 
-import { ListenButton } from '@/components/chat/Listen';
+import { PlayButtons } from '@/components/chat/Listen';
 import CopyButton from '@/components/chat/CopyButton';
 import { Button } from '@/components/ui/button';
 import {
@@ -29,7 +29,7 @@ export default function MessageActions({ text, onReply, place, name }: Props) {
 
     return (
         <div className="chat-actions flex">
-            {place && <ListenButton place={place} name={name} />}
+            {place && <PlayButtons reading={{ place, key: name }} label="Read aloud" />}
             <span className="chat-actions-more flex pointer-coarse:hidden">
                 {onReply && (
                     <Button

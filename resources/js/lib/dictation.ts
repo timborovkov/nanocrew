@@ -1,7 +1,7 @@
 import { http, HttpResponseError, router } from '@inertiajs/core';
 import { useSyncExternalStore } from 'react';
 
-import { stopReading } from '@/lib/aloud';
+import { keepQuiet, stopReading } from '@/lib/aloud';
 import { changeDraft, readDraft } from '@/lib/drafts';
 import { keep, kept } from '@/lib/kept';
 import { keepMentions } from '@/lib/mentions';
@@ -82,6 +82,7 @@ type TakeWords = (words: string, isTyping: boolean) => void;
 
 function show(next: Dictation | undefined): void {
     dictation = next;
+    keepQuiet(next?.step === 'asking' || next?.step === 'recording');
 
     // Closing the tab would lose what they said...
     if (isDictating()) {

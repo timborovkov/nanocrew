@@ -2,6 +2,9 @@
 export const element = {
     src: '',
     isPaused: true,
+    get paused() {
+        return this.isPaused;
+    },
     /** What `play` throws, if it does. */
     refusal: undefined as string | undefined,
     onplaying: null as (() => void) | null,

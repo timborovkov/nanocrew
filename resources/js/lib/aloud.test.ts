@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import {
     agreeToRead,
     currentReading,
+    keepQuiet,
     pauseReading,
     readAloud,
     readByItself,
@@ -20,6 +21,7 @@ import type { Aloud } from '@/lib/types';
 const TOLD: Aloud = { ...ALOUD, speaker: SPEAKER, told: true };
 const FIRST = { place: '/nanos/1', key: '1-0' };
 const SECOND = { place: '/nanos/1', key: '2-0' };
+const THIRD = { place: '/nanos/1', key: '3-0' };
 
 interface Sent {
     method: string;
@@ -58,6 +60,7 @@ beforeEach(() => {
 
 afterEach(() => {
     stopReading();
+    keepQuiet(false);
     player.remove();
     client.mockReset();
 });
@@ -171,9 +174,83 @@ test('only one thing is read at a time', async () => {
     await settle();
     expect(currentReading()?.key).toBe('2-0');
 
-    // What comes in by itself waits for nobody, and interrupts nobody...
+    // What comes in by itself interrupts nobody...
     readByItself(FIRST);
     expect(currentReading()?.key).toBe('2-0');
+});
+
+/** Hear the rest of what's read now. */
+async function hearOut() {
+    await settle();
+    element.onended?.();
+    await settle();
+    element.onended?.();
+    await settle();
+}
+
+test('new answers are read one after the other', async () => {
+    [FIRST, SECOND, THIRD].forEach(readByItself);
+
+    for (const { key } of [FIRST, SECOND, THIRD]) {
+        expect(currentReading()?.key).toBe(key);
+        // oxlint-disable-next-line no-await-in-loop
+        await hearOut();
+    }
+
+    expect(currentReading()).toBeUndefined();
+});
+
+test('nothing follows once they stop it, leave or it fails', async () => {
+    const endings = [
+        stopReading,
+        () => stopReadingIn('/nanos/1'),
+        () => {
+            answers.get = refusal(502, { message: 'Out of credit.' });
+            element.onerror?.();
+        },
+    ];
+
+    for (const end of endings) {
+        readByItself(FIRST);
+        readByItself(SECOND);
+        // oxlint-disable-next-line no-await-in-loop
+        await settle();
+        end();
+        // oxlint-disable-next-line no-await-in-loop
+        await settle();
+        readByItself(THIRD);
+        expect(currentReading()?.key).toBe('3-0');
+        // oxlint-disable-next-line no-await-in-loop
+        await hearOut();
+        expect(currentReading()).toBeUndefined();
+    }
+});
+
+test('nothing is read while the microphone listens', async () => {
+    readByItself(FIRST);
+    readByItself(SECOND);
+    await settle();
+    keepQuiet(true);
+    expect([currentReading(), element.src]).toEqual([undefined, '']);
+
+    readAloud(FIRST, TOLD);
+    readByItself(THIRD);
+    await settle();
+    expect(currentReading()).toBeUndefined();
+
+    // What came in meanwhile is read then, and what was there before is not...
+    keepQuiet(false);
+    expect(currentReading()?.key).toBe('3-0');
+    await hearOut();
+    expect(currentReading()).toBeUndefined();
+});
+
+test('what waits is forgotten when they leave its chat', () => {
+    keepQuiet(true);
+    readByItself(FIRST);
+    stopReadingIn('/nanos/1');
+    keepQuiet(false);
+    expect(currentReading()).toBeUndefined();
 });
 
 test('what is stopped before it began is not played', async () => {

@@ -25,7 +25,8 @@ let isUnlocked = false;
 
 /** Call this in a tap, before anything that takes time. Without it a phone stays silent afterwards. */
 export function unlock(): void {
-    if (isUnlocked) {
+    // What's playing would be cut off, and shows that it can...
+    if (isUnlocked || (audio && !audio.paused)) {
         return;
     }
 
@@ -77,7 +78,10 @@ export function playSound(url: string, { onStart, onEnd }: Events): Track {
         });
     }
 
-    element.onplaying = onStart;
+    element.onplaying = () => {
+        isUnlocked = true;
+        onStart();
+    };
     element.onended = () => finish('ended');
     element.onerror = () => finish('failed');
     element.src = url;
