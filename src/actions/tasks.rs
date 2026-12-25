@@ -124,6 +124,29 @@ impl fmt::Display for Refused {
     }
 }
 
+impl From<Refused> for laravel::Error {
+    fn from(refused: Refused) -> Self {
+        laravel::abort_with(422, refused.to_string())
+    }
+}
+
+/// Add a task with everything there is to say about it, or nothing at all.
+pub async fn add_whole(
+    space_id: u64,
+    by: Byline,
+    title: &str,
+    status: TaskStatus,
+    rest: Change,
+) -> laravel::Result<Task> {
+    db::transaction(async |_tx| {
+        let task = add(space_id, by.clone(), title, status, rest.doer.flatten(), None).await??;
+        let seen = task.version;
+
+        Ok(change(&task, by.clone(), seen, rest.clone()).await??)
+    })
+    .await
+}
+
 /// Add a task to a column. `form_key` is the same each time a page tries to add it, because an
 /// answer can get lost.
 pub async fn add(
@@ -671,11 +694,14 @@ pub fn kept_since() -> Timestamp {
     laravel::now().timestamp() - KEPT_DELETED
 }
 
-/// The boards that are open read their tasks again.
+/// The boards that are open read their tasks again, once everything about the change is saved.
 pub async fn announce(space_id: u64) -> laravel::Result<()> {
-    laravel::resolve::<Feed>().await?.tasks_changed(space_id);
+    db::after_commit(async move || {
+        laravel::resolve::<Feed>().await?.tasks_changed(space_id);
 
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 async fn here(id: u64) -> laravel::Result<Option<Task>> {

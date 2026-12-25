@@ -44,7 +44,7 @@ Click its picture in its Profile, or while you make a new one.
 - **A nano can lead a team.** Pick Manager under New nano, or ask any nano to get you some help. It can make other nanos and write their instructions, change them, stop them, and archive or restore them. When it asks you first, the card shows exactly what would change. The chat has a link to each nano it made.
     - It can also set up routines for the others, and change or delete those it finds there. They're held to what the leading nano may do without asking.
     - For work they have to talk about, it can put them in a group with itself, change that group, and write there from another chat.
-    - One message from you can lead to ten new nanos, five new groups, and to 40 messages between nanos. If they reach that, the chat says so, and your next message starts over.
+    - One message from you can lead to ten new nanos, five new groups, and to 200 messages between nanos. If they reach that, the chat says so, and your next message starts over.
     - You can turn this off for a nano in its Profile, under Can manage other nanos.
 - A nano can hand work to subagents, which go on in the background while you keep chatting. Up to four of a nano's work at once, and more wait in line. Open one to see what it does, or stop it. They can't ask you anything, so they only get tools that work without your OK. On Ask and Auto they can search the web and read files on the nano's computer. They also get to run commands, change files or read web pages if you always allow that tool, or on Never ask.
 - They give each other files, with a request, with an answer or in a group. Each gets a copy on its own computer, and you can open them from the chat.
@@ -98,7 +98,9 @@ Everything a nano makes for you to look at is an artifact. It opens beside the c
 - Everyone in a space works from one board, under Tasks. Write a title in a column, and add a description, a priority, a date and who does it when you need them.
 - Drag a card to another column, with a finger after a long press, or use the menu on the card. You can also look at all of them as a table.
 - Everyone sees a change at once. Each task keeps its comments and what happened to it, and a deleted one can come back for 30 days.
-- You can name a nano as the one who does a task, but nanos don't see the board yet, so this starts nothing.
+- Nanos work on the board too. Ask one to add a task, or to split a goal into tasks. It can read tasks, change and move them, comment, and say who does what. It can't delete any. Each task's history says which nano did what.
+    - Naming a nano as the one who does a task starts nothing by itself. Ask it in its chat, such as "Do task 12", or have a nano that leads a team hand it out.
+    - A nano that has read something from outside, or what someone else wrote, asks before it changes the board, unless you chose Never ask.
 
 ## Other services
 

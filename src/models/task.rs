@@ -1,3 +1,4 @@
+use laravel::ai;
 use laravel::auth::{Access, policy};
 use laravel::db::{self, Json};
 use laravel::model::model;
@@ -130,7 +131,7 @@ impl Byline {
 }
 
 /// The columns of the board, in this order.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Enum, ai::Schema)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskStatus {
     #[default]
@@ -149,7 +150,7 @@ impl TaskStatus {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum, ai::Schema)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskPriority {
     Low,
