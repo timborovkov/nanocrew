@@ -6,7 +6,7 @@ use laravel::validation::{InvalidInput, Sometimes};
 use crate::actions::connections::{self, NewServer};
 use crate::actions::devices::Login;
 use crate::actions::sign_ins::{self, Purpose};
-use crate::actions::{connection_names, registered_apps, spaces};
+use crate::actions::{connection_names, managed_apps, registered_apps, spaces};
 use crate::http::handlers::connection_sign_ins::{self, read_client, read_secret};
 use crate::models::{McpServer, McpServerPolicy, ServerKind, SignIn, User};
 use crate::services::apps::APPS;
@@ -51,9 +51,13 @@ pub struct EditConnection {
 pub struct Wanted {
     /// What to look for in the public list of servers.
     pub search: Option<String>,
+    /// What to look for among Composio's apps. The most used ones if it's empty.
+    pub managed: Option<String>,
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>, Query(wanted): Query<Wanted>) -> laravel::Result<Page> {
+    let user_id = user.id;
+
     Ok(inertia::render(
         "Settings/Connections",
         props! {
@@ -63,6 +67,12 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(wanted): Quer
             found => inertia::optional(async move || match wanted.search {
                 Some(words) => Some(registry::search(&words).await),
                 None => None,
+            }),
+            composio => managed_apps::card(&user).await?,
+            // Asks Composio, so only when somebody searches there...
+            managed => inertia::optional(async move || match wanted.managed {
+                Some(words) => managed_apps::search(user_id, &words).await.map(Some),
+                None => Ok(None),
             }),
             nanos => spaces::choices(&user).await?,
             redirectAddress => sign_ins::redirect_address(),
@@ -198,6 +208,7 @@ pub struct WayIn {
 pub fn read_way_in(sign_in: SignIn, header_name: Option<String>, secret: Option<String>) -> laravel::Result<WayIn> {
     let secret = match sign_in {
         SignIn::None => None,
+        SignIn::Managed => return Err(refused("sign_in", "Pick the app from Composio's list instead.")),
         _ => Some(read_secret("secret", secret)?.ok_or_else(|| refused("secret", "Enter it to connect."))?),
     };
     let header_name = match sign_in {

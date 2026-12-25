@@ -45,6 +45,8 @@ pub mod words;
 pub use approval_rule::{ApprovalMode, ApprovalRule, ApprovalRulePolicy, Effect, RuleKind};
 pub use backup::{BackupRun, BackupSchedule, BackupStatus, NanoFiles};
 pub use block::{Block, BlockKind, Card, ChartKind, Checked, NewBlock, PictureSource, Series, Tone};
+mod composio_setting;
+pub use composio_setting::ComposioSetting;
 pub use computer::{Brought, Computer, ComputerPlace, Place};
 pub use device::Device;
 pub use exchange::{Exchange, ExchangeStatus};

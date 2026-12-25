@@ -3,15 +3,15 @@ use laravel::http::middleware::{LimitBody, LimitUploads, PreventRequestForgery, 
 use laravel::prelude::*;
 use laravel::session::StartSession;
 
-use crate::actions::{sign_ins, sso};
+use crate::actions::{managed_apps as managed, sign_ins, sso};
 use crate::http::handlers::{
     apis, approval_rules, approval_settings, approvals, archives, backup_downloads, backups, chatgpt_sign_ins,
     computer_places, computers, confirmations, connection_checks, connection_sign_ins, connection_tests,
     connection_tools, connections, devices, dictations, feed, files, goals, group_files, group_messages, group_stops,
     groups, images, imports, invited_accounts, invites, joins, list_exports, list_imports, lists, mail_accounts,
-    mail_codes, mailboxes, memories, messages, model_choices, model_connections, nano_pictures, nanos, notifications,
-    old_files, open_spaces, page_frames, page_links, page_records, page_versions, pages, passkey_logins, passkeys,
-    passwords, place_computers, place_files, place_keys, place_tests, push_subscriptions, queued_messages,
+    mail_codes, mailboxes, managed_apps, memories, messages, model_choices, model_connections, nano_pictures, nanos,
+    notifications, old_files, open_spaces, page_frames, page_links, page_records, page_versions, pages, passkey_logins,
+    passkeys, passwords, place_computers, place_files, place_keys, place_tests, push_subscriptions, queued_messages,
     queued_places, queues, readings, registered_apps, registrations, restored_records, restored_tasks, routine_github,
     routine_owners, routine_runs, routine_webhooks, routines, screens, screenshots, search_settings, sent_messages,
     sessions, settings, shared_memories, shares, skill_imports, skill_settings, skill_updates, skill_vouches, skills,
@@ -370,9 +370,13 @@ pub fn routes(route: &mut Router) {
             route.get(sign_ins::CALLBACK_PATH, connection_sign_ins::show);
             route.post("/settings/connections/{mcp_server}/sign-in", connection_sign_ins::store);
             route.post("/settings/connections/{mcp_server}/check", connection_checks::store);
+            route.put("/settings/composio", managed_apps::update);
+            route.post("/settings/composio/apps", managed_apps::store);
+            route.get(managed::CALLBACK_PATH, managed_apps::show);
             route.post("/settings/registered-apps", registered_apps::store);
             route.put("/settings/registered-apps/{registered_app}", registered_apps::update);
         });
+        route.delete("/settings/composio", managed_apps::destroy);
         route.delete("/settings/registered-apps/{registered_app}", registered_apps::destroy);
         route.post(
             "/settings/registered-apps/{registered_app}/share",

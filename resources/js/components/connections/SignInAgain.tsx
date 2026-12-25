@@ -22,6 +22,10 @@ interface Props {
 export default function SignInAgain(props: Props) {
     const { server, redirectAddress, registrar, isAlone } = props;
 
+    if (server.sign_in === 'managed') {
+        return <ThroughComposio server={server} />;
+    }
+
     if (server.sign_in !== 'oauth') {
         return <ReplaceSecret server={server} />;
     }
@@ -31,6 +35,25 @@ export default function SignInAgain(props: Props) {
     }
 
     return <SignIn {...props} />;
+}
+
+function ThroughComposio({ server }: { server: Server }) {
+    const { post, processing, errors } = useForm({ address: '' });
+
+    return (
+        <div className="space-y-3">
+            <Button
+                variant={server.needs_sign_in ? 'default' : 'outline'}
+                disabled={processing}
+                onClick={() =>
+                    post(`/settings/connections/${server.id}/sign-in`, { preserveScroll: true })
+                }
+            >
+                Sign in again
+            </Button>
+            <Problem text={errors.address} />
+        </div>
+    );
 }
 
 function SetUp(props: { registrar: Registrar; redirectAddress: string; isAlone: boolean }) {
