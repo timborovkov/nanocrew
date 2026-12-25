@@ -110,6 +110,26 @@ pub struct Role<'a> {
     pub now: &'a ZonedDateTime,
     /// The end of their chat: whether the nano said it, and what.
     pub chat: &'a [(bool, String)],
+    /// They called, so they see nothing.
+    pub by_phone: bool,
+}
+
+/// How a talk goes.
+#[derive(Clone, Copy, Debug)]
+pub struct Way {
+    /// Whether the model speaks first, as whoever picks up a phone does.
+    pub greets: bool,
+    /// The longest it may take.
+    pub most: Duration,
+}
+
+impl Default for Way {
+    fn default() -> Self {
+        Self {
+            greets: false,
+            most: MOST,
+        }
+    }
 }
 
 /// The page's side.
@@ -150,6 +170,7 @@ pub async fn talk<S: AsyncRead + AsyncWrite + Unpin>(
     voice: &mut Session<S>,
     news: &mut Receiver<News>,
     notes: &UnboundedSender<Note>,
+    way: Way,
 ) -> End {
     let mut live = Live {
         page,
@@ -166,7 +187,12 @@ pub async fn talk<S: AsyncRead + AsyncWrite + Unpin>(
         last_at: Instant::now(),
     };
     live.page.send(ToPage::Ready).await;
-    let end = live.carry(news).await;
+
+    if way.greets {
+        live.voice.go_on().await;
+    }
+
+    let end = live.carry(news, way.most.min(MOST)).await;
     live.last_words().await;
     live.settle_turn();
     live.voice.close().await;
@@ -175,8 +201,8 @@ pub async fn talk<S: AsyncRead + AsyncWrite + Unpin>(
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Live<'_, S> {
-    async fn carry(&mut self, news: &mut Receiver<News>) -> End {
-        let until = Instant::now() + MOST;
+    async fn carry(&mut self, news: &mut Receiver<News>, most: Duration) -> End {
+        let until = Instant::now() + most;
 
         loop {
             let nobody = if self.is_working { NOBODY_WHILE_WORKING } else { NOBODY };
@@ -455,6 +481,7 @@ pub fn instructions(
         person,
         now,
         chat,
+        by_phone,
     }: &Role<'_>,
 ) -> String {
     let job = job.trim();
@@ -482,6 +509,13 @@ pub fn instructions(
         )
     };
 
+    let phone = if *by_phone {
+        "\n\nThey called you, and you pick up: begin with a short hello and your name. They only hear you and can't see \
+         the chat now, so read out what they need. Spell out names and say numbers in small groups."
+    } else {
+        ""
+    };
+
     format!(
         "You are {name}, {role}. You're talking with {person}, whose assistant you are. You're an AI, and say so if they \
          ask.{job}\n\n\
@@ -501,7 +535,7 @@ pub fn instructions(
          comes of it.\n\
          - Something that needs their yes, they can only allow with a button in the chat.\n\
          - When they say goodbye or want to stop, say a short goodbye and call end_talk.\n\n\
-         It's {now} where they are.{chat}",
+         It's {now} where they are.{phone}{chat}",
         now = now.strftime("%A, %-d %B %Y, %H:%M"),
     )
 }
@@ -592,7 +626,7 @@ mod tests {
         let talk = tokio::spawn(async move {
             let mut page = Page { heard, says };
 
-            talk(&mut page, &mut session, &mut hears, &tells).await
+            talk(&mut page, &mut session, &mut hears, &tells, Way::default()).await
         });
 
         Around {

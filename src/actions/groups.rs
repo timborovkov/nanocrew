@@ -18,6 +18,7 @@ use crate::ai::skills;
 use crate::models::{
     ChatId, Group, GroupMessage, Nano, Person, Run, RunStatus, Seat, SharedFile, Subagent, Trigger, User,
 };
+use crate::services::feed::Feed;
 
 /// What a nano answers with when it leaves a message to the others.
 pub const PASS: &str = "NO_RESPONSE";
@@ -658,12 +659,50 @@ pub async fn reply(run: &Run, nano: &Nano, text: &str, stopping: bool) -> larave
         Some(nano) => Mark::of(&nano, run).await?,
         None => Mark::default(),
     };
-    let mut named = if stopping {
+    let named = if stopping {
         Vec::new()
     } else {
         named_by(run, nano, group_id, text).await?
     };
 
+    Ok(voice(run, nano, group_id, text, &mark, named).await?.1)
+}
+
+/// Say something in a group that a nano is in, while it works somewhere else. Returns the names of those who get a
+/// turn because of it.
+pub async fn speak(nano: &Nano, run_id: u64, group: &Group, text: &str) -> laravel::Result<Vec<String>> {
+    let (names, aftermath) = db::transaction(async |_tx| {
+        let run = shared_files::still_running(run_id).await?;
+
+        if run.group_id == Some(group.id) {
+            return Err(laravel::abort_with(
+                422,
+                "You're in that group right now, and your final reply goes there.",
+            ));
+        }
+
+        let mark = Mark::of(nano, &run).await?;
+        let named = named_by(&run, nano, group.id, text).await?;
+
+        voice(&run, nano, group.id, text, &mark, named).await
+    })
+    .await?;
+    aftermath.carry_out().await?;
+    laravel::resolve::<Feed>().await?.changed(nano);
+
+    Ok(names)
+}
+
+/// Save what a nano says in a group, and give those it names a turn, as far as there are any left. Returns their
+/// names. Call it in a transaction.
+async fn voice(
+    run: &Run,
+    nano: &Nano,
+    group_id: u64,
+    text: &str,
+    mark: &Mark,
+    mut named: Vec<Nano>,
+) -> laravel::Result<(Vec<String>, Aftermath)> {
     if !named.is_empty() {
         let left = delegation::mentions_left(&run.chain).await?;
 
@@ -688,10 +727,10 @@ pub async fn reply(run: &Run, nano: &Nano, text: &str, stopping: bool) -> larave
     let mut aftermath = Aftermath::default();
 
     for other in &named {
-        aftermath.add(delegation::mention(nano, run, other, &message, &mark).await?);
+        aftermath.add(delegation::mention(nano, run, other, &message, mark).await?);
     }
 
-    Ok(aftermath)
+    Ok((named.into_iter().map(|nano| nano.name).collect(), aftermath))
 }
 
 /// The other nanos in a group that this one names in what it says, as far as they can answer.

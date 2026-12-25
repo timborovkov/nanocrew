@@ -52,6 +52,10 @@ struct Talk {
 }
 
 async fn talk(user: &User, nano: &Nano, connection: &ModelConnection) -> Talk {
+    begin(user, nano, connection, false).await
+}
+
+async fn begin(user: &User, nano: &Nano, connection: &ModelConnection, by_phone: bool) -> Talk {
     let (ours, theirs) = tokio::io::duplex(256 * 1024);
     let mut model = WebSocketStream::from_raw_socket(theirs, Role::Server, None).await;
     let setup = Setup {
@@ -77,6 +81,8 @@ async fn talk(user: &User, nano: &Nano, connection: &ModelConnection) -> Talk {
             connection_id: connection.id,
         },
         provider: Provider::OpenRouter,
+        by_phone,
+        most: None,
     };
     let talk = laravel::task::spawn(async move {
         let mut page = Page { heard, says };
@@ -239,6 +245,31 @@ async fn a_yes_is_only_given_in_the_chat(app: Application) -> laravel::Result<()
     talk.leave().await?;
 
     assert_eq!(Run::query().first_or_fail().await?.status, RunStatus::Waiting);
+
+    Ok(())
+}
+
+#[laravel::test(app = app)]
+async fn on_the_phone_the_nano_picks_up_and_is_careful(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let _nanos = NanoAgent::fake().reply("Two mails came in.").prevent_stray_prompts();
+    let (user, nano, connection) = someone().await?;
+    let mut talk = begin(&user, &nano, &connection, true).await;
+
+    // It speaks first...
+    let first = talk.model.next().await.expect("something").expect("a message");
+    let first: Value = serde_json::from_str(first.to_text()?)?;
+    assert_eq!(first["type"], "response.create");
+    talk.happens(json!({ "type": "response.done", "response": { "id": "r", "status": "completed" } }))
+        .await;
+
+    talk.says("Any mail?").await;
+    talk.hands_over("See whether there's mail").await;
+    talk.is_told("Two mails came in.").await;
+    talk.leave().await?;
+
+    // Anyone could listen in or pretend to be someone on the phone network, so what it does is always checked...
+    assert!(Run::query().first_or_fail().await?.outside);
 
     Ok(())
 }

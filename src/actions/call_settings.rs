@@ -5,7 +5,7 @@ use laravel::http::client::reqwest::Url;
 use laravel::model::{create, update};
 
 use crate::actions::devices::Login;
-use crate::actions::phone_calls;
+use crate::actions::{incoming_calls, phone_calls};
 use crate::models::{CallSetting, Person, PhoneCall, User};
 use crate::services::calls::numbers;
 use crate::services::chat_apps::Refusal;
@@ -28,6 +28,7 @@ pub enum Field {
     Allowed,
     Refused,
     Model,
+    Answers,
 }
 
 pub struct Choice<'a> {
@@ -41,6 +42,7 @@ pub struct Choice<'a> {
     pub most_minutes: u32,
     pub most_a_day: u32,
     pub shared: bool,
+    pub answers: bool,
 }
 
 pub async fn saved() -> laravel::Result<Option<CallSetting>> {
@@ -155,11 +157,36 @@ pub async fn choose(login: &Login, choice: Choice<'_>) -> laravel::Result<Result
 
     let encrypted_token = encrypt_string(&keys.token)?;
 
-    match Api::new(keys).can_call().await {
+    match Api::new(keys.clone()).can_call().await {
         Ok(Ok(())) => {}
         Ok(Err(problem)) => return bad(Field::Number, problem),
         Err(Refusal::BadToken) => return bad(Field::Token, "Twilio doesn’t take this account and token."),
         Err(refusal) => return bad(Field::Token, &phone_calls::explain(&refusal)),
+    }
+
+    let api = Api::new(keys);
+    let address = incoming_calls::address(incoming_calls::ROUTE);
+
+    if choice.answers {
+        if line().is_none() {
+            return bad(
+                Field::Answers,
+                "Twilio can’t reach this server. Its address, APP_URL, has to begin with https://.",
+            );
+        }
+
+        if let Err(refusal) = api.answer_at(&address).await {
+            return bad(Field::Answers, &phone_calls::explain(&refusal));
+        }
+    }
+
+    // The number it was before may be another one...
+    let is_left = |before: &&CallSetting| {
+        before.answers && (!choice.answers || before.number != number || before.account != account)
+    };
+
+    if let Some(before) = before.as_ref().filter(is_left) {
+        leave(before).await;
     }
 
     // Nobody can hang up any more once the token for that is gone...
@@ -181,6 +208,7 @@ pub async fn choose(login: &Login, choice: Choice<'_>) -> laravel::Result<Result
                         most_minutes: choice.most_minutes,
                         most_a_day: choice.most_a_day,
                         shared: choice.shared,
+                        answers: choice.answers,
                     })
                     .await?;
                 }
@@ -195,6 +223,7 @@ pub async fn choose(login: &Login, choice: Choice<'_>) -> laravel::Result<Result
                         most_minutes: choice.most_minutes,
                         most_a_day: choice.most_a_day,
                         shared: choice.shared,
+                        answers: choice.answers,
                     })
                     .await?;
                 }
@@ -207,8 +236,27 @@ pub async fn choose(login: &Login, choice: Choice<'_>) -> laravel::Result<Result
     Ok(Ok(()))
 }
 
+/// Have Twilio not ask us about calls to its number any more.
+async fn leave(setting: &CallSetting) {
+    if let Some(api) = setting.open()
+        && let Err(refusal) = api
+            .stop_answering_at(&incoming_calls::address(incoming_calls::ROUTE))
+            .await
+    {
+        // We refuse such calls anyway...
+        tracing::warn!(
+            why = phone_calls::explain(&refusal),
+            "Twilio still sends calls to a number here"
+        );
+    }
+}
+
 /// Turn it off, and forget the token. Calls that are going on end first.
 pub async fn turn_off() -> laravel::Result<()> {
+    if let Some(setting) = saved().await?.filter(|setting| setting.answers) {
+        leave(&setting).await;
+    }
+
     phone_calls::hang_up_all().await?;
 
     CallSetting::query().delete().await?;

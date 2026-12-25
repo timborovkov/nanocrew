@@ -2,6 +2,8 @@ import { Head, router, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
+import CallNano from '@/components/CallNano';
+import type { Phone } from '@/components/CallNano';
 import Choice from '@/components/Choice';
 import ConfirmButton from '@/components/ConfirmButton';
 import { SecretField } from '@/components/connections/SecretFields';
@@ -20,11 +22,17 @@ interface Setting {
     most_minutes: number;
     most_a_day: number;
     shared: boolean;
+    /** Whether people can call their nanos on the number. */
+    answers: boolean;
 }
 
 interface Props {
     /** Whether the nanos of whoever is looking can call people. */
     is_on: boolean;
+    /** The number to call a nano on, if that's possible. */
+    answers_on: string | null;
+    /** The phone they call from, if they said so. */
+    phone: Phone | null;
     /** Only for whoever can change it. */
     current: Setting | null;
     models: { id: string; name: string }[];
@@ -37,34 +45,39 @@ export default function Calls({
     manages,
     is_on: isOn,
     can_be_reached: isReachable,
+    answers_on: number,
+    phone,
     ...rest
 }: Props) {
     return (
-        <section aria-labelledby="calls">
+        <>
             <Head title="Calls" />
-            <h2 id="calls" className="mb-1 text-heading3 font-medium">
-                Calls
-            </h2>
-            <p className="mb-4 text-body text-muted-foreground">
-                A nano can phone someone for you, such as a restaurant or a hotline. It asks you
-                before every call and says that it’s an AI. You read along, answer its questions and
-                can hang up. It takes a number at Twilio and a voice model from OpenRouter, and you
-                pay both by the minute.
-            </p>
-            {!manages && (
-                <p className="text-body">
-                    {isOn ? 'Your nanos can call people.' : 'Calls are off for your nanos.'} Whoever
-                    installed Nanocrew can change this.
+            {number && <CallNano number={number} phone={phone} />}
+            <section aria-labelledby="calls">
+                <h2 id="calls" className="mb-1 text-heading3 font-medium">
+                    Calls
+                </h2>
+                <p className="mb-4 text-body text-muted-foreground">
+                    A nano can phone someone for you, such as a restaurant or a hotline. It asks you
+                    before every call and says that it’s an AI. You read along, answer its questions
+                    and can hang up. It takes a number at Twilio and a voice model from OpenRouter,
+                    and you pay both by the minute.
                 </p>
-            )}
-            {manages && !isReachable && (
-                <p className="mb-4 rounded-xl border px-4 py-3 text-body">
-                    Twilio can’t reach this server yet. Its address, APP_URL, has to begin with
-                    https:// and work from the internet.
-                </p>
-            )}
-            {manages && <CallForm {...rest} />}
-        </section>
+                {!manages && (
+                    <p className="text-body">
+                        {isOn ? 'Your nanos can call people.' : 'Calls are off for your nanos.'}{' '}
+                        Whoever installed Nanocrew can change this.
+                    </p>
+                )}
+                {manages && !isReachable && (
+                    <p className="mb-4 rounded-xl border px-4 py-3 text-body">
+                        Twilio can’t reach this server yet. Its address, APP_URL, has to begin with
+                        https:// and work from the internet.
+                    </p>
+                )}
+                {manages && <CallForm {...rest} />}
+            </section>
+        </>
     );
 }
 
@@ -77,6 +90,7 @@ const NEW: Setting = {
     most_minutes: 15,
     most_a_day: 10,
     shared: false,
+    answers: false,
 };
 
 function CallForm({ current, models }: Pick<Props, 'current' | 'models'>) {
@@ -284,6 +298,17 @@ function LimitFields({ values, errors, onChange }: FieldsProps) {
                 checked={values.shared}
                 onChange={(shared) => onChange({ shared })}
             />
+            <SwitchField
+                label="People can call their nanos on this number"
+                hint="Nanocrew then tells Twilio to send its calls here, in place of what’s set up there. Everyone needs a code of their own, and you pay Twilio for the minutes."
+                checked={values.answers}
+                onChange={(answers) => onChange({ answers })}
+            />
+            {errors.answers && (
+                <p role="alert" className="text-body-sm text-destructive">
+                    {errors.answers}
+                </p>
+            )}
         </>
     );
 }

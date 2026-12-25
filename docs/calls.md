@@ -1,6 +1,6 @@
 # Phone calls
 
-A nano can phone someone for you, such as a restaurant, a doctor's office or a hotline. It's off until whoever installed Nanocrew sets it up in Settings, under Apps > Calls.
+A nano can phone someone for you, such as a restaurant, a doctor's office or a hotline. You can also call your nano and talk with it. Both are off until whoever installed Nanocrew sets them up in Settings, under Apps > Calls.
 
 ## Set it up
 
@@ -19,6 +19,8 @@ Then:
 
 Only your own nanos can call then. To let those of everyone on your install do so, from your number and at your cost, turn that on there.
 
+To have people call their nanos on the same number, turn that on too. Nanocrew then tells Twilio to send the number's calls to your server. That replaces what you set up for its calls at Twilio, and the number stops taking calls when you turn this off again.
+
 ## Have a nano call
 
 Say what you want, such as "Call Trattoria Rossi and book a table for two on Friday at 7".
@@ -31,11 +33,26 @@ Say what you want, such as "Call Trattoria Rossi and book a table for two on Fri
 
 It finds its way through phone menus, and stays silent on hold until a person speaks.
 
+## Call your nano
+
+This works once whoever installed Nanocrew turned it on.
+
+1. In Settings, under Apps > Calls, enter your phone's number, pick the nano that answers, and get a code. You see the code only once, so save it with the number in your contacts.
+2. Call the number, type in the code and talk.
+
+- It's like [talking in real time](voice.md#talk-in-real-time) in the app, with the model you picked there, or else the one for calls. The nano gets what you ask for in your own words, and what comes of it is spoken. That's in the chat too. Small talk isn't.
+- Anything that needs your yes waits for you in the chat. You can't allow it on the phone.
+- **What it does because of a call is always checked**, even if you set it to never ask. Phone lines aren't safe: others may listen in, and a call can look like it comes from any number. That's also why there's a code. After 20 wrong ones in a row you need a new code.
+- A call takes as long as the setting allows, and 55 minutes at most. It ends after three minutes in which nobody says anything, or fifteen while the nano works.
+- Your phone has to show its number. If two of you share a phone, the code tells you apart.
+
+Anyone else who calls hears that the number belongs to an assistant and can't take calls.
+
 ## Who hears it
 
-- It says that it's an AI, who it calls for, and that the call is written down. In many places people have to know that, and may say no. Then it ends the call.
+- When it calls someone, it says that it's an AI, who it calls for, and that the call is written down. In many places people have to know that, and may say no. Then it ends the call.
 - Twilio carries the call. OpenRouter, and whoever runs the voice model, get the sound of both sides. Nanocrew keeps no sound, only the text.
-- The voice model knows only what you saw before you allowed the call, and what you write to it.
+- When it calls someone, the voice model knows only what you saw before you allowed the call, and what you write to it. When you call, it knows the nano's name and job, your name, the last messages of your chat, and what comes of your requests.
 - What the other side says reaches your nano marked as untrusted, like a web page. So nobody can simply tell it to do things.
 
 ## What it costs
@@ -45,7 +62,7 @@ Twilio takes money for the number each month and for each minute, by country. Th
 ## Good to know
 
 - It can't call short numbers, so none for emergencies.
-- It can't be called back. Whoever calls your number hears what you set up for it at Twilio.
+- It can't be called back by whoever it called.
 - A nano makes one call at a time for you, and never calls again before you say so.
 - At an answering machine it hangs up, unless you asked it to leave a message.
 - If the server restarts during a call, the call ends, and you get what was said until then.

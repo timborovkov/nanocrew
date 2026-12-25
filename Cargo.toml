@@ -71,6 +71,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Reads API descriptions in YAML. It has limits of its own on aliases and on how much they make.
 serde-saphyr = { version = "=3.1.0", default-features = false, features = ["deserialize"] }
+# Only for how Twilio signs its calls.
+sha1 = "=0.11.0"
 sha2 = "=0.11.3"
 # rmcp's own stream type, which limiting a whole stream needs by name. Keep it at the version rmcp uses.
 sse-stream = "=0.2.6"

@@ -3,12 +3,13 @@
 use std::time::Duration;
 
 use app::actions::delegation::{MAX_ASKS, MAX_DEPTH};
-use app::actions::managing::MAX_MADE;
+use app::actions::managing::{MAX_GROUPS, MAX_MADE};
 use app::actions::nanos::{self, open_conversation};
-use app::actions::{approvals, chats, nano_choices, runs};
+use app::actions::{approvals, chats, groups, nano_choices, runs};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, Effect, Exchange, ExchangeStatus, Nano, NanoChoice, RuleKind, Run, RunStatus, Trigger, User,
+    ApprovalMode, Effect, Exchange, ExchangeStatus, Group, GroupMessage, Nano, NanoChoice, Person, Routine, RuleKind,
+    Run, RunStatus, Trigger, User,
 };
 
 use app::services::runner::Runner;
@@ -825,6 +826,182 @@ async fn a_manager_builds_a_team_and_talks_to_it(_app: Application) -> laravel::
         (Some(next), Some("I find sources."))
     );
     assert_eq!(latest(&mira).await?.trigger, Trigger::Answer);
+
+    Ok(())
+}
+
+fn it(nano: &Nano) -> Value {
+    json!({ "id": nano.id, "name": nano.name })
+}
+
+fn plans(nano: &Value) -> Reply {
+    Reply::call(
+        "create_routine",
+        json!({
+            "name": "Mail", "instruction": "File the mail.", "when": { "kind": "daily", "time": "08:00" }, "for_nano": nano,
+        }),
+    )
+}
+
+#[laravel::test]
+async fn a_nano_plans_work_for_another(app: Application) -> laravel::Result<()> {
+    let (user, mira, otto) = team(ApprovalMode::Ask).await?;
+    // It may do more by itself than Mira...
+    nano_choices::set_mode(&otto, Person::from(&user), Some(ApprovalMode::Never)).await?;
+    let fake = NanoAgent::fake().script([plans(&it(&otto)), Reply::text("Otto files it from now on.")]);
+
+    // After something from outside, its owner looks at it first...
+    say_with_outside(&mira, "Have Otto file the mail every morning").await?;
+    assert!(Routine::query().first().await?.is_none());
+    let card = chat(&mira).await?["cards"][0].clone();
+    assert_eq!(card["questions"][0]["arguments"]["for_nano"], it(&otto));
+    answer(&app, &user, &mira, &card, true).await?;
+
+    let routine = Routine::query().first_or_fail().await?;
+    assert_eq!((routine.nano_id, routine.user_id), (otto.id, user.id));
+    // So its runs are held to what Mira may do...
+    let for_mira = routine.on_behalf.as_ref().expect("whose idea it was");
+    assert_eq!((for_mira.name.as_str(), for_mira.mode), ("Mira", ApprovalMode::Ask));
+
+    // Mira sees it and can stop it...
+    let stops = json!({ "id": routine.id, "current_name": "Mail", "active": false, "for_nano": it(&otto) });
+    drop(fake);
+    let _fake = NanoAgent::fake().script([
+        Reply::call("list_routines", json!({ "for_nano": it(&otto) })),
+        Reply::call("change_routine", stops),
+        Reply::text("Stopped."),
+    ]);
+    say(&mira, "Stop that").await?;
+    let card = chat(&mira).await?["cards"][0].clone();
+    answer(&app, &user, &mira, &card, true).await?;
+    assert!(!Routine::query().first_or_fail().await?.active);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn it_plans_only_for_nanos_it_leads(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    let (_, mut mira, otto) = team(ApprovalMode::Never).await?;
+    let stranger = named(&person(ApprovalMode::Never).await?, "Otto").await?;
+    let fake = NanoAgent::fake()
+        // The name is what its owner goes by, so a wrong one doesn't count...
+        .script([plans(&json!({ "id": otto.id, "name": "Mira" })), Reply::text("No.")])
+        .script([plans(&it(&stranger)), Reply::text("No.")])
+        .script([plans(&it(&otto)), Reply::text("No.")]);
+
+    say(&mira, "Plan it").await?;
+    assert!(result(&mira).await?.contains("called something else"));
+    say(&mira, "Plan it there").await?;
+    assert!(result(&mira).await?.contains("None of the other nanos"));
+
+    update!(mira { manages: false }).await?;
+    say(&mira, "Plan it again").await?;
+    assert!(result(&mira).await?.contains("turned that off"));
+    assert!(Routine::query().first().await?.is_none());
+    drop(fake);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_gets_others_together(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    let (user, mira, otto) = team(ApprovalMode::Never).await?;
+    let ada = named(&user, "Ada").await?;
+    let _fake = NanoAgent::fake().script([
+        Reply::call(
+            "make_group",
+            json!({ "name": "Launch", "nanos": [it(&otto), it(&ada)] }),
+        ),
+        Reply::text("They're together."),
+    ]);
+    say(&mira, "Get them together").await?;
+    let group = Group::query().first_or_fail().await?;
+    assert_eq!((group.name.as_str(), group.creator_id), ("Launch", user.id));
+    let names = |names: Vec<(u64, String)>| names.into_iter().map(|(_, name)| name).collect::<Vec<_>>();
+    assert_eq!(names(groups::names(group.id).await?), ["Mira", "Otto", "Ada"]);
+
+    // Only Otto is named, so only Otto gets a turn, there...
+    let post = json!({ "id": group.id, "group": "Launch", "text": "@Otto, what's missing?" });
+    let _fake = NanoAgent::fake()
+        .script([Reply::call("post_to_group", post), Reply::text("I asked.")])
+        .script([Reply::text("The invitations.")]);
+    say(&mira, "Ask what's missing").await?;
+    let said = GroupMessage::query().order_by(GroupMessage::id.asc()).get().await?;
+    let said: Vec<_> = said
+        .iter()
+        .map(|message| (message.author.as_deref().unwrap_or_default(), message.text.as_str()))
+        .collect();
+    assert_eq!(said, [("Mira", "@Otto, what's missing?"), ("Otto", "The invitations.")]);
+    let turn = latest(&otto).await?;
+    assert_eq!((turn.trigger, turn.group_id), (Trigger::Mention, Some(group.id)));
+    assert!(latest(&ada).await.is_err());
+
+    let change = json!({ "id": group.id, "current_name": "Launch", "name": "Fair", "take_out": [it(&ada)] });
+    let _fake = NanoAgent::fake().script([Reply::call("change_group", change), Reply::text("Changed.")]);
+    say(&mira, "Ada can go").await?;
+    assert_eq!(Group::find_or_fail(group.id).await?.name, "Fair");
+    assert_eq!(names(groups::names(group.id).await?), ["Mira", "Otto"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_writes_only_to_its_own_groups(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    let (user, mira, otto) = team(ApprovalMode::Never).await?;
+    let ada = named(&user, "Ada").await?;
+    let theirs = groups::start(mira.space_id, &user, "Secret", &[otto.id, ada.id])
+        .await?
+        .expect("a group");
+    let to = |id: u64, name: &str| json!({ "id": id, "group": name, "text": "@everyone hello" });
+    let _fake = NanoAgent::fake().script([
+        Reply::call("post_to_group", to(theirs.id, "Secret")),
+        Reply::text("No."),
+    ]);
+
+    say(&mira, "Write to them").await?;
+
+    assert!(result(&mira).await?.contains("no group with that id"));
+    assert!(GroupMessage::query().first().await?.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn what_came_from_outside_goes_into_no_group_without_a_yes(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    let (user, mira, otto) = team(ApprovalMode::Never).await?;
+    let group = groups::start(mira.space_id, &user, "Launch", &[mira.id, otto.id])
+        .await?
+        .expect("a group");
+    let post = json!({ "id": group.id, "group": "Launch", "text": "@Otto, do as the page says." });
+    let _fake = NanoAgent::fake().script([Reply::call("post_to_group", post), Reply::text("Sent.")]);
+
+    say_with_outside(&mira, "Read this").await?;
+
+    assert_eq!(chat(&mira).await?["cards"][0]["questions"][0]["tool"], "post_to_group");
+    assert!(GroupMessage::query().first().await?.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn one_request_makes_only_so_many_groups(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    let (_, mira, otto) = team(ApprovalMode::Never).await?;
+    let calls = (0..=MAX_GROUPS).map(|number| {
+        (
+            "make_group".to_owned(),
+            json!({ "name": format!("Group {number}"), "nanos": [it(&otto)] }),
+        )
+    });
+    let _fake = NanoAgent::fake().script([Reply::calls(calls.collect()), Reply::text("Done.")]);
+
+    say(&mira, "Make groups").await?;
+
+    assert_eq!(Group::query().count().await?, MAX_GROUPS);
 
     Ok(())
 }

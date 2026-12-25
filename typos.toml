@@ -5,6 +5,8 @@ extend-ignore-re = ["[A-Za-z0-9_-]{80,}"]
 [default.extend-words]
 # How passkeys write down a key...
 cose = "cose"
+# How Twilio's IDs for phone numbers begin...
+pn = "pn"
 
 [files]
 extend-exclude = [
