@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 
 import type { Figures } from '@/lib/types';
-import { answers, barAfter, bars, choicesOf, money, spend } from '@/lib/usage';
+import { answers, barAfter, bars, choicesOf, input, money, spend } from '@/lib/usage';
 
 function used(input_tokens: number, more: Partial<Figures> = {}): Figures {
     return {
@@ -12,6 +12,7 @@ function used(input_tokens: number, more: Partial<Figures> = {}): Figures {
         cost: 0,
         plan_value: 0,
         unpriced: 0,
+        seconds: 0,
         ...more,
     };
 }
@@ -22,6 +23,13 @@ test('a cost says when it is incomplete or tiny', () => {
     expect(spend(used(1, { cost: 1.5 }))).toBe('$1.50');
     expect(spend(used(1, { cost: 1.5, unpriced: 2 }))).toBe('$1.50+');
     expect(spend(used(1, { unpriced: 1 }))).toBe('—');
+});
+
+test('speaking counts in minutes', () => {
+    expect(input(used(1200))).toBe('1.2K');
+    expect(input(used(0))).toBe('0');
+    expect(input(used(0, { seconds: 20 }))).toBe('1 min');
+    expect(input(used(0, { seconds: 200 }))).toBe('3 min');
 });
 
 test('a report only answers the choices it was made for', () => {

@@ -1,4 +1,5 @@
 pub mod apps;
+pub mod artifacts;
 pub mod browser;
 pub mod files;
 pub mod lists;

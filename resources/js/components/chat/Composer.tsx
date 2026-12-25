@@ -3,6 +3,7 @@ import { ArrowUpIcon, PlusIcon, SquareIcon } from 'lucide-react';
 import { useId, useRef } from 'react';
 import type { ClipboardEvent, KeyboardEvent, ReactNode, RefObject } from 'react';
 
+import { DictationLine, DictationStatus, MicButton } from '@/components/chat/Dictation';
 import MentionList from '@/components/chat/MentionList';
 import Picks from '@/components/chat/Picks';
 import ReplyChip from '@/components/chat/ReplyChip';
@@ -13,6 +14,7 @@ import { useMention } from '@/lib/mention-box';
 import type { Choice } from '@/lib/mentions';
 import { MAX_TEXT, MESSAGE_BOX } from '@/lib/message';
 import type { MessageForm } from '@/lib/message';
+import { useSpeaking } from '@/lib/speaking';
 
 interface Props {
     name: string;
@@ -37,9 +39,10 @@ export default function Composer({
     working,
     nanos,
     note,
-    message,
+    message: written,
     box,
 }: Props) {
+    const { message, ...speaking } = useSpeaking(chat, name, written, box);
     const { text, picks, answers, sending, problem, canSend, write, add, remove, reply, send } =
         message;
     const label = `Message ${name}`;
@@ -57,6 +60,7 @@ export default function Composer({
             }}
         >
             <Problem text={problem} className="mb-2" />
+            <DictationStatus {...speaking} />
             <p role="status" className="sr-only">
                 {sending && `Sending ${sending}`}
             </p>
@@ -79,6 +83,7 @@ export default function Composer({
                         }}
                     />
                 )}
+                <DictationLine {...speaking} />
                 {picks.length > 0 && <Picks picks={picks} onRemove={remove} />}
                 <div className="flex items-end gap-1">
                     {!nanos && <FileButton onFiles={add} />}
@@ -97,7 +102,6 @@ export default function Composer({
                         onSelect={mention.onSelect}
                         onBlur={mention.close}
                         onKeyDown={(event) => {
-                            // Escape closes a list before it gives up the reply...
                             if (mention.onKeyDown(event) || skills.onKey(event)) {
                                 return;
                             }
@@ -105,7 +109,7 @@ export default function Composer({
                             if (isSend(event)) {
                                 event.preventDefault();
                                 send();
-                            } else if (answers && isCancel(event)) {
+                            } else if (answers && !speaking.isListening && isCancel(event)) {
                                 event.preventDefault();
                                 reply(undefined);
                             }
@@ -120,6 +124,7 @@ export default function Composer({
                         }}
                         className="field-sizing-content max-h-52 min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base/5 outline-none placeholder:text-muted-foreground md:text-body pointer-coarse:min-h-10 pointer-coarse:py-2.5"
                     />
+                    <MicButton {...speaking} />
                     {working && <StopButton name={name} chat={chat} />}
                     <Button
                         type="submit"

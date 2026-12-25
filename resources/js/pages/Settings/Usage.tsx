@@ -89,7 +89,11 @@ function Report({ usage }: { usage: UsageReport }) {
             />
             <UsageTable
                 heading="Nano"
-                rows={nanos.map((nano) => ({ key: nano.id, name: nano.name, figures: nano }))}
+                rows={nanos.map((nano) => ({
+                    key: nano.id ?? 'dictation',
+                    name: nano.name,
+                    figures: nano,
+                }))}
             />
         </>
     );

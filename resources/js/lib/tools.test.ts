@@ -61,6 +61,30 @@ describe('describeTool', () => {
         );
     });
 
+    test('what goes into an artifact is all there while someone decides about it', () => {
+        const call = { id: 4, title: 'New', edits: [{ find: 'a\nb', replace: 'c\u202Ed' }] };
+        const change = use('change_artifact', { ...call, edits: [{ find: 3, replace: 3 }] });
+        const asked = describeTool(change, [], { arguments: call, artifact: 'Offer' });
+
+        expect(asked.title).toBe('Change “Offer”: New');
+        expect(asked.input).toStartWith('- a\n- b\n+ c');
+        expect(asked.input).not.toContain('\u202E');
+        expect(describeTool(change).input).toBeUndefined();
+
+        const made = { title: 'Total', kind: 'code', language: 'python', source: 'a = 1' };
+        const make = use('make_artifact', { ...made, source: 5 });
+
+        expect(describeTool(make, [], { arguments: made }).input).toBe(
+            'language: python\nsource: a = 1',
+        );
+        expect(describeTool(use('make_artifact', { kind: 'constructor' })).title).toBe(
+            'Make an artifact',
+        );
+        expect(describeTool(use('change_page', { id: 4 }), [], { artifact: 'Costs' }).title).toBe(
+            'Change the page “Costs”',
+        );
+    });
+
     test('names the language of what is written and read', () => {
         expect(describeTool(use('write_file', { path: 'a.py', content: 'x' })).inputLanguage).toBe(
             'py',
@@ -245,7 +269,14 @@ describe('describeTool', () => {
             'Change a page',
         );
         expect(describeTool(use('look_at_page', { id: 1 }, { title: 'Tea' })).title).toBe(
-            'Read the page “Tea”',
+            'Read “Tea”',
+        );
+        expect(
+            describeTool(use('make_artifact', { title: 'Tea\u202E', kind: 'drawing', source: 90 }))
+                .title,
+        ).toBe('Make a drawing: Tea⟨U+202E⟩');
+        expect(describeTool(use('change_artifact', { id: 1, revision: 2 })).title).toBe(
+            'Change an artifact',
         );
         expect(
             describeTool(

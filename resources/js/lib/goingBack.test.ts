@@ -1,8 +1,28 @@
-import { expect, test } from 'bun:test';
+import { expect, onTestFinished, test } from 'bun:test';
 
 import { fakeBrowser } from '@/lib/browser.fake';
+import { learnPlace, startDictation } from '@/lib/dictation';
 import { guardGoingBack, isForSomeoneElse, isMixed, isNewHere } from '@/lib/goingBack';
+import { fakeMicrophone } from '@/lib/microphone.fake';
 import { isSharing, receive, sharesAreFor } from '@/lib/share';
+import type { Voice } from '@/lib/types';
+
+const SPEAKS: Voice = {
+    listens: 'model',
+    listener: {
+        id: 'openai',
+        provider: 'open_ai',
+        label: 'OpenAI',
+        is_elsewhere: false,
+        model: 'gpt-transcribe',
+        name: 'GPT Transcribe',
+        connection_id: 1,
+        picked: false,
+    },
+    gone: null,
+    told: true,
+    sends_at_once: false,
+};
 
 const entry = (userId?: number | null) => ({
     page: { props: userId === undefined ? {} : { userId } },
@@ -88,4 +108,49 @@ test('what was shared is gone before a page of anyone else is shown', () => {
         sharesAreFor('');
         browser.close();
     }
+});
+
+// It's the last one, because nothing counts any more on a page that's on its way out.
+test('nobody goes on listening behind a page that is on its way out', async () => {
+    const browser = fakeMicrophone();
+    const order: string[] = [];
+    const onPage = {
+        addEventListener: () => undefined,
+        createElement: () => ({}),
+        querySelector: () => null,
+        body: { style: {} },
+        documentElement: { append: () => undefined },
+    };
+    const document = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    Object.defineProperty(globalThis, 'document', { value: onPage, configurable: true });
+    Object.assign(window, {
+        history: { state: null, replaceState: () => undefined },
+        location: { reload: () => order.push(browser.holdsTab() ? 'held up' : 'loaded') },
+    });
+
+    onTestFinished(() => {
+        browser.remove();
+
+        if (document) {
+            Object.defineProperty(globalThis, 'document', document);
+        } else {
+            Reflect.deleteProperty(globalThis, 'document');
+        }
+    });
+
+    guardGoingBack();
+    learnPlace(1, SPEAKS);
+    startDictation({ chat: '/nanos/1', name: 'Pip', person: 1 }, SPEAKS, {
+        isSecure: true,
+        records: true,
+        recognises: true,
+        isIPhone: false,
+    });
+    await Bun.sleep(1);
+    expect(browser.isListening()).toBe(true);
+
+    window.dispatchEvent(Object.assign(new Event('popstate'), { state: entry(2) }));
+    await Bun.sleep(1);
+    expect(order).toEqual(['loaded']);
+    expect(browser.isListening()).toBe(false);
 });

@@ -136,7 +136,7 @@ export default class Camera {
                     data,
                     theme,
                     await this.view.evaluate<string>(
-                        'getComputedStyle(document.body).backgroundColor',
+                        'getComputedStyle(document.querySelector(".app-screen")).backgroundColor',
                     ),
                     margin,
                 ),

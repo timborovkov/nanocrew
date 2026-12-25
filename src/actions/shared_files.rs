@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use laravel::db::{self, Json};
+use laravel::db::{self, FromRow, Json};
 use laravel::model::{create, update};
 use laravel::time::SignedDuration;
 
@@ -385,6 +385,7 @@ async fn give_to_group(
             group_id: group_id,
             user_id: Some(run.user_id),
             nano_id: Some(nano.id),
+            run_id: Some(run.id),
             author: Some(nano.name.clone()),
             text: text,
             recipients: Vec::<u64>::new(),
@@ -437,12 +438,13 @@ async fn given_for(run: &Run) -> laravel::Result<Vec<SharedFile>> {
         .await
 }
 
-/// Which nano gave the files of these messages in a group, and for which request, by message.
+/// Which nano gave the files of these messages in a group, and for which request, by run.
 pub async fn requests_of(messages: Vec<u64>) -> laravel::Result<HashMap<u64, (u64, String)>> {
     let files = of_messages(messages).await?;
     let ids: Vec<u64> = files.iter().filter_map(|file| file.run_id).collect();
     let runs = Run::query().filter(Run::id.is_in(ids)).get().await?;
-    let requests: HashMap<u64, (u64, String)> = runs
+
+    Ok(runs
         .into_iter()
         .map(|run| {
             let chain = if run.chain.is_empty() {
@@ -453,11 +455,6 @@ pub async fn requests_of(messages: Vec<u64>) -> laravel::Result<HashMap<u64, (u6
 
             (run.id, (run.nano_id, chain))
         })
-        .collect();
-
-    Ok(files
-        .into_iter()
-        .filter_map(|file| Some((file.group_message_id?, requests.get(&file.run_id?)?.clone())))
         .collect())
 }
 
@@ -646,6 +643,13 @@ pub async fn forget_unsent() -> laravel::Result<()> {
     Ok(())
 }
 
+/// Which nano wrote a message in a group.
+#[derive(FromRow)]
+struct Giver {
+    id: u64,
+    nano_id: Option<u64>,
+}
+
 /// Stop keeping older files for each nano and group once there are many. Their names stay in the chat, and
 /// so does what's on the nanos' computers. The next sweep removes them from the disk.
 pub async fn forget_old() -> laravel::Result<()> {
@@ -662,9 +666,8 @@ pub async fn forget_old() -> laravel::Result<()> {
             .order_by(Upload::id.desc())
             .get()
             .await?;
-        let run_ids: Vec<u64> = files.iter().map(|file| file.run_id).collect();
         let unread: HashSet<u64> = Run::query()
-            .filter(Run::id.is_in(run_ids))
+            .filter(Run::nano_id.eq(nano_id))
             .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running, RunStatus::Waiting]))
             .pluck(Run::id)
             .await?
@@ -680,37 +683,41 @@ pub async fn forget_old() -> laravel::Result<()> {
         }
     }
 
+    // There can be more files than a query takes values, so none goes by a list of them...
     let given = SharedFile::query()
-        .filter(SharedFile::group_message_id.is_not_null())
         .filter(SharedFile::path.ne(""))
-        .order_by(SharedFile::id.desc())
-        .get()
-        .await?;
-    let ids: Vec<u64> = given.iter().filter_map(|file| file.group_message_id).collect();
-    let messages = GroupMessage::query().filter(GroupMessage::id.is_in(ids)).get().await?;
-    let messages: HashMap<u64, GroupMessage> = messages.into_iter().map(|message| (message.id, message)).collect();
-    let mut groups: HashMap<u64, Vec<(SharedFile, &GroupMessage)>> = HashMap::new();
+        .select_column(SharedFile::group_message_id);
+    let groups = GroupMessage::query().filter(GroupMessage::id.is_in(given));
+    let groups: HashSet<u64> = groups.pluck(GroupMessage::group_id).await?.into_iter().collect();
 
-    for file in given {
-        if let Some(message) = file.group_message_id.and_then(|id| messages.get(&id)) {
-            groups.entry(message.group_id).or_default().push((file, message));
-        }
-    }
-
-    for (group_id, files) in groups {
+    for group_id in groups {
+        let messages = GroupMessage::query().filter(GroupMessage::group_id.eq(group_id));
+        let givers: Vec<Giver> = db::table("group_messages")
+            .select(["id", "nano_id"])
+            .filter(db::col("group_id").eq(group_id))
+            .get()
+            .await?;
+        let givers: HashMap<u64, Option<u64>> = givers.into_iter().map(|giver| (giver.id, giver.nano_id)).collect();
+        let files = SharedFile::query()
+            .filter(SharedFile::group_message_id.is_in(messages.select_column(GroupMessage::id)))
+            .filter(SharedFile::path.ne(""))
+            .order_by(SharedFile::id.desc())
+            .get()
+            .await?;
         let readers = groups::readers(group_id).await?;
         let waits_since = laravel::now().timestamp() - SignedDuration::from_hours(WAITS_FOR_DAYS * 24);
         // Whoever came later may still read it, but nothing waits for them...
-        let is_unread = |(file, message): &(SharedFile, &GroupMessage)| {
+        let is_unread = |file: &SharedFile| {
+            let message_id = file.group_message_id.unwrap_or_default();
+            let giver = givers.get(&message_id).copied().flatten();
+
             file.created_at > waits_since
                 && readers.iter().any(|reader| {
-                    message.nano_id != Some(reader.nano_id)
-                        && reader.since <= file.created_at
-                        && reader.read < message.id
+                    giver != Some(reader.nano_id) && reader.since <= file.created_at && reader.read < message_id
                 })
         };
 
-        for (mut file, _) in past(files, STAYS, |(file, _)| file.size, is_unread) {
+        for mut file in past(files, STAYS, |file| file.size, is_unread) {
             db::transaction(async |_tx| {
                 deliveries::forget_image(&file.path).await?;
                 update!(file { path: "" }).await

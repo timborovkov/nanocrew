@@ -13,7 +13,7 @@ import { resumeSharing } from '@/lib/share';
 import { tabTitle } from '@/lib/titles';
 import { watchVersion } from '@/lib/updates';
 import { guardTyping } from '@/lib/use-stay';
-import { showsWhatComes } from '@/lib/visiting';
+import { visitOptions } from '@/lib/visiting';
 import { isForMembers, startWorker } from '@/lib/worker';
 
 readRefusals();
@@ -33,12 +33,7 @@ if (guardGoingBack()) {
         serverHead: true,
         title: (title, page) => tabTitle(title, page.url),
         progress: { color: 'var(--foreground)' },
-        defaults: {
-            visitOptions: (href, { method = 'get' }) => ({
-                // Where the page itself shows what's coming, a bar on top would say it twice...
-                showProgress: method !== 'get' || !showsWhatComes(href),
-            }),
-        },
+        defaults: { visitOptions },
         layout: (name) => {
             const alone = ['Error', 'Invite', 'Pages/Shared'];
 
