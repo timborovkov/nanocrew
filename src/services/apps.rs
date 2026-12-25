@@ -388,6 +388,79 @@ pub static APPS: &[App] = &[
     )
     .also(&["analytics"]),
     App::new(
+        "railway",
+        "Railway",
+        Category::Development,
+        "Deploy and look after your projects, and read their logs.",
+        "https://mcp.railway.com/",
+    )
+    // It can start what's billed, and take down what's live. These only look...
+    .costs_except(&[
+        "whoami",
+        "list-projects",
+        "list-services",
+        "list-deployments",
+        "list-domains",
+        "get-status",
+        "environment-status",
+        "describe-environment",
+        "describe-service",
+        "search-docs",
+        "fetch-docs",
+    ])
+    .also(&["hosting", "deploy", "logs"]),
+    App::new(
+        "render",
+        "Render",
+        Category::Development,
+        "Deploy and look after your services, and read their logs.",
+        "https://mcp.render.com/mcp",
+    )
+    .with_token_from("https://dashboard.render.com/u/settings?add-api-key")
+    .costs_except(&[])
+    .also(&["hosting", "deploy", "logs"]),
+    App::new(
+        "digitalocean",
+        "DigitalOcean",
+        Category::Development,
+        "Manage apps, Droplets, databases and other parts of your account.",
+        "https://mcp.digitalocean.com/mcp",
+    )
+    .costs_except(&[])
+    .also(&["hosting", "deploy", "droplets", "servers"]),
+    App::new(
+        "netlify",
+        "Netlify",
+        Category::Development,
+        "Deploy and manage your sites.",
+        "https://mcp.netlify.com/mcp",
+    )
+    .also(&["hosting", "deploy", "website"]),
+    App::new(
+        "planetscale",
+        "PlanetScale",
+        Category::Development,
+        "Look into and query your databases.",
+        "https://mcp.pscale.dev/mcp/planetscale",
+    )
+    .also(&["mysql", "postgres", "database"]),
+    App::new(
+        "prisma",
+        "Prisma",
+        Category::Development,
+        "Manage and query Prisma Postgres databases.",
+        "https://mcp.prisma.io/mcp",
+    )
+    .also(&["postgres", "database"]),
+    App::new(
+        "grafana",
+        "Grafana Cloud",
+        Category::Development,
+        "Look into dashboards, metrics, logs and alerts.",
+        "https://mcp.grafana.com/mcp",
+    )
+    .also(&["grafana", "metrics", "logs", "alerts"]),
+    App::new(
         "wix",
         "Wix",
         Category::Development,
@@ -579,6 +652,27 @@ mod tests {
             for tool in ["post_v1_run", "monid_balance"] {
                 assert!(is_costly(address, tool), "{address} {tool}");
             }
+        }
+    }
+
+    #[test]
+    fn what_can_start_a_server_costs_money() {
+        let railway = named("railway")[0].address;
+
+        for tool in [
+            "create-service",
+            "redeploy",
+            "set-variables",
+            "delete-service",
+            "a-new-one",
+        ] {
+            assert!(is_costly(railway, tool), "{tool}");
+        }
+
+        assert!(!is_costly(railway, "list-projects"));
+
+        for app in ["render", "digitalocean"] {
+            assert!(is_costly(named(app)[0].address, "list_services"), "{app}");
         }
     }
 

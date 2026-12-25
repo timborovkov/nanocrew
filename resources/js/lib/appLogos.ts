@@ -27,6 +27,13 @@ const LOGOS = new Set([
     'neon',
     'cloudflare',
     'posthog',
+    'railway',
+    'render',
+    'digitalocean',
+    'netlify',
+    'planetscale',
+    'prisma',
+    'grafana',
     'wix',
     'hugging-face',
 ]);
