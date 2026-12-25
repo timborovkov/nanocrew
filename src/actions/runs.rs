@@ -325,18 +325,23 @@ pub async fn answer(
     let answered = record_answer(nano, person, message_id, calls, answer).await?;
 
     if answered {
-        // Other pages show the rules too...
-        if answer == Answer::Always {
-            connections::tell(person).await?;
-        }
-
-        start(nano).await?;
+        go_on(nano, person, answer).await?;
     }
 
     Ok(answered)
 }
 
-/// The part of `answer` that belongs in a transaction. Call `start` once that's done.
+/// The rest of `answer`, once what it saved is there.
+pub async fn go_on(nano: &Nano, person: Person, answer: Answer) -> laravel::Result<()> {
+    // Other pages show the rules too...
+    if answer == Answer::Always {
+        connections::tell(person).await?;
+    }
+
+    start(nano).await
+}
+
+/// The part of `answer` that belongs in a transaction. Call `go_on` once that's done.
 pub async fn record_answer(
     nano: &Nano,
     person: Person,

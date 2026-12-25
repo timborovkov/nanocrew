@@ -5,6 +5,7 @@ use laravel::model::{create, update};
 use laravel::time::SignedDuration;
 use serde_json::json;
 
+use crate::actions::devices::Login;
 use crate::models::{ChatId, Nano, Person, PushKey, PushMessage, PushSubscription, User};
 use crate::services::feed::Feed;
 use crate::services::push::{Keys, MOST_BYTES, Recipient, Sent};
@@ -72,36 +73,41 @@ pub async fn devices(user_id: u64) -> laravel::Result<Vec<PushSubscription>> {
 
 /// Send someone's notifications to a browser. If it belonged to someone else, it's theirs now, because
 /// they're the one signed in there.
-pub async fn subscribe(user: &User, from: &Subscriber<'_>) -> laravel::Result<Result<u64, &'static str>> {
+pub async fn subscribe(
+    user: &User,
+    login: &Login,
+    from: &Subscriber<'_>,
+) -> laravel::Result<Result<u64, &'static str>> {
     if let Err(problem) = Recipient::parse(from.endpoint, from.key, from.auth) {
         return Ok(Err(problem));
     }
 
-    let id = db::transaction(async |_tx| {
-        PushSubscription::query()
-            .filter(PushSubscription::endpoint.eq(from.endpoint.to_owned()))
-            .delete()
+    let id = login
+        .transaction(async || {
+            PushSubscription::query()
+                .filter(PushSubscription::endpoint.eq(from.endpoint.to_owned()))
+                .delete()
+                .await?;
+
+            let devices = devices(user.id).await?;
+            let extra = (devices.len() + 1).saturating_sub(MAX_DEVICES);
+
+            for oldest in devices.into_iter().take(extra) {
+                oldest.delete().await?;
+            }
+
+            let subscription = create!(PushSubscription {
+                user_id: user.id,
+                endpoint: from.endpoint,
+                public_key: from.key,
+                encrypted_auth: encrypt_string(from.auth)?,
+                device: from.device,
+            })
             .await?;
 
-        let devices = devices(user.id).await?;
-        let extra = (devices.len() + 1).saturating_sub(MAX_DEVICES);
-
-        for oldest in devices.into_iter().take(extra) {
-            oldest.delete().await?;
-        }
-
-        let subscription = create!(PushSubscription {
-            user_id: user.id,
-            endpoint: from.endpoint,
-            public_key: from.key,
-            encrypted_auth: encrypt_string(from.auth)?,
-            device: from.device,
+            Ok(subscription.id)
         })
         .await?;
-
-        Ok(subscription.id)
-    })
-    .await?;
 
     laravel::resolve::<Feed>().await?.person_changed(user);
 

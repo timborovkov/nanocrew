@@ -1,5 +1,6 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::task;
 use laravel::validation::{Sometimes, invalid};
 
@@ -160,6 +161,7 @@ pub async fn show(
 pub async fn update(
     Authenticated(user): Authenticated<User>,
     nano: Nano,
+    session: Session,
     feed: Inject<Feed>,
     Valid(input): Valid<EditNano>,
 ) -> laravel::Result<Redirect> {
@@ -191,7 +193,9 @@ pub async fn update(
     }
 
     if let Some(mode) = input.approval_mode.present() {
-        actions::nano_choices::set_mode(&nano, &user, *mode).await?;
+        actions::devices::Login::of(&session)
+            .transaction(async || actions::nano_choices::set_mode(&nano, &user, *mode).await)
+            .await?;
     }
 
     if let Some(notify) = input.notify.present() {

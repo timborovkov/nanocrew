@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import {
@@ -40,6 +40,7 @@ export default function ConfirmButton({
     onConfirm,
 }: Props) {
     const [open, setOpen] = useState(false);
+    const cancel = useRef<HTMLButtonElement>(null);
 
     return (
         <AlertDialog open={open} onOpenChange={setOpen}>
@@ -54,13 +55,14 @@ export default function ConfirmButton({
             >
                 {label}
             </AlertDialogTrigger>
-            <AlertDialogContent>
+            {/* Not a link in the text... */}
+            <AlertDialogContent initialFocus={cancel}>
                 <AlertDialogHeader>
                     <AlertDialogTitle className="break-words">{title}</AlertDialogTitle>
                     <AlertDialogDescription>{children}</AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogCancel ref={cancel}>Cancel</AlertDialogCancel>
                     <AlertDialogAction
                         variant={variant === 'destructive' ? 'destructive' : 'default'}
                         onClick={() => {

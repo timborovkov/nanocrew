@@ -6,17 +6,19 @@ use laravel::session::StartSession;
 use crate::actions::sign_ins;
 use crate::http::handlers::{
     apis, approval_rules, approval_settings, approvals, archives, backup_downloads, backups, chatgpt_sign_ins,
-    computer_places, computers, connection_checks, connection_sign_ins, connection_tests, connection_tools,
-    connections, feed, files, group_files, group_messages, group_stops, groups, images, imports, invited_accounts,
-    invites, joins, list_exports, list_imports, lists, memories, messages, model_choices, model_connections, nanos,
-    notifications, old_files, open_spaces, page_links, page_records, page_versions, pages, place_computers,
-    place_files, place_keys, place_tests, push_subscriptions, registrations, restored_records, routine_github,
-    routine_owners, routine_runs, routine_webhooks, routines, screens, screenshots, search_settings, sessions,
-    settings, shared_memories, shares, skill_imports, skill_settings, skill_updates, skill_vouches, skills,
-    space_invites, space_members, spaces, starter_skills, stops, subagent_stops, telegram_accounts, telegram_bots,
-    telegram_codes, timezones, uploads, usage, vouches, watches,
+    computer_places, computers, confirmations, connection_checks, connection_sign_ins, connection_tests,
+    connection_tools, connections, devices, feed, files, group_files, group_messages, group_stops, groups, images,
+    imports, invited_accounts, invites, joins, list_exports, list_imports, lists, memories, messages, model_choices,
+    model_connections, nanos, notifications, old_files, open_spaces, page_links, page_records, page_versions, pages,
+    passkey_logins, passkeys, passwords, place_computers, place_files, place_keys, place_tests, push_subscriptions,
+    registrations, restored_records, routine_github, routine_owners, routine_runs, routine_webhooks, routines, screens,
+    screenshots, search_settings, sessions, settings, shared_memories, shares, skill_imports, skill_settings,
+    skill_updates, skill_vouches, skills, space_invites, space_members, spaces, starter_skills, stops, subagent_stops,
+    telegram_accounts, telegram_bots, telegram_codes, timezones, uploads, usage, vouches, watches,
 };
-use crate::http::middleware::{limit_pictures, limit_visits, refuse_nanos_browser};
+use crate::http::middleware::{
+    limit_challenges, limit_confirmations, limit_pictures, limit_visits, refuse_nanos_browser,
+};
 use crate::services::chatgpt::CALLBACK_PATH;
 
 pub fn routes(route: &mut Router) {
@@ -28,6 +30,12 @@ pub fn routes(route: &mut Router) {
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", sessions::create);
         route.post("/login", sessions::store);
+        route
+            .middleware(Throttle::per_minute(30).bucket("passkey-logins"))
+            .group(|route| {
+                route.post("/login/passkey/challenge", passkey_logins::create);
+                route.post("/login/passkey", passkey_logins::store);
+            });
         route.get("/register", registrations::create);
         route.post("/register", registrations::store);
         route
@@ -209,6 +217,28 @@ pub fn routes(route: &mut Router) {
             .post("/settings/backups/{backup}/download", backup_downloads::store)
             .middleware(Throttle::per_minute(5).bucket("backup-downloads"));
         route.get("/settings/backups/{backup}/download", backup_downloads::show);
+        route.get("/settings/login", passkeys::index);
+        route
+            .post("/settings/login/confirm", confirmations::store)
+            .middleware(limit_confirmations);
+        route
+            .post(
+                "/settings/login/confirm/passkey/challenge",
+                confirmations::create_passkey,
+            )
+            .middleware(limit_challenges);
+        // Without a limit of its own, because nobody can guess what a device signs...
+        route.post("/settings/login/confirm/passkey", confirmations::store_passkey);
+        route
+            .middleware(Throttle::per_minute(30).bucket("passkeys"))
+            .group(|route| {
+                route.post("/settings/passkeys/challenge", passkeys::create);
+                route.post("/settings/passkeys", passkeys::store);
+            });
+        route.patch("/settings/passkeys/{passkey}", passkeys::update);
+        route.delete("/settings/passkeys/{passkey}", passkeys::destroy);
+        route.put("/settings/login/password", passwords::update);
+        route.delete("/settings/login/devices", devices::destroy);
         route.get("/settings/timezone", timezones::show);
         route.put("/settings/timezone", timezones::update);
         route.get("/settings/approvals", approval_settings::index);

@@ -7,6 +7,7 @@ use laravel::time::{Timestamp, ToSpan};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+use crate::actions::devices::Login;
 use crate::actions::{members, spaces};
 use crate::mail::Invitation;
 use crate::models::{Person, Space, SpaceInvite, User};
@@ -44,42 +45,44 @@ pub async fn open_ones(space_id: u64) -> laravel::Result<Vec<Card>> {
 /// Make a link, and give back its ID and token. Nothing if there are too many already.
 pub async fn invite(
     space: &Space,
+    login: &Login,
     by: impl Into<Person>,
     email: Option<String>,
 ) -> laravel::Result<Option<(u64, String)>> {
     let (by, now) = (by.into(), laravel::now().timestamp());
     let token = laravel::str::random(TOKEN_CHARS);
 
-    let saved = db::transaction(async |_tx| {
-        SpaceInvite::query()
-            .filter(SpaceInvite::space_id.eq(space.id))
-            .filter(SpaceInvite::used_at.is_null())
-            .filter(SpaceInvite::expires_at.le(now))
-            .delete()
+    let saved = login
+        .transaction(async || {
+            SpaceInvite::query()
+                .filter(SpaceInvite::space_id.eq(space.id))
+                .filter(SpaceInvite::used_at.is_null())
+                .filter(SpaceInvite::expires_at.le(now))
+                .delete()
+                .await?;
+
+            let open = SpaceInvite::query()
+                .filter(SpaceInvite::space_id.eq(space.id))
+                .filter(SpaceInvite::used_at.is_null())
+                .count()
+                .await?;
+
+            if open >= MAX_OPEN {
+                return Ok(None);
+            }
+
+            let invite = create!(SpaceInvite {
+                space_id: space.id,
+                invited_by: by.id(),
+                token_hash: hash(&token),
+                email: email,
+                expires_at: now + (DAYS * 24).hours(),
+            })
             .await?;
 
-        let open = SpaceInvite::query()
-            .filter(SpaceInvite::space_id.eq(space.id))
-            .filter(SpaceInvite::used_at.is_null())
-            .count()
-            .await?;
-
-        if open >= MAX_OPEN {
-            return Ok(None);
-        }
-
-        let invite = create!(SpaceInvite {
-            space_id: space.id,
-            invited_by: by.id(),
-            token_hash: hash(&token),
-            email: email,
-            expires_at: now + (DAYS * 24).hours(),
+            Ok(Some(invite.id))
         })
         .await?;
-
-        Ok(Some(invite.id))
-    })
-    .await?;
 
     laravel::resolve::<Feed>().await?.space_changed(space.id);
 
