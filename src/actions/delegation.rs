@@ -23,8 +23,8 @@ use crate::services::runner::Runner;
 pub const MAX_DEPTH: u32 = 4;
 
 /// How often nanos can write to each other because of one request from the owner, with or without an
-/// answer. Enough for one that leads a team, and few enough that two can't keep each other going.
-pub const MAX_ASKS: u64 = 40;
+/// answer. Enough for a team that builds something together, and it still ends two that keep each other going.
+pub const MAX_ASKS: u64 = 200;
 
 /// How often nanos can get a turn in a group because another one named them there, for one message from the
 /// owner. Every turn costs something, and two that talk to each other wouldn't stop by themselves.
