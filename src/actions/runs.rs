@@ -27,6 +27,7 @@ use crate::actions::{
 };
 use crate::ai::memory::Shown;
 use crate::ai::nano_agent::ANSWER_TIME;
+use crate::ai::page_pictures::PagePictures;
 use crate::ai::repeats::Repeats;
 use crate::ai::summary::Summarizer;
 use crate::ai::thinking::Thinking;
@@ -40,6 +41,10 @@ use crate::services::sandbox::{Browser, Halt, Sandbox};
 const DRAFT_INTERVAL: Duration = Duration::from_millis(60);
 
 const INTERRUPTED: &str = "The server restarted while you were working. Check what you had finished, then carry on.";
+
+/// What a nano hears once its model turned the pictures of pages down.
+const NO_PICTURES: &str = "Your model can't take the pictures of the pages you just read. Carry on with their text, \
+    and say so if something you need is only in a picture.";
 
 /// What a nano hears when a routine's question has waited too long.
 const NOBODY_ANSWERED: &str = "Nobody answered within 30 minutes, so this wasn't done. Don't ask again now. Say in \
@@ -953,6 +958,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let working_for = working_for(&nano, run, &transcript).await?;
 
     let earlier = history::Slot::default();
+    let pictures = PagePictures::for_model(Arc::clone(&model));
     let team = Team::of(&nano, run).await?;
     let goal = goals::begins(run).await?;
     let in_routine = routine_runs::is_behind(run).await?;
@@ -963,6 +969,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .connected_to(connections.clone())
             .cached_by(model.caching())
             .taking_in(steering(run, progress))
+            .seeing(pictures.clone())
             .continuing(shown.clone(), thinking.clone(), repeats.clone())
             .that_sees(can_see)
             .with_desktop(has_desktop)
@@ -1059,6 +1066,17 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
                 laravel::report(model.explain(error));
 
                 return Ok(so_far.reached_limit(String::new(), Some(NO_ANSWER_AT_LIMIT)));
+            }
+            // They were only ever in the request, so the run goes on from what it has...
+            Err(error) if RunFailure::may_be_its_contents(&error) && pictures.give_up() => {
+                if RunFailure::may_be_an_image(&error) {
+                    model.cannot_see().await?;
+                }
+
+                laravel::report(error);
+                Transcript::load(&nano).await?.settle_interrupted_calls(&nano).await?;
+                prompt = begin().prompt(NO_PICTURES).meta(meta(run, Trigger::Recovery));
+                continue;
             }
             // Read from the provider's own error, before that's turned into words for the owner...
             Err(error) if RunFailure::may_be_an_image(&error) && computers::has_shown(&nano, run.id).await? => {
