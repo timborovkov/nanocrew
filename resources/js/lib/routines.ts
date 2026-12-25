@@ -171,6 +171,19 @@ export const RUN_STATES: Record<RoutineRun['status'], string> = {
     stopped: 'Stopped',
 };
 
+/** How a run went, in a few words. */
+export function howItWent({
+    status,
+    reached_limit: atLimit,
+    quiet,
+}: Pick<RoutineRun, 'status' | 'reached_limit' | 'quiet'>): string {
+    if (atLimit && status === 'completed') {
+        return 'Reached its limit';
+    }
+
+    return quiet ? 'Nothing to report' : RUN_STATES[status];
+}
+
 /** Why an event didn't start a routine. */
 export const SKIPPED: Record<SkippedEvent['reason'], string> = {
     words: 'Has none of its words',

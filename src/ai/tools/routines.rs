@@ -18,7 +18,8 @@ pub async fn create_routine(
     /// A few words your owner will recognise.
     #[validate(min_length = 1, max_length = 80)]
     name: String,
-    /// What to do each time, with everything you need to know then.
+    /// What to do each time, with everything you need to know then. If your owner only wants to hear when
+    /// there's something new, say so here. Then a run that finds nothing disturbs nobody.
     #[validate(min_length = 1, max_length = 10_000)]
     instruction: String,
     /// When it runs, in your owner's timezone: up to 5 schedules, or an empty list for only when your

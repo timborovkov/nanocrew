@@ -40,6 +40,8 @@ Nobody may be watching what a routine started. That's why its questions expire, 
 
 GitHub sends an event once, so it waits while the routine is busy. Whoever calls a webhook can try again, so that is refused with a 409.
 
+A run that nobody asked for may end with `groups::PASS` when there's nothing to report. `routine_runs::settle_down` then sets `runs.quiet`, and `quiet` in the `meta` of its messages. A chat and a nano only get the last few runs of each routine, so without that, a check every hour would push out the one run that found something. Two partial indexes skip quiet runs, because there can be thousands in a row.
+
 ## Approvals
 
 The owner chooses Ask, Auto or Never ask, and rules for single tools and sites. `Standing::decide` puts them together.

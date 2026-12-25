@@ -3,6 +3,8 @@ use laravel::db;
 use laravel::model::{create, update};
 use laravel::time::{SignedDuration, Timestamp};
 
+use crate::actions::groups::{self, PASS};
+use crate::actions::messaging::answers;
 use crate::actions::routines::{self, GAP, zone};
 use crate::actions::webhooks::{MAX_TEXT_BYTES, Sent};
 use crate::actions::{delegation, github_deliveries, runs, spaces};
@@ -185,6 +187,8 @@ pub async fn queue(routine: &Routine, nano: &Nano, cause: Cause<'_>) -> laravel:
         webhook_bytes: sent.map(|sent| sent.bytes),
         webhook_cut: sent.is_some_and(|sent| sent.cut),
         github_event: github_event,
+        // Whoever pressed Run now is waiting for an answer...
+        may_pass: !matches!(cause, Cause::Owner),
         on_schedule: on_schedule,
         planned_by_run: on_schedule && routine.planned_by_run,
     })
@@ -379,6 +383,41 @@ pub async fn wait_again(nano: &Nano) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Whether a run said that there's nothing to report, and made nothing that its owner should see.
+pub async fn has_nothing(run: &Run, nano: &Nano) -> laravel::Result<bool> {
+    let has_passed = answers::last_words(nano, run.id)
+        .await?
+        .is_some_and(|said| groups::is_pass(&said));
+
+    Ok(has_passed && answers::made(nano, run.id, 0).await?.is_empty())
+}
+
+/// Leave a run out of the chat if it had nothing to report. Call it in the transaction that ends the run,
+/// once that's saved. While others still work for it, nobody can say yet.
+pub async fn settle_down(run: &Run, nano: &Nano) -> laravel::Result<()> {
+    let is_done = run.trigger == Trigger::Routine
+        && run.may_pass
+        && !run.reached_limit
+        && !delegation::goes_on(&run.chain).await?;
+
+    if !is_done || !has_nothing(run, nano).await? {
+        return Ok(());
+    }
+
+    let (run_id, conversation_id) = (run.id, nano.conversation_id.as_str());
+
+    db::query!(
+        "UPDATE agent_conversation_messages SET meta = json_set(meta, '$.quiet', json('true'))
+        WHERE conversation_id = {conversation_id} AND json_extract(meta, '$.run_id') = {run_id}"
+    )
+    .update()
+    .await?;
+
+    Run::query().filter(Run::id.eq(run_id)).update().quiet(true).await?;
+
+    Ok(())
+}
+
 /// Count how a routine's run ended. Call it in the transaction that ends the run.
 pub async fn ended(run: &Run, status: RunStatus) -> laravel::Result<()> {
     forget_webhook(run).await?;
@@ -475,6 +514,14 @@ pub async fn told(run: &Run) -> laravel::Result<Option<String>> {
         "\n\nThis is a run of your routine “{name}”, started on {started}. Your owner may not be watching, so \
          don't ask questions. Do what you can, and reply with the result."
     ));
+
+    if run.may_pass {
+        told.push_str(&format!(
+            " If this is about watching for something, and there is nothing, or nothing new since you last told your \
+             owner, reply with exactly {PASS} and nothing else. Then nobody is disturbed. Never do that if you were \
+             asked for something each time, if anything went wrong, or if your owner should know what you did."
+        ));
+    }
 
     if run.written_by_nano {
         told.push_str(

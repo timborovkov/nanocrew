@@ -800,6 +800,8 @@ export interface RoutineRun {
     expired: boolean;
     /** It used all its steps, so there may be work left. */
     reached_limit: boolean;
+    /** It had nothing to report. */
+    quiet: boolean;
     started_at: string;
     webhook: boolean;
     /** What happened on GitHub, if that started it. */

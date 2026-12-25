@@ -416,8 +416,8 @@ async fn said(nano: &Nano, end: u64, limit: u64) -> laravel::Result<Vec<Row>> {
     .await
 }
 
-/// The runs of routines that a nano gets to see, newest first. In a group, it sees none. Once a
-/// routine is gone, only its name is left to tell them apart.
+/// The runs of routines that a nano gets to see, newest first, without those that had nothing to report.
+/// In a group, it sees none. Once a routine is gone, only its name is left to tell them apart.
 ///
 /// It steps from routine to routine in the index, because one with a busy webhook can have a great
 /// many runs. `Transcript::load` does the same.
@@ -440,7 +440,7 @@ pub async fn recent_runs(nano: &Nano) -> laravel::Result<Vec<Run>> {
             SELECT latest.id FROM each CROSS JOIN runs AS latest ON latest.id IN (
                 SELECT id FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine'
                 AND COALESCE(routine_id, routine_name) = each.routine
-                AND (status = 'completed' OR status IN ('failed', 'stopped') AND prompt_saved)
+                AND (status = 'completed' OR status IN ('failed', 'stopped') AND prompt_saved) AND quiet = 0
                 ORDER BY id DESC LIMIT {RUNS_PER_ROUTINE}
             ) ORDER BY latest.id DESC LIMIT {MAX_RUNS}
         ) ORDER BY id DESC"
@@ -480,7 +480,7 @@ async fn what_routines_did(nano: &Nano, end: u64, person: Person) -> laravel::Re
         let reply = rows
             .iter()
             .rfind(|row| row.role == "assistant" && !row.content.trim().is_empty())
-            .filter(|_| run.status == RunStatus::Completed);
+            .filter(|row| run.status == RunStatus::Completed && !groups::is_pass(&row.content));
         let (id, content) = match reply {
             Some(reply) => (reply.id, reply.content.clone()),
             None => (last, cut_short(&run, &rows, person)?),

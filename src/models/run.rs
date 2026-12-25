@@ -55,9 +55,13 @@ pub struct Run {
     pub subagent_id: Option<u64>,
     /// The message in the group that asked for it.
     pub group_message_id: Option<u64>,
-    /// Whether the nano may leave a group's message to the others.
+    /// Whether the nano may answer that it has nothing to say: it can leave a group's message to the others,
+    /// more reports are coming, or nobody asked for this run of a routine.
     #[default]
     pub may_pass: bool,
+    /// It was a routine's, and there was nothing to report.
+    #[default]
+    pub quiet: bool,
     /// The other nano's request this works on.
     pub exchange_id: Option<u64>,
     /// The nano's own request whose answer this brings.

@@ -87,6 +87,12 @@ pub struct Made {
     pub apps: Vec<&'static App>,
 }
 
+impl Made {
+    pub fn is_empty(&self) -> bool {
+        self.pages.is_empty() && self.apps.is_empty()
+    }
+}
+
 /// What a run made after a message.
 pub async fn made(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<Made> {
     let results = returned(nano, run_id, after).await?;

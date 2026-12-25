@@ -7,7 +7,7 @@ use crate::actions::delegation::Errand;
 use crate::actions::mail;
 use crate::actions::messaging::{self, answers, asked};
 use crate::actions::telegram::{accounts, cards, replies};
-use crate::actions::{delegation, nano_choices, previews, push, subagents};
+use crate::actions::{delegation, nano_choices, previews, push, routine_runs, subagents};
 use crate::models::{
     ChatId, Group, GroupMessage, Nano, Notify, Person, Routine, Run, RunStatus, TelegramAccount, Trigger, User,
 };
@@ -164,6 +164,17 @@ async fn nano_done(
             .unwrap_or_default(),
     };
     let reached_limit = run.reached_limit && error.is_none();
+    let is_routine = first.trigger == Trigger::Routine;
+
+    if is_routine
+        && first.may_pass
+        && error.or(note).is_none()
+        && !reached_limit
+        && routine_runs::has_nothing(run, nano).await?
+    {
+        return Ok(());
+    }
+
     let sent_on = match &account {
         Some(account) => {
             reports_to_telegram(first).await? && !came_to.is_empty() && {
@@ -187,8 +198,6 @@ async fn nano_done(
         }
         None => false,
     };
-
-    let is_routine = first.trigger == Trigger::Routine;
 
     if !(is_routine || is_long(first)) || notify(first, nano).await? != Notify::Everything {
         return Ok(());

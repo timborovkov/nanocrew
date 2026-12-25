@@ -4,6 +4,12 @@ A routine is work a nano does by itself. It can have up to five schedules. It ca
 
 `APP_URL` has to be an address the other side can reach. What they send reaches the nano marked as from outside.
 
+## When there's nothing to report
+
+A routine can look often and only speak up when there's something to say. Tell it so in its instruction, such as “Check the site every hour, and only tell me when it's down”. A run that finds nothing then sends no notification and stays out of the chat. The routine's run history still lists it, as **Nothing to report**.
+
+You always hear about a run that failed, reached its limit or made an artifact. When you press the button to run it now, it always answers.
+
 ## Webhook
 
 Anything can start it that can send a `POST` request with the header it shows you, or one signed as on [standardwebhooks.com](https://www.standardwebhooks.com). A request that comes while the routine is still busy is refused with a 409, so the sender can try again.

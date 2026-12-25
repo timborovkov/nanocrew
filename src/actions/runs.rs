@@ -685,6 +685,10 @@ async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> 
             subagents::ended(run, nano, status, &ending).await?
         };
 
+        if status == RunStatus::Completed && error.is_none() {
+            routine_runs::settle_down(run, nano).await?;
+        }
+
         // Last, because by now it's clear which messages this run has answered, and what it led to...
         notices::ended(run, nano, status, error).await?;
 

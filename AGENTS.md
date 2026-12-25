@@ -98,6 +98,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - What a webhook or GitHub sent is only there while its run lasts. Whatever ends a run calls `routine_runs::forget_webhook`, as `finish` does.
 - Only an owner makes the key for a webhook or GitHub (`routines::make_key`). A nano can turn one on, and never gets to see its address or key.
 - Save a routine with its `Author`. Text a nano wrote reaches the model as its own note, never as its owner's message.
+- A run that nobody asked for (`Run::may_pass`) may say `groups::PASS` when there's nothing to report. `routine_runs::settle_down` makes it `quiet`, which keeps it out of the chat, the list of nanos, notices and what its nano sees. Its run history still has it. Never let that hide a failure, a reached limit or something it made.
 - Routine runs get a small, separate share of the chat page and of what the model sees, in `actions::transcripts` and `actions::history`.
 - Work counts as a routine's if one began its chain (`routine_runs::is_behind`), so nanos can't plan for each other without end.
 - Anyone in the space may pause, stop, delete or take over a routine. Only its own person may start or change it, also through the nano.
@@ -181,7 +182,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - A nano only finds a subagent through `subagents::find`, which looks in the chat it was started in and for the same person.
 - Everyone in the space may read a subagent's task and result, and only its person its steps (`subagents::open`, and `PERSONAL_TOOLS` for what the nano looked at). What it writes meanwhile is a step too (`Draft::is_subagents`).
 - A request isn't done while its subagents work. Whatever asks whether something is still busy, such as a routine or another nano that waits for an answer, looks at the whole chain (`delegation::goes_on`).
-- A report may be answered with `groups::PASS` (`Run::may_pass`), which no page, message or list of chats shows. Anything new that shows what a nano said must leave it out too. Only what broke off may be the beginning of one (`groups::may_be_a_pass`), since "NO" can be a whole answer.
+- A report may be answered with `groups::PASS` (`Run::may_pass`), and so may a run of a routine. No page, message or list of chats shows that. Anything new that shows what a nano said must leave it out too. Only what broke off may be the beginning of one (`groups::may_be_a_pass`), since "NO" can be a whole answer.
 - If the last subagent is stopped after such a pass, nothing else would bring the nano back, so it gets one more turn (`subagents::go_on`).
 - Whoever may delete or archive a nano, or take it out of a group, can do that while its subagents work for others, whom they can't stop in the chat. `subagents::make_way` ends those first, once nothing else can refuse it, and `subagents::hold` also keeps the nano then.
 - Their steps go 30 days after their last work (`subagents::forget_old_steps`). The task and the result stay.
