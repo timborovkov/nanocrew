@@ -16,8 +16,7 @@ Each SVG comes in four versions: for light grounds, `-on-dark` for dark ones, an
 
 - Leave room around it, at least a quarter of the mark's height.
 - At small sizes, make the mark 16, 32 or 48 pixels high, so that its edges stay sharp. Below 24 pixels, use it alone.
-- Orange is `#d4532a`, and `#ee7549` on dark. On orange, the logo is white or `#fff8f2`.
-- In the app and in its icons it has the colour of the text instead: `#15171a`, and `#f1f2f4` on dark.
+- It's `#15171a`, and `#f1f2f4` on dark, like the text in the app. `-black` and `-white` are for where only pure black or white will do.
 - Don't redraw it, turn it, or put a face in it. The faces belong to the nanos.
 
 The name is written Nanocrew, with one capital, and `nanocrew` only in commands and code. Its letters are outlines of [Host Grotesk](https://github.com/Element-Type/HostGrotesk) at weight 680. That typeface has the [SIL Open Font License 1.1](https://openfontlicense.org), which allows this.
