@@ -124,6 +124,8 @@ pub struct Run {
     /// It used all the steps a run gets, so there may be work left.
     #[default]
     pub reached_limit: bool,
+    /// What its owner should know about a limit on work between nanos that it ran into.
+    pub limit_note: Option<String>,
     /// How many searches and pages this run asked a service for that costs money.
     #[default]
     pub paid_lookups: u32,
@@ -277,6 +279,48 @@ pub struct Reviewed {
     /// What it would do to a list.
     #[serde(default)]
     pub list: Option<ListChange>,
+    /// What it would do to another nano.
+    #[serde(default)]
+    pub nano: Option<NanoChange>,
+}
+
+/// What a call would do to another nano, as it's shown to whoever says yes to it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NanoChange {
+    /// Empty for a new one.
+    pub nano: Option<u64>,
+    /// What it's called before the change.
+    pub name: String,
+    pub parts: Vec<NanoPart>,
+    /// Why its owner has to answer for this themselves, even on Auto.
+    pub for_owner: Option<String>,
+}
+
+/// One part of a nano that would change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NanoPart {
+    pub what: PartName,
+    /// Empty for a new nano.
+    pub before: Option<String>,
+    pub after: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartName {
+    Name,
+    Role,
+    Instructions,
+    Introduction,
+    Color,
+    Picture,
+    Model,
+}
+
+impl PartName {
+    pub fn is_text(self) -> bool {
+        matches!(self, Self::Name | Self::Role | Self::Instructions | Self::Introduction)
+    }
 }
 
 /// What a call would do to a list, in words. Much of it may be a stranger's.

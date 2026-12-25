@@ -447,14 +447,14 @@ pub async fn latest(nano: &Nano, chat: ChatId) -> laravel::Result<Option<Run>> {
 ///
 /// Messages the nano hasn't read stay in the chat. It reads them when the owner writes again.
 pub async fn stop(nano: &Nano, person: impl Into<Person>) -> laravel::Result<()> {
-    let aftermath = record_stop(nano, person.into()).await?;
+    let aftermath = record_stop(nano, person.into(), None).await?;
 
     end_stopped(nano, aftermath).await
 }
 
 /// The part of `stop` that belongs in a transaction. Give what it returns to `end_stopped` once
-/// that's done.
-pub async fn record_stop(nano: &Nano, person: Person) -> laravel::Result<Aftermath> {
+/// that's done. The `spared` chain goes on, for a nano that stops another one while it works on that.
+pub async fn record_stop(nano: &Nano, person: Person, spared: Option<&str>) -> laravel::Result<Aftermath> {
     db::transaction(async |_tx| {
         // These may have joined a run that a restart put back in the queue...
         steering::let_go_of(nano, person).await?;
@@ -496,7 +496,9 @@ pub async fn record_stop(nano: &Nano, person: Person) -> laravel::Result<Afterma
             })
             .map(|run| run.chain);
 
-        delegation::stop(chains.chain(asked.into_iter().map(|exchange| exchange.chain)).collect()).await
+        let chains = chains.chain(asked.into_iter().map(|exchange| exchange.chain));
+
+        delegation::stop(chains.filter(|chain| spared != Some(chain.as_str())).collect()).await
     })
     .await
 }
@@ -641,7 +643,17 @@ async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> 
         } else {
             status
         };
-        let error = ending.note.as_deref().filter(|_| status != RunStatus::Stopped);
+        let limited = match &latest {
+            Some(run) if ending.note.is_none() && status == RunStatus::Completed && run.subagent_id.is_none() => {
+                delegation::limit_note(run).await?
+            }
+            _ => None,
+        };
+        let error = ending
+            .note
+            .as_deref()
+            .or(limited.as_deref())
+            .filter(|_| status != RunStatus::Stopped);
 
         Run::query()
             .filter(Run::id.eq(run.id))

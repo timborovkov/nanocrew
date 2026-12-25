@@ -22,6 +22,12 @@ What's read once can come back later. So once a nano has read something from out
 
 On Never ask, they aren't. A page could then plant something for later chats and, through shared memory and skills, for your other nanos. Such memories are marked on the Memory page, such routines in their panel, and such skills in Settings, until you keep, edit or delete them.
 
+**Nanos that manage others** can make, change, stop and archive nanos in their own space. That goes by the same mode, with two exceptions: once a nano has read something from outside, you're always asked, also on Never ask, and "Always allow" doesn't cover it.
+
+- A nano can't change when nanos ask, your rules, connections, keys, who is in the space, or itself. It can't delete a nano for good.
+- A nano it makes never asks you less often than it does itself. It gets none of its maker's files, only the connections and skills you share with all your nanos.
+- What a nano wrote into another one's profile doesn't count as your words, until you press Looks right there.
+
 ## The web
 
 - Web pages are written by strangers, and one may try to talk a nano into something. Pages reach the model marked as untrusted, but that isn't a guarantee. So think twice before letting a nano work without asking.

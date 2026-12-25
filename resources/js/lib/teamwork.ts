@@ -17,12 +17,14 @@ export interface ExchangePart {
 
 const BECAME = { open: 'waiting', answered: 'done', stopped: 'stopped', failed: 'failed' };
 
+const WRITES = new Set(['ask_nano', 'tell_nano']);
+
 /** What an entry has of an exchange with another nano, if it has any. */
 export function exchangeIn(entry: Entry, exchanges: Exchange[]): ExchangePart | undefined {
     const find = (id: unknown) => exchanges.find((exchange) => exchange.id === id);
 
     if (entry.kind === 'used') {
-        const sent = entry.tool === 'ask_nano' ? find(outputOf(entry).exchange) : undefined;
+        const sent = WRITES.has(entry.tool) ? find(outputOf(entry).exchange) : undefined;
 
         return (
             sent && {
@@ -31,7 +33,9 @@ export function exchangeIn(entry: Entry, exchanges: Exchange[]): ExchangePart | 
                 nanoId: sent.asked_id,
                 text: sent.request,
                 files: sent.files,
-                status: BECAME[sent.status],
+                // Without an answer to wait for, it was done once it was sent...
+                status:
+                    sent.status === 'open' && !sent.awaits_answer ? 'done' : BECAME[sent.status],
             }
         );
     }

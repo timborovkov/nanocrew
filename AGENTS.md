@@ -130,7 +130,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 
 ### Content from outside
 
-- A tool whose results may hold a stranger's words sets `brings_outside`, and a trigger whose message may has it in `Trigger::brings_outside`. After that, anything lasting (`Reach::Lasts`) needs a check, and no rule skips it. A nano's instructions always go to the owner on Ask and Auto.
+- A tool whose results may hold a stranger's words sets `brings_outside`, and a trigger whose message may has it in `Trigger::brings_outside`. After that, anything lasting (`Reach::Lasts`) needs a check, and no rule skips it. No nano can change its own instructions. Those of another count as managing (`Reach::Manages`), see below.
 - On Never ask, saves run unchecked, but the memory is marked `unchecked` until the owner keeps or edits it. Showing a marked one to a nano brings in outside content too (`Gate::saw_outside`).
 - The mark follows a nano's words to other nanos. Take it with `Mark::of` when one says something to another, save it with the words, and `marks::give` it to the run that reads them. For anything else that passes words on, there's `runs::enqueue_carrying`.
 - The mark always follows within one chain. Beyond that, a chat hands on everything it can still see: what it read itself, always, and what it only heard, for 30 days (`REPEATS_FOR`) from when the words were first read. Every copy keeps that first time (`outside_at`, and `told_at` for tools), and a repeat never renews it, or two nanos would keep each other marked forever.
@@ -170,6 +170,17 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - What comes with a request or an answer is an `Upload` of the run that reads it (with a `folder`). What a group has, or an answer still waits for, is a `SharedFile`. Their `path` is empty once a file is no longer kept, so check that before you use it. Rows only move from `shared_files` to `uploads`, which is why the sweep looks there first.
 - Copying takes a while, so check everything again in the transaction that saves the files: Stop, whoever gets them, the limits and the room.
 - What a nano gives a group is limited for each request, over all runs of its `chain` (`shared_files::given_for`), and `groups::missed` counts it once, so nobody can push out what others said.
+
+- `tell_nano` is an exchange without `awaits_answer`. Nothing comes back, and what the other nano does is work of its own, so nothing waits for it. All other limits and rules are those of a request.
+- `MAX_ASKS`, `MAX_DEPTH` and `MAX_MADE` hold for a whole chain, or nanos could keep each other going for good. Whoever runs into one calls `delegation::reached_limit`, and the person reads it in the chat where the work began.
+
+### Nanos that manage others
+
+- `actions::managing` is the only way a nano touches another one. It looks at everything twice: when it's asked about, and in the transaction that saves it. A new kind of change goes through `prepare`, so both see it.
+- Never let a nano change these: when nanos ask, rules, connections and keys, who may use a nano, `manages`, or itself. Deleting for good is only for people too.
+- Such a call (`Reach::Manages`) goes by the mode, and to the owner in every mode once outside content is in sight. No "Always allow" covers it. A yes is for the exact `NanoChange` on the card.
+- A new nano gets its maker's mode if the account's is looser. New words for a nano that asks less often than its writer go to the owner on Auto too.
+- What a nano wrote about another is never a person's words. `written_by_nano` keeps that, for the prompt and the checking model, until someone presses "Looks right" for the text they saw (`nanos::vouch`).
 
 ### Subagents
 
