@@ -12,7 +12,7 @@ export default function LeftOut({ files }: { files: SkillPreview['left_out'] }) 
             <h3 className="text-body font-medium text-muted-foreground">Left out</h3>
             <ul className="space-y-1 text-body-sm">
                 {files.map(({ path, reason }) => (
-                    <li key={path} className="wrap-anywhere">
+                    <li key={`${path} ${reason}`} className="wrap-anywhere">
                         {reveal(path)} <span className="text-muted-foreground">({reason})</span>
                     </li>
                 ))}

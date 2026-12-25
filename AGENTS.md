@@ -137,6 +137,12 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Known limit: a nano, or a routine in run after run, can repeat outside content each time. Once the original is out of sight, the repeats count as clean. Between nanos they do 30 days after it was first read.
 - What counts as a hidden character is written down twice, in `services/hidden.rs` and `resources/js/lib/reveal.ts`. Change both, and add the case to `tests/fixtures/hidden-characters.json`.
 - A reply goes through `actions::replies`, in a nano's own chat only, since a group's messages are rows of its own (`GroupMessage`). `find` checks that the message is in that chat, `framed` gives it to the model as data, and `runs::enqueue_reply` carries its outside mark, also when the original is long out of sight. Only its own words can pick a skill, never what it quotes.
+- An import from another app (`actions::imports`) is a stranger's file. `services::imports` reads it without following any of it, and takes out hidden characters first and then what looks like a key, so a new field goes through `Cleaner::clean` as well. Say what kind of thing was left out and where, never what it was.
+- Memory, skills and routines from an import stay marked until their owner checked them (`Author::Import`). Every routine starts paused, and nothing in one starts a run, connects anything, or changes a mode or rule. What's said about when a routine runs is never dropped: what can't be a schedule here goes to its list of what's left to do.
+- Only the instructions in an import count as the owner's, so a bot whose instructions the page cut short can only come over once they were opened in full (`NewBot::is_cut_short`, which counts like `startOf` in `lib/imports.ts`).
+- Nothing of an import is kept before someone chose from it. The page sends the files again, and the `fingerprint` has to match what it showed. Each bot is one transaction, and its conversation gets its ID from the import's key, so trying again never makes a nano twice.
+- Only one import is read at a time, and its files are loaded once it's their turn, or those of everyone who waits would fill the memory. Only one is made at a time too (`imports::hold`), or two could make the same nanos.
+- A .zip is only read with `services::zip`, in memory, and every read has a limit.
 
 ### Skills
 
@@ -310,7 +316,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - `src/http/handlers/` — Request handlers organized by resource.
 - `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`).
 - `src/models/` — Database models and factories.
-- `src/actions/` — Spaces, their members and invites, hiring, archiving and retiring nanos, their memory, groups, work between nanos, connecting servers and signing in to them, making and sharing pages, lists, doing runs, Telegram and what other channels share with it, notifications, taking in messages and files, reading chats and transcripts.
+- `src/actions/` — Spaces, their members and invites, hiring, archiving and retiring nanos, their memory, groups, work between nanos, connecting servers and signing in to them, making and sharing pages, lists, doing runs, Telegram and what other channels share with it, notifications, taking in messages and files, importing from other apps, reading chats and transcripts.
 - `src/ai/` — The nano agent, its tools, and the model a run uses.
 - `src/services/` — The Docker sandbox and the places it can be, the runner, the feed, model providers, MCP servers, and APIs.
 - `src/config/` — Application configuration structs.
@@ -319,7 +325,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - `database/migrations/` — Database migrations.
 - `resources/js/pages/` — Inertia React page components.
 - `resources/brand/` — The logo, and the script that makes every icon file from it. Never edit those by hand: change the drawing and run `bun run brand`.
-- `docs/` — Guides for people who run Nanocrew, `architecture.md` for whoever changes it, and pictures in `images/`.
+- `docs/` — Guides for people who run Nanocrew, `architecture.md` for whoever changes it, and pictures in `images/`. Never edit those by hand: `bun run pictures` takes them from the running app.
 - `tests/` — Feature and direct component tests (`#[laravel::test]`).
 
 ## Commands

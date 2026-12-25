@@ -231,8 +231,19 @@ pub struct Unfinished {
 #[allow(dead_code, reason = "not every test file needs it")]
 impl Unfinished {
     /// Send the body, and give back the status.
-    pub async fn finish(mut self) -> u16 {
-        self.server.write_all(self.body.as_bytes()).await.expect("the body");
+    pub async fn finish(self) -> u16 {
+        let body = self.body.clone();
+
+        self.go_on(&body).await
+    }
+
+    /// Send one more piece of a body, and give back the status without ever ending it.
+    pub async fn send_more(self) -> u16 {
+        self.go_on("1\r\n \r\n").await
+    }
+
+    async fn go_on(mut self, rest: &str) -> u16 {
+        self.server.write_all(rest.as_bytes()).await.expect("the body");
         let head = read_head(&mut self.server).await;
 
         head.split(' ')

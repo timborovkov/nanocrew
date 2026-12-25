@@ -137,6 +137,42 @@ pub async fn save(
     Ok(saved)
 }
 
+/// Give a new nano memories from another app, for its owner to read. Returns how many had no room.
+pub async fn bring(nano: &Nano, person: impl Into<Person>, texts: &[&str]) -> laravel::Result<usize> {
+    let person = person.into();
+
+    let left_out = db::transaction(async |_tx| {
+        let mut room = MAX_CHARS.saturating_sub(chars(&own(nano).await?));
+        let mut left_out = 0;
+
+        for text in texts {
+            let Some(rest) = room.checked_sub(text.chars().count()) else {
+                left_out += 1;
+
+                continue;
+            };
+
+            room = rest;
+            create!(Memory {
+                space_id: nano.space_id,
+                writer_id: person.id(),
+                nano_id: Some(nano.id),
+                by_owner: true,
+                unchecked: true,
+                text: *text,
+            })
+            .await?;
+        }
+
+        Ok(left_out)
+    })
+    .await?;
+
+    announce(nano.space_id, Some(nano.id)).await?;
+
+    Ok(left_out)
+}
+
 /// Rewrite a memory, unless it no longer says what the writer saw.
 pub async fn correct(
     memory: &Memory,

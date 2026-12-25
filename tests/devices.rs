@@ -852,12 +852,16 @@ async fn a_body_counts_only_while_its_sender_is_logged_in(app: Application) -> l
     app.travel(2.seconds());
     assert!(slow.finish().await < 400);
     let endless = there.begin_without_end("POST", "/nanos", &nano("Endless")).await;
+    let goes_on = there.begin_without_end("POST", "/nanos", &nano("Goes on")).await;
     here.delete(OTHERS).await.assert_redirect();
 
     // The end can come late too...
     assert_eq!(endless.finish().await, 401);
     app.travel(2.seconds());
     assert_eq!(late.finish().await, 401);
+    // One that never ends is cut off too...
+    let cut_off = tokio::time::timeout(Duration::from_secs(10), goes_on.send_more()).await;
+    assert_eq!(cut_off.expect("an answer"), 401);
     let names: Vec<_> = Nano::query().get().await?.into_iter().map(|nano| nano.name).collect();
     assert_eq!(names, ["Slow"]);
     assert_eq!(User::query().first_or_fail().await?.id, user.id);

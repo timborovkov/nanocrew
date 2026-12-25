@@ -2688,6 +2688,7 @@ dependencies = [
  "ciborium",
  "cronexpr",
  "encoding_rs",
+ "flate2",
  "futures-util",
  "hmac",
  "html5gum",
