@@ -315,6 +315,8 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - `actions::bringing` copies files from an old computer, only when someone in the nano's space asks, or whoever runs the install does for all of them. Meanwhile no place changes and no old computer goes away. The archive is only ever unpacked inside the new container. A reset doesn't let them in again (`start_over_for`), or anyone could undo it.
 - A computer is written down in `computers` before it's made, and crossed out once it's gone. `Sandbox` does both, so removing one always goes through it.
 - A place its provider still has to prepare (`setup` in `computer_places`) is blocked until the `follow-place-setups` tick sees it's done.
+- The disks that new machines on Railway start from (`railway/disks.rs`) are only ever made from the machine that was created for it in the same call, never from a nano's. An install only uses and deletes its own, which it knows by their names. Whatever goes wrong with one, a nano starts without it. Only a machine that was never on, or one from a disk without a single Docker volume, may be thrown away for that. One that Railway says failed can hold files, so only Reset deletes it.
+- A computer goes on with an old image only if that's all that changed (`Docker::may_go_on`). A setting like the network, or an image that newly keeps commands from the browser, replaces it at once.
 - Only whoever runs the install reads what a provider said, and only on a page (`places::told`). A nano never hears it (`told_in_chat`).
 
 ### The live screen and the browser
