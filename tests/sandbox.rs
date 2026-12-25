@@ -153,7 +153,134 @@ async fn runaway_commands_are_stopped() -> laravel::Result<()> {
     sandbox.destroy(&name).await?;
 
     assert_eq!((slow.exit_code, slow.output.as_str()), (None, "started\n"));
+    assert_eq!(noisy.exit_code, None);
     assert!(noisy.truncated);
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn a_long_output_comes_with_its_end_and_the_rest_in_a_file() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox(20);
+    let kept = "ls -d /tmp/nanocrew-output-* | wc -l";
+
+    let build = sandbox
+        .run(&name, "seq 100000; echo 'error: no such crate' >&2; exit 101")
+        .await?;
+    let file = build
+        .output
+        .split_once("More of it is in ")
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .map(|(file, _)| file.to_owned())
+        .expect("a file");
+    let middle = sandbox
+        .run(&name, &format!("sed -n 50000p {file}; wc -l <{file}"))
+        .await?;
+    // Fits, but only with what comes after the start...
+    let whole = sandbox.run(&name, "seq 2000; exit 4").await?;
+    let huge = sandbox
+        .run(&name, "head -c 50000000 /dev/zero | tr '\\0' x; echo; echo last")
+        .await?;
+    let size = sandbox
+        .run(&name, "du -cm /tmp/nanocrew-output-* | tail -n 1 | cut -f 1")
+        .await?;
+    for _ in 0..12 {
+        sandbox.run(&name, "seq 10000").await?;
+    }
+    let left = sandbox.run(&name, kept).await?;
+    sandbox.destroy(&name).await?;
+
+    assert_eq!((build.exit_code, build.truncated), (Some(101), true));
+    assert!(build.output.starts_with("1\n2\n3\n"), "{}", build.output);
+    assert!(
+        build.output.ends_with("\n100000\nerror: no such crate\n"),
+        "{}",
+        build.output
+    );
+    assert!(build.output.len() <= 16 * 1024);
+    assert_eq!(middle.output, "50000\n100001\n");
+    let all: String = (1..=2000).map(|number| format!("{number}\n")).collect();
+    assert_eq!((whole.exit_code, whole.truncated, whole.output), (Some(4), false, all));
+    assert_eq!((huge.exit_code, huge.truncated), (Some(0), true));
+    assert!(huge.output.ends_with("x\nlast\n"));
+    assert!(
+        size.output.trim().parse::<u32>().is_ok_and(|size| size < 15),
+        "{size:?}"
+    );
+    // With the one that the command which counts them is using...
+    assert_eq!(left.output, "10\n");
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn other_commands_never_delete_the_output_of_one_that_still_runs() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox(30);
+    sandbox.start(&name).await?;
+
+    let (long, others) = tokio::join!(
+        sandbox.run(
+            &name,
+            "seq 10000; until [ -e /tmp/done ]; do sleep 0.1; done; echo last"
+        ),
+        async {
+            laravel::task::sleep(Duration::from_secs(1)).await;
+            for _ in 0..12 {
+                sandbox.run(&name, "seq 10000").await?;
+            }
+            sandbox.run(&name, "touch /tmp/done").await
+        }
+    );
+    sandbox.destroy(&name).await?;
+    others?;
+
+    let long = long?;
+    assert_eq!((long.exit_code, long.truncated), (Some(0), true));
+    assert!(long.output.ends_with("\n10000\nlast\n"), "{}", long.output);
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn a_background_program_holds_up_no_command() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox(20);
+
+    let begun = std::time::Instant::now();
+    let started = sandbox
+        .run(&name, "(echo ready; sleep 3; echo later; sleep 60) & echo started")
+        .await?;
+    let took = begun.elapsed();
+    laravel::task::sleep(Duration::from_secs(4)).await;
+    let later = sandbox.run(&name, "cat /tmp/nanocrew-output-*/all.txt").await?;
+    sandbox.destroy(&name).await?;
+
+    assert_eq!((started.exit_code, started.truncated), (Some(0), false));
+    assert!(
+        started.output.contains("ready\n") && started.output.contains("started\n"),
+        "{started:?}"
+    );
+    assert!(started.output.contains("still runs in the background"), "{started:?}");
+    assert!(took < Duration::from_secs(15), "{took:?}");
+    assert!(later.output.contains("later\n"), "{later:?}");
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn a_command_runs_without_room_for_its_output() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox(20);
+
+    // Nobody can make a file there any more, as when the disk is full...
+    sandbox.start(&name).await?;
+    docker(&["exec", &name, "sh", "-c", "rm -rf /tmp && touch /tmp"]);
+    let ran = sandbox.run(&name, "echo works; exit 3").await?;
+    sandbox.destroy(&name).await?;
+
+    assert_eq!((ran.exit_code, ran.output.as_str()), (Some(3), "works\n"));
 
     Ok(())
 }
@@ -2244,7 +2371,9 @@ async fn a_program_cannot_keep_later_runs_from_doing_anything() -> laravel::Resu
 #[ignore = "needs Docker"]
 async fn it_says_so_if_a_runs_commands_cannot_be_ended() -> laravel::Result<()> {
     let (sandbox, name) = sandbox(20);
-    let fills_it = "(while :; do sleep 7000 & done) >/dev/null 2>&1 & sleep 3";
+    // It takes every place that gets free, also those of the command that started it...
+    let fills_it = "perl -e 'for (;;) { my $child = fork; defined $child or select(undef, undef, undef, 0.001); \
+        if (defined $child && !$child) { sleep 7000; exit } }' >/dev/null 2>&1 & sleep 3";
     sandbox.run_for(&name, fills_it, Some(1)).await?;
 
     let ended = sandbox.interrupt_run(&name, 1, Halt::ForGood).await;
