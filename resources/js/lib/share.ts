@@ -134,13 +134,22 @@ function finishFiles(id: string, files: File[]): void {
     }
 }
 
-/** Give everything to a chat, which takes it when it opens. Says no if there's nothing left to give. */
-export function chooseChat(chat: string): boolean {
-    if (sharing.shares.length === 0) {
+/**
+ * Give these to a chat, which takes them when it opens. Only what someone saw, because more may have come
+ * just now. Says no if there's nothing left to give.
+ */
+export function chooseChat(chat: string, ids: string[]): boolean {
+    const seen = new Set(ids);
+
+    if (!sharing.shares.some(({ id }) => seen.has(id))) {
         return false;
     }
 
-    change(waiting.map((share) => ({ ...share, chat: share.chat ?? chat })));
+    change(
+        waiting.map((share) =>
+            seen.has(share.id) ? { ...share, chat: share.chat ?? chat } : share,
+        ),
+    );
 
     return true;
 }
@@ -216,6 +225,16 @@ export function resumeSharing(): void {
     if (kept('sessionStorage', NAME)) {
         void lookForShares();
     }
+}
+
+/**
+ * The browser had set this page aside, and someone came back to it. What it had may be in a chat by now,
+ * so only the worker knows what still waits.
+ */
+export function shareAgain(): void {
+    hasLooked = false;
+    change([]);
+    void lookForShares();
 }
 
 let looking: Promise<void> | undefined;

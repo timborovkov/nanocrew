@@ -69,6 +69,14 @@ test('what was shared is gone before a page of anyone else is shown', () => {
         share();
         browser.say('beforeUpdate', { page: page(2) });
         expect(isSharing()).toBe(true);
+        const shown = (persisted: boolean) =>
+            browser.window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted }));
+        shown(false);
+        expect(isSharing()).toBe(true);
+        // It's from before, and may be in a chat by now...
+        shown(true);
+        expect(isSharing()).toBe(false);
+        share();
         browser.say('beforeUpdate', { page: page(null) });
         expect(isSharing()).toBe(false);
         expect(browser.told.at(-1)).toEqual({ person: '' });

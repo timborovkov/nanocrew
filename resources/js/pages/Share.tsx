@@ -22,9 +22,9 @@ export default function ShareWithNano() {
 
     useEffect(() => void lookForShares(), []);
 
-    function open(chat: string, chosen: string) {
+    function open(chat: string, chosen: string, ids: string[]) {
         // A second tap finds nothing left to give...
-        if (!chooseChat(chat)) {
+        if (!chooseChat(chat, ids)) {
             return;
         }
 
@@ -75,12 +75,13 @@ export default function ShareWithNano() {
 
 interface ChatsProps {
     shares: Share[];
-    onPick: (chat: string, name: string) => void;
+    onPick: (chat: string, name: string, ids: string[]) => void;
 }
 
 function Chats({ shares, onPick }: ChatsProps) {
     const { crew, groups, space, spaces } = usePage<SharedProps>().props;
     const shown = shares.filter(({ text, files }) => text !== '' || files.length > 0);
+    const ids = shares.map(({ id }) => id);
     const files = shown.flatMap((share) => share.files);
     const isLeftOut = shown.length < shares.length && shares.some((share) => share.isLeftOut);
     const { problem } = choose(files, 0);
@@ -132,7 +133,7 @@ function Chats({ shares, onPick }: ChatsProps) {
                         key={id}
                         face={<Glyph seed={glyph} color={color} className="size-8" />}
                         name={name}
-                        onClick={() => onPick(`/nanos/${id}`, name)}
+                        onClick={() => onPick(`/nanos/${id}`, name, ids)}
                     />
                 ))}
                 {open.map(({ id, name, members }) => (
@@ -140,7 +141,7 @@ function Chats({ shares, onPick }: ChatsProps) {
                         key={`group-${id}`}
                         face={<GroupFace members={members} />}
                         name={name}
-                        onClick={() => onPick(`/groups/${id}`, name)}
+                        onClick={() => onPick(`/groups/${id}`, name, ids)}
                     />
                 ))}
             </ul>

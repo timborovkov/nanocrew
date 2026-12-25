@@ -24,7 +24,10 @@ let person;
 /** How long it waits once a page has it, so it isn't there for whoever comes next. */
 const SHARED_FOR = 2 * 60_000;
 
-/** How long it waits for the first page, which may take a while without a connection. */
+/**
+ * How long it waits at most for the first page, such as without a connection. A browser stops this file
+ * within a minute when nothing asks for it, so that only lasts while our page for that is in sight.
+ */
 const UNSEEN_FOR = 60 * 60_000;
 
 /** How much waits at most, because any site can send something here. What came first stays. */
@@ -303,6 +306,7 @@ button { min-height: 2.5rem; padding: 0 1rem; border: 1px solid var(--line); bor
 <svg viewBox="0 0 160 160" aria-hidden="true"><path d="M0 160V0h80a80 80 0 0 1 80 80v80h-40V80a40 40 0 0 0-40-40H40v120zM60 160V90h20a20 20 0 0 1 20 20v50z"/></svg>
 <h1>Can’t reach Nanocrew</h1>
 <p role="status">You’re offline, or the server isn’t answering. This page opens by itself as soon as it does. Text you typed in a chat is kept.</p>
+<p id="shared" hidden>What you shared waits only while this page is open.</p>
 <button type="button">Try again</button>
 <script>
 (() => {
@@ -314,6 +318,8 @@ button { min-height: 2.5rem; padding: 0 1rem; border: 1px solid var(--line); bor
 
     const system = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
     document.documentElement.dataset.theme = theme === 'system' ? system : theme;
+
+    document.querySelector('#shared').hidden = location.pathname !== '/share';
 
     const look = async () => {
         const answer = await fetch('/up', { cache: 'no-store' }).catch(() => undefined);

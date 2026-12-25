@@ -156,6 +156,12 @@ describe('loading a page', () => {
         }
     });
 
+    test('says there how long something shared waits', async () => {
+        server(() => Promise.reject(new TypeError('Failed to fetch')));
+
+        expect(await (await start().visit('/share'))?.text()).toContain('What you shared waits');
+    });
+
     test('leaves what Nanocrew itself says alone', async () => {
         const { visit } = start();
 
