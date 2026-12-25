@@ -9,9 +9,9 @@ use app::ai::nano_agent::NanoAgent;
 use app::models::{
     ApprovalRule, Block, Can, Effect, FieldKind, GroupMessage, IncomingMail, MailAccount, McpServer, Memory,
     ModelConnection, Nano, NanoPicture, Page, PagePicture, PageRevision, Passkey, Pause, Provider, PushSubscription,
-    QueuedMessage, RecordsPart, RecordsView, Routine, RuleKind, Run, Screenshot, SharedFile, Skill, SpaceInvite,
-    SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus, TelegramAccount, Trigger, Upload,
-    User, WaitingMail,
+    QueuedMessage, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, Screenshot, SharedFile, Skill,
+    SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus, TelegramAccount,
+    Trigger, Upload, User, WaitingMail,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -199,6 +199,10 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /settings/connections/apis/new", SignedIn),
     ("POST /settings/connections/apis/preview", SignedIn),
     ("POST /settings/connections/apis", SignedIn),
+    ("POST /settings/registered-apps", SignedIn),
+    ("PUT /settings/registered-apps/{registered_app}", Theirs),
+    ("POST /settings/registered-apps/{registered_app}/share", Installer),
+    ("DELETE /settings/registered-apps/{registered_app}", Theirs),
     ("GET /nanos/{nano}/watch", Members),
     ("GET /settings/voice", SignedIn),
     ("PATCH /settings/voice", SignedIn),
@@ -540,6 +544,13 @@ impl World {
             effect: Effect::Ask,
         })
         .await?;
+        let registered = create!(RegisteredApp {
+            registrar: "google",
+            user_id: Some(holder.id),
+            client_id: "private client",
+            encrypted_secret: "",
+        })
+        .await?;
         let device = create!(PushSubscription {
             user_id: holder.id,
             endpoint: format!("https://push.example.com/{}", holder.id),
@@ -646,6 +657,7 @@ impl World {
                 ("{mcp_server}", server.id),
                 ("{skill}", skill.id),
                 ("{approval_rule}", rule.id),
+                ("{registered_app}", registered.id),
                 ("{push_subscription}", device.id),
                 ("{waiting_mail}", waiting.id),
                 ("{passkey}", passkey.id),
@@ -801,6 +813,8 @@ async fn whoever_runs_the_install_gets_in(app: Application) -> laravel::Result<(
     app.swap(Sandbox::fake());
     let first = User::factory().create().await?;
     let world = World::new().await?;
+    // They can only share an app of their own...
+    RegisteredApp::query().update().user_id(Some(first.id)).await?;
     let mut wrong = Vec::new();
 
     for (route, _) in ROUTES.iter().filter(|(_, who)| *who == Installer) {
@@ -845,6 +859,7 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
                 "@private",
                 "private-mail@",
                 "Private words",
+                "private client",
                 "sk-ant",
                 "\"1234\"",
             ] {
@@ -856,6 +871,7 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
     // They're there to be found, by the one they belong to...
     for (route, secret) in [
         ("GET /settings/connections", "Private notes"),
+        ("GET /settings/connections", "private client"),
         ("GET /settings/skills/{skill}", "Private steps"),
         ("GET /settings/models", "\"1234\""),
         ("GET /settings/notifications", "Private laptop"),

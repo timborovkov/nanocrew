@@ -4,6 +4,7 @@ import type { FormEvent } from 'react';
 
 import NanoChoice from '@/components/connections/NanoChoice';
 import { ClientFields } from '@/components/connections/SecretFields';
+import RegisterApp from '@/components/connections/RegisterApp';
 import WayInFields from '@/components/connections/WayInFields';
 import Choice from '@/components/Choice';
 import Field from '@/components/Field';
@@ -14,17 +15,44 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SIGN_IN_OPTIONS } from '@/lib/connections';
 import type { Access, App, Preset } from '@/lib/connections';
+import type { Registrar } from '@/lib/registrars';
 
 interface Props {
     preset: Preset;
+    /** The company it's from, if that only lets in registered apps. */
+    registrar?: Registrar;
     redirectAddress: string;
+    /** Whether nobody else has an account here. */
+    isAlone: boolean;
     /** Who gets it, unless they pick others. */
     access: Access;
     onClose: () => void;
 }
 
-/** Connects a server. */
-export default function ServerForm({ preset, redirectAddress, access, onClose }: Props) {
+/** Connects a server, after registering an app for it if there has to be one. */
+export default function ServerForm(props: Props) {
+    const { preset, registrar, redirectAddress, isAlone, onClose } = props;
+
+    if (!registrar || registrar.ready) {
+        return <Connect {...props} />;
+    }
+
+    return (
+        <section aria-labelledby="set-up" className="space-y-4 rounded-xl border p-4">
+            <h3 id="set-up" className="text-body font-medium">
+                Set up {preset.name}
+            </h3>
+            <RegisterApp
+                registrar={registrar}
+                redirectAddress={redirectAddress}
+                isAlone={isAlone}
+                onCancel={onClose}
+            />
+        </section>
+    );
+}
+
+function Connect({ preset, registrar, redirectAddress, access, onClose }: Props) {
     const { app } = preset;
     const [onlyRead, setOnlyRead] = useState(true);
     const form = useServerForm(preset, access);
@@ -63,7 +91,12 @@ export default function ServerForm({ preset, redirectAddress, access, onClose }:
             )}
             {!app && <CustomFields form={form} />}
             {oauth ? (
-                <OwnPage form={form} app={app} redirectAddress={redirectAddress} />
+                <OwnPage
+                    form={form}
+                    app={app}
+                    registrar={registrar}
+                    redirectAddress={redirectAddress}
+                />
             ) : (
                 <WayInFields
                     signIn={form.data.sign_in}
@@ -95,7 +128,7 @@ export default function ServerForm({ preset, redirectAddress, access, onClose }:
             {app && <Problem text={form.errors.address ?? form.errors.sign_in} />}
             <div className="flex gap-2">
                 <Button type="submit" disabled={form.processing}>
-                    {submitLabel(form.processing, oauth)}
+                    {submitLabel(form.processing, oauth, registrar)}
                 </Button>
                 <Button type="button" variant="ghost" onClick={onClose}>
                     Cancel
@@ -120,9 +153,13 @@ function useServerForm(preset: Preset, access: Access) {
 
 type ServerFormState = ReturnType<typeof useServerForm>;
 
-function submitLabel(connecting: boolean, oauth: boolean): string {
+function submitLabel(connecting: boolean, oauth: boolean, registrar?: Registrar): string {
     if (connecting) {
         return 'Connecting';
+    }
+
+    if (registrar) {
+        return `Sign in with ${registrar.name}`;
     }
 
     return oauth ? 'Continue' : 'Connect';
@@ -184,22 +221,25 @@ function CustomFields({ form: { data, setData, errors } }: { form: ServerFormSta
 interface OwnPageProps {
     form: ServerFormState;
     app?: App;
+    registrar?: Registrar;
     redirectAddress: string;
 }
 
-function OwnPage({ form: { data, setData, errors }, app, redirectAddress }: OwnPageProps) {
-    const guide = app?.own_app;
-    const [ownApp, setOwnApp] = useState(Boolean(guide));
+function OwnPage({ form, app, registrar, redirectAddress }: OwnPageProps) {
+    const { data, setData, errors } = form;
+    const [ownApp, setOwnApp] = useState(false);
+    const page = registrar ?? app;
 
     return (
         <>
             <p className="text-body-sm text-muted-foreground">
-                You’ll sign in on {app ? `${app.name}’s` : 'the server’s'} own page and then come
+                You’ll sign in on {page ? `${page.name}’s` : 'the server’s'} own page and then come
                 back here.
             </p>
-            {ownApp || errors.client_id ? (
+            {registrar ? (
+                <Problem text={errors.client_id} />
+            ) : ownApp || errors.client_id ? (
                 <ClientFields
-                    guide={guide ? { name: app.name, address: guide } : undefined}
                     redirectAddress={redirectAddress}
                     clientId={data.client_id}
                     clientSecret={data.client_secret}

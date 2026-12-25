@@ -2144,7 +2144,7 @@ async fn a_card_shows_an_email_as_one(app: Application) -> laravel::Result<()> {
     let card = telegram.last_text();
     assert!(
         card.contains(
-            "Send an email with Work mail\nTo: bo@example.org\nSubject: Lunch⟨U+202E⟩\nsend_at: noon\nHi Bo,"
+            "Send an email with Work mail (mail__send_email)\nTo: bo@example.org\nSubject: Lunch⟨U+202E⟩\nsend_at: noon\nHi Bo,"
         ),
         "{card}"
     );

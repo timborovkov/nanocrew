@@ -1,0 +1,736 @@
+//! What a nano does to other nanos: making them, changing them, setting them aside and stopping them.
+//!
+//! It may touch those that whoever it works for may, and only what's in `Wanted`. When they're asked, who
+//! may use a nano, its connections and its keys are never a nano's to change.
+
+use laravel::db;
+use laravel::model::update;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::actions::delegation::Aftermath;
+use crate::actions::nanos::{self, Edit, Profile};
+use crate::actions::{approvals, delegation, models, nano_choices, routines, runs, shared_files, spaces, subagents};
+use crate::models::{
+    ApprovalMode, COLOR, Nano, NanoChange, NanoPart, PICTURES, PartName, Person, Routine, Run, RunStatus, User,
+};
+use crate::services::feed::Feed;
+use crate::services::hidden::has_hidden;
+use crate::services::sandbox::Sandbox;
+
+/// How many nanos one request from the owner can lead to.
+pub const MAX_MADE: u64 = 10;
+
+/// Less than a person can write, so whoever says yes can read all of it.
+const MAX_INSTRUCTIONS: usize = 8_000;
+const MAX_NAME: usize = 60;
+const MAX_ROLE: usize = 80;
+const MAX_INTRODUCTION: usize = 200;
+/// How many models a nano hears about when it picks one that isn't there.
+const MODELS_NAMED: usize = 40;
+
+/// What says to go back to the model that all of someone's nanos use.
+const MAIN_MODEL: &str = "main";
+
+/// What a call asks for. The tools have the same names for these.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Wanted {
+    pub id: Option<u64>,
+    pub name: Option<String>,
+    pub role: Option<String>,
+    pub instructions: Option<String>,
+    pub introduction: Option<String>,
+    pub color: Option<String>,
+    pub picture: Option<String>,
+    pub model: Option<String>,
+    /// Which texts it read before it changes them.
+    pub version: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deed {
+    Create,
+    Change,
+    SetAside,
+    BringBack,
+    Stop,
+}
+
+impl Deed {
+    fn of(tool: &str) -> Option<Self> {
+        Some(match tool {
+            "create_nano" => Self::Create,
+            "change_nano" => Self::Change,
+            "set_nano_aside" => Self::SetAside,
+            "bring_back_nano" => Self::BringBack,
+            "stop_nano" => Self::Stop,
+            _ => return None,
+        })
+    }
+}
+
+/// A call that can work, as things are now.
+struct Prepared {
+    change: NanoChange,
+    /// The nano it's about, unless it makes one.
+    nano: Option<Nano>,
+    wanted: Wanted,
+    /// The connection and its model, or none for the main one.
+    model: Option<Option<(u64, String)>>,
+}
+
+/// Put a call into words, or say why it can't work, so nobody is asked about it for nothing. Nothing for a
+/// call that isn't about managing nanos.
+pub async fn of(
+    maker: &Nano,
+    run: &Run,
+    mode: ApprovalMode,
+    tool: &str,
+    arguments: &Value,
+) -> laravel::Result<Result<Option<NanoChange>, String>> {
+    let Some(deed) = Deed::of(tool) else {
+        return Ok(Ok(None));
+    };
+    let Ok(wanted) = serde_json::from_value(arguments.clone()) else {
+        return Ok(Err("Some of the inputs can't be read.".to_owned()));
+    };
+    let prepared = prepare(maker, run, mode, deed, wanted).await?;
+
+    if prepared.is_err() {
+        note_limit(run, deed).await?;
+    }
+
+    Ok(prepared.map(|prepared| Some(prepared.change)))
+}
+
+/// Where a call comes from, and what whoever said yes to it saw.
+pub struct Call<'a> {
+    pub maker: &'a Nano,
+    pub run_id: u64,
+    /// Whether that was the owner.
+    pub approved: bool,
+    pub shown: Option<NanoChange>,
+}
+
+/// Do what a call asks for. Returns the nano as it is then.
+pub async fn carry_out(call: &Call<'_>, deed: Deed, wanted: Wanted) -> laravel::Result<Nano> {
+    // On the heap, because ending a nano's work goes deep and a call is already far down the stack...
+    let done = match deed {
+        Deed::SetAside => Box::pin(set_aside(call, wanted)).await,
+        _ => Box::pin(save(call, deed, wanted)).await,
+    };
+
+    let nano = match done {
+        Ok(nano) => nano,
+        Err(error) => {
+            if let Some(run) = Run::find(call.run_id).await? {
+                note_limit(&run, deed).await?;
+            }
+
+            return Err(error);
+        }
+    };
+
+    laravel::resolve::<Feed>().await?.changed(&nano);
+
+    Ok(nano)
+}
+
+async fn save(call: &Call<'_>, deed: Deed, wanted: Wanted) -> laravel::Result<Nano> {
+    let (nano, stopped) = db::transaction(async |_tx| {
+        let (run, prepared) = ready(call, deed, wanted).await?;
+        let mut aftermath = None;
+
+        let nano = match prepared.nano.clone() {
+            None => make(call.maker, &run, prepared).await?,
+            Some(nano) if deed == Deed::Change => change(call.maker, &run, nano, prepared).await?,
+            Some(mut nano) if deed == Deed::BringBack => {
+                nanos::restore(&mut nano).await?;
+
+                nano
+            }
+            Some(nano) => {
+                let mut stopped = Box::pin(runs::record_stop(&nano, (&run).into(), Some(&run.chain))).await?;
+                stopped.add(Box::pin(delegation::call_off(call.maker, &nano, &run.chain)).await?);
+                aftermath = Some(stopped);
+
+                nano
+            }
+        };
+
+        Ok((nano, aftermath))
+    })
+    .await?;
+
+    if let Some(aftermath) = stopped {
+        Box::pin(runs::end_stopped(&nano, aftermath)).await?;
+    }
+
+    Ok(nano)
+}
+
+/// Its work has to end first, as when a person does this, so nothing of the nano runs meanwhile.
+async fn set_aside(call: &Call<'_>, wanted: Wanted) -> laravel::Result<Nano> {
+    // Before anything of it is stopped for this...
+    let (run, prepared) = ready(call, Deed::SetAside, wanted.clone()).await?;
+    let nano = prepared.nano.ok_or_else(not_there)?;
+
+    let Some(_worker) = subagents::hold(&nano, &run).await? else {
+        return Err(laravel::abort_with(
+            409,
+            format!(
+                "{} is at work. Stop it with stop_nano first, or wait until it's done.",
+                nano.name
+            ),
+        ));
+    };
+
+    let aftermath: Aftermath = db::transaction(async |_tx| {
+        ready(call, Deed::SetAside, wanted).await?;
+
+        nanos::record_archive(&nano).await
+    })
+    .await?;
+
+    let sandbox = laravel::resolve::<Sandbox>().await?;
+    nanos::end_archived(&nano, &sandbox, aftermath).await?;
+
+    Nano::find_or_fail(nano.id).await
+}
+
+/// Look at a call once more, right before it's saved. A lot may have changed since someone said yes, and
+/// that yes was only for what they saw.
+async fn ready(call: &Call<'_>, deed: Deed, wanted: Wanted) -> laravel::Result<(Run, Prepared)> {
+    let run = shared_files::still_running(call.run_id).await?;
+    let mode = approvals::mode(call.maker, (&run).into(), Some(&run)).await?;
+    let prepared = prepare(call.maker, &run, mode, deed, wanted)
+        .await?
+        .map_err(|reason| laravel::abort_with(422, reason))?;
+
+    if call.shown.as_ref().is_some_and(|shown| *shown != prepared.change) || call.approved && call.shown.is_none() {
+        return Err(laravel::abort_with(
+            409,
+            "Something about this changed since it was looked at, so nothing was done. Look at the nano with \
+             list_nanos, then try again.",
+        ));
+    }
+
+    if prepared.change.for_owner.is_some() && !call.approved {
+        return Err(laravel::abort_with(
+            403,
+            "Your owner wants to be asked about this. Try it again.",
+        ));
+    }
+
+    Ok((run, prepared))
+}
+
+/// Look at what a call asks for, without doing any of it.
+async fn prepare(
+    maker: &Nano,
+    run: &Run,
+    mode: ApprovalMode,
+    deed: Deed,
+    wanted: Wanted,
+) -> laravel::Result<Result<Prepared, String>> {
+    let person = Person::from(run);
+    let maker = Nano::find_or_fail(maker.id).await?;
+
+    if maker.archived_at.is_some() || !maker.manages {
+        return Ok(Err(
+            "You can't manage other nanos any more. Your owner turned that off.".to_owned(),
+        ));
+    }
+
+    // What whoever it works for may not do, it may not do for them...
+    if spaces::role(person, maker.space_id).await?.is_none() {
+        return Ok(Err("Your owner isn't in this space any more.".to_owned()));
+    }
+
+    let nano = match (deed, wanted.id) {
+        (Deed::Create, _) => None,
+        (_, id) => match find(&maker, id).await? {
+            Ok(nano) => Some(nano),
+            Err(reason) => return Ok(Err(reason)),
+        },
+    };
+
+    if let Err(reason) = fits(deed, nano.as_ref()) {
+        return Ok(Err(reason));
+    }
+
+    let wanted = match read(wanted) {
+        Ok(wanted) => wanted,
+        Err(reason) => return Ok(Err(reason)),
+    };
+
+    if let Some(reason) = why_not(&maker, run, deed, nano.as_ref(), &wanted).await? {
+        return Ok(Err(reason));
+    }
+
+    let model = match &wanted.model {
+        Some(model) => match pick(person, model).await? {
+            Ok(model) => Some(model),
+            Err(reason) => return Ok(Err(reason)),
+        },
+        None => None,
+    };
+    let parts = match deed {
+        Deed::Create | Deed::Change => parts(nano.as_ref(), person, &wanted, model.as_ref()).await?,
+        _ => Vec::new(),
+    };
+
+    if deed == Deed::Change && parts.is_empty() {
+        return Ok(Err("That's how it is already, so there's nothing to change.".to_owned()));
+    }
+
+    let for_owner = match &nano {
+        Some(nano) if parts.iter().any(|part| part.what.is_text()) => {
+            let own = approvals::own_mode(nano, person).await?;
+
+            // Its new words would be followed with more freedom than whoever wrote them has...
+            (mode.stricter(own) != own).then(|| {
+                format!(
+                    "{} asks you less often than this nano does, so this one is yours.",
+                    nano.name
+                )
+            })
+        }
+        _ => None,
+    };
+
+    Ok(Ok(Prepared {
+        change: NanoChange {
+            nano: nano.as_ref().map(|nano| nano.id),
+            name: match &nano {
+                Some(nano) => nano.name.clone(),
+                None => wanted.name.clone().unwrap_or_default(),
+            },
+            parts,
+            for_owner,
+        },
+        nano,
+        wanted,
+        model,
+    }))
+}
+
+async fn find(maker: &Nano, id: Option<u64>) -> laravel::Result<Result<Nano, String>> {
+    let Some(id) = id else {
+        return Ok(Err("Say which nano, by its id from list_nanos.".to_owned()));
+    };
+
+    if id == maker.id {
+        return Ok(Err(
+            "That's you. Only your owner can change you, in your profile.".to_owned()
+        ));
+    }
+
+    let nano = Nano::find(id).await?.filter(|nano| nano.space_id == maker.space_id);
+
+    Ok(nano.ok_or_else(|| "None of the other nanos has that id. Look with list_nanos.".to_owned()))
+}
+
+/// Whether a nano is where this can be done to it.
+fn fits(deed: Deed, nano: Option<&Nano>) -> Result<(), String> {
+    let Some(nano) = nano else { return Ok(()) };
+    let name = &nano.name;
+
+    match (deed, nano.archived_at.is_some()) {
+        (Deed::BringBack, false) => Err(format!("{name} isn't set aside.")),
+        (Deed::SetAside, true) => Err(format!("{name} is set aside already.")),
+        (Deed::Change | Deed::Stop, true) => Err(format!("{name} is set aside. Bring it back first.")),
+        _ => Ok(()),
+    }
+}
+
+/// The inputs as they'd be saved.
+fn read(wanted: Wanted) -> Result<Wanted, String> {
+    let line = |text: String| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let wanted = Wanted {
+        name: wanted.name.map(line),
+        role: wanted.role.map(line),
+        instructions: wanted.instructions.map(|text| text.trim().to_owned()),
+        introduction: wanted.introduction.map(line),
+        color: wanted.color.map(|color| color.to_ascii_lowercase()),
+        ..wanted
+    };
+    let texts = [
+        ("name", &wanted.name, MAX_NAME),
+        ("role", &wanted.role, MAX_ROLE),
+        ("instructions", &wanted.instructions, MAX_INSTRUCTIONS),
+        ("introduction", &wanted.introduction, MAX_INTRODUCTION),
+    ];
+
+    for (what, text, max) in texts {
+        let Some(text) = text else { continue };
+
+        if text.chars().count() > max {
+            return Err(format!("Keep the {what} under {max} characters."));
+        }
+
+        // Whoever says yes couldn't see them...
+        if has_hidden(text) {
+            return Err(format!("The {what} has hidden characters in it. Leave those out."));
+        }
+    }
+
+    if wanted.name.as_ref().is_some_and(String::is_empty) {
+        return Err("A nano needs a name.".to_owned());
+    }
+
+    if let Some(color) = &wanted.color
+        && !is_color(color)
+    {
+        return Err(format!("A color looks like {COLOR}."));
+    }
+
+    if let Some(picture) = &wanted.picture
+        && !PICTURES.contains(&picture.as_str())
+    {
+        return Err(format!("The pictures are {}.", PICTURES.join(", ")));
+    }
+
+    Ok(wanted)
+}
+
+fn is_color(text: &str) -> bool {
+    text.strip_prefix('#')
+        .is_some_and(|digits| digits.len() == 6 && digits.chars().all(|digit| digit.is_ascii_hexdigit()))
+}
+
+async fn why_not(
+    maker: &Nano,
+    run: &Run,
+    deed: Deed,
+    nano: Option<&Nano>,
+    wanted: &Wanted,
+) -> laravel::Result<Option<String>> {
+    if deed == Deed::Create {
+        if wanted.name.is_none() {
+            return Ok(Some("A nano needs a name.".to_owned()));
+        }
+
+        if made(run).await? >= MAX_MADE {
+            return Ok(Some(format!(
+                "That's {MAX_MADE} new nanos for one request, which is the most. Tell your owner, who can ask you for \
+                 more in a new message."
+            )));
+        }
+    }
+
+    if let (Deed::Change, Some(nano)) = (deed, nano)
+        && wanted.instructions.is_some()
+        && wanted.version.as_ref() != Some(&nano.text_version())
+    {
+        return Ok(Some(format!(
+            "New instructions replace all of the old ones, and these changed or you haven't read them. Look at {} \
+             with list_nanos and its id, then give the version you got.",
+            nano.name
+        )));
+    }
+
+    let Some(name) = &wanted.name else { return Ok(None) };
+    let here = Nano::query()
+        .filter(Nano::space_id.eq(maker.space_id))
+        .filter(Nano::archived_at.is_null())
+        .get()
+        .await?;
+    let same = here
+        .iter()
+        .filter(|other| nano.is_none_or(|nano| nano.id != other.id))
+        .find(|other| other.name.to_lowercase() == name.to_lowercase());
+
+    Ok(same.map(|same| {
+        format!(
+            "There's a nano called {} already, with the id {}. Work with that one, or pick another name.",
+            same.name, same.id
+        )
+    }))
+}
+
+/// How many nanos the request a run works on has led to.
+async fn made(run: &Run) -> laravel::Result<u64> {
+    Nano::query()
+        .filter(Nano::made_for.eq(run.chain.as_str()))
+        .count()
+        .await
+}
+
+/// Write down for the owner that no more nanos can be made for this, if that's so.
+async fn note_limit(run: &Run, deed: Deed) -> laravel::Result<()> {
+    if deed == Deed::Create && made(run).await? >= MAX_MADE {
+        let note = format!(
+            "Your nanos made {MAX_MADE} new nanos for this, which is the most for one request. If you want more, write \
+             another message."
+        );
+        delegation::reached_limit(run.id, &note).await?;
+    }
+
+    Ok(())
+}
+
+/// A model from this person's connections, by its ID.
+async fn pick(person: Person, wanted: &str) -> laravel::Result<Result<Option<(u64, String)>, String>> {
+    let wanted = wanted.trim();
+
+    if wanted == MAIN_MODEL {
+        return Ok(Ok(None));
+    }
+
+    let groups = models::groups(person.id()).await?;
+    let found = groups.iter().find_map(|group| {
+        let model = group.models.iter().find(|model| model.id == wanted)?;
+
+        Some((group.connection_id, model.id.clone()))
+    });
+
+    Ok(match found {
+        Some(found) => Ok(Some(found)),
+        None => {
+            let known = groups
+                .iter()
+                .flat_map(|group| &group.models)
+                .map(|model| model.id.as_str());
+            let known: Vec<_> = known.take(MODELS_NAMED).collect();
+
+            Err(format!(
+                "Your owner doesn't have that model. Use {MAIN_MODEL} for the one all their nanos use{}{}.",
+                if known.is_empty() { "" } else { ", or one of these: " },
+                known.join(", ")
+            ))
+        }
+    })
+}
+
+/// What each part says now and after. Only those that change, and for a new nano all there is.
+async fn parts(
+    nano: Option<&Nano>,
+    person: Person,
+    wanted: &Wanted,
+    model: Option<&Option<(u64, String)>>,
+) -> laravel::Result<Vec<NanoPart>> {
+    let now = |text: fn(&Nano) -> &str| nano.map(|nano| text(nano).to_owned());
+    let mut parts = vec![
+        (PartName::Name, now(|nano| &nano.name), wanted.name.clone()),
+        (PartName::Role, now(|nano| &nano.role), wanted.role.clone()),
+        (
+            PartName::Instructions,
+            now(|nano| &nano.job),
+            wanted.instructions.clone(),
+        ),
+        (
+            PartName::Introduction,
+            now(|nano| &nano.introduction),
+            wanted.introduction.clone(),
+        ),
+        (PartName::Color, now(|nano| &nano.color), wanted.color.clone()),
+        (
+            PartName::Picture,
+            now(|nano| nano.picture.as_deref().map_or("", picture_name)),
+            wanted.picture.clone(),
+        ),
+    ];
+
+    if let Some(model) = model {
+        let main = || "The one all your nanos use".to_owned();
+        let before = match nano {
+            Some(nano) => Some(nano_choices::of(nano, person).await?.model_name.unwrap_or_else(main)),
+            None => None,
+        };
+        let after = model.as_ref().map_or_else(main, |(_, name)| name.clone());
+        parts.push((PartName::Model, before, Some(after)));
+    }
+
+    Ok(parts
+        .into_iter()
+        .filter_map(|(what, before, after)| {
+            let after = after.filter(|after| before.as_deref().unwrap_or_default() != after)?;
+
+            Some(NanoPart { what, before, after })
+        })
+        .collect())
+}
+
+/// One that someone gave it has a key instead of a name.
+fn picture_name(picture: &str) -> &str {
+    if PICTURES.contains(&picture) {
+        picture
+    } else {
+        "a picture of its own"
+    }
+}
+
+async fn make(maker: &Nano, run: &Run, prepared: Prepared) -> laravel::Result<Nano> {
+    let person = Person::from(run);
+    let user = User::find_or_fail(person.id()).await?;
+    let Prepared { wanted, model, .. } = prepared;
+    let count = Nano::query().filter(Nano::space_id.eq(maker.space_id)).count().await?;
+    let (color, glyph) = nanos::look(usize::try_from(count)?);
+    let profile = Profile {
+        name: wanted.name.unwrap_or_default(),
+        role: wanted.role.unwrap_or_default(),
+        job: wanted.instructions.unwrap_or_default(),
+        color: wanted.color.unwrap_or_else(|| color.to_owned()),
+        glyph,
+        picture: wanted.picture,
+    };
+    let mut nano = nanos::hire(&user, maker.space_id, profile).await?;
+
+    update!(nano {
+        introduction: wanted.introduction.unwrap_or_default(),
+        introduction_by: Some(person.id()),
+        written_by_nano: Some(maker.name.clone()),
+        made_for: Some(run.chain.clone()),
+    })
+    .await?;
+
+    if let Some(Some(model)) = model {
+        nano_choices::set_model(&nano, person, Some(model)).await?;
+    }
+
+    // Or a nano that has to ask could make itself one that doesn't...
+    let mode = approvals::mode(maker, person, Some(run)).await?;
+
+    if mode.stricter(user.approval_mode) != user.approval_mode {
+        nano_choices::set_mode(&nano, person, Some(mode)).await?;
+    }
+
+    Ok(nano)
+}
+
+async fn change(maker: &Nano, run: &Run, nano: Nano, prepared: Prepared) -> laravel::Result<Nano> {
+    let person = Person::from(run);
+    let Prepared {
+        wanted, model, change, ..
+    } = prepared;
+    let edit = Edit {
+        name: wanted.name,
+        role: wanted.role,
+        job: wanted.instructions,
+        introduction: wanted.introduction,
+        color: wanted.color,
+        picture: wanted.picture.map(Some),
+        ..Edit::default()
+    };
+    let mut nano = nanos::write(&nano, person, &edit).await?;
+
+    if change.parts.iter().any(|part| part.what.is_text()) {
+        update!(nano {
+            written_by_nano: Some(maker.name.clone()),
+        })
+        .await?;
+    }
+
+    if let Some(model) = model {
+        nano_choices::set_model(&nano, person, model).await?;
+    }
+
+    Ok(nano)
+}
+
+fn not_there() -> laravel::Error {
+    laravel::abort_with(404, "None of the other nanos has that id.")
+}
+
+/// Every nano here, for one that manages them, or all about a single one. Also returns whether any of it is
+/// in the words of someone other than the person it works for.
+pub async fn look(maker: &Nano, person: Person, id: Option<u64>) -> laravel::Result<(Value, bool)> {
+    let found = match id {
+        Some(id) => vec![
+            Nano::find(id)
+                .await?
+                .filter(|nano| nano.space_id == maker.space_id)
+                .ok_or_else(not_there)?,
+        ],
+        None => {
+            Nano::query()
+                .filter(Nano::space_id.eq(maker.space_id))
+                .order_by(Nano::id.asc())
+                .get()
+                .await?
+        }
+    };
+    let main = models::main_model(&User::find_or_fail(person.id()).await?).await?;
+    let mut by_others = false;
+    let mut described = Vec::with_capacity(found.len());
+
+    for nano in &found {
+        let routines = Routine::query().filter(Routine::nano_id.eq(nano.id)).get().await?;
+        by_others |= nano.is_described_by_others(person)
+            || routines
+                .iter()
+                .any(|routine| routine.is_marked() || Person::from(routine) != person);
+
+        let mut about = card(maker, person, nano, &routines, main.name()).await?;
+
+        if id.is_some() {
+            about["instructions"] = json!(nano.job);
+            about["version"] = json!(nano.text_version());
+        }
+
+        described.push(about);
+    }
+
+    Ok((json!({ "nanos": described }), by_others))
+}
+
+async fn card(
+    maker: &Nano,
+    person: Person,
+    nano: &Nano,
+    routines: &[Routine],
+    main_model: Option<&str>,
+) -> laravel::Result<Value> {
+    let unfinished = runs::unfinished(vec![nano.id]).await?;
+    let questions = unfinished
+        .iter()
+        .filter(|run| run.status == RunStatus::Waiting && Person::from(*run) == person)
+        .count();
+    let is_at_work = unfinished.iter().any(|run| run.status != RunStatus::Waiting);
+    let latest = Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .filter(Run::subagent_id.is_null())
+        .filter(Run::status.is_in([RunStatus::Completed, RunStatus::Failed, RunStatus::Stopped]))
+        .order_by(Run::id.desc())
+        .first()
+        .await?;
+    let model = nano_choices::of(nano, person).await?.model_name;
+    let zone = routines::zone(person).await?;
+    let when = |at: laravel::time::Timestamp| {
+        at.to_zoned_datetime(zone.clone())
+            .strftime("%Y-%m-%dT%H:%M")
+            .to_string()
+    };
+
+    Ok(json!({
+        "id": nano.id,
+        "is_you": nano.id == maker.id,
+        "name": nano.name,
+        "role": nano.role,
+        "introduction": nano.introduction,
+        "color": nano.color,
+        "picture": nano.picture.as_deref().map(picture_name),
+        "model": model.as_deref().or(main_model),
+        "state": if nano.archived_at.is_some() {
+            "set aside"
+        } else if is_at_work {
+            "at work"
+        } else if questions > 0 {
+            "waiting for your owner"
+        } else {
+            "free"
+        },
+        "questions_for_your_owner": questions,
+        "last_work": latest.map(|run| json!({ "ended": when(run.updated_at), "how": run.status })),
+        "routines": routines
+            .iter()
+            .map(|routine| json!({
+                "name": routine.name,
+                "active": routine.active,
+                "next": routine.next_run_at.map(when),
+            }))
+            .collect::<Vec<_>>(),
+    }))
+}

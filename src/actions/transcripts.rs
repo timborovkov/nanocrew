@@ -1227,9 +1227,9 @@ pub async fn started(nano: &Nano, call_id: &str) -> laravel::Result<()> {
     Ok(())
 }
 
-/// The exchange a nano started with `ask_nano`.
+/// The exchange a nano started with `ask_nano` or `tell_nano`.
 fn exchange_in(result: &ToolResult) -> Option<u64> {
-    if result.name != "ask_nano" {
+    if !matches!(result.name.as_str(), "ask_nano" | "tell_nano") {
         return None;
     }
 

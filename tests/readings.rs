@@ -663,3 +663,37 @@ async fn it_stops_when_their_login_ends(app: Application) -> laravel::Result<()>
 
     Ok(())
 }
+
+/// It may charge for what it had read by then.
+#[laravel::test(app = without_keys)]
+async fn a_piece_that_breaks_off_is_in_what_was_used(app: Application) -> laravel::Result<()> {
+    let chat = chat(&app).await?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    spoken_to_by(&chat.user, format!("http://{}/v1", listener.local_addr()?)).await?;
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut request = vec![0; 4096];
+            let _ = stream.read(&mut request).await;
+            // Less than it promised...
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: audio/mpeg\r\ncontent-length: 100\r\n\r\nsound")
+                .await;
+        }
+    });
+    let login = login();
+    let url = begin(&app, &chat, "").await;
+    let id = url.split('/').nth(2).expect("an ID");
+
+    let sound = readings::piece(&chat.user, &login, id, 0).await?.expect("a sound");
+    assert!(sound.whole().await.is_err());
+
+    let record = UsageRecord::query()
+        .filter(UsageRecord::purpose.eq(Purpose::Speak))
+        .first()
+        .await?
+        .expect("a record");
+    assert!(record.characters.is_some_and(|characters| characters > 0));
+    assert_eq!(record.cost, None);
+
+    Ok(())
+}

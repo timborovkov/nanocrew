@@ -137,13 +137,10 @@ describe('describeTool', () => {
         const view = describeTool(call, [mail]);
 
         expect(view.title).toBe('Send an email with Work mail');
-        expect(view.call).toBeUndefined();
+        // The title doesn't say which tool it is...
+        expect(view.call).toBe('mail__send_email');
         expect(view.email?.text).toBe('Hi');
         expect(view.input).toBe('send_at: noon');
-
-        // Until its owner looked at the tool, they see its exact name...
-        const unseen = { ...mail, to_review: { mail__send_email: 'new' as const } };
-        expect(describeTool(call, [unseen]).call).toBe('mail__send_email');
     });
 
     test('shows what a call asks of an API', () => {

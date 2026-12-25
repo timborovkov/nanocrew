@@ -1,6 +1,7 @@
 import { http, HttpResponseError, router } from '@inertiajs/core';
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 
+import { currentReading, readByItself, stopReading } from '@/lib/aloud';
 import { ALOUD } from '@/lib/aloud.fake';
 import {
     agreeToListen,
@@ -427,4 +428,25 @@ test('a recording waits for whoever was signed out', async () => {
 
     expect(currentDictation()).toMatchObject({ canRetry: true, inSettings: false });
     expect(currentDictation()?.problem).toContain('your recording waits here');
+});
+
+test('nothing is read aloud while the microphone listens', async () => {
+    const answer = { place: '/nanos/1', key: '1-0' };
+    press('/nanos/1', voice(OPENAI));
+    expect(step()).toBe('notice');
+    readByItself(answer);
+    expect(currentReading()).toBeDefined();
+
+    agreeToListen();
+    expect(step()).toBe('asking');
+    expect(currentReading()).toBeUndefined();
+
+    await settle();
+    expect(step()).toBe('recording');
+    readByItself(answer);
+    expect(currentReading()).toBeUndefined();
+
+    finishDictation();
+    expect(currentReading()).toMatchObject(answer);
+    stopReading();
 });

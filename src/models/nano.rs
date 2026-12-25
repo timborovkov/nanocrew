@@ -3,6 +3,7 @@ use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::actions::spaces;
 
@@ -28,6 +29,14 @@ pub struct Nano {
     pub role_by: Option<u64>,
     pub job_by: Option<u64>,
     pub introduction_by: Option<u64>,
+    /// The nano that wrote some of those, until a person says that it all looks right.
+    pub written_by_nano: Option<String>,
+    /// Whether it can make other nanos and change them.
+    #[default]
+    pub manages: bool,
+    /// The request that another nano made it for.
+    #[serde(skip)]
+    pub made_for: Option<String>,
     /// Like `#3aa58c`. Its chat gets its colours from this too.
     pub color: String,
     /// Which pattern its face is drawn from, while it has no picture.
@@ -99,6 +108,20 @@ impl Nano {
         [(&self.name, self.name_by), (&self.about().to_owned(), self.about_by())]
             .into_iter()
             .any(|(text, by)| !text.trim().is_empty() && by != Some(person.id()))
+    }
+
+    /// Whether what it's told about itself is its owner's own words. Not if someone else wrote some of
+    /// it, or another nano did.
+    pub fn is_in_words_of(&self, person: Person) -> bool {
+        self.written_by_nano.is_none() && !self.is_described_by_others(person)
+    }
+
+    /// Stands for all of its texts, so nobody writes over or agrees to something they haven't seen.
+    pub fn text_version(&self) -> String {
+        let text = serde_json::json!([self.name, self.role, self.job, self.introduction]).to_string();
+        let digest = Sha256::digest(text.as_bytes());
+
+        digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect()
     }
 
     /// What it tells other nanos to ask it for.

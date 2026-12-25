@@ -22,7 +22,7 @@ export const MODE_IDS: ApprovalMode[] = ['ask', 'auto', 'never'];
 export const MODES: Record<ApprovalMode, Choice> = {
     ask: {
         label: 'Ask',
-        detail: 'You say yes before a nano runs a command, changes a file, or uses the web or a connected tool. Plain searches go ahead without asking. Once it has read something from outside, or has a connected tool you haven’t looked at, you also say yes to what it saves to memory and to changes in lists, its routines and its skills.',
+        detail: 'You say yes before a nano runs a command, changes a file, or uses the web or a connected tool. Plain searches go ahead without asking. Once it has read something from outside, or has a connected tool you haven’t looked at, you also say yes to what it saves to memory and to changes in lists, its routines and its skills. You say yes before it makes or changes another nano too.',
     },
     auto: {
         label: 'Auto',
@@ -30,7 +30,7 @@ export const MODES: Record<ApprovalMode, Choice> = {
     },
     never: {
         label: 'Never ask',
-        detail: 'Nanos act without asking. What they save to memory and the routines and skills they set up aren’t checked either, even after reading a web page, and shared ones carry it to all your nanos. Blocks still count. A connected tool still asks if you set it to, if it’s new or changed, or if it’s for a nano that can’t use it itself.',
+        detail: 'Nanos act without asking. What they save to memory and the routines and skills they set up aren’t checked either, even after reading a web page, and shared ones carry it to all your nanos. Only making or changing another nano still asks then. Blocks still count. A connected tool still asks if you set it to, if it’s new or changed, or if it’s for a nano that can’t use it itself.',
     },
 };
 
@@ -62,6 +62,13 @@ const TOOLS: Record<string, string> = {
     delete_routine: 'Delete its routines',
     list_routines: 'Look at its routines',
     ask_nano: 'Ask other nanos',
+    tell_nano: 'Tell other nanos something',
+    list_nanos: 'Look at the other nanos',
+    create_nano: 'Make other nanos',
+    change_nano: 'Change other nanos',
+    set_nano_aside: 'Archive other nanos',
+    bring_back_nano: 'Restore other nanos',
+    stop_nano: 'Stop other nanos',
     give_files: 'Give files to other nanos and groups',
     start_subagent: 'Start subagents',
     message_subagent: 'Give its subagents more to do',
@@ -204,6 +211,10 @@ export function question(asked: Question[], services: Service[] = []): string {
             : `Allow these ${count} changes to memory?`;
     }
 
+    if (count > 1 && asked.every(({ tool }) => tool === 'create_nano')) {
+        return `Make these ${count} nanos?`;
+    }
+
     const [only] = asked;
 
     if (count > 1 || !only) {
@@ -246,6 +257,11 @@ const QUESTIONS: Record<string, string> = {
     delete_records: 'Delete this from a list?',
     save_skill: 'Save this skill?',
     change_skill: 'Change this skill?',
+    create_nano: 'Make this nano?',
+    change_nano: 'Change this nano?',
+    set_nano_aside: 'Archive this nano?',
+    bring_back_nano: 'Restore this nano?',
+    stop_nano: 'Stop this nano?',
 };
 
 const MEMORY = new Set(['remember', 'correct_memory', 'forget_memory']);

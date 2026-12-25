@@ -517,7 +517,7 @@ async fn stop(rows: &[&Row], account: &TelegramAccount) -> laravel::Result<()> {
         });
         // It may have asked another nano, and be waiting for the answer...
         let is_stopped = is_stopped || !delegation::open_for(&nano, None, person).await?.is_empty();
-        let aftermath = Box::pin(runs::record_stop(&nano, person)).await?;
+        let aftermath = Box::pin(runs::record_stop(&nano, person, None)).await?;
         let still_waits = runs::unfinished(vec![nano.id])
             .await?
             .into_iter()

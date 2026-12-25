@@ -7,7 +7,7 @@ use laravel::task;
 use serde::{Deserialize, Serialize};
 
 use crate::actions::devices::Login;
-use crate::actions::{connection_names, connections};
+use crate::actions::{connection_names, connections, registered_apps};
 use crate::models::{McpServer, Person, SignIn};
 use crate::services::addresses::Address;
 use crate::services::apps;
@@ -21,6 +21,7 @@ pub const DOCUMENT_PATH: &str = "/oauth/client.json";
 /// How long someone may take on the server's own page.
 const MAX_SECONDS: i64 = 15 * 60;
 
+const APP_IS_GONE: &str = "The app for signing in was changed or removed meanwhile. Start again.";
 const TOO_LATE: &str = "That sign-in took too long or was replaced by another one. Start again.";
 
 /// What a sign-in is for.
@@ -100,7 +101,13 @@ pub async fn begin(
     let stuck = stuck.as_ref().map(|client| client.id.as_str());
     let known = before
         .and_then(|server| known_client(server, &found, &redirect))
+        // One that's registered is looked up again, because there may be another one by now...
+        .filter(|client| client.registered.is_none())
         .filter(|client| client.typed || stuck != Some(&client.id));
+    let known = match known {
+        Some(client) => Some(client),
+        None => registered_apps::client_for(user_id, address, &found, &redirect).await?,
+    };
     let client = match (typed, known) {
         (Some(typed), _) => Ok(found.typed_client(typed.id, typed.secret, &redirect)),
         (None, Some(client)) => Ok(client),
@@ -130,7 +137,7 @@ pub async fn begin(
         address: address.url.clone(),
         redirect,
         found,
-        client,
+        client: client.without_kept_secret(),
         purpose,
     };
 
@@ -143,7 +150,7 @@ pub async fn begin(
 }
 
 /// The client from the last sign-in. It only means something to the issuer it's from.
-fn known_client(server: &McpServer, found: &Found, redirect: &str) -> Option<Client> {
+pub fn known_client(server: &McpServer, found: &Found, redirect: &str) -> Option<Client> {
     let grant = read_grant(server)?;
 
     (grant.found.issuer == found.issuer && grant.client.works_for(redirect)).then_some(grant.client)
@@ -213,9 +220,12 @@ pub async fn finish(
         Err(reason) => return failed(reason, Some(pending.purpose)),
     };
     let client = pending.client.clone();
+    let Some(with_secret) = registered_apps::with_secret(pending.client).await? else {
+        return failed(APP_IS_GONE, Some(pending.purpose));
+    };
     let grant = pending
         .found
-        .redeem(&address, pending.client, callback, &pending.redirect, &pending.verifier)
+        .redeem(&address, with_secret, callback, &pending.redirect, &pending.verifier)
         .await;
 
     if let (Err(Problem::RefusedClient { .. }), Purpose::Again { server_id }) = (&grant, &pending.purpose) {
@@ -289,7 +299,7 @@ async fn renew_alone(
     let Some(server) = McpServer::find(server_id).await? else {
         return Ok(Err(Failure::NeedsSignIn));
     };
-    let Some(grant) = read_grant(&server) else {
+    let Some(mut grant) = read_grant(&server) else {
         return Ok(Err(Failure::NeedsSignIn));
     };
 
@@ -298,6 +308,10 @@ async fn renew_alone(
     }
 
     let client = grant.client.clone();
+    let Some(with_secret) = registered_apps::with_secret(client.clone()).await? else {
+        return Ok(Err(Failure::NeedsSignIn));
+    };
+    grant.client = with_secret;
 
     match grant.renew(address).await {
         Ok(grant) => {
@@ -374,15 +388,24 @@ pub async fn replace(server: &McpServer, login: &Login, address: &Address, grant
 }
 
 /// End a sign-in at its issuer. Nobody has to wait for one that may be down.
-pub fn end(grant: Grant, address: Address) {
-    task::spawn(async move { grant.revoke(&address).await });
+pub fn end(mut grant: Grant, address: Address) {
+    task::spawn(async move {
+        if let Ok(Some(client)) = registered_apps::with_secret(grant.client.clone()).await {
+            grant.client = client;
+        }
+
+        grant.revoke(&address).await;
+    });
 }
 
 pub fn write_grant(grant: &Grant) -> laravel::Result<String> {
-    Ok(serde_json::to_string(grant)?)
+    let mut grant = grant.clone();
+    grant.client = grant.client.without_kept_secret();
+
+    Ok(serde_json::to_string(&grant)?)
 }
 
-fn read_grant(server: &McpServer) -> Option<Grant> {
+pub fn read_grant(server: &McpServer) -> Option<Grant> {
     let secret = laravel::crypt::decrypt_string(server.encrypted_secret.as_deref()?).ok()?;
 
     serde_json::from_str(&secret).ok()
