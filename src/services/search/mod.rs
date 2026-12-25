@@ -197,7 +197,7 @@ impl Answer {
         match self.status {
             401 | 403 => Err(format!(
                 "{service} refused, so this wasn't done. Its key may be wrong or missing. Whoever installed Nanocrew \
-                 can enter one in Settings, under Web search."
+                 can enter one in Settings, under Apps > Web search."
             )),
             402 => Err(format!(
                 "There's no credit left at {service}, so this wasn't done. Tell your owner."

@@ -7,12 +7,15 @@ import { cn } from '@/lib/utils';
 
 interface Props {
     children: ReactNode;
+    back?: { href: string; label: string };
     /** Without a line under it, where what scrolls below fades out by itself. */
     plain?: boolean;
 }
 
-/** The bar at the top of a page, with a way back to the sidebar on a phone. */
-export default function PageHeader({ children, plain }: Props) {
+const CREW = { href: '/', label: 'Back to your crew' };
+
+/** The bar at the top of a page. On a phone it has a way back, which is to the sidebar if nothing is closer. */
+export default function PageHeader({ children, back = CREW, plain }: Props) {
     return (
         <header
             className={cn(
@@ -21,8 +24,8 @@ export default function PageHeader({ children, plain }: Props) {
             )}
         >
             <Link
-                href="/"
-                aria-label="Back to your crew"
+                href={back.href}
+                aria-label={back.label}
                 className={cn(
                     buttonVariants({ variant: 'ghost', size: 'icon' }),
                     '-ml-2 md:hidden',

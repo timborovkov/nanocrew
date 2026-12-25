@@ -101,7 +101,7 @@ function ClockNote() {
     return (
         <p className="text-body-sm text-muted-foreground">
             Times are in{' '}
-            <Link href="/settings/timezone" className="text-link hover:underline">
+            <Link href="/settings/general#timezone" className="text-link hover:underline">
                 {(timezone ?? 'UTC').replaceAll('_', ' ')}
             </Link>
             .

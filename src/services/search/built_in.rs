@@ -20,7 +20,7 @@ const ADDRESS: &str = "http://127.0.0.1:18088";
 const START: Duration = Duration::from_secs(30);
 
 const NOT_HERE: &str = "This Nanocrew doesn't come with a search of its own, so this wasn't done. Whoever installed it \
-    can choose another service in Settings, under Web search.";
+    can choose another service in Settings, under Apps > Web search.";
 const NOT_READY: &str = "The built-in search didn't start, so this wasn't done.";
 
 /// Keeps it running for as long as it's open.

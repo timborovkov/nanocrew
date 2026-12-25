@@ -83,13 +83,13 @@ pub async fn start(
 
     if choice.is_some_and(|choice| choice.speaks == Speaks::Off) {
         return Ok(Err(Unread::NotSetUp(
-            "Reading aloud is off. Turn it on in Settings, under Voice.",
+            "Reading aloud is off. Turn it on in Settings, under Models > Voice.",
         )));
     }
 
     if choice.and_then(|choice| voice::gone(Part::Speak, choice)).is_some() {
         return Ok(Err(Unread::NotSetUp(
-            "The model you picked for reading aloud is gone. Pick another one in Settings, under Voice.",
+            "The model you picked for reading aloud is gone. Pick another one in Settings, under Models > Voice.",
         )));
     }
 

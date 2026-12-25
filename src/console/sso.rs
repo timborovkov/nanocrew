@@ -16,7 +16,7 @@ async fn stop_requiring_sso(console: &mut Console) -> laravel::Result<()> {
 
     console.success("People can log in with their password or a passkey again.");
     console.info(format!(
-        "{name} still works too. To require it again, open Settings, under Single sign-on."
+        "{name} still works too. To require it again, open Settings, under Server > Single sign-on."
     ));
 
     Ok(())

@@ -42,13 +42,13 @@ pub async fn offer_app(
             Standing::NeedsSignIn(name) => json!({
                 "note": format!(
                     "{name} is connected, but its sign-in ended. Tell your owner to sign in again in Settings, \
-                     under Connections."
+                     under Apps."
                 ),
             }),
             Standing::NotForThisNano(name) => json!({
                 "note": format!(
                     "Your owner connected {name}, but not for you. Tell them they can change that in Settings, \
-                     under Connections."
+                     under Apps."
                 ),
             }),
             Standing::Ready { name, slug } => json!({
@@ -63,7 +63,7 @@ fn unknown() -> String {
 
     format!(
         "Nanocrew's list doesn't have that app. It has {}. Your owner can connect any other service that has \
-         an MCP server in Settings, under Connections.",
+         an MCP server in Settings, under Apps.",
         names(&all)
     )
 }

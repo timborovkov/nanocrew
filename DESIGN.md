@@ -168,13 +168,15 @@ From 768 px, every page lies on a sheet with round corners, on the grey ground o
 
 Build for 1280 px and 390 px, and look at both. Nothing may scroll sideways but a wide table or board, inside its own area.
 
-| Layout           | At 1280 px                                                                                  | At 390 px                                            |
-| ---------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| `AppLayout`      | The sidebar, 288 px, beside a sheet with a chat, and maybe a panel of 384 px, or a wide one | One of them at a time. The start page is the sidebar |
-| `SettingsLayout` | The list of settings beside one column of at most 576 px                                    | The list becomes tabs in a row, above the column     |
-| `PageLayout`     | One thing over the whole screen, like a page, maybe with its nano's chat beside it          | Only that one thing, with a way back                 |
+| Layout           | At 1280 px                                                                                  | At 390 px                                             |
+| ---------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `AppLayout`      | The sidebar, 288 px, beside a sheet with a chat, and maybe a panel of 384 px, or a wide one | One of them at a time. The start page is the sidebar  |
+| `SettingsLayout` | The tabs in groups, beside one column of at most 576 px                                     | The tabs are a page of their own, and lead back to it |
+| `PageLayout`     | One thing over the whole screen, like a page, maybe with its nano's chat beside it          | Only that one thing, with a way back                  |
 
 In the sidebar, what someone pinned is on top, with a little space below it instead of a title. The pin is under the time of its row. From six chats on there's a search, because a field above three rows would only be in the way.
+
+The settings' groups say who something counts for: you, your nanos, the space or the whole install. Something new goes on a page that's there, or beside one as a section, which is chosen above the column. Only what fits in none gets a tab.
 
 A wide panel (`SidePanel` with `wide`) is for something to read or work on, like an artifact, and takes 55 % of the room beside the sidebar. Its bar has the title and one line under it, a few buttons, and a menu with the rest. On a phone the title comes first, so all but the menu and the way out goes in there.
 

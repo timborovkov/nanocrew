@@ -1,7 +1,6 @@
-import { Head, Link, router } from '@inertiajs/react';
+import { Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 
-import InstallApp from '@/components/InstallApp';
 import SwitchField from '@/components/SwitchField';
 import { Button } from '@/components/ui/button';
 import { pushSupport, subscribe, unsubscribe } from '@/lib/push';
@@ -15,7 +14,7 @@ const PROBLEMS: Record<Exclude<Support, 'ready'>, string> = {
     denied: 'Notifications are blocked for this site. Allow them in your browser’s settings, then reload this page.',
     insecure: 'Browsers only allow notifications over HTTPS or on localhost.',
     install:
-        'An iPhone or iPad only allows notifications from an app on its Home Screen. Add Nanocrew there, open it, and turn them on here.',
+        'An iPhone or iPad only allows notifications from an app on its Home Screen. Add Nanocrew there as it says below, open it, and turn them on here.',
     missing: 'This browser can’t show notifications from a website.',
 };
 
@@ -24,7 +23,7 @@ interface Device {
     device: string;
 }
 
-interface Props {
+export interface NotificationsProps {
     /** What browsers check that a notification comes from here. */
     pushKey: string;
     pushDevices: Device[];
@@ -33,17 +32,16 @@ interface Props {
     privateNotifications: boolean;
 }
 
-export default function Notifications(props: Props) {
+export default function Notifications(props: NotificationsProps) {
     return (
-        <div className="space-y-8">
-            <Head title="Notifications" />
+        <>
             <Devices {...props} />
             <Privacy isPrivate={props.privateNotifications} />
-        </div>
+        </>
     );
 }
 
-function Devices({ pushKey, pushDevices, thisDevice }: Props) {
+function Devices({ pushKey, pushDevices, thisDevice }: NotificationsProps) {
     const [error, setError] = useState<string>();
     const [busy, setBusy] = useState(false);
     const support = pushSupport();
@@ -130,10 +128,7 @@ function Devices({ pushKey, pushDevices, thisDevice }: Props) {
                         Turn on in this browser
                     </Button>
                 ) : (
-                    <div className="space-y-2">
-                        <p className="text-body text-muted-foreground">{PROBLEMS[support]}</p>
-                        {support === 'install' && <InstallApp />}
-                    </div>
+                    <p className="text-body text-muted-foreground">{PROBLEMS[support]}</p>
                 ))}
             {error && (
                 <p role="alert" className="mt-2 text-body-sm text-destructive">

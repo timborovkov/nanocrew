@@ -274,17 +274,21 @@ fn refused(part: Part, name: &str, provider: Provider, status: u16, body: &[u8])
 
             format!(
                 "OpenRouter doesn't have this model, or only from someone who may train on {what}. Choose another one \
-                 in Settings, under Voice."
+                 in Settings, under Models > Voice."
             )
         }
-        404 => format!("{name} doesn't have this model. Choose another one in Settings, under Voice."),
+        404 => format!("{name} doesn't have this model. Choose another one in Settings, under Models > Voice."),
         413 => format!("That's too long for {name}."),
         429 => format!("{name} is limiting how much you can use it. Try again in a minute."),
         300..=499 => match part {
             Part::Listen => {
-                format!("{name} couldn't do anything with the recording. Another model may, in Settings under Voice.")
+                format!(
+                    "{name} couldn't do anything with the recording. Another model may, in Settings under Models > Voice."
+                )
             }
-            Part::Speak => format!("{name} couldn't read this. Another voice or model may, in Settings under Voice."),
+            Part::Speak => {
+                format!("{name} couldn't read this. Another voice or model may, in Settings under Models > Voice.")
+            }
         },
         _ => format!("{name} is having trouble."),
     };

@@ -23,6 +23,7 @@ import type {
 } from '@/components/messaging/types';
 import WaitingMails from '@/components/messaging/WaitingMails';
 import WhatsappSetup from '@/components/messaging/WhatsappSetup';
+import { mailWaits } from '@/lib/channels';
 
 interface Props {
     /** The bot this install answers through, once its owner set one up. */
@@ -48,7 +49,7 @@ interface Props {
 
 export default function Messaging(props: Props) {
     return (
-        <div className="space-y-10">
+        <div className="divide-y">
             <Head title="Messaging" />
             <Telegram {...props} />
             <Slack {...props} />
@@ -67,6 +68,8 @@ function Telegram({ telegramBot: bot, telegramAccount, managesBot, webhookPossib
             name="Telegram"
             about="Write to a nano from Telegram. It’s the same chat as here, and you can answer its questions there too. What you write goes through Telegram’s servers."
             isSetUp={bot !== null}
+            isLinked={telegramAccount !== null}
+            needsYou={Boolean(bot?.problem ?? telegramAccount?.blocked)}
             managed={managesBot}
         >
             {bot && telegramAccount && (
@@ -82,7 +85,7 @@ function Telegram({ telegramBot: bot, telegramAccount, managesBot, webhookPossib
             {managesBot && (
                 <Setup
                     title={bot ? 'Telegram bot' : 'Set up Telegram'}
-                    open={Boolean(bot?.problem)}
+                    open={bot === null || Boolean(bot.problem)}
                 >
                     <TelegramBot
                         key={bot?.username ?? 'new'}
@@ -101,6 +104,8 @@ function Slack({ slackApp: app, slackAccount, managesBot }: Props) {
             name="Slack"
             about="Write to a nano in a direct message. It’s the same chat as here. When it needs a yes or no, you get a link back to the app. What you write goes through Slack’s servers, and whoever runs the workspace may be able to read it."
             isSetUp={app !== null}
+            isLinked={slackAccount !== null}
+            needsYou={Boolean(app?.problem)}
             managed={managesBot}
         >
             {app && slackAccount && (
@@ -121,7 +126,10 @@ function Slack({ slackApp: app, slackAccount, managesBot }: Props) {
                 />
             )}
             {managesBot && (
-                <Setup title={app ? 'Slack app' : 'Set up Slack'} open={Boolean(app?.problem)}>
+                <Setup
+                    title={app ? 'Slack app' : 'Set up Slack'}
+                    open={app === null || Boolean(app.problem)}
+                >
                     <SlackSetup key={app?.workspace ?? 'none'} app={app} />
                 </Setup>
             )}
@@ -135,6 +143,8 @@ function Whatsapp({ whatsappApp: app, whatsappAccount, managesBot }: Props) {
             name="WhatsApp"
             about="Write to a nano from WhatsApp. It’s the same chat as here. When it needs a yes or no, you get a link back to the app. A nano can only write to you there within a day of your last message. What you write goes through Meta’s servers, and Meta can read it."
             isSetUp={app !== null}
+            isLinked={whatsappAccount !== null}
+            needsYou={needsWork(app)}
             managed={managesBot}
         >
             {app && whatsappAccount && (
@@ -157,7 +167,7 @@ function Whatsapp({ whatsappApp: app, whatsappAccount, managesBot }: Props) {
             {managesBot && (
                 <Setup
                     title={app ? 'WhatsApp number' : 'Set up WhatsApp'}
-                    open={app !== null && (app.problem !== null || !app.heard)}
+                    open={app === null || needsWork(app)}
                 >
                     <WhatsappSetup key={app?.number ?? 'none'} app={app} />
                 </Setup>
@@ -172,6 +182,8 @@ function Teams({ teamsApp: app, teamsAccount, managesBot }: Props) {
             name="Microsoft Teams"
             about="Write to a nano in Teams at work. It’s the same chat as here. When it needs a yes or no, you get a link back to the app. What you write goes through Microsoft’s servers, and your company may be able to read it."
             isSetUp={app !== null}
+            isLinked={teamsAccount !== null}
+            needsYou={needsWork(app)}
             managed={managesBot}
         >
             {app && teamsAccount && (
@@ -194,7 +206,7 @@ function Teams({ teamsApp: app, teamsAccount, managesBot }: Props) {
             {managesBot && (
                 <Setup
                     title={app ? 'Teams app' : 'Set up Teams'}
-                    open={app !== null && (app.problem !== null || !app.heard)}
+                    open={app === null || needsWork(app)}
                 >
                     <TeamsSetup key={app ? 'set-up' : 'new'} app={app} />
                 </Setup>
@@ -209,6 +221,8 @@ function Lark({ larkApp: app, larkAccount, managesBot }: Props) {
             name="Lark and Feishu"
             about="Write to a nano in Lark, or in Feishu as it’s called in China. It’s the same chat as here. When it needs a yes or no, you get a link back to the app. What you write goes through their servers, and your company may be able to read it."
             isSetUp={app !== null}
+            isLinked={larkAccount !== null}
+            needsYou={needsWork(app)}
             managed={managesBot}
         >
             {app && larkAccount && (
@@ -231,7 +245,7 @@ function Lark({ larkApp: app, larkAccount, managesBot }: Props) {
             {managesBot && (
                 <Setup
                     title={app ? 'Lark app' : 'Set up Lark'}
-                    open={app !== null && (app.problem !== null || !app.heard)}
+                    open={app === null || needsWork(app)}
                 >
                     <LarkSetup key={app ? 'set-up' : 'new'} app={app} />
                 </Setup>
@@ -246,6 +260,8 @@ function Sms({ smsApp: app, smsAccount, managesBot }: Props) {
             name="SMS"
             about="Text a nano when you have no internet. You get the start of its answer and a link to the rest. Your carrier and Twilio can read what you write. A sender can be faked, so a nano never does anything risky for a text message without a check."
             isSetUp={app !== null}
+            isLinked={smsAccount !== null}
+            needsYou={Boolean(app?.problem)}
             managed={managesBot}
         >
             {app && smsAccount && (
@@ -266,7 +282,10 @@ function Sms({ smsApp: app, smsAccount, managesBot }: Props) {
                 />
             )}
             {managesBot && (
-                <Setup title={app ? 'SMS number' : 'Set up SMS'} open={Boolean(app?.problem)}>
+                <Setup
+                    title={app ? 'SMS number' : 'Set up SMS'}
+                    open={app === null || Boolean(app.problem)}
+                >
                     <SmsSetup key={app?.number ?? 'none'} app={app} />
                 </Setup>
             )}
@@ -274,12 +293,21 @@ function Sms({ smsApp: app, smsAccount, managesBot }: Props) {
     );
 }
 
+/** Whether an app that calls this server doesn't work, or never called yet. */
+function needsWork(app: ChatApp | null): boolean {
+    return app !== null && (app.problem !== null || !app.heard);
+}
+
 function Email({ mailbox, mailAccount, mailCode, managesBot }: Props) {
+    const isBroken = Boolean(mailbox?.reading_problem ?? mailbox?.sending_problem);
+
     return (
         <Channel
             name="Email"
             about="Write to a nano by email, and get its answer in the same thread. Answering its questions stays here in the app. What you write goes through your mail providers."
             isSetUp={mailbox !== null}
+            isLinked={mailAccount !== null}
+            needsYou={isBroken || mailWaits(mailAccount) || Boolean(mailCode?.problem)}
             managed={managesBot}
         >
             {mailbox && mailAccount && <LinkedEmail mailbox={mailbox} account={mailAccount} />}
@@ -288,7 +316,7 @@ function Email({ mailbox, mailAccount, mailCode, managesBot }: Props) {
             {managesBot && (
                 <Setup
                     title={mailbox ? 'Mailbox' : 'Set up email'}
-                    open={Boolean(mailbox?.reading_problem ?? mailbox?.sending_problem)}
+                    open={mailbox === null || isBroken}
                 >
                     <EmailMailbox key={mailbox?.address ?? 'none'} mailbox={mailbox} />
                 </Setup>

@@ -1,6 +1,6 @@
 # Share a space with others
 
-Everyone has a space of their own, with its nanos, groups, chats and memory. In Settings, under Space, an owner can invite people with a link. A link lets one person in, for seven days. They can make an account with it while sign-up is closed.
+Everyone has a space of their own, with its nanos, groups, chats and memory. In Settings, under People and memory, an owner can invite people with a link. A link lets one person in, for seven days. They can make an account with it while sign-up is closed.
 
 ## What others can see
 

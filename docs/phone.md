@@ -2,7 +2,7 @@
 
 Install Nanocrew from your browser. It gets an icon and opens in a window of its own.
 
-- **Chrome and Edge, also on Android:** Settings, under Appearance, has a button for it, or says where to look.
+- **Chrome and Edge, also on Android:** Settings, under General, has a button for it, or says where to look.
 - **iPhone and iPad:** open Nanocrew in Safari, tap Share, then Add to Home Screen. Notifications only work from there.
 - **Safari on a Mac:** choose File, then Add to Dock.
 

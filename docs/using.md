@@ -97,7 +97,7 @@ Everything a nano makes for you to look at is an artifact. It opens beside the c
 
 ## Other services
 
-Connect services such as Google Calendar, Slack, GitHub and Notion in Settings, under Connections. Pick one from a list, search the public list of MCP servers, or enter an address. An API with an OpenAPI description works too. Choose which nanos may use them, and when they ask you first.
+Connect services such as Google Calendar, Slack, GitHub and Notion in Settings, under Apps. Pick one from a list, search the public list of MCP servers, or enter an address. An API with an OpenAPI description works too. Choose which nanos may use them, and when they ask you first.
 
 Most only take a click and a sign-in. Google, Slack, HubSpot and Asana need [a one-time set-up](connections.md#a-one-time-set-up) first.
 

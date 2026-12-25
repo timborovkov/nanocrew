@@ -30,7 +30,7 @@ export default function ComputerStatus({
 
 function about({ state, browser }: Computer, archived: boolean): string {
     if (state === 'unavailable') {
-        return 'It isn’t answering. Whoever runs this install can see why in Settings, under Computers.';
+        return 'It isn’t answering. Whoever runs this install can see why in Settings, under Server.';
     }
 
     if (state === 'downloading') {
