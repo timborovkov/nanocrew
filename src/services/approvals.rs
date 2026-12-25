@@ -56,8 +56,10 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 64] = [
+const TOOLS: [&str; 66] = [
     "run_command",
+    "check_command",
+    "stop_command",
     "write_file",
     "edit_file",
     "web_search",
@@ -202,6 +204,8 @@ impl Declared {
             "leave_meeting" => Self::LOOKS,
             "place_call" => Self::new(Reach::SpeaksFor, false),
             // The last one is in chats from before there were subagents...
+            // They only see to what had its yes...
+            "check_command" | "stop_command" => Self::READS,
             "list_files" | "read_file" | "read_page" | "see_page" | "scroll_page" | "see_desktop" | "split_off" => {
                 Self::READS
             }

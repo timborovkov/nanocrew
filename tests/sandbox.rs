@@ -269,6 +269,73 @@ async fn a_background_program_holds_up_no_command() -> laravel::Result<()> {
 
 #[tokio::test]
 #[ignore = "needs Docker"]
+async fn a_command_that_takes_long_goes_on_in_the_background() -> laravel::Result<()> {
+    let look = async |sandbox: &Sandbox, name: &str, id: &str, wait| {
+        sandbox.wait_for_command(name, id, Duration::from_secs(wait)).await
+    };
+
+    for image in ["debian:trixie-slim".to_owned(), computer_image()] {
+        let sandbox = Sandbox::docker(config(&image, "256m", 2));
+        let name = new_name();
+        let run = async |command: &str| sandbox.run_for(&name, command, Some(1), None).await;
+
+        let quick = run("echo quick; exit 7").await?;
+        assert_eq!(
+            (quick.exit_code, quick.running, quick.output.as_str()),
+            (Some(7), None, "quick\n")
+        );
+
+        // It says how far it is, and its end comes once it's there...
+        let long = run("echo begun; sleep 5; seq 5000; echo done; exit 3").await?;
+        let id = long.running.expect("it goes on");
+        assert_eq!(long.exit_code, None);
+        assert!(
+            long.output.starts_with("begun\n\n[Still running, as command "),
+            "{}",
+            long.output
+        );
+        let now = look(&sandbox, &name, &id, 0).await?;
+        assert_eq!(
+            (now.running.as_deref(), now.output.as_str()),
+            (Some(id.as_str()), "begun\n")
+        );
+        // Newer ones don't push it out...
+        for _ in 0..12 {
+            run("seq 5000").await?;
+        }
+        let over = look(&sandbox, &name, &id, 20).await?;
+        assert_eq!((over.exit_code, over.running, over.truncated), (Some(3), None, true));
+        assert!(over.output.ends_with("\n5000\ndone\n"), "{}", over.output);
+
+        // What a build started ends with it, and nothing else does...
+        let other = run("sleep 7003").await?.running.expect("it goes on");
+        let build = run("sh -c 'trap \"\" TERM; sleep 7001' & sleep 7002").await?;
+        let id = build.running.expect("it goes on");
+        let stopped = sandbox.stop_command(&name, &id).await?;
+        assert_eq!((stopped.exit_code, stopped.running), (Some(137), None));
+        let left =
+            run("cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' ' ' | grep -o 'sleep 700[0-9]' | sort -u").await?;
+        assert_eq!(left.output, "sleep 7003\n", "{image}");
+        assert!(look(&sandbox, &name, &other, 0).await?.running.is_some());
+
+        // Nobody could say how this one ended...
+        sandbox.interrupt_run(&name, 1, Halt::ForNow).await?;
+        let gone = look(&sandbox, &name, &other, 0).await?;
+        assert_eq!((gone.exit_code, gone.running), (None, None));
+        assert!(gone.output.contains("Something ended it"), "{}", gone.output);
+
+        for unknown in ["abcdefgh1234", "../../etc/pw", ""] {
+            assert!(look(&sandbox, &name, unknown, 0).await.is_err());
+        }
+
+        sandbox.destroy(&name).await?;
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
 async fn a_command_runs_without_room_for_its_output() -> laravel::Result<()> {
     let (sandbox, name) = sandbox(20);
 
@@ -350,14 +417,14 @@ async fn one_runs_commands_end_without_the_others() -> laravel::Result<()> {
         let name = new_name();
 
         // The number of one is the start of the other's...
-        sandbox.run_for(&name, &left_behind("one"), Some(1)).await?;
-        sandbox.run_for(&name, &left_behind("twelve"), Some(12)).await?;
+        sandbox.run_for(&name, &left_behind("one"), Some(1), None).await?;
+        sandbox.run_for(&name, &left_behind("twelve"), Some(12), None).await?;
         let all = "one-background.tick one-detached.tick one-unmarked.tick \
                    twelve-background.tick twelve-detached.tick twelve-unmarked.tick";
         assert_eq!(ticking(&sandbox, &name).await?, all, "{image}");
 
         // It's in the middle of one too, which nobody waits for any more...
-        let going = sandbox.run_for(&name, "while :; do : > one-going.tick; sleep 0.1; done", Some(1));
+        let going = sandbox.run_for(&name, "while :; do : > one-going.tick; sleep 0.1; done", Some(1), None);
         assert!(tokio::time::timeout(Duration::from_secs(2), going).await.is_err());
 
         sandbox.interrupt_run(&name, 1, Halt::ForNow).await?;
@@ -365,10 +432,10 @@ async fn one_runs_commands_end_without_the_others() -> laravel::Result<()> {
         assert_eq!(ticking(&sandbox, &name).await?, left, "{image}");
 
         // A run that goes on later may start more. One that's over may not...
-        let again = sandbox.run_for(&name, "echo again", Some(1)).await?;
+        let again = sandbox.run_for(&name, "echo again", Some(1), None).await?;
         sandbox.interrupt_run(&name, 1, Halt::ForGood).await?;
-        let late = sandbox.run_for(&name, "echo late", Some(1)).await?;
-        let other = sandbox.run_for(&name, "echo other", Some(12)).await?;
+        let late = sandbox.run_for(&name, "echo late", Some(1), None).await?;
+        let other = sandbox.run_for(&name, "echo other", Some(12), None).await?;
         assert_eq!((again.output.as_str(), late.output.as_str()), ("again\n", ""));
         assert_eq!(other.output, "other\n");
 
@@ -398,7 +465,7 @@ END
         setsid sh again.sh >/dev/null 2>&1 </dev/null &
         echo started";
 
-    sandbox.run_for(&name, restless, Some(1)).await?;
+    sandbox.run_for(&name, restless, Some(1), None).await?;
     assert_eq!(ticking(&sandbox, &name).await?, "again.tick");
 
     sandbox.interrupt_run(&name, 1, Halt::ForGood).await?;
@@ -2353,10 +2420,10 @@ fn seen_from_outside(name: &str, what: &str) -> usize {
 async fn a_program_cannot_keep_later_runs_from_doing_anything() -> laravel::Result<()> {
     let (sandbox, name) = sandbox(20);
     let guess = "for i in $(seq 100); do : > /tmp/.nanocrew-over-$i; done";
-    sandbox.run_for(&name, guess, Some(1)).await?;
+    sandbox.run_for(&name, guess, Some(1), None).await?;
     sandbox.interrupt_run(&name, 1, Halt::ForGood).await?;
-    let over = sandbox.run_for(&name, "echo hello", Some(1)).await?;
-    let later = sandbox.run_for(&name, "echo hello", Some(57)).await?;
+    let over = sandbox.run_for(&name, "echo hello", Some(1), None).await?;
+    let later = sandbox.run_for(&name, "echo hello", Some(57), None).await?;
     sandbox.destroy(&name).await?;
 
     assert_eq!((over.exit_code, over.output.as_str()), (Some(137), ""));
@@ -2372,7 +2439,7 @@ async fn it_says_so_if_a_runs_commands_cannot_be_ended() -> laravel::Result<()> 
     // It takes every place that gets free, also those of the command that started it...
     let fills_it = "perl -e 'for (;;) { my $child = fork; defined $child or select(undef, undef, undef, 0.001); \
         if (defined $child && !$child) { sleep 7000; exit } }' >/dev/null 2>&1 & sleep 3";
-    sandbox.run_for(&name, fills_it, Some(1)).await?;
+    sandbox.run_for(&name, fills_it, Some(1), None).await?;
 
     let ended = sandbox.interrupt_run(&name, 1, Halt::ForGood).await;
     sandbox.interrupt(&name).await?;
@@ -2391,7 +2458,7 @@ async fn a_programs_name_cannot_pass_for_another_program() -> laravel::Result<()
     let sandbox = Sandbox::docker(config(&computer_image(), "256m", 20));
     let name = new_name();
     sandbox
-        .run_for(&name, "setsid sleep 7005 >/dev/null 2>&1 & echo ok", Some(2))
+        .run_for(&name, "setsid sleep 7005 >/dev/null 2>&1 & echo ok", Some(2), None)
         .await?;
     // A line of its own that says the other one is its child...
     let named = "victim=$(pgrep -xf 'sleep 7005')
@@ -2401,7 +2468,7 @@ ctypes.CDLL(None).prctl(15, ('\\n' + sys.argv[1] + ' (x').encode(), 0, 0, 0)
 time.sleep(60)
 END
         setsid sh -c \"python3 name.py $victim; :\" >/dev/null 2>&1 & sleep 1";
-    sandbox.run_for(&name, named, Some(1)).await?;
+    sandbox.run_for(&name, named, Some(1), None).await?;
     let before = seen_from_outside(&name, "sleep 7005");
     sandbox.interrupt_run(&name, 1, Halt::ForGood).await?;
     let left = seen_from_outside(&name, "sleep 7005");

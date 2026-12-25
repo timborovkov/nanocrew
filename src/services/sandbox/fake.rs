@@ -15,10 +15,24 @@ use super::starting::{Stage, Start};
 use super::{CommandOutput, Desktop, Entry, Folder, Halt, Kind, Page};
 use crate::models::Brought;
 
+/// What a command in the background is called here.
+const COMMAND_ID: &str = "abcdefgh1234";
+
+fn going_on() -> CommandOutput {
+    CommandOutput {
+        exit_code: None,
+        output: "half of it\n".to_owned(),
+        truncated: false,
+        running: Some(COMMAND_ID.to_owned()),
+    }
+}
+
 /// Stands in for Docker in tests.
 #[derive(Default)]
 pub struct Fake {
     endless: bool,
+    goes_on: AtomicBool,
+    was_stopped: AtomicBool,
     pub browser: bool,
     commands: Mutex<Vec<String>>,
     files: Mutex<BTreeMap<String, Vec<u8>>>,
@@ -73,17 +87,22 @@ impl Fake {
     pub async fn run(&self, command: &str) -> laravel::Result<CommandOutput> {
         lock(&self.commands).push(command.to_owned());
 
+        if self.goes_on.load(Ordering::Relaxed) {
+            return Ok(going_on());
+        }
+
         let output = if self.endless {
             tokio::select! {
-                () = self.finished.notified() => "finished".to_owned(),
-                () = self.stopped.notified() => {
-                    return Ok(CommandOutput {
-                        exit_code: Some(137),
-                        output: "half of it\n".to_owned(),
-                        truncated: false,
-                    });
-                }
-            }
+                           () = self.finished.notified() => "finished".to_owned(),
+                           () = self.stopped.notified() => {
+                               return Ok(CommandOutput {
+                                   exit_code: Some(137),
+                                   output: "half of it\n".to_owned(),
+                                   truncated: false,
+            running: None,
+                               });
+                           }
+                       }
         } else {
             format!("ran: {command}")
         };
@@ -92,7 +111,35 @@ impl Fake {
             exit_code: Some(0),
             output,
             truncated: false,
+            running: None,
         })
+    }
+
+    /// Have commands go on in the background from now on, or be over.
+    pub fn go_on(&self, goes_on: bool) {
+        self.goes_on.store(goes_on, Ordering::Relaxed);
+    }
+
+    pub fn look_at_command(&self, id: &str) -> Option<CommandOutput> {
+        if id != COMMAND_ID {
+            return None;
+        }
+
+        Some(if self.goes_on.load(Ordering::Relaxed) {
+            going_on()
+        } else {
+            CommandOutput {
+                exit_code: (!self.was_stopped.load(Ordering::Relaxed)).then_some(0),
+                output: "half of it\nall of it\n".to_owned(),
+                truncated: false,
+                running: None,
+            }
+        })
+    }
+
+    pub fn stop_command(&self) {
+        self.was_stopped.store(true, Ordering::Relaxed);
+        self.go_on(false);
     }
 
     pub fn finish_command(&self) {
