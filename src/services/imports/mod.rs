@@ -39,6 +39,8 @@ const MAX_LINES: usize = 50;
 
 const MAX_NAME: usize = 60;
 const MAX_ROLE: usize = 80;
+/// For one line about what's left to do, which can have names from the files in it.
+const MAX_LINE: usize = 500;
 pub const MAX_JOB: usize = 20_000;
 /// The same as on the page where people write one themselves.
 const MAX_MEMORY: usize = 1_000;
@@ -526,6 +528,10 @@ fn tidy(id: String, bot: raw::Bot, cleaner: &mut Cleaner, zone: &TimeZone, now: 
         left_out.push(format!("What Nanocrew doesn’t know: {fields}."));
     }
 
+    let to_do = shorten(to_do)
+        .iter()
+        .map(|task| cleaner.line(task, "what’s left to do", MAX_LINE))
+        .collect();
     let cut = std::mem::take(&mut cleaner.cut);
 
     if !cut.is_empty() {
@@ -540,7 +546,7 @@ fn tidy(id: String, bot: raw::Bot, cleaner: &mut Cleaner, zone: &TimeZone, now: 
         memories,
         skills,
         routines,
-        to_do: shorten(to_do),
+        to_do,
         left_out: shorten(left_out),
         secrets: std::mem::take(&mut cleaner.secrets),
     }
