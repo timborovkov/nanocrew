@@ -50,6 +50,13 @@ pub struct WorkConfig {
 }
 
 #[derive(Debug, Clone, Section)]
+pub struct ModelList {
+    /// What models cost, and which can see. Tests have another address, so none reaches the real one.
+    #[env("MODEL_LIST_URL", default = "https://models.dev/api.json")]
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Section)]
 pub struct SearchConfig {
     /// The pipe that starts the search in Nanocrew's image. Only that image sets it. See `docker/start.sh`.
     #[env("BUILT_IN_SEARCH")]

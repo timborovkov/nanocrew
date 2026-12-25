@@ -22,7 +22,7 @@ use crate::actions::steering::{self, Steering};
 use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::waiting::{self, Step};
 use crate::actions::{
-    connections, delegation, groups, message_queue, people, subagents, unread_tools, uploads, web_search,
+    computers, connections, delegation, groups, message_queue, people, subagents, unread_tools, uploads, web_search,
 };
 use crate::ai::memory::Shown;
 use crate::ai::nano_agent::ANSWER_TIME;
@@ -34,7 +34,7 @@ use crate::models::{ChatId, Group, Nano, Pause, Person, Purpose, Reviewed, Run, 
 use crate::services::approvals::Declared;
 use crate::services::feed::Feed;
 use crate::services::runner::{Progress, Runner};
-use crate::services::sandbox::{Halt, Sandbox};
+use crate::services::sandbox::{Browser, Halt, Sandbox};
 
 const DRAFT_INTERVAL: Duration = Duration::from_millis(60);
 
@@ -859,6 +859,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let browser = laravel::resolve::<Sandbox>().await?.browser().await;
     let (approved, reviewed) = (run.approved, run.review.take());
     let (shown, thinking, gate) = (Shown::default(), Thinking::default(), Gate::of(run));
+    let can_see = browser == Browser::Ready && !is_subagents && model.can_see().await?;
     let repeats = Repeats::default();
     let summarizer = Arc::new(Summarizer::new(Arc::clone(&model), nano.clone(), run.id));
     let gate = if is_subagents { gate.apart() } else { gate };
@@ -904,6 +905,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .cached_by(model.caching())
             .taking_in(steering(run, progress))
             .continuing(shown.clone(), thinking.clone(), repeats.clone())
+            .that_sees(can_see)
             .summed_up_by(Arc::clone(&summarizer))
             .working_on(in_routine, earlier.clone())
             .working_with(team.clone())
@@ -997,6 +999,12 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
                 return Ok(so_far.reached_limit(String::new(), Some(NO_ANSWER_AT_LIMIT)));
             }
             // Read from the provider's own error, before that's turned into words for the owner...
+            Err(error) if RunFailure::may_be_an_image(&error) && computers::has_shown(&nano, run.id).await? => {
+                laravel::report(error);
+                model.cannot_see().await?;
+
+                return Err(RunFailure::cannot_see().into());
+            }
             Err(error)
                 if RunFailure::may_be_an_image(&error) && deliveries::forget_unanswered_images(&nano).await? =>
             {

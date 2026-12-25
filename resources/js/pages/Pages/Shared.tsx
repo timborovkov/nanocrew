@@ -16,12 +16,20 @@ interface Props {
     language: string | null;
     blocks: Shown['blocks'];
     source: Shown['source'];
-    drawing: Shown['drawing'];
+    can_show: boolean;
     savedAt: string;
 }
 
 /** What someone with the link sees. They have no account, so there's nothing here but the page. */
-export default function Shared({ title, kind, language, blocks, source, drawing, savedAt }: Props) {
+export default function Shared({
+    title,
+    kind,
+    language,
+    blocks,
+    source,
+    can_show,
+    savedAt,
+}: Props) {
     const { url } = usePage();
     // It scrolls by itself, and may fill whatever room there is...
     const fills = kind === 'html';
@@ -44,7 +52,7 @@ export default function Shared({ title, kind, language, blocks, source, drawing,
                     kind={kind}
                     title={title}
                     language={language}
-                    shown={{ blocks, source, drawing, saved_at: savedAt }}
+                    shown={{ blocks, source, can_show, saved_at: savedAt }}
                     pictures={`${url.split(/[?#]/)[0]}/pictures/`}
                 />
             </div>

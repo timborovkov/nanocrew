@@ -4,6 +4,7 @@ pub mod chosen_model;
 pub mod connections;
 pub(crate) mod memory;
 pub mod nano_agent;
+pub mod pictures;
 pub mod repeats;
 pub mod reviewer;
 pub(crate) mod skills;

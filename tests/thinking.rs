@@ -139,26 +139,28 @@ fn claude(answers: Vec<Vec<Part>>) -> (client::HttpFake, Seen) {
     let seen = Seen::default();
     let kept = seen.clone();
 
-    let fake = client::fake().with("*", move |request: &Request| {
-        let request = request.json::<Value>().expect("json");
-        let (mut prefix, fits, thinking) = read(&request);
-        let mut kept = kept.0.lock().expect("lock");
-        let number = kept.len();
-        kept.push((request, thinking));
+    let fake = client::fake()
+        .with("https://models.test/*", client::response().status(404))
+        .with("*", move |request: &Request| {
+            let request = request.json::<Value>().expect("json");
+            let (mut prefix, fits, thinking) = read(&request);
+            let mut kept = kept.0.lock().expect("lock");
+            let number = kept.len();
+            kept.push((request, thinking));
 
-        if !fits {
-            return client::response().status(400).json(json!({ "type": "error", "error": {
+            if !fits {
+                return client::response().status(400).json(json!({ "type": "error", "error": {
                 "type": "invalid_request_error",
                 "message": "messages.1.content.0: thinking block is bound to a different conversation"
             } }));
-        }
+            }
 
-        let parts = answers
-            .get(number)
-            .cloned()
-            .unwrap_or_else(|| vec![Think, Say("Fine.")]);
-        answer(&mut prefix, number, &parts)
-    });
+            let parts = answers
+                .get(number)
+                .cloned()
+                .unwrap_or_else(|| vec![Think, Say("Fine.")]);
+            answer(&mut prefix, number, &parts)
+        });
 
     (fake, seen)
 }

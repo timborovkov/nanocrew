@@ -1,3 +1,4 @@
+use laravel::db::Json;
 use std::time::Duration;
 
 use laravel::db;
@@ -10,7 +11,7 @@ use super::bringing::Before;
 use crate::models::{Nano, Person, Screenshot};
 use crate::services::controls::Controls;
 use crate::services::feed::FeedEvent;
-use crate::services::sandbox::{Browser, Desktop, Folder, Sandbox, Stage};
+use crate::services::sandbox::{Browser, Desktop, Folder, Sandbox, Stage, View};
 
 const MAX_PREVIEW_BYTES: usize = 256 * 1024;
 const KEPT_SCREENSHOTS: u64 = 50;
@@ -193,10 +194,23 @@ pub async fn take_screenshot(
         return Err(laravel::abort_with(403, reason));
     }
 
+    keep_picture(nano, address, image, None, None).await
+}
+
+/// Keep a picture of a page, dropping the oldest ones. One that a model saw belongs to its run.
+pub async fn keep_picture(
+    nano: &Nano,
+    address: String,
+    image: Vec<u8>,
+    run_id: Option<u64>,
+    view: Option<Json<View>>,
+) -> laravel::Result<Screenshot> {
     let screenshot = create!(Screenshot {
         nano: nano,
         address: address,
         image: image,
+        run_id: run_id,
+        view: view,
     })
     .await?;
 
@@ -218,6 +232,15 @@ pub async fn take_screenshot(
     }
 
     Ok(screenshot)
+}
+
+/// Whether a run's model got a picture of a page.
+pub async fn has_shown(nano: &Nano, run_id: u64) -> laravel::Result<bool> {
+    Screenshot::query()
+        .filter(Screenshot::nano_id.eq(nano.id))
+        .filter(Screenshot::run_id.eq(run_id))
+        .exists()
+        .await
 }
 
 /// Throw the computer away, with its files and screenshots. The next one starts empty.

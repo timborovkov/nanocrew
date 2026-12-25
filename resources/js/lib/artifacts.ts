@@ -18,11 +18,8 @@ export interface Shown {
     saved_at: string;
     blocks: Block[];
     source: string | null;
-    /**
-     * What it costs to show, if it's a drawing. A slow one waits until someone asks for it, and one that's
-     * too much could freeze the browser, so it's never shown.
-     */
-    drawing: 'easy' | 'slow' | 'too_much' | null;
+    /** Not for a drawing that would freeze the browser. */
+    can_show: boolean;
 }
 
 /** An artifact that's open, as whoever may use its nano sees it. */

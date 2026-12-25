@@ -138,23 +138,25 @@ fn provider(answers: Vec<Vec<Value>>) -> (client::HttpFake, Arc<Mutex<Vec<Value>
     let seen = Arc::clone(&requests);
     let answers = Mutex::new(answers.into_iter());
 
-    let fake = client::fake().with("*", move |request: &Request| {
-        seen.lock().expect("lock").push(request.json::<Value>().expect("json"));
-        let events = answers.lock().expect("lock").next().unwrap_or_default();
-        let body: String = events
-            .iter()
-            .map(|event| {
-                format!(
-                    "event: {}\ndata: {event}\n\n",
-                    event["type"].as_str().unwrap_or_default()
-                )
-            })
-            .collect();
+    let fake = client::fake()
+        .with("https://models.test/*", client::response().status(404))
+        .with("*", move |request: &Request| {
+            seen.lock().expect("lock").push(request.json::<Value>().expect("json"));
+            let events = answers.lock().expect("lock").next().unwrap_or_default();
+            let body: String = events
+                .iter()
+                .map(|event| {
+                    format!(
+                        "event: {}\ndata: {event}\n\n",
+                        event["type"].as_str().unwrap_or_default()
+                    )
+                })
+                .collect();
 
-        client::response()
-            .header("content-type", "text/event-stream")
-            .body(body)
-    });
+            client::response()
+                .header("content-type", "text/event-stream")
+                .body(body)
+        });
 
     (fake, requests)
 }
@@ -602,7 +604,7 @@ fn compatible(last: client::FakeResponse) -> (client::HttpFake, Arc<Mutex<Vec<Va
     let requests = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&requests);
 
-    let fake = client::fake().with("*", move |request: &Request| {
+    let fake = client::fake().with("https://models.test/*", client::response().status(404)).with("*", move |request: &Request| {
         let mut seen = seen.lock().expect("lock");
         seen.push(request.json::<Value>().expect("json"));
 

@@ -6,5 +6,6 @@ pub mod lists;
 pub mod nanos;
 pub mod pages;
 pub mod routines;
+pub mod seeing;
 pub mod skills;
 pub mod web;

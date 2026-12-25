@@ -405,6 +405,10 @@ impl Fake {
         *lock(&self.page) = Some(page);
     }
 
+    pub fn sight(&self) -> super::Sight {
+        super::pointing::blank(&self.page().address)
+    }
+
     pub fn page(&self) -> Page {
         lock(&self.page).clone().unwrap_or_else(|| Page {
             address: "https://example.com/".to_owned(),

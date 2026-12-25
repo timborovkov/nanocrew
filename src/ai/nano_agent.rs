@@ -12,12 +12,13 @@ use serde_json::{Value, json};
 use super::caching::Caching;
 use super::connections::Connections;
 use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, remember};
+use super::pictures;
 use super::repeats::Repeats;
 use super::skills as skill_list;
 use super::summary::Summarizer;
 use super::team::{self, Team};
 use super::thinking::Thinking;
-use super::tools::{apps, artifacts, browser, files, lists, nanos, pages, routines, skills, web};
+use super::tools::{apps, artifacts, browser, files, lists, nanos, pages, routines, seeing, skills, web};
 use crate::actions::approvals::Gate;
 use crate::actions::delegation::{plain, quoted};
 use crate::actions::history::{Slot, complete};
@@ -83,6 +84,8 @@ pub struct NanoAgent {
     earlier: Slot,
     thinking: Thinking,
     repeats: Repeats,
+    /// Whether its model can look at pictures.
+    can_see: bool,
     /// Sums up what's too long to send.
     summarizer: Option<Arc<Summarizer>>,
     /// Whether a routine started this work, here or with another nano, so nobody asked for it just now.
@@ -113,6 +116,7 @@ impl NanoAgent {
             earlier: Slot::default(),
             thinking: Thinking::default(),
             repeats: Repeats::default(),
+            can_see: false,
             summarizer: None,
             in_routine: false,
             can_search: true,
@@ -168,6 +172,10 @@ impl NanoAgent {
             repeats,
             ..self
         }
+    }
+
+    pub fn that_sees(self, can_see: bool) -> Self {
+        Self { can_see, ..self }
     }
 
     pub fn summed_up_by(self, summarizer: Arc<Summarizer>) -> Self {
@@ -246,6 +254,14 @@ impl NanoAgent {
             tools.push(browser::type_text::tool());
             tools.push(browser::take_screenshot::tool());
             tools.push(browser::request_takeover::tool());
+
+            if self.can_see {
+                tools.push(seeing::see_page::tool());
+                tools.push(seeing::click_at::tool());
+                tools.push(seeing::drag_at::tool());
+                tools.push(seeing::scroll_page::tool());
+                tools.push(seeing::press_keys::tool());
+            }
         }
 
         if let Some(team) = &self.team {
@@ -422,6 +438,11 @@ impl Agent for NanoAgent {
             step = memory::include(self, step).await?;
             step = skill_list::include(self, step).await?;
             step = subagents::include(self, step).await?;
+
+            // After the ones before, which go with what someone wrote last...
+            if self.can_see {
+                step = pictures::include(step, self.nano.id, self.gate.run_id()).await?;
+            }
         }
 
         // A subagent has a last turn too...

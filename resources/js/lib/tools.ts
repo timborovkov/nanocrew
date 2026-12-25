@@ -34,6 +34,8 @@ export interface ToolView {
     exitCode?: number | null;
     /** The ID of the screenshot it took. */
     screenshot?: number;
+    /** The picture of a page that it goes by, and where on it. */
+    picture?: Seen;
     /** The pages on the web that this came from. */
     sources?: Source[];
 }
@@ -45,6 +47,13 @@ export interface Source {
     /** The site it's on, which is what a title can lie about. */
     site: string;
     text: string;
+}
+
+/** A picture of a page as a nano saw it. */
+export interface Seen {
+    id: number;
+    /** Where it clicked, or where it dragged something from and to, in the picture's pixels. */
+    points: Array<[number, number]>;
 }
 
 /** What's known about a call that waits for an answer. */
@@ -65,6 +74,15 @@ const FOR_OTHERS: Record<string, string> = {
 };
 
 const EMAILS = { send: 'Send an email', draft: 'Save a draft of an email' };
+
+/** A model writes the numbers, so they can be anything. */
+function seen(picture: unknown, ...points: unknown[][]): Seen | undefined {
+    const isPoint = (point: unknown[]): point is [number, number] => point.every(Number.isFinite);
+
+    return typeof picture === 'number'
+        ? { id: picture, points: points.filter(isPoint) }
+        : undefined;
+}
 
 /** Describe a tool call for the chat. A model writes the arguments, so they can be anything. */
 export function describeTool(
@@ -206,6 +224,46 @@ export function describeTool(
                 input: text('text'),
                 output: page(result.page) || plain,
             };
+        case 'see_page':
+        case 'scroll_page':
+            return {
+                title: use.tool === 'see_page' ? 'Look at the page' : 'Scroll the page',
+                output: plain,
+                picture: seen(result.picture),
+            };
+        case 'click_at':
+            return {
+                title: `On ${site(text('site'))}: click at a point`,
+                input: text('what'),
+                output: plain,
+                picture: seen(use.arguments.picture, [use.arguments.x, use.arguments.y]),
+            };
+        case 'drag_at':
+            return {
+                title: `On ${site(text('site'))}: drag something`,
+                input: text('what'),
+                output: plain,
+                picture: seen(
+                    use.arguments.picture,
+                    [use.arguments.x, use.arguments.y],
+                    [use.arguments.to_x, use.arguments.to_y],
+                ),
+            };
+        case 'press_keys': {
+            const keys = Array.isArray(use.arguments.keys) ? use.arguments.keys.map(asText) : [];
+
+            return {
+                title: `On ${site(text('site'))}: ${text('text') ? 'type' : 'press keys'}`,
+                input: [
+                    text('text'),
+                    keys.length > 0 ? `Then press ${reveal(keys.join(', '))}` : '',
+                ]
+                    .filter(Boolean)
+                    .join('\n'),
+                output: plain,
+                picture: seen(result.picture),
+            };
+        }
         case 'take_screenshot':
             return {
                 title: 'Take a screenshot',

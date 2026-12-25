@@ -13,7 +13,7 @@ use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 
-const PRICES: &str = "https://models.dev/*";
+const PRICES: &str = "https://models.test/*";
 
 async fn nano() -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;

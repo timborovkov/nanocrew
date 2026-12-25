@@ -1100,7 +1100,7 @@ async fn open_page(nano: &Nano, gate: &Gate) -> Option<OpenPage> {
 }
 
 fn mark(page: Option<&OpenPage>, arguments: &Value) -> Option<PageMark> {
-    page?.mark(arguments["target"].as_str()?)
+    page?.mark(arguments["target"].as_str())
 }
 
 /// What was found about a waiting call. Nothing if this isn't the call that was looked at.

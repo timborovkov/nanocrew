@@ -15,6 +15,7 @@ use laravel::ai::{Agent, Reply};
 use laravel::http::client::{self, Request};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
 use serde_json::Value;
 
 async fn nano(trusted: bool) -> laravel::Result<(User, Nano)> {
@@ -28,6 +29,8 @@ async fn nano_of(user: &User, trusted: bool) -> laravel::Result<Nano> {
     let factory = Nano::factory().of(user);
     let nano = if trusted { factory.trusted() } else { factory }.create().await?;
     open_conversation(&nano).await?;
+    // So nothing asks for the list of models, and only what's on the web is counted...
+    laravel::cache::put("model-prices-failed", &true, 1.hour()).await?;
 
     Ok(nano)
 }
@@ -590,7 +593,7 @@ async fn a_link_shows_the_page_and_nothing_else(app: Application) -> laravel::Re
         assert_eq!(
             names,
             [
-                "appName", "blocks", "drawing", "errors", "head", "kind", "language", "savedAt", "source", "title"
+                "appName", "blocks", "can_show", "errors", "head", "kind", "language", "savedAt", "source", "title"
             ],
             "{props}"
         );

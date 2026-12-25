@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::docker::{Docker, unavailable};
+use super::pointing::IN_SIGHT;
 use super::screen::{SCREEN_TAKEN, TAKEN, browser_screen};
 use super::{Mode, Sandbox};
 
@@ -91,13 +92,13 @@ const MAX_SCREENSHOT_BYTES: usize = 4 * 1024 * 1024;
 
 const MAX_CONTROLS_CHARS: usize = 6_000;
 const MAX_TEXT_CHARS: usize = 12_000;
-const MAX_LINE_CHARS: usize = 300;
+pub(super) const MAX_LINE_CHARS: usize = 300;
 /// As much as `open_page` takes, so a nano can go back to where it was.
 const MAX_ADDRESS_CHARS: usize = 2_000;
 
 /// Wait until a page has words that stopped changing, for up to `$PATIENCE` milliseconds, and twice that
 /// if it's still empty. Many pages only fill in after they've loaded.
-const SETTLE: &str = "(async () => {
+pub(super) const SETTLE: &str = "(async () => {
     const start = Date.now();
     let length = -1, since = start;
     for (;;) {
@@ -110,9 +111,9 @@ const SETTLE: &str = "(async () => {
     }
 })()";
 const PATIENCE: Duration = Duration::from_secs(4);
-const SETTLED_PATIENCE: Duration = Duration::from_secs(1);
+pub(super) const SETTLED_PATIENCE: Duration = Duration::from_secs(1);
 /// How often a page that moves on while it's read gets another chance.
-const READS: usize = 3;
+pub(super) const READS: usize = 3;
 /// When the open page's document began. A page can lead to another one and back while it's looked at, so
 /// the same address before and after isn't enough to tell that it stayed.
 const BEGAN: &str = "performance.timeOrigin";
@@ -129,8 +130,8 @@ const WORDS: &str = "({
 })";
 const EMPTY: &str = "This page is empty. The site may need a login, block automated browsers, or be slow. \
                      Try another source, or read it again.";
-const MOVED: &str = "nanocrew: moved";
-const JPEG: &[u8] = b"\xFF\xD8\xFF";
+pub(super) const MOVED: &str = "nanocrew: moved";
+pub(super) const JPEG: &[u8] = b"\xFF\xD8\xFF";
 
 /// Whether nanos can browse the web on this install.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -178,6 +179,8 @@ pub struct OpenPage {
     address: String,
     title: String,
     controls: String,
+    /// Which part of it is in sight.
+    in_sight: String,
 }
 
 /// What a page was like when a nano asked to use something on it, to tell later whether that's still
@@ -190,15 +193,27 @@ pub struct PageMark {
 }
 
 impl OpenPage {
-    /// Nothing if what the nano wants to use isn't there.
-    pub fn mark(&self, reference: &str) -> Option<PageMark> {
+    /// Nothing if what the nano wants to use isn't there. Without a reference it's about a point on a
+    /// picture, or whatever has the keyboard, so the same part of the page has to be in sight.
+    pub fn mark(&self, reference: Option<&str>) -> Option<PageMark> {
+        let Some(reference) = reference else {
+            return Some(self.marked(&[&self.in_sight]));
+        };
         let reference = reference.trim_start_matches('@');
         let marks = [format!("ref={reference}]"), format!("ref={reference},")];
         let lines = || self.controls.lines().map(str::trim);
         let target: Vec<_> = lines()
             .filter(|line| marks.iter().any(|mark| line.contains(mark)))
             .collect();
-        let fields: Vec<_> = lines()
+
+        (!target.is_empty()).then(|| self.marked(&target))
+    }
+
+    fn marked(&self, target: &[&str]) -> PageMark {
+        let fields: Vec<_> = self
+            .controls
+            .lines()
+            .map(str::trim)
             .filter(|line| {
                 let role = line.trim_start_matches("- ").split([' ', ':']).next();
 
@@ -206,11 +221,11 @@ impl OpenPage {
             })
             .collect();
 
-        (!target.is_empty()).then(|| PageMark {
+        PageMark {
             page: digest(&[&self.address, &self.title, &self.controls]),
-            target: digest(&target),
+            target: digest(target),
             fields: digest(&fields),
-        })
+        }
     }
 }
 
@@ -237,16 +252,16 @@ pub enum Act<'a> {
 }
 
 #[derive(Deserialize)]
-struct Answer {
-    success: bool,
+pub(super) struct Answer {
+    pub(super) success: bool,
     #[serde(default)]
     error: Option<String>,
     #[serde(default)]
-    result: Option<Value>,
+    pub(super) result: Option<Value>,
 }
 
 impl Answer {
-    fn text(&self, field: &str) -> String {
+    pub(super) fn text(&self, field: &str) -> String {
         self.result
             .as_ref()
             .and_then(|result| result[field].as_str())
@@ -255,7 +270,7 @@ impl Answer {
     }
 
     /// What a script on the page came to.
-    fn value(&self) -> Option<&Value> {
+    pub(super) fn value(&self) -> Option<&Value> {
         self.result.as_ref().map(|result| &result["result"])
     }
 }
@@ -394,6 +409,7 @@ impl Sandbox {
                     address: page.address,
                     title: page.title,
                     controls: page.controls,
+                    in_sight: String::new(),
                 }));
             }
         }
@@ -405,10 +421,11 @@ impl Sandbox {
             json!(["snapshot", "-i"]),
             json!(["eval", WORDS]),
             json!(["get", "url"]),
+            json!(["eval", IN_SIGHT]),
         ];
         let answers = self.browse(name, &look, &[]).await?;
 
-        let [_, before, began, controls, words, after] = answers.as_slice() else {
+        let [_, before, began, controls, words, after, in_sight] = answers.as_slice() else {
             return Ok(None);
         };
         let address = before.text("url");
@@ -426,6 +443,7 @@ impl Sandbox {
                 address: address.clone(),
                 title: title.to_owned(),
                 controls: controls.text("snapshot"),
+                in_sight: in_sight.value().and_then(Value::as_str).unwrap_or_default().to_owned(),
             }))
     }
 
@@ -525,14 +543,18 @@ impl Sandbox {
 
     /// A picture of the page that's open, as a JPEG, with the page's address.
     pub async fn screenshot(&self, name: &str) -> laravel::Result<(String, Vec<u8>)> {
-        let mode = self.here()?;
-        let docker = match &*mode {
-            Mode::Docker(docker) => docker,
-            Mode::Fake(fake) => return Ok((fake.page().address, JPEG.to_vec())),
-        };
+        if let Mode::Fake(fake) = &*self.here()? {
+            return Ok((fake.page().address, JPEG.to_vec()));
+        }
 
         let address = self.take_screenshot(name).await?;
 
+        Ok((shorten(&address, MAX_LINE_CHARS), self.picture(name).await?))
+    }
+
+    /// The picture that was left in the browser's folder.
+    pub(super) async fn picture(&self, name: &str) -> laravel::Result<Vec<u8>> {
+        let docker = self.with_browser().await?;
         let script = ("exec cat page.jpg", [].as_slice());
         let (code, image) = docker
             .run_script(name, &AS_BROWSER, TIME_LIMIT, script, &[], MAX_SCREENSHOT_BYTES)
@@ -542,7 +564,7 @@ impl Sandbox {
             return Err(laravel::abort_with(422, "The browser couldn't take a screenshot."));
         }
 
-        Ok((shorten(&address, MAX_LINE_CHARS), image))
+        Ok(image)
     }
 
     /// Leave a picture of the page in the browser's folder, and say which address it's of.
@@ -569,7 +591,7 @@ impl Sandbox {
     }
 
     /// Do these in order. The first that fails ends it.
-    async fn act(&self, name: &str, commands: &[Value]) -> laravel::Result<Vec<Answer>> {
+    pub(super) async fn act(&self, name: &str, commands: &[Value]) -> laravel::Result<Vec<Answer>> {
         let answers = self.browse(name, commands, &["--bail"]).await?;
 
         if let Some(failed) = answers.iter().find(|answer| !answer.success) {
@@ -583,7 +605,12 @@ impl Sandbox {
         Ok(answers)
     }
 
-    async fn browse(&self, name: &str, commands: &[Value], options: &[&str]) -> laravel::Result<Vec<Answer>> {
+    pub(super) async fn browse(
+        &self,
+        name: &str,
+        commands: &[Value],
+        options: &[&str],
+    ) -> laravel::Result<Vec<Answer>> {
         let _on = self.keep_on(name).await?;
 
         let docker = self.with_browser().await?;
@@ -663,7 +690,7 @@ fn digest(parts: &[&str]) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(json!(parts).to_string()))
 }
 
-fn restless() -> laravel::Error {
+pub(super) fn restless() -> laravel::Error {
     laravel::abort_with(
         422,
         "The page kept moving on while it was read, so you can't see it. Try again, or open another page.",
@@ -695,7 +722,7 @@ fn first(answers: &[Answer]) -> laravel::Result<&Answer> {
 }
 
 /// A page can put its own words in the browser's errors.
-fn failure(answer: &Answer) -> laravel::Error {
+pub(super) fn failure(answer: &Answer) -> laravel::Error {
     let reason = shorten(answer.error.as_deref().unwrap_or("no reason given"), MAX_LINE_CHARS);
 
     laravel::abort_with(
@@ -705,7 +732,7 @@ fn failure(answer: &Answer) -> laravel::Error {
 }
 
 /// A script that fails unless the page is still on this site, whatever the page itself does.
-fn stay_on(origin: &str) -> String {
+pub(super) fn stay_on(origin: &str) -> String {
     format!(
         "if (location.origin !== {}) throw new Error({})",
         json!(origin),
@@ -713,7 +740,7 @@ fn stay_on(origin: &str) -> String {
     )
 }
 
-fn moved(origin: &str) -> laravel::Error {
+pub(super) fn moved(origin: &str) -> laravel::Error {
     laravel::abort_with(
         422,
         format!("The open page isn't on {origin}. Nothing more was done. Read the page again."),
@@ -723,7 +750,7 @@ fn moved(origin: &str) -> laravel::Error {
 /// Only real web addresses. The browser would also open files, and its own settings.
 ///
 /// Plain characters only, so an address the owner approves can't hide or imitate anything.
-fn parse_address(address: &str) -> laravel::Result<Url> {
+pub(super) fn parse_address(address: &str) -> laravel::Result<Url> {
     let url = Url::parse(address).ok().filter(|url| {
         address.chars().all(|character| character.is_ascii_graphic())
             && ["http", "https"].contains(&url.scheme())
@@ -771,7 +798,7 @@ fn same_letters(shown: &str, typed: &str) -> bool {
     same_text(shown, typed) || (!letters(typed).is_empty() && letters(shown) == letters(typed))
 }
 
-fn shorten(text: &str, max_chars: usize) -> String {
+pub(super) fn shorten(text: &str, max_chars: usize) -> String {
     match text.char_indices().nth(max_chars) {
         Some((end, _)) => format!("{}… (cut off)", &text[..end]),
         None => text.to_owned(),

@@ -58,7 +58,7 @@ Everything a nano makes for you to look at is an artifact. It opens beside the c
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/page-dark.webp"><img src="images/page-light.webp" alt="The page Costs in November, with a chart by month, what was spent and what’s still to pay." width="480"></picture>
 
 - Ask for slides, an infographic, a small app, a game or anything else in HTML, and you see it working, not its code. **Show the code** in its menu has that. It runs [apart from everything else](security.md#html-that-nanos-make), so it can't load anything, send anything or remember anything for the next time.
-- Nanos also write documents and code, and make drawings. Copy one, download it, or ask for a change. Code only shows, and doesn't run. A drawing that may slow the page down waits until you press **Show it**.
+- Nanos also write documents and code, and make drawings. Copy one, download it, or ask for a change. Code only shows, and doesn't run.
 - Pages are for figures and lists. Nanos make reports, dashboards and status boards, and keep them up to date, also from a routine. Go back to an older version of any artifact, print it, or [share it with a link](sharing.md#artifacts) that you can turn off.
 - Ask for an expense tracker, a small CRM or a trip planner, and a nano makes a page you work in: add, change and search records, move cards on a board, and see totals that keep up. Everyone in the space sees a change at once. What was deleted can come back for 30 days. Lists go out and in as CSV files.
 
