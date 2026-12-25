@@ -170,16 +170,16 @@ export function DictationLine({ dictation, elsewhere, cancel }: Props) {
 }
 
 /** How loud it was in the last few seconds, so people see that they're heard. */
-function Levels({ levels }: { levels: number[] }) {
+export function Levels({ levels, bars = BARS }: { levels: number[]; bars?: number }) {
     return (
         <span aria-hidden="true" className="flex h-5 min-w-0 flex-1 items-center gap-0.5">
-            {Array.from({ length: BARS }, (_, index) => (
+            {Array.from({ length: bars }, (_, index) => (
                 <span
                     // They stay where they are, and only change their height...
                     key={index}
                     className="w-0.75 rounded-full bg-foreground data-quiet:bg-border"
-                    data-quiet={index < BARS - levels.length || undefined}
-                    style={{ height: `${barHeight(levels[levels.length - BARS + index] ?? 0)}%` }}
+                    data-quiet={index < bars - levels.length || undefined}
+                    style={{ height: `${barHeight(levels[levels.length - bars + index] ?? 0)}%` }}
                 />
             ))}
         </span>

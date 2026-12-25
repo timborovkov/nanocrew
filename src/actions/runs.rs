@@ -220,6 +220,16 @@ pub async fn enqueue_goal(
     queue(nano, &work, files).await
 }
 
+/// `enqueue`, for what someone said in a voice chat.
+pub async fn enqueue_spoken(nano: &Nano, person: impl Into<Person>, prompt: &str) -> laravel::Result<Run> {
+    let work = Work {
+        spoken: true,
+        ..Work::new(person, Trigger::Message, prompt)
+    };
+
+    queue(nano, &work, &[]).await
+}
+
 /// `enqueue_with_files`, for someone's message that answers another one in the chat. If that
 /// one may hold a stranger's words, so does the quote of it.
 pub async fn enqueue_reply(
@@ -252,6 +262,8 @@ pub struct Work<'a> {
     pub reply_to: Option<&'a str>,
     /// Whether the nano keeps at it until it's done.
     pub keeps_at: bool,
+    /// Whether it was said in a voice chat, where the answer is read aloud.
+    pub spoken: bool,
 }
 
 impl<'a> Work<'a> {
@@ -264,6 +276,7 @@ impl<'a> Work<'a> {
             forwarded: false,
             reply_to: None,
             keeps_at: false,
+            spoken: false,
         }
     }
 }
@@ -280,6 +293,7 @@ pub async fn save(nano: &Nano, work: &Work<'_>, kept: &[uploads::Kept]) -> larav
     update!(run {
         outside: work.seen.outside || work.forwarded,
         forwarded: work.forwarded,
+        spoken: work.spoken,
         reply_to: work.reply_to.map(ToOwned::to_owned),
     })
     .await?;

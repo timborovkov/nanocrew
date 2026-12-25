@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 
 import { readByItself, stopReadingIn } from '@/lib/aloud';
 import { unlock } from '@/lib/player';
+import { currentVoiceChat, sayAnswers, tellIsWorking } from '@/lib/voice-chat';
 import type { Chat, Entry, Nano, SharedProps } from '@/lib/types';
 
 /** Where a chat can be read aloud from, or nothing if they turned that off. It stops once they leave. */
@@ -32,7 +33,11 @@ export function useReadingAloud(
         known.current = answers.at(-1) ?? known.current;
 
         // Someone else can have the same chat open, or this person in another tab...
-        if (isWanted && document.visibilityState === 'visible') {
+        if (
+            isWanted &&
+            currentVoiceChat()?.chat !== place &&
+            document.visibilityState === 'visible'
+        ) {
             answers.forEach((key) => readByItself({ place, key }));
         }
     }, [entries, isWanted, place, working]);
@@ -52,6 +57,25 @@ export function useReadingAloud(
     }, [isWanted]);
 
     return listening;
+}
+
+/** In a voice chat they hear all that the nano says, also what it does next. */
+export function useHearing(chat: string, { entries, working }: Pick<Chat, 'entries' | 'working'>) {
+    const newest = newestAnswer(entries);
+    const known = useRef(newest);
+
+    useEffect(() => {
+        const start = entries.findIndex(({ key }) => key === known.current);
+        const isGone = known.current !== undefined && start === -1;
+        const keys = entries
+            .slice(isGone ? entries.length : start + 1)
+            .filter(isAnswer)
+            .map(({ key }) => key);
+
+        known.current = newestAnswer(entries);
+        tellIsWorking(chat, working);
+        sayAnswers(chat, keys);
+    }, [chat, entries, working]);
 }
 
 /** The key of the last thing a nano said to people, once it's saved. What it told another nano isn't. */

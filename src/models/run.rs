@@ -82,6 +82,9 @@ pub struct Run {
     /// The owner passed on a message that someone else wrote.
     #[default]
     pub forwarded: bool,
+    /// They said it in a voice chat, and a model wrote it down.
+    #[default]
+    pub spoken: bool,
     pub attempts: u32,
     /// How many records it changed or deleted that were there already. See `Standing::changed`.
     #[default]

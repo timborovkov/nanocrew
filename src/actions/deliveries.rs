@@ -19,6 +19,12 @@ const LATEST: u64 = 10;
 /// How many new images the model gets to see at once. A person can't send more, but nanos can.
 const MAX_NEW_IMAGES: usize = 4;
 
+/// Goes with what someone said in a voice chat.
+const SPOKEN: &str = "[They said this aloud, and a model wrote it down, so a word may be wrong: ask if it makes no \
+    sense or if a mistake would do harm. They hear your answer. So keep it to a few short sentences, the way people \
+    talk, without lists, tables, code or addresses. Put anything longer in a file, and say that it's there. Before \
+    work that takes a while, say in a few words what you'll do.]";
+
 const MESSAGES: &str = "agent_conversation_messages";
 
 /// Providers take images of up to 5 MB, counted after an encoding that adds a third.
@@ -112,6 +118,10 @@ impl Delivery {
 
         if let Some(answered) = replies::framed(nano, run).await? {
             more.push_str(&format!("\n\n{answered}"));
+        }
+
+        if run.spoken {
+            more.push_str(&format!("\n\n{SPOKEN}"));
         }
 
         let files = if lines.is_empty() {

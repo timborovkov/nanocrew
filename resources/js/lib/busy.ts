@@ -1,6 +1,7 @@
 import { router } from '@inertiajs/react';
 
 import { isDictating } from '@/lib/dictation';
+import { currentVoiceChat } from '@/lib/voice-chat';
 import { holdsFiles, readDraft } from '@/lib/drafts';
 import { MESSAGE_BOX } from '@/lib/message';
 import { isSharing } from '@/lib/share';
@@ -71,6 +72,7 @@ export function mayLeave(work: Work): boolean {
         !work.dialog &&
         work.running === 0 &&
         !isDictating() &&
+        !currentVoiceChat() &&
         !holdsFiles()
     );
 }

@@ -14,6 +14,8 @@ export interface Reading {
     key: string;
     /** Set for a sample of a voice. Anything else is a message, which the server looks up itself. */
     sample?: { voice: string | null; onDevice: boolean };
+    /** Who they've just read gets the text, if nobody asks them here. */
+    told?: string;
 }
 
 /** One thing that's read aloud. There's only one at a time. */
@@ -81,7 +83,8 @@ export function currentReading(): Playing | undefined {
     return playing;
 }
 
-function subscribe(listener: () => void): () => void {
+/** Hear about it when something else is read, or nothing any more. */
+export function watchReading(listener: () => void): () => void {
     listeners.add(listener);
 
     return () => void listeners.delete(listener);
@@ -89,14 +92,14 @@ function subscribe(listener: () => void): () => void {
 
 /** How this one is doing, or nothing while it isn't read. */
 export function useAloud(place: string, key: string): Playing | undefined {
-    return useSyncExternalStore(subscribe, () =>
+    return useSyncExternalStore(watchReading, () =>
         playing?.place === place && playing.key === key ? playing : undefined,
     );
 }
 
 /** Whether nothing can be read now. */
 export function useQuiet(): boolean {
-    return useSyncExternalStore(subscribe, () => isQuiet);
+    return useSyncExternalStore(watchReading, () => isQuiet);
 }
 
 /** Read nothing while the microphone listens. An answer that comes in meanwhile is read afterwards. */
@@ -156,6 +159,7 @@ function readNext(): void {
     close();
     waiting = others;
     session.isByItself = true;
+    session.told = next.told;
     begin(next);
 }
 

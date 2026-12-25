@@ -27,6 +27,7 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { forgetDictation } from '@/lib/dictation';
+import { forgetVoiceChat } from '@/lib/voice-chat';
 import { forgetDrafts } from '@/lib/drafts';
 import { shortTime } from '@/lib/time';
 import type { Archived, ListedGroup, Member, SharedProps, Status } from '@/lib/types';
@@ -131,6 +132,7 @@ export default function Sidebar({ path, className }: Props) {
                     onSuccess={() => {
                         forgetDrafts();
                         forgetDictation();
+                        forgetVoiceChat();
                     }}
                     className={iconLink}
                 >
