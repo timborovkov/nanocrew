@@ -4,10 +4,9 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { isInstalled, useInstall } from '@/lib/install';
 import type { Way } from '@/lib/install';
 import { keep, kept } from '@/lib/kept';
-import { pushSupport } from '@/lib/push';
 import type { Support } from '@/lib/push';
 import type { SharedProps } from '@/lib/types';
-import { useTurnOn } from '@/lib/use-turn-on';
+import { usePermission, usePushSupport, useTurnOn } from '@/lib/use-turn-on';
 
 /**
  * Where installing works, and it isn't there already as far as anyone can tell. Chrome, Edge and Samsung's
@@ -120,11 +119,12 @@ export function usePushOffer() {
     const [key, setKey] = useState<string>();
     const [isSettled, settle] = useSettled('push-offer');
     const { turnOn, isBusy, error, setError } = useTurnOn();
-    const support = pushSupport();
+    const support = usePushSupport();
+    const permission = usePermission();
     const isDue = offersPush({
         isInstalled: isInstalled(),
         support,
-        permission: support === 'ready' ? Notification.permission : undefined,
+        permission,
         path,
         isSettled,
     });

@@ -3,10 +3,10 @@ import { useState } from 'react';
 
 import SwitchField from '@/components/SwitchField';
 import { Button } from '@/components/ui/button';
-import { pushSupport, unsubscribe } from '@/lib/push';
+import { unsubscribe } from '@/lib/push';
 import type { Support } from '@/lib/push';
 import { ifOffline, inBackground, inTurn } from '@/lib/saves';
-import { DEVICES_URL, useTurnOn } from '@/lib/use-turn-on';
+import { DEVICES_URL, usePushSupport, useTurnOn } from '@/lib/use-turn-on';
 
 const PROBLEMS: Record<Exclude<Support, 'ready'>, string> = {
     denied: 'Notifications are blocked for this site. Allow them in your browser’s settings, then reload this page.',
@@ -41,7 +41,7 @@ export default function Notifications(props: NotificationsProps) {
 
 function Devices({ pushKey, pushDevices, thisDevice }: NotificationsProps) {
     const { turnOn, isBusy, error, setError } = useTurnOn();
-    const support = pushSupport();
+    const support = usePushSupport();
 
     function remove(id: number) {
         setError(undefined);
