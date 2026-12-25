@@ -13,6 +13,7 @@ import {
     InfinityIcon,
     ListIcon,
     PaperclipIcon,
+    PhoneIcon,
     PlugIcon,
     SearchIcon,
     ShapesIcon,
@@ -47,6 +48,7 @@ import type { ToolView } from '@/lib/tools';
 import type { Question, Service, ToolUse } from '@/lib/types';
 
 const ICONS: Record<string, LucideIcon> = {
+    place_call: PhoneIcon,
     run_command: SquareTerminalIcon,
     give_files: PaperclipIcon,
     list_files: FolderIcon,

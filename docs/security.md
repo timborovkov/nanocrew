@@ -90,6 +90,7 @@ Slides, games and other HTML from a nano run in a frame of their own, in the app
 - [What Telegram can see](telegram.md#good-to-know), [what Slack can see](slack.md#good-to-know), [what Meta can see on WhatsApp](whatsapp.md#good-to-know), [what your company can see in Teams](teams.md#good-to-know), [how far Lark's messages are trusted](lark.md#good-to-know), [how far a text message is trusted](sms.md#good-to-know), and [who can read mail to your nanos](mail.md#good-to-know).
 - [Who gets your voice](voice.md#where-your-voice-goes) when you dictate, and [who gets the text](voice.md#where-the-text-goes) when an answer is read aloud.
 - [Who hears a meeting](meetings.md#who-hears-it) that a nano joins. What people say there reaches it marked as untrusted, like web pages.
+- [Who hears a phone call](calls.md#who-hears-it) that a nano makes. It asks before each one, and only numbers that whoever installed Nanocrew allowed can be called.
 
 ## Keys and sign-ins
 
