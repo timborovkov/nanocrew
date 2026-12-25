@@ -780,7 +780,7 @@ async fn it_stops_when_their_login_ends() -> laravel::Result<()> {
     server.open.send_replace(false);
     listening_at(&user, &server.address).await?;
     let turn = laravel::resolve::<Turns>().await?.take(user.id).expect("a turn");
-    let sound = Sound::read(WEBM.to_vec().into(), Some(12)).expect("a recording");
+    let sound = Sound::read(WEBM.to_vec(), Some(12)).expect("a recording");
 
     // This one never gets an answer...
     let login = app::testing::ended_login();
