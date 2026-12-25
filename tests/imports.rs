@@ -44,6 +44,7 @@ struct Page<'a> {
     app: &'a Application,
     user: &'a User,
     space_id: u64,
+    from: &'static str,
     /// The bots whose long instructions they opened.
     read: &'static str,
     bytes: Vec<u8>,
@@ -55,6 +56,7 @@ impl<'a> Page<'a> {
             app,
             user,
             space_id: space_of(user),
+            from: "grok_bot",
             read: "",
             bytes: bytes.into(),
         }
@@ -65,7 +67,7 @@ impl<'a> Page<'a> {
             .app
             .post("/import/preview")
             .acting_as(self.user)
-            .form([("space_id", self.space_id.to_string())])
+            .form([("space_id", self.space_id.to_string()), ("from", self.from.to_owned())])
             .attach("files[]", Attachment::from_data(self.bytes.clone(), "export.zip"))
             .await;
 
@@ -78,6 +80,7 @@ impl<'a> Page<'a> {
             .acting_as(self.user)
             .form([
                 ("space_id", self.space_id.to_string()),
+                ("from", self.from.to_owned()),
                 ("chosen", chosen.join(",")),
                 ("read", self.read.to_owned()),
                 ("seen", preview["seen"].as_str().expect("a fingerprint").to_owned()),
@@ -166,6 +169,57 @@ async fn bots_come_over_with_all_they_have(app: Application) -> laravel::Result<
 
     // Nothing in it may do anything yet...
     assert_eq!(Run::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_agent_from_openclaw_comes_over(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let page = Page {
+        from: "openclaw",
+        ..Page::open(&app, &user, zip(".openclaw/workspace/SOUL.md", b"Be kind."))
+    };
+    let preview = page.preview().await;
+    page.store(&preview, &all_of(&preview)).await.assert_ok();
+
+    let crew = nanos_of(&user).await?;
+    assert_eq!((&*crew[0].name, &*crew[0].job), ("OpenClaw", "Be kind."));
+
+    // The same file means something else for another app...
+    let page = Page {
+        from: "assistant",
+        ..Page::open(&app, &user, zip("SOUL.md", b"Be kind."))
+    };
+    page.store(&preview, &all_of(&preview)).await.assert_invalid(&["files"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_pasted_reply_comes_over(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let part = |fact: &str| {
+        let bot = json!({ "export_id": "a", "name": "Helper", "user_facts": [fact] });
+
+        format!("Sure!\n```json\n{}\n```\n", json!({ "bots": [bot] }))
+    };
+    let page = Page {
+        from: "assistant",
+        ..Page::open(&app, &user, part("Likes tea.") + "go on\n" + &part("Lives in Berlin."))
+    };
+    let preview = page.preview().await;
+    page.store(&preview, &all_of(&preview)).await.assert_ok();
+
+    let crew = nanos_of(&user).await?;
+    assert_eq!(crew.len(), 1);
+    assert_eq!(Memory::query().filter(Memory::nano_id.eq(crew[0].id)).count().await?, 2);
+
+    app.get("/import")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_see("Secrets:");
 
     Ok(())
 }
@@ -382,6 +436,7 @@ async fn only_people_of_a_space_import_into_it(app: Application) -> laravel::Res
     let preview = mine.preview().await;
     let theirs = Page {
         space_id: space_of(&user),
+        from: "grok_bot",
         ..Page::open(&app, &stranger, two_bots().to_string())
     };
 
@@ -470,6 +525,7 @@ async fn whoever_leaves_halfway_adds_nothing_more(app: Application) -> laravel::
     join(&member, space_of(&owner)).await?;
     let page = Page {
         space_id: space_of(&owner),
+        from: "grok_bot",
         ..Page::open(&app, &member, two_bots().to_string())
     };
     let preview = page.preview().await;
@@ -529,7 +585,10 @@ async fn hostile_files_are_refused(app: Application) -> laravel::Result<()> {
     ] {
         app.post("/import/preview")
             .acting_as(&user)
-            .form([("space_id", space_of(&user).to_string())])
+            .form([
+                ("space_id", space_of(&user).to_string()),
+                ("from", "grok_bot".to_owned()),
+            ])
             .attach("files[]", Attachment::from_data(bytes, "a.zip"))
             .await
             .assert_invalid(&["files"]);
@@ -537,7 +596,10 @@ async fn hostile_files_are_refused(app: Application) -> laravel::Result<()> {
 
     app.post("/import/preview")
         .acting_as(&user)
-        .form([("space_id", space_of(&user).to_string())])
+        .form([
+            ("space_id", space_of(&user).to_string()),
+            ("from", "grok_bot".to_owned()),
+        ])
         .attach("files[]", Attachment::fake("a.json", 11_000))
         .await
         .assert_invalid(&["files"]);
