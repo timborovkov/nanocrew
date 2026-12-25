@@ -142,7 +142,10 @@ function readWatched(): void {
 }
 
 /** Reloads some props one at a time, so an older answer never lands after a newer one. */
-function createReloader(options: () => ReloadOptions): Reloader {
+export function createReloader(
+    options: () => ReloadOptions,
+    reload: (options: ReloadOptions) => void = (all) => router.reload(all),
+): Reloader {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let loading = false;
     let again = false;
@@ -158,7 +161,7 @@ function createReloader(options: () => ReloadOptions): Reloader {
         timer ??= setTimeout(() => {
             timer = undefined;
             loading = true;
-            router.reload({
+            reload({
                 ...options(),
                 onCancelToken: (token) => {
                     cancel = token.cancel;
@@ -180,6 +183,8 @@ function createReloader(options: () => ReloadOptions): Reloader {
         request,
         stop: () => {
             clearTimeout(timer);
+            // Or the next layout, which uses the same one, would wait for this forever...
+            timer = undefined;
             again = false;
             cancel?.();
         },
