@@ -15,6 +15,7 @@ use url::form_urlencoded;
 use crate::actions::routine_runs::{self, Cause, Start};
 use crate::actions::runs;
 use crate::actions::skipped_events::{self, Reason};
+use crate::actions::spending;
 use crate::actions::webhooks::Sent;
 use crate::models::{GithubEvent, Nano, Routine, Run};
 use crate::services::github_payload;
@@ -97,7 +98,7 @@ pub async fn receive(github_id: &str, delivery: Delivery<'_>) -> laravel::Result
         return Ok(Answer::Refused);
     };
 
-    if !routine.active || nano.archived_at.is_some() {
+    if !routine.active || nano.archived_at.is_some() || spending::hold_on(&nano, routine).await?.is_some() {
         return Ok(Answer::Paused);
     }
 
@@ -374,7 +375,7 @@ async fn start_next(routine_id: u64) -> laravel::Result<Option<u64>> {
                 Ok(Some((nano, id)))
             }
             Start::Busy => Ok(None),
-            Start::Archived | Start::Alone => {
+            Start::Archived | Start::Alone | Start::Held(_) => {
                 forget(routine_id).await?;
 
                 Ok(None)

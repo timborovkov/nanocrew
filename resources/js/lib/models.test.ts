@@ -69,6 +69,7 @@ test('a nano with its own model needs no main one', () => {
         voice: null,
         voice_model: null,
         reads_aloud: false,
+        spending_limit: null,
     };
 
     expect(hasModel(none)).toBe(false);

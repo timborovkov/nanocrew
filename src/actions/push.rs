@@ -131,8 +131,8 @@ pub async fn queue(person: impl Into<Person>, nano: &Nano, chat: ChatId, notice:
     put(person, Some(nano.id), &chat.path(), notice).await
 }
 
-/// The same for something about the whole install, which `path` shows.
-pub async fn queue_for_install(person: impl Into<Person>, path: &str, notice: &Notice) -> laravel::Result<()> {
+/// The same for something that isn't about one chat, such as the whole install. `path` shows it.
+pub async fn queue_for_page(person: impl Into<Person>, path: &str, notice: &Notice) -> laravel::Result<()> {
     put(person, None, path, notice).await
 }
 

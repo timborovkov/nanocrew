@@ -42,6 +42,8 @@ Nobody may be watching what a routine started. That's why its questions expire, 
 
 GitHub sends an event once, so it waits while the routine is busy. Whoever calls a webhook can try again, so that is refused with a 409.
 
+A run that nobody asked for may end with `groups::PASS` when there's nothing to report. `routine_runs::settle_down` then sets `runs.quiet`, and `quiet` in the `meta` of its messages. A chat and a nano only get the last few runs of each routine, so without that, a check every hour would push out the one run that found something. Two partial indexes skip quiet runs, because there can be thousands in a row.
+
 ## Approvals
 
 The owner chooses Ask, Auto or Never ask, and rules for single tools and sites. `Standing::decide` puts them together.
@@ -51,6 +53,12 @@ The owner chooses Ask, Auto or Never ask, and rules for single tools and sites. 
 - While a nano waits for its owner to take over the browser, the page stays as it is, so they never type a password on a page they didn't expect.
 - Work for another nano follows the strictest mode of everyone who asked. Otherwise a nano that must ask first could get around that by asking a trusted one.
 - A nano that manages others can't make one with looser approvals than its own. What it writes into another's instructions stays marked as a nano's words, so it never passes for something the owner said.
+
+## Limits on spending
+
+`actions::spending` keeps what one person lets their nanos spend, and the switch that pauses them. Every model request goes through the `Meter`, so that's where both are checked, right before the request. Nothing that asks a model can forget it.
+
+A run never waits for the price list. Before each request with a limit, `before_asking` prices what's already written down with the list the server has. `tell_reached` finds who reached a limit in a tick of its own, because their routines stop without a run that could say so.
 
 ## Content from outside
 

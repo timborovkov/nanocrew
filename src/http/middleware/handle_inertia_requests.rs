@@ -2,7 +2,7 @@ use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
 
 use crate::actions::spaces::{self, SpaceCard};
-use crate::actions::{crew, groups, models, voice};
+use crate::actions::{crew, groups, models, spending, voice};
 use crate::models::{Group, Nano, User};
 use crate::services::own_sites;
 
@@ -55,6 +55,11 @@ impl inertia::Middleware for HandleInertiaRequests {
             None => false,
         };
 
+        let on_hold = match &user {
+            Some(user) => spending::on_hold(user).await?,
+            None => None,
+        };
+
         let timezone = user.as_ref().and_then(|user| user.timezone.clone());
 
         Ok(props! {
@@ -69,6 +74,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             mainModel => main_model,
             voice => voice,
             timezone => timezone,
+            onHold => on_hold,
             runsInstall => runs_install,
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
         })

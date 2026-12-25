@@ -70,6 +70,11 @@ struct ListedPrice {
     modalities: serde_json::Value,
 }
 
+/// The list if it's there already, for whoever can't wait for it.
+pub async fn saved() -> laravel::Result<Option<Prices>> {
+    cache::get(SAVED).await
+}
+
 /// Today's prices, or nothing while the list can't be reached or is turned off.
 pub async fn load() -> laravel::Result<Option<Prices>> {
     if laravel::config().section::<ModelList>().url == "off" {
@@ -146,6 +151,12 @@ async fn fetch() -> laravel::Result<Prices> {
 /// Whether the list could have a price for this. Your own server has none.
 pub fn may_know(provider: Option<Provider>) -> bool {
     provider.and_then(listed_as).is_some()
+}
+
+/// Whether an answer from there adds to what someone spends, as far as anyone can tell. A ChatGPT plan is
+/// paid already.
+pub fn is_paid(provider: Option<Provider>) -> bool {
+    may_know(provider) && provider != Some(Provider::ChatGpt)
 }
 
 fn listed_as(provider: Provider) -> Option<&'static str> {

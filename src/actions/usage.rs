@@ -14,11 +14,11 @@ use laravel::time::{Timestamp, ToSpan};
 use serde::Serialize;
 use tokio::task::JoinHandle;
 
-use crate::actions::spaces;
-use crate::ai::chosen_model;
+use crate::actions::{spaces, spending};
+use crate::ai::{RunFailure, chosen_model};
 use crate::models::{ModelConnection, Nano, Person, Provider, Purpose, UsageRecord, User};
 use crate::services::feed::Feed;
-use crate::services::prices;
+use crate::services::prices::{self, Prices};
 use crate::services::providers::Allowance;
 
 static SAVING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
@@ -41,14 +41,23 @@ pub struct Meter {
 }
 
 impl Meter {
-    /// Write down every answer. That happens before its tools run, so stopping a nano halfway
-    /// through a command doesn't lose what it already used.
+    /// Ask only while its person's limits allow it, and write down every answer. That happens before its tools
+    /// run, so stopping a nano halfway through a command doesn't lose what it already used.
     pub fn middleware(self) -> BoxedMiddleware {
         middleware_fn(move |step, next| {
             let meter = self.clone();
             let asked = step.model.clone();
 
             async move {
+                let provider = match meter.connection {
+                    Some((_, provider)) => Some(provider),
+                    None => chosen_model::main_server_provider(),
+                };
+
+                if let Some(hold) = spending::before_asking(meter.person, Some(meter.nano_id), provider).await? {
+                    return Err(RunFailure::held(&hold).into());
+                }
+
                 Ok(next.run(step).await?.on_complete(move |response| {
                     write_down(meter.record(asked, response));
                 }))
@@ -126,9 +135,8 @@ pub async fn settle() {
 ///
 /// A model can be newer than the list, so one without a price is tried again for a while.
 pub async fn price_new() -> laravel::Result<()> {
-    let now = laravel::now();
     let records = UsageRecord::query()
-        .filter(UsageRecord::price_after.le(Timestamp::from(now.clone())))
+        .filter(UsageRecord::price_after.le(laravel::now()))
         .order_by(UsageRecord::price_after.asc())
         .limit(BATCH)
         .get()
@@ -138,10 +146,33 @@ pub async fn price_new() -> laravel::Result<()> {
         return Ok(());
     }
 
-    let Some(prices) = prices::load().await? else {
-        return Ok(());
-    };
+    match prices::load().await? {
+        Some(prices) => price(records, &prices).await,
+        None => Ok(()),
+    }
+}
 
+/// The same for one person, right before their next answer. It never waits for the list.
+pub async fn price_known(person: Person) -> laravel::Result<()> {
+    let records = UsageRecord::query()
+        .filter(UsageRecord::user_id.eq(person.id()))
+        .filter(UsageRecord::price_after.le(laravel::now()))
+        .limit(BATCH)
+        .get()
+        .await?;
+
+    if records.is_empty() {
+        return Ok(());
+    }
+
+    match prices::saved().await? {
+        Some(prices) => price(records, &prices).await,
+        None => Ok(()),
+    }
+}
+
+async fn price(records: Vec<UsageRecord>, prices: &Prices) -> laravel::Result<()> {
+    let now = laravel::now();
     let gave_up = Timestamp::from(&now - KEEP_TRYING_DAYS.days());
     let next_list = Timestamp::from(&now + 1.day());
     let mut priced = BTreeMap::new();

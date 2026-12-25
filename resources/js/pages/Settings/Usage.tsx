@@ -2,14 +2,20 @@ import { Head } from '@inertiajs/react';
 import { useState } from 'react';
 
 import Limits, { type LimitsProps } from '@/components/usage/Limits';
+import Spending from '@/components/usage/Spending';
 import UsageBars from '@/components/usage/UsageBars';
 import UsageFilters from '@/components/usage/UsageFilters';
 import UsageTable from '@/components/usage/UsageTable';
 import { useLiveProp } from '@/lib/feed';
-import type { UsageReport } from '@/lib/types';
+import type { Spending as SpendingCard, UsageReport } from '@/lib/types';
 import { type UsageChoices, answers, choicesOf, count, money, spend, tokens } from '@/lib/usage';
 
-export default function Usage({ usage, ...limits }: { usage: UsageReport } & LimitsProps) {
+interface Props extends LimitsProps {
+    usage: UsageReport;
+    spending: SpendingCard;
+}
+
+export default function Usage({ usage, spending, ...limits }: Props) {
     const [shown, setShown] = useState<UsageChoices>(() => choicesOf(usage));
 
     useLiveProp('usage', shown);
@@ -17,6 +23,7 @@ export default function Usage({ usage, ...limits }: { usage: UsageReport } & Lim
     return (
         <div className="space-y-8">
             <Head title="Usage" />
+            <Spending spending={spending} />
             <Limits {...limits} />
             <section aria-labelledby="usage" className="space-y-4">
                 <div>
