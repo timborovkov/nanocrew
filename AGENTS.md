@@ -206,6 +206,15 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - A tool that shows any of that calls `Gate::saw_outside`, right after it found the list, because an error can say others' words too. Changing or deleting someone else's record counts as that as well, before the decision. That mark is why changing a list is `Reach::Keeps`: it asks only once something from outside is in sight or once it's many records, and a rule can allow it.
 - Text on its way to a CSV file is a `csv::Cell::Text`, which no spreadsheet runs.
 
+### Tasks
+
+- A task (`models::Task`) belongs to a space, and everyone there works from the same board. All changes go through `actions::tasks`, which checks the limits and that whoever changes or deletes one saw its latest `version`, writes a line in its history and announces it. `actions::boards` reads what the page shows.
+- Undoing a move (`tasks::take_back`) needs no version. It names the move, and only works while that's the task's last one. Moved back to a finished column, a task gets back whoever did it, also if they're gone.
+- Text saved from the page never replaces one its writer hadn't seen when they pressed Save (`write` in `lib/use-task-saves.ts`). Moves go by what's on screen once it's their turn.
+- Moving a task or naming who does it never starts anything, and no nano knows of the board.
+- When someone leaves or a nano is deleted, their open tasks become free, and finished ones keep who did them.
+- Each text of a task keeps a `Byline`: who wrote it, for whom, and whether others had a hand in it. Text that someone changed stays marked as from others, because part of it may still be theirs. Whatever gives a nano this text has to look at that (`Byline::is_from_others`).
+
 ### Models and what they cost
 
 - A provider key never leaves the server. Props get `ConnectionCard`, and errors go through `ChosenModel::explain`, which drops the provider's own words.
@@ -338,7 +347,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - `src/http/handlers/` — Request handlers organized by resource.
 - `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`).
 - `src/models/` — Database models and factories.
-- `src/actions/` — Spaces, their members and invites, hiring, archiving and retiring nanos, their memory, groups, work between nanos, connecting servers and signing in to them, making and sharing pages, lists, doing runs, Telegram and what other channels share with it, notifications, taking in messages and files, importing from other apps, reading chats and transcripts.
+- `src/actions/` — Spaces, their members and invites, hiring, archiving and retiring nanos, their memory, groups, work between nanos, connecting servers and signing in to them, making and sharing pages, lists, tasks and the board of them, doing runs, Telegram and what other channels share with it, notifications, taking in messages and files, importing from other apps, reading chats and transcripts.
 - `src/ai/` — The nano agent, its tools, and the model a run uses.
 - `src/services/` — The Docker sandbox and the places it can be, the runner, the feed, model providers, MCP servers, and APIs.
 - `src/config/` — Application configuration structs.

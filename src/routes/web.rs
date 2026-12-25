@@ -11,10 +11,11 @@ use crate::http::handlers::{
     imports, invited_accounts, invites, joins, list_exports, list_imports, lists, memories, messages, model_choices,
     model_connections, nanos, notifications, old_files, open_spaces, page_links, page_records, page_versions, pages,
     passkey_logins, passkeys, passwords, place_computers, place_files, place_keys, place_tests, push_subscriptions,
-    registrations, restored_records, routine_github, routine_owners, routine_runs, routine_webhooks, routines, screens,
-    screenshots, search_settings, sessions, settings, shared_memories, shares, skill_imports, skill_settings,
-    skill_updates, skill_vouches, skills, space_invites, space_members, spaces, starter_skills, stops, subagent_stops,
-    telegram_accounts, telegram_bots, telegram_codes, timezones, uploads, usage, vouches, watches,
+    registrations, restored_records, restored_tasks, routine_github, routine_owners, routine_runs, routine_webhooks,
+    routines, screens, screenshots, search_settings, sessions, settings, shared_memories, shares, skill_imports,
+    skill_settings, skill_updates, skill_vouches, skills, space_invites, space_members, spaces, starter_skills, stops,
+    subagent_stops, task_comments, task_moves, tasks, telegram_accounts, telegram_bots, telegram_codes, timezones,
+    uploads, usage, vouches, watches,
 };
 use crate::http::middleware::{
     limit_challenges, limit_confirmations, limit_pictures, limit_visits, refuse_nanos_browser,
@@ -143,6 +144,19 @@ pub fn routes(route: &mut Router) {
                     restored_records::store_all,
                 );
                 route.delete("/lists/{list}/imports/{import}", list_imports::destroy);
+            });
+
+        route.get("/spaces/{space}/tasks", tasks::index);
+        route
+            .middleware(Throttle::per_minute(120).bucket("tasks"))
+            .group(|route| {
+                route.post("/spaces/{space}/tasks", tasks::store);
+                route.patch("/tasks/{task}", tasks::update);
+                route.delete("/tasks/{task}", tasks::destroy);
+                route.post("/tasks/{task}/restore", restored_tasks::store);
+                route.post("/tasks/{task}/comments", task_comments::store);
+                route.delete("/comments/{task_comment}", task_comments::destroy);
+                route.delete("/moves/{task_change}", task_moves::destroy);
             });
 
         route.get("/lists/{list}", lists::show);

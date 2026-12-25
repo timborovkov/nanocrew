@@ -3,12 +3,14 @@
 use std::collections::BTreeSet;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{groups, invites, lists, members, spaces};
+use app::actions::tasks::Change;
+use app::actions::{groups, invites, lists, members, spaces, tasks};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
     ApprovalRule, Block, Can, Effect, FieldKind, GroupMessage, McpServer, Memory, ModelConnection, Nano, Page,
     PagePicture, PageRevision, Passkey, Provider, PushSubscription, RecordsPart, RecordsView, Routine, RuleKind, Run,
-    Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, Subagent, TelegramAccount, Trigger, Upload, User,
+    Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, Subagent, TaskChange, TaskPart, TaskStatus,
+    TelegramAccount, Trigger, Upload, User,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -120,6 +122,14 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /lists/{list}/records/{record}/restore", Members),
     ("POST /lists/{list}/deletions/{deletion}/restore", Members),
     ("DELETE /lists/{list}/imports/{import}", Members),
+    ("GET /spaces/{space}/tasks", Members),
+    ("POST /spaces/{space}/tasks", Members),
+    ("PATCH /tasks/{task}", Members),
+    ("DELETE /tasks/{task}", MakerOrOwners),
+    ("POST /tasks/{task}/restore", Members),
+    ("POST /tasks/{task}/comments", Members),
+    ("DELETE /comments/{task_comment}", MakerOrOwners),
+    ("DELETE /moves/{task_change}", Members),
     ("POST /pages/{page}/versions", MakerOrOwners),
     ("PUT /pages/{page}/link", MakerOrOwners),
     ("DELETE /pages/{page}/link", MakerOrOwners),
@@ -408,6 +418,26 @@ impl World {
             image: vec![1_u8],
         })
         .await?;
+        let task = tasks::add(space.id, &holder, "Private task", TaskStatus::Todo, None, None)
+            .await?
+            .expect("a task");
+        let comment = tasks::comment(&task, &holder, "Hi", None).await?.expect("a comment");
+        let moved = tasks::change(
+            &task,
+            &holder,
+            1,
+            Change {
+                status: Some(TaskStatus::Doing),
+                ..Change::default()
+            },
+        )
+        .await?
+        .expect("a move");
+        let moved = TaskChange::query()
+            .filter(TaskChange::task_id.eq(moved.id))
+            .filter(TaskChange::part.eq(TaskPart::Status))
+            .first_or_fail()
+            .await?;
         let memory = create!(Memory {
             space_id: space.id,
             nano_id: Some(nano.id),
@@ -504,6 +534,9 @@ impl World {
                 ("{page}", page.id),
                 ("{list}", list.id),
                 ("{record}", records[0].id),
+                ("{task}", task.id),
+                ("{task_comment}", comment.id),
+                ("{task_change}", moved.id),
                 ("{memory}", memory.id),
                 ("{routine}", routine.id),
                 ("{model_connection}", connection.id),
@@ -568,6 +601,7 @@ impl World {
 
                 request.json(record).await
             }
+            _ if path.starts_with("/tasks/") => request.json(json!({ "version": 1 })).await,
             _ if method == "GET" => request.await,
             _ => request.json(json!({})).await,
         }

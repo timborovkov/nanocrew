@@ -11,6 +11,7 @@ import { watchConnection } from '@/lib/online';
 import { readRefusals } from '@/lib/refusals';
 import { resumeSharing } from '@/lib/share';
 import { watchVersion } from '@/lib/updates';
+import { guardTyping } from '@/lib/use-stay';
 import { isForMembers, startWorker } from '@/lib/worker';
 
 readRefusals();
@@ -24,6 +25,7 @@ if (isForMembers(window.location.pathname)) {
 }
 
 if (guardGoingBack()) {
+    guardTyping();
     resumeSharing();
     void createInertiaApp({
         serverHead: true,

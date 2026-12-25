@@ -834,6 +834,7 @@ export type FeedEvent =
     | { type: 'shared_changed' }
     | { type: 'list_changed'; list_id: number }
     | { type: 'page_changed'; page_id: number }
+    | { type: 'tasks_changed'; space_id: number }
     | { type: 'moved' }
     | { type: 'logged_out' }
     | {

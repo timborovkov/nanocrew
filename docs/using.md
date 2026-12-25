@@ -46,6 +46,13 @@ Give a nano work to do by itself, on up to five schedules each, or [when another
 - Nanos make reports, dashboards and status boards, and keep them up to date, also from a routine. Go back to an older version, print one, or [share it with a link](sharing.md#pages) that you can turn off.
 - Ask for an expense tracker, a small CRM or a trip planner, and a nano makes a page you work in: add, change and search records, move cards on a board, and see totals that keep up. Everyone in the space sees a change at once. What was deleted can come back for 30 days. Lists go out and in as CSV files.
 
+## Tasks
+
+- Everyone in a space works from one board, under Tasks. Write a title in a column, and add a description, a priority, a date and who does it when you need them.
+- Drag a card to another column, with a finger after a long press, or use the menu on the card. You can also look at all of them as a table.
+- Everyone sees a change at once. Each task keeps its comments and what happened to it, and a deleted one can come back for 30 days.
+- You can name a nano as the one who does a task, but nanos don't see the board yet, so this starts nothing.
+
 ## Other services
 
 Connect services such as Google Calendar, Slack, GitHub and Notion in Settings, under Connections. Pick one from a list, search the public list of MCP servers, or enter an address. An API with an OpenAPI description works too. Choose which nanos may use them, and when they ask you first.
