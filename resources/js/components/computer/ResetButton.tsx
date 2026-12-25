@@ -21,7 +21,7 @@ export default function ResetButton({ nano, disabled, onConfirm }: Props) {
             onConfirm={onConfirm}
         >
             This deletes every file on it, everything installed on it, and its screenshots. Its
-            browser is signed out everywhere. Its chat and memory stay.
+            browser and tools are signed out. Its chat and memory stay.
             {isShared && ' That’s for everyone in the space, not only you.'}
         </ConfirmButton>
     );

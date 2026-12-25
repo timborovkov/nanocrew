@@ -21,6 +21,8 @@
 - Each thing a nano did is one line. Open it for every step.
 - A nano keeps working if you close the tab, and picks up again if the server restarts.
 - Archive a nano you don't need now, and restore it later with everything it had.
+- **Pin** a nano or a group to keep it on top of the list. Point at it, or look at its right side on a phone, and press the pin. Others in the space don't see your pins.
+- **Search the list** once you have six or more nanos and groups. It looks at names, roles and who is in a group, and finds archived nanos too. Enter opens the first one.
 
 ## How a nano looks
 
@@ -47,7 +49,7 @@ Click its picture in its Profile, or while you make a new one.
 
 ## Its computer
 
-Browse, preview, upload, download and delete the files on a nano's computer, or stop and reset it. You can give nanos [more tools, a browser or a desktop](computers.md). Watch it work in its browser or on its desktop, and take over whenever you like.
+Browse, preview, upload, download and delete the files on a nano's computer, or stop and reset it. You can give nanos [more tools, a browser or a desktop](computers.md), and let them [work in your repositories](computers.md#github-gitlab-and-other-tools). Watch it work in its browser or on its desktop, and take over whenever you like.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/browser-dark.webp"><img src="images/browser-light.webp" alt="The nano’s browser, live, on a supplier’s shop with two sacks of coffee filled in. A button below says Take control." width="700"></picture>
 
@@ -64,6 +66,10 @@ Give a nano work to do by itself, on up to five schedules each, or [when another
 ## Meetings
 
 Give a nano the link to a Zoom, Google Meet or Microsoft Teams meeting, and say what you want from it. It joins, listens, and writes the meeting up in your chat. Whoever installed Nanocrew has to [set this up](meetings.md) first.
+
+## Phone calls
+
+Say whom to call and what for, such as booking a table. The nano asks you before every call. Then you can read along, answer its questions and hang up. Whoever installed Nanocrew has to [set this up](calls.md) first.
 
 ## Artifacts
 

@@ -4,6 +4,7 @@ pub mod approvals;
 pub mod apps;
 pub mod archive;
 pub mod backing_up;
+pub mod calls;
 pub mod chat_apps;
 pub mod chat_line;
 pub mod chat_text;

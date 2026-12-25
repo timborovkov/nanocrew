@@ -62,15 +62,24 @@ pub trait Caller: Send + Sync {
 /// Open a connection for a line. It goes the same way as every other request, so proxies and certificates
 /// work as they do there. The address has a key in it, so it's never logged.
 pub async fn connect(address: &Url) -> Option<Upgraded> {
+    connect_with(address, None).await
+}
+
+/// `connect`, with a key that goes in a header.
+pub async fn connect_with(address: &Url, bearer: Option<&str>) -> Option<Upgraded> {
     let address = address.as_str().strip_prefix("wss://")?;
     let key = generate_key();
     let client = Client::builder().http1_only().redirect(Policy::none()).build().ok()?;
-    let request = client
+    let mut request = client
         .get(format!("https://{address}"))
         .header(CONNECTION, "Upgrade")
         .header(UPGRADE, "websocket")
         .header(SEC_WEBSOCKET_VERSION, "13")
         .header(SEC_WEBSOCKET_KEY, &key);
+
+    if let Some(bearer) = bearer {
+        request = request.bearer_auth(bearer);
+    }
 
     let opened = timeout(CONNECT_FOR, async {
         let response = request.send().await.ok()?;

@@ -11,7 +11,9 @@ use crate::actions::marks::{self, Mark};
 use crate::actions::mentions::{self, Addressed};
 use crate::actions::nanos::PARTICIPANT;
 use crate::actions::runs::{self, Place};
-use crate::actions::{delegation, message_queue, people, previews, shared_files, spaces, subagents, uploads, waiting};
+use crate::actions::{
+    delegation, message_queue, people, pins, previews, shared_files, spaces, subagents, uploads, waiting,
+};
 use crate::ai::skills;
 use crate::models::{
     ChatId, Group, GroupMessage, Nano, Person, Run, RunStatus, Seat, SharedFile, Subagent, Trigger, User,
@@ -48,6 +50,8 @@ pub struct Listed {
     status: Status,
     preview: String,
     at: Option<Timestamp>,
+    /// Where it is among what they pinned, if they did.
+    pinned: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -92,6 +96,7 @@ pub async fn list(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
         .order_by(Group::id.asc())
         .get()
         .await?;
+    let pins = pins::of(viewer).await?;
     let mut listed = Vec::with_capacity(groups.len());
 
     for group in groups {
@@ -116,6 +121,7 @@ pub async fn list(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
             working: unfinished.iter().any(|run| run.status != RunStatus::Waiting),
             at: latest.as_ref().map(|message| message.created_at),
             preview,
+            pinned: pins.group(group.id),
         });
     }
 

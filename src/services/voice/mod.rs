@@ -4,6 +4,7 @@
 pub mod listen;
 pub mod prose;
 pub mod readings;
+pub mod realtime;
 pub mod speak;
 
 use std::collections::HashMap;

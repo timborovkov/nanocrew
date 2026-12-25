@@ -97,7 +97,7 @@ canvas.drawString(100, 700, 'Sold 7')
 canvas.save()
 print(pandas.read_excel('sales.xlsx').sold.sum(), pypdf.PdfReader('sales.pdf').pages[0].extract_text().strip())
 END
-        python3 report.py && file --brief --mime-type sales.png && pdftotext sales.pdf - | head -1";
+        python report.py && file --brief --mime-type sales.png && pdftotext sales.pdf - | head -1";
 
     let sandbox = Sandbox::docker(config(&computer_image(), "512m", 60));
     let name = new_name();
@@ -108,11 +108,27 @@ END
             &name,
             "git init --quiet app && cd app && npm init --yes >/dev/null && git add . \
              && node -p 'require(\"./package.json\").name' && git status --short \
-             && command -v curl jq rg sqlite3 unzip >/dev/null",
+             && command -v curl jq rg sqlite3 unzip nano rustup >/dev/null \
+             && gh --version >/dev/null && bun --version >/dev/null && nvm --version >/dev/null \
+             && echo 'int main() { return 0; }' >main.cc && g++ main.cc && ./a.out",
+        )
+        .await?;
+    // Slides name fonts that nobody may ship, and text can be in any language...
+    let fonts = sandbox
+        .run(
+            &name,
+            "for font in Arial Helvetica 'Helvetica Neue' Calibri Cambria 'Segoe UI' Inter Roboto Lato; do \
+                 fc-match -f '%{family[0]}\\n' \"$font\"; done; \
+             for language in ru el ar he hi th ja ko zh-cn und-zsye; do \
+                 fc-list \":lang=$language\" | grep -q . || echo \"nothing for $language\"; done",
         )
         .await?;
     sandbox.destroy(&name).await?;
 
+    assert_eq!(
+        fonts.output,
+        "Liberation Sans\nNimbus Sans\nNimbus Sans\nCarlito\nCaladea\nOpen Sans\nInter\nRoboto\nLato\n"
+    );
     assert_eq!(
         (report.exit_code, report.output.as_str()),
         (Some(0), "Sales\n7 Sold 7\nimage/png\nSold 7\n")
@@ -135,7 +151,134 @@ async fn runaway_commands_are_stopped() -> laravel::Result<()> {
     sandbox.destroy(&name).await?;
 
     assert_eq!((slow.exit_code, slow.output.as_str()), (None, "started\n"));
+    assert_eq!(noisy.exit_code, None);
     assert!(noisy.truncated);
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn a_long_output_comes_with_its_end_and_the_rest_in_a_file() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox(20);
+    let kept = "ls -d /tmp/nanocrew-output-* | wc -l";
+
+    let build = sandbox
+        .run(&name, "seq 100000; echo 'error: no such crate' >&2; exit 101")
+        .await?;
+    let file = build
+        .output
+        .split_once("More of it is in ")
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .map(|(file, _)| file.to_owned())
+        .expect("a file");
+    let middle = sandbox
+        .run(&name, &format!("sed -n 50000p {file}; wc -l <{file}"))
+        .await?;
+    // Fits, but only with what comes after the start...
+    let whole = sandbox.run(&name, "seq 2000; exit 4").await?;
+    let huge = sandbox
+        .run(&name, "head -c 50000000 /dev/zero | tr '\\0' x; echo; echo last")
+        .await?;
+    let size = sandbox
+        .run(&name, "du -cm /tmp/nanocrew-output-* | tail -n 1 | cut -f 1")
+        .await?;
+    for _ in 0..12 {
+        sandbox.run(&name, "seq 10000").await?;
+    }
+    let left = sandbox.run(&name, kept).await?;
+    sandbox.destroy(&name).await?;
+
+    assert_eq!((build.exit_code, build.truncated), (Some(101), true));
+    assert!(build.output.starts_with("1\n2\n3\n"), "{}", build.output);
+    assert!(
+        build.output.ends_with("\n100000\nerror: no such crate\n"),
+        "{}",
+        build.output
+    );
+    assert!(build.output.len() <= 16 * 1024);
+    assert_eq!(middle.output, "50000\n100001\n");
+    let all: String = (1..=2000).map(|number| format!("{number}\n")).collect();
+    assert_eq!((whole.exit_code, whole.truncated, whole.output), (Some(4), false, all));
+    assert_eq!((huge.exit_code, huge.truncated), (Some(0), true));
+    assert!(huge.output.ends_with("x\nlast\n"));
+    assert!(
+        size.output.trim().parse::<u32>().is_ok_and(|size| size < 15),
+        "{size:?}"
+    );
+    // With the one that the command which counts them is using...
+    assert_eq!(left.output, "10\n");
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn other_commands_never_delete_the_output_of_one_that_still_runs() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox(30);
+    sandbox.start(&name).await?;
+
+    let (long, others) = tokio::join!(
+        sandbox.run(
+            &name,
+            "seq 10000; until [ -e /tmp/done ]; do sleep 0.1; done; echo last"
+        ),
+        async {
+            laravel::task::sleep(Duration::from_secs(1)).await;
+            for _ in 0..12 {
+                sandbox.run(&name, "seq 10000").await?;
+            }
+            sandbox.run(&name, "touch /tmp/done").await
+        }
+    );
+    sandbox.destroy(&name).await?;
+    others?;
+
+    let long = long?;
+    assert_eq!((long.exit_code, long.truncated), (Some(0), true));
+    assert!(long.output.ends_with("\n10000\nlast\n"), "{}", long.output);
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn a_background_program_holds_up_no_command() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox(20);
+
+    let begun = std::time::Instant::now();
+    let started = sandbox
+        .run(&name, "(echo ready; sleep 3; echo later; sleep 60) & echo started")
+        .await?;
+    let took = begun.elapsed();
+    laravel::task::sleep(Duration::from_secs(4)).await;
+    let later = sandbox.run(&name, "cat /tmp/nanocrew-output-*/all.txt").await?;
+    sandbox.destroy(&name).await?;
+
+    assert_eq!((started.exit_code, started.truncated), (Some(0), false));
+    assert!(
+        started.output.contains("ready\n") && started.output.contains("started\n"),
+        "{started:?}"
+    );
+    assert!(started.output.contains("still runs in the background"), "{started:?}");
+    assert!(took < Duration::from_secs(15), "{took:?}");
+    assert!(later.output.contains("later\n"), "{later:?}");
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn a_command_runs_without_room_for_its_output() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox(20);
+
+    // Nobody can make a file there any more, as when the disk is full...
+    sandbox.start(&name).await?;
+    docker(&["exec", &name, "sh", "-c", "rm -rf /tmp && touch /tmp"]);
+    let ran = sandbox.run(&name, "echo works; exit 3").await?;
+    sandbox.destroy(&name).await?;
+
+    assert_eq!((ran.exit_code, ran.output.as_str()), (Some(3), "works\n"));
 
     Ok(())
 }
@@ -1479,6 +1622,46 @@ async fn a_browser_stays_signed_in_until_the_computer_is_reset() -> laravel::Res
 
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
+async fn tools_stay_installed_and_signed_in_until_the_computer_is_reset() -> laravel::Result<()> {
+    const INSTALL: &str = "\
+        mkdir -p ~/.local/bin && printf '#!/bin/sh\\necho works' > ~/.local/bin/glab && chmod +x ~/.local/bin/glab
+        mkdir -p ~/.config/gh && echo token > ~/.config/gh/hosts.yml && git config --global user.name Ana";
+    const LOOK: &str = "glab; cat ~/.config/gh/hosts.yml; git config --global user.name; stat -c '%U %a' ~";
+
+    let name = new_name();
+    let sandbox = |memory| Sandbox::docker(config(&computer_image(), memory, 20));
+
+    let installed = sandbox("512m").run(&name, INSTALL).await?;
+    // Other settings mean another computer...
+    let kept = sandbox("600m").run(&name, LOOK).await?;
+    let theirs = docker(&[
+        "exec",
+        "--user",
+        "browser",
+        &name,
+        "sh",
+        "-c",
+        "ls /home/nano 2>&1 || true",
+    ]);
+    let in_files = sandbox("600m").run(&name, "ls -A /workspace").await?;
+
+    sandbox("600m").destroy(&name).await?;
+    let left = docker(&["volume", "ls", "--quiet", "--filter", &format!("name={name}")]);
+    let fresh = sandbox("600m").run(&name, "ls ~/.config/gh ~/.local/bin").await?;
+    sandbox("600m").destroy(&name).await?;
+
+    assert_eq!((installed.exit_code, installed.output.as_str()), (Some(0), ""));
+    assert_eq!(kept.output, "works\ntoken\nAna\nnano 700\n");
+    assert!(theirs.contains("Permission denied"), "{theirs}");
+    assert_eq!(in_files.output, "");
+    assert_eq!(left, "");
+    assert_ne!(fresh.exit_code, Some(0), "{}", fresh.output);
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
 async fn an_owner_who_comes_late_gets_the_page_back() -> laravel::Result<()> {
     let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
     let name = new_name();
@@ -2186,7 +2369,9 @@ async fn a_program_cannot_keep_later_runs_from_doing_anything() -> laravel::Resu
 #[ignore = "needs Docker"]
 async fn it_says_so_if_a_runs_commands_cannot_be_ended() -> laravel::Result<()> {
     let (sandbox, name) = sandbox(20);
-    let fills_it = "(while :; do sleep 7000 & done) >/dev/null 2>&1 & sleep 3";
+    // It takes every place that gets free, also those of the command that started it...
+    let fills_it = "perl -e 'for (;;) { my $child = fork; defined $child or select(undef, undef, undef, 0.001); \
+        if (defined $child && !$child) { sleep 7000; exit } }' >/dev/null 2>&1 & sleep 3";
     sandbox.run_for(&name, fills_it, Some(1)).await?;
 
     let ended = sandbox.interrupt_run(&name, 1, Halt::ForGood).await;

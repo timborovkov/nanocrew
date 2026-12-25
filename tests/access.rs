@@ -7,13 +7,14 @@ use app::actions::tasks::Change;
 use app::actions::{groups, invites, lists, members, readings, spaces, tasks, voice};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
-    ApprovalRule, Block, Can, ChatAccount, ChatApp, ChatKind, Effect, FieldKind, Goal, GroupMessage, IncomingMail,
-    MailAccount, McpServer, Meeting, MeetingService, MeetingStatus, Memory, ModelConnection, Nano, NanoPicture, Page,
-    PagePicture, PageRevision, Passkey, Pause, Platform, Provider, PushSubscription, QueuedMessage, RecordsPart,
-    RecordsView, RegisteredApp, Routine, RuleKind, Run, Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember,
-    SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus, TelegramAccount, Trigger, Upload, User,
-    WaitingMail,
+    ApprovalRule, Block, CallStatus, Can, ChatAccount, ChatApp, ChatKind, Effect, FieldKind, Goal, GroupMessage,
+    IncomingMail, MailAccount, McpServer, Meeting, MeetingService, MeetingStatus, Memory, ModelConnection, Nano,
+    NanoPicture, Page, PagePicture, PageRevision, Passkey, Pause, PhoneCall, Platform, Provider, PushSubscription,
+    QueuedMessage, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, Screenshot, SharedFile, Skill,
+    SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus, TelegramAccount,
+    Trigger, Upload, User, WaitingMail,
 };
+use app::services::calls::talk::Line;
 use app::services::sandbox::Sandbox;
 use app::testing::join;
 use laravel::ai::Agent;
@@ -60,6 +61,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /register", Anyone),
     ("POST /invite/account", Anyone),
     ("GET /feed", Anyone),
+    ("GET /api/calls/line", Anyone),
     ("POST /logout", SignedIn),
     ("POST /invite/join", SignedIn),
     ("GET /", SignedIn),
@@ -82,6 +84,8 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /goals/{goal}/resume", Theirs),
     ("DELETE /goals/{goal}", Theirs),
     ("DELETE /meetings/{meeting}", Theirs),
+    ("POST /calls/{phone_call}/messages", Theirs),
+    ("DELETE /calls/{phone_call}", Theirs),
     ("POST /nanos/{nano}/queue", Members),
     ("POST /groups/{group}/queue", Members),
     ("PATCH /queued-messages/{queued_message}", Theirs),
@@ -100,6 +104,8 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /nanos/{nano}/screen", Members),
     ("POST /nanos/{nano}/archive", Members),
     ("DELETE /nanos/{nano}/archive", Members),
+    ("POST /nanos/{nano}/pin", Members),
+    ("DELETE /nanos/{nano}/pin", Members),
     ("DELETE /nanos/{nano}", MakerOrOwners),
     ("POST /nanos/{nano}/memories", Members),
     ("PATCH /memories/{memory}", Members),
@@ -123,6 +129,8 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /groups/{group}/messages", Members),
     ("GET /groups/{group}/files/{shared_file}", Members),
     ("POST /groups/{group}/stop", Members),
+    ("POST /groups/{group}/pin", Members),
+    ("DELETE /groups/{group}/pin", Members),
     ("GET /groups/{group}/watch", Members),
     ("POST /dictation", SignedIn),
     ("GET /pages/{page}", Members),
@@ -187,6 +195,9 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /settings/search", SignedIn),
     ("PUT /settings/search", Installer),
     ("DELETE /settings/search/key", Installer),
+    ("GET /settings/calls", SignedIn),
+    ("PUT /settings/calls", Installer),
+    ("DELETE /settings/calls", Installer),
     ("GET /settings/meetings", SignedIn),
     ("PUT /settings/meetings", Installer),
     ("DELETE /settings/meetings", Installer),
@@ -422,6 +433,20 @@ impl World {
             code: "private code",
             purpose: "Private purpose",
             status: MeetingStatus::Listening,
+        })
+        .await?;
+        let call = create!(PhoneCall {
+            nano_id: nano.id,
+            user_id: holder.id,
+            account: "private account",
+            token_hash: "private hash",
+            number: "+4930123456",
+            who: "Private person",
+            goal: "Private goal",
+            facts: Json(Vec::<String>::new()),
+            most_seconds: 600_u32,
+            status: CallStatus::Talking,
+            said: Json(Vec::<Line>::new()),
         })
         .await?;
         let goal = create!(Goal {
@@ -699,6 +724,7 @@ impl World {
                 ("{group}", group.id),
                 ("{goal}", goal.id),
                 ("{meeting}", meeting.id),
+                ("{phone_call}", call.id),
                 ("{queued_message}", queued.id),
                 ("{shared_file}", shared_file.id),
                 ("{subagent}", subagent.id),

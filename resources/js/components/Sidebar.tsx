@@ -5,18 +5,21 @@ import {
     ChevronRightIcon,
     ImportIcon,
     LogOutIcon,
+    PinIcon,
     PlugIcon,
     PlusIcon,
+    SearchIcon,
     SettingsIcon,
     SquareKanbanIcon,
     UsersIcon,
 } from 'lucide-react';
-import { useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react';
-import type { ReactNode, RefObject } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 
 import Face from '@/components/Face';
 import GroupFace from '@/components/groups/GroupFace';
 import { Mark } from '@/components/Logo';
+import Problem from '@/components/Problem';
 import SpaceMenu from '@/components/spaces/SpaceMenu';
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
@@ -26,11 +29,15 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
+import { hasMany, listCrew, nameOf, pinnedOf, withPin } from '@/lib/crew';
+import type { Listed } from '@/lib/crew';
 import { forgetDictation } from '@/lib/dictation';
 import { forgetVoiceChat } from '@/lib/voice-chat';
 import { forgetDrafts } from '@/lib/drafts';
+import { inBackground, inTurn, orSay } from '@/lib/saves';
 import { shortTime } from '@/lib/time';
-import type { Archived, ListedGroup, Member, SharedProps, Status } from '@/lib/types';
+import type { Archived, SharedProps, Status } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 const iconLink = cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'text-muted-foreground');
@@ -43,7 +50,6 @@ interface Props {
 
 export default function Sidebar({ path, className }: Props) {
     const { props } = usePage<SharedProps>();
-    const list = useRef<HTMLUListElement>(null);
     const nanoId = path.match(/^\/nanos\/(\d+)$/)?.[1];
 
     return (
@@ -90,26 +96,8 @@ export default function Sidebar({ path, className }: Props) {
             >
                 <SquareKanbanIcon className="size-4 text-muted-foreground" /> Tasks
             </Link>
-            <ul
-                ref={list}
-                className="relative isolate min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-2"
-            >
-                <Glider list={list} path={path} />
-                {props.crew.map((member) => (
-                    <li key={member.id}>
-                        <Row member={member} selected={path === `/nanos/${member.id}`} />
-                    </li>
-                ))}
-                {props.groups.map((group) => (
-                    <li key={`group-${group.id}`}>
-                        <GroupRow group={group} selected={path === `/groups/${group.id}`} />
-                    </li>
-                ))}
-                {props.crew.length === 0 && (
-                    <li className="px-3 py-2 text-body text-muted-foreground">No nanos yet.</li>
-                )}
-            </ul>
-            {props.archived.length > 0 && <Shelf nanos={props.archived} path={path} />}
+            {/* A search is only for the space it was typed in... */}
+            <Chats key={props.space.id} path={path} />
             <Link
                 // From a nano's own page, what they connect starts out as only for that one...
                 href={`/settings/connections${nanoId ? `?nano=${nanoId}` : ''}`}
@@ -143,12 +131,137 @@ export default function Sidebar({ path, className }: Props) {
     );
 }
 
+/** The nanos and groups of a space, with a field to find one once there are many. */
+function Chats({ path }: { path: string }) {
+    const { crew, groups, archived } = usePage<SharedProps>().props;
+    const list = useRef<HTMLUListElement>(null);
+    const [query, setQuery] = useState('');
+    const [problem, setProblem] = useState<string>();
+    const isSearching = query.trim() !== '';
+    const found = listCrew({ crew, groups, archived }, query);
+    const lastPinned = found.chats.findLastIndex((chat) => pinnedOf(chat) !== null);
+    const clear = () => setQuery('');
+
+    function press(event: KeyboardEvent) {
+        // Enter also ends a word in Japanese or Chinese...
+        if (event.nativeEvent.isComposing) {
+            return;
+        }
+
+        if (event.key === 'Escape') {
+            clear();
+        }
+
+        const first = found.chats[0]?.path ?? found.archived.map(({ id }) => `/nanos/${id}`)[0];
+
+        if (event.key === 'Enter' && isSearching && first) {
+            router.visit(first, { onStart: clear });
+        }
+    }
+
+    return (
+        <>
+            {(isSearching || hasMany({ crew, groups, archived })) && (
+                <div className="relative mx-2 mb-2 shrink-0">
+                    <SearchIcon
+                        aria-hidden="true"
+                        className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+                    />
+                    <Input
+                        type="search"
+                        aria-label="Search nanos and groups"
+                        placeholder="Search"
+                        autoComplete="off"
+                        className="border-transparent bg-sidebar-accent/60 pl-9 dark:bg-sidebar-accent/60"
+                        value={query}
+                        onChange={(event) => setQuery(event.target.value)}
+                        onKeyDown={press}
+                    />
+                </div>
+            )}
+            {problem && (
+                <div className="mx-2 mb-2 shrink-0 px-3">
+                    <Problem text={problem} />
+                </div>
+            )}
+            <ul
+                ref={list}
+                className="relative isolate min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-2"
+            >
+                <Glider list={list} path={path} />
+                {found.chats.map((chat, index) => (
+                    <li
+                        key={chat.path}
+                        className={cn('group/row relative', {
+                            'mb-3': index === lastPinned && !isSearching,
+                        })}
+                    >
+                        <Row chat={chat} selected={path === chat.path} onOpen={clear} />
+                        <PinButton chat={chat} onProblem={setProblem} />
+                    </li>
+                ))}
+                {crew.length === 0 && !isSearching && (
+                    <li className="px-3 py-2 text-body text-muted-foreground">No nanos yet.</li>
+                )}
+                {isSearching && found.chats.length + found.archived.length === 0 && (
+                    <li className="px-3 py-2 text-body text-muted-foreground">
+                        <span role="status">Nothing matches.</span>
+                    </li>
+                )}
+            </ul>
+            {found.archived.length > 0 && (
+                <Shelf
+                    // Open while it has something they search for...
+                    key={isSearching ? 'found' : 'all'}
+                    open={isSearching}
+                    nanos={found.archived}
+                    path={path}
+                    onOpen={clear}
+                />
+            )}
+        </>
+    );
+}
+
+/** Under the time of a row. What's pinned always shows it, and the others once they're pointed at. */
+function PinButton({ chat, onProblem }: { chat: Listed; onProblem: (problem?: string) => void }) {
+    const isPinned = pinnedOf(chat) !== null;
+
+    function toggle() {
+        onProblem(undefined);
+        inTurn((done) =>
+            router.visit(`${chat.path}/pin`, {
+                ...inBackground,
+                method: isPinned ? 'delete' : 'post',
+                only: ['crew', 'groups'],
+                optimistic: (props) => withPin(props as unknown as SharedProps, chat, !isPinned),
+                ...orSay(onProblem),
+                onFinish: done,
+            }),
+        );
+    }
+
+    return (
+        <button
+            type="button"
+            aria-label={`${isPinned ? 'Unpin' : 'Pin'} ${nameOf(chat)}`}
+            className={cn(
+                'absolute right-1 bottom-1 grid size-7 place-items-center rounded-lg text-muted-foreground outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:right-0 pointer-coarse:bottom-0 pointer-coarse:size-10',
+                !isPinned && 'opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-60',
+            )}
+            onClick={toggle}
+        >
+            <PinIcon className={cn('size-3.5', isPinned && 'fill-current')} />
+        </button>
+    );
+}
+
 /** The ground under the row that's open. It glides to the next one, so the eye can follow. */
 function Glider({ list, path }: { list: RefObject<HTMLUListElement | null>; path: string }) {
     const ground = useRef<HTMLLIElement>(null);
 
     function place() {
-        const row = list.current?.querySelector<HTMLElement>('[aria-current=page]');
+        const row = list.current?.querySelector('[aria-current=page]')?.closest('li');
         const style = ground.current?.style;
 
         if (row && style) {
@@ -187,9 +300,19 @@ function Glider({ list, path }: { list: RefObject<HTMLUListElement | null>; path
 }
 
 /** The nanos set aside, folded away until someone looks for one. */
-function Shelf({ nanos, path }: { nanos: Archived[]; path: string }) {
+function Shelf({
+    nanos,
+    path,
+    open,
+    onOpen,
+}: {
+    nanos: Archived[];
+    path: string;
+    open: boolean;
+    onOpen: () => void;
+}) {
     return (
-        <details className="group/shelf shrink-0 px-2">
+        <details open={open} className="group/shelf shrink-0 px-2">
             <summary className="flex cursor-pointer list-none items-center gap-1 rounded-lg px-3 py-2 text-body-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
                 <ChevronRightIcon className="size-3.5 group-open/shelf:rotate-90" />
                 Archived
@@ -199,6 +322,7 @@ function Shelf({ nanos, path }: { nanos: Archived[]; path: string }) {
                     <li key={nano.id} className="flex items-center gap-1">
                         <Link
                             href={`/nanos/${nano.id}`}
+                            onStart={onOpen}
                             aria-current={path === `/nanos/${nano.id}` ? 'page' : undefined}
                             className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-3 py-1.5 outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-sidebar-accent"
                         >
@@ -235,30 +359,44 @@ const activity = {
     takeover: 'Needs you',
 };
 
-function Row({ member, selected }: { member: Member; selected: boolean }) {
-    return (
-        <RowLink
-            href={`/nanos/${member.id}`}
-            selected={selected}
-            face={<Face nano={member} className="size-10" busy={member.status === 'working'} />}
-            name={member.name}
-            at={member.at}
-            status={member.status}
-            preview={member.preview || member.role || 'Say hello'}
-        />
-    );
+interface RowProps {
+    chat: Listed;
+    selected: boolean;
+    onOpen: () => void;
 }
 
-function GroupRow({ group, selected }: { group: ListedGroup; selected: boolean }) {
+function Row({ chat, selected, onOpen }: RowProps) {
+    if (chat.kind === 'group') {
+        const { group } = chat;
+
+        return (
+            <RowLink
+                href={chat.path}
+                selected={selected}
+                pinned={group.pinned !== null}
+                onOpen={onOpen}
+                face={<GroupFace members={group.members} busy={group.working} />}
+                name={group.name}
+                at={group.at}
+                status={group.status}
+                preview={group.preview || group.members.map(({ name }) => name).join(', ')}
+            />
+        );
+    }
+
+    const { nano } = chat;
+
     return (
         <RowLink
-            href={`/groups/${group.id}`}
+            href={chat.path}
             selected={selected}
-            face={<GroupFace members={group.members} busy={group.working} />}
-            name={group.name}
-            at={group.at}
-            status={group.status}
-            preview={group.preview || group.members.map(({ name }) => name).join(', ')}
+            pinned={nano.pinned !== null}
+            onOpen={onOpen}
+            face={<Face nano={nano} className="size-10" busy={nano.status === 'working'} />}
+            name={nano.name}
+            at={nano.at}
+            status={nano.status}
+            preview={nano.preview || nano.role || 'Say hello'}
         />
     );
 }
@@ -266,6 +404,8 @@ function GroupRow({ group, selected }: { group: ListedGroup; selected: boolean }
 interface RowLinkProps {
     href: string;
     selected: boolean;
+    pinned: boolean;
+    onOpen: () => void;
     face: ReactNode;
     name: string;
     at: string | null;
@@ -273,10 +413,13 @@ interface RowLinkProps {
     preview: string;
 }
 
-function RowLink({ href, selected, face, name, at, status, preview }: RowLinkProps) {
+function RowLink(props: RowLinkProps) {
+    const { href, selected, pinned, onOpen, face, name, at, status, preview } = props;
+
     return (
         <Link
             href={href}
+            onStart={onOpen}
             aria-current={selected ? 'page' : undefined}
             className="flex items-center gap-3 rounded-xl px-2.5 py-2 outline-none not-aria-[current=page]:hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
         >
@@ -291,10 +434,17 @@ function RowLink({ href, selected, face, name, at, status, preview }: RowLinkPro
                     )}
                 </span>
                 <span
-                    className={cn('block truncate text-body-sm text-muted-foreground', {
-                        'text-status-working': status === 'working',
-                        'text-warning': status === 'waiting' || status === 'takeover',
-                    })}
+                    className={cn(
+                        'block truncate text-body-sm text-muted-foreground pointer-coarse:pr-8',
+                        {
+                            // Room for the pin...
+                            'pr-6': pinned,
+                            'group-hover/row:pr-6 group-has-[button:focus-visible]/row:pr-6':
+                                !pinned,
+                            'text-status-working': status === 'working',
+                            'text-warning': status === 'waiting' || status === 'takeover',
+                        },
+                    )}
                 >
                     {activity[status] || preview}
                 </span>

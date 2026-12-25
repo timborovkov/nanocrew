@@ -315,6 +315,8 @@ export interface Member extends Look {
     status: Status;
     preview: string;
     at: string | null;
+    /// Where it is among what someone pinned, or null if they didn’t.
+    pinned: number | null;
 }
 
 /** The parts of a nano that say who it is. */
@@ -330,6 +332,8 @@ export interface ListedGroup {
     status: Status;
     preview: string;
     at: string | null;
+    /// Where it is among what someone pinned, or null if they didn’t.
+    pinned: number | null;
 }
 
 /** One nano set aside. */
@@ -449,7 +453,8 @@ export interface Said {
         | 'subagent'
         | 'report'
         | 'goal'
-        | 'meeting';
+        | 'meeting'
+        | 'call';
     /** The exchange with another nano that this is part of. */
     exchange_id?: number | null;
     /** The routine it belongs to. */
@@ -649,6 +654,26 @@ export interface Meeting {
     created_at: string;
 }
 
+/** A phone call that a nano is on. */
+export interface PhoneCall {
+    id: number;
+    who: string;
+    number: string;
+    status: 'ringing' | 'talking' | 'on_hold';
+    /** What it needs to know from its owner. */
+    question: string | null;
+    said: CallLine[];
+    answered_at: string | null;
+}
+
+export interface CallLine {
+    /** A note is something that happened, in our words. */
+    speaker: 'nano' | 'them' | 'owner' | 'note';
+    text: string;
+    /** Whether the other side may not have heard all of it. */
+    cut_off?: boolean;
+}
+
 export interface Chat {
     entries: Entry[];
     /** How the runs behind the entries went, by their ID. */
@@ -680,6 +705,7 @@ export interface Chat {
     goal: Goal | null;
     /** Only what whoever is looking sent it to. */
     meetings: Meeting[];
+    calls: PhoneCall[];
 }
 
 export interface Group {

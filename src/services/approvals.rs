@@ -40,6 +40,8 @@ pub enum Reach {
     Manages,
     /// It hands the screen to the owner, so only they can say when it's done.
     HandsOver,
+    /// It speaks to someone in its owner's name, who can't unhear it. So they say yes to each time.
+    SpeaksFor,
     /// Nobody said, so its owner decides every time.
     Unknown,
 }
@@ -54,7 +56,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 63] = [
+const TOOLS: [&str; 64] = [
     "run_command",
     "write_file",
     "edit_file",
@@ -118,6 +120,7 @@ const TOOLS: [&str; 63] = [
     "ask_owner",
     "join_meeting",
     "leave_meeting",
+    "place_call",
 ];
 
 #[derive(Serialize)]
@@ -197,6 +200,7 @@ impl Declared {
             // Everyone there sees it come in, and a service that costs money hears them...
             "join_meeting" => Self::new(Reach::Acts, false),
             "leave_meeting" => Self::LOOKS,
+            "place_call" => Self::new(Reach::SpeaksFor, false),
             // The last one is in chats from before there were subagents...
             "list_files" | "read_file" | "read_page" | "see_page" | "scroll_page" | "see_desktop" | "split_off" => {
                 Self::READS
@@ -253,7 +257,9 @@ impl Declared {
             _ if is_connected(tool) => None,
             Reach::Acts | Reach::Keeps | Reach::Searches(_) => Some((RuleKind::Tool, tool.to_owned())),
             Reach::Visits(_) => self.site(arguments).map(|site| (RuleKind::Site, site.to_string())),
-            Reach::Looks | Reach::Lasts(_) | Reach::Manages | Reach::HandsOver | Reach::Unknown => None,
+            Reach::Looks | Reach::Lasts(_) | Reach::Manages | Reach::HandsOver | Reach::SpeaksFor | Reach::Unknown => {
+                None
+            }
         }
     }
 }
@@ -507,7 +513,7 @@ impl Standing {
         let site = site.flatten();
 
         match (declared.reach, self.mode) {
-            (Reach::Unknown | Reach::HandsOver, _) => Verdict::Ask,
+            (Reach::Unknown | Reach::HandsOver | Reach::SpeaksFor, _) => Verdict::Ask,
             // The mark would end with this run, and the other nano would trust what was planted...
             (Reach::Manages, _) if self.outside => Verdict::Ask,
             // Nobody has looked at what it does now, so nothing its owner said before covers it...

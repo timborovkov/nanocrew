@@ -27,6 +27,7 @@ use crate::config::services::SandboxConfig;
 /// Starts what Docker itself said when it refused to do something.
 const REFUSED: &str = "Docker said";
 
+/// What a nano gets to read of a command's output: `RUN_COMMAND`'s start and end, and its own words.
 const MAX_OUTPUT_BYTES: usize = 16 * 1024;
 /// For what Docker itself says, like the ID of an image.
 const MAX_ANSWER_BYTES: usize = 64 * 1024;
@@ -38,6 +39,8 @@ const NOT_INSTALLED: &str = "Docker isn't installed on this machine. Install it 
 
 /// Marks a container whose commands run as `NANO`, away from the browser.
 const APART: &str = "apart";
+/// Marks one that keeps `NANO`'s home folder in a volume. One from before that is replaced once.
+const KEEPS_HOME: &str = "home";
 /// The user that commands run as, where the image has one for them.
 const NANO: &str = "nano";
 /// Its ID in `docker/computer/Dockerfile`, which files keep under any image.
@@ -90,6 +93,64 @@ while [ "$clear" -lt 2 ]; do
     sleep 0.1
 done
 exit "$failed""#;
+
+/// Run the command `$2` for up to `$1` seconds, unless the file `$3` is there. Prints the start of its output as
+/// it comes, and the end once it's over, because that's where a build says what went wrong. What's too long for
+/// that is kept in a file, so nothing has to run again to see the rest.
+///
+/// The output goes through a pipe that's read to its end, so a command never stops for saying too much. One
+/// that a background program holds open is still read after this is over, and only `cat` prints here, so
+/// ending that lets go of `docker exec`. `dd` passes on what it reads right away, where `head` waits for more, and
+/// some can't count bytes. Without room for the file, the output comes as it is.
+///
+/// Only the newest outputs stay. One with its `in` is still being written, unless whatever read it was stopped,
+/// so that one gets a day.
+const RUN_COMMAND: &str = r#"[ -z "$3" ] || [ ! -e "$3" ] || exit 137
+start=4096
+end=11264
+most=10485760
+ls -dt /tmp/nanocrew-output-* 2>/dev/null | tail -n +10 | while read -r old; do
+    [ -e "$old/in" ] && [ -z "$(find "$old" -maxdepth 0 -mmin +1440)" ] || rm -rf "$old"
+done
+kept=$(mktemp -d /tmp/nanocrew-output-XXXXXXXX 2>/dev/null) && mkfifo "$kept/in" "$kept/out" 2>/dev/null ||
+    exec timeout -k 4 "$1" sh -c "$2" 2>&1
+all="$kept/all.txt"
+(
+    trap '' PIPE
+    {
+        dd bs=1 count="$start" | tee "$kept/out"
+        dd bs=65536 iflag=count_bytes count="$most" || head -c "$most"
+        tail -c "$end"
+    } <"$kept/in" >"$all"
+    rm "$kept/in"
+) >/dev/null 2>&1 &
+cat "$kept/out" &
+printer=$!
+timeout -k 4 "$1" sh -c "$2" >"$kept/in" 2>&1
+code=$?
+tries=0
+while [ -e "$kept/in" ] && [ "$tries" -lt 20 ]; do
+    sleep 0.05
+    tries=$((tries + 1))
+done
+size=$(wc -c <"$all")
+[ "$size" -ge "$start" ] || [ ! -e "$kept/in" ] || kill "$printer"
+wait "$printer"
+if [ "$size" -gt $((start + end)) ]; then
+    printf '\n[Part of the output is left out here. More of it is in %s]\n' "$all"
+    tail -c "$end" "$all"
+elif [ "$size" -gt "$start" ]; then
+    tail -c +$((start + 1)) "$all"
+fi
+if [ -e "$kept/in" ]; then
+    printf '\n[A program still runs in the background. Its output goes to %s]\n' "$all"
+elif [ "$size" -le $((start + end)) ]; then
+    rm -rf "$kept"
+fi
+exit "$code""#;
+
+/// What `RUN_COMMAND` says in place of the middle.
+const LEFT_OUT: &str = "\n[Part of the output is left out here. ";
 
 /// How long to keep waiting after `timeout` should have ended a command inside the container.
 const GRACE: Duration = Duration::from_secs(10);
@@ -320,7 +381,7 @@ impl Docker {
         };
         let processes = config.processes.to_string();
         let kind = match processes.as_str() {
-            _ if apart => &format!("{processes} {APART}"),
+            _ if apart => &format!("{processes} {KEEPS_HOME} {APART}"),
             // As it was before there was a setting for that, so nothing has to be replaced...
             "256" => "profile",
             other => other,
@@ -407,11 +468,11 @@ impl Docker {
             open_browser_volume(name)
         };
         let browser = format!("{browser}:/home/browser");
-        let user = if apart {
-            ["--user", NANO, "--env", NANO_PATH].as_slice()
-        } else {
-            &[]
-        };
+        // Holds the tools a nano installed and what those are signed in to, also away from its files, which
+        // are in backups and which everyone can browse...
+        let home = format!("{}:/home/{NANO}", home_volume(name));
+        let as_nano = ["--volume", &home, "--user", NANO, "--env", NANO_PATH];
+        let user = if apart { as_nano.as_slice() } else { &[] };
         let settings = format!("nanocrew.settings={settings}");
         let browser_moved = format!("{BROWSER_MOVED}={browser_moved}");
 
@@ -496,7 +557,8 @@ impl Docker {
     }
 
     /// Whether a container only differs from today's settings in its image. A change to the others, like
-    /// its network, counts right away. So does a newer image if this one lets commands get to the browser.
+    /// its network, counts right away. So does a newer image if this one lets commands get to the browser,
+    /// or the computer would lose what it's signed in to.
     fn may_go_on(&self, made_with: &str) -> bool {
         let SandboxConfig {
             network,
@@ -507,7 +569,7 @@ impl Docker {
         } = &self.config;
         let rest = made_with.split_once(' ').map(|(_, rest)| rest);
 
-        rest == Some(&format!("{network} {memory} {cpus} {processes} {APART}"))
+        rest == Some(&format!("{network} {memory} {cpus} {processes} {KEEPS_HOME} {APART}"))
     }
 
     fn download_beside(&self, name: &str) {
@@ -838,6 +900,7 @@ impl Docker {
                 name,
                 &browser_volume(name),
                 &open_browser_volume(name),
+                &home_volume(name),
             ],
         )
         .await?;
@@ -954,7 +1017,7 @@ impl Docker {
     /// Run a nano's command, as part of a run if there is one.
     pub async fn execute(&self, name: &str, command: &str, run_id: Option<u64>) -> laravel::Result<CommandOutput> {
         let limit = Duration::from_secs(self.config.command_timeout);
-        let script = with_umask(r#"[ -z "$3" ] || [ ! -e "$3" ] || exit 137; exec timeout -k 5 "$1" sh -c "$2" 2>&1"#);
+        let script = with_umask(RUN_COMMAND);
         let seconds = limit.as_secs().to_string();
         let (mark, over) = run_id.map(|id| (run_mark(id), over_file(id))).unwrap_or_default();
         let marked: &[&str] = if mark.is_empty() { &[] } else { &["--env", &mark] };
@@ -964,13 +1027,14 @@ impl Docker {
             .start(name, &arguments, None, Some(limit), Some(MAX_OUTPUT_BYTES))
             .await?;
 
-        // `timeout` can't stop a detached child that keeps the pipe open, so stop waiting here too...
-        let (code, bytes, truncated) = process.finish(limit, MAX_OUTPUT_BYTES).await?;
+        // The script may not get to its end, such as when there's no room for its file...
+        let (code, bytes, cut_off) = process.finish(limit, MAX_OUTPUT_BYTES).await?;
+        let output = String::from_utf8_lossy(&bytes).into_owned();
 
         Ok(CommandOutput {
             exit_code: code.filter(|code| *code != 124),
-            output: String::from_utf8_lossy(&bytes).into_owned(),
-            truncated,
+            truncated: cut_off || output.contains(LEFT_OUT),
+            output,
         })
     }
 
@@ -1166,6 +1230,11 @@ pub(super) fn browser_volume(name: &str) -> String {
 /// The same for an image whose commands can get at its browser.
 pub(super) fn open_browser_volume(name: &str) -> String {
     format!("{name}-browser")
+}
+
+/// The home folder of a nano's commands, where the image has a user for them.
+pub(super) fn home_volume(name: &str) -> String {
+    format!("{name}-home")
 }
 
 /// A script whose files only their owner can change. In a container with an init, `docker exec` would let every

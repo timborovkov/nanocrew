@@ -51,6 +51,14 @@ If a nano uses the desktop, its model's provider gets a picture of all of it eac
 
 [The desktop](computers.md#a-desktop) isn't kept from what a nano runs, as its browser is. Never type a password there.
 
+## Tools that are signed in
+
+- A tool such as [the GitHub CLI](computers.md#github-gitlab-and-other-tools) keeps its access in a file on the nano's computer. Unlike the browser's sign-ins, everything the nano runs can read that file, including code from a repository it cloned.
+- So a nano can do whatever that access allows. The GitHub CLI's usual sign-in covers all your repositories, private ones too. If that's too much, make the nano a GitHub account of its own and invite it only to the repositories it should work in.
+- On Ask you see each command first, and on Auto a model checks it. On Never ask, nothing looks at a push.
+- Everyone in the space can use the account through the nano.
+- To end the access, revoke it at the service. On GitHub, that's in Settings, under Applications. Resetting the computer only deletes the nano's copy.
+
 ## Skills and connected services
 
 - A skill from GitHub is a stranger's text that your nanos will follow, so read it and its files before you add it. It stays at the commit you saw until you update it. Its scripts run as ordinary commands, with the same questions as any other, but on Never ask nothing stops them.
@@ -82,6 +90,7 @@ Slides, games and other HTML from a nano run in a frame of their own, in the app
 - [What Telegram can see](telegram.md#good-to-know), [what Slack can see](slack.md#good-to-know), [what Meta can see on WhatsApp](whatsapp.md#good-to-know), [what your company can see in Teams](teams.md#good-to-know), [how far Lark's messages are trusted](lark.md#good-to-know), [how far a text message is trusted](sms.md#good-to-know), and [who can read mail to your nanos](mail.md#good-to-know).
 - [Who gets your voice](voice.md#where-your-voice-goes) when you dictate, and [who gets the text](voice.md#where-the-text-goes) when an answer is read aloud.
 - [Who hears a meeting](meetings.md#who-hears-it) that a nano joins. What people say there reaches it marked as untrusted, like web pages.
+- [Who hears a phone call](calls.md#who-hears-it) that a nano makes. It asks before each one, and only numbers that whoever installed Nanocrew allowed can be called.
 
 ## Keys and sign-ins
 
