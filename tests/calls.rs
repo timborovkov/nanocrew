@@ -84,6 +84,7 @@ async fn set_up() -> laravel::Result<CallSetting> {
         most_minutes: 10_u32,
         most_a_day: 2_u32,
         shared: false,
+        answers: false,
     })
     .await
 }

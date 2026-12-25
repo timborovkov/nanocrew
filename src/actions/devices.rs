@@ -140,7 +140,7 @@ impl Login {
         }
     }
 
-    /// For tests, which act as someone without a device.
+    /// For someone on the phone, and for tests, which act as someone without a device.
     pub(crate) const fn without_device() -> Self {
         Self { device_id: None }
     }

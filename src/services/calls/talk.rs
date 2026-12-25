@@ -114,7 +114,7 @@ pub struct Phone {
 
 impl Phone {
     /// If it's gone, listening says so.
-    async fn send(&self, message: String) {
+    pub(super) async fn send(&self, message: String) {
         let _ = self.says.send(message).await;
     }
 }

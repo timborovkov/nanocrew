@@ -1,5 +1,5 @@
 use super::{
-    ApprovalRule, ChatAccount, Exchange, Goal, MailAccount, McpServer, ModelConnection, PushSubscription,
+    ApprovalRule, CallLink, ChatAccount, Exchange, Goal, MailAccount, McpServer, ModelConnection, PushSubscription,
     QueuedMessage, Routine, Run, SpaceMember, Subagent, TelegramAccount, UsageRecord, User,
 };
 
@@ -30,6 +30,12 @@ impl From<&Run> for Person {
 }
 
 /// Whoever wrote it.
+impl From<&CallLink> for Person {
+    fn from(link: &CallLink) -> Self {
+        Self(link.user_id)
+    }
+}
+
 impl From<&QueuedMessage> for Person {
     fn from(message: &QueuedMessage) -> Self {
         Self(message.user_id)

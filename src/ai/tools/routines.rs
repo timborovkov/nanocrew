@@ -3,9 +3,10 @@ use laravel::time::tz::TimeZone;
 use serde_json::{Value, json};
 
 use super::super::NanoAgent;
+use crate::actions::managing::{self, Other};
 use crate::actions::routines::{self, Author, Change, MAX_ROUTINES, Saved, Starts};
 use crate::actions::{approvals, delegation};
-use crate::models::{GithubEvent, OnBehalf, Person, Routine, Whens};
+use crate::models::{GithubEvent, Nano, OnBehalf, Person, Routine, Whens};
 
 /// Set up a routine: something you do by yourself later, once or again and again. Use it for
 /// requests like "every weekday at 8, summarise the news", "remind me in 20 minutes" and "look at each
@@ -32,15 +33,18 @@ pub async fn create_routine(
     webhook: Option<bool>,
     /// What has to happen on GitHub to start it, if anything.
     github: Option<Vec<GithubEvent>>,
+    /// The other nano that does it, if it isn't you. Only for nanos that manage others.
+    for_nano: Option<Other>,
 ) -> laravel::Result<Value> {
     let approved = agent.check(&call, "create_routine", json!({})).await?;
+    let nano = whose(agent, for_nano.as_ref()).await?;
 
     let (name, instruction) = (written(&name)?, written(&instruction)?);
 
     outcome(
         agent,
         routines::add(
-            &agent.nano,
+            &nano,
             agent.gate.person(),
             name,
             instruction,
@@ -50,20 +54,25 @@ pub async fn create_routine(
                 webhook: webhook.unwrap_or_default(),
                 github: github.unwrap_or_default(),
             },
-            author(agent, approved).await?,
+            author(agent, approved, for_nano.is_some()).await?,
         )
         .await?,
     )
     .await
 }
 
-/// See your routines, and the date and time where your owner is.
+/// See your routines, or another nano's, and the date and time where your owner is.
 #[ai::tool]
-pub async fn list_routines(agent: &NanoAgent, call: ToolContext) -> laravel::Result<Value> {
+pub async fn list_routines(
+    agent: &NanoAgent,
+    call: ToolContext,
+    /// The other nano whose routines you want, if not your own. Only for nanos that manage others.
+    for_nano: Option<Other>,
+) -> laravel::Result<Value> {
     agent.check(&call, "list_routines", json!({})).await?;
 
     let zone = routines::zone(agent.gate.person()).await?;
-    let all = routines::of(agent.nano.id).await?;
+    let all = routines::of(whose(agent, for_nano.as_ref()).await?.id).await?;
     show(agent, &all).await?;
 
     let mut described = Vec::with_capacity(all.len());
@@ -106,10 +115,12 @@ pub async fn change_routine(
     /// Everything on GitHub that starts it from now on. An empty list turns that off, and its address
     /// and secret stop working for good.
     github: Option<Vec<GithubEvent>>,
+    /// The other nano that has it, if it isn't yours.
+    for_nano: Option<Other>,
 ) -> laravel::Result<Value> {
     let approved = agent.check(&call, "change_routine", json!({})).await?;
 
-    let routine = find(agent, id, &current_name).await?;
+    let routine = find(agent, for_nano.as_ref(), id, &current_name).await?;
 
     for text in name.iter().chain(&instruction) {
         written(text)?;
@@ -128,7 +139,13 @@ pub async fn change_routine(
 
     outcome(
         agent,
-        routines::change(&routine, agent.gate.person(), &change, author(agent, approved).await?).await?,
+        routines::change(
+            &routine,
+            agent.gate.person(),
+            &change,
+            author(agent, approved, for_nano.is_some()).await?,
+        )
+        .await?,
     )
     .await
 }
@@ -142,10 +159,12 @@ pub async fn delete_routine(
     id: u64,
     /// Its name, so your owner can tell which one you mean.
     name: String,
+    /// The other nano that has it, if it isn't yours.
+    for_nano: Option<Other>,
 ) -> laravel::Result<String> {
     agent.check(&call, "delete_routine", json!({})).await?;
 
-    let routine = find(agent, id, &name).await?;
+    let routine = find(agent, for_nano.as_ref(), id, &name).await?;
     let done = format!("Deleted: {}", routine.name);
 
     routines::remove(routine).await?;
@@ -153,18 +172,28 @@ pub async fn delete_routine(
     Ok(done)
 }
 
-/// A routine of this nano, for the person it works for now. Any other looks like it isn't there.
+/// The nano that a call is about: this one, or one it manages.
+async fn whose(agent: &NanoAgent, other: Option<&Other>) -> laravel::Result<Nano> {
+    match other {
+        Some(other) => managing::other(&agent.nano, agent.gate.person(), other).await,
+        None => Ok(agent.nano.clone()),
+    }
+}
+
+/// A routine of that nano, for the person this one works for now. Any other looks like it isn't there.
 ///
 /// The owner may have said yes to the name they saw, so that has to be right too.
-async fn find(agent: &NanoAgent, id: u64, name: &str) -> laravel::Result<Routine> {
+async fn find(agent: &NanoAgent, other: Option<&Other>, id: u64, name: &str) -> laravel::Result<Routine> {
+    let nano = whose(agent, other).await?;
+
     Routine::find(id)
         .await?
-        .filter(|routine| routine.nano_id == agent.nano.id && routine.name == name.trim())
+        .filter(|routine| routine.nano_id == nano.id && routine.name == name.trim())
         .filter(|routine| Person::from(routine) == agent.gate.person())
         .ok_or_else(|| {
             laravel::abort_with(
                 404,
-                "You have no routine with that id and name. Look with list_routines.",
+                "There's no routine with that id and name. Look with list_routines.",
             )
         })
 }
@@ -183,7 +212,9 @@ fn written(text: &str) -> laravel::Result<&str> {
 /// may act on what it says without asking them.
 ///
 /// Those runs come later, when nobody can tell any more who asked, so that's saved with it.
-async fn author(agent: &NanoAgent, approved: bool) -> laravel::Result<Author> {
+///
+/// One for another nano is for this one, as if it had asked that one to set it up. So it's held to the same rules.
+async fn author(agent: &NanoAgent, approved: bool, for_other: bool) -> laravel::Result<Author> {
     let on_behalf = match &agent.team {
         Some(team) => {
             let by_mail = approvals::came_unproven(&team.run).await?;
@@ -206,6 +237,14 @@ async fn author(agent: &NanoAgent, approved: bool) -> laravel::Result<Author> {
         }
         None => None,
     };
+    let on_behalf = on_behalf.or_else(|| {
+        for_other.then(|| OnBehalf {
+            nano_id: Some(agent.nano.id),
+            name: agent.nano.name.clone(),
+            mode: agent.gate.mode(),
+            by_mail: false,
+        })
+    });
 
     Ok(Author::Nano {
         in_routine: agent.in_routine,
@@ -242,7 +281,7 @@ async fn outcome(agent: &NanoAgent, saved: Saved) -> laravel::Result<Value> {
         }
         Saved::Full => Err(laravel::abort_with(
             422,
-            format!("You have {MAX_ROUTINES} routines, which is the most. Nothing was saved."),
+            format!("There are {MAX_ROUTINES} routines already, which is the most for one nano. Nothing was saved."),
         )),
         Saved::Refused(refused) => Err(laravel::abort_with(
             422,

@@ -1,4 +1,5 @@
-//! What a nano does to other nanos: making them, changing them, setting them aside and stopping them.
+//! What a nano does to other nanos: making them, changing them, setting them aside and stopping them, and putting
+//! them together in groups.
 //!
 //! It may touch those that whoever it works for may, and only what's in `Wanted`. When they're asked, who
 //! may use a nano, its connections and its keys are never a nano's to change.
@@ -10,9 +11,11 @@ use serde_json::{Value, json};
 
 use crate::actions::delegation::Aftermath;
 use crate::actions::nanos::{self, Edit, Profile};
-use crate::actions::{approvals, delegation, models, nano_choices, routines, runs, shared_files, spaces, subagents};
+use crate::actions::{
+    approvals, delegation, groups, models, nano_choices, routines, runs, shared_files, spaces, subagents,
+};
 use crate::models::{
-    ApprovalMode, COLOR, Nano, NanoChange, NanoPart, PICTURES, PartName, Person, Routine, Run, RunStatus, User,
+    ApprovalMode, COLOR, Group, Nano, NanoChange, NanoPart, PICTURES, PartName, Person, Routine, Run, RunStatus, User,
 };
 use crate::services::feed::Feed;
 use crate::services::hidden::has_hidden;
@@ -20,6 +23,10 @@ use crate::services::sandbox::Sandbox;
 
 /// How many nanos one request from the owner can lead to.
 pub const MAX_MADE: u64 = 10;
+/// The same for groups.
+pub const MAX_GROUPS: u64 = 5;
+/// As on the page.
+const MAX_GROUP_NAME: usize = 60;
 
 /// Less than a person can write, so whoever says yes can read all of it.
 const MAX_INSTRUCTIONS: usize = 8_000;
@@ -314,6 +321,158 @@ async fn prepare(
         wanted,
         model,
     }))
+}
+
+/// Another nano as a call names it. The owner may have said yes to the name they saw, so that has to be right too.
+#[derive(Clone, Debug, Serialize, Deserialize, laravel::ai::Schema)]
+pub struct Other {
+    /// Its id, from `list_nanos`.
+    pub id: u64,
+    /// The name it has now.
+    pub name: String,
+}
+
+/// The nano that a routine is for, or that comes into a group, if whoever does that still leads others.
+pub async fn other(maker: &Nano, person: Person, other: &Other) -> laravel::Result<Nano> {
+    let maker = leads(maker, person).await?;
+
+    find(&maker, Some(other.id))
+        .await?
+        .and_then(|nano| {
+            if nano.name != other.name.trim() {
+                Err(format!(
+                    "The nano with the id {} is called something else. Look with list_nanos.",
+                    other.id
+                ))
+            } else if nano.archived_at.is_some() {
+                Err(format!("{} is set aside. Bring it back first.", nano.name))
+            } else {
+                Ok(nano)
+            }
+        })
+        .map_err(|reason| laravel::abort_with(422, reason))
+}
+
+/// This nano as it is now, if it may still manage others for this person.
+async fn leads(maker: &Nano, person: Person) -> laravel::Result<Nano> {
+    let maker = Nano::find_or_fail(maker.id).await?;
+
+    if maker.archived_at.is_some() || !maker.manages {
+        return Err(laravel::abort_with(
+            403,
+            "You can't manage other nanos any more. Your owner turned that off.",
+        ));
+    }
+
+    if spaces::role(person, maker.space_id).await?.is_none() {
+        return Err(laravel::abort_with(403, "Your owner isn't in this space any more."));
+    }
+
+    Ok(maker)
+}
+
+/// Put nanos in a new group, with the one that makes it.
+pub async fn make_group(maker: &Nano, run_id: u64, name: &str, nanos: &[Other]) -> laravel::Result<Group> {
+    let run = shared_files::still_running(run_id).await?;
+    let person = Person::from(&run);
+    let name = group_name(name)?;
+    let since = delegation::beginning(&run).await?.created_at;
+    let made = Group::query()
+        .filter(Group::creator_id.eq(person.id()))
+        .filter(Group::created_at.ge(since))
+        .count()
+        .await?;
+
+    if made >= MAX_GROUPS {
+        return Err(laravel::abort_with(
+            422,
+            format!("That's {MAX_GROUPS} new groups for one request, which is the most. Use one that's there."),
+        ));
+    }
+
+    let mut ids = vec![maker.id];
+    ids.extend(others(maker, person, nanos).await?);
+    refused(groups::refuse_size(ids.len()).map_or(Ok(()), Err))?;
+    let group = refused(groups::start(maker.space_id, person, &name, &ids).await?)?;
+    laravel::resolve::<Feed>().await?.space_changed(group.space_id);
+
+    Ok(group)
+}
+
+/// What a call changes about a group.
+pub struct Regrouping {
+    pub name: Option<String>,
+    pub add: Vec<Other>,
+    pub take_out: Vec<Other>,
+}
+
+/// Change a group that this nano is in.
+pub async fn change_group(
+    maker: &Nano,
+    run_id: u64,
+    id: u64,
+    current_name: &str,
+    change: &Regrouping,
+) -> laravel::Result<Group> {
+    let run = shared_files::still_running(run_id).await?;
+    let person = Person::from(&run);
+    leads(maker, person).await?;
+    let mut group = own_group(maker, id, current_name).await?;
+    let name = change.name.as_deref().map(group_name).transpose()?;
+    let join = others(maker, person, &change.add).await?;
+    let leave = others(maker, person, &change.take_out).await?;
+
+    if name.is_none() && join.is_empty() && leave.is_empty() {
+        return Err(laravel::abort_with(422, "Say what to change."));
+    }
+
+    // On the heap, because ending work goes deep and a call is already far down the stack...
+    refused(Box::pin(groups::change(&mut group, person, name.as_deref(), &join, &leave)).await?)?;
+    laravel::resolve::<Feed>().await?.space_changed(group.space_id);
+
+    Ok(group)
+}
+
+/// A group that this nano is in, by the ID and the name that the owner saw.
+pub async fn own_group(nano: &Nano, id: u64, name: &str) -> laravel::Result<Group> {
+    let is_in = groups::with(nano.id).await?.contains(&id);
+
+    Group::find(id)
+        .await?
+        .filter(|group| is_in && group.name == name.trim())
+        .ok_or_else(|| laravel::abort_with(404, "You're in no group with that id and name. Look with list_nanos."))
+}
+
+async fn others(maker: &Nano, person: Person, named: &[Other]) -> laravel::Result<Vec<u64>> {
+    let mut ids = Vec::with_capacity(named.len());
+    leads(maker, person).await?;
+
+    for one in named {
+        let nano = other(maker, person, one).await?;
+
+        if !ids.contains(&nano.id) {
+            ids.push(nano.id);
+        }
+    }
+
+    Ok(ids)
+}
+
+fn group_name(name: &str) -> laravel::Result<String> {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    if name.is_empty() || name.chars().count() > MAX_GROUP_NAME || has_hidden(&name) {
+        return Err(laravel::abort_with(
+            422,
+            format!("Give the group a name of up to {MAX_GROUP_NAME} characters that people can see."),
+        ));
+    }
+
+    Ok(name)
+}
+
+fn refused<T>(done: Result<T, String>) -> laravel::Result<T> {
+    done.map_err(|reason| laravel::abort_with(422, reason))
 }
 
 async fn find(maker: &Nano, id: Option<u64>) -> laravel::Result<Result<Nano, String>> {
@@ -673,7 +832,31 @@ pub async fn look(maker: &Nano, person: Person, id: Option<u64>) -> laravel::Res
         described.push(about);
     }
 
-    Ok((json!({ "nanos": described }), by_others))
+    let mut found = json!({ "nanos": described });
+
+    if id.is_none() {
+        let ids = groups::with(maker.id).await?;
+        let mut its = Vec::with_capacity(ids.len());
+
+        for group in Group::query()
+            .filter(Group::id.is_in(ids))
+            .order_by(Group::id.asc())
+            .get()
+            .await?
+        {
+            by_others |= group.name_by != Some(person.id());
+            let names: Vec<_> = groups::names(group.id)
+                .await?
+                .into_iter()
+                .map(|(_, name)| name)
+                .collect();
+            its.push(json!({ "id": group.id, "name": group.name, "nanos": names }));
+        }
+
+        found["your_groups"] = json!(its);
+    }
+
+    Ok((found, by_others))
 }
 
 async fn card(

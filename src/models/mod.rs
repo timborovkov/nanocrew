@@ -77,7 +77,7 @@ pub use nano_choice::NanoChoice;
 pub use page::{Page, PageKind, PagePicture, PagePolicy, PageRevision};
 pub use passkey::{Passkey, PasskeyPolicy};
 pub use person::Person;
-pub use phone_call::{CallSetting, CallStatus, PhoneCall, PhoneCallPolicy};
+pub use phone_call::{CallLink, CallSetting, CallStatus, PhoneCall, PhoneCallPolicy};
 pub use pin::Pin;
 pub use push_subscription::{PushKey, PushMessage, PushSubscription, PushSubscriptionPolicy};
 pub use queued_message::{Pause, QueuedMessage, QueuedMessagePolicy};

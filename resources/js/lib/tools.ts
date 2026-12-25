@@ -399,6 +399,24 @@ export function describeTool(
                 input: nano ? changesTo(nano) : readable(use.arguments),
                 output: plain,
             };
+        case 'make_group':
+            return {
+                title: `Make a group: ${text('name')}`,
+                input: `With ${namesOf(use.arguments.nanos)}`,
+                output: result.group === undefined ? plain : '',
+            };
+        case 'change_group':
+            return {
+                title: `Change the group “${text('current_name')}”`,
+                input: groupChanges(use.arguments).join('\n'),
+                output: result.group === undefined ? plain : '',
+            };
+        case 'post_to_group':
+            return {
+                title: `Write to the group “${text('group')}”`,
+                input: text('text'),
+                output: result.group === undefined ? plain : '',
+            };
         case 'give_files': {
             const given = Array.isArray(result.given) ? result.given.map(asText) : [];
             const to = asText(result.to);
@@ -488,7 +506,7 @@ export function describeTool(
         case 'create_routine':
             return {
                 title: [
-                    `Set up a routine: ${text('name')}`,
+                    `Set up a routine${forNano(use.arguments, 'for')}: ${text('name')}`,
                     reveal(describeSchedules(use.arguments.when)),
                     ...eventChanges(use.arguments),
                 ].join('\n'),
@@ -498,17 +516,20 @@ export function describeTool(
         case 'change_routine':
             return {
                 title: [
-                    `Change the routine “${text('current_name')}”`,
+                    `Change the routine “${text('current_name')}”${forNano(use.arguments, 'of')}`,
                     ...routineChanges(use.arguments),
                 ].join('\n'),
                 input: text('instruction'),
                 output: nextRun(result) || plain,
             };
         case 'delete_routine':
-            return { title: `Delete the routine “${text('name')}”`, output: plain };
+            return {
+                title: `Delete the routine “${text('name')}”${forNano(use.arguments, 'of')}`,
+                output: plain,
+            };
         case 'list_routines':
             return {
-                title: 'Look at its routines',
+                title: `Look at ${nameOf(use.arguments.for_nano) ? `the routines${forNano(use.arguments, 'of')}` : 'its routines'}`,
                 output: routineNames(result.routines) || plain,
             };
         case 'make_page':
@@ -1086,4 +1107,30 @@ function asText(value: unknown): string {
 
 function asRecord(value: unknown): Record<string, unknown> {
     return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+/** The name of a nano as a call gives it, next to its id. The server checks that they belong together. */
+function nameOf(nano: unknown): string {
+    return nano && typeof nano === 'object' && 'name' in nano ? reveal(asText(nano.name)) : '';
+}
+
+function namesOf(nanos: unknown): string {
+    return Array.isArray(nanos) ? nanos.map(nameOf).filter(Boolean).join(', ') : '';
+}
+
+/** Whose routine a call is about, if it's another nano's. */
+function forNano(input: Record<string, unknown>, word: 'for' | 'of'): string {
+    const name = nameOf(input.for_nano);
+
+    return name && ` ${word} ${name}`;
+}
+
+function groupChanges(input: Record<string, unknown>): string[] {
+    const [add, out] = [namesOf(input.add), namesOf(input.take_out)];
+
+    return [
+        input.name ? `New name: ${reveal(asText(input.name))}` : '',
+        add && `Add ${add}`,
+        out && `Take out ${out}`,
+    ].filter(Boolean);
 }

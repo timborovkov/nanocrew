@@ -232,7 +232,7 @@ pub fn explain(refusal: &Refusal) -> String {
 }
 
 /// The person's key for the voice, with the connection it's from. If there's none, why.
-async fn voice_key(person: Person) -> laravel::Result<Result<(ModelConnection, String), String>> {
+pub(super) async fn voice_key(person: Person) -> laravel::Result<Result<(ModelConnection, String), String>> {
     let connection = models::connections(person.id())
         .await?
         .into_iter()
