@@ -470,6 +470,10 @@ async fn forms_lead_back_to_where_they_were_sent_from(app: Application) -> larav
     add("/welcome/model").await.assert_redirect_to(welcome);
     add("/welcome").await.assert_redirect_to(welcome);
     add("/settings/models").await.assert_redirect_to(settings);
+    // A proxy may speak https for us without saying so...
+    let secure = laravel::url::to("/welcome/model").replacen("http://", "https://", 1);
+    assert!(secure.starts_with("https://"));
+    add(&secure).await.assert_redirect_to(welcome);
     // Only our own page counts...
     add("https://evil.test/welcome").await.assert_redirect_to(settings);
     add("/welcomed").await.assert_redirect_to(settings);
