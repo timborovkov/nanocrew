@@ -11,7 +11,8 @@ use app::actions::{
 use app::ai::{MAX_STEPS, NanoAgent};
 use app::models::{
     ApprovalMode, Effect, Exchange, ExchangeStatus, GroupMessage, MessageRequest, ModelConnection, Nano, Provider,
-    PushMessage, RuleKind, Run, RunStatus, Subagent, TelegramAccount, TelegramOutgoing, Trigger, UsageRecord, User,
+    PushMessage, RuleKind, Run, RunStatus, SearchService, SearchSetting, Subagent, TelegramAccount, TelegramOutgoing,
+    Trigger, UsageRecord, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -1227,23 +1228,35 @@ async fn the_note_for_the_owner_never_goes_to_the_asker(app: Application) -> lar
 async fn a_subagent_is_only_told_about_tools_it_has(app: Application) -> laravel::Result<()> {
     let rule = |tool| (RuleKind::Tool, tool, Effect::Allow);
 
-    for (rules, has, says_so) in [
+    for (service, rules, has, says_so) in [
         (
+            SearchService::Keenable,
             vec![],
             vec!["list_files", "read_file", "web_search"],
             "You can't open pages",
         ),
         (
+            SearchService::Keenable,
             vec![rule("run_command"), rule("fetch_page")],
             vec!["list_files", "read_file", "run_command", "web_search", "fetch_page"],
             "fetch_page to read a page",
         ),
+        // Where nobody chose a service, neither of them is sent to search...
         (
+            SearchService::Off,
+            vec![rule("fetch_page")],
+            vec!["list_files", "read_file", "fetch_page"],
+            "but you can't search",
+        ),
+        (
+            SearchService::Keenable,
             vec![(RuleKind::Tool, "web_search", Effect::Ask)],
             vec!["list_files", "read_file"],
             "You can't look anything up",
         ),
     ] {
+        SearchSetting::query().delete().await?;
+        create!(SearchSetting { service: service }).await?;
         let (user, nano) = nano(false).await?;
         nano_choices::set_mode(&nano, &user, Some(ApprovalMode::Ask)).await?;
         for (kind, value, effect) in rules {
@@ -1289,6 +1302,12 @@ async fn a_subagent_is_only_told_about_tools_it_has(app: Application) -> laravel
             .collect::<Vec<_>>();
         assert!(
             said[0].0.contains("A subagent's tools now: list_files, read_file"),
+            "{}",
+            said[0].0
+        );
+        assert_eq!(
+            said[0].0.contains("web_search is turned off"),
+            service == SearchService::Off,
             "{}",
             said[0].0
         );

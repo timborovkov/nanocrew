@@ -54,8 +54,9 @@ services:
                 ipv4_address: 10.213.47.2
         restart: unless-stopped
 
-    # A web search of your own. COMPOSE_PROFILES=search in .env turns it on. Then choose it in Settings,
-    # under Web search, at http://searxng:8080. Nothing outside this network can reach it.
+    # A SearXNG of your own, for other settings than the one in Nanocrew has. COMPOSE_PROFILES=search in
+    # .env turns it on. Then choose it in Settings, under Web search, at http://searxng:8080. Nothing
+    # outside this network can reach it.
     searxng:
         image: searxng/searxng:2026.12.23-83df62b08@sha256:12a3ae4fb007c08a874606c05d9ba6d1a54e071c7dd1774c7929b3a4e53c8464
         profiles: [search]
