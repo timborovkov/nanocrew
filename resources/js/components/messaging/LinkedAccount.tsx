@@ -27,7 +27,7 @@ export default function LinkedAccount({ bot, account }: { bot: Bot; account: Acc
     }
 
     return (
-        <div className="space-y-5 rounded-xl border p-4">
+        <div className="space-y-5">
             <p className="text-body wrap-anywhere">
                 Linked to <span className="font-medium">{account.name}</span>. Write to{' '}
                 <a
