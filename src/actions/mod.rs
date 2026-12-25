@@ -31,6 +31,7 @@ pub mod invites;
 pub mod list_changes;
 pub mod list_files;
 pub mod lists;
+pub mod live_voice;
 pub mod mail;
 pub mod managed_apps;
 pub mod managing;

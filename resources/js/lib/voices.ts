@@ -1,4 +1,4 @@
-import type { VoiceModel } from '@/lib/types';
+import type { LiveModel, VoiceModel } from '@/lib/types';
 
 /** What dictating costs, for the models whose maker charges by the minute. */
 const COSTS: Record<string, string> = {
@@ -39,6 +39,11 @@ export function whereSoundGoes(listener: VoiceModel | null | undefined): string 
         default:
             return `The sound goes to ${label} (${name}).${kept}${price ?? ''}`;
     }
+}
+
+/** Who gets the sound of a live talk, and what else, like `whereSoundGoes`. */
+export function whereTalkGoes({ label, name }: LiveModel): string {
+    return `The sound of both of you goes to ${label}, which passes it on to a company that runs ${name}. It also gets what the nano’s job is, the last messages of the chat, and what comes of your requests. What they may do with it is up to their terms. Nanocrew doesn’t keep the sound. You pay by the minute or by how much is said, on your account. ${label} lists what it costs.`;
 }
 
 /** Who gets the text of an answer to read it aloud, like `whereSoundGoes`. */

@@ -1491,7 +1491,22 @@ async fn settle_all() -> laravel::Result<()> {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
-    panic!("the nanos never finished");
+    let runs: Vec<_> = Run::query()
+        .get()
+        .await?
+        .into_iter()
+        .map(|run| {
+            (
+                run.id,
+                run.nano_id,
+                run.status,
+                run.error,
+                runner.is_active(run.nano_id),
+            )
+        })
+        .collect();
+
+    panic!("the nanos never finished: {runs:?}");
 }
 
 /// Answer the card a nano waits with, as this person. Returns whether that counted.
