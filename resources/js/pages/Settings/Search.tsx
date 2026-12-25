@@ -15,6 +15,8 @@ import type { SearchService } from '@/lib/search';
 
 interface Props {
     service: SearchService;
+    /** Whether this Nanocrew comes with a search of its own, as its image does. */
+    hasBuiltIn: boolean;
     /** Only for whoever can change it. */
     address: string | null;
     /** Whether the service has one. It never comes back here. */
@@ -26,8 +28,6 @@ interface Props {
     manages: boolean;
 }
 
-const OPTIONS = SERVICES.map(({ id, label }) => ({ value: id, label }));
-
 export default function Search({ manages, ...current }: Props) {
     return (
         <section aria-labelledby="search">
@@ -36,9 +36,9 @@ export default function Search({ manages, ...current }: Props) {
                 Web search
             </h2>
             <p className="mb-4 text-body text-muted-foreground">
-                Nanos search the web and read pages without starting their computer. If it has no
-                internet access, they can’t read pages on Never ask, because nobody would see where
-                they go.{' '}
+                Nanos can search the web and read pages without starting their computer. If it has
+                no internet access, they can’t read pages on Never ask, because nobody would see
+                where they go.{' '}
                 {manages
                     ? 'You choose where searches on this install go.'
                     : 'This is where your nanos’ searches go.'}
@@ -55,7 +55,14 @@ export default function Search({ manages, ...current }: Props) {
     );
 }
 
-function SearchForm({ service, address, hasKey, shared, paidLookups }: Omit<Props, 'manages'>) {
+function SearchForm({
+    service,
+    hasBuiltIn,
+    address,
+    hasKey,
+    shared,
+    paidLookups,
+}: Omit<Props, 'manages'>) {
     const [offline, setOffline] = useState<string>();
     const {
         data,
@@ -69,6 +76,9 @@ function SearchForm({ service, address, hasKey, shared, paidLookups }: Omit<Prop
         recentlySuccessful,
     } = useForm({ service, address: address ?? '', key: '', shared });
     const keepsKey = hasKey && data.service === service;
+    const options = SERVICES.filter(
+        ({ id }) => id !== 'built_in' || hasBuiltIn || service === id,
+    ).map(({ id, label }) => ({ value: id, label }));
     const chosen = SERVICES.find(({ id }) => id === data.service);
 
     function save(event: FormEvent) {
@@ -89,7 +99,7 @@ function SearchForm({ service, address, hasKey, shared, paidLookups }: Omit<Prop
                     <Choice
                         {...control}
                         value={data.service}
-                        options={OPTIONS}
+                        options={options}
                         onChange={(next) =>
                             // A key and a yes are about one service...
                             setData({
@@ -197,7 +207,7 @@ function KeyFields({
             {(keepsKey || value !== '') && (
                 <SwitchField
                     label="Other people’s nanos may use this too, at your cost"
-                    hint="While this is off, their searches go to Keenable, which is free and keeps the words."
+                    hint="While this is off, their nanos can’t search the web."
                     checked={shared}
                     onChange={onShare}
                 />

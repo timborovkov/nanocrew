@@ -28,6 +28,7 @@ pub fn configure_without_database() -> ApplicationBuilder {
         ("SHARE_SERVER_MODEL", "true"),
         ("BCRYPT_ROUNDS", "4"),
         ("BROADCAST_CONNECTION", "discard"),
+        ("BUILT_IN_SEARCH", ""),
         ("CACHE_STORE", "memory"),
         ("DB_CONNECTION", "sqlite"),
         ("DATABASE_URL", "sqlite::memory:"),

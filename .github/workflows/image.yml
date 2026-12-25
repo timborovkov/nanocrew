@@ -7,6 +7,7 @@ on:
             - Dockerfile
             - .dockerignore
             - docker/start.sh
+            - docker/search/**
             - compose.yaml
             - compose.build.yaml
             - Cargo.toml
@@ -44,6 +45,10 @@ jobs:
               run: |
                   docker run --detach --name nanocrew --publish 8000:8000 --volume storage:/app/storage nanocrew
                   curl --silent --show-error --fail --retry 20 --retry-delay 1 --retry-all-errors http://localhost:8000/up > /dev/null
+
+            - name: Start the search in it, and stop it again
+              run: |
+                  docker exec --interactive nanocrew python3 - < docker/search/check.py
 
             - name: Back up while it runs, and put that back
               run: |
