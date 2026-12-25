@@ -10,6 +10,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use laravel::http::StatusCode;
+use laravel::http::client::Client;
 use laravel::task;
 use laravel::time::Timestamp;
 use serde_json::Value;
@@ -19,6 +20,7 @@ use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout, timeout_at};
 
+use super::registry;
 use super::remote::{Build, Remote};
 use super::starting::{Stage, Start, Starts};
 use super::tailnet::TAILSCALE;
@@ -276,6 +278,8 @@ struct Meanwhile {
     downloads: HashMap<String, Option<Instant>>,
     /// Since when it's there, but something was still running.
     busy: HashMap<String, Instant>,
+    /// The digest of the newest version of the image, as far as its registry said.
+    newest: Option<String>,
 }
 
 /// When to see to the image for new computers again.
@@ -354,6 +358,8 @@ struct Image {
     apart: bool,
     /// Who commands run as, in Docker's own words. Nothing means root.
     user: String,
+    /// What registries call it, like `ghcr.io/someone/computer@sha256:…`. One that was built here may have none.
+    digests: Vec<String>,
 }
 
 impl Docker {
@@ -448,8 +454,17 @@ impl Docker {
 
         let config = &self.config;
         // Before anything is removed, so a missing image never costs a nano the computer it has...
-        let Image { id: image, apart, user } = match self.look_at_image(name, &config.image).await? {
-            Some(image) => image,
+        let Image {
+            id: image, apart, user, ..
+        } = match self.look_at_image(name, &config.image).await? {
+            Some(image) => {
+                // It does for now, and once the newer one is there, that has its name...
+                if self.is_outdated(&image) {
+                    self.download_beside(name);
+                }
+
+                image
+            }
             None if self.goes_on(name, start).await? => return Ok(()),
             None => self.download(name, &config.image, start).await?,
         };
@@ -465,6 +480,7 @@ impl Docker {
             r#"{{{{.State.Running}}}} {{{{index .Config.Labels "nanocrew.settings"}}}}|{{{{index .Config.Labels "{BROWSER_MOVED}"}}}}"#
         );
         let mut browser_moved = String::new();
+        let mut is_replaced = false;
 
         if let Ok(found) = self
             .ask(name, &["container", "inspect", "--format", &format, name])
@@ -502,6 +518,7 @@ impl Docker {
                     }
 
                     self.docker(name, &["rm", "--force", name]).await?;
+                    is_replaced = true;
                 }
             }
         }
@@ -598,7 +615,56 @@ impl Docker {
         start.turned_on();
         self.meanwhile().busy.remove(name);
 
+        if is_replaced && registry::can_have_newer(&self.config.image) {
+            self.delete_old_images(name);
+        }
+
         Ok(())
+    }
+
+    /// Whether the registry has a newer version of an image. Only for one that keeps a nano's home folder, or
+    /// the nano would lose what it installed each time.
+    fn is_outdated(&self, image: &Image) -> bool {
+        let meanwhile = self.meanwhile();
+
+        image.apart
+            && !image.digests.is_empty()
+            && meanwhile
+                .newest
+                .as_ref()
+                .is_some_and(|newest| !image.digests.iter().any(|digest| digest.ends_with(newest.as_str())))
+    }
+
+    /// Ask the registry which version is the newest. Without an answer, everything stays as it is.
+    async fn look_for_newer(&self) {
+        if !registry::can_have_newer(&self.config.image) {
+            return;
+        }
+
+        match registry::digest(&self.config.image, &Client::new()).await {
+            Ok(newest) => self.meanwhile().newest = Some(newest),
+            Err(error) => tracing::debug!(%error, "couldn't look for a newer image"),
+        }
+    }
+
+    /// Delete versions of our image that lost their name to a newer one, or they'd fill the disk. Docker keeps
+    /// those that a container still uses.
+    fn delete_old_images(&self, name: &str) {
+        // Deleting one can break a download that's under way. The next computer that moves does this too...
+        if self.meanwhile().downloads.get(&self.downloads_to(name)) == Some(&None) {
+            return;
+        }
+
+        let docker = self.again();
+        let name = name.to_owned();
+
+        task::spawn(async move {
+            let prune = ["image", "prune", "--force", "--filter", "label=nanocrew.apart=1"];
+
+            if let Err(error) = docker.docker(&name, &prune).await {
+                tracing::warn!(%error, "couldn't delete old images");
+            }
+        });
     }
 
     /// Let a computer go on with its old image while today's is downloaded beside it, which takes minutes.
@@ -649,12 +715,16 @@ impl Docker {
         rest == Some(&format!("{network} {memory} {cpus} {processes} {KEEPS_HOME} {APART}"))
     }
 
-    fn download_beside(&self, name: &str) {
-        // On this machine, one download is for everyone...
-        let place = match self.host {
+    /// Where a computer's image goes. On this machine, one download is for everyone.
+    fn downloads_to(&self, name: &str) -> String {
+        match self.host {
             Host::Local => String::new(),
             Host::Remote(_) => name.to_owned(),
-        };
+        }
+    }
+
+    fn download_beside(&self, name: &str) {
+        let place = self.downloads_to(name);
 
         {
             let mut meanwhile = self.meanwhile();
@@ -675,7 +745,10 @@ impl Docker {
 
             match downloaded {
                 Ok(()) => {
-                    docker.meanwhile().downloads.remove(&place);
+                    // The registry may have an even newer one by now, which would look outdated until it's
+                    // asked again. So this waits a while before it downloads anything again...
+                    let until = Instant::now() + RETRY_AFTER;
+                    docker.meanwhile().downloads.insert(place, Some(until));
                     tracing::info!(
                         seconds = since.elapsed().as_secs(),
                         "downloaded a computer's newer image"
@@ -749,6 +822,8 @@ impl Docker {
             return;
         }
 
+        self.look_for_newer().await;
+
         let prepared = match &self.host {
             Host::Local => self.download_ahead().await.map(|()| Build::Ready),
             Host::Remote(remote) => remote.prepare(&self.config.image, with_disks).await,
@@ -774,6 +849,7 @@ impl Docker {
         // Whoever uses a computer hears what's wrong with Docker itself...
         match self.look_at_image("", image).await {
             Ok(None) => self.pull("", image).await,
+            Ok(Some(there)) if self.is_outdated(&there) => self.pull("", image).await,
             Ok(Some(_)) | Err(_) => Ok(()),
         }
     }
@@ -898,22 +974,31 @@ impl Docker {
 
     /// What an image is like, if it's here.
     async fn look_at_image(&self, name: &str, image: &str) -> laravel::Result<Option<Image>> {
-        let format = "{{.Id}} {{json .Config}}";
+        let format = "{{.Id}} {{json .Config}} {{json .RepoDigests}}";
 
         let found = match self.ask(name, &["image", "inspect", "--format", format, image]).await? {
             Err(error) if is_missing_image(&error) => return Ok(None),
             found => found?,
         };
 
-        let (id, config) = found.trim().split_once(' ').unwrap_or((found.trim(), ""));
+        let (id, rest) = found.trim().split_once(' ').unwrap_or((found.trim(), ""));
+        let mut rest = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+        let mut next = || rest.next().and_then(Result::ok).unwrap_or_default();
         // An image without labels leaves them out, and asking for one by name would then fail...
-        let config: Value = serde_json::from_str(config).unwrap_or_default();
+        let config = next();
+        let digests = next();
         self.note(name, &config["Labels"]);
 
         Ok(Some(Image {
             id: id.to_owned(),
             apart: config["Labels"]["nanocrew.apart"] == "1",
             user: config["User"].as_str().unwrap_or_default().to_owned(),
+            digests: digests
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|digest| digest.as_str().map(str::to_owned))
+                .collect(),
         }))
     }
 
