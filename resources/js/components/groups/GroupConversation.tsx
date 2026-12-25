@@ -38,7 +38,7 @@ interface Props {
     outgoing?: Outgoing;
 }
 
-const SPEAKER = 'flex max-w-full items-center gap-1.5 text-label text-muted-foreground';
+const SPEAKER = 'flex max-w-full items-center gap-2 text-body font-medium';
 
 export default function GroupConversation({ group, chat, services, scroller, outgoing }: Props) {
     const { members, teamwork, subagents, runs } = chat;

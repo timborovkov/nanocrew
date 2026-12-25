@@ -39,9 +39,17 @@
             @apply flex min-h-9 items-center gap-2 text-muted-foreground;
         }
 
-        > [data-from='speaker'] + *,
         > * + [data-from='note'] {
             @apply mt-1;
+        }
+
+        /* A name is much closer to its own words than to those of whoever spoke before. */
+        > * + [data-from='speaker'] {
+            @apply mt-9;
+        }
+
+        > [data-from='speaker'] + * {
+            @apply mt-2;
         }
     }
 

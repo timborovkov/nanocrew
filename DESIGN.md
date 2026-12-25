@@ -143,6 +143,8 @@ The chat's column is 960 px wide at most, and a message 704 px, so lines stay re
 
 What a nano says in a line or two is in bubbles. An answer with a heading, a table or code, or with more than three bubbles, is something to read: it stands on the page itself, without any (`bubble-plain`, which `lib/bubbles.ts` decides). In bubbles it was a pile of boxes, each with another width.
 
+In a group, a nano's face and name stand above its turn. They're close to its own words and well apart from what came before, so it's clear where one ends and the next begins.
+
 A sent message shows at once (`JustSent`), and the server's copy takes its place without a jump. Until a nano has something to show, its face says that it's thinking. No shadows but the one under the message box, and no colour beyond the nano's own, links, a status, logos and code.
 
 ### A board
