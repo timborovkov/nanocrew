@@ -62,6 +62,10 @@ On Never ask, they aren't. A page could then plant something for later chats and
 - If there's something from outside in the chat, a yes for the rest only covers deleting. What's deleted can come back for 30 days, but a changed record can't go back to what it said.
 - The count starts anew with each message and each run of a routine. A message you send while the nano is still at work joins that work, so it doesn't start a new count. It does end your yes, and so does a no.
 
+## HTML that nanos make
+
+Slides, games and other HTML from a nano run in a frame of their own, in the app and behind a shared link. They can't read your sign-in, use Nanocrew as you, load anything, or send anything out. A link in one opens only after you've seen where it goes. Still, don't type a password into one. One limit: a script written to get around this can still send out a little over WebRTC, which browsers use for calls and have no rule against.
+
 ## Other people
 
 - [What people in your space can see](sharing.md#what-others-can-see), and [what an artifact's link shows](sharing.md#artifacts).

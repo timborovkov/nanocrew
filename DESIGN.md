@@ -135,7 +135,7 @@ Look here before you make one. Controls are in `components/ui/`, the others besi
 
 The message box has one round button to send. While a nano works there's Stop, and once there's something to send, Queue and Send now in words, because an arrow can't say which. On a phone, Stop is there again once the box is empty.
 
-The card of an artifact shows how it starts. While that artifact is open beside the chat, it's only its title and a line, so nothing is there twice.
+The card of an artifact shows how it starts, except HTML, which only runs once someone opens it. While that artifact is open beside the chat, it's only its title and a line, so nothing is there twice.
 
 When the words of a link name another site than the one it goes to, that one follows in `text-label`, in brackets (`SiteOf`).
 

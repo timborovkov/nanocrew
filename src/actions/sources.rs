@@ -1,4 +1,4 @@
-//! What everything a nano makes is made of, unless it's a page: Markdown, code or SVG.
+//! What everything a nano makes is made of, unless it's a page: Markdown, code, SVG or HTML.
 
 use crate::actions::drawings::{self, Drawing};
 use crate::models::{Block, PageKind};
@@ -29,7 +29,7 @@ pub struct Replacement {
 pub fn tidy(kind: PageKind, source: String) -> String {
     match kind {
         PageKind::Drawing => source.trim().to_owned(),
-        PageKind::Page | PageKind::Document | PageKind::Code => source,
+        PageKind::Page | PageKind::Document | PageKind::Code | PageKind::Html => source,
     }
 }
 
@@ -52,7 +52,7 @@ pub fn check(kind: PageKind, source: &str) -> Result<(), String> {
 
     match kind {
         PageKind::Drawing => check_drawing(source),
-        PageKind::Page | PageKind::Document | PageKind::Code => Ok(()),
+        PageKind::Page | PageKind::Document | PageKind::Code | PageKind::Html => Ok(()),
     }
 }
 
@@ -69,6 +69,21 @@ fn check_drawing(source: &str) -> Result<(), String> {
     }
 
     drawings::count(&document).map(|_| ())
+}
+
+/// Whether HTML counts on a script or a stylesheet from another site, which never loads.
+pub fn needs_other_sites(source: &str) -> bool {
+    let source = source.to_ascii_lowercase();
+    let has = |tag: &str, is_one: fn(&str) -> bool| {
+        source
+            .split(tag)
+            .skip(1)
+            .filter_map(|rest| rest.split('>').next())
+            .any(is_one)
+    };
+
+    has("<script", |tag| tag.contains("src=") && tag.contains("//"))
+        || has("<link", |tag| tag.contains("stylesheet") && tag.contains("//"))
 }
 
 /// What code is written in, as people and the highlighter would call it.
@@ -124,6 +139,8 @@ pub fn preview(kind: PageKind, source: &str) -> Vec<Block> {
             return Vec::new();
         }
         PageKind::Drawing => source.to_owned(),
+        // It may run scripts, which waits until someone opens it, and its code tells people little...
+        PageKind::Html => return Vec::new(),
         PageKind::Page | PageKind::Document | PageKind::Code => source.chars().take(PREVIEW_CHARS).collect(),
     };
 
@@ -189,6 +206,24 @@ mod tests {
             format!("<!DOCTYPE svg>{}", svg("")),
         ] {
             assert!(check(&wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn html_that_needs_another_site_is_found() {
+        for needs in [
+            "<SCRIPT src='https://cdn.test/a.js'></SCRIPT>",
+            "<link rel=stylesheet href=//fonts.test/a.css>",
+        ] {
+            assert!(needs_other_sites(needs), "{needs}");
+        }
+
+        for alone in [
+            "<script>const a = 'https://a.test';</script>",
+            "<link rel=icon href=https://a.test/a.png><a href=https://a.test>a</a>",
+            "<script src='data:text/javascript,1'></script>",
+        ] {
+            assert!(!needs_other_sites(alone), "{alone}");
         }
     }
 

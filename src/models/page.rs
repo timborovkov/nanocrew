@@ -21,6 +21,8 @@ pub enum PageKind {
     Code,
     /// SVG, which is only ever shown as an image, so nothing in it runs or loads.
     Drawing,
+    /// A web page of its own, which is only ever shown in a frame that keeps it apart from everything.
+    Html,
 }
 
 /// Something a nano made for people to look at, such as a report, a letter or a script. It belongs to its

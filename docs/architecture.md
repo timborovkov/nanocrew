@@ -61,7 +61,17 @@ A skill is the longest-lasting way to steer a nano, and its files can hold scrip
 
 ## Artifacts and lists
 
-Everything a nano makes to look at is an artifact, and the code calls all of them pages, because those came first. Nothing in one can run or load something in the browser of whoever opens it: a page is data, a document is Markdown that we draw, code is text, and a drawing is only shown as an image. Artifacts can be public. A list never is.
+Everything a nano makes to look at is an artifact, and the code calls all of them pages, because those came first. Nothing in one can get to the app or load something in the browser of whoever opens it: a page is data, a document is Markdown that we draw, code is text, and a drawing is only shown as an image. HTML does run, in a frame that keeps it apart. Artifacts can be public. A list never is.
+
+### HTML
+
+A nano may have read something from a stranger before it wrote HTML, so its scripts count as a stranger's, and may know private things. What they mustn't do is act as the person who looks, or send anything out.
+
+- `/p/frame` is an empty page. It has a `Content-Security-Policy` with a sandbox, so what runs there has an origin of its own, and gets to no cookie, storage or page of ours. The same policy lets nothing load or leave. The page around it hands over the source with `postMessage`, and the frame writes that into itself, so no address has a nano's markup.
+- That policy can't keep a frame from going to another address, which could carry anything in it. `frame-src 'self'` on the page around it does, so every page of the app has that.
+- For the same reason, a link in it doesn't open. The page around it shows the whole address, and the person decides.
+- A script can go on for ever, and in some browsers that freezes the tab. So HTML only runs once someone opens it, never in the chat. If a tab never got to say that it stopped, it asks before it runs that again (`lib/frames.ts`).
+- Known limit: no browser has a policy against WebRTC, which can reach any server. The frame takes it away from the HTML, but a script made for it can get it back from a frame of its own (`srcdoc`), and send out a little that way.
 
 Several people work in a list at once. A version on each record keeps one from overwriting what another just wrote. Deleting can be undone and changing can't, so the rules are stricter for changes.
 

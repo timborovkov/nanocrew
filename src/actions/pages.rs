@@ -146,6 +146,8 @@ fn listed(page: Page, carded: &HashSet<u64>) -> Listed {
             [Block::Text { text }] => sources::preview(page.kind, text),
             _ => Vec::new(),
         },
+        // One from when it was kept as code still has the start of that...
+        PageKind::Html => Vec::new(),
     });
 
     Listed {

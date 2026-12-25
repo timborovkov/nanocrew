@@ -79,7 +79,7 @@ export function ShareDialog({ open, onOpenChange, ...props }: DialogProps) {
 }
 
 function titleOf({ kind }: OwnPage): string {
-    return `Share this ${KINDS[kind].toLowerCase()}`;
+    return `Share this ${kind === 'html' ? 'artifact' : KINDS[kind].toLowerCase()}`;
 }
 
 function WhoSees({ page }: { page: OwnPage }) {

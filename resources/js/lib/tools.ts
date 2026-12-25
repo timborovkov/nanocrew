@@ -610,6 +610,7 @@ const MADE = new Map([
     ['document', 'a document'],
     ['code', 'code'],
     ['drawing', 'a drawing'],
+    ['html', 'HTML'],
 ]);
 
 /** What a nano makes, in words. */
