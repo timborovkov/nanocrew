@@ -249,6 +249,7 @@ pub fn name(question: &Question) -> String {
         "click_at" => "Click at a point on a web page",
         "drag_at" => "Drag something on a web page",
         "press_keys" => "Type or press keys on a web page",
+        "use_desktop" => "Use its desktop",
         "request_takeover" => "Needs you in its browser",
         "remember" => "Save to memory",
         "correct_memory" => "Correct memory",

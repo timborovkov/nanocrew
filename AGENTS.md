@@ -354,6 +354,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Any of its programs can still end the connections to it. So the page makes one again by itself, and control ends with it (`LOST`). The screen draws the pointer into the picture (`with_drawn_pointer`), because a program chooses its shape and size.
 - The nano's browser must never start anything of the desktop, or a stranger's document would be open next to its sign-ins. Every program and handler that the desktop's image adds is only for the group `nano`, and so is `xdg-open`, which Chromium hands every link and file to that it doesn't open itself.
 - Watching never opens the desktop (`NOT_OPEN`).
+- A nano uses it over the same connection as a page does (`hands.rs`), so its image needs nothing for that. There's a terminal on it: `use_desktop` counts as a command for every rule but a yes, and in `RUN_COMMANDS`.
 - When its packages or Xtigervnc are updated, run `tests/desktop.rs` again.
 
 ## Frontend

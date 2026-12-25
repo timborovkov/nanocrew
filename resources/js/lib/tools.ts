@@ -85,6 +85,53 @@ function seen(picture: unknown, ...points: unknown[][]): Seen | undefined {
         : undefined;
 }
 
+const ON_THE_DESKTOP: Record<string, string> = {
+    click: 'click',
+    double_click: 'double-click',
+    right_click: 'right-click',
+    drag: 'drag something',
+    scroll: 'scroll',
+    type: 'type',
+    press: 'press keys',
+    open: 'open a file',
+};
+
+/** The points of a picture that an action on the desktop goes to. */
+function pointsOnDesktop({ action, x, y, to_x, to_y }: Record<string, unknown>): unknown[][] {
+    switch (action) {
+        case 'click':
+        case 'double_click':
+        case 'right_click':
+        case 'scroll':
+            return [[x, y]];
+        case 'drag':
+            return [
+                [x, y],
+                [to_x, to_y],
+            ];
+        default:
+            return [];
+    }
+}
+
+/** What an action on the desktop types, presses or opens, and then what the nano says it's for. */
+function doneOnDesktop({ action, text, keys, turns, what }: Record<string, unknown>): string {
+    const [name, value] =
+        action === 'type'
+            ? ['Text', text]
+            : action === 'open'
+              ? ['File', text]
+              : action === 'press'
+                ? ['Keys', Array.isArray(keys) ? keys.map(asText).join(', ') : '']
+                : action === 'scroll'
+                  ? ['Turns of the wheel', turns]
+                  : [];
+
+    return [name && `${name}: ${reveal(asText(value))}`, reveal(asText(what))]
+        .filter(Boolean)
+        .join('\n\n');
+}
+
 /** Describe a tool call for the chat. A model writes the arguments, so they can be anything. */
 export function describeTool(
     use: ToolUse,
@@ -265,6 +312,15 @@ export function describeTool(
                 picture: seen(result.picture),
             };
         }
+        case 'see_desktop':
+            return { title: 'Look at its desktop', output: plain, picture: seen(result.picture) };
+        case 'use_desktop':
+            return {
+                title: `On its desktop: ${ON_THE_DESKTOP[text('action')] ?? 'do something'}`,
+                input: doneOnDesktop(use.arguments),
+                output: plain,
+                picture: seen(use.arguments.picture, ...pointsOnDesktop(use.arguments)),
+            };
         case 'take_screenshot':
             return {
                 title: 'Take a screenshot',

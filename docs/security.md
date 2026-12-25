@@ -47,6 +47,8 @@ On Never ask, they aren't. A page could then plant something for later chats and
 - Sites can see that it's a nano's browser, and some may turn it away.
 - It runs without Chromium's own sandbox, which needs privileges the containers never get. It runs as its own user, and the container is what holds it.
 
+If a nano uses the desktop, its model's provider gets a picture of all of it each time. A yes to use the desktop is worth as much as one to a command, because there's a terminal on it. So a rule that blocks commands, or always asks before them, counts there too.
+
 [The desktop](computers.md#a-desktop) isn't kept from what a nano runs, as its browser is. Never type a password there.
 
 ## Skills and connected services

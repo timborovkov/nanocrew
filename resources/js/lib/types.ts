@@ -1,3 +1,5 @@
+import type { ScreenKind } from '@/lib/screen';
+
 /** What the server shares with every signed-in page. */
 export interface SharedProps {
     [key: string]: unknown;
@@ -779,6 +781,8 @@ export interface Computer {
     desktop: 'ready' | 'small' | 'missing';
     /** The name of someone else who has control of its browser or desktop. There’s no picture until they’re done. */
     used_by: string | null;
+    /** The screen the nano used last. */
+    last_used: ScreenKind;
     /** It lost its sign-ins, not long ago. */
     browser_moved: boolean;
     screenshot: { id: number; address: string; created_at: string } | null;

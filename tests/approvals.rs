@@ -14,7 +14,7 @@ use app::models::{
 };
 use app::services::approvals::{Declared, Reach, tools};
 use app::services::runner::Runner;
-use app::services::sandbox::{Browser, Sandbox};
+use app::services::sandbox::{Browser, Desktop, Sandbox};
 use app::testing::{hand_off, owner, space_of};
 use laravel::ai::{self, Agent, Reply};
 use laravel::db::{self, values};
@@ -1329,7 +1329,8 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "open_page" => json!({ "address": site }),
             "click" => json!({ "site": site, "target": "e1", "label": "More" }),
             "type_text" => json!({ "site": site, "target": "e1", "label": "More", "text": "a", "submit": false }),
-            "read_page" | "take_screenshot" | "see_page" => json!({}),
+            "read_page" | "take_screenshot" | "see_page" | "see_desktop" => json!({}),
+            "use_desktop" => json!({ "picture": 1, "action": "click", "x": 1, "y": 1, "what": "More" }),
             "click_at" => json!({ "site": site, "picture": 1, "x": 1, "y": 1, "what": "More" }),
             "drag_at" => json!({ "site": site, "picture": 1, "x": 1, "y": 1, "to_x": 2, "to_y": 2, "what": "More" }),
             "scroll_page" => json!({ "picture": 1, "x": 1, "y": 1, "down": 100, "right": 0 }),
@@ -1377,6 +1378,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             other => panic!("say what to call {other} with, so it's checked here too"),
         };
         let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+        sandbox.add_desktop(Desktop::Ready);
         let (user, nano) = nano(ApprovalMode::Never).await?;
         // Someone to ask...
         let other = Nano::factory().of(&user).create().await?;

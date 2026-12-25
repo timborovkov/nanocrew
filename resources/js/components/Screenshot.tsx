@@ -9,7 +9,7 @@ interface Props extends Partial<Pick<Seen, 'points'>> {
     className?: string;
 }
 
-/** A page a nano had open. Only the newest ones are kept. */
+/** What a nano saw on one of its screens. Only the newest ones are kept. */
 export default function Screenshot({ nanoId, id, points = [], className }: Props) {
     const [gone, setGone] = useState(false);
     const [size, setSize] = useState<{ width: number; height: number }>();
@@ -23,7 +23,7 @@ export default function Screenshot({ nanoId, id, points = [], className }: Props
     const picture = (
         <img
             src={`/nanos/${nanoId}/screenshots/${id}`}
-            alt="The page in the nano’s browser"
+            alt="What the nano saw on its screen"
             className={
                 points.length > 0
                     ? cn('w-full', className, 'max-h-none')

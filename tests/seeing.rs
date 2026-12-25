@@ -8,7 +8,7 @@ use app::actions::{nano_choices, runs};
 use app::ai::RunFailure;
 use app::models::{ModelConnection, Nano, Provider, Run, RunStatus, Screenshot, Trigger, User};
 use app::services::runner::Runner;
-use app::services::sandbox::Sandbox;
+use app::services::sandbox::{Action, Button, Desktop, Sandbox};
 use laravel::http::client::{self, Request};
 use laravel::testing::prelude::*;
 use serde_json::Value;
@@ -199,9 +199,59 @@ async fn it_sees_the_page_and_clicks_where_it_wants(app: Application) -> laravel
 }
 
 #[laravel::test(app = with_list)]
+async fn it_uses_its_desktop_by_what_it_sees(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(Provider::Anthropic, "claude-sees").await?;
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    sandbox.add_desktop(Desktop::Ready);
+    let (_http, asked) = model(|number, picture| match number {
+        1 => calls(1, "see_desktop", &json!({})),
+        // One of the page doesn't get in the way of the desktop's...
+        2 => calls(2, "see_page", &json!({})),
+        3 => calls(
+            3,
+            "use_desktop",
+            &json!({ "picture": picture - 1, "action": "double_click", "x": 10, "y": 20, "what": "Open it" }),
+        ),
+        // Pictures of one count for nothing on the other...
+        4 => calls(
+            4,
+            "click_at",
+            &json!({ "site": SITE, "picture": picture, "x": 10, "y": 20, "what": "Play" }),
+        ),
+        5 => calls(
+            5,
+            "use_desktop",
+            &json!({ "picture": picture, "action": "scroll", "x": 10, "y": 20, "what": "Go down" }),
+        ),
+        _ => says("Done."),
+    });
+
+    runs::enqueue(&nano, &user, Trigger::Message, "Open the budget").await?;
+    settle(&nano).await?;
+
+    assert!(matches!(
+        sandbox.done_on_desktop()[..],
+        [Action::Click {
+            at: (10, 20),
+            button: Button::Left,
+            times: 2,
+        }]
+    ));
+    let asked = asked.lock().expect("lock").clone();
+    assert_eq!(asked.iter().map(pictures).collect::<Vec<_>>(), [0, 1, 2, 3, 3, 3]);
+    let last = asked[5]["messages"].to_string();
+    assert!(
+        last.contains("isn't your last picture of the page") && last.contains("Say how far"),
+        "{last}"
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = with_list)]
 async fn a_model_that_cannot_see_is_not_offered_pictures(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano(Provider::Anthropic, "claude-blind").await?;
-    app.swap(Sandbox::fake_with_browser());
+    app.swap(Sandbox::fake_with_browser()).add_desktop(Desktop::Ready);
     let (_http, asked) = model(|_, _| says("Done."));
 
     runs::enqueue(&nano, &user, Trigger::Message, "Look").await?;
@@ -210,6 +260,7 @@ async fn a_model_that_cannot_see_is_not_offered_pictures(app: Application) -> la
     let asked = asked.lock().expect("lock");
     let offered = tools(&asked[0]);
     assert!(offered.contains(&"click") && !offered.contains(&"see_page") && !offered.contains(&"click_at"));
+    assert!(!offered.contains(&"see_desktop"));
 
     Ok(())
 }
