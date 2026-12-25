@@ -54,7 +54,7 @@ It's early, so expect rough edges. There's no release yet, so for now you build 
 
 ## Try it
 
-You need [Docker](https://docs.docker.com/get-started/get-docker/) with Compose 2.24 or newer, 4 GB of free memory and 10 GB of disk space. The first start takes about 10 minutes on four cores. On Windows, use [WSL](https://docs.docker.com/desktop/features/wsl/).
+You need [Docker](https://docs.docker.com/get-started/get-docker/) with Compose 2.24 or newer, 4 GB of free memory and 15 GB of disk space. The first start takes about 10 minutes on four cores. On Windows, use [WSL](https://docs.docker.com/desktop/features/wsl/).
 
 Nanocrew controls Docker, which amounts to root on the machine, so run it only where that's fine.
 

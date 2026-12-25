@@ -4,6 +4,12 @@ set -eu
 
 cd /app
 
+# Railway says which address it gave this, and only its proxy can reach it from outside.
+if [ -n "${RAILWAY_PUBLIC_DOMAIN:-}" ]; then
+    export APP_URL="${APP_URL:-https://$RAILWAY_PUBLIC_DOMAIN}"
+    export TRUSTED_PROXIES="${TRUSTED_PROXIES:-*}"
+fi
+
 mkdir -p storage/app storage/logs
 
 # A restore holds this lock. The database can't be touched meanwhile, so don't even migrate.

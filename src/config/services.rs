@@ -20,21 +20,22 @@ pub struct Registration {
 
 #[derive(Debug, Clone, Section)]
 pub struct SandboxConfig {
-    #[env("SANDBOX_IMAGE", default = "debian:trixie-slim")]
+    #[env("SANDBOX_IMAGE", default = "ghcr.io/timborovkov/nanocrew-desktop")]
     pub image: String,
 
     /// The Docker network nanos join. `none` keeps them offline.
     #[env("SANDBOX_NETWORK", default = "none")]
     pub network: String,
 
-    #[env("SANDBOX_MEMORY", default = "512m")]
+    /// The most memory a computer may use. None of it is set aside. A desktop needs 1.5 GB.
+    #[env("SANDBOX_MEMORY", default = "2g")]
     pub memory: String,
 
     #[env("SANDBOX_CPUS", default = "1")]
     pub cpus: String,
 
     /// How many processes and threads a computer may have at once. One browser takes about 150.
-    #[env("SANDBOX_PROCESSES", default = 256)]
+    #[env("SANDBOX_PROCESSES", default = 512)]
     pub processes: u32,
 
     /// How many seconds one command may run.
