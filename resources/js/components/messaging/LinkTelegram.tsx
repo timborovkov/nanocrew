@@ -1,7 +1,7 @@
 import { useHttp, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
-import CopyButton from '@/components/chat/CopyButton';
+import CodeToSend from '@/components/messaging/CodeToSend';
 import NanoSelect from '@/components/messaging/NanoSelect';
 import type { Bot } from '@/components/messaging/types';
 import { Button } from '@/components/ui/button';
@@ -48,29 +48,17 @@ export default function LinkTelegram({ bot }: { bot: Bot }) {
                 {response ? 'Get a new code' : 'Get a code'}
             </Button>
             {response && (
-                <div role="status" className="space-y-2 text-body">
-                    <p>
-                        <a
-                            href={response.link}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="font-medium text-link hover:underline"
-                        >
-                            Open Telegram
-                        </a>{' '}
-                        and press Start. Or send this to @{bot.username}:
-                    </p>
-                    <div className="flex items-center gap-1">
-                        <code className="min-w-0 flex-1 rounded-md bg-muted px-2 py-1.5 font-mono text-body-sm break-all">
-                            /start {response.code}
-                        </code>
-                        <CopyButton label="Copy code" read={() => `/start ${response.code}`} />
-                    </div>
-                    <p className="text-body-sm text-muted-foreground">
-                        It works once, for 10 minutes. Whoever sends it can write to your nanos, so
-                        don’t share it.
-                    </p>
-                </div>
+                <CodeToSend text={`/start ${response.code}`}>
+                    <a
+                        href={response.link}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-medium text-link hover:underline"
+                    >
+                        Open Telegram
+                    </a>{' '}
+                    and press Start. Or send this to @{bot.username}:
+                </CodeToSend>
             )}
             {error && (
                 <p role="alert" className="text-body-sm text-destructive">

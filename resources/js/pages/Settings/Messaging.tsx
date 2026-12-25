@@ -3,16 +3,27 @@ import { Head } from '@inertiajs/react';
 import EmailMailbox from '@/components/messaging/EmailMailbox';
 import LinkEmail from '@/components/messaging/LinkEmail';
 import LinkedEmail from '@/components/messaging/LinkedEmail';
+import LinkSlack from '@/components/messaging/LinkSlack';
 import LinkTelegram from '@/components/messaging/LinkTelegram';
 import LinkedAccount from '@/components/messaging/LinkedAccount';
+import SlackSetup from '@/components/messaging/SlackSetup';
 import TelegramBot from '@/components/messaging/TelegramBot';
 import WaitingMails from '@/components/messaging/WaitingMails';
-import type { Account, Bot, MailAccount, Mailbox, MailCode } from '@/components/messaging/types';
+import type {
+    Account,
+    Bot,
+    MailAccount,
+    Mailbox,
+    MailCode,
+    SlackApp,
+} from '@/components/messaging/types';
 
 interface Props {
     /** The bot this install answers through, once its owner set one up. */
     telegramBot: Bot | null;
     telegramAccount: Account | null;
+    slackApp: SlackApp | null;
+    slackAccount: Account | null;
     mailbox: Mailbox | null;
     mailAccount: MailAccount | null;
     mailCode: MailCode | null;
@@ -24,6 +35,8 @@ interface Props {
 export default function Messaging({
     telegramBot,
     telegramAccount,
+    slackApp,
+    slackAccount,
     mailbox,
     mailAccount,
     mailCode,
@@ -42,7 +55,13 @@ export default function Messaging({
                     its questions there too. What you write goes through Telegram’s servers.
                 </p>
                 {telegramBot && telegramAccount && (
-                    <LinkedAccount bot={telegramBot} account={telegramAccount} />
+                    <LinkedAccount
+                        where="Telegram"
+                        url="/settings/messaging/account"
+                        address={`https://t.me/${telegramBot.username}`}
+                        bot={`@${telegramBot.username}`}
+                        account={telegramAccount}
+                    />
                 )}
                 {telegramBot && !telegramAccount && <LinkTelegram bot={telegramBot} />}
                 {!telegramBot && !managesBot && (
@@ -61,6 +80,8 @@ export default function Messaging({
                     webhookPossible={webhookPossible}
                 />
             )}
+            <Slack app={slackApp} account={slackAccount} managesApp={managesBot} />
+            {managesBot && <SlackSetup key={slackApp?.workspace ?? 'none'} app={slackApp} />}
             <Email
                 mailbox={mailbox}
                 account={mailAccount}
@@ -69,6 +90,44 @@ export default function Messaging({
             />
             {managesBot && <EmailMailbox key={mailbox?.address ?? 'none'} mailbox={mailbox} />}
         </div>
+    );
+}
+
+interface SlackProps {
+    app: SlackApp | null;
+    account: Account | null;
+    managesApp: boolean;
+}
+
+function Slack({ app, account, managesApp }: SlackProps) {
+    return (
+        <section aria-labelledby="slack">
+            <h2 id="slack" className="mb-1 text-heading3 font-medium">
+                Slack
+            </h2>
+            <p className="mb-4 text-body text-muted-foreground">
+                Write to a nano in a direct message. It’s the same chat as here. When it needs a yes
+                or no, you get a link back to the app. What you write goes through Slack’s servers,
+                and whoever runs the workspace may be able to read it.
+            </p>
+            {app && account && (
+                <LinkedAccount
+                    where="Slack"
+                    url="/settings/messaging/slack/account"
+                    address={app.address}
+                    bot={`the app in ${app.workspace}`}
+                    account={account}
+                />
+            )}
+            {app && !account && <LinkSlack app={app} />}
+            {!app && (
+                <p className="text-body">
+                    {managesApp
+                        ? 'Set up the app below first.'
+                        : 'Slack isn’t set up yet. Whoever installed Nanocrew can do that here.'}
+                </p>
+            )}
+        </section>
     );
 }
 

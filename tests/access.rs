@@ -7,11 +7,11 @@ use app::actions::tasks::Change;
 use app::actions::{groups, invites, lists, members, readings, spaces, tasks, voice};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
-    ApprovalRule, Block, Can, Effect, FieldKind, Goal, GroupMessage, IncomingMail, MailAccount, McpServer, Memory,
-    ModelConnection, Nano, NanoPicture, Page, PagePicture, PageRevision, Passkey, Pause, Provider, PushSubscription,
-    QueuedMessage, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, Screenshot, SharedFile, Skill,
-    SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus, TelegramAccount,
-    Trigger, Upload, User, WaitingMail,
+    ApprovalRule, Block, Can, ChatAccount, ChatKind, Effect, FieldKind, Goal, GroupMessage, IncomingMail, MailAccount,
+    McpServer, Memory, ModelConnection, Nano, NanoPicture, Page, PagePicture, PageRevision, Passkey, Pause, Provider,
+    PushSubscription, QueuedMessage, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, Screenshot,
+    SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus,
+    TelegramAccount, Trigger, Upload, User, WaitingMail,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -226,6 +226,11 @@ const ROUTES: &[(&str, Who)] = &[
     ("DELETE /settings/messaging/account", Theirs),
     ("PUT /settings/messaging/bot", Installer),
     ("DELETE /settings/messaging/bot", Installer),
+    ("PUT /settings/messaging/slack", Installer),
+    ("DELETE /settings/messaging/slack", Installer),
+    ("POST /settings/messaging/slack/code", SignedIn),
+    ("PATCH /settings/messaging/slack/account", Theirs),
+    ("DELETE /settings/messaging/slack/account", Theirs),
     ("PUT /settings/messaging/mailbox", Installer),
     ("DELETE /settings/messaging/mailbox", Installer),
     ("POST /settings/messaging/address/code", SignedIn),
@@ -598,6 +603,17 @@ impl World {
             subject: format!("private subject {}", holder.id),
             email: None,
             last_used_at: laravel::now(),
+        })
+        .await?;
+        create!(ChatAccount {
+            kind: ChatKind::Slack,
+            user_id: holder.id,
+            sender: format!("U{}", holder.id),
+            chat: format!("D{}", holder.id),
+            name: "Theirs",
+            nano_id: None::<u64>,
+            notices: true,
+            read_up_to: "",
         })
         .await?;
         create!(TelegramAccount {

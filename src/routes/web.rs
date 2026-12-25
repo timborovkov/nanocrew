@@ -5,19 +5,20 @@ use laravel::session::StartSession;
 
 use crate::actions::{managed_apps as managed, sign_ins, sso};
 use crate::http::handlers::{
-    apis, approval_rules, approval_settings, approvals, archives, backup_downloads, backups, chatgpt_sign_ins,
-    computer_places, computers, confirmations, connection_checks, connection_sign_ins, connection_tests,
-    connection_tools, connections, devices, dictations, feed, files, goals, group_files, group_messages, group_stops,
-    groups, images, imports, invited_accounts, invites, joins, list_exports, list_imports, lists, mail_accounts,
-    mail_codes, mailboxes, managed_apps, memories, messages, model_choices, model_connections, nano_pictures, nanos,
-    notifications, old_files, open_spaces, page_frames, page_links, page_records, page_versions, pages, passkey_logins,
-    passkeys, passwords, place_computers, place_files, place_keys, place_tests, push_subscriptions, queued_messages,
-    queued_places, queues, readings, registered_apps, registrations, restored_records, restored_tasks, routine_github,
-    routine_owners, routine_runs, routine_webhooks, routines, screens, screenshots, search_settings, sent_messages,
-    sessions, settings, shared_memories, shares, skill_imports, skill_settings, skill_updates, skill_vouches, skills,
-    space_invites, space_members, spaces, sso_accounts, sso_confirmations, sso_logins, sso_settings, starter_skills,
-    stops, subagent_stops, task_comments, task_moves, tasks, telegram_accounts, telegram_bots, telegram_codes,
-    timezones, uploads, usage, voice_settings, vouches, waiting_mails, watches,
+    apis, approval_rules, approval_settings, approvals, archives, backup_downloads, backups, chat_accounts, chat_apps,
+    chatgpt_sign_ins, computer_places, computers, confirmations, connection_checks, connection_sign_ins,
+    connection_tests, connection_tools, connections, devices, dictations, feed, files, goals, group_files,
+    group_messages, group_stops, groups, images, imports, invited_accounts, invites, joins, list_exports, list_imports,
+    lists, mail_accounts, mail_codes, mailboxes, managed_apps, memories, messages, model_choices, model_connections,
+    nano_pictures, nanos, notifications, old_files, open_spaces, page_frames, page_links, page_records, page_versions,
+    pages, passkey_logins, passkeys, passwords, place_computers, place_files, place_keys, place_tests,
+    push_subscriptions, queued_messages, queued_places, queues, readings, registered_apps, registrations,
+    restored_records, restored_tasks, routine_github, routine_owners, routine_runs, routine_webhooks, routines,
+    screens, screenshots, search_settings, sent_messages, sessions, settings, shared_memories, shares, skill_imports,
+    skill_settings, skill_updates, skill_vouches, skills, space_invites, space_members, spaces, sso_accounts,
+    sso_confirmations, sso_logins, sso_settings, starter_skills, stops, subagent_stops, task_comments, task_moves,
+    tasks, telegram_accounts, telegram_bots, telegram_codes, timezones, uploads, usage, voice_settings, vouches,
+    waiting_mails, watches,
 };
 use crate::http::middleware::{
     limit_challenges, limit_confirmations, limit_pictures, limit_visits, refuse_nanos_browser,
@@ -336,6 +337,11 @@ pub fn routes(route: &mut Router) {
         route.post("/settings/messaging/code", telegram_codes::store);
         route.put("/settings/messaging/bot", telegram_bots::update);
         route.delete("/settings/messaging/bot", telegram_bots::destroy);
+        route.put("/settings/messaging/slack", chat_apps::update);
+        route.delete("/settings/messaging/slack", chat_apps::destroy);
+        route.post("/settings/messaging/slack/code", chat_accounts::store);
+        route.patch("/settings/messaging/slack/account", chat_accounts::update);
+        route.delete("/settings/messaging/slack/account", chat_accounts::destroy);
         route.put("/settings/messaging/mailbox", mailboxes::update);
         route.delete("/settings/messaging/mailbox", mailboxes::destroy);
         route.post("/settings/messaging/address/code", mail_codes::store);

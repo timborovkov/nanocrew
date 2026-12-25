@@ -8,6 +8,7 @@ pub mod github_event;
 pub mod goal;
 pub mod group;
 
+pub mod chat_app;
 pub mod list;
 pub mod list_block;
 pub mod mail;
@@ -46,6 +47,7 @@ pub use approval_rule::{ApprovalMode, ApprovalRule, ApprovalRulePolicy, Effect, 
 pub use backup::{BackupRun, BackupSchedule, BackupStatus, NanoFiles};
 pub use block::{Block, BlockKind, Card, ChartKind, Checked, NewBlock, PictureSource, Series, Tone};
 mod composio_setting;
+pub use chat_app::{ChatAccount, ChatApp, ChatAppPolicy, ChatCode, ChatKind, ChatOutgoing};
 pub use composio_setting::ComposioSetting;
 pub use computer::{Brought, Computer, ComputerPlace, Place};
 pub use device::Device;

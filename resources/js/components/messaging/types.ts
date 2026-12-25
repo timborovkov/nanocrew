@@ -6,6 +6,15 @@ export interface Bot {
     problem: string | null;
 }
 
+/** The app in a Slack workspace that nanos answer through. */
+export interface SlackApp {
+    workspace: string;
+    /** Opens the chat with it. */
+    address: string;
+    /** Why it doesn't work, for whoever set it up. */
+    problem: string | null;
+}
+
 export interface Account {
     name: string;
     nano_id: number | null;

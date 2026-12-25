@@ -7,6 +7,7 @@ use laravel::validation::InvalidInput;
 use laravel::{Application, inertia, model, task};
 use serde_json::json;
 
+use crate::actions::chat_apps;
 use crate::actions::devices;
 use crate::actions::mail;
 use crate::actions::telegram::{inbox, outbox};
@@ -102,6 +103,27 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(1.hour(), inbox::sweep)
                 .name("sweep-telegram")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
+                .every(1.second(), chat_apps::line::keep_open)
+                .name("open-slack")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.second(), chat_apps::inbox::handle)
+                .name("handle-chat-apps")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.second(), chat_apps::inbox::fetch)
+                .name("fetch-chat-apps")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.second(), chat_apps::outbox::send)
+                .name("send-chat-apps")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.hour(), chat_apps::inbox::sweep)
+                .name("sweep-chat-apps")
                 .immediately()
                 .when(|host| host.is_server());
             ticks
