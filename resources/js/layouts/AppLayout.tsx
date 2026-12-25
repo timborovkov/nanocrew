@@ -9,6 +9,7 @@ import { tint } from '@/lib/colors';
 import { useNoStrayDrops } from '@/lib/drops';
 import { useFeed } from '@/lib/feed';
 import { useKeyboard } from '@/lib/keyboard';
+import { isSettings } from '@/lib/settings';
 import { useBar, useTheme } from '@/lib/theme';
 import { useDetectedTimezone } from '@/lib/timezone';
 import type { SharedProps } from '@/lib/types';
@@ -27,7 +28,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     const isHome = (visiting?.slow ? path : here) === '/';
     const nano = [...props.crew, ...props.archived].find(({ id }) => path === `/nanos/${id}`);
     // The settings keep their own tabs...
-    const isWithinSettings = path.startsWith('/settings/') && here.startsWith('/settings/');
+    const isWithinSettings = isSettings(path) && isSettings(here);
 
     const isCovered = !!visiting?.slow && !isWithinSettings && path !== '/';
 

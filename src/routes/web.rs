@@ -226,6 +226,7 @@ pub fn routes(route: &mut Router) {
             .middleware(Throttle::per_minute(10).bucket("imports"));
 
         route.get("/settings", settings::index);
+        route.get("/settings/general", settings::general);
         route.get("/settings/appearance", settings::appearance);
         route.get("/settings/memory", shared_memories::index);
         route.post("/spaces/{space}/memories", shared_memories::store);
@@ -325,7 +326,7 @@ pub fn routes(route: &mut Router) {
         route.delete("/settings/passkeys/{passkey}", passkeys::destroy);
         route.put("/settings/login/password", passwords::update);
         route.delete("/settings/login/devices", devices::destroy);
-        route.get("/settings/timezone", timezones::show);
+        route.get("/settings/timezone", settings::timezone);
         route.put("/settings/timezone", timezones::update);
         route.get("/settings/approvals", approval_settings::index);
         route.put("/settings/approvals", approval_settings::update);
@@ -374,7 +375,7 @@ pub fn routes(route: &mut Router) {
         route.delete("/settings/messaging/address/notes", mail_accounts::read);
         route.post("/settings/messaging/mails/{waiting_mail}", waiting_mails::update);
         route.delete("/settings/messaging/mails/{waiting_mail}", waiting_mails::destroy);
-        route.get("/settings/notifications", notifications::index);
+        route.get("/settings/notifications", settings::notifications);
         route.put("/settings/notifications", notifications::update);
         route.post("/settings/notifications/devices", push_subscriptions::store);
         route.delete(

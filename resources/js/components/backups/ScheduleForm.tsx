@@ -99,7 +99,7 @@ export default function ScheduleForm({ backups, timezone }: Props) {
                         <p className="text-body-sm text-muted-foreground">
                             If one fails, you hear it once in{' '}
                             <Link
-                                href="/settings/notifications"
+                                href="/settings/general#notifications"
                                 className="text-link hover:underline"
                             >
                                 notifications

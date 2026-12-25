@@ -1,6 +1,6 @@
 # Phone calls
 
-A nano can phone someone for you, such as a restaurant, a doctor's office or a hotline. It's off until whoever installed Nanocrew sets it up in Settings, under Calls.
+A nano can phone someone for you, such as a restaurant, a doctor's office or a hotline. It's off until whoever installed Nanocrew sets it up in Settings, under Apps > Calls.
 
 ## Set it up
 
@@ -13,7 +13,7 @@ You need:
 Then:
 
 1. In Twilio's console, copy the Account SID and the auth token. Under Voice, in the geo permissions, allow only the countries you want to call.
-2. In Settings, under Calls, enter both and the number. Nanocrew asks Twilio whether the number can make calls before it saves anything.
+2. In Settings, under Apps > Calls, enter both and the number. Nanocrew asks Twilio whether the number can make calls before it saves anything.
 3. Say which numbers may be called, by how they begin: `+49` is all of Germany. No others are. Then list the beginnings that are never called, such as those of expensive numbers in your country. For Germany that's for example `+49900` and `+49137`.
 4. Choose a voice, how long a call may take, and how many calls each person's nanos can make in a day.
 

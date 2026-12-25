@@ -6,7 +6,7 @@ export default function OtherModels() {
         <p className="text-body-sm text-muted-foreground">
             You can pick another model in{' '}
             <Link href="/settings/voice" className="text-link hover:underline">
-                Settings, under Voice
+                Settings, under Models &gt; Voice
             </Link>
             .
         </p>

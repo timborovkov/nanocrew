@@ -72,7 +72,7 @@ describe('for a connected tool', () => {
         expect(name).toBe('Find page on My notes');
         expect(scope).toContain('(notes__find_page)');
         expect(scope).toContain('if the tool changes');
-        expect(scope).toContain('under Connections');
+        expect(scope).toContain('under Apps');
         expect(scope).toContain('when a nano that can’t use it asks one that can');
         expect(offered({ kind: 'site', value: 'a.test' }, [notes]).scope).toContain('Approvals');
     });

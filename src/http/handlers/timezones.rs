@@ -1,4 +1,3 @@
-use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
 use crate::actions::routines;
@@ -11,11 +10,6 @@ pub struct ChosenTimezone {
     pub timezone: String,
     /// The browser said so, and nobody chose it.
     pub detected: Option<bool>,
-}
-
-/// The timezone itself is a shared prop, because every page can show a time.
-pub async fn show() -> laravel::Result<Page> {
-    Ok(inertia::render("Settings/Timezone", props! {}))
 }
 
 pub async fn update(

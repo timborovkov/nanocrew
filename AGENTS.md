@@ -386,7 +386,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - `lib/theme.ts` gives the bar on top of the installed app the colour of the page under it. What can't use `tokens.css`, such as the page for no connection in `public/sw.js`, the manifest and `app.html`, repeats its values, and `logo.test.ts` compares them.
 - What a page changes shows before the server has answered: a sent message (`outgoing` in `lib/drafts.ts`), a look, where someone is going (`lib/visiting.ts`). What's new in a chat moves in with `data-enter`, and `motion.css` has every movement.
 - Code goes through `CodeText`, which gets the highlighter and the language only when they're needed. A new language is a line in `lib/highlighter.ts`. Code that waits for its owner's OK stays plain.
-- Something that opens beside a chat is a panel: add it to `resources/js/panels/index.ts`. A settings page goes in `layouts/SettingsLayout.tsx`. `Settings/Appearance` is a small example.
+- Something that opens beside a chat is a panel: add it to `resources/js/panels/index.ts`. A settings page goes in `lib/settings.ts`, in a tab that's there if one fits. `Settings/Memory` is a small example.
 - React Doctor must report nothing. Never disable a rule, inline or in config. Fix the code.
 - Put logic in `lib/` with a `bun test` beside it.
 - Many people open Nanocrew on a plain http address, where browsers have no `crypto.subtle`, `randomUUID` or clipboard. Try anything new there too, not only on localhost. Going back after someone else logged in is kept apart by `encrypt_history` where browsers can encrypt, and by `lib/goingBack.ts` everywhere else.

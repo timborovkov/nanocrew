@@ -35,7 +35,7 @@ pub const MAX_ERROR_BYTES: usize = 4 * 1024;
 const LOCAL_PART_BYTES: usize = 64 * 1024;
 
 const NOT_INSTALLED: &str = "Docker isn't installed on this machine. Install it as \
-    https://docs.docker.com/engine/install says, or choose another place in Settings, under Computers.";
+    https://docs.docker.com/engine/install says, or choose another place in Settings, under Server.";
 
 /// Marks a container whose commands run as `NANO`, away from the browser.
 const APART: &str = "apart";

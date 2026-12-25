@@ -16,7 +16,7 @@ pub const MAX_PAID: u32 = 10;
 const LATELY: SignedDuration = SignedDuration::from_hours(30 * 24);
 
 const OFF: &str = "Web search is turned off for your owner. Whoever installed Nanocrew can turn it on in Settings, under \
-    Web search.";
+    Apps > Web search.";
 
 /// What a search found, and who was asked.
 pub struct Results {
@@ -313,7 +313,7 @@ impl Current {
                 422,
                 format!(
                     "{} needs a key, and none is saved, so this wasn't done. Whoever installed Nanocrew can enter one \
-                     in Settings, under Web search.",
+                     in Settings, under Apps > Web search.",
                     self.service.label()
                 ),
             ));
@@ -326,7 +326,7 @@ impl Current {
                 422,
                 format!(
                     "The saved key for {} can't be read any more, so this wasn't done. Whoever installed Nanocrew can \
-                     enter it again in Settings, under Web search.",
+                     enter it again in Settings, under Apps > Web search.",
                     self.service.label()
                 ),
             )

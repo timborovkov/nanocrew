@@ -1,6 +1,6 @@
 # Speak to your nanos, and listen to them
 
-You can dictate a message, have a nano's answers read aloud, or just talk with a nano. Settings, under Voice, says which model does each, and lets you pick another. You don't have to pick anything first.
+You can dictate a message, have a nano's answers read aloud, or just talk with a nano. Settings, under Models > Voice, says which model does each, and lets you pick another. You don't have to pick anything first.
 
 ## Dictate a message
 
@@ -8,12 +8,12 @@ Press the microphone in the message box, say what you want, and press the check 
 
 If the connection drops, the recording waits in the message box until you try again or dismiss it. If you go to another chat while you speak, the text goes to the chat you spoke in. While a recording is being written down or waits for you, you can't start another one. If its chat isn't open, a line at the top of the page takes you there.
 
-Settings, under Voice, has **Send right away** if you don't want to check the text first. If you go on typing before your words are there, they wait for you to send them.
+Settings, under Models > Voice, has **Send right away** if you don't want to check the text first. If you go on typing before your words are there, they wait for you to send them.
 
 ### What you need
 
 - **HTTPS, or Nanocrew on the same computer.** Browsers don't allow the microphone anywhere else. [Run it on a server](server.md) shows how to get HTTPS. Without it, the microphone on your phone's keyboard still works.
-- **Something that listens.** With OpenRouter, OpenAI, xAI or Gemini under Models, it works at once. You can pick another model in Settings, under Voice. A Claude key or a ChatGPT plan can't listen.
+- **Something that listens.** With OpenRouter, OpenAI, xAI or Gemini under Models, it works at once. You can pick another model in Settings, under Models > Voice. A Claude key or a ChatGPT plan can't listen.
 
 | Connection | Listens unless you pick another | About                      |
 | ---------- | ------------------------------- | -------------------------- |
@@ -47,7 +47,7 @@ Shared pages, and whatever is embedded in a page, can't use the microphone.
 
 While the message box is empty, the button at its right starts a voice chat. Say something, and pause: your words are sent as soon as you've been quiet for about a second. The nano's answer is read aloud, and then it's your turn again. Everything is in the chat as text too.
 
-- It uses the two models from Settings, under Voice: the one that writes down what you say, and the one that reads. Before the first time it says where both go. Without such models, your browser listens and your device reads, where they can.
+- It uses the two models from Settings, under Models > Voice: the one that writes down what you say, and the one that reads. Before the first time it says where both go. Without such models, your browser listens and your device reads, where they can.
 - The nano knows that you're talking, so it keeps its answers short, and puts anything long in a file.
 - While it works you can go on talking. What you say joins the work, like a message you type. You also hear what it says on the way.
 - **Interrupt** stops an answer. The microphone waits while an answer is read, so the nano doesn't hear itself, and you can't stop it by speaking.
