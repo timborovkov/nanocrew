@@ -12,6 +12,7 @@ import { inBackground, orSay } from '@/lib/saves';
 import { shortDate, shortTime } from '@/lib/time';
 import type { SavedPasskey } from '@/lib/types';
 import { usePasskey } from '@/lib/use-passkey';
+import { withConfirm } from '@/lib/with-confirm';
 
 const URL = '/settings/passkeys';
 
@@ -31,20 +32,24 @@ export default function Passkeys({ origin, passkeys, onlyWay, confirm }: Props) 
     const support = passkeySupport(origin);
 
     function add() {
-        setFailure(undefined);
-        void start({
-            respond: (options, signal) =>
-                makePasskey(options, deviceName(navigator.userAgent), signal),
-            onConfirm: () => confirm(add),
+        withConfirm(confirm, (ask) => {
+            setFailure(undefined);
+            void start({
+                respond: (options, signal) =>
+                    makePasskey(options, deviceName(navigator.userAgent), signal),
+                onConfirm: ask,
+            });
         });
     }
 
     function remove(id: number) {
-        setFailure(undefined);
-        router.delete(`${URL}/${id}`, {
-            ...inBackground,
-            ...orSay(setFailure),
-            onError: () => confirm(() => remove(id)),
+        withConfirm(confirm, (ask) => {
+            setFailure(undefined);
+            router.delete(`${URL}/${id}`, {
+                ...inBackground,
+                ...orSay(setFailure),
+                onError: ask,
+            });
         });
     }
 

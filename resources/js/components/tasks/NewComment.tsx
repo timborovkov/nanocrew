@@ -37,7 +37,7 @@ export default function NewComment({ task, you, isGone, onTyping }: Props) {
         }
 
         // The same key each time, so what got lost on the way back isn't added twice...
-        key.current ??= formKey();
+        key.current = key.current ?? formKey();
         router.post(
             `/tasks/${task}/comments`,
             { text, key: key.current },

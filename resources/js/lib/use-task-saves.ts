@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { inBackground, inTurn, orSay } from '@/lib/saves';
 import { asSaved, problemOf, TASK_PROPS } from '@/lib/tasks';
@@ -31,14 +31,28 @@ type TextPart = 'title' | 'description';
 export function useTaskSaves(shown: Shown) {
     const [problem, setProblem] = useState<string>();
     const [moves, setMoves] = useState<readonly WaitingMove[]>([]);
-    const now = useRef(shown);
-    const [saves] = useState(() => createTaskSaves(() => now.current, setProblem, setMoves));
+    const [page] = useState(() => startSaves(setProblem, setMoves));
 
     useEffect(() => {
-        now.current = shown;
-    }, [shown]);
+        page.look(shown);
+    }, [page, shown]);
 
-    return { problem, moves, ...saves };
+    return { problem, moves, ...page.saves };
+}
+
+/** Saves that go by what the page showed when it last had them look, which it does before anyone can save. */
+function startSaves(
+    onProblem: (problem: string | undefined) => void,
+    onMoves: (moves: readonly WaitingMove[]) => void,
+) {
+    let now: Shown = { tasks: [], open: null, moved: null };
+
+    return {
+        look: (shown: Shown) => {
+            now = shown;
+        },
+        saves: createTaskSaves(() => now, onProblem, onMoves),
+    };
 }
 
 export function createTaskSaves(

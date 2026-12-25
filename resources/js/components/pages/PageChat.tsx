@@ -8,7 +8,7 @@ import DropZone from '@/components/chat/DropZone';
 import MessageQueue from '@/components/chat/MessageQueue';
 import ModelHint from '@/components/models/ModelHint';
 import { newestOwn } from '@/lib/chat';
-import { useMessage } from '@/lib/message';
+import { answerWith, useMessage } from '@/lib/message';
 import type { Answered } from '@/lib/replies';
 import type { Chat, Nano, Service, SharedProps } from '@/lib/types';
 
@@ -23,12 +23,13 @@ export default function PageChat({ nano, chat, services }: Props) {
     const { crew } = usePage<SharedProps>().props;
     const scroller = useRef<HTMLDivElement>(null);
     const box = useRef<HTMLTextAreaElement>(null);
-    const message = useMessage(`/nanos/${nano.id}`, newestOwn(chat.entries, chat.queued), () =>
+    const address = `/nanos/${nano.id}`;
+    const message = useMessage(address, newestOwn(chat.entries, chat.queued), () =>
         scroller.current?.scrollTo({ top: scroller.current.scrollHeight }),
     );
 
     function reply(answer: Answered) {
-        message.reply(answer);
+        answerWith(address, answer);
         box.current?.focus();
     }
 

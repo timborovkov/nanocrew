@@ -15,7 +15,7 @@ export default function Loading({ path, nano }: Props) {
     const isChat = /^\/(nanos|groups)\/\d+$/.test(path);
 
     return (
-        <div className="flex h-full animate-in flex-col bg-background duration-150 fade-in">
+        <div className="flex h-full animate-in flex-col bg-background duration-100 fade-in">
             <p role="status" className="sr-only">
                 Loading
             </p>

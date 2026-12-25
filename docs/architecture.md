@@ -201,3 +201,10 @@ A nano uses it too, with `use_desktop`, if its model can see. Here it's the othe
 ## The frontend
 
 Many people open Nanocrew on a plain `http` address at home. Browsers have no clipboard, no `crypto.subtle` and no `randomUUID` there. It's also why going back after someone else logged in is kept apart twice: by `encrypt_history` where the browser can encrypt, and by `lib/goingBack.ts` everywhere else.
+
+A long chat has a lot on it, and some people open it on an old phone. Four things keep that quick:
+
+- React Compiler, set up in `vite.config.ts`, has a component drawn again only when something it uses changed. It leaves out what it can't work with, such as a function that calls itself in a component, and React Doctor reports those. Something new made with every key, like the form from `useMessage`, still draws all that uses it, so give a list only what it needs.
+- Drafts come more often than a slow device can draw them. `lib/feed.ts` shows the newest once per frame, or they would pile up and freeze the page.
+- A browser skips the words of a nano's messages that are far from the screen (`chat.css`). That cuts off what sticks out, so it's only for the words, never for a whole message with its buttons.
+- Not every proxy in front of Nanocrew compresses, so `http/middleware/compression.rs` does. It names the types it's for, because the feed must go out at once, and pictures, sound and backups are packed already.
