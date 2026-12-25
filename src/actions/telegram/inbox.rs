@@ -13,8 +13,8 @@ use super::commands::{self, Command, HELP};
 use super::{bots, replies};
 use crate::actions::messaging::{pick, stops};
 use crate::actions::voice::{self, Unheard, VoiceModel};
-use crate::actions::{runs, uploads};
-use crate::models::{MessageRequest, TelegramAccount, TelegramBot, Trigger, User};
+use crate::actions::{goals, runs, uploads};
+use crate::models::{Goal, GoalStatus, MessageRequest, Nano, TelegramAccount, TelegramBot, Trigger, User};
 use crate::services::hidden::reveal;
 use crate::services::telegram::format::Rich;
 use crate::services::telegram::updates::{Attached, Message, Person, Press, Update, Voice};
@@ -322,7 +322,21 @@ fn brings_files(rows: &[&Row]) -> bool {
 /// What someone wants done instead of telling their nano something. Only what they typed themselves
 /// can be an order.
 fn order<'a>(messages: &[Message], words: &'a str) -> Option<Command<'a>> {
-    Command::read(words).filter(|_| !messages.iter().any(Message::is_forwarded))
+    Command::read(words)
+        .filter(|_| !messages.iter().any(Message::is_forwarded))
+        .filter(|_| to_keep_at(messages, words).is_none())
+}
+
+/// What their nano should go on with until it's done.
+fn to_keep_at<'a>(messages: &[Message], words: &'a str) -> Option<&'a str> {
+    if messages.iter().any(Message::is_forwarded) {
+        return None;
+    }
+
+    match Command::read(words) {
+        Some(Command::Keep(task)) if !task.is_empty() => Some(task),
+        _ => None,
+    }
 }
 
 /// Try again later. After a few times, tell them it didn't work instead of holding up what comes
@@ -408,6 +422,7 @@ async fn wrote(api: &Api, rows: &[&Row], messages: &[Message], sender: &Person) 
 
     match command {
         Some(Command::Stop) => stop(rows, &account).await,
+        Some(Command::Keep(_)) => kept(rows, &account).await,
         Some(command) => {
             db::transaction(async |_tx| {
                 if !mark(rows).await? {
@@ -424,7 +439,9 @@ async fn wrote(api: &Api, rows: &[&Row], messages: &[Message], sender: &Person) 
                         )
                         .await
                     }
-                    Command::Help | Command::Start(_) | Command::Stop => replies::tell(sender.id, HELP).await,
+                    Command::Help | Command::Start(_) | Command::Stop | Command::Keep(_) => {
+                        replies::tell(sender.id, HELP).await
+                    }
                 }
             })
             .await
@@ -432,12 +449,65 @@ async fn wrote(api: &Api, rows: &[&Row], messages: &[Message], sender: &Person) 
         None => {
             let files: Vec<_> = messages.iter().filter_map(Message::file).collect();
 
+            let task = to_keep_at(messages, &words);
+
+            // Each nano keeps at one thing, and that's better said before anything is fetched...
+            if task.is_some()
+                && let Some(nano) = commands::chosen(&account).await?
+                && goals::open(nano.id, &account).await?.is_some()
+            {
+                return db::transaction(async |_tx| {
+                    if mark(rows).await? {
+                        commands::show_kept(&account, &nano, true).await?;
+                    }
+
+                    Ok(())
+                })
+                .await;
+            }
+
+            let how = How {
+                forwarded: is_forwarded,
+                keeps_at: task.is_some(),
+            };
+            let words = task.unwrap_or(&words);
+
             match messages.iter().find_map(Message::voice) {
-                Some(voice) => listen(api, rows, &account, &words, voice, is_forwarded).await,
-                None => deliver(api, rows, &account, &words, &files, is_forwarded).await,
+                Some(voice) => listen(api, rows, &account, words, voice, how).await,
+                None => deliver(api, rows, &account, words, &files, how).await,
             }
         }
     }
+}
+
+/// How a message is meant.
+#[derive(Clone, Copy)]
+struct How {
+    /// Someone else wrote it.
+    forwarded: bool,
+    /// The nano goes on with it until it's done.
+    keeps_at: bool,
+}
+
+/// Say how it's going with what their nano keeps at.
+async fn kept(rows: &[&Row], account: &TelegramAccount) -> laravel::Result<()> {
+    let Some(nano) = commands::chosen(account).await? else {
+        return ask_who(rows, account).await;
+    };
+
+    db::transaction(async |_tx| {
+        if mark(rows).await? && !commands::show_kept(account, &nano, false).await? {
+            let name = reveal(&nano.name);
+            let how = format!(
+                "{name} doesn’t keep at anything for you. Write /keep and a big task, and {name} goes on by itself \
+                 until that’s done."
+            );
+            replies::tell(account.telegram_id, &how).await?;
+        }
+
+        Ok(())
+    })
+    .await
 }
 
 /// The text of all messages that belong together.
@@ -614,7 +684,7 @@ async fn listen(
     account: &TelegramAccount,
     caption: &str,
     voice: &Voice,
-    forwarded: bool,
+    how: How,
 ) -> laravel::Result<()> {
     // Before anyone pays for it...
     if commands::chosen(account).await?.is_none() {
@@ -642,7 +712,7 @@ async fn listen(
         Ok(text) => {
             let words = [caption.trim(), &text].join("\n\n");
 
-            deliver(api, rows, account, words.trim(), &[], forwarded).await
+            deliver(api, rows, account, words.trim(), &[], how).await
         }
         Err(Unheard::Moved(listener)) => ask_to_listen(rows, account, &listener).await,
         Err(Unheard::NotSetUp(reason)) => refuse(rows, account, &reason).await,
@@ -711,7 +781,7 @@ async fn deliver(
     account: &TelegramAccount,
     words: &str,
     files: &[Attached],
-    forwarded: bool,
+    how: How,
 ) -> laravel::Result<()> {
     let Some(nano) = commands::chosen(account).await? else {
         return ask_who(rows, account).await;
@@ -760,7 +830,8 @@ async fn deliver(
         }
 
         let work = runs::Work {
-            forwarded,
+            forwarded: how.forwarded,
+            keeps_at: how.keeps_at,
             ..runs::Work::new(account, Trigger::Message, words)
         };
         let run = runs::save(&nano, &work, &kept).await?;
@@ -770,6 +841,14 @@ async fn deliver(
             telegram_account_id: Some(account.id),
         })
         .await?;
+
+        if how.keeps_at {
+            let name = reveal(&nano.name);
+            let started = format!(
+                "{name} goes on with this until it’s done. Send /keep to see how it’s going, and /stop to pause it."
+            );
+            replies::tell(account.telegram_id, &started).await?;
+        }
 
         Ok(true)
     })
@@ -803,6 +882,7 @@ async fn pressed(api: &Api, rows: &[&Row], press: &Press) -> laravel::Result<()>
         .unwrap_or_default();
     let account = accounts::by_telegram(press.from.id).await?;
     let mut to_start = None;
+    let mut to_change = None;
 
     let answer = db::transaction(async |_tx| {
         if !mark(rows).await? {
@@ -832,6 +912,25 @@ async fn pressed(api: &Api, rows: &[&Row], press: &Press) -> laravel::Result<()>
                 },
                 Err(_) => "",
             },
+            commands::GO_ON | commands::END => match kept_by(&account, value).await? {
+                Some((goal, _)) if action == commands::GO_ON && goal.status == GoalStatus::Active => {
+                    "It’s at it already."
+                }
+                Some((goal, nano)) => {
+                    let name = reveal(&nano.name);
+                    to_change = Some(goal.id);
+
+                    let (said, label) = if action == commands::END {
+                        (format!("{name} ended it. What it made stays."), "Ended")
+                    } else {
+                        (format!("{name} goes on with it."), "Going on")
+                    };
+                    replies::tell(account.telegram_id, &said).await?;
+
+                    label
+                }
+                None => "That’s over already.",
+            },
             "v" => {
                 let user = User::find_or_fail(account.user_id).await?;
                 let is_agreed = voice::agree_from_afar(&user, value).await?;
@@ -856,6 +955,12 @@ async fn pressed(api: &Api, rows: &[&Row], press: &Press) -> laravel::Result<()>
         runs::start(&nano).await?;
     }
 
+    match to_change {
+        Some(goal_id) if action == commands::END => goals::end(goal_id).await?,
+        Some(goal_id) => goals::resume(goal_id).await?,
+        None => {}
+    }
+
     // The button spins until it hears back, but nothing depends on it...
     let _ = api
         .call::<Value>(
@@ -865,6 +970,24 @@ async fn pressed(api: &Api, rows: &[&Row], press: &Press) -> laravel::Result<()>
         .await;
 
     Ok(())
+}
+
+/// Something that a nano still keeps at for this person.
+async fn kept_by(account: &TelegramAccount, id: &str) -> laravel::Result<Option<(Goal, Nano)>> {
+    let Ok(id) = id.parse::<u64>() else {
+        return Ok(None);
+    };
+    let goal = Goal::query()
+        .filter(Goal::id.eq(id))
+        .filter(Goal::user_id.eq(account.user_id))
+        .filter(Goal::status.is_in(GoalStatus::OPEN))
+        .first()
+        .await?;
+    let Some(goal) = goal else {
+        return Ok(None);
+    };
+
+    Ok(pick::usable(account, goal.nano_id).await?.map(|nano| (goal, nano)))
 }
 
 /// Forget updates that Telegram won't send again.
