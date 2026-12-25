@@ -57,17 +57,27 @@ export function placeOf(step: Step, steps: Step[]) {
 
 /** One line of what's left to do, in the sidebar. */
 export interface ToDo {
+    key: 'model' | 'nano' | 'app' | 'phone';
     label: string;
     /** Where that's done, or nothing for what opens right there. */
     href?: string;
 }
 
+/** How many lines there are at first. */
+export const TO_DO = 4;
+
 export function toDo(setup: Setup, isOnPhone: boolean): ToDo[] {
     return [
-        ...(setup.has_model ? [] : [{ label: 'Connect a model', href: stepPath('model') }]),
-        ...(setup.has_nano ? [] : [{ label: 'Hire a nano', href: '/nanos/new' }]),
-        ...(setup.has_app ? [] : [{ label: 'Connect an app', href: stepPath('apps') }]),
-        ...(isOnPhone ? [] : [{ label: 'Put it on your phone' }]),
+        ...(setup.has_model
+            ? []
+            : [{ key: 'model' as const, label: 'Connect a model', href: stepPath('model') }]),
+        ...(setup.has_nano
+            ? []
+            : [{ key: 'nano' as const, label: 'Hire a nano', href: '/nanos/new' }]),
+        ...(setup.has_app
+            ? []
+            : [{ key: 'app' as const, label: 'Connect an app', href: stepPath('apps') }]),
+        ...(isOnPhone ? [] : [{ key: 'phone' as const, label: 'Put it on your phone' }]),
     ];
 }
 

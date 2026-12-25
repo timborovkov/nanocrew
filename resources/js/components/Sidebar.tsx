@@ -4,18 +4,17 @@ import {
     BotIcon,
     ChevronRightIcon,
     ImportIcon,
-    LogOutIcon,
     PinIcon,
     PlugIcon,
     PlusIcon,
     SearchIcon,
-    SettingsIcon,
     SquareKanbanIcon,
     UsersIcon,
 } from 'lucide-react';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 
+import AccountMenu from '@/components/AccountMenu';
 import Face from '@/components/Face';
 import GroupFace from '@/components/groups/GroupFace';
 import { Mark } from '@/components/Logo';
@@ -34,9 +33,6 @@ import { Input } from '@/components/ui/input';
 import SetupList from '@/components/welcome/SetupList';
 import { hasMany, listCrew, nameOf, pinnedOf, withPin } from '@/lib/crew';
 import type { Listed } from '@/lib/crew';
-import { forgetDictation } from '@/lib/dictation';
-import { forgetVoiceChat } from '@/lib/voice-chat';
-import { forgetDrafts } from '@/lib/drafts';
 import { useSidebarFolded } from '@/lib/folding';
 import { inBackground, inTurn, orSay } from '@/lib/saves';
 import { shortTime } from '@/lib/time';
@@ -44,6 +40,9 @@ import type { Archived, SharedProps, Status } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 const iconLink = cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'text-muted-foreground');
+
+const place =
+    'flex items-center gap-2 rounded-lg px-3 py-2 text-body outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-sidebar-accent pointer-coarse:min-h-10';
 
 interface Props {
     /** Where someone is, or already on their way to. */
@@ -92,48 +91,26 @@ export default function Sidebar({ path, className }: Props) {
                 <HideSidebar />
             </header>
             <SpaceMenu />
-            <Link
-                href={`/spaces/${props.space.id}/tasks`}
-                aria-current={path === `/spaces/${props.space.id}/tasks` ? 'page' : undefined}
-                className="mx-2 mb-1 flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 pointer-coarse:min-h-10 text-body outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-sidebar-accent"
-            >
-                <SquareKanbanIcon className="size-4 text-muted-foreground" /> Tasks
-            </Link>
-            {/* A search is only for the space it was typed in... */}
-            <Chats key={props.space.id} path={path} />
-            <SetupList />
-            {/* The list above has it until there's one... */}
-            {props.setup?.has_app !== false && (
+            <div className="mx-2 mb-1 shrink-0">
+                <Link
+                    href={`/spaces/${props.space.id}/tasks`}
+                    aria-current={path === `/spaces/${props.space.id}/tasks` ? 'page' : undefined}
+                    className={place}
+                >
+                    <SquareKanbanIcon className="size-4 text-muted-foreground" /> Tasks
+                </Link>
                 <Link
                     // From a nano's own page, what they connect starts out as only for that one...
                     href={`/settings/connections${nanoId ? `?nano=${nanoId}` : ''}`}
-                    className="mx-3 mt-2 flex shrink-0 items-center gap-2 rounded-lg px-2 py-2 pointer-coarse:min-h-10 text-body outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring"
+                    className={place}
                 >
                     <PlugIcon className="size-4 text-muted-foreground" /> Connect apps
                 </Link>
-            )}
-            <footer className="flex items-center gap-1 px-3 py-2">
-                <span className="min-w-0 flex-1 truncate px-2 text-body-sm text-muted-foreground">
-                    {props.userName}
-                </span>
-                <Link href="/settings" aria-label="Settings" className={iconLink}>
-                    <SettingsIcon />
-                </Link>
-                <Link
-                    href="/logout"
-                    method="post"
-                    as="button"
-                    aria-label="Log out"
-                    onSuccess={() => {
-                        forgetDrafts();
-                        forgetDictation();
-                        forgetVoiceChat();
-                    }}
-                    className={iconLink}
-                >
-                    <LogOutIcon />
-                </Link>
-            </footer>
+            </div>
+            {/* A search is only for the space it was typed in... */}
+            <Chats key={props.space.id} path={path} />
+            <SetupList />
+            <AccountMenu />
         </nav>
     );
 }

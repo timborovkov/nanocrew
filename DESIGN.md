@@ -179,6 +179,8 @@ From 768 px the sidebar folds away, with the button in its top corner. While it'
 
 In the sidebar, what someone pinned is on top, with a little space below it instead of a title. The pin is under the time of its row. From six chats on there's a search, because a field above three rows would only be in the way.
 
+The sidebar's bottom is one row with whoever is logged in, and a menu with their settings and the way out. What's left to set up is a card above it. Places to go to are at the top, never down there.
+
 The settings' groups say who something counts for: you, your nanos, the space or the whole install. Something new goes on a page that's there, or beside one as a section, which is chosen above the column. Only what fits in none gets a tab.
 
 A wide panel (`SidePanel` with `wide`) is for something to read or work on, like an artifact, and takes 55 % of the room beside the sidebar. Its bar has the title and one line under it, a few buttons, and a menu with the rest. On a phone the title comes first, so all but the menu and the way out goes in there.
