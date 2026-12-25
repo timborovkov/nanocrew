@@ -31,6 +31,8 @@ pub struct QueuedMessage {
     pub position: u32,
     /// Why it doesn't go by itself. All that someone queued in a chat is paused at once.
     pub paused: Option<Pause>,
+    /// Why this one couldn't go when its turn came.
+    pub problem: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

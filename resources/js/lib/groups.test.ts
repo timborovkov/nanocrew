@@ -26,7 +26,8 @@ const draft = (text: string, version = 1) => ({
 const member = (id: number, name: string, more: Partial<Seated> = {}): Seated => ({
     id,
     name,
-    color: 'teal',
+    color: '#0d7a64',
+    picture: null,
     glyph: id,
     archived: false,
     working: false,
@@ -78,7 +79,7 @@ const chat = (members: Seated[], lines: Line[] = []): GroupChat => ({
     teamwork: { exchanges: [], waiting_for: [], is_own: false, stuck: null },
     subagents: [],
     asking: null,
-    queue: { is_busy: false, paused: null, messages: [] },
+    queue: { is_busy: false, asker: null, paused: null, problem: null, messages: [] },
     quiet: false,
     pass: 'NO_RESPONSE',
 });

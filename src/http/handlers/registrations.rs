@@ -6,6 +6,7 @@ use laravel::validation::invalid;
 use subtle::ConstantTimeEq;
 
 use crate::actions::spaces::{self, NewAccount};
+use crate::actions::sso;
 use crate::config::services::Registration;
 use crate::http::handlers::nanos;
 use crate::models::User;
@@ -24,13 +25,15 @@ pub struct SignUp {
     pub code: Option<String>,
 }
 
-/// The first person to sign up owns the install. After that, sign-up is off unless enabled.
+/// The first person to sign up owns the install. After that, sign-up is off unless enabled, and also when
+/// single sign-on is the only way in.
 pub async fn is_open() -> laravel::Result<bool> {
-    if laravel::config().section::<Registration>().open {
+    if User::query().count().await? == 0 {
         return Ok(true);
     }
 
-    Ok(User::query().count().await? == 0)
+    // A new account would come with a password, which wouldn't log anyone in...
+    Ok(laravel::config().section::<Registration>().open && sso::required().await?.is_none())
 }
 
 pub async fn create() -> laravel::Result<Page> {

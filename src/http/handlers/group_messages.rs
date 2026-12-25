@@ -1,6 +1,8 @@
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::validation::invalid;
 
+use crate::actions::devices::Login;
 use crate::actions::groups;
 use crate::actions::message_queue::{self, Words};
 use crate::models::{ChatId, Group, GroupPolicy, User};
@@ -22,6 +24,7 @@ pub struct NewGroupMessage {
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     group: Group,
+    session: Session,
     feed: Inject<Feed>,
     Valid(input): Valid<NewGroupMessage>,
 ) -> laravel::Result<Redirect> {
@@ -32,7 +35,7 @@ pub async fn store(
             ..Words::default()
         };
 
-        message_queue::add(ChatId::Group(group.id), &user, &words).await?
+        message_queue::add(ChatId::Group(group.id), &user, &Login::of(&session), &words).await?
     } else {
         groups::post(&group, &user, &input.message, &input.mentions).await?
     };

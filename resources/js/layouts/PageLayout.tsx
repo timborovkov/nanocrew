@@ -5,13 +5,14 @@ import { useNoStrayDrops } from '@/lib/drops';
 import { useFeed } from '@/lib/feed';
 import { useKeyboard } from '@/lib/keyboard';
 import { useLightPrint } from '@/lib/print';
-import { useTheme } from '@/lib/theme';
+import { useBar, useTheme } from '@/lib/theme';
 import { useDetectedTimezone } from '@/lib/timezone';
 
 /** A page a nano made gets the whole screen, without the sidebar. */
 export default function PageLayout({ children }: { children: ReactNode }) {
     useFeed();
     useTheme();
+    useBar();
     useNoStrayDrops();
     useDetectedTimezone();
     useLightPrint();

@@ -1,7 +1,9 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::validation::{InvalidInput, Sometimes};
 
+use crate::actions::devices::Login;
 use crate::actions::skills::{self, Author, Contents, File, Refusal, Saved};
 use crate::actions::spaces;
 use crate::actions::starter_skills;
@@ -79,11 +81,16 @@ pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
+    session: Session,
     Valid(input): Valid<NewSkill>,
 ) -> laravel::Result<Redirect> {
     let contents =
         Contents::read(&input.name, &input.description, &input.steps, files(input.files)).map_err(refused)?;
-    let skill = saved(skills::add(&user, &contents, Author::Owner, input.nano_ids.as_deref(), None).await?)?;
+    let skill = saved(
+        Login::of(&session)
+            .transaction(async || skills::add(&user, &contents, Author::Owner, input.nano_ids.as_deref(), None).await)
+            .await?,
+    )?;
 
     Ok(redirect!(show, &skill))
 }
@@ -105,7 +112,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, skill: Skill) -> lar
 }
 
 /// Rewrite one of your own. One from GitHub stays what it is there.
-pub async fn update(skill: Skill, Valid(input): Valid<EditSkill>) -> laravel::Result<Redirect> {
+pub async fn update(skill: Skill, session: Session, Valid(input): Valid<EditSkill>) -> laravel::Result<Redirect> {
     if skill.repository.is_some() {
         return Err(refuse(
             "steps",
@@ -115,7 +122,11 @@ pub async fn update(skill: Skill, Valid(input): Valid<EditSkill>) -> laravel::Re
 
     let contents =
         Contents::read(&input.name, &input.description, &input.steps, files(input.files)).map_err(refused)?;
-    saved(skills::change(&skill, &input.seen, &contents, Author::Owner, None).await?)?;
+    saved(
+        Login::of(&session)
+            .transaction(async || skills::change(&skill, &input.seen, &contents, Author::Owner, None).await)
+            .await?,
+    )?;
 
     Ok(redirect!(show, &skill))
 }

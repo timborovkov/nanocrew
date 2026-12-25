@@ -5,6 +5,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
+use crate::actions::devices::Login;
 use crate::actions::imports::{self, Outcome, Preview};
 use crate::actions::spaces;
 use crate::models::User;
@@ -76,6 +77,7 @@ pub async fn preview(
 /// Make nanos of what they chose. The page keeps the files, so they're sent and read again.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
+    session: Session,
     Valid(input): Valid<NewImport>,
 ) -> laravel::Result<Json<Outcome>> {
     laravel::abort_unless(spaces::role(&user, input.space_id).await?.is_some(), 404)?;
@@ -99,7 +101,7 @@ pub async fn store(
         invalid!(files => format!("Open all instructions of {} first.", bot.name));
     }
 
-    let outcome = imports::make(&user, input.space_id, found, chosen, input.key).await?;
+    let outcome = imports::make(&user, Login::of(&session), input.space_id, found, chosen, input.key).await?;
 
     Ok(Json(outcome))
 }

@@ -14,6 +14,7 @@ use super::documents::{Count, MAX_BYTES, MAX_VALUES, decode};
 use super::raw::{Bot, Routine, Skill, Start};
 use super::{File, MAX_BOTS, Skipped, Source, TOO_MANY, TOO_SLOW};
 use crate::actions::skill_imports::read_manifest;
+use crate::services::hidden;
 use crate::services::tarball::{self, MAX_PATH};
 use crate::services::zip::{LINK, Zip, is_zip};
 
@@ -69,17 +70,25 @@ const IDENTITY_HINTS: [&str; 6] = [
     "workspace-relative path, http(s) url, or data uri",
 ];
 
-/// How OpenClaw's own headers begin what they say about a file.
-const HEADERS: [&str; 9] = [
-    "agent identity",
-    "agents.",
-    "bootstrap",
-    "dev agent",
-    "durable user preference",
-    "identity",
-    "soul.",
-    "user",
-    "workspace template",
+/// What OpenClaw's own headers say about the files that are opened here, in every published version.
+const HEADERS: [&str; 17] = [
+    "agent identity record",
+    "agents.dev template",
+    "agents.md template",
+    "dev agent agents.md (c-3po)",
+    "dev agent identity (c-3po)",
+    "dev agent soul (c-3po)",
+    "dev agent user profile (c-3po)",
+    "durable user preference and profile directives",
+    "identity template",
+    "identity.dev template",
+    "soul.dev template",
+    "soul.md template",
+    "user profile record",
+    "user template",
+    "user.dev template",
+    "workspace template for agents.md",
+    "workspace template for soul.md",
 ];
 
 /// The fields OpenClaw's own form for an identity has, in any of its versions.
@@ -524,6 +533,11 @@ impl Agent {
         }
 
         folders
+    }
+
+    /// Whether it's in the folder that has what all agents share, and not only one that goes with it.
+    fn is_inside(&self) -> bool {
+        self.folder.starts_with(&self.home)
     }
 
     /// Whether it's the one OpenClaw starts with.
@@ -1159,7 +1173,7 @@ fn without_fields(text: &str) -> &str {
             Some(("title" | "summary", said)) => {
                 let said = said.trim().trim_matches('"').to_lowercase();
 
-                HEADERS.iter().any(|start| said.starts_with(start))
+                HEADERS.contains(&said.as_str())
             }
             Some(("read_when", _)) | None => true,
             Some((name, _)) => name.starts_with([' ', '-']),
@@ -1448,17 +1462,57 @@ fn give_jobs(homes: &Homes, files: &Files, bots: &mut [Bot], values: &mut usize,
                     agent.id.eq_ignore_ascii_case(id) || id == "main" && agent.is_main()
                 };
                 // One that's called "main" is meant, even if an older one is still there...
-                let mains = here.iter().find(|at| is_for(at) && homes.agents[**at].id == "main");
+                // ...and one in OpenClaw's own folder before one that only has the same name somewhere else.
+                here.iter()
+                    .filter(is_for)
+                    .min_by_key(|at| {
+                        let agent = &homes.agents[**at];
 
-                mains.or_else(|| here.iter().find(is_for)).copied()
+                        (!agent.is_inside(), agent.id != "main")
+                    })
+                    .copied()
             })
             .collect();
         let stray = stray(homes, &here, &ids, &whose);
 
-        if let Some((at, id)) = stray.filter(|(_, id)| *id != "main") {
+        if let Some((at, id)) = stray {
             bots[at].to_do.push(format!(
                 "Its routines were for “{id}” there. Check that they’re meant for this one."
             ));
+        }
+
+        // One can be left over from before someone moved their agent, and nothing here says which is still in use...
+        let of_main = ids
+            .iter()
+            .zip(&whose)
+            .find(|(id, _)| *id == "main")
+            .and_then(|(_, at)| *at);
+
+        if let Some(main) = of_main.filter(|at| !homes.agents[*at].is_apart) {
+            let others: Vec<usize> = here
+                .iter()
+                .copied()
+                .filter(|at| homes.agents[*at].is_apart && !whose.contains(&Some(*at)))
+                .filter(|at| stray.is_none_or(|(stray, _)| stray != *at))
+                .collect();
+
+            if !others.is_empty() {
+                bots[main].to_do.push(
+                    "It isn’t clear if the routines for “main” are for this one, or for one that works outside of \
+                     OpenClaw’s own folder. Check where they belong."
+                        .to_owned(),
+                );
+            }
+
+            for at in others {
+                let folder = homes.agents[main].folder.trim_end_matches('/');
+                let is_same = hidden::strip(&bots[main].name).trim() == hidden::strip(&bots[at].name).trim();
+                let name = if is_same { folder } else { &bots[main].name }.to_owned();
+                bots[at].to_do.push(format!(
+                    "It isn’t clear if the routines for “main” are for this one. They come over with “{name}”. Check \
+                     where they belong."
+                ));
+            }
         }
 
         for (job, at) in list.iter().zip(&whose) {

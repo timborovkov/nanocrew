@@ -19,6 +19,22 @@ export interface SharedProps {
     runsInstall: boolean;
 }
 
+/** Someone's own login at the provider this install uses. */
+export interface SsoCard {
+    name: string;
+    /** Whether it's the only way in. */
+    required: boolean;
+    connected: boolean;
+    /** What the provider calls them. */
+    email: string | null;
+}
+
+/** What pages for guests know about single sign-on. */
+export interface SsoOffer {
+    name: string;
+    required: boolean;
+}
+
 export type Place = 'local' | 'railway' | 'e2b' | 'daytona';
 
 /** Everything the backups page shows. */
@@ -205,22 +221,28 @@ export interface SkillBefore {
 
 export type Status = 'ready' | 'working' | 'waiting' | 'takeover';
 
-export type Color = 'orange' | 'teal' | 'blue' | 'amber' | 'pink' | 'green';
+/** How a nano looks. */
+export interface Look {
+    /** Like `#3aa58c`. */
+    color: string;
+    /** Which pattern its face is, while it has no picture. */
+    glyph: number;
+    /** The name of a drawn one, or the key of one someone gave it. */
+    picture: string | null;
+}
 
 /** One nano in the sidebar. */
-export interface Member {
+export interface Member extends Look {
     id: number;
     name: string;
     role: string;
-    color: Color;
-    glyph: number;
     status: Status;
     preview: string;
     at: string | null;
 }
 
 /** The parts of a nano that say who it is. */
-export type Face = Pick<Member, 'id' | 'name' | 'color' | 'glyph'>;
+export type Face = Pick<Member, 'id' | 'name' | keyof Look>;
 
 /** One group in the sidebar. */
 export interface ListedGroup {
@@ -237,7 +259,7 @@ export interface ListedGroup {
 /** One nano set aside. */
 export type Archived = Face;
 
-export interface Nano {
+export interface Nano extends Look {
     id: number;
     name: string;
     role: string;
@@ -245,8 +267,6 @@ export interface Nano {
     job: string;
     /** How other nanos see it, in one line. */
     introduction: string;
-    color: Color;
-    glyph: number;
     /** When it asks first, or null to follow the account. */
     approval_mode: ApprovalMode | null;
     /** What you hear while you're not looking. */
@@ -493,8 +513,12 @@ export interface QueuedMessage {
 export interface Queue {
     /** Whether something is going on that a message could wait for. */
     is_busy: boolean;
+    /** The nano that needs their answer, if that's all a message waits for. */
+    asker: string | null;
     /** Why nothing goes until they say so. */
     paused: 'stopped' | 'failed' | null;
+    /** Why the message whose turn it was couldn't go. */
+    problem: string | null;
     messages: QueuedMessage[];
 }
 
@@ -853,6 +877,7 @@ export type FeedEvent =
     | { type: 'shared_changed' }
     | { type: 'list_changed'; list_id: number }
     | { type: 'page_changed'; page_id: number }
+    | { type: 'tasks_changed'; space_id: number }
     | { type: 'moved' }
     | { type: 'logged_out' }
     | {

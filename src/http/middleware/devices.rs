@@ -11,6 +11,8 @@ use laravel::http::{IntoResponse, Next, Request, Response, StatusCode, middlewar
 use laravel::time::SignedDuration;
 
 use crate::actions::devices::{self, Browser, Came, Login};
+use crate::actions::sso;
+use crate::http::handlers::push_subscriptions;
 use crate::models::User;
 
 /// How long a browser waits before it asks again. It gives up after 20 times, which has to be longer
@@ -88,6 +90,8 @@ pub async fn know_device(auth: Auth<User>, request: Request, next: Next) -> lara
         return Ok(next.run(request).await);
     };
     let browser = Browser::of(&request);
+    let push = push_subscriptions::this_device(&request);
+    let before = devices::current(&session);
     devices::leave_old_session(&session, &browser).await?;
     let was_logged_in = devices::has_login(&session);
     // This also logs in someone whose browser remembers them...
@@ -111,6 +115,15 @@ pub async fn know_device(auth: Auth<User>, request: Request, next: Next) -> lara
         }
     }
 
+    // Or this person came another way, or too long ago...
+    if devices::has_login(&session) && sso::required().await?.is_some() && !devices::is_proved(&session).await? {
+        if let Some(user) = auth.user().await? {
+            devices::leave(&user, &session).await?;
+        }
+
+        auth.logout_current_device().await?;
+    }
+
     let (request, was_cut_off) = match devices::current(&session) {
         Some(_) if !request.method().is_safe() => watch_body(request, Login::of(&session)),
         _ => (request, Arc::default()),
@@ -131,6 +144,15 @@ pub async fn know_device(auth: Auth<User>, request: Request, next: Next) -> lara
             Some(new) => cookie = new,
             None => auth.logout_current_device().await?,
         }
+    }
+
+    devices::save_proof(&session).await?;
+
+    if let Some(push) = push
+        && devices::current(&session).is_some_and(|now| Some(now) != before)
+        && let Some(user) = auth.user().await?
+    {
+        devices::move_push(&session, &user, push).await?;
     }
 
     Ok(match cookie {

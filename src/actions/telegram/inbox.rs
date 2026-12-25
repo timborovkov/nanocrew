@@ -11,8 +11,8 @@ use super::accounts::{self, Linked};
 use super::cards::{self, Pressed};
 use super::commands::{self, Command, HELP};
 use super::{bots, replies};
-use crate::actions::{delegation, runs, uploads};
-use crate::models::{self, MessageRequest, RunStatus, TelegramAccount, TelegramBot, Trigger};
+use crate::actions::{delegation, message_queue, runs, uploads};
+use crate::models::{self, ChatId, MessageRequest, RunStatus, TelegramAccount, TelegramBot, Trigger};
 use crate::services::hidden::reveal;
 use crate::services::telegram::updates::{Attached, Message, Person, Press, Update};
 use crate::services::telegram::{Api, Refusal};
@@ -540,6 +540,10 @@ async fn stop(rows: &[&Row], account: &TelegramAccount) -> laravel::Result<()> {
             } else {
                 " It still waits for your answer about something else."
             });
+        }
+
+        if message_queue::has_any(ChatId::Nano(nano.id), person).await? {
+            answer.push_str(" What you queued in Nanocrew is paused.");
         }
 
         replies::tell(account.telegram_id, &answer).await?;

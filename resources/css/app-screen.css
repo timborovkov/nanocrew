@@ -3,7 +3,7 @@
  * bar at the bottom of a phone, and paints what's behind them.
  */
 @utility app-screen {
-    @apply flex flex-col overflow-hidden;
+    @apply flex flex-col overflow-hidden bg-background;
 
     height: var(--visible);
 }

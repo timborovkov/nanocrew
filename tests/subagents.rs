@@ -1632,7 +1632,8 @@ async fn one_that_finishes_as_it_is_stopped_ends_once(app: Application) -> larav
         let ended = Subagent::find_or_fail(subagent.id).await?;
         let reports = read(&fake.recorded()).matches("Found it.").count();
         match ended.outcome {
-            Some(Outcome::Done) => assert_eq!(reports, 1, "{wait}"),
+            // Stopped with its answer there already, so that counts, but it wakes nobody any more...
+            Some(Outcome::Done) => assert_eq!(reports, usize::from(!ended.quiet), "{wait}"),
             Some(Outcome::Stopped) => assert_eq!(reports, 0, "{wait}"),
             other => panic!("{wait}: {other:?}"),
         }
@@ -1643,6 +1644,30 @@ async fn one_that_finishes_as_it_is_stopped_ends_once(app: Application) -> larav
             .await?;
         assert_eq!(left, 0, "{wait}");
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn one_that_was_done_before_it_could_stop_is_heard_of_later(_app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let fake = NanoAgent::fake().reply_with(|_| "Found it.".to_owned());
+    let mut subagent = subagent(&nano, None).await?;
+    // Its owner pressed Stop, but it had its answer already...
+    update!(subagent { quiet: true }).await?;
+    task(&nano, &subagent, "Look").await?;
+    runs::start(&nano).await?;
+    settle(&nano).await?;
+
+    let ended = Subagent::find_or_fail(subagent.id).await?;
+    assert_eq!((ended.outcome, ended.reported_in), (Some(Outcome::Done), None));
+    assert_eq!(ended.result.as_deref(), Some("Found it."));
+    assert_eq!(read(&fake.recorded()), "");
+
+    let next = message(&nano, "And?").await?;
+    settle(&nano).await?;
+
+    assert_eq!(Subagent::find_or_fail(subagent.id).await?.reported_in, Some(next.id));
 
     Ok(())
 }

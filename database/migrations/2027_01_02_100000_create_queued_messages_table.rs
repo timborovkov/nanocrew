@@ -18,6 +18,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                 .null_on_delete();
             table.integer("position");
             table.string("paused").nullable();
+            table.text("problem").nullable();
             table.timestamps();
             table.index(["nano_id"]);
             table.index(["group_id"]);

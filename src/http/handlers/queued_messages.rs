@@ -1,6 +1,8 @@
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::validation::invalid;
 
+use crate::actions::devices::Login;
 use crate::actions::message_queue;
 use crate::models::{QueuedMessage, QueuedMessagePolicy, User};
 
@@ -13,6 +15,7 @@ pub struct EditQueuedMessage {
 
 pub async fn update(
     queued_message: QueuedMessage,
+    session: Session,
     Valid(input): Valid<EditQueuedMessage>,
 ) -> laravel::Result<Redirect> {
     let text = input.message.unwrap_or_default();
@@ -21,7 +24,7 @@ pub async fn update(
         invalid!("message" => "Write something, or delete the message.");
     }
 
-    message_queue::change(&queued_message, &text).await?;
+    message_queue::change(&queued_message, &Login::of(&session), &text).await?;
 
     Ok(Redirect::back())
 }

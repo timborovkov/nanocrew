@@ -27,6 +27,17 @@ export default function Files({ files, own = false }: Props) {
 }
 
 function File({ name, size, image, href }: SentFile) {
+    // Still on its way, so there's nothing to open yet...
+    if (href === '') {
+        return (
+            <span className="flex items-center gap-2 rounded-2xl bg-chat-user px-3 py-2 text-body text-chat-user-foreground">
+                <PaperclipIcon className="size-4 shrink-0" />
+                <span className="truncate">{name}</span>
+                <span className="shrink-0">{fileSize(size)}</span>
+            </span>
+        );
+    }
+
     if (!href) {
         return (
             <span className="flex items-center gap-2 rounded-2xl bg-chat-nano px-3 py-2 text-body text-muted-foreground">

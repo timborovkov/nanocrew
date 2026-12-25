@@ -1,8 +1,10 @@
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::validation::{InvalidInput, Sometimes, invalid};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::actions::devices::Login;
 use crate::actions::routine_runs;
 use crate::actions::routines::{self, Author, Change, MAX_ROUTINES, Saved};
 use crate::models::{GithubEvent, Nano, NanoPolicy, Routine, RoutinePolicy, User, Whens};
@@ -40,27 +42,27 @@ pub struct EditRoutine {
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     nano: Nano,
+    session: Session,
     Valid(input): Valid<NewRoutine>,
 ) -> laravel::Result<Redirect> {
-    let saved = routines::add(
-        &nano,
-        &user,
-        &input.name,
-        &input.instruction,
-        schedules(&input.when)?,
-        Author::Owner,
-    )
-    .await?;
+    let when = schedules(&input.when)?;
+    let saved = Login::of(&session)
+        .transaction(async || {
+            let saved = routines::add(&nano, &user, &input.name, &input.instruction, when, Author::Owner).await?;
 
-    // A nano can't choose this, so it isn't part of adding one...
-    if let (Saved::Done(routine), Some(true)) = (&saved, input.to_telegram) {
-        let change = Change {
-            to_telegram: Some(true),
-            ..Change::default()
-        };
+            // A nano can't choose this, so it isn't part of adding one...
+            if let (Saved::Done(routine), Some(true)) = (&saved, input.to_telegram) {
+                let change = Change {
+                    to_telegram: Some(true),
+                    ..Change::default()
+                };
 
-        return reply(routines::change(routine, &user, &change, Author::Owner).await?);
-    }
+                return routines::change(routine, &user, &change, Author::Owner).await;
+            }
+
+            Ok(saved)
+        })
+        .await?;
 
     reply(saved)
 }
@@ -68,6 +70,7 @@ pub async fn store(
 pub async fn update(
     Authenticated(user): Authenticated<User>,
     routine: Routine,
+    session: Session,
     Valid(input): Valid<EditRoutine>,
 ) -> laravel::Result<Redirect> {
     let change = Change {
@@ -86,7 +89,11 @@ pub async fn update(
         user.authorize(RoutinePolicy::work, &routine).await?;
     }
 
-    reply(routines::change(&routine, &user, &change, Author::Owner).await?)
+    reply(
+        Login::of(&session)
+            .transaction(async || routines::change(&routine, &user, &change, Author::Owner).await)
+            .await?,
+    )
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, routine: Routine) -> laravel::Result<Redirect> {

@@ -9,8 +9,10 @@ import type { QueuedMessage } from '@/lib/types';
 interface Props {
     message: QueuedMessage;
     text: string;
-    /** Whether it was sent meanwhile, so it's too late for a change. */
+    /** Whether it was sent or deleted meanwhile, so it's too late for a change. */
     isGone: boolean;
+    /** Whether they just chose to edit it. */
+    focuses: boolean;
     onText: (text: string) => void;
     onProblem: (problem: string | undefined) => void;
     onClose: () => void;
@@ -23,6 +25,7 @@ export default function QueuedEditor({
     message,
     text,
     isGone,
+    focuses,
     onText,
     onProblem,
     onClose,
@@ -32,8 +35,11 @@ export default function QueuedEditor({
     const files = filesOf(message);
     const isEmpty = text.trim() === '' && !files;
 
-    // They just chose to edit it...
-    useEffect(() => box.current?.focus(), []);
+    useEffect(() => {
+        if (focuses) {
+            box.current?.focus();
+        }
+    }, [focuses]);
 
     function save() {
         if (isGone) {
@@ -82,7 +88,7 @@ export default function QueuedEditor({
                         role="alert"
                         className="min-w-0 flex-1 text-body-sm text-muted-foreground max-sm:basis-full"
                     >
-                        Its turn came before you saved this.
+                        It isn’t queued any more.
                     </p>
                 ) : (
                     <span className="flex min-w-0 flex-1 items-center gap-1 text-body-sm text-muted-foreground">

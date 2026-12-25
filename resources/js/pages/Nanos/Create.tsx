@@ -3,14 +3,15 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 
 import Field from '@/components/Field';
-import Glyph from '@/components/Glyph';
+import Face from '@/components/Face';
 import LookPicker from '@/components/LookPicker';
 import PageHeader from '@/components/PageHeader';
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { Input } from '@/components/ui/input';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Textarea } from '@/components/ui/textarea';
+import { tint } from '@/lib/colors';
+import { shrink } from '@/lib/files';
 import { STARTERS, switchStarter } from '@/lib/starters';
 import type { Profile } from '@/lib/starters';
 import type { SharedProps } from '@/lib/types';
@@ -18,21 +19,35 @@ import type { SharedProps } from '@/lib/types';
 export default function Create() {
     const [starter, setStarter] = useState<Profile>(STARTERS[0]);
     const { space } = usePage<SharedProps>().props;
-    const { data, setData, post, transform, processing, errors } = useForm<Profile>(STARTERS[0]);
+    const { data, setData, post, transform, processing, errors } = useForm<
+        Profile & { photo?: File }
+    >(STARTERS[0]);
+    const [photo, setPhoto] = useState<{ file: File; address: string }>();
 
     function pick(next: Profile) {
         setData(switchStarter(data, starter, next));
         setStarter(next);
     }
 
+    function setPhotoFile(file: File) {
+        setPhoto({ file, address: URL.createObjectURL(file) });
+    }
+
     function create(event: FormEvent) {
         event.preventDefault();
-        transform((profile) => ({ ...profile, space_id: space.id }));
+        transform((profile) => ({
+            ...profile,
+            space_id: space.id,
+            ...(photo && { photo: photo.file }),
+        }));
         post('/nanos');
     }
 
     return (
-        <div className="flex h-full flex-col">
+        <div
+            style={tint(data.color)}
+            className="tinted flex h-full flex-col bg-background transition-colors duration-300"
+        >
             <Head title="New nano" />
             <PageHeader>
                 <h1 className="flex-1 text-heading3 font-medium">New nano</h1>
@@ -59,31 +74,26 @@ export default function Create() {
                                         checked={option === starter}
                                         onChange={() => pick(option)}
                                     />
-                                    <Glyph
-                                        seed={option.glyph}
-                                        color={option.color}
-                                        className="size-8"
-                                    />
+                                    <Face nano={option} className="size-11" />
                                     {option.role || 'Blank'}
                                 </label>
                             ))}
                         </div>
                     </fieldset>
-                    <Popover>
-                        <PopoverTrigger
-                            aria-label="Change look"
-                            className="mx-auto block rounded-2xl p-2 outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50"
-                        >
-                            <Glyph seed={data.glyph} color={data.color} className="size-19" />
-                        </PopoverTrigger>
-                        <PopoverContent>
-                            <LookPicker
-                                color={data.color}
-                                glyph={data.glyph}
-                                onPick={(look) => setData({ ...data, ...look })}
-                            />
-                        </PopoverContent>
-                    </Popover>
+                    <LookPicker
+                        look={data}
+                        photo={photo?.address}
+                        problem={errors.photo}
+                        onPick={(look) => {
+                            // Only another picture takes the place of their own...
+                            if ('picture' in look) {
+                                setPhoto(undefined);
+                            }
+
+                            setData({ ...data, ...look });
+                        }}
+                        onPhoto={(file) => void shrink(file).then(setPhotoFile)}
+                    />
                     <Field label="Name" error={errors.name}>
                         {(control) => (
                             <Input

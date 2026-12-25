@@ -1,32 +1,33 @@
 /*
  * Every raw value the interface uses. Components only see the names, which app.css hands to Tailwind.
- * Warm greys, led by the orange of the first nano. Text on any surface here keeps 4.5:1.
+ * Plain greys, with black for the main button. What belongs to a nano is `tinted` in its own colour,
+ * further down. Text on any surface here keeps 4.5:1.
  */
 :root {
     color-scheme: light;
 
-    --background: oklch(0.993 0.003 75);
-    --foreground: oklch(0.22 0.014 50);
-    --card: oklch(0.972 0.006 70);
+    --background: #ffffff;
+    --foreground: #15171a;
+    --card: #f6f7f9;
     --card-foreground: var(--foreground);
-    --popover: oklch(1 0 0);
+    --popover: #ffffff;
     --popover-foreground: var(--foreground);
     --dialog: var(--popover);
-    --overlay: oklch(0.22 0.014 50 / 30%);
+    --overlay: rgb(21 23 26 / 32%);
 
-    --primary: oklch(0.55 0.165 38);
-    --primary-foreground: oklch(0.993 0.003 75);
-    --secondary: oklch(0.91 0.007 62);
+    --primary: #15171a;
+    --primary-foreground: #ffffff;
+    --secondary: #e6e8ec;
     --secondary-foreground: var(--foreground);
-    --muted: oklch(0.952 0.005 67);
-    --muted-foreground: oklch(0.485 0.018 55);
-    --faint-foreground: oklch(0.505 0.018 55);
-    --accent: oklch(0.938 0.007 62);
+    --muted: #f0f1f4;
+    --muted-foreground: #565c65;
+    --faint-foreground: #5c626b;
+    --accent: #eaecef;
     --accent-foreground: var(--foreground);
 
-    --chat-user: oklch(0.235 0.008 50);
-    --chat-user-foreground: oklch(0.985 0.003 75);
-    --chat-nano: oklch(0.938 0.004 70);
+    --chat-user: #23262b;
+    --chat-user-foreground: #ffffff;
+    --chat-nano: #eff1f4;
 
     --code-comment: oklch(0.49 0.014 55);
     --code-keyword: oklch(0.46 0.13 345);
@@ -37,13 +38,14 @@
     --code-attribute: oklch(0.45 0.09 300);
     --code-removed: var(--destructive);
 
-    /* The same two as in resources/brand. */
-    --logo: #d4532a;
+    /* Under the logos of other apps, which are drawn for white. The same in both themes. */
+    --logo-tile: #ffffff;
 
-    --link: oklch(0.5 0.15 38);
+    --link: #3451c6;
     --destructive: oklch(0.465 0.185 18);
     --warning: oklch(0.495 0.105 75);
     --status-working: oklch(0.475 0.085 172);
+    --status-review: oklch(0.52 0.13 262);
 
     /* A chart's series, in an order that people with a colour deficiency can tell apart. */
     --series-1: #257de0;
@@ -53,18 +55,21 @@
     --series-5: #ee7fac;
     --series-6: #008a17;
 
-    --border: oklch(0.9 0.01 65);
-    --input: oklch(0.83 0.014 60);
-    --ring: oklch(0.6 0.168 40);
+    --border: #e2e4e8;
+    --input: #c9cdd4;
+    --ring: #6f7783;
 
-    --sidebar: oklch(0.975 0.004 70);
+    --sidebar: #f4f5f7;
     --sidebar-foreground: var(--foreground);
-    --sidebar-accent: oklch(0.928 0.006 65);
+    --sidebar-accent: #e4e6ea;
     --sidebar-accent-foreground: var(--foreground);
     --sidebar-border: var(--border);
 
-    /* Squarer than most, like the nanos' faces. */
-    --radius: 0.5rem;
+    /* Things settle into place, and go a little past it first. */
+    --spring: linear(0, 0.18 6%, 0.62 17%, 0.9 28%, 1.02 38%, 1.035 46%, 1.01 62%, 1);
+    --glide: cubic-bezier(0.22, 1, 0.36, 1);
+
+    --radius: 0.625rem;
 
     /* What a notch, the bar at the bottom of a phone, and its keyboard take. */
     --safe-top: env(safe-area-inset-top, 0px);
@@ -82,23 +87,23 @@
 [data-theme='dark'] {
     color-scheme: dark;
 
-    --background: oklch(0.175 0.007 50);
-    --foreground: oklch(0.945 0.008 70);
-    --card: oklch(0.212 0.009 50);
-    --popover: oklch(0.235 0.01 50);
-    --overlay: oklch(0.1 0.005 50 / 60%);
+    --background: #0f1012;
+    --foreground: #f1f2f4;
+    --card: #17191c;
+    --popover: #1d1f23;
+    --overlay: rgb(0 0 0 / 60%);
 
-    --primary: oklch(0.71 0.15 42);
-    --primary-foreground: oklch(0.19 0.03 40);
-    --secondary: oklch(0.3 0.008 50);
-    --muted: oklch(0.255 0.007 50);
-    --muted-foreground: oklch(0.735 0.015 65);
-    --faint-foreground: oklch(0.69 0.015 60);
-    --accent: oklch(0.295 0.008 50);
+    --primary: #f1f2f4;
+    --primary-foreground: #15171a;
+    --secondary: #2b2e34;
+    --muted: #212428;
+    --muted-foreground: #a7adb6;
+    --faint-foreground: #9ca2ac;
+    --accent: #282b30;
 
-    --chat-user: oklch(0.42 0.008 50);
-    --chat-user-foreground: oklch(0.985 0.003 75);
-    --chat-nano: oklch(0.265 0.006 50);
+    --chat-user: #3e434c;
+    --chat-user-foreground: #ffffff;
+    --chat-nano: #22252a;
 
     --code-comment: oklch(0.71 0.014 60);
     --code-keyword: oklch(0.79 0.1 345);
@@ -108,12 +113,11 @@
     --code-type: oklch(0.81 0.07 200);
     --code-attribute: oklch(0.8 0.075 300);
 
-    --logo: #ee7549;
-
-    --link: oklch(0.77 0.125 45);
+    --link: #a3b4ff;
     --destructive: oklch(0.755 0.135 18);
     --warning: oklch(0.8 0.125 78);
     --status-working: oklch(0.77 0.1 172);
+    --status-review: oklch(0.76 0.1 262);
 
     --series-1: #338ced;
     --series-2: #e76624;
@@ -122,12 +126,91 @@
     --series-5: #e24d8b;
     --series-6: #0aac23;
 
-    --border: oklch(0.31 0.013 50);
-    --input: oklch(0.4 0.017 50);
-    --ring: oklch(0.68 0.16 42);
+    --border: #2a2d32;
+    --input: #40454d;
+    --ring: #8b93a0;
 
-    --sidebar: oklch(0.2 0.009 50);
-    --sidebar-accent: oklch(0.285 0.008 50);
+    --sidebar: #16181b;
+    --sidebar-accent: #272a2f;
+}
+
+/*
+ * Everything that belongs to one nano, in its own colour. `tint` in lib/colors.ts gives the two shades,
+ * which are equally light for every colour, so text keeps its 4.5:1 whichever someone picked.
+ * They're mixed in sRGB, because a mix in OKLab can be bluer than a screen can show, and Chromium draws
+ * that yellow while it fades.
+ */
+.tinted {
+    --background: color-mix(in srgb, var(--lite) 13%, light-dark(#ffffff, #101113));
+    --card: color-mix(in srgb, var(--lite) 5%, light-dark(#ffffff, #1b1d21));
+    --secondary: color-mix(in srgb, var(--lite) 36%, light-dark(#ffffff, #1b1d21));
+    --muted: color-mix(in srgb, var(--lite) 24%, light-dark(#ffffff, #1b1d21));
+    --muted-foreground: light-dark(#474c54, #b9bec6);
+    --faint-foreground: light-dark(#4c515a, #b1b7bf);
+    --accent: color-mix(in srgb, var(--lite) 30%, light-dark(#ffffff, #1b1d21));
+    --chat-user: color-mix(in srgb, var(--lite) 58%, light-dark(#ffffff, #0b0c0e));
+    --chat-user-foreground: light-dark(#15171a, #ffffff);
+    --chat-nano: light-dark(#ffffff, color-mix(in srgb, var(--lite) 13%, #1b1d21));
+    --code-comment: light-dark(#5a5f68, #a7adb6);
+    --link: light-dark(#2f49b8, #b4c2ff);
+    --warning: light-dark(oklch(0.44 0.1 70), oklch(0.85 0.12 82));
+    --destructive: light-dark(oklch(0.44 0.18 18), oklch(0.8 0.11 18));
+    --status-working: light-dark(oklch(0.42 0.08 172), oklch(0.83 0.1 172));
+    --border: color-mix(in srgb, var(--lite) 34%, light-dark(#ffffff, #1b1d21));
+    --input: color-mix(in srgb, var(--lite) 55%, light-dark(#d6d9de, #1b1d21));
+    --ring: light-dark(var(--deep), var(--lite));
+    --sidebar: color-mix(in srgb, var(--lite) 25%, light-dark(#ffffff, #15161a));
+    --sidebar-accent: color-mix(in srgb, var(--lite) 46%, light-dark(#ffffff, #15161a));
+    --sidebar-border: transparent;
+}
+
+/* Dark takes less of it, or the screen turns to mud. */
+[data-theme='dark'] .tinted {
+    --background: color-mix(in srgb, var(--lite) 7%, #0f1012);
+    --chat-user: color-mix(in srgb, var(--deep) 92%, #ffffff);
+    --chat-nano: color-mix(in srgb, var(--lite) 14%, #17191c);
+    --card: color-mix(in srgb, var(--lite) 10%, #17191c);
+    --accent: color-mix(in srgb, var(--lite) 20%, #17191c);
+    --muted: color-mix(in srgb, var(--lite) 16%, #17191c);
+    --secondary: color-mix(in srgb, var(--lite) 24%, #17191c);
+    --border: color-mix(in srgb, var(--lite) 20%, #17191c);
+    --input: color-mix(in srgb, var(--lite) 36%, #17191c);
+    --sidebar: color-mix(in srgb, var(--lite) 12%, #111215);
+    --sidebar-accent: color-mix(in srgb, var(--lite) 26%, #111215);
+}
+
+/* What one nano of several said, where the rest belongs to nobody. */
+.tinted-words {
+    --chat-nano: color-mix(in srgb, var(--lite) 26%, #ffffff);
+}
+
+/* With more of it, the quieter words in a bubble would be hard to read. */
+[data-theme='dark'] .tinted-words {
+    --chat-nano: color-mix(in srgb, var(--lite) 18%, #1b1d21);
+}
+
+/* Every hue there is, for picking one. The same as `colorAt` in lib/colors.ts. */
+.color-hues {
+    background:
+        linear-gradient(transparent, hsl(0 0% 52%)),
+        linear-gradient(
+            to right,
+            hsl(0 100% 52%),
+            hsl(60 100% 52%),
+            hsl(120 100% 52%),
+            hsl(180 100% 52%),
+            hsl(240 100% 52%),
+            hsl(300 100% 52%),
+            hsl(360 100% 52%)
+        );
+}
+
+/* A nano's face is the same in both themes. */
+.face {
+    --face-ground: color-mix(in srgb, var(--lite) 72%, #ffffff);
+    --face-light: color-mix(in srgb, var(--lite) 8%, #ffffff);
+    --face-deep: var(--deep);
+    --face-ink: color-mix(in srgb, var(--deep) 32%, #101114);
 }
 
 @theme {

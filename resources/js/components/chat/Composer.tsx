@@ -58,17 +58,16 @@ export default function Composer({
             onSubmit={(event) => {
                 event.preventDefault();
                 send();
+
+                if (canQueue) {
+                    box.current?.focus();
+                }
             }}
         >
             <Problem text={problem} className="mb-2" />
-            {sending && (
-                <p
-                    role="status"
-                    className="mb-2 animate-in truncate text-body-sm text-muted-foreground delay-500 fill-mode-backwards fade-in"
-                >
-                    Sending {sending}
-                </p>
-            )}
+            <p role="status" className="sr-only">
+                {sending && `Sending ${sending}`}
+            </p>
             {mention.isOpen ? (
                 <MentionList {...mention.list} />
             ) : skills.isOpen ? (
@@ -134,8 +133,18 @@ export default function Composer({
                         )}
                     />
                     <div className="ml-auto flex gap-1">
-                        {working && <StopButton name={name} chat={chat} />}
-                        <SendButtons message={message} working={working} canQueue={canQueue} />
+                        {working && (
+                            // On a phone it makes room for the words beside it...
+                            <div className={cn(canQueue && !message.isEmpty && 'max-sm:hidden')}>
+                                <StopButton name={name} chat={chat} />
+                            </div>
+                        )}
+                        <SendButtons
+                            message={message}
+                            working={working}
+                            canQueue={canQueue}
+                            onSend={() => box.current?.focus()}
+                        />
                     </div>
                 </div>
             </div>

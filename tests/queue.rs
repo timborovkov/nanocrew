@@ -10,7 +10,7 @@ use app::models::{
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{join, space_of};
+use app::testing::{ended_login, join, login, space_of};
 use futures_util::TryStreamExt;
 use laravel::ai::{Agent, Reply};
 use laravel::db;
@@ -171,7 +171,7 @@ async fn queued_messages_each_get_a_turn_of_their_own(app: Application) -> larav
     let after = chat(&nano, &user).await?;
     assert_eq!(
         after["queue"],
-        json!({ "is_busy": false, "paused": null, "messages": [] })
+        json!({ "is_busy": false, "asker": null, "paused": null, "problem": null, "messages": [] })
     );
 
     Ok(())
@@ -272,6 +272,77 @@ async fn a_turn_that_fails_holds_the_rest(app: Application) -> laravel::Result<(
     let held = chat(&nano, &user).await?;
     assert_eq!(texts(&held["queue"]), ["Second"]);
     assert_eq!(held["queue"]["paused"], "failed");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_message_that_cannot_go_says_why(app: Application) -> laravel::Result<()> {
+    let crew = crew().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let _fake = NanoAgent::fake()
+        .script([lists_files(), Reply::text("Looked.")])
+        .prevent_stray_prompts();
+
+    crew.say(&app, "@Scout look around", false).await;
+    crew.working().await?;
+    crew.say(&app, "@Pip your turn", true).await;
+    let mut pip = Nano::find_or_fail(crew.pip.id).await?;
+    update!(pip {
+        archived_at: Some(laravel::now())
+    })
+    .await?;
+    sandbox.finish_command();
+    settle().await?;
+
+    // And again after it was told to go on...
+    for _ in 0..2 {
+        let queue = crew.queue().await?;
+        assert_eq!(queue["paused"], "failed");
+        assert_eq!(queue["problem"], "Pip is archived, so it can't answer.");
+        post(&app, &crew.user, &format!("/groups/{}/queue", crew.group.id)).await;
+    }
+
+    // What it says now may be for someone else...
+    app.patch(format!("/queued-messages/{}", id("@Pip your turn").await?))
+        .acting_as(&crew.user)
+        .json(json!({ "message": "@Scout your turn" }))
+        .await
+        .assert_redirect();
+    assert_eq!(crew.queue().await?["problem"], Value::Null);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_error_holds_only_the_queue_of_whose_message_it_was(app: Application) -> laravel::Result<()> {
+    let (ann, nano) = nano().await?;
+    let ben = User::factory().create().await?;
+    join(&ben, nano.space_id).await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let _fake = NanoAgent::fake()
+        .script([lists_files(), Reply::text("Looked.")])
+        .reply("Done.")
+        .prevent_stray_prompts();
+
+    start_command(&nano, &ann).await?;
+    queue(&app, &nano, &ann, "Broken").await;
+    queue(&app, &nano, &ben, "Fine").await;
+    db::query!(
+        "CREATE TRIGGER broken BEFORE INSERT ON runs WHEN NEW.prompt = 'Broken' \
+         BEGIN SELECT RAISE(ABORT, 'broken'); END"
+    )
+    .statement()
+    .await?;
+    sandbox.finish_command();
+    answered(&["Fine"]).await?;
+    settle().await?;
+
+    let queue = chat(&nano, &ann).await?["queue"].clone();
+    assert_eq!(texts(&queue), ["Broken"]);
+    assert_eq!(queue["paused"], "failed");
+    assert_eq!(queue["problem"], "A message couldn't be sent. Resume to try again.");
+    assert_eq!(waiting(&nano, &ben).await?, Vec::<String>::new());
 
     Ok(())
 }
@@ -387,10 +458,43 @@ async fn a_message_that_has_gone_cannot_be_changed(app: Application) -> laravel:
     .await?;
     QueuedMessage::query().delete().await?;
 
-    assert!(message_queue::change(&gone, "After").await.is_err());
+    assert!(message_queue::change(&gone, &login(), "After").await.is_err());
     assert!(message_queue::delete(&gone).await.is_err());
     assert!(message_queue::place(&gone, None).await.is_err());
-    assert!(message_queue::send(&gone).await.is_err());
+    assert!(message_queue::send(&gone, &login()).await.is_err());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nothing_goes_out_for_someone_who_was_logged_out(_app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    let _fake = NanoAgent::fake().prevent_stray_prompts();
+    let queued = create!(QueuedMessage {
+        nano_id: Some(nano.id),
+        user_id: user.id,
+        text: "Before",
+        files: Vec::new(),
+        mentions: Vec::<u64>::new(),
+        position: 0_u32,
+        paused: Some(Pause::Stopped),
+    })
+    .await?;
+    let words = message_queue::Words {
+        text: "Late",
+        ..message_queue::Words::default()
+    };
+    let (chat, ended) = (ChatId::Nano(nano.id), ended_login());
+
+    assert!(message_queue::add(chat, &user, &ended, &words).await.is_err());
+    assert!(message_queue::change(&queued, &ended, "After").await.is_err());
+    assert!(message_queue::send(&queued, &ended).await.is_err());
+    assert!(message_queue::resume(chat, &user, &ended).await.is_err());
+
+    assert_eq!(QueuedMessage::query().count().await?, 1);
+    let same = QueuedMessage::find_or_fail(queued.id).await?;
+    assert_eq!((same.text.as_str(), same.paused), ("Before", Some(Pause::Stopped)));
+    assert_eq!(Run::query().count().await?, 0);
 
     Ok(())
 }
@@ -676,7 +780,11 @@ async fn whoever_leaves_takes_their_queue_along(app: Application) -> laravel::Re
         text: "Late",
         ..message_queue::Words::default()
     };
-    assert!(message_queue::add(ChatId::Nano(nano.id), &ben, &words).await.is_err());
+    assert!(
+        message_queue::add(ChatId::Nano(nano.id), &ben, &login(), &words)
+            .await
+            .is_err()
+    );
 
     sandbox.finish_command();
     settle().await?;
@@ -733,6 +841,7 @@ async fn a_question_to_its_writer_keeps_the_queue_waiting(app: Application) -> l
     let anns = chat(&nano, &ann).await?["queue"].clone();
     assert_eq!(texts(&anns), ["Ann's"]);
     assert_eq!(anns["is_busy"], true);
+    assert_eq!(anns["asker"], nano.name.as_str());
 
     // Her answer may take days, so nobody else waits for it...
     assert_eq!(chat(&nano, &ben).await?["queue"]["is_busy"], false);
@@ -1171,7 +1280,11 @@ async fn work_that_is_not_theirs_does_not_hold_a_queue(app: Application) -> lara
     let _fake = NanoAgent::fake().script([lists_files()]);
 
     start_command(&nano, &user).await?;
-    assert!(message_queue::add(ChatId::Nano(nano.id), &user, &words).await?.is_ok());
+    assert!(
+        message_queue::add(ChatId::Nano(nano.id), &user, &login(), &words)
+            .await?
+            .is_ok()
+    );
 
     let run = Run::query().first_or_fail().await?;
     let mut routine = run.clone();

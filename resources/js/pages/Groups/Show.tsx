@@ -9,6 +9,7 @@ import GroupSettings from '@/components/groups/GroupSettings';
 import SentTo from '@/components/groups/SentTo';
 import SubagentPanel from '@/components/chat/SubagentPanel';
 import SidePanel from '@/components/SidePanel';
+import { newestOwn } from '@/lib/chat';
 import { goesTo, isBusy } from '@/lib/groups';
 import { useMessage } from '@/lib/message';
 import { useWatching } from '@/lib/watching';
@@ -77,7 +78,7 @@ function Chat({ group, chat, services, settingsOpen, onToggleSettings }: ChatPro
     const scroller = useRef<HTMLDivElement>(null);
     const address = `/groups/${group.id}`;
     const box = useRef<HTMLTextAreaElement>(null);
-    const message = useMessage(address, () =>
+    const message = useMessage(address, newestOwn(chat.lines), () =>
         scroller.current?.scrollTo({ top: scroller.current.scrollHeight }),
     );
     const recipients = goesTo(message.text, message.picked, chat);
@@ -94,7 +95,13 @@ function Chat({ group, chat, services, settingsOpen, onToggleSettings }: ChatPro
                 settingsOpen={settingsOpen}
                 onToggleSettings={onToggleSettings}
             />
-            <GroupConversation group={group} chat={chat} services={services} scroller={scroller} />
+            <GroupConversation
+                group={group}
+                chat={chat}
+                services={services}
+                scroller={scroller}
+                outgoing={message.outgoing}
+            />
             <MessageQueue
                 chat={address}
                 who="everyone"

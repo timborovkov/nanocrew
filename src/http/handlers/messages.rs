@@ -1,7 +1,9 @@
 use laravel::http::UploadedFile;
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::validation::invalid;
 
+use crate::actions::devices::Login;
 use crate::actions::message_queue::{self, Words};
 use crate::actions::{replies, runs, uploads};
 use crate::models::{ChatId, Nano, NanoPolicy, Trigger, User};
@@ -30,6 +32,7 @@ pub struct NewMessage {
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     nano: Nano,
+    session: Session,
     Valid(input): Valid<NewMessage>,
 ) -> laravel::Result<Redirect> {
     if !uploads::fit(&nano, &input.files).await? {
@@ -54,7 +57,7 @@ pub async fn store(
             ..Words::default()
         };
 
-        if let Err(refusal) = message_queue::add(ChatId::Nano(nano.id), &user, &words).await? {
+        if let Err(refusal) = message_queue::add(ChatId::Nano(nano.id), &user, &Login::of(&session), &words).await? {
             invalid!("message" => refusal);
         }
     } else if let Some(original) = original {

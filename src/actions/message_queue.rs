@@ -10,6 +10,7 @@ use laravel::http::UploadedFile;
 use laravel::model::create;
 use serde::Serialize;
 
+use crate::actions::devices::Login;
 use crate::actions::groups::Refusal;
 use crate::actions::replies::{self, Quote};
 use crate::actions::runs::Work;
@@ -25,7 +26,11 @@ const MAX_QUEUED: usize = 20;
 pub struct Queue {
     /// Whether something is going on that a message would wait for.
     is_busy: bool,
+    /// The nano that needs their answer, if everything here waits for that.
+    asker: Option<String>,
     paused: Option<Pause>,
+    /// Why the message whose turn it was couldn't go.
+    problem: Option<String>,
     messages: Vec<Waiting>,
 }
 
@@ -68,9 +73,16 @@ pub async fn load(chat: ChatId, viewer: impl Into<Person>) -> laravel::Result<Qu
         _ => Default::default(),
     };
 
+    let hold = hold(chat, viewer).await?;
+
     Ok(Queue {
-        is_busy: is_busy(chat, viewer).await?,
+        is_busy: hold != Hold::Nothing,
+        asker: match hold {
+            Hold::Answer(nano_id) => Some(Nano::find_or_fail(nano_id).await?.name),
+            _ => None,
+        },
         paused: queued.first().and_then(|message| message.paused),
+        problem: queued.iter().find_map(|message| message.problem.clone()),
         messages: queued
             .into_iter()
             .map(|message| Waiting {
@@ -92,66 +104,72 @@ pub async fn load(chat: ChatId, viewer: impl Into<Person>) -> laravel::Result<Qu
 }
 
 /// Queue a message. It goes right away if there's nothing to wait for by now.
-pub async fn add(chat: ChatId, person: impl Into<Person>, words: &Words<'_>) -> laravel::Result<Result<(), Refusal>> {
+pub async fn add(
+    chat: ChatId,
+    person: impl Into<Person>,
+    login: &Login,
+    words: &Words<'_>,
+) -> laravel::Result<Result<(), Refusal>> {
     let person = person.into();
     let kept = match chat {
         ChatId::Nano(id) => uploads::keep(id, words.files).await?,
         ChatId::Group(_) | ChatId::Subagent(_) => Vec::new(),
     };
-    let added = db::transaction(async |_tx| {
-        let (space_id, is_archived) = match chat {
-            ChatId::Nano(id) => {
-                let nano = Nano::find_or_fail(id).await?;
-                (nano.space_id, nano.archived_at.is_some())
+    let added = login
+        .transaction(async || {
+            let (space_id, is_archived) = match chat {
+                ChatId::Nano(id) => {
+                    let nano = Nano::find_or_fail(id).await?;
+                    (nano.space_id, nano.archived_at.is_some())
+                }
+                ChatId::Group(id) => (Group::find_or_fail(id).await?.space_id, false),
+                // Its work is part of a chat, and has none of its own to write in...
+                ChatId::Subagent(_) => return Err(laravel::abort(404)),
+            };
+
+            if is_archived {
+                return Err(laravel::abort_with(409, "This nano is archived. Restore it first."));
             }
-            ChatId::Group(id) => (Group::find_or_fail(id).await?.space_id, false),
-            // Its work is part of a chat, and has none of its own to write in...
-            ChatId::Subagent(_) => return Err(laravel::abort(404)),
-        };
 
-        if is_archived {
-            return Err(laravel::abort_with(409, "This nano is archived. Restore it first."));
-        }
+            laravel::abort_unless(spaces::role(person, space_id).await?.is_some(), 404)?;
 
-        laravel::abort_unless(spaces::role(person, space_id).await?.is_some(), 404)?;
+            let queued = of(chat, person).await?;
 
-        let queued = of(chat, person).await?;
+            if queued.len() >= MAX_QUEUED {
+                return Ok(Err(format!(
+                    "You can queue up to {MAX_QUEUED} messages here. Send or delete one first."
+                )));
+            }
 
-        if queued.len() >= MAX_QUEUED {
-            return Ok(Err(format!(
-                "You can queue up to {MAX_QUEUED} messages here. Send or delete one first."
-            )));
-        }
+            let (nano_id, group_id) = match chat {
+                ChatId::Nano(id) => (Some(id), None),
+                ChatId::Group(id) => (None, Some(id)),
+                ChatId::Subagent(_) => (None, None),
+            };
+            // Settled now, because a nano may ask something else before this goes...
+            let question = match chat {
+                ChatId::Group(id) => groups::asking(&Group::find_or_fail(id).await?, person).await?,
+                _ => None,
+            };
+            let last = queued.last();
 
-        let (nano_id, group_id) = match chat {
-            ChatId::Nano(id) => (Some(id), None),
-            ChatId::Group(id) => (None, Some(id)),
-            ChatId::Subagent(_) => (None, None),
-        };
-        // Settled now, because a nano may ask something else before this goes...
-        let question = match chat {
-            ChatId::Group(id) => groups::asking(&Group::find_or_fail(id).await?, person).await?,
-            _ => None,
-        };
-        let last = queued.last();
+            create!(QueuedMessage {
+                nano_id: nano_id,
+                group_id: group_id,
+                user_id: person.id(),
+                text: words.text,
+                files: kept.clone(),
+                mentions: words.mentions.to_vec(),
+                reply_to: words.reply_to.map(ToOwned::to_owned),
+                question_id: question.map(|question| question.id),
+                position: last.map_or(0, |message| message.position + 1),
+                paused: last.and_then(|message| message.paused),
+            })
+            .await?;
 
-        create!(QueuedMessage {
-            nano_id: nano_id,
-            group_id: group_id,
-            user_id: person.id(),
-            text: words.text,
-            files: kept.clone(),
-            mentions: words.mentions.to_vec(),
-            reply_to: words.reply_to.map(ToOwned::to_owned),
-            question_id: question.map(|question| question.id),
-            position: last.map_or(0, |message| message.position + 1),
-            paused: last.and_then(|message| message.paused),
+            Ok(Ok(()))
         })
-        .await?;
-
-        Ok(Ok(()))
-    })
-    .await;
+        .await;
 
     if !matches!(added, Ok(Ok(()))) {
         uploads::discard(&kept).await;
@@ -168,11 +186,16 @@ pub async fn add(chat: ChatId, person: impl Into<Person>, words: &Words<'_>) -> 
 }
 
 /// Change what a message says. Its files stay.
-pub async fn change(message: &QueuedMessage, text: &str) -> laravel::Result<()> {
-    let changed = QueuedMessage::query()
-        .filter(QueuedMessage::id.eq(message.id))
-        .update()
-        .text(text)
+pub async fn change(message: &QueuedMessage, login: &Login, text: &str) -> laravel::Result<()> {
+    let changed = login
+        .transaction(async || {
+            QueuedMessage::query()
+                .filter(QueuedMessage::id.eq(message.id))
+                .update()
+                .text(text)
+                .problem(None::<String>)
+                .await
+        })
         .await?;
 
     still_there(message, changed).await
@@ -233,16 +256,17 @@ pub async fn place(message: &QueuedMessage, after: Option<u64>) -> laravel::Resu
 }
 
 /// Send a message without waiting any longer, also when the others are paused.
-pub async fn send(message: &QueuedMessage) -> laravel::Result<Result<(), Refusal>> {
-    let sent = db::transaction(async |_tx| {
-        let message = QueuedMessage::query()
-            .filter(QueuedMessage::id.eq(message.id))
-            .first_or_fail()
-            .await?;
+pub async fn send(message: &QueuedMessage, login: &Login) -> laravel::Result<Result<(), Refusal>> {
+    let sent = login
+        .transaction(async || {
+            let message = QueuedMessage::query()
+                .filter(QueuedMessage::id.eq(message.id))
+                .first_or_fail()
+                .await?;
 
-        take(&message).await
-    })
-    .await?;
+            take(&message).await
+        })
+        .await?;
 
     match sent {
         Ok(nanos) => {
@@ -259,8 +283,11 @@ pub async fn send(message: &QueuedMessage) -> laravel::Result<Result<(), Refusal
 }
 
 /// Let what this person queued go on after a pause.
-pub async fn resume(chat: ChatId, person: impl Into<Person>) -> laravel::Result<()> {
-    set_pause(chat, Some(person.into()), None).await?;
+pub async fn resume(chat: ChatId, person: impl Into<Person>, login: &Login) -> laravel::Result<()> {
+    let person = person.into();
+    login
+        .transaction(async || set_pause(chat, Some(person), None).await)
+        .await?;
     advance(chat).await?;
 
     tell(chat).await
@@ -348,30 +375,56 @@ pub async fn advance(chat: ChatId) -> laravel::Result<()> {
         return Ok(());
     }
 
-    let sent = db::transaction(async |_tx| {
-        let Some(next) = next(chat).await? else {
-            return Ok(None);
+    loop {
+        let mut head = None;
+        let sent = db::transaction(async |_tx| {
+            head = next(chat).await?;
+
+            match &head {
+                Some(next) => take(next).await,
+                None => Ok(Ok(Vec::new())),
+            }
+        })
+        .await;
+        let Some(head) = head else {
+            return sent.map(|_| ());
         };
 
-        Ok(Some((Person::from(&next), take(&next).await?)))
-    })
-    .await;
+        let problem = match sent {
+            Ok(Ok(nanos)) => {
+                wake(&nanos).await?;
 
-    match sent {
-        Ok(None) => return Ok(()),
-        Ok(Some((_, Ok(nanos)))) => wake(&nanos).await?,
-        // The chat can't take it, such as when everyone it's for is archived...
-        Ok(Some((person, Err(_)))) => pause(chat, Some(person), Pause::Failed).await?,
-        Err(error) => {
-            // It would fail the same way each time...
-            pause(chat, None, Pause::Failed).await?;
-            tell(chat).await?;
+                return tell(chat).await;
+            }
+            // The chat can't take it, such as when everyone it's for is archived...
+            Ok(Err(refusal)) => refusal,
+            Err(error) => {
+                laravel::report(error);
 
-            return Err(error);
-        }
+                "A message couldn't be sent. Resume to try again.".to_owned()
+            }
+        };
+
+        // It would go the same way each time, but someone else's may be fine...
+        hold_back(chat, &head, &problem).await?;
+        tell(chat).await?;
     }
+}
 
-    tell(chat).await
+/// Pause what someone queued, because its first message can't go.
+async fn hold_back(chat: ChatId, message: &QueuedMessage, problem: &str) -> laravel::Result<()> {
+    db::transaction(async |_tx| {
+        pause(chat, Some(message.into()), Pause::Failed).await?;
+
+        QueuedMessage::query()
+            .filter(QueuedMessage::id.eq(message.id))
+            .update()
+            .problem(Some(problem.to_owned()))
+            .await?;
+
+        Ok(())
+    })
+    .await
 }
 
 /// The first message of whoever has waited longest, among those with nothing going on here.
@@ -391,7 +444,7 @@ async fn next(chat: ChatId) -> laravel::Result<Option<QueuedMessage>> {
     heads.sort_by_key(|head| (head.created_at, head.id));
 
     for head in heads {
-        if !is_busy(chat, (&head).into()).await? {
+        if hold(chat, (&head).into()).await? == Hold::Nothing {
             return Ok(Some(head));
         }
     }
@@ -460,10 +513,19 @@ async fn wake(nanos: &[Nano]) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Whether anything is going on in a chat that this person's next message has to wait for: the nanos' own
-/// work for anyone, and what waits for this person or for another nano's answer to them. What waits for
-/// someone else may take days, and subagents work beside the chat.
-async fn is_busy(chat: ChatId, person: Person) -> laravel::Result<bool> {
+/// What a message has to wait for.
+#[derive(PartialEq, Eq)]
+enum Hold {
+    Nothing,
+    Work,
+    /// Only the person's own answer to this nano.
+    Answer(u64),
+}
+
+/// What's going on in a chat that this person's next message has to wait for: the nanos' own work for
+/// anyone, and what waits for this person or for another nano's answer to them. That includes what a
+/// routine asks them here. What waits for someone else may take days, and subagents work beside the chat.
+async fn hold(chat: ChatId, person: Person) -> laravel::Result<Hold> {
     let (unfinished, nanos, group_id) = match chat {
         ChatId::Nano(id) => {
             let mut unfinished = runs::unfinished(vec![id]).await?;
@@ -484,23 +546,29 @@ async fn is_busy(chat: ChatId, person: Person) -> laravel::Result<bool> {
 
             (unfinished, nanos, Some(id))
         }
-        ChatId::Subagent(_) => return Ok(false),
+        ChatId::Subagent(_) => return Ok(Hold::Nothing),
     };
 
-    if unfinished
-        .iter()
-        .any(|run| run.status != RunStatus::Waiting || Person::from(run) == person)
-    {
-        return Ok(true);
+    if unfinished.iter().any(|run| run.status != RunStatus::Waiting) {
+        return Ok(Hold::Work);
+    }
+
+    if let Some(run) = unfinished.iter().find(|run| Person::from(*run) == person) {
+        return Ok(Hold::Answer(run.nano_id));
     }
 
     for nano in nanos {
         if !delegation::open_for(&nano, group_id, person).await?.is_empty() {
-            return Ok(true);
+            return Ok(Hold::Work);
         }
     }
 
-    Ok(false)
+    Ok(Hold::Nothing)
+}
+
+/// Whether this person has anything queued in a chat.
+pub async fn has_any(chat: ChatId, person: Person) -> laravel::Result<bool> {
+    Ok(!of(chat, person).await?.is_empty())
 }
 
 /// Whether what this person queued has an answer to a question in a group.
@@ -544,6 +612,7 @@ async fn set_pause(chat: ChatId, person: Option<Person>, paused: Option<Pause>) 
         .filter(QueuedMessage::id.is_in(ids))
         .update()
         .paused(paused)
+        .problem(None::<String>)
         .await?;
 
     Ok(())

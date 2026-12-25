@@ -3,7 +3,7 @@ import { ChevronLeftIcon, MessageCircleIcon, PinIcon, PrinterIcon, XIcon } from 
 import { useState } from 'react';
 
 import BackCloses from '@/components/BackCloses';
-import Glyph from '@/components/Glyph';
+import Face from '@/components/Face';
 import PageArticle from '@/components/pages/PageArticle';
 import PageChat from '@/components/pages/PageChat';
 import PageMenu from '@/components/pages/PageMenu';
@@ -146,12 +146,7 @@ export default function Show(props: Props) {
             >
                 {chatOpen && <BackCloses onBack={() => setChatOpen(false)} />}
                 <header className="app-bar flex shrink-0 items-center gap-2 border-b px-4">
-                    <Glyph
-                        seed={nano.glyph}
-                        color={nano.color}
-                        className="size-6"
-                        busy={chat.working}
-                    />
+                    <Face nano={nano} className="size-8" busy={chat.working} />
                     <h2 className="min-w-0 flex-1 truncate text-body font-medium">{nano.name}</h2>
                     <Button
                         variant="ghost"

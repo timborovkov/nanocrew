@@ -839,9 +839,12 @@ async fn make_room(nano_id: u64, now: Timestamp) -> laravel::Result<bool> {
 }
 
 pub async fn announce(nano_id: u64) -> laravel::Result<()> {
-    if let Some(nano) = Nano::find(nano_id).await? {
-        laravel::resolve::<Feed>().await?.changed(&nano);
-    }
+    db::after_commit(async move || {
+        if let Some(nano) = Nano::find(nano_id).await? {
+            laravel::resolve::<Feed>().await?.changed(&nano);
+        }
 
-    Ok(())
+        Ok(())
+    })
+    .await
 }

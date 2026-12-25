@@ -1,7 +1,6 @@
 import { ArrowUpIcon } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/spinner';
 import type { MessageForm } from '@/lib/message';
 
 interface Props {
@@ -9,12 +8,15 @@ interface Props {
     working: boolean;
     /** Whether there's something the message could wait for. */
     canQueue: boolean;
+    /** Called as a message goes, because these buttons go with it. */
+    onSend: () => void;
 }
 
-const OFF = 'disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100';
+const LOOK =
+    'rounded-xl transition-transform not-disabled:hover:scale-105 not-disabled:active:scale-90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100';
 
 /** An arrow sends. While there's work going on, words say whether it goes now or waits. */
-export default function SendButtons({ message, working, canQueue }: Props) {
+export default function SendButtons({ message, working, canQueue, onSend }: Props) {
     const { isEmpty, canSend, sending, send } = message;
 
     // Stop is all there is to do with an empty box then...
@@ -24,8 +26,14 @@ export default function SendButtons({ message, working, canQueue }: Props) {
 
     if (!canQueue || isEmpty) {
         return (
-            <Button type="submit" size="icon" aria-label="Send" disabled={!canSend} className={OFF}>
-                {sending ? <Spinner /> : <ArrowUpIcon />}
+            <Button
+                type="submit"
+                size="icon"
+                aria-label="Send"
+                disabled={!canSend}
+                className={LOOK}
+            >
+                <ArrowUpIcon />
             </Button>
         );
     }
@@ -36,8 +44,11 @@ export default function SendButtons({ message, working, canQueue }: Props) {
                 variant="secondary"
                 title="Goes when the work is done (Ctrl+Enter)"
                 disabled={!canSend}
-                className="disabled:bg-transparent disabled:text-muted-foreground disabled:opacity-100"
-                onClick={() => send({ queued: true })}
+                className="rounded-xl disabled:bg-transparent disabled:text-muted-foreground disabled:opacity-100"
+                onClick={() => {
+                    send({ queued: true });
+                    onSend();
+                }}
             >
                 Queue
             </Button>
@@ -45,7 +56,7 @@ export default function SendButtons({ message, working, canQueue }: Props) {
                 type="submit"
                 title="Joins the work that’s going on (Enter)"
                 disabled={!canSend}
-                className={OFF}
+                className={LOOK}
             >
                 Send now
             </Button>

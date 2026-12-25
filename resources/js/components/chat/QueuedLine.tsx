@@ -8,6 +8,7 @@ import {
     Trash2Icon,
 } from 'lucide-react';
 
+import { useId } from 'react';
 import type { PointerEvent } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -27,6 +28,8 @@ interface Props {
     isDragged: boolean;
     onGrab: (event: PointerEvent, id: number) => void;
     onEdit: () => void;
+    onDeleted: () => void;
+    onSent: () => void;
     onProblem: (problem: string | undefined) => void;
 }
 
@@ -37,10 +40,13 @@ export default function QueuedLine({
     isDragged,
     onGrab,
     onEdit,
+    onDeleted,
+    onSent,
     onProblem,
 }: Props) {
     const { id, text } = message;
     const files = filesOf(message);
+    const words = useId();
     const up = neighbour(messages, id, 'up');
     const down = neighbour(messages, id, 'down');
 
@@ -53,7 +59,10 @@ export default function QueuedLine({
             )}
             onPointerDown={(event) => onGrab(event, id)}
         >
-            <div className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-3">
+            <div
+                id={words}
+                className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-3"
+            >
                 {text && (
                     <p
                         dir="auto"
@@ -72,8 +81,9 @@ export default function QueuedLine({
             <Button
                 variant="ghost"
                 size="sm"
+                aria-describedby={words}
                 className="w-0 px-0 font-normal text-muted-foreground opacity-0 group-hover/line:w-auto group-hover/line:px-2.5 group-hover/line:opacity-100 focus-visible:w-auto focus-visible:px-2.5 focus-visible:opacity-100 pointer-coarse:hidden"
-                onClick={() => sendQueued(id, onProblem)}
+                onClick={() => sendQueued(id, onProblem, onSent)}
             >
                 Send now
             </Button>
@@ -83,7 +93,9 @@ export default function QueuedLine({
                         <Button
                             variant="ghost"
                             size="icon-sm"
+                            data-more
                             aria-label="More for this message"
+                            aria-describedby={words}
                             className="text-muted-foreground"
                         />
                     }
@@ -93,7 +105,7 @@ export default function QueuedLine({
                 <DropdownMenuContent align="end">
                     <DropdownMenuItem
                         className="pointer-fine:hidden"
-                        onClick={() => sendQueued(id, onProblem)}
+                        onClick={() => sendQueued(id, onProblem, onSent)}
                     >
                         <SendIcon /> Send now
                     </DropdownMenuItem>
@@ -112,7 +124,7 @@ export default function QueuedLine({
                     )}
                     <DropdownMenuItem
                         variant="destructive"
-                        onClick={() => deleteQueued(id, onProblem)}
+                        onClick={() => deleteQueued(id, onProblem, onDeleted)}
                     >
                         <Trash2Icon /> Delete
                     </DropdownMenuItem>

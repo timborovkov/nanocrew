@@ -15,5 +15,6 @@ test('changing the starting point keeps what they wrote themselves', () => {
         name: 'Mo',
         color: notes.color,
         glyph: 3,
+        picture: notes.picture,
     });
 });

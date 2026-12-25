@@ -4,13 +4,23 @@ import { orSay } from '@/lib/saves';
 import type { Queue, QueuedMessage } from '@/lib/types';
 
 /** What happens to what's queued. `who` works on it: a nano's name, or everyone in a group. */
-export function queueStatus({ paused, messages }: Queue, who: string): string {
+export function queueStatus({ paused, problem, asker, messages }: Queue, who: string): string {
+    if (problem) {
+        return problem;
+    }
+
     if (paused === 'stopped') {
         return 'Paused after a stop';
     }
 
     if (paused === 'failed') {
         return 'Paused after a problem';
+    }
+
+    if (asker) {
+        return messages.length === 1
+            ? `Goes once you’ve answered ${asker}`
+            : `One by one, once you’ve answered ${asker}`;
     }
 
     return messages.length === 1 ? `Goes when ${who} is done` : `One by one, when ${who} is done`;
@@ -64,7 +74,8 @@ export function neighbour(
 
 type Say = (problem: string | undefined) => void;
 
-const GONE = 'Its turn has come, so that message is in the chat now.';
+/** It may have gone, or been deleted elsewhere. */
+const GONE = 'That message isn’t queued any more.';
 
 function options(say: Say, onSuccess?: () => void) {
     const { onNetworkError, onHttpException } = orSay(say);
@@ -112,15 +123,28 @@ export function moveQueued(id: number, after: number | null, say: Say): void {
     );
 }
 
-export function sendQueued(id: number, say: Say): void {
-    router.post(`${address(id)}/send`, {}, options(say));
+// The ones that are being sent or deleted, because a second click would find them gone...
+const leaving = new Set<number>();
+
+function leave(id: number, say: Say, onGone: () => void) {
+    leaving.add(id);
+
+    return { ...options(say, onGone), onFinish: () => leaving.delete(id) };
 }
 
-export function deleteQueued(id: number, say: Say): void {
-    router.delete(address(id), options(say));
+export function sendQueued(id: number, say: Say, onGone: () => void): void {
+    if (!leaving.has(id)) {
+        router.post(`${address(id)}/send`, {}, leave(id, say, onGone));
+    }
+}
+
+export function deleteQueued(id: number, say: Say, onGone: () => void): void {
+    if (!leaving.has(id)) {
+        router.delete(address(id), leave(id, say, onGone));
+    }
 }
 
 /** Let a paused queue go on. `chat` is its address, such as `/nanos/1`. */
-export function resumeQueue(chat: string, say: Say): void {
-    router.post(`${chat}/queue`, {}, options(say));
+export function resumeQueue(chat: string, say: Say, onDone: () => void): void {
+    router.post(`${chat}/queue`, {}, options(say, onDone));
 }
