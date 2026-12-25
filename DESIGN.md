@@ -166,6 +166,8 @@ Build for 1280 px and 390 px, and look at both. Nothing may scroll sideways but 
 | `SettingsLayout` | The list of settings beside one column of at most 576 px                           | The list becomes tabs in a row, above the column     |
 | `PageLayout`     | One thing over the whole screen, like a page, maybe with its nano's chat beside it | Only that one thing, with a way back                 |
 
+In the sidebar, what someone pinned is on top, with a little space below it instead of a title. The pin is under the time of its row. From six chats on there's a search, because a field above three rows would only be in the way.
+
 A wide panel (`SidePanel` with `wide`) is for something to read or work on, like an artifact, and takes 55 % of the room beside the sidebar. Its bar has the title and one line under it, a few buttons, and a menu with the rest. On a phone the title comes first, so all but the menu and the way out goes in there.
 
 The app also runs in a window of its own, up to the edges of a phone. What reaches an edge uses `app-bar`, `app-cover` or the `--safe-*` values, which keep clear of a notch and the bar at the bottom. What fills the screen uses `--visible`, which leaves out the keyboard. A line about the app itself goes in `AppNotice`, above everything, and never covers a page.

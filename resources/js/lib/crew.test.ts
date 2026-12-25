@@ -1,0 +1,82 @@
+import { expect, test } from 'bun:test';
+
+import { hasMany, listCrew, nameOf, withPin } from '@/lib/crew';
+import type { Crew } from '@/lib/crew';
+import type { Archived, ListedGroup, Member } from '@/lib/types';
+
+const look = { color: '#336699', glyph: 1, picture: null };
+const nano = (id: number, name: string, role = '', pinned: number | null = null): Member => ({
+    ...look,
+    id,
+    name,
+    role,
+    status: 'ready',
+    preview: 'Ledger said hello',
+    at: null,
+    pinned,
+});
+const group = (
+    id: number,
+    name: string,
+    members: Member[],
+    pinned: number | null = null,
+): ListedGroup => ({
+    id,
+    name,
+    members,
+    working: false,
+    status: 'ready',
+    preview: '',
+    at: null,
+    pinned,
+});
+
+const scout = nano(1, 'Scout', 'Finds suppliers');
+const zoe = nano(2, 'Zoë', 'Books and taxes', 8);
+const ledger = nano(3, 'Ledger', 'Bookkeeper');
+const old: Archived = { ...look, id: 4, name: 'Old Ledger' };
+const home: Crew = {
+    crew: [scout, zoe, ledger],
+    // The same number as a nano, because they're counted apart...
+    groups: [group(1, 'Gift box', [scout, ledger], 5), group(2, 'Taxes', [zoe])],
+    archived: [old],
+};
+const names = (query: string, crew: Crew = home) => listCrew(crew, query).chats.map(nameOf);
+
+test('what is pinned comes first, in the order it was pinned', () => {
+    expect(names('')).toEqual(['Gift box', 'Zoë', 'Scout', 'Ledger', 'Taxes']);
+    expect(listCrew(home, ' ').archived).toEqual([old]);
+});
+
+test('a search looks at names, roles and who is in a group, with every word', () => {
+    expect(names('zoe')).toEqual(['Zoë', 'Taxes']);
+    expect(names('SUPPLIERS scout')).toEqual(['Scout']);
+    expect(names('scout taxes')).toEqual([]);
+    expect(names('hello')).toEqual([]);
+});
+
+test('what has the name itself comes before what only mentions it, also before a pinned one', () => {
+    expect(names('ledger')).toEqual(['Ledger', 'Gift box']);
+    expect(names('taxes')).toEqual(['Taxes', 'Zoë']);
+    expect(listCrew(home, 'ledger').archived).toEqual([old]);
+    expect(listCrew(home, 'scout').archived).toEqual([]);
+});
+
+test('a new pin goes behind the others, and only for that chat', () => {
+    const [, , , first] = listCrew(home, '').chats;
+
+    if (!first) {
+        throw new Error('There’s no such chat.');
+    }
+
+    const pinned = { ...home, ...withPin(home, first, true) };
+    expect(names('', pinned)).toEqual(['Gift box', 'Zoë', 'Ledger', 'Scout', 'Taxes']);
+
+    const without = { ...home, ...withPin(pinned, first, false) };
+    expect(names('', without)).toEqual(names(''));
+});
+
+test('a few chats need no search, and archived ones count', () => {
+    expect(hasMany(home)).toBe(true);
+    expect(hasMany({ ...home, archived: [] })).toBe(false);
+});
