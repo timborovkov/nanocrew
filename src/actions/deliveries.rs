@@ -5,7 +5,9 @@ use laravel::db::{self, values};
 use serde_json::json;
 
 use crate::actions::uploads::{self, Stored};
-use crate::actions::{delegation, goals, groups, meetings, phone_calls, replies, routine_runs, routines, subagents};
+use crate::actions::{
+    awaited_commands, delegation, goals, groups, meetings, phone_calls, replies, routine_runs, routines, subagents,
+};
 use crate::ai::skills;
 use crate::models::{Nano, Person, Run, Trigger, Upload};
 use crate::services::sandbox::{MAX_WRITE_BYTES, Sandbox};
@@ -154,6 +156,7 @@ impl Delivery {
             // It says itself where its file is...
             Trigger::Meeting => meetings::told(run).await? + &files,
             Trigger::Call => phone_calls::told(run).await? + &files,
+            Trigger::Command => awaited_commands::told(run).await?,
             // Nor can a mail's...
             Trigger::Mail => as_mailed(&run.prompt) + &more,
             Trigger::Sms => as_texted(&run.prompt) + &more,

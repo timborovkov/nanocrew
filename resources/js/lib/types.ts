@@ -454,7 +454,8 @@ export interface Said {
         | 'report'
         | 'goal'
         | 'meeting'
-        | 'call';
+        | 'call'
+        | 'command';
     /** The exchange with another nano that this is part of. */
     exchange_id?: number | null;
     /** The routine it belongs to. */
@@ -706,6 +707,13 @@ export interface Chat {
     /** Only what whoever is looking sent it to. */
     meetings: Meeting[];
     calls: PhoneCall[];
+    commands: AwaitedCommand[];
+}
+
+/** A command on its computer that a nano ended its turn for. */
+export interface AwaitedCommand {
+    id: number;
+    what: string;
 }
 
 export interface Group {

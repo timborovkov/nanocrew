@@ -56,7 +56,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 69] = [
+const TOOLS: [&str; 70] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -71,6 +71,7 @@ const TOOLS: [&str; 69] = [
     "drag_at",
     "press_keys",
     "choose",
+    "fill_form",
     "upload_file",
     "use_tab",
     "list_files",
@@ -206,9 +207,9 @@ impl Declared {
             "join_meeting" => Self::new(Reach::Acts, false),
             "leave_meeting" => Self::LOOKS,
             "place_call" => Self::new(Reach::SpeaksFor, false),
-            // The last one is in chats from before there were subagents...
             // They only see to what had its yes...
             "check_command" | "stop_command" => Self::READS,
+            // The last one is in chats from before there were subagents...
             "list_files" | "read_file" | "read_page" | "see_page" | "scroll_page" | "use_tab" | "see_desktop"
             | "split_off" => Self::READS,
             // There's a terminal on it, so whoever uses it can run anything...
@@ -218,7 +219,7 @@ impl Declared {
             "open_page" | "fetch_page" => Self::new(Reach::Visits("address"), true),
             // It only says where the picture is, in our own words...
             "save_picture" => Self::new(Reach::Visits("address"), false),
-            "click" | "type_text" | "click_at" | "drag_at" | "press_keys" | "choose" | "upload_file" => {
+            "click" | "type_text" | "click_at" | "drag_at" | "press_keys" | "choose" | "fill_form" | "upload_file" => {
                 Self::new(Reach::Visits("site"), true)
             }
             "request_takeover" => Self::new(Reach::HandsOver, false),
@@ -232,7 +233,7 @@ impl Declared {
 
     /// The tools that can leave the browser on another page, or change the one it's on. The owner
     /// can too, when they take over. So can `RUN_COMMANDS`, but only where those get to the browser.
-    pub const MOVE_THE_BROWSER: [&'static str; 11] = [
+    pub const MOVE_THE_BROWSER: [&'static str; 12] = [
         "open_page",
         "click",
         "type_text",
@@ -241,6 +242,7 @@ impl Declared {
         "press_keys",
         "scroll_page",
         "choose",
+        "fill_form",
         "upload_file",
         "use_tab",
         "request_takeover",
@@ -252,7 +254,7 @@ impl Declared {
     pub fn uses_page(tool: &str) -> bool {
         matches!(
             tool,
-            "click" | "type_text" | "click_at" | "drag_at" | "press_keys" | "choose" | "upload_file"
+            "click" | "type_text" | "click_at" | "drag_at" | "press_keys" | "choose" | "fill_form" | "upload_file"
         )
     }
 
@@ -633,7 +635,7 @@ impl Standing {
         let stands_for: &[&str] = match tool {
             _ if effect == Effect::Allow => &[],
             "click_at" | "drag_at" => &["click"],
-            "press_keys" | "choose" => &["type_text", "click"],
+            "press_keys" | "choose" | "fill_form" => &["type_text", "click", "choose"],
             // Whoever gets the file can read it...
             "upload_file" => &["click", "read_file"],
             "use_desktop" => &["run_command"],

@@ -4,9 +4,9 @@ use std::time::Duration;
 use app::actions::memories;
 use app::actions::nanos::{Profile, hire, open_conversation};
 use app::actions::transcripts::Transcript;
-use app::actions::{chats, crew, nano_choices, runs};
+use app::actions::{awaited_commands, chats, crew, nano_choices, runs};
 use app::ai::NanoAgent;
-use app::models::{ModelConnection, Nano, Run, RunStatus, Trigger, Upload, User};
+use app::models::{AwaitedCommand, ModelConnection, Nano, Run, RunStatus, Trigger, Upload, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::{owner, space_of};
@@ -180,6 +180,103 @@ async fn a_message_sent_during_a_command_joins_the_next_step(app: Application) -
         ["Look around", "And say hi", "In French", "Both done."]
     );
     assert_eq!(queued(&nano).await?, 0);
+
+    Ok(())
+}
+
+/// A nano that builds something, and ends its turn until that's over.
+fn builds() -> [Reply; 3] {
+    [
+        Reply::call("run_command", json!({ "command": "make" })),
+        Reply::call(
+            "check_command",
+            json!({ "command": "abcdefgh1234", "wake_me": "the build" }),
+        ),
+        Reply::text("I’ll tell you once it’s built."),
+    ]
+}
+
+#[laravel::test]
+async fn a_nano_goes_on_once_its_command_is_over(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    let sandbox = app.swap(Sandbox::fake());
+    sandbox.go_on(true);
+    let fake = NanoAgent::fake()
+        .script(builds())
+        .reply("It’s built.")
+        .prevent_stray_prompts();
+
+    let asked = runs::enqueue(&nano, &user, Trigger::Message, "Build it").await?;
+    settle(&nano).await?;
+    awaited_commands::follow().await?;
+    settle(&nano).await?;
+    assert_eq!(said(&nano).await?, ["Build it", "I’ll tell you once it’s built."]);
+
+    sandbox.go_on(false);
+    awaited_commands::follow().await?;
+    settle(&nano).await?;
+    awaited_commands::follow().await?;
+    settle(&nano).await?;
+
+    assert_eq!(said(&nano).await?.last().map(String::as_str), Some("It’s built."));
+    let run = Run::query().order_by(Run::id.desc()).first_or_fail().await?;
+    assert_eq!(run.trigger, Trigger::Command);
+    assert_eq!(run.chain, asked.chain);
+    assert!(run.outside && !run.trigger.is_owner());
+    fake.assert_prompted(|prompt| {
+        let text = prompt.text();
+
+        text.contains("(the build). Its exit code is 0.") && text.contains("<output>\nhalf of it\nall of it\n</output>")
+    });
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn stop_ends_the_wait_for_a_command(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    let sandbox = app.swap(Sandbox::fake());
+    sandbox.go_on(true);
+    let _fake = NanoAgent::fake().script(builds()).prevent_stray_prompts();
+
+    runs::enqueue(&nano, &user, Trigger::Message, "Build it").await?;
+    settle(&nano).await?;
+    assert_eq!(chat(&nano).await?["commands"][0]["what"], "the build");
+    app.post(format!("/nanos/{}/stop", nano.id)).acting_as(&user).await;
+
+    // The command itself is over too...
+    let seen = sandbox
+        .wait_for_command(&nano.sandbox, "abcdefgh1234", Duration::ZERO)
+        .await?;
+    assert!(seen.running.is_none() && seen.exit_code.is_none());
+    awaited_commands::follow().await?;
+    settle(&nano).await?;
+
+    assert_eq!(AwaitedCommand::query().count().await?, 0);
+    assert_eq!(chat(&nano).await?["commands"], json!([]));
+    assert_eq!(said(&nano).await?, ["Build it", "I’ll tell you once it’s built."]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_hears_that_its_computer_was_turned_off(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    let sandbox = app.swap(Sandbox::fake());
+    sandbox.go_on(true);
+    let fake = NanoAgent::fake()
+        .script(builds())
+        .reply("It’s built.")
+        .prevent_stray_prompts();
+
+    runs::enqueue(&nano, &user, Trigger::Message, "Build it").await?;
+    settle(&nano).await?;
+    sandbox.interrupt(&nano.sandbox).await?;
+    awaited_commands::follow().await?;
+    settle(&nano).await?;
+
+    assert!(!sandbox.is_running(&nano.sandbox).await?, "looking turned it on");
+    fake.assert_prompted(|prompt| prompt.text().contains("Your computer was turned off meanwhile"));
 
     Ok(())
 }

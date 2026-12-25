@@ -182,7 +182,12 @@ export function describeTool(
                 ...ofCommand(result, plain),
             };
         case 'check_command':
-            return { title: 'Check on a running command', ...ofCommand(result, plain) };
+            return {
+                title: text('wake_me')
+                    ? `Go on once it’s over: ${text('wake_me')}`
+                    : 'Check on a running command',
+                ...ofCommand(result, plain),
+            };
         case 'stop_command':
             return {
                 title: 'Stop a running command',
@@ -292,6 +297,12 @@ export function describeTool(
             return {
                 title: `On ${site(text('site'))}: choose in “${text('label')}”`,
                 input: texts(use.arguments.options).join('\n'),
+                output: page(result) || plain,
+            };
+        case 'fill_form':
+            return {
+                title: `On ${site(text('site'))}: fill in a form${formButton(use.arguments.button)}`,
+                input: filledIn(use.arguments.fields),
                 output: page(result) || plain,
             };
         case 'upload_file':
@@ -708,6 +719,29 @@ function downloaded(result: Record<string, unknown>): string {
     ].join('\n');
 }
 
+/** What goes into each field. A value with more lines is set in, so none can pass for another field. */
+function filledIn(fields: unknown): string {
+    const all = Array.isArray(fields) ? fields.map(asRecord) : [];
+
+    return all
+        .map(({ label, value }) => {
+            const said = reveal(asText(value)).replaceAll('\n', '\n    ');
+
+            return `“${oneLine(asText(label))}”: ${said}`;
+        })
+        .join('\n');
+}
+
+function formButton(button: unknown): string {
+    const label = asText(asRecord(button).label);
+
+    return label ? ` and press “${oneLine(label)}”` : '';
+}
+
+function oneLine(text: string): string {
+    return reveal(text.replaceAll(/\s+/g, ' '));
+}
+
 function texts(value: unknown): string[] {
     return Array.isArray(value) ? value.map((one) => reveal(asText(one))) : [];
 }
@@ -824,6 +858,7 @@ const ON_THE_COMPUTER = new Set([
     'read_page',
     'click',
     'type_text',
+    'fill_form',
     'take_screenshot',
     'give_files',
 ]);

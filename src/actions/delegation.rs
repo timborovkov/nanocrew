@@ -9,13 +9,14 @@ use crate::actions::runs::{self, Ending, Place};
 use crate::actions::shared_files::{self, Exchanged};
 use crate::actions::uploads::Sent;
 use crate::actions::{
-    approvals, github_deliveries, groups, message_queue, routine_runs, spaces, steering, subagents, unread_tools,
-    waiting,
+    approvals, awaited_commands, github_deliveries, groups, message_queue, routine_runs, spaces, steering, subagents,
+    unread_tools, waiting,
 };
 use crate::models::{
     ApprovalMode, ChatId, Exchange, ExchangeStatus, Group, GroupMessage, Nano, OnBehalf, Pause, Person, Run, RunStatus,
     Trigger,
 };
+use crate::services::feed::Feed;
 use crate::services::runner::Runner;
 
 /// How many nanos a request from the owner can pass through, one asking the next.
@@ -48,6 +49,8 @@ pub struct Aftermath {
     wake: Vec<Nano>,
     /// Runs in progress that have to end, each with its nano.
     interrupt: BTreeSet<(u64, u64)>,
+    /// Commands in the background that have to end, each on its nano's computer.
+    end: Vec<(Nano, String)>,
 }
 
 impl Aftermath {
@@ -56,6 +59,11 @@ impl Aftermath {
 
         for (nano_id, run_id) in self.interrupt {
             runner.stop(nano_id, run_id);
+        }
+
+        for (nano, command) in &self.end {
+            awaited_commands::end(nano, command).await;
+            laravel::resolve::<Feed>().await?.changed(nano);
         }
 
         for nano in &self.wake {
@@ -79,13 +87,21 @@ impl Aftermath {
         }
     }
 
+    pub fn ending(nano: &Nano, commands: impl Iterator<Item = String>) -> Self {
+        Self {
+            end: commands.map(|command| (nano.clone(), command)).collect(),
+            ..Self::default()
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.wake.is_empty() && self.interrupt.is_empty()
+        self.wake.is_empty() && self.interrupt.is_empty() && self.end.is_empty()
     }
 
     pub fn add(&mut self, other: Self) {
         self.wake.extend(other.wake);
         self.interrupt.extend(other.interrupt);
+        self.end.extend(other.end);
     }
 }
 

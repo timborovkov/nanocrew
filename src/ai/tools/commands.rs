@@ -7,7 +7,7 @@ use laravel::container::Inject;
 use laravel::task;
 use serde_json::{Value, json};
 
-use crate::actions::steering;
+use crate::actions::{awaited_commands, steering};
 use crate::ai::NanoAgent;
 use crate::services::sandbox::Sandbox;
 
@@ -46,8 +46,8 @@ pub(crate) async fn run_command(
 
 /// See how far a command is that went on in the background. Returns once it's over, with its exit code and the
 /// end of its output, or after `wait` seconds with what it said last. Wait long for something long, instead of
-/// looking often. While you have other work, do that first. Once you end your turn, nobody tells you when a
-/// command is over, and your computer may turn off, so stay with one that matters.
+/// looking often. While you have other work, do that first. For one that takes many minutes, set `wake_me` and end
+/// your turn. Otherwise nobody tells you when it's over, and your computer may turn off.
 #[ai::tool(sequential)]
 pub(crate) async fn check_command(
     agent: &NanoAgent,
@@ -59,10 +59,17 @@ pub(crate) async fn check_command(
     /// How many seconds to wait for it to end. Leave it out for 60, and use 0 to only look.
     #[validate(maximum = 600)]
     wait: Option<u64>,
+    /// To end your turn and get a message once it's over: what it is in a few words, such as "the build". Your
+    /// computer stays on until then, for a day at most. Never for something that doesn't end by itself.
+    #[validate(min_length = 1, max_length = 80)]
+    wake_me: Option<String>,
 ) -> laravel::Result<Value> {
     agent.check(&call, "check_command", json!({})).await?;
 
-    let wait = Duration::from_secs(wait.unwrap_or(DEFAULT_WAIT));
+    let wait = match wake_me {
+        Some(_) => Duration::ZERO,
+        None => Duration::from_secs(wait.unwrap_or(DEFAULT_WAIT)),
+    };
     let computer = &agent.nano.sandbox;
     // Its owner shouldn't have to wait for it too...
     let result = task::select! {
@@ -70,7 +77,20 @@ pub(crate) async fn check_command(
         () = someone_writes(agent) => sandbox.wait_for_command(computer, &command, Duration::ZERO).await,
     };
 
-    Ok(json!(agent.used(result)?))
+    let seen = agent.used(result)?;
+
+    if seen.running.is_none() {
+        awaited_commands::heard(&agent.nano, &command).await?;
+    } else if let Some(what) = wake_me {
+        awaited_commands::wait(&agent.nano, agent.gate.run_id(), &command, &what).await?;
+
+        let mut told = json!(seen);
+        told["note"] = json!("You get a message once it's over. End your turn now, unless you have other work.");
+
+        return Ok(told);
+    }
+
+    Ok(json!(seen))
 }
 
 /// Returns once there's a message that would join this work.
@@ -101,7 +121,8 @@ pub(crate) async fn stop_command(
 ) -> laravel::Result<Value> {
     agent.check(&call, "stop_command", json!({})).await?;
 
-    Ok(json!(
-        agent.used(sandbox.stop_command(&agent.nano.sandbox, &command).await)?
-    ))
+    let seen = agent.used(sandbox.stop_command(&agent.nano.sandbox, &command).await)?;
+    awaited_commands::heard(&agent.nano, &command).await?;
+
+    Ok(json!(seen))
 }

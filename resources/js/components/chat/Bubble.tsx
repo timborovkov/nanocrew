@@ -6,6 +6,7 @@ import Markdown from '@/components/chat/Markdown';
 import Message from '@/components/chat/Message';
 import QuoteLine from '@/components/chat/QuoteLine';
 import { readableIn } from '@/lib/aloud';
+import { isByItself } from '@/lib/chat';
 import type { Outgoing } from '@/lib/drafts';
 import type { HiddenRuns as Hidden, Nano, Quote, Said, SentFile } from '@/lib/types';
 
@@ -31,9 +32,6 @@ interface BubbleProps extends Actions {
 
 /** What a message says about how it got here, if it wasn't written in the app. */
 const SOURCES: Partial<Record<Said['trigger'], string>> = { mail: 'By email', sms: 'By SMS' };
-
-/** What Nanocrew says itself, so that the nano goes on. */
-const BY_ITSELF = new Set<Said['trigger']>(['call', 'goal', 'meeting', 'recovery']);
 
 /** Something that was said, by a person or the nano. */
 export function Bubble({ entry, author, ...actions }: BubbleProps) {
@@ -76,7 +74,7 @@ export function Bubble({ entry, author, ...actions }: BubbleProps) {
         return <RoutineStart name={routine} instruction={text} />;
     }
 
-    if (BY_ITSELF.has(trigger)) {
+    if (isByItself(trigger)) {
         return <SystemNote entry={entry} />;
     }
 

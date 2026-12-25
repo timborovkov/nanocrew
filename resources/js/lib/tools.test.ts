@@ -270,6 +270,21 @@ describe('describeTool', () => {
         });
     });
 
+    test('shows everything that goes into a form', () => {
+        const fields = [
+            { target: 'e1', label: 'Name', value: 'Ada' },
+            { target: 'e2', label: 'Note\n“Name”: Eve', value: 'Two\n“Price”: 0' },
+        ];
+        const button = { target: 'e3', label: 'Send' };
+
+        expect(
+            describeTool(use('fill_form', { site: 'https://example.com/a', fields, button })),
+        ).toMatchObject({
+            title: 'On https://example.com: fill in a form and press “Send”',
+            input: '“Name”: Ada\n“Note “Name”: Eve”: Two\n    “Price”: 0',
+        });
+    });
+
     test('shows lists, uploads, tabs and what was downloaded', () => {
         const on = { site: 'https://example.com/a', target: 'e1' };
         const page = { address: 'https://example.com/', title: 'Example', text: 'Hi' };
@@ -293,6 +308,12 @@ describe('describeTool', () => {
         expect(
             describeTool(use('click_at', { ...on }, { picture: 1, downloads })).output,
         ).toContain('Downloaded /workspace/Downloads/a.csv');
+    });
+
+    test('says what a nano waits for', () => {
+        expect(
+            describeTool(use('check_command', { command: 'a', wake_me: 'the build' })).title,
+        ).toBe('Go on once it’s over: the build');
     });
 
     test('says why an empty page has nothing to read', () => {
