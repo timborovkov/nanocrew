@@ -11,7 +11,7 @@ import {
     SquareKanbanIcon,
     UsersIcon,
 } from 'lucide-react';
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react';
 import type { ReactNode, RefObject } from 'react';
 
 import Face from '@/components/Face';
@@ -141,8 +141,7 @@ export default function Sidebar({ path, className }: Props) {
 function Glider({ list, path }: { list: RefObject<HTMLUListElement | null>; path: string }) {
     const ground = useRef<HTMLLIElement>(null);
 
-    // On every render, because a new nano or a longer name can move the rows too...
-    useLayoutEffect(() => {
+    function place() {
         const row = list.current?.querySelector<HTMLElement>('[aria-current=page]');
         const style = ground.current?.style;
 
@@ -152,7 +151,24 @@ function Glider({ list, path }: { list: RefObject<HTMLUListElement | null>; path
         }
 
         style?.setProperty('opacity', row ? '1' : '0');
-    });
+    }
+
+    // On every render, because a new nano or a longer name can move the rows too...
+    useLayoutEffect(place);
+
+    // A window that gets wider shows a list that was hidden...
+    const placeAgain = useEffectEvent(place);
+
+    useEffect(() => {
+        if (!list.current) {
+            return undefined;
+        }
+
+        const observer = new ResizeObserver(() => placeAgain());
+        observer.observe(list.current);
+
+        return () => observer.disconnect();
+    }, [list]);
 
     return (
         <li

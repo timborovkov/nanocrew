@@ -131,7 +131,7 @@ function Chats({ shares, onPick }: ChatsProps) {
                 {crew.map((nano) => (
                     <Row
                         key={nano.id}
-                        face={<Face nano={nano} className="size-8" />}
+                        face={<Face nano={nano} />}
                         name={nano.name}
                         onClick={() => onPick(`/nanos/${nano.id}`, nano.name, ids)}
                     />
