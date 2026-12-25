@@ -424,7 +424,7 @@ async fn migrate_again(app: &Application) -> laravel::Result<()> {
             "DROP TABLE computer_places",
             "CREATE TABLE leftover_computers (id INTEGER PRIMARY KEY, sandbox TEXT NOT NULL)",
             "INSERT INTO leftover_computers (sandbox) VALUES ('nanocrew-gone')",
-            "DELETE FROM migrations WHERE migration LIKE '2026_12_26_1%'",
+            "DELETE FROM migrations WHERE migration LIKE '2026_12_26_1%' OR migration LIKE '%_connect_computers_to_tailscale'",
         ] {
             tx.query(statement).statement().await?;
         }

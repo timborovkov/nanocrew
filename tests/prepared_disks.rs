@@ -356,7 +356,7 @@ impl Railway {
             }
 
             (0, String::new())
-        } else if command.contains("echo $#") {
+        } else if command.contains("/comm") {
             (0, self.programs.to_string())
         } else {
             (0, String::new())
