@@ -8,6 +8,7 @@ import DropZone from '@/components/chat/DropZone';
 import ModelHint from '@/components/models/ModelHint';
 import { newestOwn } from '@/lib/chat';
 import { useMessage } from '@/lib/message';
+import { hasOwnAtWork } from '@/lib/subagents';
 import type { Answered } from '@/lib/replies';
 import type { Chat as ChatData, Nano, Service } from '@/lib/types';
 
@@ -55,7 +56,9 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
                     <Composer
                         name={nano.name}
                         chat={`/nanos/${nano.id}`}
-                        working={chat.working || chat.teamwork.is_own}
+                        working={
+                            chat.working || chat.teamwork.is_own || hasOwnAtWork(chat.subagents)
+                        }
                         message={message}
                         box={box}
                     />

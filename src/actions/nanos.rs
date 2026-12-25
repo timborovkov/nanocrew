@@ -6,7 +6,7 @@ use laravel::prelude::Inject;
 use laravel::time::Timestamp;
 
 use crate::actions::pictures::Redrawn;
-use crate::actions::{delegation, groups, helpers, routine_runs, routines, runs, steering, uploads, waiting};
+use crate::actions::{delegation, groups, routine_runs, routines, runs, steering, subagents, uploads, waiting};
 use crate::models::{Computer, Memory, Nano, NanoPicture, Person, Run, RunStatus, UsageRecord, User};
 use crate::services::sandbox::Sandbox;
 
@@ -200,10 +200,7 @@ pub async fn archive(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
         // Nobody will answer these now, and they never ran...
         waiting::close_all(nano).await?;
 
-        // After a restart, a run that was cut off may still have some...
-        for run in &runs::unfinished(vec![nano.id]).await? {
-            helpers::end_with(run, RunStatus::Stopped).await?;
-        }
+        subagents::close_all(nano).await?;
 
         update!(Nano::query().filter(Nano::id.eq(nano.id)) {
             archived_at: laravel::now(),
@@ -278,6 +275,7 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
         let aftermath = delegation::leave(&nano, "deleted").await?;
 
         groups::leave_all(&nano).await?;
+        subagents::forget(&nano, None).await?;
         groups::forget_conversation(&nano.conversation_id).await?;
         nano.delete().await?;
 

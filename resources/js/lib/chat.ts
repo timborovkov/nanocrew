@@ -1,5 +1,6 @@
 import { wantsTakeover } from '@/lib/screen';
 import type { Line } from '@/lib/activity';
+import { subagentStatus } from '@/lib/subagents';
 import type { Card, Chat, Draft, Entry, ToolUse } from '@/lib/types';
 
 /** Everything to show in a chat: what's saved, then what the nano is writing right now. */
@@ -152,8 +153,23 @@ export function cardStatus(cards: Card[]): string {
     return cards.every(({ questions }) => wantsTakeover(questions)) ? 'Needs you' : 'Needs your OK';
 }
 
+/** The same for a nano's own chat, without a reply that may turn out to be nothing. */
+export function shownEntries(chat: Chat, streamed: Draft | undefined): Entry[] {
+    const { run_id: runId } = newestDraft(chat.draft, streamed);
+    // A run the page doesn't know yet has only just started...
+    const mayPass = chat.runs[runId ?? '']?.may_pass ?? true;
+
+    return currentEntries(chat, streamed).filter(
+        (entry) =>
+            entry.kind !== 'said' ||
+            entry.key !== 'draft' ||
+            !mayPass ||
+            !isPassing(entry.text, chat.pass),
+    );
+}
+
 /** How a chat stands, in a word or two. */
-export function chatStatus({ cards, working, teamwork }: Chat): string {
+export function chatStatus({ cards, working, teamwork, subagents }: Chat): string {
     const own = ownCards(cards);
 
     if (own.length > 0) {
@@ -164,5 +180,16 @@ export function chatStatus({ cards, working, teamwork }: Chat): string {
         return 'Working';
     }
 
-    return teamwork.waiting_for.length > 0 ? 'Waiting' : 'Ready';
+    return subagentStatus(subagents) ?? (teamwork.waiting_for.length > 0 ? 'Waiting' : 'Ready');
+}
+
+/**
+ * Whether what's written so far may turn out to be a nano staying out of it. Only ask it about a run
+ * that may pass. `may_be_a_pass` on the server has the same rule, for words that broke off.
+ */
+export function isPassing(text: string, pass: string): boolean {
+    const started = text.replace(/^[\s*_`~#>]+/, '');
+    const whole = text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+
+    return whole === pass || (started !== '' && pass.startsWith(started));
 }

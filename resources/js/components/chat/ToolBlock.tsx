@@ -13,6 +13,7 @@ import {
     PaperclipIcon,
     PlugIcon,
     SearchIcon,
+    SplitIcon,
     SquareTerminalIcon,
     WrenchIcon,
 } from 'lucide-react';
@@ -76,6 +77,11 @@ const ICONS: Record<string, LucideIcon> = {
     save_skill: BookOpenIcon,
     change_skill: BookOpenIcon,
     offer_app: PlugIcon,
+    start_subagent: SplitIcon,
+    message_subagent: SplitIcon,
+    look_at_subagents: SplitIcon,
+    stop_subagent: SplitIcon,
+    split_off: SplitIcon,
 };
 
 interface Props {

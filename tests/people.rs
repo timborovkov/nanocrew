@@ -2,24 +2,22 @@
 
 use std::time::Duration;
 
-use app::actions::approvals::Gate;
-use app::actions::helpers::{self, Part};
 use app::actions::nanos::open_conversation;
 use app::actions::routine_runs::{self, Cause};
 use app::actions::routines::{self, Author, Change, Door, Saved};
 use app::actions::skipped_events::{self, Reason};
 use app::actions::transcripts::Transcript;
 use app::actions::{
-    approvals, chats, crew, deliveries, groups, memories, nano_choices, nanos, routine_cards, runs, usage,
+    approvals, chats, crew, deliveries, groups, memories, nano_choices, nanos, routine_cards, runs, subagents, usage,
 };
 use app::ai::{ChosenModel, NanoAgent, Reviewer};
 use app::models::{
     ApprovalMode, ApprovalRule, Effect, Exchange, Group, ModelConnection, Nano, Person, Provider, Routine, RuleKind,
-    Run, RunStatus, SpaceMember, Trigger, User, When, Whens,
+    Run, RunStatus, SpaceMember, SubagentKind, Trigger, User, When, Whens,
 };
 use app::services::feed::{Audience, Feed, FeedEvent};
 use app::services::runner::Runner;
-use app::services::sandbox::{Browser, Sandbox};
+use app::services::sandbox::Sandbox;
 use app::testing::{join, owner, space_of};
 use laravel::ai::{self, Agent, Reply};
 use laravel::db::{self, values};
@@ -615,6 +613,7 @@ async fn only_the_one_it_works_for_sees_what_a_nano_asks(app: Application) -> la
         FeedEvent::Draft {
             nano_id: nano.id,
             group_id: None,
+            subagent_id: None,
             draft,
         },
     );
@@ -1671,7 +1670,7 @@ async fn stopping_a_nano_leaves_what_it_asked_for_someone_else(_app: Application
 }
 
 #[laravel::test(app = with_a_server_key)]
-async fn helpers_use_the_key_of_whoever_asked(_app: Application) -> laravel::Result<()> {
+async fn subagents_use_the_key_of_whoever_asked(_app: Application) -> laravel::Result<()> {
     let (mut ann, mut ben, nano) = shared().await?;
 
     for (user, secret) in [(&mut ann, "sk-ant-ann"), (&mut ben, "sk-ant-ben")] {
@@ -1684,7 +1683,7 @@ async fn helpers_use_the_key_of_whoever_asked(_app: Application) -> laravel::Res
     }
 
     let http = client::fake().with("api.anthropic.com/*", anthropic_says("Hello."));
-    let run = create!(Run {
+    let mut run = create!(Run {
         nano: &nano,
         user_id: ben.id,
         trigger: Trigger::Message,
@@ -1695,19 +1694,20 @@ async fn helpers_use_the_key_of_whoever_asked(_app: Application) -> laravel::Res
         attempts: 1,
     })
     .await?;
-    let agent = NanoAgent::new(nano.clone(), Gate::of(&run), Browser::Offline);
-    let part = Part {
-        name: "One".to_owned(),
-        task: "Do it".to_owned(),
-    };
-    helpers::split(&agent, &run, "call", vec![part]).await?;
+    subagents::start(&nano, run.id, "call", "One", SubagentKind::General, "Do it").await?;
+    update!(run {
+        status: RunStatus::Completed
+    })
+    .await?;
+    settle_all().await?;
 
     let keys: Vec<_> = http
         .sent()
         .iter()
         .map(|request| request.header("x-api-key").unwrap_or_default().to_owned())
         .collect();
-    assert_eq!(keys, ["sk-ant-ben"]);
+    // The subagent, and the nano with its report...
+    assert_eq!(keys, ["sk-ant-ben"; 2]);
 
     Ok(())
 }

@@ -8,6 +8,7 @@ import ChatRemark from '@/components/chat/ChatRemark';
 import ChatLine from '@/components/chat/ChatLine';
 import ChatStart from '@/components/chat/ChatStart';
 import DayHeading from '@/components/chat/DayHeading';
+import SubagentLine from '@/components/chat/SubagentLine';
 import SignInCard from '@/components/chat/SignInCard';
 import Timeline from '@/components/chat/Timeline';
 import WaitingNote from '@/components/chat/WaitingNote';
@@ -15,12 +16,12 @@ import Face from '@/components/Face';
 import { passedCard } from '@/lib/activity';
 import type { Line } from '@/lib/activity';
 import {
-    currentEntries,
     isThinking,
     landing,
     newestOwn,
     ownCards,
     continuesTurn,
+    shownEntries,
     startsOfTurns,
 } from '@/lib/chat';
 import { dayHeadings } from '@/lib/days';
@@ -28,6 +29,7 @@ import { LoadEarlier, useReach } from '@/lib/earlier';
 import type { Outgoing } from '@/lib/drafts';
 import { useDraft } from '@/lib/feed';
 import { useLines } from '@/lib/lines';
+import { placesOf } from '@/lib/subagents';
 import { answered } from '@/lib/replies';
 import type { Answered } from '@/lib/replies';
 import { signInsNeeded } from '@/lib/tools';
@@ -48,11 +50,12 @@ interface Props {
 export default function Conversation({ nano, chat, services, scroller, outgoing, onReply }: Props) {
     const arriving = landing(outgoing, newestOwn(chat.entries, chat.queued));
     const queued = chat.queued.filter(({ key }) => key !== arriving);
-    const { cards, teamwork, helpers, working, error, note } = chat;
-    const reach = useReach(chat, currentEntries(chat, useDraft(nano.id)));
+    const { cards, teamwork, subagents, working, error, note } = chat;
+    const reach = useReach(chat, shownEntries(chat, useDraft(nano.id)));
     const { entries, runs, gapsBefore, jump } = reach;
     const { lines: all, keep, toggle } = useLines(entries, { cards, runs, gapsBefore });
     const lines = all.filter(({ key }) => key !== arriving);
+    const places = placesOf(entries, subagents);
     const headings = dayHeadings([...entries.filter(({ key }) => key !== arriving), outgoing]);
     const first = firstOfWriter(lines, queued, headings);
     const own = ownCards(cards);
@@ -91,13 +94,16 @@ export default function Conversation({ nano, chat, services, scroller, outgoing,
                             line={line}
                             first={first.has(line.key)}
                             exchanges={teamwork.exchanges}
-                            helpers={helpers}
+                            subagents={places}
                             services={services}
                             startingComputer={chat.starting_computer}
                             onOpen={keep}
                             onToggle={toggle}
                         />
                     </Fragment>
+                ))}
+                {places.loose.map((subagent) => (
+                    <SubagentLine key={subagent.id} subagent={subagent} />
                 ))}
                 {signInsNeeded(entries, services).map((service) => (
                     <SignInCard key={service.id} service={service} />

@@ -1,14 +1,19 @@
 use std::time::Duration;
 
-use app::actions::{approvals, computers, members};
+use app::actions::nanos::open_conversation;
+use app::actions::{approvals, computers, members, nano_choices, runs};
+use app::ai::NanoAgent;
 use app::http::handlers::screens::{Purpose, attend, limited};
-use app::models::{Effect, Nano, Place, RuleKind, Run, RunStatus, Screenshot, SpaceMember, Trigger, User};
+use app::models::{
+    ApprovalMode, Effect, Nano, Place, RuleKind, Run, RunStatus, Screenshot, SpaceMember, Subagent, Trigger, User,
+};
 use app::services::runner::Runner;
 use app::services::sandbox::{Desktop, Sandbox, ScreenOf};
 use app::testing::{join, space_of};
 use axum::Router;
 use axum::extract::ws::{WebSocket, WebSocketUpgrade};
 use axum::routing::any;
+use laravel::ai::{Agent, Reply};
 use laravel::model::create;
 use laravel::task;
 use laravel::testing::prelude::*;
@@ -392,6 +397,88 @@ async fn with_an_older_image_everyone_is_told_before_they_take_control(app: Appl
         assert_eq!(ended, 1000);
         until_free(&runner, &nano).await;
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn control_waits_for_subagents_only_where_they_reach_the_browser(app: Application) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    sandbox.add_screen();
+    let (ann, _, nano) = shared(&sandbox).await?;
+    open_conversation(&nano).await?;
+    nano_choices::set_mode(&nano, &ann, Some(ApprovalMode::Never)).await?;
+    let subagent = create!(Subagent {
+        nano_id: nano.id,
+        user_id: ann.id,
+        conversation_id: nano.conversation_id.as_str(),
+        name: "Research",
+    })
+    .await?;
+    let run = create!(Run {
+        nano: &nano,
+        user_id: ann.id,
+        subagent_id: subagent.id,
+        trigger: Trigger::Recovery,
+        status: RunStatus::Queued,
+        prompt: "Look around",
+        prompt_saved: false,
+        attempts: 0_u32,
+    })
+    .await?;
+    let _fake = NanoAgent::fake()
+        .script([Reply::call("run_command", json!({ "command": "ls" }))])
+        .prevent_stray_prompts();
+    runs::start(&nano).await?;
+    timeout(Duration::from_secs(30), async {
+        while sandbox.commands().is_empty() {
+            task::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("its command");
+
+    // The nano itself looks for something to do now and then...
+    let nano_is_free = async || {
+        timeout(Duration::from_secs(30), async {
+            while runner.reserve_nano(nano.id).is_none() {
+                task::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("a free nano");
+    };
+    let agreed = Purpose {
+        exposed: true,
+        ..purpose(true)
+    };
+    let (mut socket, mut page) = connection(true).await;
+    page.write_all(&framed(CLOSE, &[])).await?;
+    nano_is_free().await;
+    assert_eq!(
+        attend(&mut socket, &ann, &nano, &runner, &sandbox, &purpose(true)).await?,
+        1000
+    );
+
+    // With an older image, a command could move the browser while its owner uses it...
+    sandbox.expose_browser();
+    let (mut socket, _page) = connection(true).await;
+    nano_is_free().await;
+    let refused = attend(&mut socket, &ann, &nano, &runner, &sandbox, &agreed)
+        .await
+        .expect_err("its subagent is at work")
+        .to_string();
+    assert!(refused.contains("subagents"), "{refused}");
+
+    runner.stop(nano.id, run.id);
+    until_free(&runner, &nano).await;
+    let (mut socket, mut page) = connection(true).await;
+    page.write_all(&framed(CLOSE, &[])).await?;
+    assert_eq!(
+        attend(&mut socket, &ann, &nano, &runner, &sandbox, &agreed).await?,
+        1000
+    );
 
     Ok(())
 }
