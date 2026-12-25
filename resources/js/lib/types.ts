@@ -315,6 +315,8 @@ export interface Member extends Look {
     status: Status;
     preview: string;
     at: string | null;
+    /// Where it is among what someone pinned, or null if they didn’t.
+    pinned: number | null;
 }
 
 /** The parts of a nano that say who it is. */
@@ -330,6 +332,8 @@ export interface ListedGroup {
     status: Status;
     preview: string;
     at: string | null;
+    /// Where it is among what someone pinned, or null if they didn’t.
+    pinned: number | null;
 }
 
 /** One nano set aside. */
