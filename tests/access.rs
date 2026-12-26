@@ -144,6 +144,8 @@ const ROUTES: &[(&str, Who)] = &[
     ("DELETE /groups/{group}/pin", Members),
     ("PUT /groups/{group}/pin/place", Members),
     ("GET /groups/{group}/watch", Members),
+    ("GET /approvals", SignedIn),
+    ("GET /approvals/watch", SignedIn),
     ("POST /dictation", SignedIn),
     ("GET /pages/{page}", Members),
     ("PATCH /pages/{page}", Members),

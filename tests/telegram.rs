@@ -1475,7 +1475,7 @@ async fn a_card_shows_what_a_skill_says_before_it_changes(app: Application) -> l
             hear(&app, &nano, telegram.press(ADA, &telegram.button("Allow once"))).await?;
         } else {
             assert!(card.contains("too long to show here"), "{card}");
-            assert!(card.contains(&format!("/nanos/{}", nano.id)), "{card}");
+            assert!(card.contains("/approvals?card="), "{card}");
             let sent = telegram.calls("sendMessage").pop().expect("a card");
             assert_eq!(sent["reply_markup"], json!(null));
         }
@@ -2226,7 +2226,12 @@ async fn a_message_that_joined_waiting_work_gets_that_works_answer(app: Applicat
     runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "And Bo").await?;
     settle(&nano).await?;
     send_all(&app).await?;
-    assert_eq!(telegram.last_text(), "A nano needs your answer.");
+    assert!(
+        telegram
+            .last_text()
+            .starts_with("A nano needs your answer.\n\nAnswer all that waits for you in the app: http")
+            && telegram.last_text().contains("/approvals?card=")
+    );
 
     hear(&app, &nano, telegram.press(ADA, &allow)).await?;
     assert_eq!(telegram.last_text(), "Both done.");
@@ -2304,7 +2309,7 @@ async fn an_action_too_long_to_show_is_answered_in_the_app(app: Application) -> 
 
     hear(&app, &nano, telegram.text(ADA, "Go")).await?;
 
-    assert!(telegram.last_text().contains(&format!("/nanos/{}", nano.id)));
+    assert!(telegram.last_text().contains("/approvals?card="));
     assert!(telegram.buttons().is_empty());
 
     Ok(())
@@ -2421,7 +2426,9 @@ async fn a_question_from_the_app_arrives_covered(app: Application) -> laravel::R
     runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Read it").await?;
     settle(&nano).await?;
     send_all(&app).await?;
-    assert_eq!(telegram.texts(), ["A nano needs your answer."]);
+    assert_eq!(telegram.texts().len(), 1);
+    assert!(telegram.last_text().starts_with("A nano needs your answer."));
+    assert!(!telegram.last_text().contains("diary"));
 
     hear(&app, &nano, telegram.press(ADA, &telegram.button("Show"))).await?;
     let shown = telegram.calls("editMessageText").pop().expect("the card");
@@ -2591,7 +2598,7 @@ async fn a_nano_that_needs_its_owner_says_where_to_go(app: Application) -> larav
     hear(&app, &nano, telegram.text(ADA, "Get my statement")).await?;
     let card = telegram.last_text();
     assert!(
-        card.contains("Sign in to the bank.") && card.contains(&format!("/nanos/{}", nano.id)),
+        card.contains("Sign in to the bank.") && card.contains("/approvals?card="),
         "{card}"
     );
 
@@ -3041,7 +3048,7 @@ async fn a_takeover_says_whose_browser_it_is_and_for_whom(app: Application) -> l
     let card = telegram.last_text();
     assert!(card.starts_with("Scout needs"), "{card}");
     assert!(card.contains("It needs this for Ada."), "{card}");
-    assert!(card.contains(&format!("/nanos/{}", scout.id)), "{card}");
+    assert!(card.contains("/approvals?card="), "{card}");
 
     deliver(&app, &telegram.press(ADA, &telegram.button("I’m done"))).await;
     take_in(&app).await?;
@@ -3058,7 +3065,7 @@ async fn a_takeover_says_whose_browser_it_is_and_for_whom(app: Application) -> l
     let card = telegram.last_text();
     assert!(card.starts_with("Scout needs"), "{card}");
     assert!(card.contains("It asks this in Launch."), "{card}");
-    assert!(card.contains(&format!("/groups/{}", group.id)), "{card}");
+    assert!(card.contains("/approvals?card="), "{card}");
 
     Ok(())
 }

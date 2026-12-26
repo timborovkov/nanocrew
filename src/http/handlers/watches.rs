@@ -7,7 +7,7 @@ use tokio::time::timeout;
 
 use crate::actions::devices;
 use crate::models::{ChatId, Group, GroupPolicy, Nano, NanoPolicy, User};
-use crate::services::watchers::Watchers;
+use crate::services::watchers::{Looking, Watchers};
 
 /// How long before a page has to say again that it's looking.
 const LIFETIME: Duration = Duration::from_mins(5);
@@ -32,9 +32,17 @@ pub async fn group(user: Option<Authenticated<User>>, session: Session, group: G
     watch(user, &session, ChatId::Group(group.id)).await
 }
 
-/// Held open while a chat is in front of someone, so nothing notifies them about it.
-async fn watch(user: User, session: &Session, chat: ChatId) -> laravel::Result<EventStream> {
-    let watching = laravel::resolve::<Watchers>().await?.watch(&user, chat);
+pub async fn approvals(user: Option<Authenticated<User>>, session: Session) -> laravel::Result<EventStream> {
+    let Some(Authenticated(user)) = user else {
+        return Err(laravel::abort(401));
+    };
+
+    watch(user, &session, Looking::Approvals).await
+}
+
+/// Held open while a page is in front of someone, so nothing notifies them about it.
+async fn watch(user: User, session: &Session, page: impl Into<Looking>) -> laravel::Result<EventStream> {
+    let watching = laravel::resolve::<Watchers>().await?.watch(&user, page);
     let device_id = devices::current(session);
 
     Ok(EventStream::channel(async move |sender| {
