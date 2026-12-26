@@ -16,6 +16,7 @@ interface Props {
     language: string | null;
     blocks: Shown['blocks'];
     source: Shown['source'];
+    inlined: Shown['inlined'];
     can_show: boolean;
     savedAt: string;
 }
@@ -27,6 +28,7 @@ export default function Shared({
     language,
     blocks,
     source,
+    inlined,
     can_show,
     savedAt,
 }: Props) {
@@ -52,7 +54,7 @@ export default function Shared({
                     kind={kind}
                     title={title}
                     language={language}
-                    shown={{ blocks, source, can_show, saved_at: savedAt }}
+                    shown={{ blocks, source, inlined, can_show, saved_at: savedAt }}
                     pictures={`${url.split(/[?#]/)[0]}/pictures/`}
                 />
             </div>

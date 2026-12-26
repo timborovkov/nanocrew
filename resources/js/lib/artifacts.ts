@@ -18,6 +18,8 @@ export interface Shown {
     saved_at: string;
     blocks: Block[];
     source: string | null;
+    /** The pictures in the source by their keys, as addresses that hold all of them. */
+    inlined: Record<string, string>;
     /** Not for a drawing that would freeze the browser. */
     can_show: boolean;
 }
@@ -30,6 +32,14 @@ export interface Opened {
     versions: Version[];
     /** Whether this person may share, rename, restore and delete it. */
     mayManage: boolean;
+}
+
+/** The source with its pictures in it, so it works anywhere. `sources::picture` says what stands for one. */
+export function withPictures(source: string, inlined: Record<string, string>): string {
+    return source.replaceAll(
+        /picture:([A-Za-z0-9]{32})(?![A-Za-z0-9])/g,
+        (named: string, key: string) => inlined[key] ?? named,
+    );
 }
 
 /** Whether its source isn't what people came to see. */

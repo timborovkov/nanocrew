@@ -96,16 +96,18 @@ It never keeps anyone waiting: `runs::start` ends it when there's other work. It
 
 ## Artifacts and lists
 
-Everything a nano makes to look at is an artifact, and the code calls all of them pages, because those came first. Nothing in one can get to the app or load something in the browser of whoever opens it: a page is data, a document is Markdown that we draw, code is text, and a drawing is only shown as an image. HTML does run, in a frame that keeps it apart. Artifacts can be public. A list never is.
+Everything a nano makes to look at is an artifact, and the code calls all of them pages, because those came first. Nothing in one can get to the app, or have the browser of whoever opens it ask a stranger's site for something: a page is data, a document is Markdown that we draw, code is text, and a drawing is only shown as an image. HTML does run, in a frame that keeps it apart. Artifacts can be public. A list never is.
 
 ### HTML
 
 A nano may have read something from a stranger before it wrote HTML, so its scripts count as a stranger's, and may know private things. What they mustn't do is act as the person who looks, or send anything out.
 
-- `/p/frame` is an empty page. It has a `Content-Security-Policy` with a sandbox, so what runs there has an origin of its own, and gets to no cookie, storage or page of ours. The same policy lets nothing load or leave. The page around it hands over the source with `postMessage`, and the frame writes that into itself, so no address has a nano's markup.
+- `/p/frame` is an empty page. It has a `Content-Security-Policy` with a sandbox, so what runs there has an origin of its own, and gets to no cookie, storage or page of ours. The same policy lets nothing load or leave, except libraries and fonts from a few well-known places (`sources::SCRIPTS`, `STYLES` and `FONTS`), the same ones as in Claude. Pictures never load from an address, because that could carry anything to anyone. The page around it hands over the source with `postMessage`, and the frame writes that into itself, so no address has a nano's markup.
+- A picture that HTML names by its path on the nano's computer is redrawn and kept with that version when it's saved. The source then has its key (`picture:…`), so the code stays short for people and models. The browser gets the pictures beside the source and puts them in as `data:` (`withPictures`), because the frame has no cookies to ask us for one.
 - That policy can't keep a frame from going to another address, which could carry anything in it. `frame-src 'self'` on the page around it does, so every page of the app has that.
 - For the same reason, a link in it doesn't open. The page around it shows the whole address, and the person decides.
 - A script can go on for ever, and in some browsers that freezes the tab. So HTML only runs once someone opens it, never in the chat. If a tab never got to say that it stopped, it asks before it runs that again (`lib/frames.ts`).
+- Known limit: a script can ask one of those places for a file whose name says something. Only that company sees the request, but jsDelivr and npm count downloads in public, so a package made for it could give away a little.
 - Known limit: no browser has a policy against WebRTC, which can reach any server. The frame takes it away from the HTML, but a script made for it can get it back from a frame of its own (`srcdoc`), and send out a little that way.
 
 Several people work in a list at once. A version on each record keeps one from overwriting what another just wrote. Deleting can be undone and changing can't, so the rules are stricter for changes.

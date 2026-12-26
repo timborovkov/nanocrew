@@ -1,5 +1,7 @@
 //! What everything a nano makes is made of, unless it's a page: Markdown, code, SVG or HTML.
 
+use std::ops::Range;
+
 use crate::actions::drawings;
 use crate::models::{Block, PageKind};
 
@@ -12,6 +14,40 @@ const PREVIEW_CHARS: usize = 600;
 const PREVIEW_DRAWING: usize = 10 * 1024;
 
 const SVG: &str = "http://www.w3.org/2000/svg";
+
+/// Where HTML may load scripts from: the well-known places for libraries, the same ones as in Claude. Whatever
+/// is here learns that someone opened an artifact, so add none that lets a stranger read who asked it for what.
+pub const SCRIPTS: &[&str] = &[
+    "https://cdnjs.cloudflare.com",
+    "https://cdn.jsdelivr.net/npm/",
+    "https://cdn.jsdelivr.net/pyodide/",
+    "https://cdn.jsdelivr.net/gh/python-visualization/",
+    "https://unpkg.com",
+    "https://cdn.tailwindcss.com",
+    "https://code.jquery.com",
+    "https://cdn.plot.ly",
+];
+pub const STYLES: &[&str] = &[
+    "https://fonts.googleapis.com",
+    "https://cdnjs.cloudflare.com",
+    "https://cdn.jsdelivr.net/npm/",
+    "https://unpkg.com",
+];
+pub const FONTS: &[&str] = &[
+    "https://fonts.gstatic.com",
+    "https://cdnjs.cloudflare.com",
+    "https://cdn.jsdelivr.net/npm/",
+    "https://unpkg.com",
+];
+
+/// Where files are on a nano's computer.
+const WORKSPACE: &str = "/workspace/";
+const PICTURE_ENDINGS: [&str; 5] = [".png", ".jpg", ".jpeg", ".gif", ".webp"];
+
+/// What stands in a source for a picture that's kept with it, before its key. `lib/artifacts.ts` puts the
+/// picture there.
+const PICTURE: &str = "picture:";
+pub const PICTURE_KEY: usize = 32;
 
 /// What to do with a source.
 pub enum Rewrite {
@@ -71,19 +107,89 @@ fn check_drawing(source: &str) -> Result<(), String> {
     drawings::count(&document).map(|_| ())
 }
 
-/// Whether HTML counts on a script or a stylesheet from another site, which never loads.
+/// Whether HTML counts on a script or a stylesheet from a site that the frame doesn't load any from.
 pub fn needs_other_sites(source: &str) -> bool {
     let source = source.to_ascii_lowercase();
-    let has = |tag: &str, is_one: fn(&str) -> bool| {
+    let has = |tag: &str, attribute: &str, needs: &str, allowed: &[&str]| {
         source
             .split(tag)
             .skip(1)
             .filter_map(|rest| rest.split('>').next())
-            .any(is_one)
+            .filter(|tag| tag.contains(needs))
+            .filter_map(|tag| tag.split_once(attribute))
+            .map(|(_, address)| address.trim_start_matches(['"', '\'', ' ']))
+            .any(|address| {
+                ["https:", "http:", "//"].iter().any(|start| address.starts_with(start))
+                    && !allowed.iter().any(|site| is_at(address, site))
+            })
     };
 
-    has("<script", |tag| tag.contains("src=") && tag.contains("//"))
-        || has("<link", |tag| tag.contains("stylesheet") && tag.contains("//"))
+    has("<script", "src=", "", SCRIPTS) || has("<link", "href=", "stylesheet", STYLES)
+}
+
+fn is_at(address: &str, site: &str) -> bool {
+    address
+        .strip_prefix(site)
+        .is_some_and(|rest| site.ends_with('/') || rest.starts_with('/'))
+}
+
+/// Where HTML names a picture on its nano's computer, by its whole path in quotes or in a CSS `url()`.
+pub fn workspace_pictures(source: &str) -> Vec<Range<usize>> {
+    source
+        .match_indices(WORKSPACE)
+        .filter_map(|(start, _)| {
+            let before = source[..start].chars().next_back()?;
+            let rest = &source[start..];
+            let end = match before {
+                '"' | '\'' | '`' => rest.find(before)?,
+                '(' => rest.find(')')?,
+                '=' => rest.find(|char: char| char.is_whitespace() || char == '>')?,
+                _ => return None,
+            };
+            let path = rest[..end].to_ascii_lowercase();
+            let is_picture = !path.contains('\n') && PICTURE_ENDINGS.iter().any(|ending| path.ends_with(ending));
+
+            is_picture.then_some(start..start + end)
+        })
+        .collect()
+}
+
+/// Such a path, as the workspace knows it.
+pub fn in_workspace(path: &str) -> &str {
+    path.strip_prefix(WORKSPACE).unwrap_or(path)
+}
+
+/// Whether HTML still names a file on its nano's computer, which nobody's browser can get to.
+pub fn needs_workspace(source: &str) -> bool {
+    let named = source
+        .match_indices(WORKSPACE)
+        .filter(|(start, _)| source[..*start].ends_with(['"', '\'', '`', '(', '=']));
+
+    named.count() > workspace_pictures(source).len()
+}
+
+/// What stands for a kept picture.
+pub fn picture(key: &str) -> String {
+    format!("{PICTURE}{key}")
+}
+
+/// The keys of the kept pictures in a source, each once.
+pub fn picture_keys(source: &str) -> Vec<String> {
+    let mut keys: Vec<String> = source
+        .match_indices(PICTURE)
+        .filter_map(|(start, _)| {
+            let rest = &source[start + PICTURE.len()..];
+            let end = rest
+                .find(|char: char| !char.is_ascii_alphanumeric())
+                .unwrap_or(rest.len());
+
+            (end == PICTURE_KEY).then(|| rest[..end].to_owned())
+        })
+        .collect();
+
+    keys.sort_unstable();
+    keys.dedup();
+    keys
 }
 
 /// What code is written in, as people and the highlighter would call it.
@@ -214,6 +320,10 @@ mod tests {
         for needs in [
             "<SCRIPT src='https://cdn.test/a.js'></SCRIPT>",
             "<link rel=stylesheet href=//fonts.test/a.css>",
+            // Only looks like one of them, or is in a part of one where anyone can put files...
+            "<script src='https://unpkg.com.evil.test/a.js'></script>",
+            "<script src='https://cdn.jsdelivr.net/gh/someone/a.js'></script>",
+            "<script src='//unpkg.com/a.js'></script>",
         ] {
             assert!(needs_other_sites(needs), "{needs}");
         }
@@ -222,9 +332,45 @@ mod tests {
             "<script>const a = 'https://a.test';</script>",
             "<link rel=icon href=https://a.test/a.png><a href=https://a.test>a</a>",
             "<script src='data:text/javascript,1'></script>",
+            "<script src=\"https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js\"></script>",
+            "<script type=module src=https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js></script>",
+            "<link href='https://fonts.googleapis.com/css2?family=Inter' rel='stylesheet'>",
         ] {
             assert!(!needs_other_sites(alone), "{alone}");
         }
+    }
+
+    #[test]
+    fn pictures_on_the_computer_are_found() {
+        let source = "<img src=\"/workspace/a b.PNG\"><img src=/workspace/c.jpg><p style='background: \
+                      url(/workspace/d/é.webp)'><script>load('/workspace/e.gif')</script>";
+        let found: Vec<_> = workspace_pictures(source)
+            .into_iter()
+            .map(|at| in_workspace(&source[at]))
+            .collect();
+        assert_eq!(found, ["a b.PNG", "c.jpg", "d/é.webp", "e.gif"]);
+        assert!(!needs_workspace(source));
+
+        for other in [
+            "<video src='/workspace/a.mp4'>",
+            "<img src='/workspace/a.svg'>",
+            "<img srcset='/workspace/a.png 1x, /workspace/b.png 2x'>",
+        ] {
+            assert!(workspace_pictures(other).is_empty(), "{other}");
+            assert!(needs_workspace(other), "{other}");
+        }
+
+        // Words about a file are only words...
+        let words = "<p>It's in /workspace/a.png</p>";
+        assert!(workspace_pictures(words).is_empty() && !needs_workspace(words));
+    }
+
+    #[test]
+    fn kept_pictures_are_found_by_their_keys() {
+        let key = "a1".repeat(PICTURE_KEY / 2);
+        let source = format!("<img src='{0}'><img src={0}><p>picture:short {0}b", picture(&key));
+
+        assert_eq!(picture_keys(&source), [key]);
     }
 
     #[test]

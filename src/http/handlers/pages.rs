@@ -66,6 +66,7 @@ pub async fn open(user: &User, page: &Page, shown: &PageRevision) -> laravel::Re
             "saved_at": shown.created_at,
             "blocks": shown.blocks.0,
             "source": shown.source,
+            "inlined": pages::inlined(shown).await?,
             "can_show": can_show(page.kind, shown),
         }),
         versions: pages::versions(page).await?,

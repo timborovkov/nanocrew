@@ -2338,7 +2338,16 @@ async fn whoever_is_asked_about_an_artifact_sees_which_and_what(app: Application
     // Only their owner sees artifacts, so nobody is asked unless they want to be...
     rule(&user, RuleKind::Tool, "change_artifact", Effect::Ask).await?;
     let make = async |nano: &Nano, title: &str| {
-        pages::make_source(nano, PageKind::Document, None, title, "Ten boxes".to_owned(), false).await
+        pages::make_source(
+            nano,
+            &Sandbox::fake(),
+            PageKind::Document,
+            None,
+            title,
+            "Ten boxes".to_owned(),
+            false,
+        )
+        .await
     };
     let own = make(&nano, "Offer").await?;
     let theirs = make(&other, "Not yours").await?;

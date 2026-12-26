@@ -95,7 +95,11 @@ If a nano uses the desktop, its model's provider gets a picture of all of it eac
 
 ## HTML that nanos make
 
-Slides, games and other HTML from a nano run in a frame of their own, in the app and behind a shared link. They can't read your sign-in, use Nanocrew as you, load anything, or send anything out. A link in one opens only after you've seen where it goes. Still, don't type a password into one. One limit: a script written to get around this can still send out a little over WebRTC, which browsers use for calls and have no rule against.
+Slides, games and other HTML from a nano run in a frame of their own, in the app and behind a shared link. They can't read your sign-in, use Nanocrew as you, or send data to any site. Pictures are saved with the artifact, so opening one asks no other site for them.
+
+Scripts, styles and fonts can load from a few well-known sites, the same ones as in Claude: cdnjs, jsDelivr, unpkg, Tailwind, jQuery, Plotly and Google Fonts. When an artifact uses one, that company sees the IP address of whoever opens it, but not the address of your Nanocrew.
+
+A link in one opens only after you've seen where it goes. Still, don't type a password into one. One limit: a script written to get around this can still send out a little over WebRTC, which browsers use for calls and have no rule against. Another could ask one of those sites for a file whose name says something, which only that site sees, or let a public count of downloads say a little.
 
 ## Other people
 
