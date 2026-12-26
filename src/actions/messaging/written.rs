@@ -1,5 +1,5 @@
 use super::answers::Answer;
-use super::{chat_address, connect_address, page_address};
+use super::{approval_address, connect_address, page_address};
 use crate::actions::pages::in_one_line;
 use crate::models::{Nano, Run, User};
 use crate::services::hidden::reveal;
@@ -15,7 +15,7 @@ pub async fn ask_in_app(run: &Run, nano: &Nano) -> laravel::Result<String> {
 
     Ok(format!(
         "{name} needs your answer before it can go on. You can only give it in the app:\n\n{}",
-        link(&chat_address(run.chat()))
+        link(&approval_address(run))
     ))
 }
 

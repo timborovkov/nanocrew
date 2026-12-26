@@ -3,6 +3,7 @@ import {
     ArchiveRestoreIcon,
     BotIcon,
     ChevronRightIcon,
+    CircleCheckBigIcon,
     ImportIcon,
     PinIcon,
     PlugIcon,
@@ -98,6 +99,19 @@ export default function Sidebar({ path, className }: Props) {
                     className={place}
                 >
                     <SquareKanbanIcon className="size-4 text-muted-foreground" /> Tasks
+                </Link>
+                <Link
+                    href="/approvals"
+                    aria-current={path === '/approvals' ? 'page' : undefined}
+                    className={place}
+                >
+                    <CircleCheckBigIcon className="size-4 text-muted-foreground" /> Approvals
+                    {props.toApprove > 0 && (
+                        <span className="ml-auto font-medium tabular-nums">
+                            {props.toApprove}
+                            <span className="sr-only"> waiting for you</span>
+                        </span>
+                    )}
                 </Link>
                 <Link
                     // From a nano's own page, what they connect starts out as only for that one...

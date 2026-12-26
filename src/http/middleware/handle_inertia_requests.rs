@@ -2,7 +2,7 @@ use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
 
 use crate::actions::spaces::{self, SpaceCard};
-use crate::actions::{crew, groups, models, push, spending, voice, welcome};
+use crate::actions::{approval_queue, crew, groups, models, push, spending, telemetry, voice, welcome};
 use crate::models::{Group, Nano, User};
 use crate::services::own_sites;
 
@@ -40,6 +40,11 @@ impl inertia::Middleware for HandleInertiaRequests {
             _ => (Vec::new(), Vec::new(), Vec::new()),
         };
 
+        let to_approve = match &user {
+            Some(user) => approval_queue::count(user).await?,
+            None => 0,
+        };
+
         let main_model = match &user {
             Some(user) => Some(models::main_model(user).await?),
             None => None,
@@ -53,6 +58,11 @@ impl inertia::Middleware for HandleInertiaRequests {
         let runs_install = match &user {
             Some(user) => User::runs_install(user.id).await?,
             None => false,
+        };
+
+        let telemetry_notice = match runs_install {
+            true => telemetry::notice().await?,
+            false => None,
         };
 
         let on_hold = match &user {
@@ -75,11 +85,13 @@ impl inertia::Middleware for HandleInertiaRequests {
             crew => crew,
             groups => groups,
             archived => archived,
+            toApprove => to_approve,
             mainModel => main_model,
             voice => voice,
             timezone => timezone,
             onHold => on_hold,
             runsInstall => runs_install,
+            telemetryNotice => telemetry_notice,
             wasAnswered => inertia::lazy(async move || match &answered {
                 Some(user) => welcome::was_answered(user).await,
                 None => Ok(false),

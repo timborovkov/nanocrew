@@ -1,5 +1,6 @@
 pub mod apis;
 pub mod app_offers;
+pub mod approval_queue;
 pub mod approvals;
 pub mod awaited_commands;
 pub mod backup_schedules;
@@ -83,6 +84,7 @@ pub mod subagents;
 pub mod tailnets;
 pub mod tasks;
 pub mod telegram;
+pub mod telemetry;
 pub mod tool_places;
 pub mod transcripts;
 pub mod tries;

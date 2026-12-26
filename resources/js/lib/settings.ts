@@ -23,7 +23,16 @@ const tab = (label: string, href: string): Tab => ({ label, sections: [{ href, l
 const GROUPS: Group[] = [
     {
         title: 'You',
-        tabs: [tab('General', '/settings/general'), tab('Login', '/settings/login')],
+        tabs: [
+            {
+                label: 'General',
+                sections: [
+                    { href: '/settings/general', label: 'General' },
+                    { href: '/settings/privacy', label: 'Privacy' },
+                ],
+            },
+            tab('Login', '/settings/login'),
+        ],
     },
     {
         title: 'Your nanos',

@@ -1,7 +1,6 @@
 use super::{accounts, mailbox, outbox};
 use crate::actions::messaging::answers::{self, Origin};
-use crate::actions::messaging::chat_address;
-use crate::actions::messaging::written;
+use crate::actions::messaging::{chat_address, written};
 use crate::models::{IncomingMail, MailAccount, Mailbox, MessageRequest, Nano, Run, RunStatus};
 
 /// How long an answer may be. The rest is in the app.

@@ -349,23 +349,48 @@ pub async fn cards(nano: &Nano, unfinished: &[Run], viewer: Person) -> laravel::
             continue;
         }
 
-        let Some(step) = Step::load(nano, message_id).await? else {
-            continue;
-        };
-        let questions = approvals::questions(nano, run, step.pending()).await?;
-
-        cards.push(Card {
-            message_id,
-            person: None,
-            offer: approvals::offer(&questions),
-            errand: Errand::of(run).await?,
-            questions,
-        });
+        if let Some(asked) = asked(nano, run).await? {
+            cards.push(asked.card);
+        }
     }
 
     cards.sort_by_key(|card| card.message_id);
 
     Ok(cards)
+}
+
+/// What a run asks its own person, and what goes with it.
+pub struct Asked {
+    pub card: Card,
+    /// What the nano said along with it.
+    pub said: String,
+    /// How many other calls in the same step wait for the answer.
+    pub held: usize,
+}
+
+/// Only for the run's own person. The nano has to be the one that's present in its conversation.
+pub async fn asked(nano: &Nano, run: &Run) -> laravel::Result<Option<Asked>> {
+    let Some(message_id) = run.waits_in else {
+        return Ok(None);
+    };
+    let Some(step) = Step::load(nano, message_id).await? else {
+        return Ok(None);
+    };
+    let pending = step.pending();
+    let open = pending.len();
+    let questions = approvals::questions(nano, run, pending).await?;
+
+    Ok(Some(Asked {
+        said: step.said(),
+        held: open.saturating_sub(questions.len()),
+        card: Card {
+            message_id,
+            person: None,
+            offer: approvals::offer(&questions),
+            errand: Errand::of(run).await?,
+            questions,
+        },
+    }))
 }
 
 /// The files each message came with, by run.

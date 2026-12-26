@@ -176,7 +176,9 @@ Build for 1280 px and 390 px, and look at both. Nothing may scroll sideways but 
 
 From 768 px the sidebar folds away, with the button in its top corner. While it's folded, the same button is at the start of each page's bar (`ShowSidebar`, in `PageHeader`), so a page without that bar needs it too. The browser remembers it.
 
-In the sidebar, what someone pinned is on top, with a little space below it instead of a title. The pin is under the time of its row. From six chats on there's a search, because a field above three rows would only be in the way.
+In the sidebar, Approvals has a number once something waits, in plain text, because a count isn't something to press. On that page, each card is just as its chat shows it, under the nano's face and name.
+
+What someone pinned is on top, with a little space below it instead of a title. The pin is under the time of its row. From six chats on there's a search, because a field above three rows would only be in the way.
 
 The sidebar's bottom is one row with whoever is logged in, and a menu with their settings and the way out. What's left to set up is a card above it. Places to go to are at the top, never down there.
 

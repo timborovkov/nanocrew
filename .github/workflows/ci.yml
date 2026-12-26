@@ -42,7 +42,7 @@ jobs:
                           case "$status $file" in
                               # Rust's tests check that the page they get is there.
                               [AD]' resources/js/pages/'*) rust=true frontend=true ;;
-                              ?' resources/js/'* | ?' resources/css/'* | ?' resources/brand/'* | ?' docs/images/make/'*) frontend=true ;;
+                              ?' resources/js/'* | ?' resources/css/'* | ?' resources/brand/'* | ?' docs/images/make/'* | ?' telemetry/'*) frontend=true ;;
                               ?' package.json' | ?' bun.lock' | ?' bunfig.toml' | ?' tsconfig.json' | ?' vite.config.ts') frontend=true ;;
                               ?' docs/'* | ?' .agents/'* | ?' .github/ISSUE_TEMPLATE/'* | ?' .github/pull_request_template.md') ;;
                               ?' LICENSE' | ?' NOTICE') ;;
@@ -308,7 +308,7 @@ jobs:
 
             - name: Test
               if: needs.changes.outputs.frontend != 'false'
-              run: bun test
+              run: bun test && bun run test:telemetry
 
             - name: Build
               if: needs.changes.outputs.frontend != 'false'

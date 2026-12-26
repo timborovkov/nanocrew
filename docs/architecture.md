@@ -62,6 +62,7 @@ The owner chooses Ask, Auto or Never ask, and rules for single tools and sites. 
 
 - Every tool checks again when it starts, because the rules may have changed since its step began.
 - A click is bound to what the owner saw. A page can change between the question and the answer, and then the same button may do something else.
+- `/approvals` gathers the cards of all chats for whoever they ask (`actions::approval_queue`), and answers them the way a chat does. Notices link there, because someone with many to answer shouldn't have to find each chat. There's no yes for all of them, since one only counts for what they saw. When a card goes or comes back, others slide under the pointer, so the page ignores a click right after that.
 - While a nano waits for its owner to take over the browser, the page stays as it is, so they never type a password on a page they didn't expect.
 - Work for another nano follows the strictest mode of everyone who asked. Otherwise a nano that must ask first could get around that by asking a trusted one.
 - A nano that manages others can't make one with looser approvals than its own. What it writes into another's instructions stays marked as a nano's words, so it never passes for something the owner said.
@@ -220,6 +221,16 @@ A nano uses it too, with `use_desktop`, if its model can see. Here it's the othe
 - Chromium hands every link and file it doesn't open itself to `xdg-open`. If that opened LibreOffice, a stranger's document would be open next to the nano's sign-ins.
 - The screen has a user, a size and settings of its own. Otherwise a program on it could end it, make it huge or pass it on.
 - A program can still end the connections to it, and chooses the pointer's shape and size. So the page connects again by itself, and the pointer is drawn into the picture.
+
+## What leaves an install about itself
+
+[What Nanocrew reports](telemetry.md) says what goes out. Three parts do it, and none of them can hold up or fail anything else.
+
+`actions::telemetry` makes the usage report from the database when it's due. The page in Settings gets it from the same function, so what people see is what's sent. It counts whole days that begin after the notice was shown, so nothing from before is ever in it.
+
+`services::error_reports` hears of every error. An error of a library can quote what it was given, like the start of an answer that isn't JSON, so the message only goes to Sentry when its type is one of ours. Whatever goes wrong with a model comes from the same line, so Sentry keeps those apart by their message.
+
+`services::ai_traces` hangs on `Meter`, which every request to a model passes anyway. We don't use the traces of the framework: they'd have each query and each address, also those of shared pages, and add a header to requests that go to strangers' servers.
 
 ## The frontend
 

@@ -15,12 +15,16 @@ export interface SharedProps {
     crew: Member[];
     groups: ListedGroup[];
     archived: Archived[];
+    /** How many cards wait for them, in all their spaces. */
+    toApprove: number;
     mainModel: MainModel | null;
     voice: Voice | null;
     /** Empty until the browser has said where they are. */
     timezone: string | null;
     /** Whether they may change what counts for everyone, like where computers run. */
     runsInstall: boolean;
+    /** Set until whoever runs the install has put away the notice about usage reports. */
+    telemetryNotice?: { was_shown: boolean } | null;
     /** What keeps all their nanos from working. */
     onHold?: 'paused' | 'spent' | null;
     /** What's left to set up. Missing on a page that's the same for everyone. */

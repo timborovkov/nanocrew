@@ -1,4 +1,3 @@
-import { usePage } from '@inertiajs/react';
 import { CameraIcon, KeyboardIcon } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { ComponentProps, ReactNode, SubmitEvent } from 'react';
@@ -16,9 +15,10 @@ import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import type { Ending, OpenScreen, ScreenKind } from '@/lib/screen';
 import type { Nano } from '@/lib/types';
+import { useShared } from '@/lib/use-shared';
 
 interface Props {
-    nano: Pick<Nano, 'id' | 'name'>;
+    nano: Pick<Nano, 'id' | 'name'> & { is_shared?: boolean };
     screen?: ScreenKind;
     label?: string;
     /** What the nano wants done, if it asked. */
@@ -100,7 +100,7 @@ interface ControlsProps extends Pick<Props, 'nano' | 'request' | 'actions'> {
 }
 
 function Controls({ nano, kind, request, actions, onClose }: ControlsProps) {
-    const { isShared } = usePage<{ isShared: boolean }>().props;
+    const isShared = useShared(nano);
     const [screen, setScreen] = useState<OpenScreen | null>(null);
     const [ending, setEnding] = useState<Ending | null>(null);
     const [typing, setTyping] = useState(false);

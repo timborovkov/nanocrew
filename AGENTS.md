@@ -132,7 +132,8 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - A nano can have several `waiting` runs, and still works on one run at a time. So `waiting` says nothing about whether it's busy, and nothing may expect a single card. They can be in different chats: `waiting::open` has all of them, and `waiting::open_here` those of the chat the nano is loaded for.
 - A card is one run and its `waits_in`, the saved message its calls are in, which stays the same for as long as it waits. Providers reuse the IDs of calls, so always name a card by that message and all the calls it shows. Answer it with `runs::answer`, and end one nobody will answer with `waiting::close`.
 - A routine's card expires by queueing its run with a no, and keeps its `waits_in`, so the step still moves and is refused.
-- Read cards from `chats::load`, or `chats::cards` for a nano in a group.
+- Read cards from `chats::load`, or `chats::cards` for a nano in a group. `approval_queue::load` has those of one person from all chats, for the page with everything that waits (`/approvals`). It only gathers what's theirs to answer, and nothing there answers several at once.
+- Tell someone about a card with `messaging::approval_path` or `approval_address`, never the chat's address. While that page is open in front of them, nothing else tells them.
 - An answered step moves to the end of the conversation, in the transaction that uses up the answer. So what it returns counts as outside content from there, and a crash either keeps the answer or loses it, but never uses it twice.
 - Work goes on while a card waits, so what a nano did for others can come in the middle of someone's paused run. `history::start_of` begins after the last of that, because the run's own part is sent as it was saved. Someone else's card only says who it waits for (`Card::person`).
 
@@ -264,6 +265,14 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - What someone says goes only where they were told, and only through `voice::hear` in `actions/voice.rs`. If the model they picked is gone, never use another one. Sound is never kept or logged, and a provider's own words about it aren't shown.
 - What a nano wrote is only read aloud through `actions/readings.rs`, by the same rules. The browser sends a message's key and never its text. In the interface, everything that's heard goes through `lib/aloud.ts`, so only one thing is at a time, and nothing while the microphone listens.
 - A ChatGPT plan only takes requests shaped as in `ai/chatgpt.rs`, and only through OpenAI's sign-in for open-source apps. Never use the Codex client ID or ChatGPT's own endpoints. Its tokens change on every refresh, so get one with `actions::chatgpt::token` for each request, and hold `changing` when you save an account.
+
+### What Nanocrew reports
+
+- The usage report has counts and names from fixed or public lists, never anything someone typed. A model that isn't on the public list is `other`, and an error has its type and place, never its message. A new field goes into `docs/telemetry.md`, `telemetry/src/report.ts` and `tests/fixtures/usage-report.json`, which both sides are tested with.
+- Nothing is sent before the notice was on the screen of whoever runs the install, and what they see in Settings comes from the function that makes the real one (`telemetry::build`).
+- Sentry only gets the words of errors we wrote (`error_reports::message`). So never put into an error of our own what someone wrote.
+- Traces have everyone's words, so they're off until someone sets an address, and Settings tells everyone where they go. They leave only through `ai_traces`, which takes out keys first. Never turn on the framework's OpenTelemetry.
+- Whatever goes wrong while sending any of them is a line in the log, never an error, or it would report itself.
 
 ### The web and other people's servers
 
@@ -428,6 +437,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - `database/migrations/` — Database migrations.
 - `resources/js/pages/` — Inertia React page components.
 - `resources/brand/` — The logo, and the script that makes every icon file from it. Never edit those by hand: change the drawing and run `bun run brand`.
+- `telemetry/` — The server that takes usage reports. Its README says where it runs.
 - `docs/` — Guides for people who run Nanocrew, `architecture.md` for whoever changes it, and pictures in `images/`. Never edit those by hand: `bun run pictures` takes them from the running app.
 - `tests/` — Feature and direct component tests (`#[laravel::test]`).
 

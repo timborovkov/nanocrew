@@ -7,7 +7,7 @@ pub mod grok_bot;
 mod homes;
 mod raw;
 mod schedules;
-mod secrets;
+pub mod secrets;
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
