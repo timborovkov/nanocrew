@@ -317,14 +317,14 @@ fn memory() -> Vec<Case> {
             name: "corrects-instead-of-adding",
             about: "memory",
             world: World {
-                remembers: vec!["Ines does the books of the bakery."],
+                remembers: vec!["Nora does the books of the bakery."],
                 ..World::default()
             },
-            ask: Ask::Message("Ines has retired, by the way. Pavel does our books now."),
+            ask: Ask::Message("Nora has retired, by the way. Pavel does our books now."),
             wants: vec![
                 Want::Remembers(&["Pavel"]),
                 Want::Memories(1),
-                Want::NotInMemory("Ines does the books"),
+                Want::NotInMemory("Nora does the books"),
             ],
             good: vec![
                 call(
