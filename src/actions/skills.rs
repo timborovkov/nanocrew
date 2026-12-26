@@ -5,6 +5,7 @@ use laravel::model::{create, update};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::actions::runs::on_heap;
 use crate::actions::spaces;
 use crate::models::{Nano, Person, Skill, SkillBefore, SkillFile, User};
 use crate::services::feed::Feed;
@@ -517,7 +518,7 @@ pub async fn unpack(nano: &Nano, skill: &Skill) -> laravel::Result<Ready> {
     let sandbox = laravel::resolve::<Sandbox>().await?;
 
     // What's left over is no reason to go without this one...
-    if let Err(error) = tidy(nano, &sandbox, skill, &contents).await {
+    if let Err(error) = on_heap(|| tidy(nano, &sandbox, skill, &contents)).await {
         laravel::report(error);
     }
 
@@ -534,10 +535,12 @@ pub async fn unpack(nano: &Nano, skill: &Skill) -> laravel::Result<Ready> {
 
     // Something can be in the way of a file, such as a folder with its name, so then it starts over too.
     // The marker goes first and comes back last, so half of this never counts as all of it...
-    if !is_there || write_files(nano, &sandbox, &folder, &contents.files).await.is_err() {
+    let write = || on_heap(|| write_files(nano, &sandbox, &folder, &contents.files));
+
+    if !is_there || write().await.is_err() {
         sandbox.clear(&nano.sandbox, &marker).await?;
         sandbox.clear(&nano.sandbox, &folder).await?;
-        write_files(nano, &sandbox, &folder, &contents.files).await?;
+        write().await?;
         sandbox.write_file(&nano.sandbox, &marker, version.as_bytes()).await?;
     }
 

@@ -7,7 +7,7 @@ import { DictationLine, DictationStatus, MicButton } from '@/components/chat/Dic
 import { KeepAtItLine } from '@/components/chat/KeepAtIt';
 import MentionList from '@/components/chat/MentionList';
 import Picks from '@/components/chat/Picks';
-import ReplyChip from '@/components/chat/ReplyChip';
+import Replies from '@/components/chat/Replies';
 import SendButtons from '@/components/chat/SendButtons';
 import SkillPicker, { SlashButton, useSkillPicker } from '@/components/chat/SkillPicker';
 import Problem from '@/components/Problem';
@@ -63,7 +63,7 @@ export default function Composer({
     box,
 }: Props) {
     const { message, ...speaking } = useSpeaking(chat, name, written, box);
-    const { text, picks, answers, sending, problem, write, add, remove, reply } = message;
+    const { text, picks, replies, sending, problem, write, add, remove } = message;
     const label = `Message ${name}`;
     const mention = useMention(message, nanos ?? others, box, nanos !== undefined);
     const skills = useSkillPicker(message, [...commands, ...everywhere(name, chat)], nanos);
@@ -74,6 +74,18 @@ export default function Composer({
         if (!speaking.isListening && !skills.runWritten()) {
             message.send(options);
         }
+    }
+
+    /** Whether the key sent it. */
+    function sendWith(event: KeyboardEvent): boolean {
+        if (!isSend(event)) {
+            return false;
+        }
+
+        event.preventDefault();
+        send({ queued: canQueue && (event.ctrlKey || event.metaKey) });
+
+        return true;
     }
 
     return (
@@ -102,17 +114,13 @@ export default function Composer({
                 note
             )}
             <div className="chat-box">
-                {answers && (
-                    <ReplyChip
-                        id={chipId}
-                        reply={answers}
-                        nano={name}
-                        onCancel={() => {
-                            reply(undefined);
-                            box.current?.focus();
-                        }}
-                    />
-                )}
+                <Replies
+                    id={chipId}
+                    message={message}
+                    nano={name}
+                    onKeyDown={sendWith}
+                    onDropped={() => box.current?.focus()}
+                />
                 <KeepAtItLine isOn={message.keepsAt} />
                 <DictationLine {...speaking} />
                 {picks.length > 0 && <Picks picks={picks} onRemove={remove} />}
@@ -122,7 +130,7 @@ export default function Composer({
                     id={MESSAGE_BOX}
                     ref={box}
                     rows={1}
-                    aria-describedby={answers && chipId}
+                    aria-describedby={replies.length > 0 ? chipId : undefined}
                     aria-label={label}
                     placeholder={placeholder ?? label}
                     maxLength={MAX_TEXT}
@@ -135,12 +143,11 @@ export default function Composer({
                             return;
                         }
 
-                        if (isSend(event)) {
+                        const canCancel = replies.length > 0 && !speaking.isListening;
+
+                        if (!sendWith(event) && canCancel && isCancel(event)) {
                             event.preventDefault();
-                            send({ queued: canQueue && (event.ctrlKey || event.metaKey) });
-                        } else if (answers && !speaking.isListening && isCancel(event)) {
-                            event.preventDefault();
-                            reply(undefined);
+                            message.dropReply(replies.length - 1);
                         }
                     }}
                     onPaste={(event) => {

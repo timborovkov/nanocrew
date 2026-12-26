@@ -4,7 +4,7 @@ use laravel::model::model;
 use laravel::time::Timestamp;
 
 use super::nano::{for_maker_or_owners, for_members};
-use super::{Person, User};
+use super::{Person, Reply, User};
 use crate::actions::marks::Mark;
 
 /// A chat with several nanos of one space, for everyone in it.
@@ -53,6 +53,9 @@ pub struct GroupMessage {
     pub text: String,
     /// The nanos it went to: those a person wrote to, or those a nano named and got a turn for.
     pub recipients: Json<Vec<u64>>,
+    /// The messages it answers, if a person wrote it.
+    #[default]
+    pub replies: Json<Vec<Reply>>,
     /// What a nano may repeat in it from outside.
     #[serde(skip)]
     pub mark: Option<Json<Mark>>,

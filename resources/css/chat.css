@@ -95,6 +95,11 @@
         [data-from='owner'] & {
             @apply ms-auto;
         }
+
+        /* A later one in the same message, which belongs to what's below it. */
+        .bubbles & {
+            @apply mt-2 mb-0;
+        }
     }
 
     /* A mouse finds them beside the message it's on. What's read aloud can always be stopped. */

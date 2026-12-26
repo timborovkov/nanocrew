@@ -1615,7 +1615,7 @@ async fn an_older_run_can_still_be_found_and_answered(app: Application) -> larav
     // Its words came from outside, and a reply to it says so again.
     app.post(format!("/nanos/{}/messages", nano.id))
         .acting_as(&user)
-        .json(json!({ "message": "Do that", "reply_to": tainted }))
+        .json(json!({ "message": "Do that", "replies": [{ "to": tainted }] }))
         .await
         .assert_redirect();
     settle(&nano).await?;

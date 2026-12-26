@@ -8,6 +8,7 @@ use crate::actions::chats::{self, Card, Work};
 use crate::actions::delegation::Teamwork;
 use crate::actions::groups::{self, Face, PASS};
 use crate::actions::message_queue::{self, Queue};
+use crate::actions::replies::{self, Quote, Within};
 use crate::actions::subagents::{self, Shown};
 use crate::actions::transcripts::{Draft, Entry, SubagentCalls, Transcript};
 use crate::actions::uploads::Sent;
@@ -167,13 +168,21 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
     let mut skills = by_message(skills).await?;
     let writers = groups::writers(&messages).await?;
     let mut files = shared_files::shown_with(group.id, messages.iter().map(|message| message.id).collect()).await?;
+    let keys: Vec<String> = messages
+        .iter()
+        .flat_map(|message| message.replies.iter())
+        .map(|reply| reply.key.clone())
+        .collect();
+    let quotes = replies::quotes(Within::Group(group.id), viewer, keys.iter().map(String::as_str)).await?;
     timeline.extend(messages.into_iter().map(|message| {
         let files = files.remove(&message.id).unwrap_or_default();
         let skill = skills.remove(&message.id);
         let is_others = message.author.is_none() && !message.is_theirs(viewer);
         let writer = is_others.then(|| writers.name(&message).to_owned());
 
-        said(message, writer, skill, files)
+        let replies = replies::shown(&message.replies, &quotes);
+
+        said(message, writer, skill, files, replies)
     }));
     timeline.sort_by_key(|(at, order, _)| (*at, *order));
 
@@ -201,6 +210,7 @@ fn said(
     writer: Option<String>,
     skill: Option<String>,
     files: Vec<Sent>,
+    replies: Vec<Quote>,
 ) -> (Timestamp, u8, Line) {
     let by_nano = message.author.is_some();
     // Files without a message are listed in its place, for whoever only sees the text...
@@ -211,7 +221,7 @@ fn said(
         author: message.author,
         recipients: message.recipients.0,
         entry: Entry::Said {
-            key: format!("message-{}", message.id),
+            key: replies::key_of_group_message(message.id),
             by: if by_nano { Role::Assistant } else { Role::User },
             writer,
             text: if is_list { String::new() } else { message.text },
@@ -221,7 +231,7 @@ fn said(
             skill,
             forwarded: false,
             files,
-            reply_to: None,
+            replies,
             at: message.created_at,
         },
     };

@@ -24,7 +24,7 @@ const said = (key: string, by: 'user' | 'assistant' = 'assistant'): Entry => ({
     text: key,
     trigger: 'message',
     files: [],
-    reply_to: null,
+    replies: [],
 });
 
 const card = (messageId: number, ...ids: string[]): Card => ({

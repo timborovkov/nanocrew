@@ -1214,3 +1214,88 @@ async fn a_nano_only_searches_the_chat_it_is_in(app: Application) -> laravel::Re
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_message_can_answer_earlier_ones_in_the_group(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let crew = crew().await?;
+    let _fake = NanoAgent::fake()
+        .reply("Red or blue?")
+        .reply("Red it is.")
+        .reply("I see.")
+        .prevent_stray_prompts();
+    let send = async |replies: Value, text: &str| {
+        app.post(format!("/groups/{}/messages", crew.group.id))
+            .acting_as(&crew.user)
+            .json(json!({ "message": text, "replies": replies }))
+            .await
+    };
+
+    crew.say(&app, "@Pip pick a colour", &[crew.pip.id]).await;
+    crew.settle().await?;
+    let lines = crew.chat().await?["lines"].clone();
+    let (own, asked) = (lines[0]["key"].clone(), lines[1]["key"].clone());
+
+    for wrong in ["message-999", "run-1", "1-0"] {
+        send(json!([{ "to": wrong }]), "Hm")
+            .await
+            .assert_invalid(&["replies.0.to"]);
+    }
+    send(json!([{ "to": asked, "part": "Green?" }]), "Hm")
+        .await
+        .assert_invalid(&["replies.0.part"]);
+
+    // Nobody is named, so it goes to whoever is quoted...
+    let replies = json!([{ "to": asked, "part": "Red or blue?", "text": "Red" }, { "to": own }]);
+    send(replies, "Thanks").await.assert_redirect();
+    crew.settle().await?;
+    assert_eq!(crew.asked().await?, [crew.pip.id, crew.pip.id]);
+
+    let line = crew.chat().await?["lines"][2].clone();
+    assert_eq!(line["text"], "Red\n\nThanks");
+    assert_eq!(line["replies"][0]["original"]["writer"], "Pip");
+    assert_eq!(line["replies"][0]["original"]["is_part"], true);
+    assert_eq!(line["replies"][1]["at"], 5);
+    assert_eq!(line["replies"][1]["original"]["by"], "user");
+
+    // ...and whoever reads it later knows what it was about.
+    crew.say(&app, "@Scout and you?", &[crew.scout.id]).await;
+    crew.settle().await?;
+    let heard: Vec<String> = db::table("agent_conversation_messages")
+        .filter(db::col("role").eq("user"))
+        .order_by(db::col("id").asc())
+        .pluck("payload")
+        .await?;
+    assert!(heard[1].contains("This message answers several things"), "{}", heard[1]);
+    assert!(heard[1].contains("written_by\\\":\\\"you"), "{}", heard[1]);
+    assert!(
+        heard[2].contains("The next message answers several things"),
+        "{}",
+        heard[2]
+    );
+    assert!(heard[2].contains("another nano, Pip"), "{}", heard[2]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_message_of_another_group_cannot_be_answered(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let crew = crew().await?;
+    let _fake = NanoAgent::fake().reply("Hi.").prevent_stray_prompts();
+    let other = groups::start(space_of(&crew.user), &crew.user, "Other", &[crew.pip.id, crew.scout.id])
+        .await?
+        .expect("a group");
+
+    crew.say(&app, "@Pip hello", &[crew.pip.id]).await;
+    crew.settle().await?;
+    let key = crew.chat().await?["lines"][0]["key"].clone();
+
+    app.post(format!("/groups/{}/messages", other.id))
+        .acting_as(&crew.user)
+        .json(json!({ "message": "Hm", "replies": [{ "to": key }] }))
+        .await
+        .assert_invalid(&["replies.0.to"]);
+
+    Ok(())
+}

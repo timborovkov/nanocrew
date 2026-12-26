@@ -5,8 +5,9 @@ use laravel::validation::invalid;
 
 use crate::actions::devices::Login;
 use crate::actions::message_queue::{self, Words};
-use crate::actions::{goals, replies, runs, uploads};
-use crate::models::{ChatId, Nano, NanoPolicy, Trigger, User};
+use crate::actions::replies::{self, Answer, Within};
+use crate::actions::{goals, runs, uploads};
+use crate::models::{ChatId, Nano, NanoPolicy, User};
 
 /// Room for four files of the largest size, and the message.
 pub const MAX_REQUEST_MEGABYTES: usize = 42;
@@ -14,7 +15,7 @@ pub const MAX_REQUEST_MEGABYTES: usize = 42;
 #[laravel::input]
 #[validate(authorize(NanoPolicy::manage, route))]
 pub struct NewMessage {
-    #[validate(required_without(files), max_length(20000))]
+    #[validate(max_length(20000))]
     pub message: Option<String>,
     #[validate(
         max_items(4).message("Send at most :max files at a time."),
@@ -22,12 +23,10 @@ pub struct NewMessage {
     )]
     #[serde(default)]
     pub files: Vec<UploadedFile>,
-    /// The key of the message in this chat that it answers.
-    #[validate(max_length(60))]
-    pub reply_to: Option<String>,
-    /// The words in that message that it's about, if they picked some.
-    #[validate(max_length(8000))]
-    pub reply_part: Option<String>,
+    /// The messages in this chat that it answers, each with what they wrote under it.
+    #[validate(max_items(20).message("One message can answer up to :max others."))]
+    #[serde(default)]
+    pub replies: Vec<Answer>,
     /// It waits until the work that's going on is done.
     pub queued: Option<bool>,
     /// The nano keeps at it until it's done, however long that takes.
@@ -47,21 +46,14 @@ pub async fn store(
     }
 
     let message = input.message.unwrap_or_default();
-    let original = match &input.reply_to {
-        Some(key) => replies::find(&nano, key).await?,
-        None => None,
+    let written = match replies::read(Within::Nano(&nano), &input.replies, &message).await? {
+        Ok(written) => written,
+        Err((field, problem)) => invalid!(field.as_str() => problem),
     };
+    let message = written.text.as_str();
 
-    if input.reply_to.is_some() && original.is_none() {
-        invalid!("reply_to" => "The message you answered isn’t in this chat any more.");
-    }
-
-    let part = input.reply_part.as_deref();
-
-    if let (Some(original), Some(part)) = (&original, part)
-        && !original.holds(part)
-    {
-        invalid!("reply_part" => "The words you picked aren’t in that message. Select them again.");
+    if message.is_empty() && input.files.is_empty() {
+        invalid!("message" => "Write a message or add a file.");
     }
 
     if input.spoken == Some(true) && message.trim().is_empty() {
@@ -77,13 +69,12 @@ pub async fn store(
             invalid!("message" => "This nano keeps at something else already. End that first.");
         }
 
-        runs::enqueue_goal(&nano, &user, &message, &input.files).await?;
+        runs::enqueue_reply(&nano, &user, &written, &input.files, true).await?;
     } else if input.queued == Some(true) {
         let words = Words {
-            text: &message,
+            text: message,
             files: &input.files,
-            reply_to: input.reply_to.as_deref(),
-            reply_part: part,
+            replies: &written.replies,
             ..Words::default()
         };
 
@@ -91,11 +82,9 @@ pub async fn store(
             invalid!("message" => refusal);
         }
     } else if input.spoken == Some(true) {
-        runs::enqueue_spoken(&nano, &user, &message).await?;
-    } else if let Some(original) = original {
-        runs::enqueue_reply(&nano, &user, &message, &input.files, &original, part).await?;
+        runs::enqueue_spoken(&nano, &user, message).await?;
     } else {
-        runs::enqueue_with_files(&nano, &user, Trigger::Message, &message, &input.files).await?;
+        runs::enqueue_reply(&nano, &user, &written, &input.files, false).await?;
     }
 
     Ok(Redirect::back())

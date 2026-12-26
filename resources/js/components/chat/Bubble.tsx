@@ -1,4 +1,5 @@
 import { ClockIcon } from 'lucide-react';
+import { Fragment } from 'react';
 
 import DayHeading from '@/components/chat/DayHeading';
 import Files from '@/components/chat/Files';
@@ -7,6 +8,8 @@ import Message from '@/components/chat/Message';
 import QuoteLine from '@/components/chat/QuoteLine';
 import { readableIn } from '@/lib/aloud';
 import { isByItself } from '@/lib/chat';
+import { answersBeingSent, answersIn } from '@/lib/replies';
+import type { Answer } from '@/lib/replies';
 import { reveal } from '@/lib/reveal';
 import type { Outgoing } from '@/lib/drafts';
 import type { HiddenRuns as Hidden, Nano, Quote, Said, SentFile } from '@/lib/types';
@@ -38,19 +41,7 @@ const SOURCES: Partial<Record<Said['trigger'], string>> = { mail: 'By email', sm
 
 /** Something that was said, by a person or the nano. */
 export function Bubble({ entry, author, ...actions }: BubbleProps) {
-    const {
-        key,
-        by,
-        writer,
-        text,
-        files,
-        forwarded,
-        trigger,
-        routine,
-        skill,
-        at,
-        reply_to: quote,
-    } = entry;
+    const { key, by, writer, text, files, forwarded, trigger, routine, skill, at, replies } = entry;
     const { onReply } = actions;
 
     if (by === 'assistant') {
@@ -93,7 +84,7 @@ export function Bubble({ entry, author, ...actions }: BubbleProps) {
             writer={writer}
             text={text}
             files={files}
-            quote={quote}
+            quotes={replies}
             forwarded={forwarded}
             source={SOURCES[trigger]}
             skill={skill}
@@ -167,7 +158,7 @@ interface UserBubbleProps extends Actions {
     writer?: string | null;
     text: string;
     files: SentFile[];
-    quote: Quote | null;
+    quotes: Quote[];
     forwarded?: boolean;
     /** Whether it came by email. */
     /** How it got here, if it wasn't written in the app. */
@@ -185,7 +176,7 @@ export function UserBubble({
     writer,
     text,
     files,
-    quote,
+    quotes,
     forwarded = false,
     source,
     queued = false,
@@ -193,6 +184,7 @@ export function UserBubble({
     onReply,
     onJump,
 }: UserBubbleProps) {
+    const answers = answersIn(text, quotes);
     const notes = [skill && `With the skill ${skill}`, queued && 'Not read yet'].filter(Boolean);
 
     return (
@@ -205,7 +197,7 @@ export function UserBubble({
             heading={[first && writer, forwarded && 'Forwarded', source]
                 .filter(Boolean)
                 .join(' · ')}
-            quote={quote && onJump && <QuoteLine quote={quote} nano={nano.name} onJump={onJump} />}
+            quote={<Quoted answer={answers[0]} nano={nano.name} onJump={onJump} />}
             note={notes.join(', ')}
             noteLater={queued}
             onReply={
@@ -214,23 +206,60 @@ export function UserBubble({
             }
         >
             {files.length > 0 && <Files own files={files} />}
-            {text && (
-                <p dir="auto" className="bubble whitespace-pre-wrap">
-                    {text}
-                </p>
-            )}
+            <Answers answers={answers} nano={nano.name} onJump={onJump} />
         </Message>
     );
 }
 
+interface QuotedProps {
+    answer?: Answer;
+    /** What the nano is called. */
+    nano: string;
+    onJump?: (key: string) => void;
+}
+
+function Quoted({ answer, nano, onJump }: QuotedProps) {
+    return answer?.quote && <QuoteLine quote={answer.quote} nano={nano} onJump={onJump} />;
+}
+
+/** The parts of a message, each under what it answers. The first of those is above the whole message. */
+function Answers({ answers, ...props }: Omit<QuotedProps, 'answer'> & { answers: Answer[] }) {
+    return answers.map((answer, index) => (
+        <Fragment key={answer.id}>
+            {index > 0 && <Quoted answer={answer} {...props} />}
+            {answer.text && (
+                <p dir="auto" className="bubble whitespace-pre-wrap">
+                    {answer.text}
+                </p>
+            )}
+        </Fragment>
+    ));
+}
+
+interface JustSentProps {
+    outgoing: Outgoing;
+    /** What the nano is called. A group has several, and what they said has their name. */
+    nano?: string;
+    day?: string;
+}
+
 /** What they just sent, which shows before the server has it, under the day if it's the first of one. */
-export function JustSent({ outgoing, day }: { outgoing: Outgoing; day?: string }) {
-    const { text, picks } = outgoing;
+export function JustSent({ outgoing, nano = '', day }: JustSentProps) {
+    const { picks } = outgoing;
+    const answers = answersBeingSent(outgoing);
 
     return (
         <>
             <DayHeading text={day} />
-            <Message name={outgoing.key} from="owner" text="" isNew note="Sending" noteLater>
+            <Message
+                name={outgoing.key}
+                from="owner"
+                text=""
+                quote={<Quoted answer={answers[0]} nano={nano} />}
+                isNew
+                note="Sending"
+                noteLater
+            >
                 {picks.length > 0 && (
                     <Files
                         own
@@ -243,11 +272,7 @@ export function JustSent({ outgoing, day }: { outgoing: Outgoing; day?: string }
                         }))}
                     />
                 )}
-                {text.trim() && (
-                    <p dir="auto" className="bubble whitespace-pre-wrap">
-                        {text.trim()}
-                    </p>
-                )}
+                <Answers answers={answers} nano={nano} />
             </Message>
         </>
     );

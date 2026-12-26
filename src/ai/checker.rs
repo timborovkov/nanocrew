@@ -48,6 +48,10 @@ pub fn check<'a>(agent: &'a NanoAgent, goal: &'a Goal, proof: &'a str) -> BoxFut
         let later = goals::written_since(goal).await?;
         let mut asked = quoted("person", "whoever asked for it", &goal.text, usize::MAX);
 
+        if let Some(answered) = goals::quoted(goal, &agent.nano).await? {
+            asked.push_str(&format!("{answered}\n"));
+        }
+
         if !later.is_empty() {
             asked.push_str("\nWhat they wrote since, oldest first. It may change what they want:\n");
 

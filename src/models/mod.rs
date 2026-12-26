@@ -29,6 +29,7 @@ pub mod pin;
 pub mod push_subscription;
 pub mod queued_message;
 mod registered_app;
+pub mod reply;
 pub mod routine;
 pub mod run;
 pub mod schedule;
@@ -82,6 +83,7 @@ pub use pin::Pin;
 pub use push_subscription::{PushKey, PushMessage, PushSubscription, PushSubscriptionPolicy};
 pub use queued_message::{Pause, QueuedMessage, QueuedMessagePolicy};
 pub use registered_app::{RegisteredApp, RegisteredAppPolicy};
+pub use reply::Reply;
 pub use routine::{OnBehalf, Routine, RoutinePolicy};
 pub use run::{
     ChatId, Entry, Finding, ListChange, NanoChange, NanoPart, PartName, Reviewed, Run, RunStatus, SkillBefore, Trigger,

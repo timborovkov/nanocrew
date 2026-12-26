@@ -7,7 +7,7 @@ use crate::actions::approvals::{self, Offer, Question};
 use crate::actions::delegation::{Errand, Teamwork};
 use crate::actions::message_queue::{self, Queue};
 use crate::actions::people::{self, Writer};
-use crate::actions::replies::{self, Quote};
+use crate::actions::replies::{self, Quote, Within};
 use crate::actions::subagents::{self, Shown};
 use crate::actions::transcripts::{Draft, Entry, ToolUse, Transcript};
 use crate::actions::uploads::{self, Sent};
@@ -72,7 +72,7 @@ struct Queued {
     key: String,
     text: String,
     files: Vec<Sent>,
-    reply_to: Option<Quote>,
+    replies: Vec<Quote>,
 }
 
 #[derive(Serialize)]
@@ -207,7 +207,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
                 id: run.id,
                 writer: other(run.id),
                 key: replies::key_of_run(run.id),
-                reply_to: quotes.remove(&run.id),
+                replies: quotes.remove(&run.id).unwrap_or_default(),
                 text: run.prompt,
                 files: files.remove(&run.id).unwrap_or_default(),
             })
@@ -308,7 +308,7 @@ async fn runs_of(
     viewer: Person,
     transcript: &Transcript,
     unread: &[Run],
-) -> laravel::Result<(HashMap<u64, Work>, HashMap<u64, Quote>, HashMap<u64, String>)> {
+) -> laravel::Result<(HashMap<u64, Work>, HashMap<u64, Vec<Quote>>, HashMap<u64, String>)> {
     let runs = Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::id.is_in(transcript.every_run()))
@@ -317,13 +317,13 @@ async fn runs_of(
     let answers: Vec<_> = runs
         .iter()
         .chain(unread)
-        .filter_map(|run| Some((run.id, run.reply_to.as_deref()?, run.reply_part.as_deref())))
+        .filter(|run| !run.replies.is_empty())
         .collect();
-    let quotes = replies::quotes(nano, viewer, answers.iter().map(|(_, key, _)| *key)).await?;
-
+    let keys = answers.iter().flat_map(|run| run.replies.iter());
+    let quotes = replies::quotes(Within::Nano(nano), viewer, keys.map(|reply| reply.key.as_str())).await?;
     let answers = answers
         .into_iter()
-        .filter_map(|(id, key, part)| Some((id, quotes.get(key)?.clone().only(part))))
+        .map(|run| (run.id, replies::shown(&run.replies, &quotes)))
         .collect();
     let prompts = runs.iter().map(|run| (run.id, run.prompt.clone())).collect();
     let work = runs.into_iter().map(|run| (run.id, Work::from(run))).collect();

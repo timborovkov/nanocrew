@@ -6,7 +6,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::nano::for_members;
-use super::{ChatId, Group, Nano, User};
+use super::{ChatId, Group, Nano, Reply, User};
 use crate::actions::uploads::Kept;
 
 /// A message that someone wrote while a chat was busy, and that waits for its turn. It's no run yet, so
@@ -23,10 +23,9 @@ pub struct QueuedMessage {
     pub files: Json<Vec<Kept>>,
     /// The nanos picked from the list of mentions.
     pub mentions: Json<Vec<u64>>,
-    /// The key of the message it answers.
-    pub reply_to: Option<String>,
-    /// The words in it that this one is about, if they picked some.
-    pub reply_part: Option<String>,
+    /// The messages it answers.
+    #[default]
+    pub replies: Json<Vec<Reply>>,
     /// The nano's question in the group that was open when they wrote this. A later one isn't what it answers.
     pub question_id: Option<u64>,
     /// Its place among what this person queued in this chat.

@@ -17,7 +17,7 @@ use crate::actions::history;
 use crate::actions::mail::others;
 use crate::actions::nanos::PARTICIPANT;
 use crate::actions::notices;
-use crate::actions::replies::Original;
+use crate::actions::replies::Written;
 use crate::actions::routine_runs;
 use crate::actions::spaces;
 use crate::actions::steering::{self, Steering};
@@ -35,7 +35,7 @@ use crate::ai::room::TooLong;
 use crate::ai::summary::Summarizer;
 use crate::ai::thinking::Thinking;
 use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure, Team};
-use crate::models::{ChatId, Group, Nano, Pause, Person, Purpose, Reviewed, Run, RunStatus, Trigger, User};
+use crate::models::{ChatId, Group, Nano, Pause, Person, Purpose, Reply, Reviewed, Run, RunStatus, Trigger, User};
 use crate::services::approvals::Declared;
 use crate::services::feed::Feed;
 use crate::services::runner::{Progress, Runner};
@@ -230,21 +230,6 @@ pub async fn enqueue_with_files(
     queue(nano, &Work::new(person, trigger, prompt), files).await
 }
 
-/// `enqueue_with_files`, for a message from someone who wants the nano to keep at it until it's done.
-pub async fn enqueue_goal(
-    nano: &Nano,
-    person: impl Into<Person>,
-    prompt: &str,
-    files: &[UploadedFile],
-) -> laravel::Result<Run> {
-    let work = Work {
-        keeps_at: true,
-        ..Work::new(person, Trigger::Message, prompt)
-    };
-
-    queue(nano, &work, files).await
-}
-
 /// `enqueue`, for what someone said in a voice chat.
 pub async fn enqueue_spoken(nano: &Nano, person: impl Into<Person>, prompt: &str) -> laravel::Result<Run> {
     let work = Work {
@@ -274,22 +259,22 @@ pub async fn enqueue_talked(
     queue(nano, &work, &[]).await
 }
 
-/// `enqueue_with_files`, for someone's message that answers another one in the chat. If that
-/// one may hold a stranger's words, so does the quote of it. `part` is what they picked in it.
+/// `enqueue_with_files`, for someone's message that answers earlier ones in the chat. If one of those
+/// may hold a stranger's words, so does the quote of it. With `keeps_at` the nano goes on until
+/// it's done.
 pub async fn enqueue_reply(
     nano: &Nano,
     person: impl Into<Person>,
-    prompt: &str,
+    written: &Written,
     files: &[UploadedFile],
-    original: &Original,
-    part: Option<&str>,
+    keeps_at: bool,
 ) -> laravel::Result<Run> {
     let person = person.into();
     let work = Work {
-        seen: original.sight(nano, person).await?,
-        reply_to: Some(&original.key),
-        reply_part: part,
-        ..Work::new(person, Trigger::Message, prompt)
+        seen: written.sight(nano, person).await?,
+        replies: &written.replies,
+        keeps_at,
+        ..Work::new(person, Trigger::Message, &written.text)
     };
 
     queue(nano, &work, files).await
@@ -304,10 +289,8 @@ pub struct Work<'a> {
     pub seen: Sight,
     /// Whether the prompt is a message someone else wrote and the owner passed on.
     pub forwarded: bool,
-    /// The key of the message it answers.
-    pub reply_to: Option<&'a str>,
-    /// The words in it that it's about, if they picked some.
-    pub reply_part: Option<&'a str>,
+    /// The messages it answers.
+    pub replies: &'a [Reply],
     /// Whether the nano keeps at it until it's done.
     pub keeps_at: bool,
     /// Whether it was said in a voice chat, where the answer is read aloud.
@@ -324,8 +307,7 @@ impl<'a> Work<'a> {
             prompt,
             seen: Sight::default(),
             forwarded: false,
-            reply_to: None,
-            reply_part: None,
+            replies: &[],
             keeps_at: false,
             spoken: false,
             talk: None,
@@ -336,9 +318,11 @@ impl<'a> Work<'a> {
 /// Save work together with its files. Do it in a transaction, and call `start` once that's done.
 pub async fn save(nano: &Nano, work: &Work<'_>, kept: &[uploads::Kept]) -> laravel::Result<Run> {
     // Before the run, or its message would count as one that came later...
-    if work.keeps_at {
-        goals::set(nano, work.person, work.prompt).await?;
-    }
+    let goal = if work.keeps_at {
+        Some(goals::set(nano, work.person, work.prompt).await?)
+    } else {
+        None
+    };
 
     let mut run = add(nano, work.person, work.trigger, work.prompt, Place::default()).await?;
 
@@ -347,10 +331,13 @@ pub async fn save(nano: &Nano, work: &Work<'_>, kept: &[uploads::Kept]) -> larav
         forwarded: work.forwarded,
         spoken: work.spoken,
         talk: work.talk.map(ToOwned::to_owned),
-        reply_to: work.reply_to.map(ToOwned::to_owned),
-        reply_part: work.reply_part.map(ToOwned::to_owned),
+        replies: work.replies.to_vec(),
     })
     .await?;
+
+    if let Some(mut goal) = goal {
+        update!(goal { asked_in: run.id }).await?;
+    }
 
     uploads::attach(nano, &run, kept).await?;
     unread_tools::carry_over(&run, &work.seen.runs).await?;
@@ -974,7 +961,7 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
 /// Keep a big piece of work off the stack, which has only 2 MB for all of a run. It's made in here, or the
 /// caller would still set aside room for it.
 #[inline(never)]
-fn on_heap<F: Future>(work: impl FnOnce() -> F) -> Pin<Box<F>> {
+pub fn on_heap<F: Future>(work: impl FnOnce() -> F) -> Pin<Box<F>> {
     Box::pin(work())
 }
 
@@ -1041,6 +1028,12 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     // Nothing for a subagent, whose work isn't about a message there...
     groups::hear(run, &nano).await?;
 
+    let goal = goals::begins(run).await?;
+
+    if let Some(goal) = &goal {
+        goals::hear(run, &nano, goal).await?;
+    }
+
     history::note_outside(&nano, run).await?;
 
     let working_for = working_for(&nano, run, &transcript).await?;
@@ -1048,7 +1041,6 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let earlier = history::Slot::default();
     let mut with = With::new(model, has_screen).await?;
     let team = Team::of(&nano, run).await?;
-    let goal = goals::begins(run).await?;
     let in_routine = routine_runs::is_behind(run).await?;
     let can_search = web_search::is_on_for((&*run).into()).await?;
     let joins_meetings = meeting_settings::for_person((&*run).into()).await?.is_some();

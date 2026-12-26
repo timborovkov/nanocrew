@@ -7,7 +7,8 @@ interface Props {
     quote: Quote;
     /** What the nano is called. */
     nano: string;
-    onJump: (key: string) => void;
+    /** Left out where it isn't on the page. */
+    onJump?: (key: string) => void;
 }
 
 /** The message another one answers, in one line above it. Pressing it goes there. */
@@ -25,7 +26,7 @@ export default function QuoteLine({ quote, nano, onJump }: Props) {
         </>
     );
 
-    return quote.original ? (
+    return quote.original && onJump ? (
         <button
             type="button"
             className="chat-quote relative rounded-sm outline-none after:absolute after:inset-x-0 after:-inset-y-1 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:after:-inset-y-3"

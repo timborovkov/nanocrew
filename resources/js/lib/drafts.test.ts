@@ -169,9 +169,13 @@ describe('a reload of the page', () => {
     test('brings back the words and what they answer', () => {
         kept.set('draft-/nanos/6', JSON.stringify({ text: 'Yes', answers }));
 
-        expect(readDraft('/nanos/6')).toMatchObject({ text: 'Yes', answers, picks: [] });
-        changeDraft('/nanos/6', () => ({ answers: undefined }));
-        expect(reloaded('/nanos/6')).toEqual({ text: 'Yes', mentions: [] });
+        expect(readDraft('/nanos/6')).toMatchObject({
+            text: 'Yes',
+            replies: [answers],
+            picks: [],
+        });
+        changeDraft('/nanos/6', () => ({ replies: [] }));
+        expect(reloaded('/nanos/6')).toEqual({ text: 'Yes', mentions: [], replies: [] });
     });
 
     test('says that picked files are gone, unless they were let go before', () => {
@@ -184,13 +188,13 @@ describe('a reload of the page', () => {
     });
 
     test('keeps a message until the server has it', () => {
-        changeDraft('/nanos/7', () => ({ text: 'Sent', answers }));
-        expect(startSending('/nanos/7').answers).toEqual(answers);
-        expect(readDraft('/nanos/7').answers).toBeUndefined();
-        expect(reloaded('/nanos/7')).toEqual({ text: 'Sent', mentions: [], answers });
+        changeDraft('/nanos/7', () => ({ text: 'Sent', replies: [answers] }));
+        expect(startSending('/nanos/7').replies).toEqual([answers]);
+        expect(readDraft('/nanos/7').replies).toEqual([]);
+        expect(reloaded('/nanos/7')).toEqual({ text: 'Sent', mentions: [], replies: [answers] });
 
         returnSending('/nanos/7', 'No connection.');
-        expect(readDraft('/nanos/7')).toMatchObject({ text: 'Sent', answers });
+        expect(readDraft('/nanos/7')).toMatchObject({ text: 'Sent', replies: [answers] });
 
         startSending('/nanos/7');
         finishSending('/nanos/7');

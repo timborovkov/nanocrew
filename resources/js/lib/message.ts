@@ -19,7 +19,8 @@ import type { Picked } from '@/lib/files';
 import type { Outgoing } from '@/lib/drafts';
 import { keepMentions } from '@/lib/mentions';
 import type { Mention } from '@/lib/mentions';
-import type { Answered } from '@/lib/replies';
+import { answerNext, dropReply, MAX_REPLIES, pickedIn, rewrite, wholeText } from '@/lib/replies';
+import type { Answered, Reply } from '@/lib/replies';
 import { isSharing, takeFor, watchShares } from '@/lib/share';
 
 /** The server has the same limit, in `messages.rs`. */
@@ -38,8 +39,10 @@ export interface MessageForm {
     picks: Picked[];
     /** The IDs of the nanos picked from the list. */
     picked: number[];
-    /** The message it answers. */
-    answers?: Answered;
+    /** The messages it answers, each but the last with what's written under it. */
+    replies: Reply[];
+    /** All that's written, also under earlier ones. */
+    whole: string;
     /** Whether the nano keeps at it until it's done. */
     keepsAt: boolean;
     /** What's being sent right now, in a few words. */
@@ -55,8 +58,10 @@ export interface MessageForm {
     write: (text: string, cursor: number, mention?: Mention) => void;
     add: (files: File[]) => void;
     remove: (pick: Picked) => void;
-    /** Answer a message, or nothing in particular any more. */
-    reply: (answers: Answered | undefined) => void;
+    /** Change what's written under an earlier one. `cursor` is where the change ended. */
+    rewrite: (reply: number, text: string, cursor: number) => void;
+    /** Don't answer that one after all. */
+    dropReply: (reply: number) => void;
     keepAt: (isOn: boolean) => void;
     /** Say why it can't go, or nothing any more. */
     refuse: (problem: string | undefined) => void;
@@ -133,10 +138,12 @@ export function useMessage(
     return {
         text: draft.text,
         picks: draft.picks,
-        picked: draft.mentions.map(({ id }) => id),
-        answers: draft.answers,
+        picked: pickedIn(draft),
+        replies: draft.replies,
+        whole: wholeText(draft),
         keepsAt: draft.keepsAt ?? false,
-        sending: draft.sending && (draft.sending.text || fileCount(draft.sending.picks.length)),
+        sending:
+            draft.sending && (wholeText(draft.sending) || fileCount(draft.sending.picks.length)),
         outgoing: draft.outgoing,
         problem: draft.problem,
         isEmpty: isBlank(draft),
@@ -148,7 +155,10 @@ export function useMessage(
             })),
         add,
         remove,
-        reply: (answers) => answerWith(chat, answers),
+        rewrite: (reply, text, cursor) =>
+            changeDraft(chat, (draft) => rewrite(draft, reply, text, cursor)),
+        dropReply: (reply) =>
+            changeDraft(chat, (draft) => ({ ...dropReply(draft, reply), problem: undefined })),
         keepAt: (isOn) =>
             changeDraft(chat, () => ({ keepsAt: isOn || undefined, problem: undefined })),
         refuse: (problem) => changeDraft(chat, () => ({ problem })),
@@ -157,19 +167,23 @@ export function useMessage(
 }
 
 /**
- * Have the message being written answer another one, or none any more. Apart from the form, which is another
+ * Have the message being written answer another one from here on. Apart from the form, which is another
  * one with every key, so a chat that only needs this isn't drawn again while someone types.
  */
-export function answerWith(chat: string, answers: Answered | undefined): void {
-    changeDraft(chat, () => ({ answers, problem: undefined }));
+export function answerWith(chat: string, answers: Answered): void {
+    changeDraft(chat, (draft) =>
+        draft.replies.length < MAX_REPLIES
+            ? { ...answerNext(draft, answers), problem: undefined }
+            : { problem: `One message can answer up to ${MAX_REPLIES} others.` },
+    );
 }
 
-function isBlank({ text, picks }: Pick<MessageDraft, 'text' | 'picks'>): boolean {
-    return text.trim() === '' && picks.length === 0;
+function isBlank({ text, replies, picks }: Pick<MessageDraft, 'text' | 'replies' | 'picks'>) {
+    return wholeText({ text, replies }).trim() === '' && picks.length === 0;
 }
 
-function isReady({ text, picks, sending, preparing }: MessageDraft): boolean {
-    return !isBlank({ text, picks }) && !sending && preparing === 0;
+function isReady(draft: MessageDraft): boolean {
+    return !isBlank(draft) && !draft.sending && draft.preparing === 0;
 }
 
 /** Put what was shared with a chat in its message, after what's there. Only someone who presses Send sends it. */
@@ -190,18 +204,27 @@ export function leave(chat: string): void {
 }
 
 /** A message that came back may be more than one can hold, together with what was added since. */
-function whyTooMuch({ text, picks }: { text: string; picks: Picked[] }): string | undefined {
+function whyTooMuch(draft: MessageDraft): string | undefined {
+    const { picks, replies } = draft;
+
     if (picks.length > MAX_FILES) {
         return `Send at most ${MAX_FILES} files at a time.`;
     }
 
-    return text.length > MAX_TEXT ? 'That message is too long. Split it up.' : undefined;
+    if (replies.length > MAX_REPLIES) {
+        return `One message can answer up to ${MAX_REPLIES} others.`;
+    }
+
+    return wholeText(draft).length > MAX_TEXT
+        ? 'That message is too long. Split it up.'
+        : undefined;
 }
 
 /** Send the draft. It carries on if they open another page, and ends in exactly one way. */
 function post(chat: string, newest: string | undefined, queued: boolean): void {
     const sent = startSending(chat, queued ? undefined : { after: newest });
-    const { text, picks, mentions, answers, keepsAt } = sent;
+    const { text, picks, replies, keepsAt } = sent;
+    const picked = pickedIn(sent);
     const start = performance.now();
     let isOver = false;
 
@@ -226,11 +249,14 @@ function post(chat: string, newest: string | undefined, queued: boolean): void {
             message: text,
             // The server expects a real upload in `files`, so leave it out when there is none...
             ...(picks.length > 0 && { files: picks.map(({ file }) => file) }),
-            ...(mentions.length > 0 && {
-                mentions: [...new Set(mentions.map(({ id }) => id))],
+            ...(picked.length > 0 && { mentions: picked }),
+            ...(replies.length > 0 && {
+                replies: replies.map(({ key, part, said }) => ({
+                    to: key,
+                    ...(part && { part }),
+                    ...(said && { text: said }),
+                })),
             }),
-            ...(answers && { reply_to: answers.key }),
-            ...(answers?.part && { reply_part: answers.part }),
             ...(queued && { queued }),
             ...(keepsAt && { keep_at_it: true }),
         },

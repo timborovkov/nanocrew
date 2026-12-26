@@ -57,7 +57,7 @@ pub enum Entry {
         forwarded: bool,
         files: Vec<Sent>,
         /// The message this one answers.
-        reply_to: Option<Quote>,
+        replies: Vec<Quote>,
         at: Timestamp,
     },
     Used(ToolUse),
@@ -258,7 +258,7 @@ impl Saved {
         said: &str,
         writer: Option<&str>,
         files: &HashMap<u64, Vec<Sent>>,
-        quotes: &HashMap<u64, Quote>,
+        quotes: &HashMap<u64, Vec<Quote>>,
         entries: &mut Vec<Entry>,
     ) {
         if self.message.role == Role::User {
@@ -280,7 +280,7 @@ impl Saved {
                 skill: self.skill_with(said),
                 forwarded: self.forwarded,
                 files: run_id.and_then(|id| files.get(&id).cloned()).unwrap_or_default(),
-                reply_to: run_id.and_then(|id| quotes.get(&id).cloned()),
+                replies: run_id.and_then(|id| quotes.get(&id).cloned()).unwrap_or_default(),
                 at: self.at,
             });
 
@@ -300,7 +300,7 @@ impl Saved {
                     skill: None,
                     forwarded: false,
                     files: Vec::new(),
-                    reply_to: None,
+                    replies: Vec::new(),
                     at: self.at,
                 }),
                 ContentPart::ToolCall(call) => {
@@ -870,7 +870,7 @@ impl Transcript {
         viewer: Person,
         writers: &HashMap<u64, Writer>,
         files: &HashMap<u64, Vec<Sent>>,
-        quotes: &HashMap<u64, Quote>,
+        quotes: &HashMap<u64, Vec<Quote>>,
         prompts: &HashMap<u64, String>,
         hidden: &[Hidden],
     ) -> Vec<Entry> {

@@ -3845,7 +3845,7 @@ async fn an_unread_tool_marks_waiting_runs_and_replies_until_someone_looks(app: 
 
     app.post(format!("/nanos/{}/messages", nano.id))
         .acting_as(&user)
-        .json(json!({ "message": "Why?", "reply_to": hello }))
+        .json(json!({ "message": "Why?", "replies": [{ "to": hello }] }))
         .await
         .assert_redirect();
     settle(&nano).await?;
