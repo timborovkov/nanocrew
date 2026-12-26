@@ -130,6 +130,7 @@ function Change({ app, onClose }: { app: RegisteredApp; onClose: () => void }) {
                         ? `This is another app. ${stopsText(app)}`
                         : 'With the same ID, everything that’s connected goes on.'
                 }
+                saved={!isOther}
                 onChange={(field, value) => setData(field, value)}
             />
             <div className="flex gap-2">

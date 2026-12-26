@@ -66,6 +66,7 @@ export default function SmsSetup({ app }: { app: ChatApp | null }) {
                 />
                 <SecretField
                     label="Auth token"
+                    saved={app !== null}
                     hint="Right below the SID at Twilio. You can’t see it again here."
                     value={data.auth_token}
                     error={errors.auth_token}
