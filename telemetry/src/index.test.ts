@@ -4,6 +4,7 @@ import example from '../../tests/fixtures/usage-report.json';
 import { take } from './index';
 import type { Setup } from './index';
 import Limiter from './limiter';
+import { fetchNames, NameList } from './names';
 
 const NOW = new Date('2027-01-06T00:30:00Z');
 const ADDRESS = '203.0.113.7';
@@ -30,8 +31,22 @@ function posthog(result = 'ok', status = 200) {
     return { sent, ask, events };
 }
 
+/** The list of models, as models.dev has it. */
+const list = (() =>
+    Promise.resolve(
+        Response.json(
+            Object.fromEntries(
+                ['anthropic', 'openai', 'google', 'xai', 'openrouter'].map((name) => [
+                    name,
+                    { models: name === 'openai' ? { 'gpt-x': {} } : {} },
+                ]),
+            ),
+        ),
+    )) as unknown as typeof fetch;
+
 const env = (more: Partial<Setup> = {}): Setup => ({
     token: 'phc_test',
+    names: new NameList(() => fetchNames(list)),
     perAddress: new Limiter(20),
     inAll: new Limiter(1000),
     ...more,
@@ -53,6 +68,11 @@ test('passes on what Nanocrew sends, without the address it came from', async ()
     expect(JSON.stringify(sent)).not.toContain(ADDRESS);
     expect(events().map(({ event }) => event)).toEqual([
         'install reported',
+        'app connected',
+        'app connected',
+        'app connected',
+        'channel connected',
+        'channel connected',
         'model used',
         'model used',
         'error counted',
@@ -61,7 +81,14 @@ test('passes on what Nanocrew sends, without the address it came from', async ()
         distinct_id: example.install,
         timestamp: '2027-01-05T12:00:00.000Z',
         options: { process_person_profile: false },
-        properties: { people: '1', requests: 3, input_tokens: 305, output_tokens: 31 },
+        properties: {
+            people: '1',
+            apps: 3,
+            channels: 2,
+            requests: 3,
+            input_tokens: 305,
+            output_tokens: 31,
+        },
     });
 });
 
@@ -73,8 +100,8 @@ test('the same report twice has the same events', async () => {
 
     const ids = events().map(({ uuid }) => uuid);
 
-    expect(new Set(ids).size).toBe(4);
-    expect(ids.slice(0, 4)).toEqual(ids.slice(4));
+    expect(new Set(ids).size).toBe(9);
+    expect(ids.slice(0, 9)).toEqual(ids.slice(9));
 });
 
 test('refuses anything that isn’t a report', async () => {
@@ -92,6 +119,13 @@ test('refuses anything that isn’t a report', async () => {
         { ...example, models: Array(101).fill(model) },
         { ...example, models: [{ ...model, requests: -1 }] },
         { ...example, models: [{ ...model, model: 'what someone wrote' }] },
+        { ...example, models: [{ ...model, provider: 'mine' }] },
+        { ...example, models: [{ ...model, requests: 1, input_tokens: 2e7 }] },
+        { ...example, models: [{ ...model, requests: 9e5, input_tokens: 1e12 }] },
+        { ...example, models: Array(3).fill({ ...model, requests: 9e5 }) },
+        { ...example, apps: [{ app: 'What I wrote', connections: '1' }] },
+        { ...example, apps: [{ app: 'notion', connections: '3' }] },
+        { ...example, channels: ['carrier pigeon'] },
         { ...example, errors: [{ type: 'E', place: '/home/ada/notes', times: 1 }] },
     ];
 
@@ -101,6 +135,42 @@ test('refuses anything that isn’t a report', async () => {
 
     expect((await take(post('x'.repeat(70_000)), env(), ask, NOW)).status).toBe(413);
     expect(sent).toHaveLength(0);
+});
+
+test('passes on only names that are on a public list', async () => {
+    const { ask, events } = posthog();
+    const [model] = example.models;
+    const report = {
+        ...example,
+        apps: [
+            { app: 'buy-my-thing', connections: '1' },
+            { app: 'other', connections: '1' },
+        ],
+        models: [model, { ...model, model: 'buy-my-thing' }, { ...model, model: 'and-this' }],
+        errors: [],
+    };
+
+    expect((await take(post(report), env(), ask, NOW)).status).toBe(202);
+    expect(JSON.stringify(events())).not.toContain('buy-my-thing');
+    expect(events().filter(({ event }) => event === 'app connected')).toHaveLength(1);
+    expect(events().filter(({ event }) => event === 'model used')).toMatchObject([
+        { properties: { model: 'gpt-x', requests: 2 } },
+        { properties: { model: 'other', requests: 4, input_tokens: 600 } },
+    ]);
+});
+
+test('goes on with the last list of models while there’s no new one', async () => {
+    let isDown = true;
+    const names = new NameList(() =>
+        isDown ? Promise.reject(new Error('down')) : fetchNames(list),
+    );
+    const later = new Date(NOW.getTime() + 2 * 24 * 60 * 60 * 1000);
+
+    expect((await take(post(example), env({ names }), posthog().ask, NOW)).status).toBe(503);
+    isDown = false;
+    expect((await names.get(NOW))?.has('open_ai', 'gpt-x')).toBeTrue();
+    isDown = true;
+    expect((await names.get(later))?.has('open_ai', 'gpt-x')).toBeTrue();
 });
 
 test('limits how many come in for a minute', async () => {

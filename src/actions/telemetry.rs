@@ -16,15 +16,18 @@ use serde::Serialize;
 
 use crate::actions::places;
 use crate::config::services::{ModelList, Telemetry};
-use crate::models::{Nano, Place, Provider, Run, UsageReport, User};
+use crate::models::{ChatApp, Mailbox, McpServer, Nano, Place, Provider, Run, SignIn, TelegramBot, UsageReport, User};
+use crate::services::apps;
 use crate::services::error_reports::{ErrorReports, Kind};
 use crate::services::prices::{self, Prices};
 
-/// What a model is called that isn't on the public list, because its name can be someone's own.
+/// What a model or an app is called that isn't on a public list, because its name can be someone's own.
 const OTHER: &str = "other";
 const MAX_MODELS: usize = 100;
 const MAX_ERRORS: usize = 50;
 const MAX_NAME: usize = 120;
+/// The server refuses more, and an error that's refused would be counted again the next day.
+const MAX_TIMES: u64 = 1_000_000;
 
 /// All that ever goes out.
 #[derive(Debug, Serialize)]
@@ -40,8 +43,19 @@ pub struct Report {
     nanos: &'static str,
     /// Pieces of work on that day.
     runs: &'static str,
+    apps: Vec<AppUse>,
+    /// Where people reach their nanos outside of Nanocrew.
+    channels: Vec<String>,
     models: Vec<ModelUse>,
     errors: Vec<ErrorCount>,
+}
+
+#[derive(Debug, Serialize)]
+struct AppUse {
+    /// Its ID in our own list.
+    app: &'static str,
+    /// How often it's connected, because each person connects their own.
+    connections: &'static str,
 }
 
 #[derive(Debug, Serialize)]
@@ -291,7 +305,7 @@ async fn build(install: &str, day: Date, names: &Names, errors: Vec<(Kind, u64)>
         .map(|(kind, times)| ErrorCount {
             name: kind.name.chars().take(MAX_NAME).collect(),
             place: kind.place.chars().take(MAX_NAME).collect(),
-            times,
+            times: times.min(MAX_TIMES),
         })
         .collect();
     errors.sort_by(|one, other| {
@@ -316,9 +330,56 @@ async fn build(install: &str, day: Date, names: &Names, errors: Vec<(Kind, u64)>
                 .count()
                 .await?,
         ),
+        apps: apps().await?,
+        channels: channels().await?,
         models,
         errors,
     })
+}
+
+/// The apps people connected, without what someone called theirs or where it is.
+async fn apps() -> laravel::Result<Vec<AppUse>> {
+    let connected = McpServer::query()
+        .filter(McpServer::needs_sign_in.eq(false))
+        .get()
+        .await?;
+    let mut apps = BTreeMap::new();
+
+    for server in connected {
+        let app = match apps::at(&server.address) {
+            Some(app) => app.id,
+            None if server.sign_in == SignIn::Managed => "composio",
+            None => OTHER,
+        };
+
+        *apps.entry(app).or_insert(0) += 1;
+    }
+
+    Ok(apps
+        .into_iter()
+        .map(|(app, count)| AppUse {
+            app,
+            connections: about(count),
+        })
+        .collect())
+}
+
+async fn channels() -> laravel::Result<Vec<String>> {
+    let mut channels = Vec::new();
+
+    if TelegramBot::query().exists().await? {
+        channels.push("telegram".to_owned());
+    }
+    if Mailbox::query().exists().await? {
+        channels.push("mail".to_owned());
+    }
+    for app in ChatApp::query().get().await? {
+        channels.push(app.kind.name().to_lowercase());
+    }
+
+    channels.sort();
+
+    Ok(channels)
 }
 
 /// Roughly how many, so that nobody can tell an install by its numbers.

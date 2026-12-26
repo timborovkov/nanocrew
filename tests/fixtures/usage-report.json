@@ -6,6 +6,21 @@
     "people": "1",
     "nanos": "2-5",
     "runs": "2-5",
+    "apps": [
+        {
+            "app": "composio",
+            "connections": "1"
+        },
+        {
+            "app": "notion",
+            "connections": "2-5"
+        },
+        {
+            "app": "other",
+            "connections": "1"
+        }
+    ],
+    "channels": ["teams", "telegram"],
     "models": [
         {
             "provider": "open_ai",

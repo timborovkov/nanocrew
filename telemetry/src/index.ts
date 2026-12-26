@@ -4,12 +4,14 @@
  * used to limit how many one address may send in a minute.
  */
 import Limiter from './limiter';
+import { NameList } from './names';
 import { eventsOf, send } from './posthog';
-import { readReport } from './report';
+import { readReport, withKnownNames } from './report';
 
 export interface Setup {
     /** The project's token at PostHog. */
     token: string | undefined;
+    names: NameList;
     perAddress: Limiter;
     inAll: Limiter;
 }
@@ -40,7 +42,7 @@ async function read(request: Request): Promise<string | undefined> {
 
 export async function take(
     request: Request,
-    { token, perAddress, inAll }: Setup,
+    { token, names, perAddress, inAll }: Setup,
     ask: typeof fetch = fetch,
     now = new Date(),
 ): Promise<Response> {
@@ -75,12 +77,16 @@ export async function take(
     if (!report) {
         return answer(422, 'That isn’t a usage report.');
     }
-    if (!token) {
+    const known = token && (await names.get(now));
+
+    if (!token || !known) {
         return answer(503, 'Reports can’t be taken right now.');
     }
 
     // An install tries again an hour later...
-    const isTaken = await send(await eventsOf(report), token, ask).catch(() => false);
+    const isTaken = await send(await eventsOf(withKnownNames(report, known)), token, ask).catch(
+        () => false,
+    );
 
     return isTaken
         ? answer(202, 'Thank you.')
@@ -90,6 +96,7 @@ export async function take(
 if (import.meta.main) {
     const setup: Setup = {
         token: Bun.env.POSTHOG_TOKEN,
+        names: new NameList(),
         perAddress: new Limiter(20),
         inAll: new Limiter(1000),
     };

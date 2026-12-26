@@ -4,7 +4,7 @@ Three things can leave your install so that someone sees how Nanocrew does. Only
 
 |               | Who gets it                            | Without a setting | What's in it                                           |
 | ------------- | -------------------------------------- | ----------------- | ------------------------------------------------------ |
-| Usage report  | The people who make Nanocrew           | on                | Counts, and names of public models                     |
+| Usage report  | The people who make Nanocrew           | on                | Counts, and names of public models and apps            |
 | Error reports | Your own Sentry account                | off               | What kind of error, and where in the code              |
 | AI traces     | A service you choose, such as Langfuse | off               | **Everything people and nanos write, and the answers** |
 
@@ -12,7 +12,7 @@ Everyone on an install sees under Settings, General, Privacy which of them are o
 
 ## The usage report
 
-It says which models people use, how much, and what goes wrong, so we know what to work on. To turn it off, put this in `.env` and [start Nanocrew again](configure.md):
+It says which models and apps people use, how much, and what goes wrong, so we know what to work on. To turn it off, put this in `.env` and [start Nanocrew again](configure.md):
 
 ```sh
 TELEMETRY=off
@@ -33,10 +33,14 @@ This is all of it:
 | `people`    | Roughly how many accounts there are: `0`, `1`, `2-5`, `6-20`, `21-100`, `101-500` or `501+`                                       |
 | `nanos`     | Roughly how many nanos, without archived ones                                                                                     |
 | `runs`      | Roughly how many times a nano started to work that day                                                                            |
+| `apps`      | Which apps are connected, and roughly how often each                                                                              |
+| `channels`  | Where people reach their nanos: `telegram`, `mail`, `slack`, `whatsapp`, `teams`, `lark` or `sms`                                 |
 | `models`    | For each model its provider, how many requests it got, and how many tokens went in and came out                                   |
 | `errors`    | For each kind of error since the last report its type, the file and line of our code, and how often it came up. Never its message |
 
 A model has its name in there only if it's on the public list of [models.dev](https://models.dev). Any other is `other`, because a name can be your own. With `MODEL_LIST_URL=off`, all of them are `other`.
+
+In the same way, an app has its name in there only if it's one that Nanocrew offers under Settings. Those you connect with Composio are together as `composio`, and any other is `other`, without its name or address.
 
 There are no names, email addresses, chats, files or keys in it, and nothing about which nano or person used what.
 

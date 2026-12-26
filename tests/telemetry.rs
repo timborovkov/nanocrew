@@ -5,7 +5,11 @@ use std::time::Duration;
 use app::actions::nanos::open_conversation;
 use app::actions::{runs, telemetry};
 use app::ai::NanoAgent;
-use app::models::{Nano, Provider, Purpose, Run, RunStatus, Trigger, UsageRecord, UsageReport, User};
+use app::models::{
+    ChatApp, ChatKind, McpServer, Nano, Provider, Purpose, Run, RunStatus, SignIn, TelegramBot, Trigger, UsageRecord,
+    UsageReport, User,
+};
+use app::services::apps::APPS;
 use app::services::error_reports::{ErrorReports, Kind};
 use app::services::runner::Runner;
 use app::testing::owner;
@@ -138,6 +142,68 @@ async fn worked(nano: &Nano) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Apps from our list, one through Composio, and one that's someone's own.
+async fn connected(user: &User) -> laravel::Result<()> {
+    let notion = APPS.iter().find(|app| app.id == "notion").expect("Notion").address;
+    let servers = [
+        ("notion", notion, SignIn::Oauth, false),
+        ("notion_2", notion, SignIn::Oauth, false),
+        ("mail", "https://composio.test/mcp", SignIn::Managed, false),
+        (
+            "our_secret_project",
+            "https://secret.example.com/mcp",
+            SignIn::None,
+            false,
+        ),
+        ("unfinished", "https://unfinished.example.com/mcp", SignIn::Oauth, true),
+    ];
+
+    for (name, address, sign_in, needs_sign_in) in servers {
+        McpServer::factory()
+            .for_(McpServer::user, user)
+            .state(move |server, _| {
+                server
+                    .name(name)
+                    .slug(name)
+                    .address(address)
+                    .sign_in(sign_in)
+                    .needs_sign_in(needs_sign_in)
+            })
+            .create()
+            .await?;
+    }
+
+    create!(TelegramBot {
+        telegram_id: 123_456,
+        username: "our_secret_bot",
+        encrypted_token: "token",
+        encrypted_secret: None,
+    })
+    .await?;
+    create!(ChatApp {
+        kind: ChatKind::Teams,
+        workspace: "our-secret-team",
+        workspace_name: "Our secret team",
+        app: "app",
+        bot: "bot",
+        encrypted_tokens: "tokens",
+    })
+    .await?;
+
+    Ok(())
+}
+
+#[test]
+fn the_server_for_reports_knows_every_app() -> laravel::Result<()> {
+    let known: Vec<String> = serde_json::from_str(include_str!("../telemetry/src/apps.json"))?;
+    let mut apps: Vec<_> = APPS.iter().map(|app| app.id).collect();
+    apps.sort_unstable();
+
+    assert_eq!(known, apps);
+
+    Ok(())
+}
+
 #[laravel::test(app = reporting)]
 async fn a_report_has_exactly_what_the_guide_says(app: Application) -> laravel::Result<()> {
     let mut expected: Value = serde_json::from_str(include_str!("fixtures/usage-report.json"))?;
@@ -159,6 +225,7 @@ async fn a_report_has_exactly_what_the_guide_says(app: Application) -> laravel::
     used(&nano, Provider::Compatible, "our-secret-project", 5, 1).await?;
     worked(&nano).await?;
     worked(&nano).await?;
+    connected(&user).await?;
     laravel::resolve::<ErrorReports>().await?.put_back([(
         Kind {
             name: "serde_json::error::Error".to_owned(),

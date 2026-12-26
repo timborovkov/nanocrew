@@ -26,10 +26,10 @@ async function idOf(...parts: string[]): Promise<string> {
 const sum = (numbers: number[]) => numbers.reduce((total, number) => total + number, 0);
 
 /**
- * One event for the install, one for each model and one for each kind of error, because PostHog can't
+ * One event for the install, one for each app, channel, model and kind of error, because PostHog can't
  * add up what's inside a list.
  */
-export function eventsOf({ models, errors, ...about }: Report): Promise<Event[]> {
+export function eventsOf({ apps, channels, models, errors, ...about }: Report): Promise<Event[]> {
     const make = async (
         event: string,
         what: string,
@@ -55,10 +55,14 @@ export function eventsOf({ models, errors, ...about }: Report): Promise<Event[]>
             people: about.people,
             nanos: about.nanos,
             runs: about.runs,
+            apps: apps.length,
+            channels: channels.length,
             requests: sum(models.map(({ requests }) => requests)),
             input_tokens: sum(models.map(({ input_tokens }) => input_tokens)),
             output_tokens: sum(models.map(({ output_tokens }) => output_tokens)),
         }),
+        ...apps.map((use) => make('app connected', use.app, { ...use })),
+        ...channels.map((channel) => make('channel connected', channel, { channel })),
         ...models.map((use) =>
             make('model used', `${use.provider ?? ''} ${use.model}`, { ...use }),
         ),
