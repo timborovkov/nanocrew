@@ -267,6 +267,7 @@ pub(super) async fn show(
         image,
         view,
         dismissed,
+        windows,
     } = agent.used(sight)?;
 
     if address != DESKTOP
@@ -287,6 +288,10 @@ pub(super) async fn show(
 
     if let Some(dismissed) = dismissed {
         shown["dismissed"] = json!(dismissed);
+    }
+
+    if let Some(windows) = windows {
+        shown["windows"] = json!(windows);
     }
 
     if picture.address != DESKTOP {

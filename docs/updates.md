@@ -53,7 +53,7 @@ To move from your own build to releases, take `COMPOSE_FILE` and `COMPOSE_PATH_S
 
 ## After 0.1.0
 
-- **One image for their computers.** `nanocrew-computer`, the one without a desktop, gets no more updates, also none for security. If `SANDBOX_IMAGE` in `.env` names it, take that line out. Nanos then move to [the image with everything](computers.md#whats-installed), which is about 1.2 GB to download, and keep their files and tools. If you never set `SANDBOX_IMAGE`, nothing changes.
+- **One image for their computers.** `nanocrew-computer`, the one without a desktop, is gone. A nano that needs a new computer can't get one with it. If `SANDBOX_IMAGE` in `.env` names it, take that line out. Nanos then move to [the image with everything](computers.md#whats-installed), which is about 1.2 GB to download, and keep their files and tools. If you never set `SANDBOX_IMAGE`, nothing changes.
 - **Memory of their computers.** Without `SANDBOX_MEMORY`, each may now use up to 4 GB instead of 2 GB. Files stay, but programs a nano left running stop once. On a server with 4 GB or less, set `SANDBOX_MEMORY=2g` before you update.
 - **What nanos remember.** They now save to memory without asking, also after reading something from outside. To be asked as before, [add a rule](security.md#when-nanos-ask-you).
 
@@ -61,7 +61,7 @@ To move from your own build to releases, take `COMPOSE_FILE` and `COMPOSE_PATH_S
 
 These changed for your nanos before the first release, and count once:
 
-- **Web search.** Nanocrew now comes with [a search of its own](web-search.md#the-built-in-search). If you never saved a choice in Settings, under Apps > Web search, searches go there from now on. Before, their words went to Keenable, which you can still choose. The same goes for others on your install while you pay for a service and don't share it. If you run Nanocrew without its image, search is off until you choose a service.
+- **Web search.** Nanocrew now comes with [a search of its own](web-search.md#the-built-in-search). If you never saved a choice in Settings, under Web search, searches go there from now on. Before, their words went to Keenable, which you can still choose. The same goes for others on your install while you pay for a service and don't share it. If you run Nanocrew without its image, search is off until you choose a service.
 - **Reading pages.** Nanos read pages without opening their browser, also when their computer has no internet access. [When a nano may read a page](web-search.md#when-a-nano-may-read-a-page) depends on your mode and your rules for opening pages and for sites. A rule that always allows opening pages doesn't count for a nano without internet access, because until now it couldn't go anywhere.
 - **Memory.** Memories saved before Nanocrew marked them aren't marked as unchecked, even if a nano saved them after reading something from outside. Look through shared memory once, because all your nanos read it.
 - **What their computers have.** Without `SANDBOX_IMAGE`, `SANDBOX_MEMORY` and `SANDBOX_PROCESSES`, they were plain Debian with 512 MB. Now they have [tools for code and documents, and a desktop](computers.md), and may use up to 4 GB each. That's about 1.2 GB to download. Files in `/workspace` stay, but what a nano installed elsewhere doesn't. To keep them as they were, set `SANDBOX_IMAGE=debian:trixie-slim` and `SANDBOX_MEMORY=512m` before you update.

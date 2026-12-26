@@ -2,6 +2,7 @@ import { router, useHttp } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
+import Setting from '@/components/settings/Setting';
 import CopyButton from '@/components/chat/CopyButton';
 import Field from '@/components/Field';
 import { Button } from '@/components/ui/button';
@@ -57,25 +58,28 @@ export default function Invites({ space, invites, canSend }: Props) {
     }
 
     return (
-        <section aria-labelledby="invites" className="space-y-3">
-            <div className="space-y-1">
-                <h3 id="invites" className="text-body font-medium">
-                    Invites
-                </h3>
-                <p className="text-body-sm text-muted-foreground">
-                    A link lets one person in, for seven days. They can make an account with it,
-                    also when sign-up is closed.
-                </p>
-                <p className="text-body-sm text-muted-foreground">
-                    Whoever joins can read every chat here, from the start. That includes what nanos
-                    wrote from your connections, such as your email.
-                </p>
-                <p className="text-body-sm text-muted-foreground">
-                    They can also open the nanos’ files, and use whatever the nanos’ browsers and
-                    tools, such as the GitHub CLI, are signed in to. That includes what you signed
-                    in to before.
-                </p>
-            </div>
+        <Setting
+            id="invites"
+            title="Invites"
+            about={
+                <>
+                    <p>
+                        A link lets one person in, for seven days. They can make an account with it,
+                        also when sign-up is closed.
+                    </p>
+                    <p>
+                        Whoever joins can read every chat here, from the start. That includes what
+                        nanos wrote from your connections, such as your email.
+                    </p>
+                    <p>
+                        They can also open the nanos’ files, and use whatever the nanos’ browsers
+                        and tools, such as the GitHub CLI, are signed in to. That includes what you
+                        signed in to before.
+                    </p>
+                </>
+            }
+            className="space-y-3"
+        >
             <form onSubmit={make} className="space-y-3">
                 {canSend && (
                     <Field
@@ -146,6 +150,6 @@ export default function Invites({ space, invites, canSend }: Props) {
                     ))}
                 </ul>
             )}
-        </section>
+        </Setting>
     );
 }

@@ -78,7 +78,7 @@ Weight is `font-medium` for titles and names, and `font-semibold` for the two la
 
 - **Space** goes by Tailwind's steps of 4 px. Usual are `gap-2` between things that belong together, `space-y-4` between fields, and `space-y-8` between sections. Screens have `p-5`, or `p-8` from 768 px.
 - **Corners** come from `--radius`, 10 px. `rounded-lg` for buttons and fields, `rounded-xl` for cards and rows, `rounded-2xl` for cards in a chat, `rounded-3xl` for your messages, and `rounded-4xl` for the box where a message is written. A face or a logo has 28% of its size.
-- **Lines** separate areas that scroll by themselves: the bar at the top, the sidebar, a panel. A list of rows can have one edge round it and a line between the rows. For all else, use space.
+- **Lines** separate areas that scroll by themselves: the bar at the top, the sidebar, a panel. A list of rows can have one edge round it and a line between the rows, and a settings page has one between its sections. For all else, use space.
 - **Shadows** only lift what floats, like a menu, a chart's hint or the message box (`shadow-box`).
 
 ## Motion
@@ -130,7 +130,7 @@ Look here before you make one. Controls are in `components/ui/`, the others besi
 | A field                             | `Field` round `Input`, `Textarea` or `Choice`. It ties the label, hint and error together                       |
 | A key or password that's kept       | `SecretField`. With `saved`, it says that there is one, because nobody gets to see it again                     |
 | One of a few                        | `Choice`. With two that are on and off, `SwitchField`, which also says what it does                             |
-| A few ways to look at something     | `Segments`, all in sight. The sections of a tab in the settings look the same                                   |
+| A few ways to look at something     | `Segments`, all in sight                                                                                        |
 | Several of a few                    | `Checkbox`                                                                                                      |
 | More things to do with one item     | `DropdownMenu` on a button with three dots                                                                      |
 | Something short to fill in          | `Dialog`                                                                                                        |
@@ -141,6 +141,8 @@ Look here before you make one. Controls are in `components/ui/`, the others besi
 | To show that it's loading           | `Loading` for a page, `Skeleton` where the size is known, `Spinner` in a button, `Progress` if you know how far |
 | What just happened, out of sight    | `say` in `lib/toasts.ts`, for one line at the bottom, with Undo if there is one                                 |
 | A screen's bar                      | `PageHeader`, 56 px high, with the way back on a phone                                                          |
+| A section of a settings page        | `Setting`: its title and what it's about, beside its controls. `Intro` says what the page is for                |
+| Apps to pick from                   | `appGrid`, with tiles of one size, so names and logos line up                                                   |
 
 ### A chat
 
@@ -191,23 +193,25 @@ From 768 px, every page lies on a sheet with round corners, on the grey ground o
 
 Build for 1280 px and 390 px, and look at both. Nothing may scroll sideways but a wide table or board, inside its own area.
 
-| Layout           | At 1280 px                                                                                  | At 390 px                                             |
-| ---------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| `AppLayout`      | The sidebar, 288 px, beside a sheet with a chat, and maybe a panel of 384 px, or a wide one | One of them at a time. The start page is the sidebar  |
-| `SettingsLayout` | The tabs in groups, beside one column of at most 576 px                                     | The tabs are a page of their own, and lead back to it |
-| `PageLayout`     | One thing over the whole screen, like a page, maybe with its nano's chat beside it          | Only that one thing, with a way back                  |
+| Layout           | At 1280 px                                                                                  | At 390 px                                            |
+| ---------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `AppLayout`      | The sidebar, 288 px, beside a sheet with a chat, and maybe a panel of 384 px, or a wide one | One of them at a time. The start page is the sidebar |
+| `SettingsLayout` | The list of pages, beside one page of at most 1024 px                                       | The list is a page of its own, and each leads back   |
+| `PageLayout`     | One thing over the whole screen, like a page, maybe with its nano's chat beside it          | Only that one thing, with a way back                 |
 
 From 768 px the sidebar folds away, with the button in its top corner. While it's folded, the same button is at the start of each page's bar (`ShowSidebar`, in `PageHeader`), so a page without that bar needs it too. The browser remembers it.
 
-In the sidebar, Approvals has a number once something waits, in plain text, because a count isn't something to press. On that page, each card is just as its chat shows it, under the nano's face and name.
+In the sidebar, Approvals has a number beside its icon once something waits, in plain text, because a count isn't something to press. On that page, each card is just as its chat shows it, under the nano's face and name.
 
-On a phone the space is the title beside the logo, and the places are side by side under it, so more of the nanos are in sight.
+On a phone the space is the title beside the logo, so more of the nanos are in sight.
 
 What someone pinned is on top, in the order they put it, with a little space below it instead of a title. Below that, the nano or group used last comes first. The pin is under the time of its row. With several, dragging a row moves it, with a finger after a long press, and so does the menu that its pin opens. From six chats on there's a search, because a field above three rows would only be in the way.
 
-The sidebar's bottom is one row with whoever is logged in, and a menu with their settings and the way out. What's left to set up is a card above it. Places to go to are at the top, never down there.
+The sidebar is for chats, so they begin right under the search. All other places are in one row at its bottom, the `Dock`, on a phone and on a computer alike: an icon over a word for each, and last whoever is logged in, with a menu for their settings and the way out. It has room for four, so a new place goes in a page that's there. What's left to set up is a card above it.
 
-The settings' groups say who something counts for: you, your nanos, the space or the whole install. Something new goes on a page that's there, or beside one as a section, which is chosen above the column. Only what fits in none gets a tab.
+The settings are one list, where every page is in sight with an icon. Its groups say who or what something is for: you, your nanos, what they can use, the space or the whole install. A group has at least two pages, because a title above a single one says the same thing twice. Something new goes on a page that's there, as a `Setting`. Only what fits in none gets a page. From 1024 px the list is beside the page, and below that it's a page of its own.
+
+A settings page has its title once, an `Intro`, and a `Setting` for each thing. Where there's room, what a `Setting` is about is on the left and its controls on the right. It goes by the width of the page, not the screen (`@3xl/settings`), because the sidebar takes some of that. A page inside another, such as one skill, begins with `BackTo`, which hides where the bar at the top leads back already.
 
 A wide panel (`SidePanel` with `wide`) is for something to read or work on, like an artifact or a file from the chat, and takes 55 % of the room beside the sidebar. Its bar has the title and one line under it, a few buttons, and a menu with the rest. On a phone the title comes first, so all but the menu and the way out goes in there.
 

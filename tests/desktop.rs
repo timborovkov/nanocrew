@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use app::config::services::SandboxConfig;
-use app::services::sandbox::{Act, Action, Button, Chord, Desktop, Sandbox, Screen, Sight, Target};
+use app::services::sandbox::{Act, Action, Button, Chord, Desktop, Halt, Sandbox, Screen, Sight, Target, Window, With};
 
 fn sandbox() -> (Sandbox, String) {
     let image = std::env::var("TEST_DESKTOP_IMAGE").unwrap_or_else(|_| "nanocrew-desktop".to_owned());
@@ -369,6 +369,96 @@ async fn a_nano_uses_the_desktop_itself() -> laravel::Result<()> {
     assert_eq!((desktop.view.width, desktop.view.height), (1280, 800));
     assert!(missing && scrolls && stale && menu && outside);
     assert_eq!(saved, "Grüße, 5 € & (more)\nżółw\n");
+
+    Ok(())
+}
+
+/// Two windows and one that closes as soon as it's seen, whose program says odd things about them.
+const ODD_WINDOWS: &str = r#"cat >windows.py <<'END'
+import ctypes, time
+x = ctypes.CDLL('libX11.so.6')
+x.XOpenDisplay.restype = ctypes.c_void_p
+x.XDefaultRootWindow.restype = x.XCreateSimpleWindow.restype = ctypes.c_ulong
+display = ctypes.c_void_p(x.XOpenDisplay(None))
+root = ctypes.c_ulong(x.XDefaultRootWindow(display))
+
+def window(title):
+    made = ctypes.c_ulong(x.XCreateSimpleWindow(display, root, 0, 0, 300, 200, 0, 0, 0))
+    name, kind = (ctypes.c_ulong(x.XInternAtom(display, name, 0)) for name in (b'_NET_WM_NAME', b'UTF8_STRING'))
+    x.XChangeProperty(display, made, name, kind, 8, 0, title, len(title))
+    x.XMapWindow(display, made)
+    x.XSync(display, 0)
+    time.sleep(1)
+
+window('Żółw\n"quoted"'.encode() + b'\xff')
+window(b'a' * 3000)
+time.sleep(60)
+END
+python3 windows.py"#;
+
+#[tokio::test]
+#[ignore = "needs Docker and the image with a desktop"]
+async fn a_command_shows_its_windows_on_the_desktop() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox();
+    sandbox.start(&name).await?;
+
+    let worked: laravel::Result<_> = async {
+        let run = async |command: &str, on_desktop| {
+            let with = With {
+                on_desktop,
+                ..With::default()
+            };
+
+            sandbox
+                .run_with(&name, command, Some(7), Some(Duration::from_secs(5)), with)
+                .await
+        };
+        let without = run("echo \"[$DISPLAY]\"", false).await?.output;
+        let was_closed = !sandbox.is_desktop_open(&name).await?;
+
+        // Nobody opened the desktop before...
+        let started = run("touch plan.txt; exec mousepad plan.txt", true).await?;
+        let editor = sandbox.see_desktop(&name).await?;
+        keep("6-started", &editor);
+
+        let odd = run(ODD_WINDOWS, true).await?;
+        let several = sandbox.see_desktop(&name).await?;
+        keep("7-windows", &several);
+
+        // As someone who presses Stop does...
+        sandbox.interrupt_run(&name, 7, Halt::ForGood).await?;
+        let after = sandbox.see_desktop(&name).await?;
+
+        Ok((
+            without,
+            was_closed,
+            [started.running, odd.running],
+            editor.windows,
+            several.windows,
+            after.windows,
+        ))
+    }
+    .await;
+    sandbox.destroy(&name).await?;
+    let (without, was_closed, running, editor, several, after) = worked?;
+    let titles = |windows: &[Window]| windows.iter().map(|window| window.title.clone()).collect::<Vec<_>>();
+
+    assert_eq!((without.as_str(), was_closed), ("[]\n", true));
+    assert!(running.iter().all(Option::is_some));
+    let editor = editor.expect("the windows");
+    let [window] = &editor[..] else {
+        panic!("the panel and the background are no windows: {editor:?}");
+    };
+    assert!(window.title.contains("plan.txt") && window.has_keyboard && !window.minimized);
+    assert!(window.width > 100 && window.x >= 0 && window.y >= 0);
+
+    let several = several.expect("the windows");
+    let titles_now = titles(&several);
+    assert_eq!(titles_now.len(), 3, "{titles_now:?}");
+    assert_eq!(titles_now[0], "a".repeat(200));
+    assert_eq!(titles_now[1], "Żółw\n\"quoted\"\u{fffd}");
+    assert_eq!(several.iter().filter(|window| window.has_keyboard).count(), 1);
+    assert_eq!(after, Some(Vec::new()));
 
     Ok(())
 }

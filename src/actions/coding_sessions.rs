@@ -18,7 +18,7 @@ use crate::models::{
 };
 use crate::services::feed::Feed;
 use crate::services::runner::Runner;
-use crate::services::sandbox::{CommandOutput, Halt, Sandbox, quote};
+use crate::services::sandbox::{CommandOutput, Halt, Sandbox, With, quote};
 
 const LONGEST: Duration = Duration::from_hours(6);
 /// How many may work at once for one person.
@@ -31,7 +31,7 @@ const RECENT: u64 = 5;
 const TOO_LONG: &str = "It worked for six hours without getting to its end, so it was stopped. It may have done part \
     of it.";
 const NOT_READY: &str = "Claude Code isn't signed in, so it can't work. Tell your owner that they can sign in, in \
-    Settings, under Apps > Coding. Don't do the work yourself instead unless they want that.";
+    Settings, under Coding. Don't do the work yourself instead unless they want that.";
 
 /// How each message about a session begins, which only its person gets to read.
 const OPENING: &str = "You sent Claude Code off in session ";
@@ -399,12 +399,15 @@ async fn begin(
     let command = work(workplace, &session, is_new, task);
     // Anything that takes no time went wrong...
     let begun = sandbox
-        .run_signed_in(
+        .run_with(
             &computer.sandbox,
             &command,
             Some(session.mark),
             Some(Duration::from_secs(2)),
-            token.as_deref(),
+            With {
+                github: token.as_deref(),
+                ..With::default()
+            },
         )
         .await;
 

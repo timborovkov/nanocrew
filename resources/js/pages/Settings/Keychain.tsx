@@ -2,6 +2,7 @@ import { Head, router } from '@inertiajs/react';
 import { PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 
+import Intro from '@/components/settings/Intro';
 import ConfirmButton from '@/components/ConfirmButton';
 import LoginDialog from '@/components/keychain/LoginDialog';
 import Problem from '@/components/Problem';
@@ -21,21 +22,20 @@ export default function Keychain({ logins, nanos }: Props) {
     const [problem, setProblem] = useState<string>();
 
     return (
-        <section aria-labelledby="keychain">
+        <>
             <Head title="Keychain" />
-            <h2 id="keychain" className="mb-1 text-heading3 font-medium">
-                Keychain
-            </h2>
-            <p className="mb-2 text-body text-muted-foreground">
-                Logins for websites, so your nanos can sign in with their browser. A nano sees the
-                site and the username, and never the password. When it needs one that isn’t here, it
-                asks for it in the chat. For a CAPTCHA, or a code from your phone, it asks you to
-                use its browser.
-            </p>
-            <p className="mb-4 text-body text-muted-foreground">
-                Once a nano is signed in, it stays signed in. In a shared space, everyone who uses
-                the nano can then have it do things in that account.
-            </p>
+            <Intro>
+                <p>
+                    Logins for websites, so your nanos can sign in with their browser. A nano sees
+                    the site and the username, and never the password. When it needs one that isn’t
+                    here, it asks for it in the chat. For a CAPTCHA, or a code from your phone, it
+                    asks you to use its browser.
+                </p>
+                <p>
+                    Once a nano is signed in, it stays signed in. In a shared space, everyone who
+                    uses the nano can then have it do things in that account.
+                </p>
+            </Intro>
             <Problem text={problem} className="mb-4" />
             {logins.length > 0 && (
                 <ul className="mb-4 divide-y overflow-hidden rounded-xl border">
@@ -59,7 +59,7 @@ export default function Keychain({ logins, nanos }: Props) {
                     onClose={() => setOpen(undefined)}
                 />
             )}
-        </section>
+        </>
     );
 }
 

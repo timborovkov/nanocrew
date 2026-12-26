@@ -96,7 +96,7 @@ If Connect says that the image is too old, download or build it again.
 
 ## A desktop
 
-The desktop is for you and the nano: its files, a terminal, a text editor, and LibreOffice for documents, tables and slides. If its model can look at pictures, the nano clicks, types and opens files there by itself, and you can watch.
+The desktop is for you and the nano: its files, a terminal, a text editor, and LibreOffice for documents, tables and slides. If its model can look at pictures, the nano clicks, types and opens files there by itself, and you can watch. It can also start an app it works on there, such as one built with Electron, and try it out.
 
 Computers with less than 1.5 GB of memory have no desktop. At a provider, its button shows up once the computer has been started.
 
@@ -147,7 +147,7 @@ Resetting a computer, in its panel, deletes all of it.
 
 ## If you have an older image
 
-`nanocrew-desktop` replaces the images `nanocrew-computer` and `nanocrew-browser`, which are no longer updated. If `SANDBOX_IMAGE` names one of those, take it out of `.env`.
+`nanocrew-desktop` replaces the images `nanocrew-computer` and `nanocrew-browser`, which can no longer be downloaded. If `SANDBOX_IMAGE` names one of those, take it out of `.env`.
 
 An image from before commands and browser were kept apart lets programs on the computer see and use the browser, also while you type. Nanocrew tells you so before you take control. To move, [use the published image](#keep-the-image-up-to-date) without a digest, or build yours again.
 

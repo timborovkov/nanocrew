@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 
 import Choice from '@/components/Choice';
 import AppButton from '@/components/connections/AppButton';
+import { appGrid } from '@/components/connections/app-grid';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -51,9 +52,9 @@ export default function ManagedLibrary({ library, ...shelves }: Props) {
 
     return (
         <section aria-labelledby="library" className="space-y-3">
-            <h4 id="library" className="text-body font-medium">
+            <h3 id="library" className="text-body-lg font-medium">
                 Pick an app to connect
-            </h4>
+            </h3>
             {library?.kind === 'apps' ? (
                 <Shelves {...shelves} apps={library.apps} />
             ) : library || failed ? (
@@ -64,9 +65,9 @@ export default function ManagedLibrary({ library, ...shelves }: Props) {
                     </Button>
                 </div>
             ) : (
-                <div role="status" aria-label="Loading apps" className="grid gap-2 sm:grid-cols-2">
+                <div role="status" aria-label="Loading apps" className={appGrid}>
                     {['a', 'b', 'c', 'd', 'e', 'f'].map((key) => (
-                        <Skeleton key={key} className="h-24 rounded-xl" />
+                        <Skeleton key={key} className="h-22 rounded-xl" />
                     ))}
                 </div>
             )}
@@ -134,7 +135,7 @@ function Shelves({ apps, connected, search, onSearch, onPick }: ShelvesProps) {
                     Show all apps
                 </Button>
             )}
-            <ul className="grid gap-2 sm:grid-cols-2">
+            <ul className={appGrid}>
                 {found.slice(0, shown).map((app) => (
                     <li key={app.id}>
                         <AppButton

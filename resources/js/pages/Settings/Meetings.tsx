@@ -2,6 +2,8 @@ import { Head, router, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
+import Setting from '@/components/settings/Setting';
+import Intro from '@/components/settings/Intro';
 import Choice from '@/components/Choice';
 import { SecretField } from '@/components/connections/SecretFields';
 import Field from '@/components/Field';
@@ -23,25 +25,26 @@ interface Props {
 
 export default function Meetings({ manages, ...current }: Props) {
     return (
-        <section aria-labelledby="meetings">
+        <>
             <Head title="Meetings" />
-            <h2 id="meetings" className="mb-1 text-heading3 font-medium">
-                Meetings
-            </h2>
-            <p className="mb-4 text-body text-muted-foreground">
+            <Intro>
                 Give a nano the link to a Zoom, Google Meet or Microsoft Teams meeting, and it
                 joins, listens and writes it up for you. Everyone there sees it. Ask them before you
                 bring one, because in many places you have to.
-            </p>
-            {manages ? (
-                <MeetingForm {...current} />
-            ) : (
-                <>
-                    <About service={current.service ?? 'off'} />
-                    <p className="mt-4 text-body">Whoever installed Nanocrew can change this.</p>
-                </>
-            )}
-        </section>
+            </Intro>
+            <Setting id="service" title="Service" about="What joins the meeting for a nano.">
+                {manages ? (
+                    <MeetingForm {...current} />
+                ) : (
+                    <>
+                        <About service={current.service ?? 'off'} />
+                        <p className="mt-4 text-body">
+                            Whoever installed Nanocrew can change this.
+                        </p>
+                    </>
+                )}
+            </Setting>
+        </>
     );
 }
 
