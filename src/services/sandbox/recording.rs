@@ -3,11 +3,14 @@
 //! Each is recorded by whoever the screen runs as, so nothing the nano runs gets to the browser's. It's one
 //! at a time, and `record_screen` in `ai/tools/recording.rs` is the only tool for it.
 
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
+
+use tokio::sync::OwnedMutexGuard;
 
 use super::browser::AS_BROWSER;
 use super::desktop::{AS_SCREEN, put_up_desktop};
-use super::docker::unavailable;
+use super::docker::{Docker, unavailable};
 use super::files::MAX_WRITE_BYTES;
 use super::screen::{ScreenOf, browser_screen};
 use super::{Desktop, Mode, Sandbox, lock};
@@ -47,10 +50,11 @@ const NO_RECORDER: i32 = 4;
 const HAND_OVER: &str = "\
     cd .recording 2>/dev/null && [ -s raw.mkv ] || exit 3
     timeout 40 ffmpeg -nostdin -loglevel error -y -i raw.mkv -c copy -movflags +faststart video.mp4 \
-        >/dev/null 2>&1 </dev/null || exit 5
+        >/dev/null 2>&1 </dev/null || { rm -f raw.mkv video.mp4; exit 5; }
     echo $going $(ffprobe -v error -show_entries format=duration -of csv=p=0 video.mp4)
     cat video.mp4 && rm -f raw.mkv video.mp4";
 const NOTHING_THERE: i32 = 3;
+const BROKEN: i32 = 5;
 
 const TIME_LIMIT: Duration = Duration::from_secs(90);
 
@@ -85,41 +89,37 @@ impl Sandbox {
 
         let _on = self.keep_on(name).await?;
 
-        match &*self.here()? {
+        let started = match &*self.here()? {
             Mode::Docker(docker) => {
-                let (user, script, pointer) = match screen {
-                    // Its clicks don't move the pointer, which would only be in the way...
-                    ScreenOf::Browser => {
-                        self.with_browser().await?;
-                        (AS_BROWSER.as_slice(), browser_screen(), "plain")
-                    }
-                    ScreenOf::Desktop => {
-                        put_up_desktop(docker, name).await?;
-                        (AS_SCREEN.as_slice(), String::new(), "pointer")
-                    }
-                };
-                let script = format!("{script}\n{END}\n{RECORD}");
-                let (code, _) = docker
-                    .run_script(name, user, TIME_LIMIT, (&script, &[RECORDER, pointer]), &[], 0)
-                    .await?;
-
-                match code {
-                    Some(0) => {}
-                    Some(NO_SCREEN | NO_RECORDER) => {
-                        return Err(laravel::abort_with(
-                            422,
-                            "This computer's image can't record its screen. It needs a newer one.",
-                        ));
-                    }
-                    _ => return Err(unavailable("its screen couldn't be recorded")),
+                if screen == ScreenOf::Browser {
+                    self.with_browser().await?;
                 }
+
+                // If the run is stopped meanwhile, this still goes on until it records. Whoever ends it waits for
+                // that, and has to find it here...
+                let held = self.hold_recorder(name).await;
+                lock(&self.recordings).insert(name.to_owned(), Recording { screen, run_id });
+                let (docker, name) = (Arc::clone(docker), name.to_owned());
+
+                tokio::spawn(async move {
+                    let _held = held;
+                    record(&docker, &name, screen).await
+                })
+                .await?
             }
-            Mode::Fake(fake) => fake.record(Some(screen)),
+            Mode::Fake(fake) => {
+                fake.record(Some(screen));
+                lock(&self.recordings).insert(name.to_owned(), Recording { screen, run_id });
+
+                Ok(())
+            }
+        };
+
+        if started.is_err() {
+            lock(&self.recordings).remove(name);
         }
 
-        lock(&self.recordings).insert(name.to_owned(), Recording { screen, run_id });
-
-        Ok(())
+        started
     }
 
     /// Stop recording, and get the video. It's gone from the computer after that.
@@ -142,6 +142,15 @@ impl Sandbox {
                 match code {
                     Some(0) => Some(answer),
                     Some(NOTHING_THERE) => None,
+                    // It won't get any better, and would keep the nano from starting another one...
+                    Some(BROKEN) => {
+                        lock(&self.recordings).remove(name);
+
+                        return Err(laravel::abort_with(
+                            422,
+                            "The recording broke, so there's no video. Start another one.",
+                        ));
+                    }
                     _ => return Err(unavailable("its recording didn't get here whole")),
                 }
             }
@@ -165,6 +174,8 @@ impl Sandbox {
                 return Ok(());
             }
         };
+
+        let _held = self.hold_recorder(name).await;
 
         // Then nothing records either, or there's nobody who could...
         if !docker.is_running(name).await?
@@ -193,11 +204,55 @@ impl Sandbox {
         }
     }
 
+    /// Wait for a recording that's just starting, and hold off others.
+    async fn hold_recorder(&self, name: &str) -> OwnedMutexGuard<()> {
+        let recorder = Arc::clone(
+            self.recorders
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(name.to_owned())
+                .or_default(),
+        );
+
+        recorder.lock_owned().await
+    }
+
     fn recording_of(&self, name: &str, run_id: Option<u64>) -> Option<Recording> {
         lock(&self.recordings)
             .get(name)
             .copied()
             .filter(|recording| recording.run_id == run_id)
+    }
+}
+
+async fn record(docker: &Docker, name: &str, screen: ScreenOf) -> laravel::Result<()> {
+    let (script, pointer) = match screen {
+        // Its clicks don't move the pointer, which would only be in the way...
+        ScreenOf::Browser => (browser_screen(), "plain"),
+        ScreenOf::Desktop => {
+            put_up_desktop(docker, name).await?;
+            (String::new(), "pointer")
+        }
+    };
+    let script = format!("{script}\n{END}\n{RECORD}");
+    let (code, _) = docker
+        .run_script(
+            name,
+            user_of(screen),
+            TIME_LIMIT,
+            (&script, &[RECORDER, pointer]),
+            &[],
+            0,
+        )
+        .await?;
+
+    match code {
+        Some(0) => Ok(()),
+        Some(NO_SCREEN | NO_RECORDER) => Err(laravel::abort_with(
+            422,
+            "This computer's image can't record its screen. It needs a newer one.",
+        )),
+        _ => Err(unavailable("its screen couldn't be recorded")),
     }
 }
 

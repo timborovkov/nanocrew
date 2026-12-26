@@ -102,6 +102,8 @@ pub struct Sandbox {
     downloaded: Mutex<HashSet<String>>,
     /// What nanos record of their screens.
     recordings: Mutex<HashMap<String, recording::Recording>>,
+    /// Locked while a recording starts or ends.
+    recorders: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 /// How computers work in one place.
@@ -397,6 +399,7 @@ impl Sandbox {
             blocked: Mutex::default(),
             downloaded: Mutex::default(),
             recordings: Mutex::default(),
+            recorders: Mutex::default(),
         }
     }
 

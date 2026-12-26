@@ -234,7 +234,7 @@ A nano records one of its two screens with `record_screen` (`services/sandbox/re
 - There's one tool for both screens, and what it answers names the tools that act on the one it records. With one for each, a model has to guess which goes with what it's doing.
 - ffmpeg can record a screen, but not ours: it waits forever for one that shares no memory with programs, and [ours doesn't](#the-browser). So `record.py` reads the screen and hands ffmpeg the pictures. It also leaves out pauses, and draws the pointer on the desktop.
 - Each screen is recorded by its own user, in that user's home. A nano's commands can't start one, and can't reach the browser's.
-- The server only remembers which run records which screen. Whoever takes control or signs in ends every recording by asking the computer itself, because one goes on when the server restarts.
+- The server only remembers which run records which screen. Whoever takes control or signs in ends every recording by asking the computer itself, because one goes on when the server restarts. They also wait for one that's just starting, which goes on when its run is stopped.
 - A nano's model never gets the video, so it's no content from outside.
 
 ### The desktop
