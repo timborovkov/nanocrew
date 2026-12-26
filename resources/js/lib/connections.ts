@@ -13,7 +13,7 @@ export interface App {
     /** The address where it only offers tools that read. */
     read_only: string | null;
     sign_in: ServerSignIn;
-    /** Where to get a token. */
+    /** Where to get a token. One that people sign in to can have this too, as another way in. */
     token_page: string | null;
     /** The company to register an app with first, if it doesn't take new ones by itself. */
     registrar: string | null;

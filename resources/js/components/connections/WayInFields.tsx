@@ -10,6 +10,8 @@ interface Values {
 
 interface Props extends Values {
     signIn: ServerSignIn;
+    /** What this server calls its token. */
+    tokenLabel?: string;
     /** Whether `git` and `gh` on the computers of nanos get it too. */
     onComputers?: boolean;
     errors: Partial<Record<keyof Values, string>>;
@@ -18,7 +20,15 @@ interface Props extends Values {
 
 /** The token or header, for a server that wants one. */
 export default function WayInFields(props: Props) {
-    const { signIn, onComputers, header_name, secret, errors, onChange } = props;
+    const {
+        signIn,
+        tokenLabel = 'Token',
+        onComputers,
+        header_name,
+        secret,
+        errors,
+        onChange,
+    } = props;
 
     if (signIn === 'none') {
         return null;
@@ -45,7 +55,7 @@ export default function WayInFields(props: Props) {
                 </Field>
             )}
             <SecretField
-                label={header ? 'Header value' : 'Token'}
+                label={header ? 'Header value' : tokenLabel}
                 hint={`Stored encrypted and only sent to ${
                     onComputers ? 'this server and your nanos’ computers' : 'this server'
                 }. You can replace it, but not see it again.`}

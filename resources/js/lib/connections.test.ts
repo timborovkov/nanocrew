@@ -63,9 +63,10 @@ test('appsFor finds apps by what people call them, in categories', () => {
 test('appsFor puts the ones that only take a click first, in each category', () => {
     const list = [
         { ...app('gcal', 'Time'), registrar: 'google' },
-        { ...app('code', 'Work'), token_page: 'https://code.test' },
+        { ...app('code', 'Work'), sign_in: 'token' as const, token_page: 'https://code.test' },
         app('cal', 'Time'),
-        app('tasks', 'Work'),
+        // Its token is only another way in...
+        { ...app('tasks', 'Work'), token_page: 'https://tasks.test' },
     ];
     const ids = (ready: boolean) =>
         appsFor(list, '', [{ id: 'google', name: 'Google', scopes: [], ready }]).map(([, group]) =>
