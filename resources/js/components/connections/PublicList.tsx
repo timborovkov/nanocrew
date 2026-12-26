@@ -1,14 +1,16 @@
 import { router } from '@inertiajs/react';
 import { useState } from 'react';
+import type { FormEvent } from 'react';
 
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { presetOfListed } from '@/lib/connections';
 import type { Found, Listed, Preset } from '@/lib/connections';
 import { reveal } from '@/lib/reveal';
 
 interface Props {
-    /** What's typed above, which is only sent when they ask for it. */
+    /** What's typed above the list of apps, which is only sent when they ask for it. */
     search: string;
     found?: Found;
     onPick: (preset: Preset) => void;
@@ -16,11 +18,15 @@ interface Props {
 
 /** Servers from the public registry, which nobody here has looked at. */
 export default function PublicList({ search, found, onPick }: Props) {
+    // Starts with what's typed above, until they change it here...
+    const [typed, setTyped] = useState<string>();
     const [searched, setSearched] = useState<string>();
     const [searching, setSearching] = useState(false);
-    const words = search.trim();
+    const text = typed ?? search;
+    const words = text.trim();
 
-    function look() {
+    function look(event: FormEvent) {
+        event.preventDefault();
         router.reload({
             only: ['found'],
             data: { search: words },
@@ -32,29 +38,26 @@ export default function PublicList({ search, found, onPick }: Props) {
     }
 
     return (
-        <section aria-labelledby="public-list" className="mt-8">
-            <h4 id="public-list" className="mb-1 text-body font-medium">
-                Not here?
-            </h4>
-            <p className="mb-3 text-body-sm text-muted-foreground">
-                Look in the public list of MCP servers. Anyone can add to it, and Nanocrew hasn’t
-                checked what’s in it. What you search for is sent to
-                registry.modelcontextprotocol.io.
-            </p>
-            <Button variant="outline" disabled={searching || words.length < 3} onClick={look}>
-                {searching ? 'Searching' : 'Search the public list'}
-            </Button>
-            {words.length < 3 && (
-                <p className="mt-2 text-body-sm text-muted-foreground">
-                    First type what you’re looking for in the search above.
-                </p>
-            )}
-            <div aria-live="polite" className="mt-4">
+        <>
+            <form onSubmit={look} className="mt-3 flex gap-2">
+                <Input
+                    type="search"
+                    aria-label="Search the public list"
+                    placeholder="At least 3 letters"
+                    minLength={3}
+                    value={text}
+                    onChange={(event) => setTyped(event.target.value)}
+                />
+                <Button type="submit" variant="outline" disabled={searching || words.length < 3}>
+                    {searching ? 'Searching' : 'Search'}
+                </Button>
+            </form>
+            <div aria-live="polite" className="not-empty:mt-4">
                 {searched !== undefined && !searching && found && (
                     <Results searched={searched} found={found} onPick={onPick} />
                 )}
             </div>
-        </section>
+        </>
     );
 }
 

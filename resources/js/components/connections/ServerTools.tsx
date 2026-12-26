@@ -135,8 +135,8 @@ function LeftOut({ count }: { count: number }) {
     return (
         <p className="rounded-xl bg-muted px-4 py-3 text-body">
             {count === 1 ? '1 tool is' : `${count} tools are`} left out for some of your nanos. A
-            nano has room for 100 tools, or fewer long ones, from all its connections together.
-            Block the ones they don’t need to make room.
+            nano can use 500 tools, or fewer long ones, from all its connections together. Block the
+            ones they don’t need to make room.
         </p>
     );
 }

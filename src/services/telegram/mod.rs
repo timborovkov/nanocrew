@@ -256,15 +256,15 @@ mod tests {
 
     #[test]
     fn only_a_token_passes_for_one() {
-        assert!(Api::is_token("123456:AAEhBP0av28fcTx-kAL_0123456789abcde"));
+        assert!(Api::is_token("123456:not_a_real-token-only-for-tests"));
 
         for wrong in [
             "",
             "123456",
             "123456:short",
-            "abc:AAEhBP0av28fcTx-kAL_0123456789abcde",
-            "123456:AAEhBP0av28fcTx/../0123456789abcdef",
-            "123456:AAEhBP0av28fcTx?0123456789abcdefgh",
+            "abc:not_a_real-token-only-for-tests",
+            "123456:not_a_real-token/../only-for-tests",
+            "123456:not_a_real-token?only-for-tests",
         ] {
             assert!(!Api::is_token(wrong), "{wrong}");
         }

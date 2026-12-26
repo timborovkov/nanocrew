@@ -1,4 +1,4 @@
-//! What models cost and whether they can see pictures, from the public list at <https://models.dev>. Asking for
+//! What models cost, how much they can read and whether they can see pictures, from the public list at <https://models.dev>. Asking for
 //! it sends nothing about anyone.
 
 use std::collections::HashMap;
@@ -9,12 +9,14 @@ use laravel::http::client;
 use laravel::time::ToSpan;
 use serde::{Deserialize, Serialize};
 
+use crate::ai::room::Limits;
 use crate::config::services::ModelList;
 use crate::models::{Provider, UsageRecord};
 
 const SOON: Duration = Duration::from_secs(3);
-const SAVED: &str = "model-prices-and-sight";
+const SAVED: &str = "model-prices-sight-and-limits";
 const FAILED: &str = "model-prices-failed";
+const SLOW: &str = "model-prices-slow";
 const PER: f64 = 1_000_000.0;
 
 /// Prices by provider, and then by model.
@@ -23,6 +25,15 @@ pub struct Prices {
     costs: HashMap<String, HashMap<String, Price>>,
     /// Whether each one takes pictures.
     sees: HashMap<String, HashMap<String, bool>>,
+    limits: HashMap<String, HashMap<String, Limits>>,
+}
+
+/// As the list has them. What a model can read may be less than all but its answer.
+#[derive(Deserialize)]
+struct ListedLimits {
+    context: u64,
+    input: Option<u64>,
+    output: Option<u64>,
 }
 
 /// In dollars for a million tokens.
@@ -68,6 +79,8 @@ struct ListedPrice {
     cost: serde_json::Value,
     #[serde(default)]
     modalities: serde_json::Value,
+    #[serde(default)]
+    limit: serde_json::Value,
 }
 
 /// The list if it's there already, for whoever can't wait for it.
@@ -102,13 +115,18 @@ pub async fn load() -> laravel::Result<Option<Prices>> {
     }
 }
 
-/// The same, for a run that's about to begin. When the list is slow, the next ones don't wait for it either.
+/// The same, for a run that's about to begin. When the list is slow, the next ones don't wait for it either, but
+/// whatever finds out what an answer cost still does, or a spending limit would come too late.
 pub async fn load_soon() -> laravel::Result<Option<Prices>> {
+    if cache::get::<bool>(SLOW).await?.is_some() {
+        return saved().await;
+    }
+
     if let Ok(prices) = tokio::time::timeout(SOON, load()).await {
         return prices;
     }
 
-    cache::put(FAILED, &true, 10.minutes()).await?;
+    cache::put(SLOW, &true, 10.minutes()).await?;
 
     Ok(None)
 }
@@ -137,6 +155,12 @@ async fn fetch() -> laravel::Result<Prices> {
         });
         prices.sees.insert(name.to_owned(), sees.collect());
 
+        let limits = provider
+            .models
+            .iter()
+            .filter_map(|(id, model)| Some((id.clone(), limits(&model.limit)?)));
+        prices.limits.insert(name.to_owned(), limits.collect());
+
         let costs = provider
             .models
             .into_iter()
@@ -146,6 +170,22 @@ async fn fetch() -> laravel::Result<Prices> {
     }
 
     Ok(prices)
+}
+
+fn limits(listed: &serde_json::Value) -> Option<Limits> {
+    let listed = ListedLimits::deserialize(listed).ok()?;
+    let answer = listed.output.filter(|output| *output > 0);
+    let readable = listed.input.filter(|input| *input > 0);
+    let window = match readable {
+        Some(input) => listed.context.min(input.saturating_add(answer.unwrap_or_default())),
+        None => listed.context,
+    };
+
+    // It says 0 for some that nobody knows...
+    (window > 0).then_some(Limits {
+        window: usize::try_from(window).ok()?,
+        answer: answer.and_then(|answer| u32::try_from(answer).ok()),
+    })
 }
 
 /// Whether the list could have a price for this. Your own server has none.
@@ -175,6 +215,16 @@ impl Prices {
     /// Whether a model takes pictures, if the list says so.
     pub fn sees(&self, provider: Provider, model: &str) -> Option<bool> {
         let models = self.sees.get(listed_as(provider)?)?;
+
+        [model, plain_name(model)]
+            .into_iter()
+            .find_map(|name| models.get(name))
+            .copied()
+    }
+
+    /// How much a model can read and write, if the list says so.
+    pub fn limits(&self, provider: Provider, model: &str) -> Option<Limits> {
+        let models = self.limits.get(listed_as(provider)?)?;
 
         [model, plain_name(model)]
             .into_iter()

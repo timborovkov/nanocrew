@@ -494,7 +494,8 @@ export interface Said {
         | 'goal'
         | 'meeting'
         | 'call'
-        | 'command';
+        | 'command'
+        | 'learning';
     /** The exchange with another nano that this is part of. */
     exchange_id?: number | null;
     /** The routine it belongs to. */
@@ -816,6 +817,8 @@ export interface Server {
     /** How many tools nanos may use. */
     tools: number;
     to_review: number;
+    /** What Composio calls the app, if it goes through there. */
+    managed_app: string | null;
 }
 
 export type ToolRule = 'default' | 'allow' | 'ask' | 'block';

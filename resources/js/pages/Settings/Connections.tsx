@@ -9,6 +9,7 @@ import ManagedForm from '@/components/connections/ManagedForm';
 import RegisteredApps from '@/components/connections/RegisteredApps';
 import ServerForm from '@/components/connections/ServerForm';
 import Problem from '@/components/Problem';
+import { useManagedSearch } from '@/lib/use-managed-search';
 import { managedOf } from '@/lib/composio';
 import type { Composio, ManagedFound, ManagedPick } from '@/lib/composio';
 import { appOf, askedFor, firstChoice, toolCount } from '@/lib/connections';
@@ -38,6 +39,8 @@ export default function Connections(props: Props) {
     const { flash, url } = usePage<SharedProps>();
     const [adding, setAdding] = useState<Preset | null>(() => askedFor(apps, url));
     const [managed, setManaged] = useState<ManagedPick | null>(null);
+    const [atComposio, setAtComposio] = useState(false);
+    const search = useManagedSearch();
     // Kept, because the page reads its props again soon after it opens, and these are gone then...
     const [{ problem, nano_ids: picked }] = useState(flash);
     const access = firstChoice(nanos, url, picked);
@@ -46,6 +49,14 @@ export default function Connections(props: Props) {
     function close() {
         setAdding(null);
         setManaged(null);
+    }
+
+    function openComposio(words: string) {
+        setAtComposio(true);
+
+        if (composio.on) {
+            search.look(words);
+        }
     }
 
     return (
@@ -72,8 +83,16 @@ export default function Connections(props: Props) {
                     onManaged={sameThere && (() => setManaged(sameThere))}
                     onClose={close}
                 />
+            ) : atComposio ? (
+                <ManagedApps
+                    composio={composio}
+                    found={props.managed}
+                    search={search}
+                    onPick={setManaged}
+                    onClose={() => setAtComposio(false)}
+                />
             ) : (
-                <Overview {...props} onPick={setAdding} onManaged={setManaged} />
+                <Overview {...props} onPick={setAdding} onComposio={openComposio} />
             )}
         </section>
     );
@@ -81,11 +100,12 @@ export default function Connections(props: Props) {
 
 interface OverviewProps extends Props {
     onPick: (preset: Preset) => void;
-    onManaged: (pick: ManagedPick) => void;
+    /** Opens Composio's apps, with what to look for there. */
+    onComposio: (words: string) => void;
 }
 
 /** What's connected, and what could be. */
-function Overview({ onPick, onManaged, ...props }: OverviewProps) {
+function Overview({ onPick, onComposio, ...props }: OverviewProps) {
     const { servers, apps, registrars, registeredApps } = props;
 
     return (
@@ -101,10 +121,11 @@ function Overview({ onPick, onManaged, ...props }: OverviewProps) {
                 apps={apps}
                 servers={servers}
                 registrars={registrars}
+                composio={props.composio}
                 found={props.found}
                 onPick={onPick}
+                onComposio={onComposio}
             />
-            <ManagedApps composio={props.composio} found={props.managed} onPick={onManaged} />
             {registeredApps.length > 0 && (
                 <RegisteredApps apps={registeredApps} isAlone={props.isAlone} />
             )}
@@ -121,7 +142,7 @@ function ServerRow({ server, app }: { server: Server; app?: App }) {
                 href={`/settings/connections/${id}`}
                 className="flex items-center gap-3 rounded-xl border p-3 outline-none transition-colors hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
             >
-                <AppLogo app={app?.id} name={name} className="size-10" />
+                <AppLogo app={app?.id ?? server.managed_app} name={name} className="size-10" />
                 <span className="min-w-0 flex-1">
                     <span className="block truncate text-body font-medium">{name}</span>
                     <span className="block truncate text-body-sm text-muted-foreground">

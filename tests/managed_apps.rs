@@ -354,6 +354,22 @@ async fn turning_it_off_ends_what_went_through_it(app: Application) -> laravel::
 }
 
 #[laravel::test(app = at_home)]
+async fn a_connection_says_which_app_it_is_for(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let broker = Broker::open(&app).await;
+    turn_on(&app, &user, false).await;
+    connect(&app, &user, &broker).await?;
+
+    let page = app.get("/settings/connections").acting_as(&user).await;
+    page.assert_inertia()
+        .equals("servers.0.managed_app", "gmail")
+        .equals("apps.0.category", "Many apps at once");
+    assert_eq!(connections::labels(&user).await?[0].app.as_deref(), Some("gmail"));
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
 async fn only_apps_that_need_nothing_else_are_offered(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let broker = Broker::open(&app).await;

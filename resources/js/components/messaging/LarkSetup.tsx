@@ -94,6 +94,7 @@ export default function LarkSetup({ app }: { app: ChatApp | null }) {
                 />
                 <SecretField
                     label="App secret"
+                    saved={app !== null}
                     hint="You can’t see it again here."
                     value={data.app_secret}
                     error={errors.app_secret ?? offline}

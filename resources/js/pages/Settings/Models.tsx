@@ -20,11 +20,19 @@ import type { Connection, Provider, SharedProps } from '@/lib/types';
 
 interface Props extends LimitsProps {
     connections: Connection[];
+    backupModel: { connection_id: number; name: string } | null;
     /** Why the last ChatGPT sign-in didn't work. */
     chatGptRefusal: string | null;
 }
 
-export default function Models({ connections, chatGptRefusal, plans, keys, allowances }: Props) {
+export default function Models({
+    connections,
+    backupModel,
+    chatGptRefusal,
+    plans,
+    keys,
+    allowances,
+}: Props) {
     const { mainModel } = usePage<SharedProps>().props;
     const [adding, setAdding] = useState<Provider | null>(null);
     const server = mainModel?.server;
@@ -55,6 +63,24 @@ export default function Models({ connections, chatGptRefusal, plans, keys, allow
                     fallback={server ? `This server’s default (${server})` : 'None'}
                 />
             </section>
+            {connections.length > 0 && (
+                <section aria-labelledby="backup-model">
+                    <h2 id="backup-model" className="mb-1 text-heading3 font-medium">
+                        Backup model
+                    </h2>
+                    <p className="mb-4 text-body text-muted-foreground">
+                        If a model still doesn’t answer after a few tries, your nanos finish what
+                        they’re doing with this one. Its provider then reads their work too.
+                    </p>
+                    <ModelPicker
+                        label="Model"
+                        url="/settings/backup-model"
+                        connectionId={backupModel?.connection_id ?? null}
+                        model={backupModel?.name ?? null}
+                        fallback="None"
+                    />
+                </section>
+            )}
             <section aria-labelledby="providers">
                 <h2 id="providers" className="mb-1 text-heading3 font-medium">
                     Providers

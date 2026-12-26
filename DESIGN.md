@@ -96,7 +96,7 @@ It shows where something came from, or that someone is at work. `resources/css/m
 - A character has three colours and no more: the light, the deep and the ink of its nano. A new one goes in `Character.tsx`, `lib/characters.ts` and `PICTURES` in `src/models/nano.rs`.
 - A column and a priority on the board of tasks have signs of seven by seven squares, in `tasks/signs.tsx`. Their colours are the ones for a status. The empty board shows them too, instead of the logo.
 - Next to its nano's name a face is decoration, so it's hidden from screen readers.
-- Another app has its logo, in `AppLogo`, wherever it's named: in the list of apps, on a card and on the line of a tool. The files are in `public/apps/`, from [Simple Icons](https://simpleicons.org). An app without one gets its first letter. A server's logo goes by its address, never by the name someone gave it, or a stranger's could pass for one people trust.
+- Another app has its logo, in `AppLogo`, wherever it's named: in the list of apps, on a card and on the line of a tool. The files are in `public/apps/`, from [Simple Icons](https://simpleicons.org), [theSVG](https://thesvg.org) or the service itself. Every app in our list has one, also those people often connect through Composio, and any other gets its first letter. Name a file by our ID of the app, or else by Composio's, and add it to `lib/appLogos.ts`. A server's logo goes by its address, never by the name someone gave it, or a stranger's could pass for one people trust.
 - Our logo comes from `resources/brand/`, in `components/Logo.tsx`: `Logo` where someone signs in, and `Mark` beside the name in the sidebar, on errors and on the first empty screen. In the app it has the colour of the text, so it goes with every nano. The files for use elsewhere are black, or white on dark. Never redraw it by hand: change the drawing there, and `bun run brand` makes the rest.
 
 ## The parts, and when to use which
@@ -110,6 +110,7 @@ Look here before you make one. Controls are in `components/ui/`, the others besi
 | To delete something in a row        | `destructive-ghost`, which is quiet until pointed at                                                             |
 | A question before something happens | `ConfirmButton`. Its text says what will happen or be lost. Only what can't be undone is red                     |
 | A field                             | `Field` round `Input`, `Textarea` or `Choice`. It ties the label, hint and error together                        |
+| A key or password that's kept       | `SecretField`. With `saved`, it says that there is one, because nobody gets to see it again                      |
 | One of a few                        | `Choice`. With two that are on and off, `SwitchField`, which also says what it does                              |
 | A few ways to look at something     | `Segments`, all in sight. The sections of a tab in the settings look the same                                    |
 | Several of a few                    | `Checkbox`                                                                                                       |

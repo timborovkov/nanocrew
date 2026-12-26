@@ -3,7 +3,7 @@ import { Badge } from '@/components/ui/badge';
 import type { App } from '@/lib/connections';
 
 interface Props {
-    app: App;
+    app: Pick<App, 'id' | 'name' | 'about'>;
     connected?: boolean;
     /** What it takes before the first sign-in, if a click isn't enough. */
     setUp?: string | null;

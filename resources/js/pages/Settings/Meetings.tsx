@@ -193,8 +193,9 @@ function ServiceFields({ service, values, errors, keepsKey, onChange }: ServiceF
                 </Field>
             )}
             <SecretField
-                label={keepsKey ? 'New API key' : 'API key'}
-                hint={keepsKey ? 'Leave it empty to keep the one that’s saved.' : keyHint}
+                label="API key"
+                hint={keyHint}
+                saved={keepsKey}
                 value={values.key}
                 error={errors.key}
                 required={!keepsKey}

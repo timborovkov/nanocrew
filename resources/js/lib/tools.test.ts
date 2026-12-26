@@ -316,6 +316,22 @@ describe('describeTool', () => {
         ).toMatchObject({ title: 'Answer bo@example.com', input: 'Yes.' });
     });
 
+    test('shows what a nano looked up in the chat', () => {
+        const found = {
+            messages: [{ id: 4, from: 'your owner', at: '2027-01-02 10:00 UTC', text: 'Oats' }],
+        };
+
+        expect(describeTool(use('search_chat', { words: 'oats' }, found))).toMatchObject({
+            title: 'Search this chat for “oats”',
+            output: '2027-01-02 10:00 UTC, your owner:\nOats',
+        });
+        expect(
+            describeTool(
+                use('find_tools', { query: 'issue' }, { tools: [{ name: 'linear__add' }] }),
+            ),
+        ).toMatchObject({ title: 'Look up tools for “issue”', output: 'linear__add' });
+    });
+
     test('says what a nano waits for', () => {
         expect(
             describeTool(use('check_command', { command: 'a', wake_me: 'the build' })).title,

@@ -54,12 +54,9 @@ export default function TelegramBot({ bot, webhookPossible }: Props) {
             )}
             <form autoComplete="off" onSubmit={save} className="space-y-4">
                 <SecretField
-                    label={bot ? 'New bot token' : 'Bot token'}
-                    hint={
-                        bot
-                            ? 'Leave it empty to keep the one that’s saved.'
-                            : 'You can’t see it again.'
-                    }
+                    label="Bot token"
+                    hint="You can’t see it again."
+                    saved={bot !== null}
                     value={data.token}
                     error={errors.token ?? offline}
                     required={!bot}

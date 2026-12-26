@@ -28,7 +28,7 @@ pub struct SandboxConfig {
     pub network: String,
 
     /// The most memory a computer may use. None of it is set aside. A desktop needs 1.5 GB.
-    #[env("SANDBOX_MEMORY", default = "2g")]
+    #[env("SANDBOX_MEMORY", default = "4g")]
     pub memory: String,
 
     #[env("SANDBOX_CPUS", default = "1")]
@@ -48,11 +48,15 @@ pub struct WorkConfig {
     /// How many subagents of one nano may be at work at the same time. More wait in line.
     #[env("SUBAGENTS_AT_ONCE", default = 4)]
     pub subagents_at_once: usize,
+
+    /// How many seconds a run waits before it asks a model again that didn't answer. Each time it waits longer.
+    #[env("MODEL_RETRY_PAUSE", default = 2)]
+    pub retry_pause: u64,
 }
 
 #[derive(Debug, Clone, Section)]
 pub struct ModelList {
-    /// What models cost, and which can see. `off` has nobody ask for it.
+    /// What models cost, how much they can read, and which can see. `off` has nobody ask for it.
     #[env("MODEL_LIST_URL", default = "https://models.dev/api.json")]
     pub url: String,
 }

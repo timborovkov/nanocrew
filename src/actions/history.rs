@@ -30,7 +30,7 @@ const MAX_ARGUMENTS: usize = 500;
 /// What a nano reads instead of a result that isn't for the person it works for now.
 const NOT_THEIRS: &str = "This was for someone else who uses you, so what came of it isn't shown here.";
 
-/// The conversation up to a run, for a nano that has routines or works for more than one person. The
+/// The conversation up to a run, for a nano that has routines or quiet runs, or works for more than one person. The
 /// runs of routines only take a small part of it, so however many there are, they never push out what
 /// was said. What anyone but the run's person wrote is marked as theirs, and what only they may see is
 /// left out.
@@ -288,12 +288,12 @@ async fn summary_for(nano: &Nano, run: &Run) -> laravel::Result<Option<(Summary,
     Ok(is_in_sight.then_some((summary, until)))
 }
 
-/// What came before a run. Empty if the nano has no routine runs, works for one person only and has no
+/// What came before a run. Empty if the nano has no routine or quiet runs, works for one person only and has no
 /// summary, because then the framework loads the right messages by itself.
 pub async fn before(nano: &Nano, run: &Run) -> laravel::Result<Option<Earlier>> {
     let any = Run::query()
         .filter(Run::nano_id.eq(nano.id))
-        .filter(Run::trigger.eq(Trigger::Routine) | Run::user_id.ne(run.user_id))
+        .filter(Run::trigger.eq(Trigger::Routine) | Run::quiet.eq(true) | Run::user_id.ne(run.user_id))
         .exists()
         .await?;
 
@@ -451,7 +451,7 @@ async fn count_said(nano: &Nano, after: u64, end: u64) -> laravel::Result<u64> {
     let count = db::query!(
         "SELECT COUNT(*) FROM agent_conversation_messages
         WHERE conversation_id = {conversation_id} AND id > {after} AND id < {end}
-            AND json_extract(meta, '$.routine') IS NULL"
+            AND json_extract(meta, '$.routine') IS NULL AND json_extract(meta, '$.quiet') IS NULL"
     )
     .scalar::<u64>()
     .await?;
@@ -459,7 +459,7 @@ async fn count_said(nano: &Nano, after: u64, end: u64) -> laravel::Result<u64> {
     Ok(count.unwrap_or_default())
 }
 
-/// The last messages that don't belong to a routine, oldest first.
+/// The last messages that don't belong to a routine or a quiet run, oldest first.
 async fn said(nano: &Nano, after: u64, end: u64, limit: u64) -> laravel::Result<Vec<Row>> {
     let conversation_id = nano.conversation_id.as_str();
 
@@ -470,7 +470,7 @@ async fn said(nano: &Nano, after: u64, end: u64, limit: u64) -> laravel::Result<
         FROM (
             SELECT id, role, content, payload, meta FROM agent_conversation_messages
             WHERE conversation_id = {conversation_id} AND id > {after} AND id < {end}
-                AND json_extract(meta, '$.routine') IS NULL
+                AND json_extract(meta, '$.routine') IS NULL AND json_extract(meta, '$.quiet') IS NULL
             ORDER BY id DESC LIMIT {limit}
         ) AS messages
         LEFT JOIN runs ON runs.id = json_extract(messages.meta, '$.run_id')
