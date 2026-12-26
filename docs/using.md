@@ -122,6 +122,8 @@ Most only take a click and a sign-in. Google, Slack, HubSpot and Asana need [a o
 
 Nanos ask before they run a command, change a file or use the web. In Settings, under Approvals, you can let a model check instead, or turn asking off. You can also always allow, always ask about or block a tool or a site. Before you do, read [when nanos ask you](security.md#when-nanos-ask-you).
 
+**Approvals**, at the top of the list, has everything that waits for your OK in one place, from all your nanos, groups and spaces. Answer one after the other there, without going to each chat. The number beside it says how many there are, and notifications bring you there too.
+
 ## Logging in
 
 In Settings, under Login, you can:

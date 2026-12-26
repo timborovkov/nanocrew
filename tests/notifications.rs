@@ -10,7 +10,7 @@ use app::models::{
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::services::watchers::Watchers;
+use app::services::watchers::{Looking, Watchers};
 use app::testing::{owner, space_of};
 use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine};
 use laravel::ai::{Agent, Reply};
@@ -811,7 +811,7 @@ async fn nanos_that_talk_in_a_group_are_told_about_once(app: Application) -> lar
 }
 
 #[laravel::test]
-async fn a_question_in_a_group_leads_there(app: Application) -> laravel::Result<()> {
+async fn a_question_in_a_group_leads_to_where_it_is_answered(app: Application) -> laravel::Result<()> {
     let _model = NanoAgent::fake().script([Reply::call("run_command", json!({ "command": "ls" }))]);
     let (user, ada) = nano(false).await?;
     let user = show_words(user).await?;
@@ -832,7 +832,38 @@ async fn a_question_in_a_group_leads_there(app: Application) -> laravel::Result<
     assert_eq!(told.len(), 1);
     assert_eq!(told[0]["title"], json!("Ada in Launch: needs your answer"));
     assert_eq!(told[0]["body"], json!("Run a command"));
-    assert_eq!(told[0]["url"], json!(format!("/groups/{}", group.id)));
+    let card = Run::query()
+        .filter(Run::nano_id.eq(ada.id))
+        .value(Run::waits_in)
+        .await?
+        .flatten()
+        .expect("a card");
+    assert_eq!(told[0]["url"], json!(format!("/approvals?card={card}")));
+    // A newer one about the same chat takes its place...
+    assert_eq!(told[0]["tag"], json!(format!("asked/groups/{}", group.id)));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn whoever_has_their_approvals_open_needs_no_notification(app: Application) -> laravel::Result<()> {
+    let _model = NanoAgent::fake()
+        .script([Reply::call("run_command", json!({ "command": "ls" }))])
+        .script([Reply::call("run_command", json!({ "command": "ls" }))]);
+    let (user, ada) = nano(false).await?;
+    let bo = Nano::factory().of(&user).create().await?;
+    open_conversation(&bo).await?;
+    subscribe(&app, &user).await?;
+
+    let watching = laravel::resolve::<Watchers>().await?.watch(&user, Looking::Approvals);
+    runs::enqueue(&ada, &user, Trigger::Message, "Look around").await?;
+    settle(&ada).await?;
+    assert!(queued().await?.is_empty());
+
+    drop(watching);
+    runs::enqueue(&bo, &user, Trigger::Message, "Look around").await?;
+    settle(&bo).await?;
+    assert_eq!(queued().await?.len(), 1);
 
     Ok(())
 }

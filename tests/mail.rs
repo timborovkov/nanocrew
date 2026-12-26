@@ -703,11 +703,7 @@ async fn a_mail_never_answers_a_card(app: Application) -> laravel::Result<()> {
     assert_eq!(sent.len(), 1);
     let notice = read(&sent[0]);
     assert!(notice.text.contains("A nano needs your answer"), "{}", notice.text);
-    assert!(
-        notice.text.contains(&format!("/nanos/{}>", home.nano.id)),
-        "{}",
-        notice.text
-    );
+    assert!(notice.text.contains("/approvals?card="), "{}", notice.text);
     assert!(!sent[0].raw.contains("secret-plans"), "{}", sent[0].raw);
 
     let yes = Draft {

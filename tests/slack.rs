@@ -640,7 +640,7 @@ async fn a_question_is_only_answered_in_the_app(app: Application) -> laravel::Re
     let texts = slack.texts();
     assert_eq!(texts.len(), 1, "{texts:?}");
     assert!(texts[0].contains("You can only give it in the app"));
-    assert!(texts[0].contains(&format!("/nanos/{}", nano.id)), "{}", texts[0]);
+    assert!(texts[0].contains("/approvals?card="), "{}", texts[0]);
 
     // A yes there isn't one, whatever it says...
     let waits = runs_of(&nano).await?[0].id;

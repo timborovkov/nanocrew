@@ -301,6 +301,8 @@ const LIVE_PROPS = [
     'wasAnswered',
     'groups',
     'archived',
+    'toApprove',
+    'approvals',
     'chat',
     'services',
     'nano',

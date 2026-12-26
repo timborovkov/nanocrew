@@ -1,5 +1,5 @@
 use crate::actions::backup_schedules::PAGE as BACKUPS;
-use crate::models::{ChatId, Nano, Page};
+use crate::models::{ChatId, Nano, Page, Run};
 use crate::services::apps::App;
 
 /// The page about usage.
@@ -16,6 +16,19 @@ pub mod written;
 /// Where to go on in the app. It's sent as text, because Telegram refuses buttons to a local address.
 pub fn chat_address(chat: ChatId) -> String {
     address(&chat.path())
+}
+
+/// The page with everything that waits for someone's OK, at what this run asks.
+pub fn approval_path(run: &Run) -> String {
+    match run.waits_in {
+        Some(message_id) => format!("/approvals?card={message_id}"),
+        None => "/approvals".to_owned(),
+    }
+}
+
+/// Where someone answers what a run asks, among all that waits for them.
+pub fn approval_address(run: &Run) -> String {
+    address(&approval_path(run))
 }
 
 /// Where whoever runs the install looks after its backups.
