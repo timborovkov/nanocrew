@@ -1,18 +1,17 @@
 # Where usage reports go
 
-A Cloudflare Worker at `nanocrew-telemetry.timb.dev`. It takes the [usage reports](../docs/telemetry.md#the-usage-report) of Nanocrew installs, refuses everything else, and passes them on to PostHog in the EU. It keeps nothing itself.
+A small server at `nanocrew-telemetry.timb.dev`. It takes the [usage reports](../docs/telemetry.md#the-usage-report) of Nanocrew installs, refuses everything else, and passes them on to PostHog in the EU. It keeps nothing itself.
 
 Only whoever owns that address needs this. If you run Nanocrew, you don't.
 
-## Put it online
+## Where it runs
 
-You do this once, in the browser. `timb.dev` has to be in the same Cloudflare account, without a DNS record for `nanocrew-telemetry` yet.
+On Railway, in the project `nanocrew-telemetry`. It deploys every change on `main` by itself. If you set it up again:
 
-1. In [PostHog](https://eu.posthog.com), make a project in the EU. Turn on "Discard client IP data" in its settings, and copy its project token, which starts with `phc_`.
-2. In [Cloudflare](https://dash.cloudflare.com), under Workers & Pages, create one from a GitHub repository and pick this one. Name it `nanocrew-telemetry`, and set the root directory to `telemetry`.
-3. In its settings, under Variables and Secrets, add a secret called `POSTHOG_TOKEN` with that token.
-
-Cloudflare makes the address from `wrangler.jsonc`, and puts every change on `main` online by itself. Without the secret, the Worker answers 503 and installs try again an hour later.
+- The service comes from this repository, with `telemetry` as its root directory, and needs one variable: `POSTHOG_TOKEN`, the token of a PostHog project in the EU, which starts with `phc_`. Without it, the server answers 503 and installs try again an hour later.
+- One instance is enough, and the limits only work with one, because it counts in memory.
+- The DNS record at Cloudflare has to be **proxied**, the orange cloud. Railway writes down the address of whoever calls, and that way it's only Cloudflare's. So don't give the service an address at `railway.app` either.
+- In PostHog, turn on "Discard client IP data" in the settings of the project.
 
 To see whether it's there, open <https://nanocrew-telemetry.timb.dev>. It leads to the guide about reports.
 
@@ -30,7 +29,7 @@ Anyone can send a report that looks right, so treat the numbers as a good guess.
 
 ## Change it
 
-What Nanocrew sends is made in `src/actions/telemetry.rs`. `tests/fixtures/usage-report.json` is what both sides are tested with. When a field changes, installs that weren't updated still send the old report, so go on taking both. Put the Worker online before the release that needs it.
+What Nanocrew sends is made in `src/actions/telemetry.rs`. `tests/fixtures/usage-report.json` is what both sides are tested with. When a field changes, installs that weren't updated still send the old report, so go on taking both. Have it online before the release that needs it.
 
 ```sh
 bun run test:telemetry

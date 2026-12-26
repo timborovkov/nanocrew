@@ -40,7 +40,7 @@ A model has its name in there only if it's on the public list of [models.dev](ht
 
 There are no names, email addresses, chats, files or keys in it, and nothing about which nano or person used what.
 
-It goes to `nanocrew-telemetry.timb.dev`. What runs there is [in this repository](../telemetry): it checks the report, refuses everything that isn't one, and passes it on to [PostHog](https://posthog.com) in the EU. Any request on the internet shows the address it comes from. That address is only used to limit how many reports come from one place in a minute, and isn't passed on or written down there.
+It goes to `nanocrew-telemetry.timb.dev`. What runs there is [in this repository](../telemetry): it checks the report, refuses everything that isn't one, and passes it on to [PostHog](https://posthog.com) in the EU. Any request on the internet shows the address it comes from. That address is only used to limit how many reports come from one place in a minute, and isn't passed on or written down there. Cloudflare is in front of it and sees that address too.
 
 If you work on Nanocrew with `APP_ENV=local`, nothing is sent. `TELEMETRY_URL` sends the reports to a server of your own instead.
 

@@ -43,7 +43,7 @@ export function eventsOf({ models, errors, ...about }: Report): Promise<Event[]>
         properties: {
             version: about.version,
             ...properties,
-            // It would be this Worker's address, but nobody should have to wonder...
+            // It would be our server's address, but nobody should have to wonder...
             $ip: '0.0.0.0',
             $geoip_disable: true,
         },

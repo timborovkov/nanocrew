@@ -3,18 +3,15 @@
  * It checks each one, and keeps and logs nothing. The address a report came from is never passed on: it's only
  * used to limit how many one address may send in a minute.
  */
+import Limiter from './limiter';
 import { eventsOf, send } from './posthog';
 import { readReport } from './report';
 
-interface Limiter {
-    limit(options: { key: string }): Promise<{ success: boolean }>;
-}
-
-export interface Env {
-    /** The project's token, set with `wrangler secret put POSTHOG_TOKEN`. */
-    POSTHOG_TOKEN?: string;
-    PER_ADDRESS: Limiter;
-    IN_ALL: Limiter;
+export interface Setup {
+    /** The project's token at PostHog. */
+    token: string | undefined;
+    perAddress: Limiter;
+    inAll: Limiter;
 }
 
 const PATH = '/v1/reports';
@@ -43,7 +40,7 @@ async function read(request: Request): Promise<string | undefined> {
 
 export async function take(
     request: Request,
-    env: Env,
+    { token, perAddress, inAll }: Setup,
     ask: typeof fetch = fetch,
     now = new Date(),
 ): Promise<Response> {
@@ -59,10 +56,9 @@ export async function take(
         return answer(405, 'Send a report with POST.');
     }
 
+    // Cloudflare is in front, and says who called...
     const address = request.headers.get('CF-Connecting-IP') ?? '';
-    const allowed =
-        (await env.PER_ADDRESS.limit({ key: address })).success &&
-        (await env.IN_ALL.limit({ key: 'all' })).success;
+    const allowed = perAddress.allows(address, now) && inAll.allows('all', now);
 
     if (!allowed) {
         return answer(429, 'That’s too many reports. Try again later.');
@@ -79,18 +75,29 @@ export async function take(
     if (!report) {
         return answer(422, 'That isn’t a usage report.');
     }
-    if (!env.POSTHOG_TOKEN) {
+    if (!token) {
         return answer(503, 'Reports can’t be taken right now.');
     }
 
     // An install tries again an hour later...
-    const isTaken = await send(await eventsOf(report), env.POSTHOG_TOKEN, ask).catch(() => false);
+    const isTaken = await send(await eventsOf(report), token, ask).catch(() => false);
 
     return isTaken
         ? answer(202, 'Thank you.')
         : answer(502, 'Reports can’t be passed on right now.');
 }
 
-export default {
-    fetch: (request: Request, env: Env) => take(request, env),
-};
+if (import.meta.main) {
+    const setup: Setup = {
+        token: Bun.env.POSTHOG_TOKEN,
+        perAddress: new Limiter(20),
+        inAll: new Limiter(1000),
+    };
+
+    Bun.serve({
+        port: Bun.env.PORT ?? 8080,
+        // An error page would show our code...
+        development: false,
+        fetch: (request) => take(request, setup),
+    });
+}

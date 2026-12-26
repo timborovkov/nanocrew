@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test';
 
 import example from '../../tests/fixtures/usage-report.json';
 import { take } from './index';
-import type { Env } from './index';
+import type { Setup } from './index';
+import Limiter from './limiter';
 
 const NOW = new Date('2027-01-06T00:30:00Z');
 const ADDRESS = '203.0.113.7';
@@ -29,11 +30,10 @@ function posthog(result = 'ok', status = 200) {
     return { sent, ask, events };
 }
 
-const limiter = (success = true) => ({ limit: () => Promise.resolve({ success }) });
-const env = (more: Partial<Env> = {}): Env => ({
-    POSTHOG_TOKEN: 'phc_test',
-    PER_ADDRESS: limiter(),
-    IN_ALL: limiter(),
+const env = (more: Partial<Setup> = {}): Setup => ({
+    token: 'phc_test',
+    perAddress: new Limiter(20),
+    inAll: new Limiter(1000),
     ...more,
 });
 const post = (body: unknown) =>
@@ -103,22 +103,35 @@ test('refuses anything that isn’t a report', async () => {
     expect(sent).toHaveLength(0);
 });
 
-test('limits how many come in', async () => {
+test('limits how many come in for a minute', async () => {
     const { sent, ask } = posthog();
 
-    for (const more of [{ PER_ADDRESS: limiter(false) }, { IN_ALL: limiter(false) }]) {
-        expect((await take(post(example), env(more), ask, NOW)).status).toBe(429);
+    for (const more of [{ perAddress: new Limiter(1) }, { inAll: new Limiter(1) }]) {
+        const setup = env(more);
+        const status = async (now: Date) => (await take(post(example), setup, ask, now)).status;
+
+        expect(await status(NOW)).toBe(202);
+        expect(await status(NOW)).toBe(429);
+        expect(await status(new Date(NOW.getTime() + 60_000))).toBe(202);
     }
 
-    expect(sent).toHaveLength(0);
+    expect(sent).toHaveLength(4);
+});
+
+test('one address doesn’t use up what another may send', () => {
+    const limiter = new Limiter(1);
+
+    expect(limiter.allows('one', NOW)).toBeTrue();
+    expect(limiter.allows('one', NOW)).toBeFalse();
+    expect(limiter.allows('other', NOW)).toBeTrue();
 });
 
 test('says when an install should try again', async () => {
-    const status = async (ask: typeof fetch, more?: Partial<Env>) =>
+    const status = async (ask: typeof fetch, more?: Partial<Setup>) =>
         (await take(post(example), env(more), ask, NOW)).status;
     const down = (() => Promise.reject(new Error('down'))) as unknown as typeof fetch;
 
-    expect(await status(posthog().ask, { POSTHOG_TOKEN: undefined })).toBe(503);
+    expect(await status(posthog().ask, { token: undefined })).toBe(503);
     expect(await status(posthog('ok', 500).ask)).toBe(502);
     expect(await status(posthog('retry').ask)).toBe(502);
     expect(await status(down)).toBe(502);

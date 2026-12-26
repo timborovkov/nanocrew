@@ -97,7 +97,7 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust), and 
 
 ## Usage reports
 
-The Worker that takes [usage reports](telemetry.md) is in [`telemetry/`](../telemetry/README.md), which also says how to put it online. From source, Nanocrew sends none while `APP_ENV` is `local`.
+The server that takes [usage reports](telemetry.md) is in [`telemetry/`](../telemetry/README.md), which also says where it runs. From source, Nanocrew sends none while `APP_ENV` is `local`.
 
 ## Compare models on a computer
 
