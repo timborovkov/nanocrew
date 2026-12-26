@@ -279,7 +279,7 @@ fn ours(all: Value, field: &str, start: &str) -> Vec<Value> {
 async fn measure_railway(token: String) -> laravel::Result<()> {
     let _printing = tracing::subscriber::set_default(Printer);
     let image =
-        env::var("TEST_COMPUTER_IMAGE").unwrap_or_else(|_| "ghcr.io/timborovkov/nanocrew-computer:latest".to_owned());
+        env::var("TEST_COMPUTER_IMAGE").unwrap_or_else(|_| "ghcr.io/timborovkov/nanocrew-desktop:latest".to_owned());
     let client = Client::new();
     let key = Key::read(Place::Railway, token.clone(), &client)
         .await
