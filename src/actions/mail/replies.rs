@@ -1,7 +1,7 @@
 use super::{accounts, mailbox, outbox};
 use crate::actions::messaging::answers::{self, Origin};
-use crate::actions::messaging::chat_address;
 use crate::actions::messaging::written::{self, escaped, link};
+use crate::actions::messaging::{approval_address, chat_address};
 use crate::models::{IncomingMail, MailAccount, Mailbox, MessageRequest, Nano, Run, RunStatus, User};
 
 /// How long an answer may be. The rest is in the app.
@@ -37,7 +37,7 @@ pub async fn ask(run: &Run, nano: &Nano) -> laravel::Result<()> {
     };
     let text = format!(
         "{name} needs your answer before it can go on. You can only give it in the app:\n\n{}",
-        link(&chat_address(run.chat()))
+        link(&approval_address(run))
     );
 
     for mail in mails(&requests).await? {

@@ -3,7 +3,7 @@
 1. Whoever has the first account talks to [@BotFather](https://t.me/BotFather) in Telegram, makes a bot there, and enters its token in Settings, under Messaging. Use a bot for one install only.
 2. Everyone on the install links their own Telegram account on the same page, with a code.
 
-Then write to the bot, with files if you like, or send a voice message. In your own chats, start a message with `/` and a skill's name to use that skill, as in the app. You can answer there what your nanos ask.
+Then write to the bot, with files if you like, or send a voice message. In your own chats, start a message with `/` and a skill's name to use that skill, as in the app. You can answer there what your nanos ask, or follow the link in the message to everything that waits for you.
 
 For something big, write `/keep` and the task. Your nano goes on by itself until that's done, as with [Keep at it](using.md) in the app. `/keep` alone says how it's going and lets you end it, and `/stop` pauses it. You hear when it's done or needs you, unless you turned those notifications off.
 

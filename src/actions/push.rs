@@ -128,21 +128,41 @@ pub async fn unsubscribe(subscription: PushSubscription) -> laravel::Result<()> 
 /// Tell whoever a run is for something about one of a nano's chats, in every browser that asked for
 /// it. It can go in a transaction, because a tick does the sending.
 pub async fn queue(person: impl Into<Person>, nano: &Nano, chat: ChatId, notice: &Notice) -> laravel::Result<()> {
-    put(person, Some(nano.id), &chat.path(), notice).await
+    let path = chat.path();
+
+    put(person, Some(nano.id), &path, &path, notice).await
+}
+
+/// The same, but it opens `path` instead of the chat.
+pub async fn queue_with_path(
+    person: impl Into<Person>,
+    nano: &Nano,
+    chat: ChatId,
+    path: &str,
+    notice: &Notice,
+) -> laravel::Result<()> {
+    put(person, Some(nano.id), &chat.path(), path, notice).await
 }
 
 /// The same for something that isn't about one chat, such as the whole install. `path` shows it.
 pub async fn queue_for_page(person: impl Into<Person>, path: &str, notice: &Notice) -> laravel::Result<()> {
-    put(person, None, path, notice).await
+    put(person, None, path, path, notice).await
 }
 
-async fn put(person: impl Into<Person>, nano_id: Option<u64>, path: &str, notice: &Notice) -> laravel::Result<()> {
+/// `about` is what a newer one has to share to take its place.
+async fn put(
+    person: impl Into<Person>,
+    nano_id: Option<u64>,
+    about: &str,
+    path: &str,
+    notice: &Notice,
+) -> laravel::Result<()> {
     let mut body = notice.body.clone();
     let payload = loop {
         let payload = json!({
             "title": notice.title,
             "body": body,
-            "tag": format!("{}{path}", notice.tag),
+            "tag": format!("{}{about}", notice.tag),
             "url": path,
         })
         .to_string();

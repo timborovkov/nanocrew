@@ -1,5 +1,3 @@
-import { usePage } from '@inertiajs/react';
-
 import ChatCard from '@/components/chat/ChatCard';
 import TakeControl from '@/components/computer/TakeControl';
 import { Button } from '@/components/ui/button';
@@ -7,9 +5,10 @@ import { cardId } from '@/lib/jump';
 import { reveal } from '@/lib/reveal';
 import type { Card, Nano } from '@/lib/types';
 import { useAnswer } from '@/lib/use-answer';
+import { useShared } from '@/lib/use-shared';
 
 interface Props {
-    nano: Pick<Nano, 'id' | 'name'>;
+    nano: Pick<Nano, 'id' | 'name'> & { is_shared?: boolean };
     card: Card;
     /** Who the nano needs this for, if it isn't for itself. */
     note: string | null;
@@ -18,7 +17,7 @@ interface Props {
 /** A nano that needs its owner to do something in its browser. */
 export default function TakeoverCard({ nano, card, note }: Props) {
     const { message_id: messageId, questions: asked } = card;
-    const { isShared } = usePage<{ isShared: boolean }>().props;
+    const isShared = useShared(nano);
     const { answer, sending } = useAnswer(nano.id, messageId, asked);
     const request = asked.map((question) => reveal(String(question.arguments.reason))).join('\n');
     const answers = (

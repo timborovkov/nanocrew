@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::skills::{self, Contents};
-use app::actions::{approvals, chats, nano_choices, routine_runs, routines, runs, unread_tools, waiting};
+use app::actions::{
+    approval_queue, approvals, chats, nano_choices, routine_runs, routines, runs, unread_tools, waiting,
+};
 use app::models::{
     ApprovalMode, Effect, ModelConnection, Nano, Provider, RuleKind, Run, RunStatus, Skill, Trigger, User,
 };
@@ -213,6 +215,11 @@ async fn a_card_never_blocks_the_chat(app: Application) -> laravel::Result<()> {
 
     say(&nano, "What's there?").await?;
     let card = chat(&nano).await?["cards"][0].clone();
+    let everywhere = serde_json::to_value(approval_queue::load(&user).await?)?;
+    assert_eq!(
+        (&everywhere[0]["card"], &everywhere[0]["said"]),
+        (&card, &json!("Let me look."))
+    );
     say(&nano, "And say hi").await?;
 
     // The nano answered, and the card is still there...

@@ -15,6 +15,8 @@ export interface SharedProps {
     crew: Member[];
     groups: ListedGroup[];
     archived: Archived[];
+    /** How many cards wait for them, in all their spaces. */
+    toApprove: number;
     mainModel: MainModel | null;
     voice: Voice | null;
     /** Empty until the browser has said where they are. */

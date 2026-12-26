@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 
 use super::replies;
 use crate::actions::approvals::{self, Question};
+use crate::actions::messaging::approval_address;
 use crate::actions::messaging::asked::{self, Part};
-use crate::actions::messaging::chat_address;
 use crate::actions::runs::{self, Answer};
 use crate::models::{Nano, Person, Run, RunStatus, TelegramAccount, TelegramCard};
 use crate::services::telegram::format::{MOST_UNITS, Rich};
@@ -47,13 +47,24 @@ pub async fn ask(account: &TelegramAccount, run: &Run, nano: &Nano, covered: boo
     let mut body;
 
     if covered {
-        body = replies::message(account.telegram_id, &Rich::plain("A nano needs your answer."));
+        body = replies::message(
+            account.telegram_id,
+            &Rich::plain(&format!("A nano needs your answer.{}", all_that_waits(run))),
+        );
         body["reply_markup"] = buttons(&[("Show", format!("s:{}", card.token))]);
     } else {
         body = shown(account, nano, &card, run, &asked).await?;
     }
 
     replies::put(account.telegram_id, "sendMessage", &body, Some(nano.id), Some(&card)).await
+}
+
+/// Someone may have many to answer, and that's quicker in one place.
+fn all_that_waits(run: &Run) -> String {
+    format!(
+        "\n\nAnswer all that waits for you in the app: {}",
+        approval_address(run)
+    )
 }
 
 /// A card with everything it asks about. If that's too much for one message there are no buttons,
@@ -73,13 +84,13 @@ async fn shown(
         let mut short = drawn(vec![asked::title(nano)]);
         short.push(&if is_lost {
             format!(
-                "\nThe tool it asked about changed or went away. Open the chat: {}",
-                chat_address(run.chat())
+                "\nThe tool it asked about changed or went away. Look at it in the app: {}",
+                approval_address(run)
             )
         } else {
             format!(
                 "\nIt’s too long to show here. Look at it in the app: {}",
-                chat_address(run.chat())
+                approval_address(run)
             )
         });
 
@@ -92,8 +103,15 @@ async fn shown(
     if asked.iter().any(asked::is_takeover) {
         text.push(&format!(
             "\n\nTake control in the app and do your part before you press “{done}”: {}",
-            chat_address(run.chat())
+            approval_address(run)
         ));
+    } else {
+        let link = Rich::plain(&all_that_waits(run));
+
+        // What it asks matters more...
+        if text.len() + link.len() <= MOST_UNITS {
+            text.append(link);
+        }
     }
 
     let (yes, no) = if takeover { (done, "Skip") } else { (done, "Deny") };
