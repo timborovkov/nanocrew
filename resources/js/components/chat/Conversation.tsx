@@ -71,7 +71,7 @@ export default function Conversation(props: Props) {
         place,
         onJump: jump,
         onReply:
-            onReply && ((message: Parameters<typeof answered>[0]) => onReply(answered(message))),
+            onReply && ((...message: Parameters<typeof answered>) => onReply(answered(...message))),
     };
 
     if (entries.length === 0 && chat.queued.length === 0 && !outgoing && !error) {
@@ -124,7 +124,7 @@ export default function Conversation(props: Props) {
                     <SignInCard key={service.id} service={service} />
                 ))}
                 {!working && <WaitingNote teamwork={teamwork} />}
-                {queued.map(({ key, writer, text, files, reply_to: quote }) => (
+                {queued.map(({ key, writer, text, files, replies }) => (
                     <UserBubble
                         {...actions}
                         key={key}
@@ -133,12 +133,16 @@ export default function Conversation(props: Props) {
                         first={first.has(key)}
                         text={text}
                         files={files}
-                        quote={quote}
+                        quotes={replies}
                         queued
                     />
                 ))}
                 {outgoing ? (
-                    <JustSent outgoing={outgoing} day={headings.get(outgoing.key)} />
+                    <JustSent
+                        outgoing={outgoing}
+                        nano={nano.name}
+                        day={headings.get(outgoing.key)}
+                    />
                 ) : (
                     // It goes on below what it already said, or begins anew...
                     <Thinking

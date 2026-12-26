@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::ai::summary::Summary;
 
-use super::{GithubEvent, Nano, OnBehalf, User};
+use super::{GithubEvent, Nano, OnBehalf, Reply, User};
 
 /// One piece of work for a nano, from the message that asked for it to the final reply.
 use crate::services::sandbox::PageMark;
@@ -73,8 +73,9 @@ pub struct Run {
     /// routine's run it's all it read, because its calls don't stay in sight.
     #[default]
     pub outside: bool,
-    /// The message this one answers, by its key in the chat.
-    pub reply_to: Option<String>,
+    /// The messages this one answers. In a group, the `GroupMessage` has them.
+    #[default]
+    pub replies: Json<Vec<Reply>>,
     /// How long the nano worked on it. Waiting for an answer doesn't count.
     #[default]
     pub worked_ms: u64,

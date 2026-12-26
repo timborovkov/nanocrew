@@ -5,6 +5,7 @@ use laravel::db::{self, values};
 use serde_json::json;
 
 use crate::actions::mail::others;
+use crate::actions::runs::on_heap;
 use crate::actions::uploads::{self, Stored};
 use crate::actions::{
     awaited_commands, delegation, goals, groups, learning, meetings, phone_calls, replies, routine_runs, routines,
@@ -122,10 +123,10 @@ impl Delivery {
         // The chat finds the skill again right after the words that picked it, so that comes first...
         let mut more = match run.trigger {
             Trigger::Mail | Trigger::Inbox | Trigger::Sms => String::new(),
-            _ => skills::picked(nano, run).await?.unwrap_or_default(),
+            _ => on_heap(|| skills::picked(nano, run)).await?.unwrap_or_default(),
         };
 
-        if let Some(answered) = replies::framed(nano, run).await? {
+        if let Some(answered) = on_heap(|| replies::framed(nano, run)).await? {
             more.push_str(&format!("\n\n{answered}"));
         }
 

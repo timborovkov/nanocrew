@@ -5,17 +5,17 @@
 
 use std::collections::HashSet;
 
-use laravel::db;
+use laravel::db::{self, Json};
 use laravel::http::UploadedFile;
 use laravel::model::create;
 use serde::Serialize;
 
 use crate::actions::devices::Login;
 use crate::actions::groups::Refusal;
-use crate::actions::replies::{self, Quote};
+use crate::actions::replies::{self, Quote, Within};
 use crate::actions::runs::Work;
 use crate::actions::{delegation, groups, routine_runs, runs, spaces, uploads};
-use crate::models::{ChatId, Group, GroupMessage, Nano, Pause, Person, QueuedMessage, Run, RunStatus, Trigger};
+use crate::models::{ChatId, Group, GroupMessage, Nano, Pause, Person, QueuedMessage, Reply, Run, RunStatus, Trigger};
 use crate::services::feed::Feed;
 
 /// How many messages one person can queue in a chat.
@@ -39,7 +39,7 @@ struct Waiting {
     id: u64,
     text: String,
     files: Vec<File>,
-    reply_to: Option<Quote>,
+    replies: Vec<Quote>,
 }
 
 #[derive(Serialize)]
@@ -54,7 +54,7 @@ pub struct Words<'a> {
     pub text: &'a str,
     pub files: &'a [UploadedFile],
     pub mentions: &'a [u64],
-    pub reply_to: Option<&'a str>,
+    pub replies: &'a [Reply],
 }
 
 /// Who has a new run.
@@ -63,14 +63,20 @@ type Sent = Vec<Nano>;
 pub async fn load(chat: ChatId, viewer: impl Into<Person>) -> laravel::Result<Queue> {
     let viewer = viewer.into();
     let queued = of(chat, viewer).await?;
-    let mut quotes = match chat {
-        ChatId::Nano(id) if queued.iter().any(|message| message.reply_to.is_some()) => {
-            let nano = Nano::find_or_fail(id).await?;
-            let keys = queued.iter().filter_map(|message| message.reply_to.as_deref());
+    let keys = || {
+        let replies = queued.iter().flat_map(|message| message.replies.iter());
 
-            replies::quotes(&nano, viewer, keys).await?
+        replies.map(|reply| reply.key.as_str())
+    };
+    let quotes = match chat {
+        _ if keys().next().is_none() => Default::default(),
+        ChatId::Nano(id) => {
+            let nano = Nano::find_or_fail(id).await?;
+
+            replies::quotes(Within::Nano(&nano), viewer, keys()).await?
         }
-        _ => Default::default(),
+        ChatId::Group(id) => replies::quotes(Within::Group(id), viewer, keys()).await?,
+        ChatId::Subagent(_) => Default::default(),
     };
 
     let hold = hold(chat, viewer).await?;
@@ -97,7 +103,7 @@ pub async fn load(chat: ChatId, viewer: impl Into<Person>) -> laravel::Result<Qu
                         size: file.size,
                     })
                     .collect(),
-                reply_to: message.reply_to.and_then(|key| quotes.remove(&key)),
+                replies: replies::shown(&message.replies, &quotes),
             })
             .collect(),
     })
@@ -160,7 +166,7 @@ pub async fn add(
                 text: words.text,
                 files: kept.clone(),
                 mentions: words.mentions.to_vec(),
-                reply_to: words.reply_to.map(ToOwned::to_owned),
+                replies: words.replies.to_vec(),
                 question_id: question.map(|question| question.id),
                 position: last.map_or(0, |message| message.position + 1),
                 paused: last.and_then(|message| message.paused),
@@ -189,10 +195,16 @@ pub async fn add(
 pub async fn change(message: &QueuedMessage, login: &Login, text: &str) -> laravel::Result<()> {
     let changed = login
         .transaction(async || {
+            // What it says may have changed since it was looked up...
+            let Some(now) = QueuedMessage::find(message.id).await? else {
+                return Ok(0);
+            };
+
             QueuedMessage::query()
                 .filter(QueuedMessage::id.eq(message.id))
                 .update()
                 .text(text)
+                .replies(Json(replies::moved(&now.replies, &now.text, text)))
                 .problem(None::<String>)
                 .await
         })
@@ -477,17 +489,12 @@ async fn take(message: &QueuedMessage) -> laravel::Result<Result<Sent, Refusal>>
                 return Ok(Err("This nano is archived. Restore it first.".to_owned()));
             }
 
-            let answered = match &message.reply_to {
-                // It may be gone by now, and what they say about it still counts...
-                Some(key) => replies::find(&nano, key).await?,
-                None => None,
+            let work = Work {
+                replies: &message.replies,
+                // Some of what it answers may be gone by now, and what they say still counts...
+                seen: replies::sight_of(&nano, person, &message.replies).await?,
+                ..Work::new(person, Trigger::Message, &message.text)
             };
-            let mut work = Work::new(person, Trigger::Message, &message.text);
-
-            if let Some(answered) = &answered {
-                work.seen = answered.sight(&nano, person).await?;
-                work.reply_to = Some(&answered.key);
-            }
 
             runs::save(&nano, &work, &message.files.0).await?;
 
@@ -502,7 +509,14 @@ async fn take(message: &QueuedMessage) -> laravel::Result<Result<Sent, Refusal>>
             };
             let asked_by = question.and_then(|question| question.nano_id);
 
-            match groups::say(&group, person, &message.text, &message.mentions.0, asked_by).await? {
+            let words = Words {
+                text: &message.text,
+                mentions: &message.mentions,
+                replies: &message.replies,
+                ..Words::default()
+            };
+
+            match groups::say(&group, person, &words, asked_by).await? {
                 Ok(nanos) => nanos,
                 Err(refusal) => return Ok(Err(refusal)),
             }

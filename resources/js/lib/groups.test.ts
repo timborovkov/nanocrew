@@ -65,7 +65,7 @@ const line = (key: string, nano_id: number | null, recipients: number[] = []): L
     text: key,
     trigger: 'group',
     files: [],
-    reply_to: null,
+    replies: [],
     at: '2026-12-24T12:00:00Z',
     nano_id,
     author: nano_id ? 'Pip' : null,
@@ -157,6 +157,18 @@ test('a message being written says who it is for', () => {
     expect(to('@Pip Friday', 2)).toEqual(['Pip']);
     expect(to(' ', 2)).toEqual([]);
     expect(to('@everyone hello', 2)).toEqual([]);
+
+    // Whoever they answer, before whoever asked something...
+    const answering = (text: string, ...nanos: number[]) =>
+        goesTo(
+            text,
+            [],
+            { members, asking: 1 },
+            nanos.map((nano) => ({ nano })),
+        ).map(({ name }) => name);
+    expect(answering('Friday', 2)).toEqual(['Scout']);
+    expect(answering('@Pip Friday', 2)).toEqual(['Pip']);
+    expect(answering('Friday', 9)).toEqual(['Pip']);
 
     // An archived nano can't answer...
     const away = [...members, member(3, 'Rex', { archived: true })];

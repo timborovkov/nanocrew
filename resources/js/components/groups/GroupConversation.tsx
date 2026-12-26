@@ -23,7 +23,10 @@ import type { Outgoing } from '@/lib/drafts';
 import { useGroupDrafts } from '@/lib/feed';
 import { cardsOf, currentLines, nanosOf, sentTo, thinking } from '@/lib/groups';
 import { useListening } from '@/lib/listening';
+import { jumpTo, messageId } from '@/lib/jump';
 import { useLines } from '@/lib/lines';
+import { answered } from '@/lib/replies';
+import type { Answered } from '@/lib/replies';
 import { placesOf } from '@/lib/subagents';
 import { signInsNeeded } from '@/lib/tools';
 import type { Group, GroupChat, Service } from '@/lib/types';
@@ -36,11 +39,15 @@ interface Props {
     scroller: RefObject<HTMLDivElement | null>;
     /** What was just sent, until the chat has it. */
     outgoing?: Outgoing;
+    onReply: (answers: Answered) => void;
 }
+
+const jump = (key: string) => jumpTo(messageId(key));
 
 const SPEAKER = 'relative flex max-w-full items-center gap-2 text-body font-medium';
 
-export default function GroupConversation({ group, chat, services, scroller, outgoing }: Props) {
+export default function GroupConversation(props: Props) {
+    const { group, chat, services, scroller, outgoing, onReply } = props;
     const { members, teamwork, subagents, runs } = chat;
     const place = useListening(`/groups/${group.id}`);
     const entries = currentLines(chat, useGroupDrafts(group.id));
@@ -75,6 +82,9 @@ export default function GroupConversation({ group, chat, services, scroller, out
         const entry = sent.get(line.kind === 'used' ? line.use.key : line.key);
         const name = member?.name ?? entry?.author;
         const isNew = !before || speakers.get(before.key) !== id;
+        // What a nano wrote on its way to an answer isn't the group's...
+        const isGroups = line.key.startsWith('message-');
+        const quotes = entry?.kind === 'said' ? entry.replies : [];
 
         return (
             <>
@@ -87,8 +97,18 @@ export default function GroupConversation({ group, chat, services, scroller, out
                 <ChatLine
                     line={line}
                     first={first.has(line.key)}
-                    // What it wrote on its way to an answer isn't the group's...
-                    place={member && line.key.startsWith('message-') ? place : undefined}
+                    place={member && isGroups ? place : undefined}
+                    onReply={
+                        isGroups
+                            ? (message, part) =>
+                                  onReply({
+                                      ...answered(message, part),
+                                      ...(name && { writer: name, nano: id }),
+                                  })
+                            : undefined
+                    }
+                    // Older ones aren't on the page...
+                    onJump={quotes.every(({ key }) => sent.has(key)) ? jump : undefined}
                     nano={{ id: id ?? 0, name: name ?? '' }}
                     group={group.name}
                     exchanges={teamwork.exchanges}

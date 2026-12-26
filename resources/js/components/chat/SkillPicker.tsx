@@ -21,7 +21,7 @@ type Choice = SkillChoice | Command;
  * a message of its own.
  */
 export function useSkillPicker(
-    { text, write, refuse }: MessageForm,
+    { text, whole, write, refuse }: MessageForm,
     commands: Command[],
     nanos: { name: string }[] = [],
 ) {
@@ -32,7 +32,9 @@ export function useSkillPicker(
         nanos.map(({ name }) => name),
     );
     const choices = choicesOf(skills, start === 0 ? commands : []);
-    const query = slashQuery(text.slice(start));
+    // Only the first words of a message can pick one...
+    const isFirst = whole.trim() === text.trim();
+    const query = isFirst ? slashQuery(text.slice(start)) : undefined;
     const [marked, setMarked] = useState({ query, at: 0 });
     const [closedAt, setClosedAt] = useState<string>();
 
@@ -66,7 +68,7 @@ export function useSkillPicker(
 
     /** Whether what's written was a command, and not for the nano. */
     function runWritten(): boolean {
-        const command = commandIn(text, choices);
+        const command = isFirst ? commandIn(text, choices) : undefined;
 
         if (command) {
             run(command);
@@ -200,8 +202,12 @@ interface SlashButtonProps {
 }
 
 /** Shows what there is to pick, for whoever doesn't know about `/`. It only works in an empty box. */
-export function SlashButton({ message: { text, write }, isOpen, onPress }: SlashButtonProps) {
-    if (text !== '' && !isOpen) {
+export function SlashButton({
+    message: { whole, text, write },
+    isOpen,
+    onPress,
+}: SlashButtonProps) {
+    if ((text !== '' || whole !== '') && !isOpen) {
         return null;
     }
 

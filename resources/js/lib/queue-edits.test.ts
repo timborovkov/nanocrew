@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import { forgetDrafts } from '@/lib/drafts';
 import { endEdit, readEdits, startEdit, writeEdit } from '@/lib/queue-edits';
 
-const queued = (id: number) => ({ id, text: `Message ${id}`, files: [], reply_to: null });
+const queued = (id: number) => ({ id, text: `Message ${id}`, files: [], replies: [] });
 const texts = (chat: string) => readEdits(chat).map(({ text }) => text);
 
 test('what is being changed stays while something else is', () => {

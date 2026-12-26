@@ -9,14 +9,16 @@ use crate::actions::crew::Status;
 use crate::actions::delegation::Aftermath;
 use crate::actions::marks::{self, Mark};
 use crate::actions::mentions::{self, Addressed};
+use crate::actions::message_queue::Words;
 use crate::actions::nanos::PARTICIPANT;
+use crate::actions::replies;
 use crate::actions::runs::{self, Place};
 use crate::actions::{
     delegation, message_queue, people, pins, previews, shared_files, spaces, subagents, uploads, waiting,
 };
 use crate::ai::skills;
 use crate::models::{
-    ChatId, Group, GroupMessage, Nano, Person, Run, RunStatus, Seat, SharedFile, Subagent, Trigger, User,
+    ChatId, Group, GroupMessage, Nano, Person, Reply, Run, RunStatus, Seat, SharedFile, Subagent, Trigger, User,
 };
 use crate::services::feed::Feed;
 
@@ -514,11 +516,26 @@ pub async fn post(
     text: &str,
     picked: &[u64],
 ) -> laravel::Result<Result<(), Refusal>> {
+    let words = Words {
+        text,
+        mentions: picked,
+        ..Words::default()
+    };
+
+    post_words(group, person, &words).await
+}
+
+/// `post`, for a message that may answer earlier ones.
+pub async fn post_words(
+    group: &Group,
+    person: impl Into<Person>,
+    words: &Words<'_>,
+) -> laravel::Result<Result<(), Refusal>> {
     let started = db::transaction(async |_tx| {
         let person = person.into();
         let asked_by = asking(group, person).await?.and_then(|question| question.nano_id);
 
-        say(group, person, text, picked, asked_by).await
+        say(group, person, words, asked_by).await
     })
     .await?;
 
@@ -539,10 +556,17 @@ pub async fn post(
 pub async fn say(
     group: &Group,
     person: Person,
-    text: &str,
-    picked: &[u64],
+    words: &Words<'_>,
     asked_by: Option<u64>,
 ) -> laravel::Result<Result<Vec<Nano>, Refusal>> {
+    let Words {
+        text,
+        mentions: picked,
+        replies,
+        ..
+    } = *words;
+    let answered = answered_by(group.id, replies).await?;
+    let is_present = |id: u64, nanos: &[Nano]| nanos.iter().any(|nano| nano.id == id && nano.archived_at.is_none());
     let nanos: Vec<Nano> = members(group).await?.into_iter().map(|(_, nano)| nano).collect();
     let names: Vec<_> = nanos.iter().map(|nano| (nano.id, nano.name.clone())).collect();
 
@@ -550,9 +574,18 @@ pub async fn say(
         Addressed::Named(ids) => (ids, false),
         Addressed::Everyone => (nanos.iter().map(|nano| nano.id).collect(), false),
         Addressed::Open => {
-            match asked_by.filter(|id| nanos.iter().any(|nano| nano.id == *id && nano.archived_at.is_none())) {
-                Some(id) => (vec![id], false),
-                None => (nanos.iter().map(|nano| nano.id).collect(), true),
+            // Whoever they quote is who they talk to, more than whoever asked something last...
+            let is_quoted = |id: u64| answered.iter().any(|message| message.nano_id == Some(id));
+            let ids = nanos.iter().map(|nano| nano.id);
+            let quoted: Vec<u64> = ids.filter(|id| is_quoted(*id) && is_present(*id, &nanos)).collect();
+
+            if quoted.is_empty() {
+                match asked_by.filter(|id| is_present(*id, &nanos)) {
+                    Some(id) => (vec![id], false),
+                    None => (nanos.iter().map(|nano| nano.id).collect(), true),
+                }
+            } else {
+                (quoted, false)
             }
         }
     };
@@ -579,6 +612,7 @@ pub async fn say(
         user_id: Some(person.id()),
         text: text,
         recipients: ids,
+        replies: replies.to_vec(),
     })
     .await?;
     let chain = laravel::str::uuid7().to_string();
@@ -596,6 +630,27 @@ pub async fn say(
     }
 
     Ok(Ok(recipients))
+}
+
+/// The messages in a group that these answers are to.
+async fn answered_by<'a>(
+    group_id: u64,
+    replies: impl IntoIterator<Item = &'a Reply>,
+) -> laravel::Result<Vec<GroupMessage>> {
+    let ids: Vec<u64> = replies
+        .into_iter()
+        .filter_map(|reply| replies::group_message_of(&reply.key))
+        .collect();
+
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    GroupMessage::query()
+        .filter(GroupMessage::group_id.eq(group_id))
+        .filter(GroupMessage::id.is_in(ids))
+        .get()
+        .await
 }
 
 /// The last question a nano asked this person, if that's still waiting for an answer.
@@ -770,7 +825,19 @@ pub fn may_be_a_pass(text: &str) -> bool {
 
 /// Mark a run by what it's about to read from the others in its group. Call it before `told`.
 pub async fn hear(run: &mut Run, nano: &Nano) -> laravel::Result<()> {
-    for message in missed(run, nano).await?.messages {
+    let mut messages = missed(run, nano).await?.messages;
+
+    if let Some(group_id) = run.group_id {
+        // What they answer is quoted too, however old it is...
+        let own = match run.group_message_id {
+            Some(id) => GroupMessage::find(id).await?,
+            None => None,
+        };
+        let replies = messages.iter().chain(&own).flat_map(|message| message.replies.iter());
+        messages.extend(answered_by(group_id, replies).await?);
+    }
+
+    for message in messages {
         if let Some(mark) = &message.mark {
             marks::give(run, mark).await?;
         }
@@ -952,6 +1019,7 @@ pub async fn told(
     }
 
     let writers = writers(&missed).await?;
+    let answered = replies::framed_in_group(nano, run.into(), &missed).await?;
     let missed: String = missed
         .iter()
         .map(|message| match &message.author {
@@ -976,14 +1044,19 @@ pub async fn told(
                 delegation::quoted("nano", author, text.trim_start(), usize::MAX)
             }
             None if message.is_theirs(run.into()) => format!(
-                "{FROM_OWNER}\n{}\n</message>\n",
+                "{}{FROM_OWNER}\n{}\n</message>\n",
+                answered.get(&message.id).map_or("", String::as_str),
                 delegation::shortened(&message.text, MAX_MISSED_CHARS).replace('<', "&lt;")
             ),
             None => {
                 let text = delegation::shortened(&message.text, MAX_MISSED_CHARS);
                 let writer = message.user_id.unwrap_or_default();
 
-                people::quoted(writers.name(message), writer, &text) + "\n"
+                format!(
+                    "{}{}\n",
+                    answered.get(&message.id).map_or("", String::as_str),
+                    people::quoted(writers.name(message), writer, &text)
+                )
             }
         })
         .collect();

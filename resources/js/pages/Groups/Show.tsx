@@ -12,7 +12,8 @@ import SubagentPanel from '@/components/chat/SubagentPanel';
 import SidePanel from '@/components/SidePanel';
 import { newestOwn } from '@/lib/chat';
 import { goesTo, isBusy } from '@/lib/groups';
-import { useMessage, useOpenChat } from '@/lib/message';
+import { answerWith, useMessage, useOpenChat } from '@/lib/message';
+import type { Answered } from '@/lib/replies';
 import { useWatching } from '@/lib/watching';
 import { useSubagent } from '@/lib/subagent-panel';
 import type { Group, GroupChat, OpenedSubagent, Service, SharedProps } from '@/lib/types';
@@ -80,6 +81,11 @@ function Chat({ group, chat, services, settingsOpen, onToggleSettings }: ChatPro
     const box = useRef<HTMLTextAreaElement>(null);
     const outgoing = useOpenChat(address);
 
+    function reply(answer: Answered) {
+        answerWith(address, answer);
+        box.current?.focus();
+    }
+
     return (
         <section
             aria-label={`Group ${group.name}`}
@@ -97,6 +103,7 @@ function Chat({ group, chat, services, settingsOpen, onToggleSettings }: ChatPro
                 services={services}
                 scroller={scroller}
                 outgoing={outgoing}
+                onReply={reply}
             />
             <MessageQueue
                 chat={address}
@@ -121,7 +128,7 @@ function MessageBox({ group, chat, scroller, box }: MessageBoxProps) {
     const message = useMessage(address, newestOwn(chat.lines), () =>
         scroller.current?.scrollTo({ top: scroller.current.scrollHeight }),
     );
-    const recipients = goesTo(message.text, message.picked, chat);
+    const recipients = goesTo(message.whole, message.picked, chat, message.replies);
     const asking = chat.members.find(({ id }) => id === chat.asking);
 
     return (

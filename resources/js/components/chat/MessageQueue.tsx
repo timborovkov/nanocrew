@@ -75,6 +75,7 @@ export default function MessageQueue({ chat, who, queue, onLeave }: Props) {
         <QueuedEditor
             key={message.id}
             message={message}
+            who={who}
             text={text}
             isGone={isGone}
             focuses={message.id === opened}

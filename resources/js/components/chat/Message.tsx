@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 import MessageActions from '@/components/chat/MessageActions';
 import MessageMenu from '@/components/chat/MessageMenu';
+import SelectionReply from '@/components/chat/SelectionReply';
 import { ListenNote } from '@/components/chat/Listen';
 import { messageId } from '@/lib/jump';
 import { cn } from '@/lib/utils';
@@ -19,16 +20,14 @@ interface Props {
     first?: boolean;
     /** Above the message, such as what it belongs to. */
     heading?: ReactNode;
-    /** Above the message: what it answers. */
-    quote?: ReactNode;
     /** Under the message, such as whether it was read. */
     note?: string;
     /** Says its note only once it has lasted, because it's often over at once. */
     noteLater?: boolean;
     /** Whether it just came, so it moves into its place. */
     isNew?: boolean;
-    /** Left out where it can't be answered. */
-    onReply?: () => void;
+    /** Left out where it can't be answered. `part` is what they picked in it, if they did. */
+    onReply?: (part?: string) => void;
     /** Where it can be read aloud from, such as `/nanos/1`. Left out where that makes no sense. */
     place?: string;
     /** One or more elements with the class `bubble`, or `passage` for a nano's. */
@@ -46,7 +45,6 @@ export default function Message({
     first = false,
     text,
     heading,
-    quote,
     note,
     noteLater = false,
     isNew = false,
@@ -68,21 +66,12 @@ export default function Message({
             data-aloud={place !== undefined || undefined}
             className={cn('chat-message group/message', isOwn && 'self-end')}
         >
-            {heading && (
-                <p
-                    className={cn(
-                        'mb-1 flex max-w-full items-center gap-1.5 px-1 text-label wrap-anywhere text-muted-foreground',
-                        isOwn && 'justify-end',
-                    )}
-                >
-                    {heading}
-                </p>
-            )}
-            {quote}
-            <div className="relative">
+            <Heading isOwn={isOwn}>{heading}</Heading>
+            <div className="relative" data-selectable={onReply && name}>
                 <MessageMenu text={text} isMarkdown={!isOwn} onReply={onReply} reading={reading}>
                     <div className="bubbles">{children}</div>
                 </MessageMenu>
+                {onReply && <SelectionReply name={name} text={text} onReply={onReply} />}
                 <MessageActions text={text} onReply={onReply} reading={reading} />
             </div>
             {place && <ListenNote place={place} name={name} />}
@@ -98,5 +87,21 @@ export default function Message({
                 </p>
             )}
         </article>
+    );
+}
+
+/** Above a message, such as what it belongs to. */
+function Heading({ isOwn, children }: { isOwn: boolean; children: ReactNode }) {
+    return (
+        children && (
+            <p
+                className={cn(
+                    'mb-1 flex max-w-full items-center gap-1.5 px-1 text-label wrap-anywhere text-muted-foreground',
+                    isOwn && 'justify-end',
+                )}
+            >
+                {children}
+            </p>
+        )
     );
 }

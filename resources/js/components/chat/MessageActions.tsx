@@ -32,7 +32,7 @@ export default function MessageActions({ text, onReply, reading }: Props) {
                         size="icon-sm"
                         aria-label="Reply"
                         className="text-muted-foreground"
-                        onClick={onReply}
+                        onClick={() => onReply()}
                     >
                         <ReplyIcon />
                     </Button>

@@ -471,8 +471,18 @@ export interface SentFile {
 /** A message that was answered, as it shows above the answer. */
 export interface Quote {
     key: string;
+    /** Where the answer to it begins in the text. It goes on until the next one's. */
+    at: number;
     /** Null once it's gone. */
-    original: { by: Said['by']; writer: string | null; forwarded: boolean; text: string } | null;
+    original: {
+        by: Said['by'];
+        /** Someone else, or a nano in a group. */
+        writer: string | null;
+        forwarded: boolean;
+        text: string;
+        /** Whether that's only what the answer is about. */
+        is_part: boolean;
+    } | null;
 }
 
 export interface Said {
@@ -509,8 +519,8 @@ export interface Said {
     /** Someone else wrote it, and its owner passed it on. */
     forwarded?: boolean;
     files: SentFile[];
-    /** The message this one answers. */
-    reply_to: Quote | null;
+    /** The messages this one answers. */
+    replies: Quote[];
     /** When it was saved. A reply that's still being written has no time yet. */
     at?: string;
 }
@@ -660,7 +670,7 @@ export interface QueuedMessage {
     id: number;
     text: string;
     files: { name: string; size: number }[];
-    reply_to: Quote | null;
+    replies: Quote[];
 }
 
 /** What whoever is looking has queued in one chat, in the order it goes. */
@@ -737,7 +747,7 @@ export interface Chat {
         writer: string | null;
         text: string;
         files: SentFile[];
-        reply_to: Quote | null;
+        replies: Quote[];
     }[];
     draft: Draft;
     working: boolean;
