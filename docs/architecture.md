@@ -223,6 +223,16 @@ A nano uses it too, with `use_desktop`, if its model can see. Here it's the othe
 - The screen has a user, a size and settings of its own. Otherwise a program on it could end it, make it huge or pass it on.
 - A program can still end the connections to it, and chooses the pointer's shape and size. So the page connects again by itself, and the pointer is drawn into the picture.
 
+## What leaves an install about itself
+
+[What Nanocrew reports](telemetry.md) says what goes out. Three parts do it, and none of them can hold up or fail anything else.
+
+`actions::telemetry` makes the usage report from the database when it's due. The page in Settings gets it from the same function, so what people see is what's sent. It counts whole days that begin after the notice was shown, so nothing from before is ever in it.
+
+`services::error_reports` hears of every error. An error of a library can quote what it was given, like the start of an answer that isn't JSON, so the message only goes to Sentry when its type is one of ours. Whatever goes wrong with a model comes from the same line, so Sentry keeps those apart by their message.
+
+`services::ai_traces` hangs on `Meter`, which every request to a model passes anyway. We don't use the traces of the framework: they'd have each query and each address, also those of shared pages, and add a header to requests that go to strangers' servers.
+
 ## The frontend
 
 Many people open Nanocrew on a plain `http` address at home. Browsers have no clipboard, no `crypto.subtle` and no `randomUUID` there. It's also why going back after someone else logged in is kept apart twice: by `encrypt_history` where the browser can encrypt, and by `lib/goingBack.ts` everywhere else.

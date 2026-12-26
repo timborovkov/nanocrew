@@ -17,4 +17,4 @@ pre-push:
         - name: clippy
           run: cargo clippy --all-targets -- -D warnings
         - name: frontend
-          run: bun check && bun test && bun run doctor
+          run: bun check && bun test && bun run test:telemetry && bun run doctor

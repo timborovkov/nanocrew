@@ -105,6 +105,11 @@ Slides, games and other HTML from a nano run in a frame of their own, in the app
 - [Who hears a meeting](meetings.md#who-hears-it) that a nano joins. What people say there reaches it marked as untrusted, like web pages.
 - [Who hears a phone call](calls.md#who-hears-it) that a nano makes. It asks before each one, and only numbers that whoever installed Nanocrew allowed can be called.
 
+## What Nanocrew reports
+
+- [A usage report](telemetry.md#the-usage-report) goes to the people who make Nanocrew once a day, with counts and no names, content or addresses. `TELEMETRY=off` ends that.
+- If whoever runs the install set up [AI traces](telemetry.md#ai-traces), a service of theirs gets everything people and nanos write. Settings, General, Privacy says so to everyone.
+
 ## Keys and sign-ins
 
 - Saved API keys and sign-ins are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again and turn on notifications again, and the owner has to enter the key for the place computers run.
