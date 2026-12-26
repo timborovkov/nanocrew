@@ -86,7 +86,7 @@ export function ControlDialog({ open, onChange, trigger, children }: ControlDial
             <DialogContent
                 showCloseButton={false}
                 onBack={() => onChange(false)}
-                className="inset-0 flex h-dvh max-h-none max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) sm:max-w-none"
+                className="inset-0 flex h-(--visible) max-h-none max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 pt-(--safe-top) transition-none pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) sm:max-w-none"
             >
                 {children}
             </DialogContent>
