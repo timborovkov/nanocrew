@@ -1,42 +1,45 @@
-import { usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
 import AppButton from '@/components/connections/AppButton';
 import OtherWays from '@/components/connections/OtherWays';
 import { Input } from '@/components/ui/input';
-import { COMPOSIO } from '@/lib/composio';
-import type { Composio } from '@/lib/composio';
 import { appsFor, isConnected, presetOf } from '@/lib/connections';
 import type { App, Found, Preset } from '@/lib/connections';
 import { setUpOf } from '@/lib/registrars';
 import type { Registrar } from '@/lib/registrars';
-import type { Server, SharedProps } from '@/lib/types';
+import type { Server } from '@/lib/types';
 
 interface Props {
     apps: App[];
     servers: Server[];
     registrars: Registrar[];
-    composio: Composio;
     found?: Found;
+    /** Whether Composio's card is above, so it has to be clear what these are. */
+    besideComposio: boolean;
     onPick: (preset: Preset) => void;
-    /** Opens Composio's apps, with what to look for there. */
-    onComposio: (words: string) => void;
+    /** Opens Composio's apps with what to look for there, if this person can use them. */
+    onComposio?: (words: string) => void;
 }
 
+/** What the category is called whose apps reach many services. */
+const ROUTERS = 'Data from many services';
+
 /** The services someone can connect, to pick one from. */
-export default function AppList({ apps, servers, registrars, composio, ...props }: Props) {
-    const { found, onPick, onComposio } = props;
-    const { runsInstall } = usePage<SharedProps>().props;
+export default function AppList({ apps, servers, registrars, ...props }: Props) {
+    const { found, besideComposio, onPick, onComposio } = props;
     const [search, setSearch] = useState('');
-    // While it's off, only whoever can turn it on sees it...
-    const all = composio.on || runsInstall ? [COMPOSIO, ...apps] : apps;
-    const groups = appsFor(all, search, registrars);
+    const groups = appsFor(apps, search, registrars);
 
     return (
         <section aria-labelledby="apps">
-            <h3 id="apps" className="mb-3 text-body-lg font-medium">
-                Add an app
+            <h3 id="apps" className="text-body-lg font-medium">
+                {besideComposio ? 'Or connect an app directly' : 'Add an app'}
             </h3>
+            <p className="mb-3 text-body-sm text-muted-foreground">
+                {besideComposio
+                    ? 'Without Composio in between. There are fewer of these, and some need a set-up first.'
+                    : 'Pick one and sign in. Some need a set-up first.'}
+            </p>
             <Input
                 type="search"
                 aria-label="Search apps"
@@ -52,7 +55,7 @@ export default function AppList({ apps, servers, registrars, composio, ...props 
                 <section key={category} aria-label={category} className="mb-6">
                     <h4 className="mb-2 text-body-sm text-muted-foreground">
                         {category}
-                        {category === COMPOSIO.category &&
+                        {category === ROUTERS &&
                             '. The company behind each is in between, and sees what your nanos send and get.'}
                     </h4>
                     <ul className="grid gap-2 sm:grid-cols-2">
@@ -61,14 +64,8 @@ export default function AppList({ apps, servers, registrars, composio, ...props 
                                 <AppButton
                                     app={app}
                                     connected={isConnected(app, servers)}
-                                    setUp={
-                                        app === COMPOSIO && !composio.on
-                                            ? 'One-time set-up'
-                                            : setUpOf(app, registrars)
-                                    }
-                                    onPick={() =>
-                                        app === COMPOSIO ? onComposio('') : onPick(presetOf(app))
-                                    }
+                                    setUp={setUpOf(app, registrars)}
+                                    onPick={() => onPick(presetOf(app))}
                                 />
                             </li>
                         ))}
@@ -79,7 +76,7 @@ export default function AppList({ apps, servers, registrars, composio, ...props 
                 search={search}
                 found={found}
                 onPick={onPick}
-                onComposio={composio.on ? () => onComposio(search) : undefined}
+                onComposio={onComposio && (() => onComposio(search))}
             />
         </section>
     );

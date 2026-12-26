@@ -11,43 +11,33 @@ import type { Composio } from '@/lib/composio';
 
 interface Props {
     composio: Composio;
-    /** Once it wasn't on and now is. */
-    onTurnedOn: () => void;
 }
 
 /** Turns Composio on and off for this server, for whoever runs it. */
-export default function ComposioSetting({ composio, onTurnedOn }: Props) {
+export default function ComposioSetting({ composio }: Props) {
     const [open, setOpen] = useState(false);
 
-    function saved() {
-        setOpen(false);
-
-        if (!composio.on) {
-            onTurnedOn();
-        }
-    }
-
-    if (open) {
-        return <KeyForm composio={composio} onSaved={saved} onClose={() => setOpen(false)} />;
+    // Without a key, there's nothing else to do here...
+    if (open || !composio.on) {
+        return <KeyForm composio={composio} onClose={() => setOpen(false)} />;
     }
 
     return (
         <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => setOpen(true)}>
-                {composio.on ? 'Change the key or who may use it' : 'Turn on'}
+                Change the key or who may use it
             </Button>
-            {composio.on && <TurnOff connections={composio.connections} />}
+            <TurnOff connections={composio.connections} />
         </div>
     );
 }
 
 interface KeyFormProps {
     composio: Composio;
-    onSaved: () => void;
     onClose: () => void;
 }
 
-function KeyForm({ composio, onSaved, onClose }: KeyFormProps) {
+function KeyForm({ composio, onClose }: KeyFormProps) {
     const { data, setData, transform, put, processing, errors } = useForm({
         key: '',
         shared: composio.shared,
@@ -56,7 +46,7 @@ function KeyForm({ composio, onSaved, onClose }: KeyFormProps) {
     function save(event: FormEvent) {
         event.preventDefault();
         transform((form) => ({ ...form, key: form.key || null }));
-        put('/settings/composio', { preserveScroll: true, onSuccess: onSaved });
+        put('/settings/composio', { preserveScroll: true, onSuccess: onClose });
     }
 
     return (
@@ -100,11 +90,13 @@ function KeyForm({ composio, onSaved, onClose }: KeyFormProps) {
             />
             <div className="flex gap-2">
                 <Button type="submit" disabled={processing}>
-                    {processing ? 'Checking' : 'Save'}
+                    {processing ? 'Checking' : composio.on ? 'Save' : 'Turn on'}
                 </Button>
-                <Button type="button" variant="ghost" onClick={onClose}>
-                    Cancel
-                </Button>
+                {composio.on && (
+                    <Button type="button" variant="ghost" onClick={onClose}>
+                        Cancel
+                    </Button>
+                )}
             </div>
         </form>
     );
