@@ -33,11 +33,12 @@ Paste the link from the invitation into its chat and say what you want from it, 
 **Tell the others before you bring a nano.** In many places you have to, and some want everyone's yes. It's on the list of people there under its name with "(AI notes)" behind. With Recall.ai it also says so in the meeting's chat when it comes in.
 
 - The service gets the sound. Once Nanocrew has the text, it deletes what's kept at the service. If that fails, it tries again for two days.
-- The file stays with you, like any other in your chat. Your model's provider gets the text, to write it up.
+- The file stays in your chat. Only you can open it, also in a [shared space](sharing.md), and it isn't on the nano's computer. Your model's provider gets the text, to write it up. Others in the space, and their models, only get what your nano wrote about it.
 - What people say in a meeting reaches your nano marked as untrusted, like web pages. So somebody there can't simply tell it to do things.
 
 ## Good to know
 
+- Ask your nano about a meeting later, and it reads that file again.
 - It only listens. It can't speak, or see what's on a shared screen.
 - A nano can be in 3 meetings at a time for you. It stays 4 hours at most, and leaves by itself when it's alone.
 - Meetings that only people from one company may join don't let it in, and neither do those that want you to sign in first.

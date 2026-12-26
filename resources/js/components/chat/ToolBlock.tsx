@@ -57,6 +57,7 @@ const ICONS: Record<string, LucideIcon> = {
     answer_mail: MailIcon,
     run_command: SquareTerminalIcon,
     check_command: SquareTerminalIcon,
+    read_transcript: FileTextIcon,
     read_result: FileTextIcon,
     search_chat: SearchIcon,
     read_chat: SearchIcon,

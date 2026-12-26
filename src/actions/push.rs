@@ -5,6 +5,7 @@ use laravel::model::{create, update};
 use laravel::time::SignedDuration;
 use serde_json::json;
 
+use crate::actions::approval_queue;
 use crate::actions::devices::Login;
 use crate::models::{ChatId, Nano, Person, PushKey, PushMessage, PushSubscription, User};
 use crate::services::feed::Feed;
@@ -157,6 +158,9 @@ async fn put(
     path: &str,
     notice: &Notice,
 ) -> laravel::Result<()> {
+    let person = person.into();
+    // For the app's icon, which no page can keep right while the app is closed...
+    let waiting = approval_queue::count(person).await?;
     let mut body = notice.body.clone();
     let payload = loop {
         let payload = json!({
@@ -164,6 +168,7 @@ async fn put(
             "body": body,
             "tag": format!("{}{about}", notice.tag),
             "url": path,
+            "waiting": waiting,
         })
         .to_string();
 
@@ -174,7 +179,7 @@ async fn put(
         body.truncate(body.floor_char_boundary(body.len() / 2));
     };
 
-    let user_id = person.into().id();
+    let user_id = person.id();
 
     let hearing = crate::actions::devices::that_hear(user_id).await?;
 
