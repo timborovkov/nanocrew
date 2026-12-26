@@ -2,7 +2,7 @@ use laravel::ai::{self, ToolContext};
 use serde_json::{Value, json};
 
 use super::super::NanoAgent;
-use crate::actions::meetings;
+use crate::actions::{heard, meetings};
 
 /// Join a Zoom, Google Meet or Microsoft Teams meeting that's on now, with its link. You go in under your own name,
 /// listen, and get all that was said once it's over, in a message of its own, so end your turn after this. You can't
@@ -46,4 +46,26 @@ pub async fn leave_meeting(
     let meeting = meetings::leave_for(&agent.nano, agent.gate.person(), meeting).await?;
 
     Ok(json!({ "meeting": meeting.id, "note": "You're leaving. If you heard anything, it comes in a moment." }))
+}
+
+/// Read again what was said in a meeting or on a phone call that you were in for your owner. Without an id you get a
+/// list of them, newest first. Only your owner may see these: others who use you can't, so don't put one in a file on
+/// your computer unless your owner asks you to.
+#[ai::tool]
+pub async fn read_transcript(
+    agent: &NanoAgent,
+    call: ToolContext,
+    /// Which one. Leave it out for the list.
+    id: Option<u64>,
+    /// Where to go on, if an earlier part said `next`.
+    from: Option<usize>,
+) -> laravel::Result<Value> {
+    agent.check(&call, "read_transcript", json!({ "id": id })).await?;
+
+    let person = agent.gate.person();
+
+    match id {
+        Some(id) => heard::read(&agent.nano, person, id, from.unwrap_or_default()).await,
+        None => heard::list(&agent.nano, person).await,
+    }
 }

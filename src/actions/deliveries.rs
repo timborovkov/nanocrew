@@ -63,7 +63,12 @@ struct Image {
 
 impl Delivery {
     pub async fn prepare(nano: &Nano, run: &Run) -> laravel::Result<Self> {
-        let sent = uploads::of_runs(vec![run.id]).await?;
+        // Everyone in the space can look at the computer, so nothing private goes there. See `heard`...
+        let sent = if run.trigger.is_private() {
+            Vec::new()
+        } else {
+            uploads::of_runs(vec![run.id]).await?
+        };
         let given = groups::files_for(run, nano).await?;
         let to_list = groups::to_list(&given);
         let files = sent.iter().map(|file| (Stored::from(file), true)).chain(
@@ -165,9 +170,8 @@ impl Delivery {
             Trigger::Subagent => subagents::task_told(nano, run),
             Trigger::Report => subagents::told(run).await?,
             Trigger::Goal => goals::told(run),
-            // It says itself where its file is...
-            Trigger::Meeting => meetings::told(run).await? + &files,
-            Trigger::Call => phone_calls::told(run).await? + &files,
+            Trigger::Meeting => meetings::told(run).await?,
+            Trigger::Call => phone_calls::told(run).await?,
             Trigger::Command => awaited_commands::told(run).await?,
             Trigger::Learning => learning::told(),
             // Nor can a mail's...

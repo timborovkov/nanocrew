@@ -30,6 +30,7 @@ pub mod github_deliveries;
 pub mod goals;
 pub mod group_chats;
 pub mod groups;
+pub mod heard;
 pub mod history;
 pub mod imports;
 pub mod incoming_calls;

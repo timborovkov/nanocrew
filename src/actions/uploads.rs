@@ -8,7 +8,7 @@ use laravel::stream::StreamExt;
 use serde::{Deserialize, Serialize};
 
 use crate::actions::{message_queue, shared_files};
-use crate::models::{Nano, Recording, Run, SharedFile, Upload};
+use crate::models::{Nano, Person, Recording, Run, SharedFile, Trigger, Upload};
 
 /// The disk that nothing on the web can reach, except through `serve`.
 const DISK: &str = "local";
@@ -262,6 +262,29 @@ pub async fn of_runs(run_ids: Vec<u64>) -> laravel::Result<Vec<Upload>> {
         .order_by(Upload::id.asc())
         .get()
         .await
+}
+
+/// Those of these runs that this person may see.
+pub async fn seen_by(person: Person, run_ids: Vec<u64>) -> laravel::Result<Vec<Upload>> {
+    let hidden: HashSet<u64> = Run::query()
+        .filter(Run::id.is_in(&run_ids))
+        .filter(Run::trigger.is_in(Trigger::PRIVATE))
+        .filter(Run::user_id.ne(person.id()))
+        .pluck(Run::id)
+        .await?
+        .into_iter()
+        .collect();
+    let mut uploads = of_runs(run_ids).await?;
+    uploads.retain(|upload| !hidden.contains(&upload.run_id));
+
+    Ok(uploads)
+}
+
+/// Whether someone may open it, if they may use its nano.
+pub async fn is_for(upload: &Upload, person: Person) -> laravel::Result<bool> {
+    let seen = seen_by(person, vec![upload.run_id]).await?;
+
+    Ok(seen.iter().any(|one| one.id == upload.id))
 }
 
 pub async fn read(file: &Stored) -> laravel::Result<Vec<u8>> {
