@@ -850,7 +850,10 @@ async fn whoever_has_their_approvals_open_needs_no_notification(app: Application
     drop(watching);
     runs::enqueue(&bo, &user, Trigger::Message, "Look around").await?;
     settle(&bo).await?;
-    assert_eq!(queued().await?.len(), 1);
+    let told = queued().await?;
+    assert_eq!(told.len(), 1);
+    // The app's icon shows all that wait, also the one nobody was told about...
+    assert_eq!(told[0]["waiting"], json!(2));
 
     Ok(())
 }
