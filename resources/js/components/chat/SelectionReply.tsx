@@ -13,12 +13,14 @@ interface Props {
     name: string;
     /** All of the message. */
     text: string;
+    /** Whether that's Markdown, as a nano writes it. */
+    isMarkdown: boolean;
     onReply: (part: string) => void;
 }
 
 /** Floats beside what someone selected in a message, to answer only that. */
-export default function SelectionReply({ name, text, onReply }: Props) {
-    const selected = usePart(name, text);
+export default function SelectionReply({ name, text, isMarkdown, onReply }: Props) {
+    const selected = usePart(name, text, isMarkdown);
 
     if (!selected) {
         return null;
@@ -51,12 +53,13 @@ export default function SelectionReply({ name, text, onReply }: Props) {
 
 interface ReplyToSelectedProps {
     text: string;
+    isMarkdown: boolean;
     onReply: (part?: string) => void;
 }
 
 /** The same under a text opened for selecting, where a phone puts its own menu beside the words. */
-export function ReplyToSelected({ text, onReply }: ReplyToSelectedProps) {
-    const part = usePart(SELECTING, text)?.text;
+export function ReplyToSelected({ text, isMarkdown, onReply }: ReplyToSelectedProps) {
+    const part = usePart(SELECTING, text, isMarkdown)?.text;
     const pressed = useRef<string>(undefined);
 
     return (
@@ -79,10 +82,10 @@ export function ReplyToSelected({ text, onReply }: ReplyToSelectedProps) {
 }
 
 /** What's selected there, if the server would find it in the message. */
-function usePart(name: string, text: string) {
+function usePart(name: string, text: string, isMarkdown: boolean) {
     const selected = useSelected(name);
 
-    return selected && selected.text.length <= MAX_PART && holds(text, selected.text)
+    return selected && selected.text.length <= MAX_PART && holds(text, selected.text, isMarkdown)
         ? selected
         : undefined;
 }

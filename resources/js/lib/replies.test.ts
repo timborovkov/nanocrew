@@ -72,8 +72,8 @@ test('an answer to some words is only about those', () => {
 });
 
 test('only words that are in a message can be picked', () => {
-    for (const { text, part, holds: isIn } of cases) {
-        expect(holds(text, part), part).toBe(isIn);
+    for (const { text, part, typed = false, holds: isIn } of cases) {
+        expect(holds(text, part, !typed), `${part} in ${text}`).toBe(isIn);
     }
 });
 

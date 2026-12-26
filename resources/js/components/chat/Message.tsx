@@ -71,7 +71,9 @@ export default function Message({
                 <MessageMenu text={text} isMarkdown={!isOwn} onReply={onReply} reading={reading}>
                     <div className="bubbles">{children}</div>
                 </MessageMenu>
-                {onReply && <SelectionReply name={name} text={text} onReply={onReply} />}
+                {onReply && (
+                    <SelectionReply name={name} text={text} isMarkdown={!isOwn} onReply={onReply} />
+                )}
                 <MessageActions text={text} onReply={onReply} reading={reading} />
             </div>
             {place && <ListenNote place={place} name={name} />}
