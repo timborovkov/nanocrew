@@ -4,8 +4,10 @@ import type { Service, ToolUse } from '@/lib/types';
 export interface Offer {
     app: string;
     name: string;
-    /** Where it leads, which is where a sign-in or key would go. */
-    address: string;
+    /** Its own address, where a sign-in or key would go. None for an app that only Composio may have. */
+    address?: string;
+    /** Whether the card leads to Composio first. */
+    managed: boolean;
 }
 
 /** The app that a call put on a card, if it did. One that was connected already gets none. */
@@ -22,11 +24,19 @@ export function offeredApp(use: ToolUse): Offer | undefined {
         return undefined;
     }
 
-    const { app, name, address } = value as Record<string, unknown>;
+    const { app, name, address, through } = value as Record<string, unknown>;
 
-    return typeof app === 'string' && typeof name === 'string' && typeof address === 'string'
-        ? { app, name, address }
-        : undefined;
+    if (typeof app !== 'string' || typeof name !== 'string') {
+        return undefined;
+    }
+
+    const managed = through === 'composio';
+
+    if (typeof address === 'string') {
+        return { app, name, address, managed };
+    }
+
+    return managed ? { app, name, managed } : undefined;
 }
 
 /** The connection someone made to it since. */
@@ -35,6 +45,6 @@ export function connectionTo({ app }: Offer, services: Service[]): Service | und
 }
 
 /** Opens the form for the app, with nothing sent before its owner says so. */
-export function connectAddress({ app }: Offer, nanoId: number): string {
-    return `/settings/connections?${new URLSearchParams({ add: app, nano: String(nanoId) })}`;
+export function connectAddress(app: string, way: 'add' | 'composio', nanoId: number): string {
+    return `/settings/connections?${new URLSearchParams({ [way]: app, nano: String(nanoId) })}`;
 }

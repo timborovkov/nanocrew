@@ -4,6 +4,12 @@ In Settings, under Apps, pick an app and sign in. Your nanos can then use it. Ch
 
 Your sign-in is yours. Nobody else can use it or see it, also not in a shared space. But everyone in the space reads what a nano writes there from what it found.
 
+## Several accounts of one app
+
+You can connect the same app more than once, such as Sentry for work and for yourself. Pick it again under Apps, where it says “Add another account”. Each has a sign-in of its own and its own choice of nanos. Give each a name that tells them apart: your nanos go by it too.
+
+If the app signs you in to the same account again, sign out on its page first, and then connect it.
+
 ## A one-time set-up
 
 Google Calendar, Gmail, Google Drive, Slack, HubSpot and Asana only let in apps that someone registered with them. So Nanocrew needs an app of your own there. You register it once, and then it's a click and a sign-in like everywhere else. One app at Google works for Calendar, Gmail and Drive.
@@ -48,7 +54,11 @@ It's not private like the rest. Composio is in between:
 - It sees everything your nanos send to the app and get from it, and may keep that for up to a year.
 - It learns the address of your server. Nanocrew doesn't tell it who you are, but the app's sign-in may.
 
-To turn it on, make an account and a project there. In Settings, under Apps, pick Composio and enter the project's API key. It's stored encrypted and never shown again. Choose there whether others on the server may use it too. They sign in with their own accounts, and what they use counts towards your plan at Composio.
+To turn it on, make an account there and open [your project's API keys](https://dashboard.composio.dev/~/project/settings/api-keys). If you land on Composio Connect, switch to Platform and open Settings, then API Keys. Copy the key that starts with `ak_`. The one under Connect starts with `ck_`, is only for your own apps and doesn't work here. Then, in Nanocrew's Settings, under Apps, pick Composio and enter it. The project's key is stored encrypted and never shown again. Choose there whether others on the server may use it too. They sign in with their own accounts, and what they use counts towards your plan at Composio.
+
+Your nanos know whether it's on. If a task needs an app, or you ask for one through Composio, you get a card in the chat. While it's on, the card leads to Composio, and for an app that Nanocrew can also connect itself, it has a second button for that. An app that's connected both ways is used directly.
+
+The apps you connected at Composio itself, or in another program, don't show up in Nanocrew. Each connection here has a sign-in of its own, so connect the app here once.
 
 If you remove a connection, or turn all of it off, Nanocrew tells Composio to end the sign-in at the app and forget it.
 

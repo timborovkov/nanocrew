@@ -583,6 +583,23 @@ pub fn at(address: &str) -> Option<&'static App> {
         .find(|app| app.address == address || app.read_only == Some(address))
 }
 
+/// The app from our list that Composio calls this, such as `googlecalendar`.
+pub fn at_composio(slug: &str) -> Option<&'static App> {
+    APPS.iter().find(|app| is_same(app.id, slug))
+}
+
+/// Whether two names are the same but for how they're put together.
+pub fn is_same(one: &str, other: &str) -> bool {
+    let plain = |name: &str| -> String {
+        name.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+
+    plain(one) == plain(other)
+}
+
 /// Whether using this tool of a saved server can cost its owner money.
 pub fn is_costly(address: &str, tool: &str) -> bool {
     APPS.iter().any(|app| app.is_costly(address, tool))

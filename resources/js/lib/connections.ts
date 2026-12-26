@@ -108,6 +108,18 @@ export function isConnected(app: App, servers: Pick<Server, 'address'>[]): boole
     return servers.some((server) => appOf(server, [app]));
 }
 
+/** What a new connection is called at first. Nothing if there's one like that, so people tell them apart. */
+export function firstName(name: string, servers: Pick<Server, 'name'>[]): string {
+    const read = (text: string) => reveal(text).trim().toLowerCase();
+
+    return servers.some((server) => read(server.name) === read(name)) ? '' : name;
+}
+
+/** Says what the name of one more account is for. */
+export function nameHint(app: string): string {
+    return `It tells your accounts apart, for you and your nanos. For example, ${app} for work.`;
+}
+
 /** The app from our list that a server is, going by its address and never by its name. */
 export function appOf({ address }: Pick<Server, 'address'>, apps: App[]): App | undefined {
     return apps.find((app) => address === app.address || address === app.read_only);
