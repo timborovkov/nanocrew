@@ -74,7 +74,7 @@ pub struct PageRevision {
     pub blocks: Json<Vec<Block>>,
     /// What everything else is made of.
     pub source: Option<String>,
-    /// The keys of the pictures in those blocks.
+    /// The keys of the pictures in those blocks, or in HTML.
     pub pictures: Json<Vec<String>>,
     /// Some of it was written after its nano had read something from outside.
     #[default]

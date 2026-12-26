@@ -3,6 +3,7 @@ import { useId } from 'react';
 import type { ReactNode } from 'react';
 
 import CodeText from '@/components/CodeText';
+import LibrariesSwitch from '@/components/settings/LibrariesSwitch';
 import type { SharedProps } from '@/lib/types';
 
 const GUIDE = 'https://github.com/timborovkov/nanocrew/blob/main/docs/telemetry.md';
@@ -24,10 +25,13 @@ interface Props {
     errorsTo: string | null;
     /** The host that gets what models are asked and answer. */
     tracesTo: string | null;
+    /** Whether artifacts may load libraries and fonts from other sites. */
+    loadsLibraries: boolean;
 }
 
 /** What this install sends about itself, and to whom. */
-export default function Privacy({ usageOff, report, reportedDay, errorsTo, tracesTo }: Props) {
+export default function Privacy(props: Props) {
+    const { usageOff, report, reportedDay, errorsTo, tracesTo, loadsLibraries } = props;
     const { runsInstall } = usePage<SharedProps>().props;
 
     return (
@@ -85,6 +89,14 @@ export default function Privacy({ usageOff, report, reportedDay, errorsTo, trace
                     </p>
                 )}
                 {report && !usageOff && <Report report={report} lastDay={reportedDay} />}
+            </Part>
+            <Part title="Artifacts">
+                <p>
+                    {loadsLibraries
+                        ? 'Slides, games and other HTML that nanos make can load libraries and fonts from a few well-known sites, such as cdnjs and Google Fonts. A site that’s used sees the IP address of whoever opens it.'
+                        : 'Slides, games and other HTML that nanos make load nothing from other sites.'}
+                </p>
+                {runsInstall && <LibrariesSwitch isOn={loadsLibraries} />}
             </Part>
             <p className="text-body">
                 <a

@@ -1,4 +1,5 @@
 pub mod approval_rule;
+pub mod artifact_setting;
 pub mod awaited_command;
 mod backup;
 pub mod block;
@@ -51,6 +52,7 @@ pub mod voice_choice;
 pub mod words;
 
 pub use approval_rule::{ApprovalMode, ApprovalRule, ApprovalRulePolicy, Effect, RuleKind};
+pub use artifact_setting::ArtifactSetting;
 pub use awaited_command::AwaitedCommand;
 pub use backup::{BackupRun, BackupSchedule, BackupStatus, NanoFiles};
 pub use block::{Block, BlockKind, Card, ChartKind, Checked, NewBlock, PictureSource, Series, Tone};
