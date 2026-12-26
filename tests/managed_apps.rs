@@ -243,6 +243,29 @@ async fn it_is_off_and_private_until_someone_says_otherwise(app: Application) ->
 }
 
 #[laravel::test(app = at_home)]
+async fn a_personal_key_is_told_apart_from_a_wrong_one(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let broker = Broker::open(&app).await;
+    let refusal = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    broker.0.change().instead = vec![("/toolkits?limit=1".to_owned(), refusal.to_owned())];
+
+    for (key, says) in [
+        ("ck_a-personal-one", "starts with “ak_”"),
+        ("ak_a-wrong-one", "Copy a project’s API key there again"),
+    ] {
+        app.put("/settings/composio")
+            .acting_as(&owner)
+            .json(json!({ "key": key, "shared": false }))
+            .await
+            .assert_invalid_messages(&[("key", says)]);
+    }
+
+    assert_eq!(ComposioSetting::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
 async fn its_key_goes_to_no_address_someone_typed(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let broker = Broker::open(&app).await;

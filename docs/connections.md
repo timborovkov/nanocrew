@@ -48,7 +48,7 @@ It's not private like the rest. Composio is in between:
 - It sees everything your nanos send to the app and get from it, and may keep that for up to a year.
 - It learns the address of your server. Nanocrew doesn't tell it who you are, but the app's sign-in may.
 
-To turn it on, make an account and a project there. In Settings, under Apps, pick Composio and enter the project's API key. It's stored encrypted and never shown again. Choose there whether others on the server may use it too. They sign in with their own accounts, and what they use counts towards your plan at Composio.
+To turn it on, make an account there and open [your project's API keys](https://dashboard.composio.dev/~/project/settings/api-keys). If you land on Composio Connect, switch to Platform and open Settings, then API Keys. Copy the key that starts with `ak_`. The one under Connect starts with `ck_`, is only for your own apps and doesn't work here. Then, in Nanocrew's Settings, under Apps, pick Composio and enter it. The project's key is stored encrypted and never shown again. Choose there whether others on the server may use it too. They sign in with their own accounts, and what they use counts towards your plan at Composio.
 
 If you remove a connection, or turn all of it off, Nanocrew tells Composio to end the sign-in at the app and forget it.
 
