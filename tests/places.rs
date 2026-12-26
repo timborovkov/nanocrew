@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use app::actions::places;
+use app::config::services::SandboxConfig;
 use app::models::{Computer, ComputerPlace, Nano, Place, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -368,7 +369,7 @@ async fn a_test_uses_a_computer_and_leaves_none(app: Application) -> laravel::Re
 
 #[laravel::test]
 async fn a_restart_keeps_the_choice_and_an_unreadable_key_says_so(_app: Application) -> laravel::Result<()> {
-    let config = app::config::services::SandboxConfig {
+    let config = SandboxConfig {
         image: "debian:trixie-slim".to_owned(),
         network: "none".to_owned(),
         memory: "128m".to_owned(),
@@ -404,9 +405,14 @@ async fn a_restart_keeps_the_choice_and_an_unreadable_key_says_so(_app: Applicat
 }
 
 #[laravel::test]
-#[ignore = "needs Docker"]
+#[ignore = "needs Docker and the computer's image"]
 async fn a_test_on_this_server_runs_a_real_container(_app: Application) -> laravel::Result<()> {
-    let sandbox = laravel::resolve::<Sandbox>().await?;
+    let config = laravel::config().section::<SandboxConfig>().clone();
+    let sandbox = Sandbox::docker(SandboxConfig {
+        image: std::env::var("TEST_COMPUTER_IMAGE").unwrap_or_else(|_| "nanocrew-desktop".to_owned()),
+        ..SandboxConfig::clone(&config)
+    })
+    .recorded();
 
     sandbox.check(Place::Local).await?;
     sandbox.try_out(Place::Local).await?;

@@ -1213,7 +1213,8 @@ async fn reset(install: &Install, nano: &Nano) -> laravel::Result<()> {
     install
         .app
         .scope(async || {
-            let sandbox = laravel::resolve::<Sandbox>().await?;
+            // It writes down computers like a real one, and that's all a backup goes by...
+            let sandbox = Sandbox::fake();
             computers::reset(nano, &sandbox).await?;
             sandbox.start(&nano.sandbox).await
         })
