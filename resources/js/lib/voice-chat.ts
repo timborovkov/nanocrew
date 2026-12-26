@@ -123,14 +123,16 @@ export function currentVoiceChat(): VoiceChat | undefined {
     return current;
 }
 
+function subscribe(listener: () => void): () => void {
+    listeners.add(listener);
+
+    return () => void listeners.delete(listener);
+}
+
 /** The voice chat in this chat. */
 export function useVoiceChat(chat: string): VoiceChat | undefined {
     return useSyncExternalStore(
-        (listener) => {
-            listeners.add(listener);
-
-            return () => void listeners.delete(listener);
-        },
+        subscribe,
         () => (current?.chat === chat ? current : undefined),
         () => undefined,
     );

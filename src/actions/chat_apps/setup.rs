@@ -8,11 +8,22 @@ use crate::models::{ChatAccount, ChatApp, ChatCode, ChatKind, ChatOutgoing, User
 use crate::services::chat_apps::{Api, Keys, Refusal};
 use crate::services::feed::Feed;
 
-const UNREADABLE: &str = "The saved tokens can’t be read any more. Paste them again.";
+pub(super) const UNREADABLE: &str = "The saved tokens can’t be read any more. Paste them again.";
 pub const TURNED_OFF: &str = "Socket Mode is turned off in the Slack app. Turn it on there.";
 
-/// How long to leave Slack alone when something is wrong that only a person can fix.
+/// How long to leave a chat app alone when something is wrong that only a person can fix.
 pub const PAUSE: SignedDuration = SignedDuration::from_mins(1);
+
+pub(super) async fn wait(app: &ChatApp, time: SignedDuration) -> laravel::Result<()> {
+    ChatApp::query()
+        .filter(ChatApp::id.eq(app.id))
+        .filter(ChatApp::encrypted_tokens.eq(app.encrypted_tokens.clone()))
+        .update()
+        .listen_after(Some(laravel::now().timestamp() + time))
+        .await?;
+
+    Ok(())
+}
 
 pub async fn current(kind: ChatKind) -> laravel::Result<Option<ChatApp>> {
     ChatApp::query().filter(ChatApp::kind.eq(kind)).first().await

@@ -9,7 +9,7 @@ use app::ai::NanoAgent;
 use app::models::{AwaitedCommand, ModelConnection, Nano, Run, RunStatus, Trigger, Upload, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{owner, space_of};
+use app::testing::{owner, settle, space_of};
 use futures_util::StreamExt;
 use laravel::ai::{Agent, Reply};
 use laravel::db;
@@ -21,20 +21,6 @@ use serde_json::{Value, json};
 
 #[path = "support/reads.rs"]
 mod reads;
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
-}
 
 async fn nano() -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;

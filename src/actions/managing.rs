@@ -542,7 +542,7 @@ fn read(wanted: Wanted) -> Result<Wanted, String> {
     if let Some(color) = &wanted.color
         && !is_color(color)
     {
-        return Err(format!("A color looks like {COLOR}."));
+        return Err(format!("A colour looks like {COLOR}."));
     }
 
     if let Some(picture) = &wanted.picture

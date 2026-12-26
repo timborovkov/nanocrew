@@ -7,9 +7,8 @@ use app::ai::chosen_model::server_model;
 use app::config::ai::reason_without_model;
 use app::models::{ModelConnection, Nano, Provider, User};
 use app::services::addresses;
-use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::owner;
+use app::testing::{owner, settle};
 use laravel::db;
 use laravel::http::client;
 use laravel::model::update;
@@ -118,20 +117,6 @@ async fn say(app: &Application, user: &User, nano: &Nano, message: &str) -> lara
     let chat = serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?;
 
     Ok(chat["error"].as_str().map(str::to_owned))
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 async fn only_connection() -> laravel::Result<ModelConnection> {

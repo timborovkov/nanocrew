@@ -17,7 +17,7 @@ use crate::services::feed::Feed;
 use crate::services::runner::{Runner, Worker};
 use crate::services::sandbox::{Desktop, FromPage, Sandbox, ScreenOf};
 
-/// How long someone can watch in one go. A machine on Railway can't sleep meanwhile.
+/// How long someone can watch in one go. A remote machine can't sleep meanwhile.
 const WATCH_FOR: Duration = Duration::from_mins(10);
 /// How long someone keeps control without doing anything. Their nano waits meanwhile.
 const IDLE_FOR: Duration = Duration::from_mins(15);

@@ -1,14 +1,11 @@
 //! What a nano keeps at until it's done.
 
-use std::time::Duration;
-
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, goals, nanos, runs};
 use app::ai::NanoAgent;
 use app::models::{Goal, GoalStatus, ModelConnection, Nano, PushMessage, Run, RunStatus, SpaceMember, Trigger, User};
-use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::join;
+use app::testing::{join, settle};
 use laravel::ai::{Agent, Reply};
 use laravel::db;
 use laravel::http::client;
@@ -18,20 +15,6 @@ use serde_json::Value;
 
 const TEXT: &str = "Move the shop to the new host";
 const WORK: &str = "echo moved";
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6_000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
-}
 
 async fn nano() -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;

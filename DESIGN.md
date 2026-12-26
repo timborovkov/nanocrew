@@ -167,8 +167,6 @@ Cards in columns, for things that move from one state to the next.
 - **One filter is in the bar,** the one people use most, beside the search. The rest is in a menu with three dots.
 - To add one, write in the column itself. Drag a card to move it, with a finger after a long press. A menu on each card moves it too, for the keyboard. Either way it's there at once, and a message at the bottom offers to undo it for ten seconds.
 
-`lists/RecordBoard.tsx` is older and still has a box round each column. Don't copy it.
-
 ## Layouts
 
 From 768 px, every page lies on a sheet with round corners, on the grey ground of the sidebar. On a phone it fills the screen. The bar of a chat has no line under it, because what scrolls there fades out.
@@ -227,7 +225,7 @@ This comes from a screen that had all of it and was thrown away.
 - **A line round everything.** If all things have a border, none stands out. Start without, and add one where two things run into each other.
 - **Five columns squeezed next to each other.** At 200 px, titles break after two words. Show fewer, let them scroll, or make it a list.
 - **Form fields as a toolbar.** Five dropdowns above a list look like work to do. Show the one filter people use, and put the rest in a menu.
-- **A filled accent where nothing is the main action.** Black says "press this". A label, a chosen tab or a count isn't something to press. The filled `Badge` for new tools in `connections/ServerTools.tsx` still breaks this, so don't copy it.
+- **A filled accent where nothing is the main action.** Black says "press this". A label, a chosen tab or a count isn't something to press.
 - **Pictures with made-up filler.** "Task 1, Task 2, Lorem ipsum" hides what breaks. Try a screen with real sentences, a long title, a name with an accent, nothing at all, and more than fits. Use the same for pictures in the docs and in a pull request.
 
 ## Before you're done

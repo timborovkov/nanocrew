@@ -29,7 +29,7 @@ pub const ROUTE: &str = "/calls/incoming";
 pub const CODE_ROUTE: &str = "/calls/incoming/code";
 
 /// After this many wrong codes in a row, only a new code helps. One in a million is right.
-pub const MOST_WRONG: u32 = 20;
+const MOST_WRONG: u32 = 20;
 /// How often someone can try in one call.
 const TRIES: u32 = 3;
 /// How long Twilio may take to open the line.
@@ -209,9 +209,10 @@ async fn connect(sid: &str, link: &CallLink, line: &Url) -> laravel::Result<Stri
         None => None,
     };
     let (Some(nano), Some(setting), Some(user)) = (nano, setting(person).await?, User::find(person.id()).await?) else {
-        return Ok(
-            Answer::Say("There's nobody to answer. Pick a nano in Nanocrew's settings, under Calls. Goodbye.").twiml(),
-        );
+        return Ok(Answer::Say(
+            "There's nobody to answer. Pick a nano in Nanocrew's settings, under Apps > Calls. Goodbye.",
+        )
+        .twiml());
     };
 
     if spaces::role(person, nano.space_id).await?.is_none() {

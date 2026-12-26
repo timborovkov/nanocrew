@@ -15,7 +15,7 @@ export interface Speaker {
     close: () => void;
 }
 
-export interface Heard {
+interface Heard {
     item: string;
     ms: number;
 }

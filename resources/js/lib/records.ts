@@ -33,13 +33,13 @@ export interface ListRecord {
 
 export type Can = 'add' | 'change' | 'delete';
 
-export interface Figure {
+interface Figure {
     label: string;
     value: number | null;
     currency: string | null;
 }
 
-export interface Breakdown extends Pick<Chart, 'chart' | 'labels' | 'series'> {
+interface Breakdown extends Pick<Chart, 'chart' | 'labels' | 'series'> {
     currency: string | null;
     /** Whether the labels are months, such as 2026-03. */
     months: boolean;
@@ -79,7 +79,7 @@ export interface PageLists {
 export const RECORD_PROPS = ['views'];
 
 /** What someone is looking for, by block. The server reads it from the page's address. */
-export type Looks = Record<string, { find?: string; most?: number }>;
+type Looks = Record<string, { find?: string; most?: number }>;
 
 /** Read what the address says now. Anyone can write anything there. */
 export function readLooks(url: string): Looks {
@@ -117,7 +117,7 @@ export function shownValue(field: ListField, value: string | undefined): string 
     }
 }
 
-export function money(value: number, currency: string | null): string {
+function money(value: number, currency: string | null): string {
     return currency
         ? value.toLocaleString([], { style: 'currency', currency })
         : value.toLocaleString();
@@ -210,7 +210,7 @@ function monthName(month: string): string {
     });
 }
 
-export interface Column {
+interface Column {
     /** Nothing for records without a choice. */
     choice: string;
     records: ListRecord[];

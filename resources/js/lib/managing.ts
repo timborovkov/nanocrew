@@ -16,7 +16,7 @@ const PARTS: Record<NanoChange['parts'][number]['what'], string> = {
     role: 'Role',
     instructions: 'Instructions',
     introduction: 'How other nanos see it',
-    color: 'Color',
+    color: 'Colour',
     picture: 'Picture',
     model: 'Model',
 };
@@ -25,11 +25,6 @@ export interface NanoDeed {
     /** The nano it was done to. */
     id: number;
     text: string;
-}
-
-/** Whether a tool makes another nano, or does something to one. */
-export function managesNanos(tool: string): boolean {
-    return tool in DEEDS;
 }
 
 /** What a call did to another nano, once it's done. */

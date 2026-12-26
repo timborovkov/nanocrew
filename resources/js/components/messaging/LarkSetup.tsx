@@ -1,17 +1,16 @@
-import { router, useForm } from '@inertiajs/react';
+import { useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
 import Choice from '@/components/Choice';
-import ConfirmButton from '@/components/ConfirmButton';
 import { SecretField } from '@/components/connections/SecretFields';
 import CopyLine from '@/components/CopyLine';
 import Field from '@/components/Field';
 import OutLink from '@/components/messaging/OutLink';
+import SetupButtons from '@/components/messaging/SetupButtons';
 import TextField from '@/components/messaging/TextField';
 import type { ChatApp } from '@/components/messaging/types';
-import { Button } from '@/components/ui/button';
-import { ifOffline, inBackground } from '@/lib/saves';
+import { ifOffline } from '@/lib/saves';
 
 const URL = '/settings/messaging/apps/lark';
 
@@ -100,33 +99,16 @@ export default function LarkSetup({ app }: { app: ChatApp | null }) {
                     error={errors.app_secret ?? offline}
                     onChange={(secret) => setData('app_secret', secret)}
                 />
-                <div className="flex flex-wrap gap-2">
-                    <Button
-                        type="submit"
-                        variant={app ? 'outline' : 'default'}
-                        disabled={processing}
-                    >
-                        Save
-                    </Button>
-                    {app && (
-                        <ConfirmButton
-                            label="Remove Lark"
-                            title="Remove Lark?"
-                            action="Remove Lark"
-                            disabled={processing}
-                            onConfirm={() =>
-                                router.delete(URL, {
-                                    ...inBackground,
-                                    ...ifOffline(setOffline),
-                                    onStart: () => setOffline(undefined),
-                                })
-                            }
-                        >
-                            Nobody on this install can write to their nanos from there any more. The
-                            app itself stays in your company until you delete it there.
-                        </ConfirmButton>
-                    )}
-                </div>
+                <SetupButtons
+                    url={URL}
+                    isSetUp={app !== null}
+                    processing={processing}
+                    remove="Remove Lark"
+                    onProblem={setOffline}
+                >
+                    Nobody on this install can write to their nanos from there any more. The app
+                    itself stays in your company until you delete it there.
+                </SetupButtons>
             </form>
         </>
     );

@@ -123,20 +123,7 @@ pub async fn show(
     let finished = match managed_apps::finish(&session, user.id, &returned.state).await? {
         Ok(finished) => finished,
         Err(Failed { problem, purpose }) => {
-            inertia::flash("problem", problem)?;
-
-            let page = pages::not_added(purpose.as_ref());
-
-            // So a second try starts with the same choice...
-            if let Some(Purpose::Add {
-                nano_ids: Some(nano_ids),
-                ..
-            }) = purpose
-            {
-                inertia::flash("nano_ids", nano_ids)?;
-            }
-
-            return Ok(page.into_response());
+            return pages::not_added_with_problem(problem, purpose);
         }
     };
 

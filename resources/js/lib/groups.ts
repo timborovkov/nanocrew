@@ -131,7 +131,7 @@ function some(wanted: number[], members: Seated[]): Seated[] {
 }
 
 /** The nanos someone wants to add to a group and take out of it. */
-export interface Reseating {
+interface Reseating {
     join: number[];
     leave: number[];
 }

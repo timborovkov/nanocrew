@@ -986,9 +986,7 @@ mod tests {
     /// Read something made to take long, in no more than this many steps.
     fn read_large(document: &Value, limit: usize) -> Result<Description, &'static str> {
         let text = document.to_string();
-        let start = std::time::Instant::now();
         let (read, taken) = steps_of(|| read(&text, None));
-        println!("{} bytes took {taken} steps and {:?}", text.len(), start.elapsed());
         assert!(taken <= limit, "{taken} steps");
 
         read

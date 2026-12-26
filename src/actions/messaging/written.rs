@@ -1,8 +1,23 @@
 use super::answers::Answer;
-use super::{connect_address, page_address};
+use super::{approval_address, connect_address, page_address};
 use crate::actions::pages::in_one_line;
-use crate::models::Nano;
+use crate::models::{Nano, Run, User};
 use crate::services::hidden::reveal;
+
+/// Tell someone their nano waits for an answer that can only be given in the app.
+pub async fn ask_in_app(run: &Run, nano: &Nano) -> laravel::Result<String> {
+    let is_private = User::find_or_fail(run.user_id).await?.private_notifications;
+    let name = if is_private {
+        "A nano".to_owned()
+    } else {
+        escaped(&nano.name)
+    };
+
+    Ok(format!(
+        "{name} needs your answer before it can go on. You can only give it in the app:\n\n{}",
+        link(&approval_address(run))
+    ))
+}
 
 /// An answer in Markdown, with a link to whatever can't be shown outside the app.
 pub fn answer(answer: &Answer, nano: &Nano, chat: &str, max_chars: usize) -> String {

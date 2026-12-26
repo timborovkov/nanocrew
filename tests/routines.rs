@@ -9,7 +9,7 @@ use app::models::{
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::owner;
+use app::testing::{owner, settle};
 use base64::prelude::{BASE64_STANDARD, Engine};
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::ai::{Agent, Reply};
@@ -25,20 +25,6 @@ const FRIDAY: &str = "2027-01-08T08:00:00Z";
 
 fn at(time: &str) -> Timestamp {
     time.parse().expect("a time")
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 /// A nano in Copenhagen on a Friday morning. It may do everything without asking if it's trusted.
