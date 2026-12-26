@@ -176,6 +176,15 @@ impl Session {
         self.token.as_deref()
     }
 
+    /// Close it again if this tool says the key is wrong. Whatever else goes wrong says nothing about that.
+    pub async fn with_key_checked(self, tool: &str) -> Result<Self, Failure> {
+        match tokio::time::timeout(CONNECT_TIMEOUT, self.call(tool, JsonObject::new())).await {
+            Ok(Err(Failure::NeedsSignIn)) => Err(Failure::NeedsSignIn),
+            Ok(Ok(returned)) if turns_key_down(&returned.text) => Err(Failure::NeedsSignIn),
+            _ => Ok(self),
+        }
+    }
+
     pub async fn call(&self, tool: &str, arguments: JsonObject) -> Result<Returned, Failure> {
         let (running, meter) = match &self.way {
             Way::Mcp(running, meter) => (running, meter),
@@ -345,6 +354,15 @@ fn read_chain(error: &(dyn Error + 'static)) -> Failure {
     }
 
     Failure::Unreachable
+}
+
+/// Whether a tool's answer is that it doesn't know the key, in the way Treg says it.
+fn turns_key_down(text: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(text).is_ok_and(|answer| {
+        answer["error"]
+            .as_str()
+            .is_some_and(|error| error.starts_with("not signed in"))
+    })
 }
 
 /// A status without a challenge comes back as text that starts with it, such as `HTTP 401`.

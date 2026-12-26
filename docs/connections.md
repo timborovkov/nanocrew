@@ -88,6 +88,10 @@ A token is for the repositories of one account or organization, and an organizat
 - A nano that works for another one only gets it if that one may use the connection too.
 - Read [what else can use it](security.md#tools-that-are-signed-in).
 
+### Treg
+
+You sign in to Treg with your account. If you'd rather use an API key of your team there, choose “Use an API key instead”. Nanocrew checks it by asking for your balance, which is free.
+
 ## Hosting
 
 With Railway, Render or DigitalOcean connected, a nano can start servers you pay for, and change or delete what's live. So their tools ask you every time, in every mode, until you set one to “Always allow”. Only Railway's tools that just look go by your usual rules.
