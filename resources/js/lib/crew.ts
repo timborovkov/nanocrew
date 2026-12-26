@@ -24,7 +24,7 @@ export function hasMany({ crew, groups, archived }: Crew): boolean {
 }
 
 /**
- * What the sidebar lists: the pinned ones first, in the order they were pinned. With a query, only
+ * What the sidebar lists: the pinned ones first, in the order people put them. With a query, only
  * those that have all of its words in a name or a role, and the ones it names itself first.
  */
 export function listCrew({ crew, groups, archived }: Crew, query: string): Found {
@@ -70,6 +70,37 @@ export function withPin({ crew, groups }: Omit<Crew, 'archived'>, chat: Listed, 
     return chat.kind === 'nano'
         ? { crew: change(crew, chat.nano.id), groups }
         : { crew, groups: change(groups, chat.group.id) };
+}
+
+/** The lists with a pinned chat right behind another one, or first. */
+export function withPlace(
+    { crew, groups }: Omit<Crew, 'archived'>,
+    path: string,
+    after: string | null,
+) {
+    const { chats } = listCrew({ crew, groups, archived: [] }, '');
+    const paths = chats.filter((chat) => pinnedOf(chat) !== null).map((chat) => chat.path);
+    const others = paths.filter((other) => other !== path);
+
+    // One of them was unpinned meanwhile...
+    if (others.length === paths.length || (after !== null && !others.includes(after))) {
+        return { crew, groups };
+    }
+
+    const order = others.toSpliced(after === null ? 0 : others.indexOf(after) + 1, 0, path);
+    const change = <T extends Member | ListedGroup>(all: T[], kind: string) =>
+        all.map((one) =>
+            one.pinned === null ? one : { ...one, pinned: order.indexOf(`/${kind}/${one.id}`) + 1 },
+        );
+
+    return { crew: change(crew, 'nanos'), groups: change(groups, 'groups') };
+}
+
+/** How the server gets to know what a pin goes behind. */
+export function placeBehind(after: string | null): Record<string, number> {
+    const [, kind, id] = after?.split('/') ?? [];
+
+    return kind ? { [kind === 'nanos' ? 'after_nano' : 'after_group']: Number(id) } : {};
 }
 
 function place(chat: Listed): number {

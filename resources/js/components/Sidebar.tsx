@@ -1,11 +1,14 @@
 import { Link, router, usePage } from '@inertiajs/react';
 import {
     ArchiveRestoreIcon,
+    ArrowDownIcon,
+    ArrowUpIcon,
     BotIcon,
     ChevronRightIcon,
     CircleCheckBigIcon,
     ImportIcon,
     PinIcon,
+    PinOffIcon,
     PlugIcon,
     PlusIcon,
     SearchIcon,
@@ -13,7 +16,7 @@ import {
     UsersIcon,
 } from 'lucide-react';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
-import type { KeyboardEvent, ReactNode, RefObject } from 'react';
+import type { KeyboardEvent, PointerEvent, ReactNode, RefObject } from 'react';
 
 import AccountMenu from '@/components/AccountMenu';
 import Face from '@/components/Face';
@@ -32,12 +35,14 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import SetupList from '@/components/welcome/SetupList';
-import { hasMany, listCrew, nameOf, pinnedOf, withPin } from '@/lib/crew';
+import { hasMany, listCrew, nameOf, pinnedOf, placeBehind, withPin, withPlace } from '@/lib/crew';
 import type { Listed } from '@/lib/crew';
 import { useSidebarFolded } from '@/lib/folding';
+import { neighbour } from '@/lib/order';
 import { inBackground, inTurn, orSay } from '@/lib/saves';
 import { shortTime } from '@/lib/time';
 import type { Archived, SharedProps, Status } from '@/lib/types';
+import { useListDrag } from '@/lib/use-list-drag';
 import { cn } from '@/lib/utils';
 
 const iconLink = cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'text-muted-foreground');
@@ -132,12 +137,15 @@ export default function Sidebar({ path, className }: Props) {
 /** The nanos and groups of a space, with a field to find one once there are many. */
 function Chats({ path }: { path: string }) {
     const { crew, groups, archived } = usePage<SharedProps>().props;
-    const list = useRef<HTMLUListElement>(null);
     const [query, setQuery] = useState('');
     const [problem, setProblem] = useState<string>();
     const isSearching = query.trim() !== '';
     const found = listCrew({ crew, groups, archived }, query);
-    const lastPinned = found.chats.findLastIndex((chat) => pinnedOf(chat) !== null);
+    // What a search finds has an order of its own...
+    const pinned = isSearching ? [] : found.chats.filter((chat) => pinnedOf(chat) !== null);
+    const { list, dragged, grab, lineAt } = useListDrag<HTMLUListElement>((path, after) =>
+        movePin(path, after, setProblem),
+    );
     const clear = () => setQuery('');
 
     function press(event: KeyboardEvent) {
@@ -190,12 +198,27 @@ function Chats({ path }: { path: string }) {
                 {found.chats.map((chat, index) => (
                     <li
                         key={chat.path}
-                        className={cn('group/row relative', {
-                            'mb-3': index === lastPinned && !isSearching,
+                        data-id={index < pinned.length ? chat.path : undefined}
+                        className={cn('group/row relative', lineAt(index, pinned.length), {
+                            'mb-3': index === pinned.length - 1,
+                            'opacity-50': chat.path === dragged,
                         })}
                     >
-                        <Row chat={chat} selected={path === chat.path} onOpen={clear} />
-                        <PinButton chat={chat} onProblem={setProblem} />
+                        <Row
+                            chat={chat}
+                            selected={path === chat.path}
+                            onOpen={clear}
+                            onGrab={
+                                index < pinned.length
+                                    ? (event) => grab(event, chat.path)
+                                    : undefined
+                            }
+                        />
+                        <PinButton
+                            chat={chat}
+                            pinned={pinned.map((other) => other.path)}
+                            onProblem={setProblem}
+                        />
                     </li>
                 ))}
                 {crew.length === 0 && !isSearching && (
@@ -221,36 +244,96 @@ function Chats({ path }: { path: string }) {
     );
 }
 
-/** Under the time of a row. What's pinned always shows it, and the others once they're pointed at. */
-function PinButton({ chat, onProblem }: { chat: Listed; onProblem: (problem?: string) => void }) {
+type Say = (problem?: string) => void;
+
+function togglePin(chat: Listed, onProblem: Say) {
     const isPinned = pinnedOf(chat) !== null;
 
-    function toggle() {
-        onProblem(undefined);
-        inTurn((done) =>
-            router.visit(`${chat.path}/pin`, {
-                ...inBackground,
-                method: isPinned ? 'delete' : 'post',
-                only: ['crew', 'groups'],
-                optimistic: (props) => withPin(props as unknown as SharedProps, chat, !isPinned),
-                ...orSay(onProblem),
-                onFinish: done,
-            }),
+    onProblem(undefined);
+    inTurn((done) =>
+        router.visit(`${chat.path}/pin`, {
+            ...inBackground,
+            method: isPinned ? 'delete' : 'post',
+            only: ['crew', 'groups'],
+            optimistic: (props) => withPin(props as unknown as SharedProps, chat, !isPinned),
+            ...orSay(onProblem),
+            onFinish: done,
+        }),
+    );
+}
+
+function movePin(path: string, after: string | null, onProblem: Say) {
+    onProblem(undefined);
+    inTurn((done) =>
+        router.visit(`${path}/pin/place`, {
+            ...inBackground,
+            method: 'put',
+            data: placeBehind(after),
+            only: ['crew', 'groups'],
+            optimistic: (props) => withPlace(props as unknown as SharedProps, path, after),
+            ...orSay(onProblem),
+            onFinish: done,
+        }),
+    );
+}
+
+const pinButton =
+    'absolute right-1 bottom-1 grid size-7 place-items-center rounded-lg text-muted-foreground outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:right-0 pointer-coarse:bottom-0 pointer-coarse:size-10';
+
+interface PinButtonProps {
+    chat: Listed;
+    /** The paths of all that can be put in order, from the top. */
+    pinned: string[];
+    onProblem: Say;
+}
+
+/**
+ * Under the time of a row. What's pinned always shows it, and the others once they're pointed at.
+ * With several pins it opens a menu that moves them too, for the keyboard.
+ */
+function PinButton({ chat, pinned, onProblem }: PinButtonProps) {
+    const isPinned = pinnedOf(chat) !== null;
+
+    if (pinned.length < 2 || !pinned.includes(chat.path)) {
+        return (
+            <button
+                type="button"
+                aria-label={`${isPinned ? 'Unpin' : 'Pin'} ${nameOf(chat)}`}
+                className={cn(
+                    pinButton,
+                    !isPinned && 'opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-60',
+                )}
+                onClick={() => togglePin(chat, onProblem)}
+            >
+                <PinIcon className={cn('size-3.5', isPinned && 'fill-current')} />
+            </button>
         );
     }
 
+    const up = neighbour(pinned, chat.path, 'up');
+    const down = neighbour(pinned, chat.path, 'down');
+
     return (
-        <button
-            type="button"
-            aria-label={`${isPinned ? 'Unpin' : 'Pin'} ${nameOf(chat)}`}
-            className={cn(
-                'absolute right-1 bottom-1 grid size-7 place-items-center rounded-lg text-muted-foreground outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:right-0 pointer-coarse:bottom-0 pointer-coarse:size-10',
-                !isPinned && 'opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-60',
-            )}
-            onClick={toggle}
-        >
-            <PinIcon className={cn('size-3.5', isPinned && 'fill-current')} />
-        </button>
+        <DropdownMenu>
+            <DropdownMenuTrigger aria-label={`Move or unpin ${nameOf(chat)}`} className={pinButton}>
+                <PinIcon className="size-3.5 fill-current" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-40">
+                {up !== undefined && (
+                    <DropdownMenuItem onClick={() => movePin(chat.path, up, onProblem)}>
+                        <ArrowUpIcon /> Move up
+                    </DropdownMenuItem>
+                )}
+                {down !== undefined && (
+                    <DropdownMenuItem onClick={() => movePin(chat.path, down, onProblem)}>
+                        <ArrowDownIcon /> Move down
+                    </DropdownMenuItem>
+                )}
+                <DropdownMenuItem onClick={() => togglePin(chat, onProblem)}>
+                    <PinOffIcon /> Unpin
+                </DropdownMenuItem>
+            </DropdownMenuContent>
+        </DropdownMenu>
     );
 }
 
@@ -361,9 +444,11 @@ interface RowProps {
     chat: Listed;
     selected: boolean;
     onOpen: () => void;
+    /** Only for a row that people can move. */
+    onGrab?: (event: PointerEvent) => void;
 }
 
-function Row({ chat, selected, onOpen }: RowProps) {
+function Row({ chat, selected, onOpen, onGrab }: RowProps) {
     if (chat.kind === 'group') {
         const { group } = chat;
 
@@ -373,6 +458,7 @@ function Row({ chat, selected, onOpen }: RowProps) {
                 selected={selected}
                 pinned={group.pinned !== null}
                 onOpen={onOpen}
+                onGrab={onGrab}
                 face={<GroupFace members={group.members} busy={group.working} />}
                 name={group.name}
                 at={group.at}
@@ -390,6 +476,7 @@ function Row({ chat, selected, onOpen }: RowProps) {
             selected={selected}
             pinned={nano.pinned !== null}
             onOpen={onOpen}
+            onGrab={onGrab}
             face={<Face nano={nano} className="size-10" busy={nano.status === 'working'} />}
             name={nano.name}
             at={nano.at}
@@ -404,6 +491,7 @@ interface RowLinkProps {
     selected: boolean;
     pinned: boolean;
     onOpen: () => void;
+    onGrab?: (event: PointerEvent) => void;
     face: ReactNode;
     name: string;
     at: string | null;
@@ -412,14 +500,20 @@ interface RowLinkProps {
 }
 
 function RowLink(props: RowLinkProps) {
-    const { href, selected, pinned, onOpen, face, name, at, status, preview } = props;
+    const { href, selected, pinned, onOpen, onGrab, face, name, at, status, preview } = props;
 
     return (
         <Link
             href={href}
             onStart={onOpen}
             aria-current={selected ? 'page' : undefined}
-            className="flex items-center gap-3 rounded-xl px-2.5 py-2 outline-none not-aria-[current=page]:hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
+            // The browser would drag its address instead...
+            draggable={onGrab ? false : undefined}
+            onPointerDown={onGrab}
+            className={cn(
+                'flex items-center gap-3 rounded-xl px-2.5 py-2 outline-none not-aria-[current=page]:hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-ring',
+                onGrab && 'select-none [-webkit-touch-callout:none]',
+            )}
         >
             {face}
             <span className="min-w-0 flex-1">

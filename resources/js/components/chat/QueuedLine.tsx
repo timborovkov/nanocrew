@@ -18,7 +18,8 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { deleteQueued, filesOf, moveQueued, neighbour, sendQueued } from '@/lib/queue';
+import { deleteQueued, filesOf, moveQueued, sendQueued } from '@/lib/queue';
+import { neighbour } from '@/lib/order';
 import type { QueuedMessage } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
@@ -26,7 +27,7 @@ interface Props {
     message: QueuedMessage;
     messages: QueuedMessage[];
     isDragged: boolean;
-    onGrab: (event: PointerEvent, id: number) => void;
+    onGrab: (event: PointerEvent) => void;
     onEdit: () => void;
     onDeleted: () => void;
     onSent: () => void;
@@ -47,8 +48,9 @@ export default function QueuedLine({
     const { id, text } = message;
     const files = filesOf(message);
     const words = useId();
-    const up = neighbour(messages, id, 'up');
-    const down = neighbour(messages, id, 'down');
+    const ids = messages.map((other) => other.id);
+    const up = neighbour(ids, id, 'up');
+    const down = neighbour(ids, id, 'down');
 
     return (
         <div
@@ -57,7 +59,7 @@ export default function QueuedLine({
                 messages.length > 1 && 'cursor-grab',
                 isDragged && 'opacity-50',
             )}
-            onPointerDown={(event) => onGrab(event, id)}
+            onPointerDown={onGrab}
         >
             <div
                 id={words}
