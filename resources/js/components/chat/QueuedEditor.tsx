@@ -1,13 +1,17 @@
 import { PaperclipIcon } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 
+import QuoteLine from '@/components/chat/QuoteLine';
 import { Button } from '@/components/ui/button';
 import { MAX_TEXT } from '@/lib/message';
 import { changeQueued, filesOf } from '@/lib/queue';
+import { idsOf, namesIn } from '@/lib/replies';
 import type { QueuedMessage } from '@/lib/types';
 
 interface Props {
     message: QueuedMessage;
+    /** What the nano is called. */
+    who: string;
     text: string;
     /** Whether it was sent or deleted meanwhile, so it's too late for a change. */
     isGone: boolean;
@@ -23,6 +27,7 @@ interface Props {
 /** Where a queued message is changed. Its files stay with it. */
 export default function QueuedEditor({
     message,
+    who,
     text,
     isGone,
     focuses,
@@ -33,6 +38,11 @@ export default function QueuedEditor({
 }: Props) {
     const box = useRef<HTMLTextAreaElement>(null);
     const files = filesOf(message);
+    const ids = idsOf(message.replies);
+    const names = namesIn(
+        message.replies.map(({ original }) => original),
+        who,
+    );
     const isEmpty = text.trim() === '' && !files;
 
     useEffect(() => {
@@ -59,6 +69,13 @@ export default function QueuedEditor({
                 save();
             }}
         >
+            {message.replies.length > 0 && (
+                <div className="space-y-1.5 px-1.5 pt-0.5 pb-2">
+                    {message.replies.map((quote, index) => (
+                        <QuoteLine key={ids[index]} quote={quote} nano={who} name={names[index]} />
+                    ))}
+                </div>
+            )}
             <textarea
                 ref={box}
                 aria-label="Queued message"

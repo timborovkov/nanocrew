@@ -7,7 +7,7 @@ const queued = (id: number, ...files: string[]): QueuedMessage => ({
     id,
     text: `Message ${id}`,
     files: files.map((name) => ({ name, size: 1 })),
-    reply_to: null,
+    replies: [],
 });
 const three = [queued(5), queued(6), queued(7)];
 
