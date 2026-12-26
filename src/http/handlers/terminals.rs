@@ -1,6 +1,6 @@
 use axum::body::Bytes;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
-use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::HeaderMap;
 use laravel::prelude::*;
 use laravel::session::Session;
@@ -11,10 +11,9 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, interval, sleep_until};
 
 use super::screens::{
-    ENDED, GONE_AFTER, LOST, MAX_REASON_BYTES, PAUSED, PING_EVERY, REFUSED, Viewer, is_from_here, limited, reaches,
-    why_it_stopped,
+    ENDED, GONE_AFTER, LOST, PAUSED, PING_EVERY, Viewer, close, is_from_here, limited, reaches, why_it_stopped,
 };
-use crate::actions::{devices, places, spaces};
+use crate::actions::{devices, spaces};
 use crate::models::{Nano, NanoPolicy, User};
 use crate::services::feed::Feed;
 use crate::services::sandbox::{Said, Sandbox, Size, Terminal};
@@ -83,22 +82,6 @@ pub async fn show(
     )))
 }
 
-/// Say why it ended, for `resources/js/lib/terminal.ts`.
-async fn close(socket: &mut WebSocket, attended: laravel::Result<u16>, user: &User) {
-    let (code, reason) = match attended {
-        Ok(code) => (code, String::new()),
-        Err(error) => (REFUSED, places::told(error, user).await.to_string()),
-    };
-    let end = reason.floor_char_boundary(MAX_REASON_BYTES);
-    let frame = CloseFrame {
-        code,
-        reason: reason[..end].into(),
-    };
-
-    // They may be gone already...
-    reaches(socket, Message::Close(Some(frame))).await;
-}
-
 /// Let someone use a terminal on a nano's computer. Returns what to close the connection with.
 pub async fn attend(
     socket: &mut WebSocket,
@@ -160,7 +143,12 @@ async fn takes_work(nano: &Nano) -> laravel::Result<()> {
 }
 
 /// Pass on what's typed and what the terminal says, until either is gone or nobody types any more.
-async fn relay(socket: &mut WebSocket, sandbox: &Sandbox, name: &str, mut terminal: Terminal) -> laravel::Result<u16> {
+pub(super) async fn relay(
+    socket: &mut WebSocket,
+    sandbox: &Sandbox,
+    name: &str,
+    mut terminal: Terminal,
+) -> laravel::Result<u16> {
     let input = terminal.input();
     let mut moves = sandbox.moves();
     let mut until = Instant::now() + IDLE_FOR;

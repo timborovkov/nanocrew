@@ -21,6 +21,8 @@ use crate::services::sandbox::{Desktop, FromPage, Sandbox, ScreenOf};
 const WATCH_FOR: Duration = Duration::from_mins(10);
 /// How long someone keeps control without doing anything. Their nano waits meanwhile.
 const IDLE_FOR: Duration = Duration::from_mins(15);
+/// How long a browser gets to answer that the connection is over.
+const HEARS_WITHIN: Duration = Duration::from_secs(5);
 const GOES_OFF_WITHIN: Duration = Duration::from_secs(1);
 /// The nano waits for whoever had control as long as that's asked.
 const SAYS_WHETHER_ON_WITHIN: Duration = Duration::from_secs(5);
@@ -30,7 +32,7 @@ pub(super) const GONE_AFTER: Duration = Duration::from_mins(1);
 
 /// Why it ended, for `resources/js/lib/screen.ts`.
 pub(super) const ENDED: u16 = 1000;
-pub(super) const REFUSED: u16 = 4000;
+const REFUSED: u16 = 4000;
 pub(super) const PAUSED: u16 = 4001;
 const EXPOSED: u16 = 4002;
 const NOT_OPEN: u16 = 4003;
@@ -39,7 +41,7 @@ const NOT_OPEN: u16 = 4003;
 pub(super) const LOST: u16 = 4004;
 
 /// Browsers take no more than this in the reason for closing.
-pub(super) const MAX_REASON_BYTES: usize = 123;
+const MAX_REASON_BYTES: usize = 123;
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 /// Someone who only watches has nothing to paste.
 const MAX_WATCHERS_MESSAGE_BYTES: usize = 16 * 1024;
@@ -87,24 +89,13 @@ pub async fn show(
         let Ok(mut socket) = socket.await else { return };
         let viewer = Viewer { user: &user, device_id };
         let attended = attend(&mut socket, viewer, &nano, &runner, &sandbox, &purpose).await;
-        let (code, reason) = match attended {
-            Ok(code) => (code, String::new()),
-            Err(error) => (REFUSED, places::told(error, &user).await.to_string()),
-        };
 
         // Using it may have turned the computer on...
         if purpose.control {
             feed.changed(&nano);
         }
 
-        let end = reason.floor_char_boundary(MAX_REASON_BYTES);
-        let frame = CloseFrame {
-            code,
-            reason: reason[..end].into(),
-        };
-
-        // They may be gone already...
-        reaches(&mut socket, Message::Close(Some(frame))).await;
+        close(&mut socket, attended, &user).await;
     });
 
     Ok(Response::from_http(limited(upgrade, control).on_upgrade(
@@ -347,6 +338,25 @@ pub(super) async fn why_it_stopped(sandbox: &Sandbox, name: &str) -> u16 {
     match timeout(SAYS_WHETHER_ON_WITHIN, sandbox.is_running(name)).await {
         Ok(Ok(false)) => ENDED,
         _ => LOST,
+    }
+}
+
+/// Say why it ended, and wait until they've heard it.
+pub async fn close(socket: &mut WebSocket, attended: laravel::Result<u16>, user: &User) {
+    let (code, reason) = match attended {
+        Ok(code) => (code, String::new()),
+        Err(error) => (REFUSED, places::told(error, user).await.to_string()),
+    };
+    let end = reason.floor_char_boundary(MAX_REASON_BYTES);
+    let frame = CloseFrame {
+        code,
+        reason: reason[..end].into(),
+    };
+
+    // They may be gone already...
+    if reaches(socket, Message::Close(Some(frame))).await {
+        // Dropping what they sent just before resets the connection, and then they'd never see the reason...
+        let _ = timeout(HEARS_WITHIN, async { while let Some(Ok(_)) = socket.recv().await {} }).await;
     }
 }
 

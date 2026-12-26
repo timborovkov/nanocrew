@@ -4,7 +4,7 @@ mod socket;
 use std::time::Duration;
 
 use app::actions::members;
-use app::http::handlers::screens::Viewer;
+use app::http::handlers::screens::{Viewer, close};
 use app::http::handlers::terminals::attend;
 use app::models::{Nano, Place, SpaceMember, User};
 use app::services::feed::Feed;
@@ -22,6 +22,7 @@ use tokio::time::timeout;
 use socket::{BINARY, connection, framed};
 
 const TEXT: u8 = 1;
+const CLOSE: u8 = 8;
 const SOON: Duration = Duration::from_secs(10);
 
 /// What a terminal was closed with, or why it was refused.
@@ -231,6 +232,35 @@ async fn whoever_is_removed_loses_the_terminal(app: Application) -> laravel::Res
         .await?;
     assert!(members::remove(&membership, &ann).await?);
     assert!(end(shown).await.is_err());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_page_hears_why_it_ended_also_when_it_was_still_sending(_app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let (mut socket, mut page) = connection(true).await;
+
+    for _ in 0..50 {
+        page.write_all(&framed(TEXT, br#"{"read":1}"#)).await?;
+    }
+
+    let reads = async {
+        let mut end = [0; 4];
+        page.read_exact(&mut end).await?;
+        // The answer that every browser gives...
+        page.write_all(&framed(CLOSE, &end[2..])).await?;
+        assert_eq!(page.read_to_end(&mut Vec::new()).await?, 0);
+
+        Ok::<_, std::io::Error>(end)
+    };
+    let closes = async {
+        close(&mut socket, Ok(1000), &user).await;
+        drop(socket);
+    };
+    let ((), end) = timeout(SOON, async { tokio::join!(closes, reads) }).await?;
+
+    assert_eq!(end?, [0x80 | CLOSE, 2, 0x03, 0xe8]);
 
     Ok(())
 }
