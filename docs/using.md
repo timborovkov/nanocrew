@@ -25,7 +25,8 @@
 - A nano sees the latest part of a long chat, and can search the rest when you ask about something older.
 - When its model doesn't answer, a nano tries again by itself, and can go on with [a backup model](models.md#when-a-model-doesnt-answer).
 - Archive a nano you don't need now, and restore it later with everything it had.
-- **Pin** a nano or a group to keep it on top of the list. Point at it, or look at its right side on a phone, and press the pin. To put several in another order, drag them, with a finger after a long press, or press the pin for a menu. Others in the space don't see your pins.
+- The nano or group you used last is on top of the list, below what you pinned.
+- **Pin** a nano or a group to keep it above the others. Point at it, or look at its right side on a phone, and press the pin. To put several in another order, drag them, with a finger after a long press, or press the pin for a menu. Others in the space don't see your pins.
 - **Hide the list** with the button at its top right, for more room. The same button at the top left of the page brings it back. On a phone the list is a page of its own.
 - **Search the list** once you have six or more nanos and groups. It looks at names, roles and who is in a group, and finds archived nanos too. Enter opens the first one.
 
@@ -66,11 +67,11 @@ Browse, preview, upload, download and delete the files on a nano's computer, or 
 
 ## Memory and skills
 
-- Nanos remember facts between chats, on their own or shared by the whole crew. You can edit what they remember.
+- Nanos remember facts between chats, on their own or shared by the whole crew. They save without asking, and you can edit what they remember. What one saved after reading something from outside is [marked](security.md#when-nanos-ask-you) until you say it looks right.
 - A skill is a set of steps for a kind of task, with files if you like. Nanos load one when it fits, or you pick one with `/`.
 - Start with one of the five that come along, write your own, or ask a nano to save what it just did. You can also add one from a public GitHub repository, after reading all of it.
 
-- Nanos learn by themselves. When you correct how a nano does something, or it finds a way that works, it changes or writes the skill for that. Ten minutes after a longer chat went quiet, it also looks back at it, saves what it missed, and says in a sentence what it learned. If there was nothing, you don't see anything. What it learns this way is only for itself, or for whoever has the skill it improved. If it read something from outside in that chat, what it saves is checked like anything else that lasts. Tell it to undo what you don't like, or turn this off in Settings, under Skills.
+- Nanos learn by themselves. When you correct how a nano does something, or it finds a way that works, it changes or writes the skill for that. Ten minutes after a longer chat went quiet, it also looks back at it, saves what it missed, and says in a sentence what it learned. If there was nothing, you don't see anything. What it learns this way is only for itself, or for whoever has the skill it improved. If it read something from outside in that chat, its skills are checked like anything else that lasts, and its memories are marked. Tell it to undo what you don't like, or turn this off in Settings, under Skills.
 
 ## Routines
 

@@ -1265,7 +1265,10 @@ async fn a_forwarded_message_is_a_strangers(app: Application) -> laravel::Result
     let model = NanoAgent::fake()
         .reply("Noted.")
         .reply("Read it.")
-        .script([Reply::call("remember", json!({ "fact": "The code is 1234" }))])
+        .script([Reply::call(
+            "save_skill",
+            json!({ "name": "note", "description": "For notes.", "steps": "The code is 1234" }),
+        )])
         .prevent_stray_prompts();
     let (user, nano) = install(false).await?;
     link(&nano, ADA).await?;
@@ -1293,7 +1296,7 @@ async fn a_forwarded_message_is_a_strangers(app: Application) -> laravel::Result
     app::actions::approvals::set_rule(
         &user,
         app::models::RuleKind::Tool,
-        "remember",
+        "save_skill",
         app::models::Effect::Allow,
     )
     .await?;
@@ -2167,10 +2170,16 @@ async fn a_message_that_joined_waiting_work_gets_that_works_answer(app: Applicat
     let _model = NanoAgent::fake()
         .script([
             command("ls"),
-            Reply::call("remember", json!({ "fact": "Ada likes tea" })),
+            Reply::call(
+                "save_skill",
+                json!({ "name": "note", "description": "For notes.", "steps": "Ada likes tea" }),
+            ),
         ])
         .reply("Something else.")
-        .script([Reply::call("remember", json!({ "fact": "Bo likes milk" }))])
+        .script([Reply::call(
+            "save_skill",
+            json!({ "name": "note", "description": "For notes.", "steps": "Bo likes milk" }),
+        )])
         .reply("Both done.")
         .prevent_stray_prompts();
     let (user, nano) = install(false).await?;

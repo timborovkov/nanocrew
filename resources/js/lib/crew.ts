@@ -24,15 +24,16 @@ export function hasMany({ crew, groups, archived }: Crew): boolean {
 }
 
 /**
- * What the sidebar lists: the pinned ones first, in the order people put them. With a query, only
- * those that have all of its words in a name or a role, and the ones it names itself first.
+ * What the sidebar lists: the pinned ones first, in the order people put them, then the others,
+ * with the one used last on top. With a query, only those that have all of its words in a name or a
+ * role, and the ones it names itself first.
  */
 export function listCrew({ crew, groups, archived }: Crew, query: string): Found {
     const words = plain(query).toLowerCase().split(/\s+/).filter(Boolean);
     const chats: Listed[] = [
         ...crew.map((nano) => ({ kind: 'nano' as const, path: `/nanos/${nano.id}`, nano })),
         ...groups.map((group) => ({ kind: 'group' as const, path: `/groups/${group.id}`, group })),
-    ].toSorted((a, b) => place(a) - place(b));
+    ].toSorted((a, b) => place(a) - place(b) || usedAt(b) - usedAt(a));
 
     if (words.length === 0) {
         return { chats, archived };
@@ -105,6 +106,10 @@ export function placeBehind(after: string | null): Record<string, number> {
 
 function place(chat: Listed): number {
     return pinnedOf(chat) ?? Number.MAX_SAFE_INTEGER;
+}
+
+function usedAt(chat: Listed): number {
+    return Date.parse(chat.kind === 'nano' ? chat.nano.used_at : chat.group.used_at);
 }
 
 function aboutOf(chat: Listed): string {

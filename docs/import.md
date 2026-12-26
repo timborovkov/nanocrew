@@ -48,7 +48,7 @@ After the import you get a list of what's left to do. It's only shown then, so c
 
 ## Good to know
 
-- **It's someone else's text.** A bot may have picked up something harmful, and it could be in its instructions, memory, skills or routines. Memory, skills and routines stay marked as not checked until you say they look right, and until then your nanos ask before they do anything lasting because of them. A nano's instructions count as yours from the moment you import them. That's why a bot with long instructions can only be ticked once you've opened all of them.
+- **It's someone else's text.** A bot may have picked up something harmful, and it could be in its instructions, memory, skills or routines. Memory, skills and routines stay marked as not checked until you say they look right, and until then your nanos ask before they do anything lasting because of them, other than saving to memory. A nano's instructions count as yours from the moment you import them. That's why a bot with long instructions can only be ticked once you've opened all of them.
 - **Nothing starts by itself.** Every routine is paused, no app is connected, and no rule or setting changes. Turn a routine off in the other app before you turn it on here, or it runs twice.
 - **Nothing goes missing without a word.** Under **Stays behind** you see what was too long, too much, or something Nanocrew doesn't know.
 - **Keys and passwords are left out.** Nanocrew finds them by how they look. It says what each looked like and where it was, such as “a password in its memory”, and never shows it. It can't know every kind, so look for yourself as well.
