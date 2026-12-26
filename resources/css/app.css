@@ -9,7 +9,7 @@
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 
 /* A ring is for whoever moves with the keyboard. After a click there is none (`lib/focus-ring.ts`)... */
-@custom-variant focus-visible (&:focus-visible:where(:not([data-points] *)));
+@custom-variant focus-visible (&:focus-visible:where(:not([data-pointed])));
 
 @theme inline {
     --color-background: var(--background);
@@ -65,7 +65,7 @@
         @apply border-border outline-ring/50;
     }
 
-    [data-points] :focus-visible {
+    [data-pointed]:focus-visible {
         outline: none;
     }
 
@@ -86,10 +86,14 @@
         overscroll-behavior: none;
     }
 
-    /* A page of the app fills the screen, so there is nothing for the screen itself to scroll. */
+    /*
+     * A page of the app fills the screen, so there is nothing for the screen itself to scroll. Never look for
+     * something inside the page with `html:has()` here, or every key someone types gets slow. Nothing that
+     * changes often belongs on `html` either, because the whole page is styled again with it.
+     */
     @media screen {
-        html:has(.app-screen),
-        html:has(.app-screen) body {
+        html[data-app-screen],
+        html[data-app-screen] body {
             overflow: hidden;
         }
     }

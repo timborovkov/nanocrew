@@ -98,6 +98,8 @@ export function useNewTasks(space: number, person: number, onAdded: OnAdded) {
 
     return {
         failed,
+        /** On their way to the server. */
+        coming: tasks.filter(({ problem }) => problem === undefined),
         add: (title: string, status: TaskStatus) =>
             addTask(place, space, { key: formKey(), title, status }, onAdded),
         retry: () => failed.forEach((task) => addTask(place, space, task, onAdded)),

@@ -22,6 +22,14 @@ export default function SkillSwitch({ skill, only, onProblem }: Props) {
                 {
                     ...inBackground,
                     only: [only],
+                    optimistic: (props) =>
+                        only === 'skill'
+                            ? { skill: { ...(props.skill as Skill), active } }
+                            : {
+                                  skills: (props.skills as Skill[]).map((one) =>
+                                      one.id === skill.id ? { ...one, active } : one,
+                                  ),
+                              },
                     ...orSay(onProblem),
                     onError: () => onProblem(NOT_SAVED),
                     onFinish: done,

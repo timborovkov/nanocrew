@@ -2,7 +2,7 @@ import { router } from '@inertiajs/react';
 import { useState } from 'react';
 
 import SwitchField from '@/components/SwitchField';
-import { ifOffline, inBackground, inTurn } from '@/lib/saves';
+import { inBackground, inTurn, orSay } from '@/lib/saves';
 
 export default function LibrariesSwitch({ isOn }: { isOn: boolean }) {
     const [error, setError] = useState<string>();
@@ -13,7 +13,12 @@ export default function LibrariesSwitch({ isOn }: { isOn: boolean }) {
             router.put(
                 '/settings/artifacts',
                 { loads_libraries: loads },
-                { ...inBackground, ...ifOffline(setError), onFinish: done },
+                {
+                    ...inBackground,
+                    ...orSay(setError),
+                    optimistic: () => ({ loadsLibraries: loads }),
+                    onFinish: done,
+                },
             ),
         );
     }

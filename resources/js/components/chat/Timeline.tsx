@@ -124,7 +124,7 @@ export default function Timeline({
                 // Takes the focus from the button below, which goes away...
                 tabIndex={-1}
                 data-scroller
-                className="h-full mask-y-from-[calc(100%-1rem)] overflow-y-auto overscroll-contain outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
+                className="isolate h-full overflow-y-auto overscroll-contain outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
             >
                 {/* With a mouse, the last message has its buttons in the space below it... */}
                 <div ref={content} className="chat-column pt-6 pb-8 pointer-fine:pb-14">
@@ -137,6 +137,9 @@ export default function Timeline({
                     </div>
                 </div>
             </div>
+            {/* On top of it, because a mask would have it painted again with every step it scrolls... */}
+            <div className="pointer-events-none absolute inset-x-0 top-0 h-4 bg-linear-to-b from-background" />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-4 bg-linear-to-t from-background" />
             <div className="pointer-events-none absolute inset-x-0 top-2 flex flex-col items-center gap-2">
                 <p
                     role="status"

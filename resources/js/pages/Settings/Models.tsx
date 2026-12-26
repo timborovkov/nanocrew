@@ -19,7 +19,8 @@ import type { LimitsProps } from '@/components/usage/Limits';
 import { MODELS_CHOICE } from '@/lib/models';
 import { PROVIDER_IDS, PROVIDERS } from '@/lib/providers';
 import { inBackground, inTurn } from '@/lib/saves';
-import type { Connection, Effort, Provider, SharedProps } from '@/lib/types';
+import { orToast } from '@/lib/toasts';
+import type { Connection, Effort, MainModel, Provider, SharedProps } from '@/lib/types';
 
 interface Props extends LimitsProps {
     connections: Connection[];
@@ -130,7 +131,17 @@ export default function Models({
 
 function saveEffort(effort: Effort | null) {
     inTurn((done) =>
-        router.put('/settings/effort', { effort }, { ...inBackground, onFinish: done }),
+        router.put(
+            '/settings/effort',
+            { effort },
+            {
+                ...inBackground,
+                ...orToast,
+                optimistic: ({ mainModel }) =>
+                    mainModel ? { mainModel: { ...(mainModel as MainModel), effort } } : undefined,
+                onFinish: done,
+            },
+        ),
     );
 }
 
