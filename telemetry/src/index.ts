@@ -1,6 +1,6 @@
 /**
  * Takes the usage reports of Nanocrew installs at nanocrew-telemetry.timb.dev and passes them on to PostHog.
- * It checks each one, and keeps and logs nothing. The address a report came from is never passed on: it's only
+ * It checks each one, and keeps and logs nothing itself. The address a report came from is never passed on: it's only
  * used to limit how many one address may send in a minute.
  */
 import Limiter from './limiter';

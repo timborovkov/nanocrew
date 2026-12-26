@@ -1,6 +1,6 @@
 # Where usage reports go
 
-A small server at `nanocrew-telemetry.timb.dev`. It takes the [usage reports](../docs/telemetry.md#the-usage-report) of Nanocrew installs, refuses everything else, and passes them on to PostHog in the EU. It keeps nothing itself.
+A small server at `nanocrew-telemetry.timb.dev`. It takes the [usage reports](../docs/telemetry.md#the-usage-report) of Nanocrew installs, refuses everything else, and passes them on to PostHog in the EU. It keeps nothing itself, but Railway has a log of requests.
 
 Only whoever owns that address needs this. If you run Nanocrew, you don't.
 
@@ -10,7 +10,8 @@ On Railway, in the project `nanocrew-telemetry`. It deploys every change on `mai
 
 - The service comes from this repository, with `telemetry` as its root directory, and needs one variable: `POSTHOG_TOKEN`, the token of a PostHog project in the EU, which starts with `phc_`. Without it, the server answers 503 and installs try again an hour later.
 - One instance is enough, and the limits only work with one, because it counts in memory.
-- The DNS record at Cloudflare has to be **proxied**, the orange cloud. Railway writes down the address of whoever calls, and that way it's only Cloudflare's. So don't give the service an address at `railway.app` either.
+- The DNS record at Cloudflare has to be **proxied**, the orange cloud. The server only knows from Cloudflare who's calling, and without that all installs share one limit. So don't give the service an address at `railway.app` either.
+- Railway writes down the address of whoever calls and keeps it for 30 days, also behind Cloudflare. There's no way to turn that off, so `docs/telemetry.md` says so.
 
 To see whether it's there, open <https://nanocrew-telemetry.timb.dev>. It leads to the guide about reports.
 

@@ -74,7 +74,7 @@ export default function Privacy({ usageOff, report, reportedDay, errorsTo, trace
                             Once a day, this install tells the people who make Nanocrew which models
                             it used, how many tokens that took, which well-known apps are connected,
                             roughly how many people and nanos it has, and which errors came up. No
-                            names, nothing anyone wrote and no addresses.
+                            names, nothing anyone wrote and no email addresses.
                         </>
                     )}
                 </p>

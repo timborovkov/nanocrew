@@ -44,7 +44,7 @@ In the same way, an app has its name in there only if it's one that Nanocrew off
 
 There are no names, email addresses, chats, files or keys in it, and nothing about which nano or person used what.
 
-It goes to `nanocrew-telemetry.timb.dev`. What runs there is [in this repository](../telemetry): it checks the report, refuses everything that isn't one, and passes it on to [PostHog](https://posthog.com) in the EU. Any request on the internet shows the address it comes from. That address is only used to limit how many reports come from one place in a minute, and isn't passed on or written down there. Cloudflare is in front of it and sees that address too.
+It goes to `nanocrew-telemetry.timb.dev`. What runs there is [in this repository](../telemetry): it checks the report, refuses everything that isn't one, and passes it on to [PostHog](https://posthog.com) in the EU. Any request on the internet shows the address it comes from. We only use that to limit how many reports come from one place in a minute. It isn't in the report, and PostHog never gets it. But the server runs on [Railway](https://railway.com), with Cloudflare in front, and both see it. Railway keeps it in its log of requests for up to 30 days, which we can't turn off. That log doesn't have what's in the report.
 
 If you work on Nanocrew with `APP_ENV=local`, nothing is sent. `TELEMETRY_URL` sends the reports to a server of your own instead.
 
