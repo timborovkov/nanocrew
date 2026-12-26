@@ -1205,7 +1205,7 @@ async fn a_subagent_is_only_told_about_tools_it_has(app: Application) -> laravel
         (
             SearchService::Keenable,
             vec![],
-            vec!["list_files", "read_file", "web_search", "read_result"],
+            vec!["list_files", "read_file", "search_files", "web_search", "read_result"],
             "You can't open pages",
         ),
         (
@@ -1214,6 +1214,7 @@ async fn a_subagent_is_only_told_about_tools_it_has(app: Application) -> laravel
             vec![
                 "list_files",
                 "read_file",
+                "search_files",
                 "run_command",
                 "check_command",
                 "stop_command",
@@ -1227,13 +1228,13 @@ async fn a_subagent_is_only_told_about_tools_it_has(app: Application) -> laravel
         (
             SearchService::Off,
             vec![rule("fetch_page")],
-            vec!["list_files", "read_file", "fetch_page", "read_result"],
+            vec!["list_files", "read_file", "search_files", "fetch_page", "read_result"],
             "but you can't search",
         ),
         (
             SearchService::Keenable,
             vec![(RuleKind::Tool, "web_search", Effect::Ask)],
-            vec!["list_files", "read_file", "read_result"],
+            vec!["list_files", "read_file", "search_files", "read_result"],
             "You can't look anything up",
         ),
     ] {

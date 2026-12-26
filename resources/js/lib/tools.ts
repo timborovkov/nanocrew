@@ -250,6 +250,11 @@ export function describeTool(
                 output: plain,
                 outputLanguage: use.failed ? undefined : languageOf(text('path')),
             };
+        case 'search_files':
+            return {
+                title: `Look for “${text('pattern')}” in ${workspacePath(text('folder'))}`,
+                output: plain,
+            };
         case 'write_file':
             return {
                 title: `Write ${workspacePath(text('path'))}`,
@@ -260,7 +265,12 @@ export function describeTool(
         case 'edit_file':
             return {
                 title: `Edit ${workspacePath(text('path'))}`,
-                input: [...marked('- ', text('old')), ...marked('+ ', text('new'))].join('\n'),
+                input: edits(use.arguments)
+                    .flatMap((edit) => [
+                        ...marked('- ', reveal(asText(edit.old))),
+                        ...marked('+ ', reveal(asText(edit.new))),
+                    ])
+                    .join('\n'),
                 inputLanguage: 'diff',
                 output: use.failed ? plain : '',
             };
@@ -973,6 +983,7 @@ const ON_THE_COMPUTER = new Set([
     'stop_command',
     'list_files',
     'read_file',
+    'search_files',
     'write_file',
     'edit_file',
     'open_page',
@@ -987,6 +998,11 @@ const ON_THE_COMPUTER = new Set([
 /** What a call without a result is doing. The first one that needs the computer waits for it. */
 export function whileRunning(use: ToolUse, startingComputer: boolean): string {
     return startingComputer && ON_THE_COMPUTER.has(use.tool) ? 'starting its computer' : 'running';
+}
+
+/** What a call changes in a file. Older ones only had one change. */
+function edits(given: Record<string, unknown>): Record<string, unknown>[] {
+    return Array.isArray(given.edits) ? given.edits.map(asRecord) : [given];
 }
 
 /** A path the way the nano's own shell would write it. */

@@ -1,6 +1,6 @@
 //! How well a model uses a nano's computer. It costs money, so it does nothing without a model and a budget.
 //!
-//! A task counts as done by what the test site received or what's in the file, never by what the nano says.
+//! A task counts as done by what the test site received or what's in the files, never by what the nano says.
 
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,9 @@ use laravel::testing::prelude::*;
 use serde_json::Value;
 
 const SITE: &str = include_str!("compare/site.py");
+const CODE: &str = include_str!("compare/code.py");
+/// The tasks in the repository that `code.py` makes.
+const IN_CODE: [&str; 3] = ["bug", "rename", "rules"];
 const TIME_LIMIT: Duration = Duration::from_mins(15);
 const LETTER: &str = "Dear museum, thank you for the tour.";
 const SHEET: &str = "import openpyxl
@@ -28,7 +31,7 @@ const SHEET_NOW: &str =
 
 struct Task {
     name: &'static str,
-    /// What to do on the page of that name, or on the desktop if there's none.
+    /// What to do on the page of that name, on the desktop or in a repository.
     ask: &'static str,
     /// The only thing the site may have received.
     wants: Value,
@@ -108,6 +111,23 @@ fn tasks() -> Vec<Task> {
              under the same name and in the same format.",
             json!(["Price", 4, 7, 5]),
         ),
+        task(
+            "bug",
+            "A test in /workspace/shop fails. Find out why, and fix the code.",
+            json!({ "tests": true, "tests_kept": true, "right": true }),
+        ),
+        task(
+            "rename",
+            "In /workspace/shop, rename the function format_price to show_price, everywhere it's used. What customers \
+             wrote themselves has to stay as it is.",
+            json!({ "tests": true, "renamed": true, "template_kept": true }),
+        ),
+        task(
+            "rules",
+            "Add a function add_tip(cents, percent) to shop/basket.py in /workspace/shop. It returns the amount with \
+             the tip, in whole cents.",
+            json!({ "tests": true, "changelog": true, "right": true, "tested": true }),
+        ),
     ]
 }
 
@@ -157,7 +177,18 @@ fn computers() -> Sandbox {
     })
 }
 
-async fn prepare(sandbox: &Sandbox, name: &str) -> laravel::Result<()> {
+fn code(what: &str, task: &str) -> String {
+    format!("python3 - {what} {task} <<'END'\n{CODE}\nEND")
+}
+
+async fn prepare(sandbox: &Sandbox, name: &str, task: &Task) -> laravel::Result<()> {
+    if IN_CODE.contains(&task.name) {
+        let made = sandbox.run(name, &code("make", task.name)).await?;
+        assert_eq!(made.exit_code, Some(0), "{}", made.output);
+
+        return Ok(());
+    }
+
     let start = format!(
         "cat >/tmp/site.py <<'END'\n{SITE}\nEND\n(python3 /tmp/site.py >/tmp/site.log 2>&1 &)\nsleep 1\n\
          python3 - <<'END'\n{SHEET}\nEND"
@@ -216,9 +247,6 @@ async fn a_model_uses_the_computer(app: Application) -> laravel::Result<()> {
         })
         .create()
         .await?;
-    // It's about the browser and the desktop, and a command could look up what the site expects...
-    approvals::set_rule(&user, RuleKind::Tool, "run_command", Effect::Block).await?;
-
     let mut results = Vec::new();
 
     for task in tasks() {
@@ -232,9 +260,14 @@ async fn a_model_uses_the_computer(app: Application) -> laravel::Result<()> {
         let nano = Nano::factory().of(&user).trusted().create().await?;
         open_conversation(&nano).await?;
         nano_choices::set_model(&nano, &user, Some((connection.id, model.clone()))).await?;
-        prepare(&sandbox, &nano.sandbox).await?;
+        prepare(&sandbox, &nano.sandbox, &task).await?;
 
-        let ask = if task.name == "sheet" {
+        let is_code = IN_CODE.contains(&task.name);
+        // The others are about the browser and the desktop, and a command could look up what the site expects...
+        let commands = if is_code { Effect::Allow } else { Effect::Block };
+        approvals::set_rule(&user, RuleKind::Tool, "run_command", commands).await?;
+
+        let ask = if is_code || task.name == "sheet" {
             task.ask.to_owned()
         } else {
             format!("Open http://127.0.0.1:8000/{} in your browser. {}", task.name, task.ask)
@@ -244,12 +277,12 @@ async fn a_model_uses_the_computer(app: Application) -> laravel::Result<()> {
         let ended = settle(&nano, &user).await?;
         let seconds = started.elapsed().as_secs();
 
-        let look = if task.name == "sheet" {
-            SHEET_NOW
-        } else {
-            "cat /tmp/site/done"
+        let look = match task.name {
+            "sheet" => SHEET_NOW.to_owned(),
+            name if is_code => code("check", name),
+            _ => "cat /tmp/site/done".to_owned(),
         };
-        let came = sandbox.run(&nano.sandbox, look).await?.output;
+        let came = sandbox.run(&nano.sandbox, &look).await?.output;
         sandbox.destroy(&nano.sandbox).await?;
         let (done, came) = judge(&task, &came);
 

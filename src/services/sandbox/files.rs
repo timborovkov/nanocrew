@@ -18,6 +18,8 @@ const MAX_ENTRIES: usize = 500;
 /// Room for that many entries with the longest names a file can have.
 const MAX_LISTING_BYTES: usize = MAX_ENTRIES * 320;
 
+const MAX_FOUND: usize = 100;
+
 const TIME_LIMIT: Duration = Duration::from_secs(60);
 const DOWNLOAD_TIME_LIMIT: Duration = Duration::from_hours(1);
 
@@ -123,6 +125,46 @@ impl Sandbox {
     pub async fn list_files(&self, name: &str, folder: &str) -> laravel::Result<Folder> {
         let _on = self.keep_on(name).await?;
         self.view_folder(name, folder).await
+    }
+
+    /// The lines that fit a regular expression, in a folder and all under it.
+    pub async fn search_files(&self, name: &str, folder: &str, pattern: &str) -> laravel::Result<String> {
+        let _on = self.keep_on(name).await?;
+        let path = WorkspacePath::folder(folder)?;
+
+        let found = match &*self.here()? {
+            Mode::Docker(docker) => {
+                let limit = (MAX_FOUND + 1).to_string();
+                let found = script(
+                    docker,
+                    name,
+                    "search",
+                    &path,
+                    &limit,
+                    pattern.as_bytes(),
+                    MAX_FOUND * 2048,
+                )
+                .await?;
+
+                String::from_utf8_lossy(&found).into_owned()
+            }
+            Mode::Fake(fake) => fake.search(&path.folder, pattern).ok_or_else(|| path.explain(None))?,
+        };
+        // Paths go from /workspace, so the other tools take them as they are...
+        let mut lines: Vec<_> = found
+            .lines()
+            .map(|line| match line.strip_prefix("./") {
+                Some(inside) if !path.folder.is_empty() => format!("{}/{inside}", path.folder),
+                inside => inside.unwrap_or(line).to_owned(),
+            })
+            .collect();
+
+        if lines.len() > MAX_FOUND {
+            lines.truncate(MAX_FOUND);
+            lines.push("[There's more. Look for something longer, or in one folder.]".to_owned());
+        }
+
+        Ok(lines.join("\n"))
     }
 
     /// Read a whole file, unless it's larger than `limit`.

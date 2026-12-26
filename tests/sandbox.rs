@@ -586,6 +586,43 @@ async fn files_come_and_go() -> laravel::Result<()> {
 
 #[tokio::test]
 #[ignore = "needs Docker"]
+async fn files_are_searched() -> laravel::Result<()> {
+    // An image of someone's own may have no ripgrep...
+    for (image, ignores) in [("debian:trixie-slim".to_owned(), false), (computer_image(), true)] {
+        let sandbox = Sandbox::docker(config(&image, "256m", 20));
+        let name = new_name();
+        let made = sandbox
+            .run(
+                &name,
+                "mkdir -p repo/src repo/.git && cd repo && echo built > .gitignore && echo '--one (two)' | tee built \
+                 .git/a src/a.txt && ln -s /etc/passwd src/link && seq 1000 > src/many.txt",
+            )
+            .await?;
+        assert_eq!(made.exit_code, Some(0), "{}", made.output);
+
+        let find = async |folder: &str, pattern: &str| sandbox.search_files(&name, folder, pattern).await;
+        let all = find("", "--one").await?;
+        let inside = find("/workspace/repo/src", r"\(two\)$").await?;
+        let (nothing, linked) = (find("repo", "three").await?, find("repo", "root:").await?);
+        let (many, odd) = (find("repo", "1").await?, find("repo", "(").await?);
+        let (missing, out) = (find("nowhere", "a").await, find("..", "a").await);
+        sandbox.destroy(&name).await?;
+
+        assert_eq!(inside, "repo/src/a.txt:1:--one (two)");
+        assert!(all.contains(&inside) && !all.contains(".git"), "{all}");
+        assert_eq!(all.contains("repo/built"), !ignores);
+        assert_eq!((nothing.as_str(), linked.as_str()), ("", ""));
+        assert_eq!(many.lines().count(), 101);
+        assert!(odd.contains("unclosed group") || odd.contains("Unmatched ("), "{odd}");
+        assert_eq!(missing.err().map(|error| error.status().as_u16()), Some(404));
+        assert!(out.is_err());
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
 async fn a_huge_folder_is_cut_short() -> laravel::Result<()> {
     let (sandbox, name) = sandbox(20);
 
