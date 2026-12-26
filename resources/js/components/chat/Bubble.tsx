@@ -1,5 +1,4 @@
 import { ClockIcon } from 'lucide-react';
-import { Fragment } from 'react';
 
 import DayHeading from '@/components/chat/DayHeading';
 import Files from '@/components/chat/Files';
@@ -8,7 +7,7 @@ import Message from '@/components/chat/Message';
 import QuoteLine from '@/components/chat/QuoteLine';
 import { readableIn } from '@/lib/aloud';
 import { isByItself } from '@/lib/chat';
-import { answersBeingSent, answersIn } from '@/lib/replies';
+import { answersBeingSent, answersIn, namesIn } from '@/lib/replies';
 import type { Answer } from '@/lib/replies';
 import { reveal } from '@/lib/reveal';
 import type { Outgoing } from '@/lib/drafts';
@@ -197,7 +196,6 @@ export function UserBubble({
             heading={[first && writer, forwarded && 'Forwarded', source]
                 .filter(Boolean)
                 .join(' · ')}
-            quote={<Quoted answer={answers[0]} nano={nano.name} onJump={onJump} />}
             note={notes.join(', ')}
             noteLater={queued}
             onReply={
@@ -211,29 +209,43 @@ export function UserBubble({
     );
 }
 
-interface QuotedProps {
-    answer?: Answer;
+interface AnswersProps {
+    answers: Answer[];
     /** What the nano is called. */
     nano: string;
     onJump?: (key: string) => void;
 }
 
-function Quoted({ answer, nano, onJump }: QuotedProps) {
-    return answer?.quote && <QuoteLine quote={answer.quote} nano={nano} onJump={onJump} />;
-}
+/** What someone wrote, each part under what it answers. */
+function Answers({ answers, nano, onJump }: AnswersProps) {
+    const names = namesIn(
+        answers.map(({ quote }) => quote?.original ?? null),
+        nano,
+    );
 
-/** The parts of a message, each under what it answers. The first of those is above the whole message. */
-function Answers({ answers, ...props }: Omit<QuotedProps, 'answer'> & { answers: Answer[] }) {
-    return answers.map((answer, index) => (
-        <Fragment key={answer.id}>
-            {index > 0 && <Quoted answer={answer} {...props} />}
-            {answer.text && (
-                <p dir="auto" className="bubble whitespace-pre-wrap">
-                    {answer.text}
-                </p>
-            )}
-        </Fragment>
-    ));
+    return (
+        answers.some(({ quote, text }) => quote || text) && (
+            <div className="bubble">
+                {answers.map(({ id, quote, text }, index) => (
+                    <div key={id} className="chat-answer">
+                        {quote && (
+                            <QuoteLine
+                                quote={quote}
+                                nano={nano}
+                                name={names[index]}
+                                onJump={onJump}
+                            />
+                        )}
+                        {text && (
+                            <p dir="auto" className="whitespace-pre-wrap">
+                                {text}
+                            </p>
+                        )}
+                    </div>
+                ))}
+            </div>
+        )
+    );
 }
 
 interface JustSentProps {
@@ -251,15 +263,7 @@ export function JustSent({ outgoing, nano = '', day }: JustSentProps) {
     return (
         <>
             <DayHeading text={day} />
-            <Message
-                name={outgoing.key}
-                from="owner"
-                text=""
-                quote={<Quoted answer={answers[0]} nano={nano} />}
-                isNew
-                note="Sending"
-                noteLater
-            >
+            <Message name={outgoing.key} from="owner" text="" isNew note="Sending" noteLater>
                 {picks.length > 0 && (
                     <Files
                         own

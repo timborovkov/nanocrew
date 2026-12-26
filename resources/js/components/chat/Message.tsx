@@ -20,8 +20,6 @@ interface Props {
     first?: boolean;
     /** Above the message, such as what it belongs to. */
     heading?: ReactNode;
-    /** Above the message: what it answers. */
-    quote?: ReactNode;
     /** Under the message, such as whether it was read. */
     note?: string;
     /** Says its note only once it has lasted, because it's often over at once. */
@@ -47,7 +45,6 @@ export default function Message({
     first = false,
     text,
     heading,
-    quote,
     note,
     noteLater = false,
     isNew = false,
@@ -70,7 +67,6 @@ export default function Message({
             className={cn('chat-message group/message', isOwn && 'self-end')}
         >
             <Heading isOwn={isOwn}>{heading}</Heading>
-            {quote}
             <div className="relative" data-selectable={onReply && name}>
                 <MessageMenu text={text} isMarkdown={!isOwn} onReply={onReply} reading={reading}>
                     <div className="bubbles">{children}</div>

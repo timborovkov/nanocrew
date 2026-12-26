@@ -900,7 +900,7 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
                 said,
                 ..Ending::default()
             };
-            finish(&run, &nano, RunStatus::Completed, ending).await?;
+            on_heap(|| finish(&run, &nano, RunStatus::Completed, ending)).await?;
         }
         Some(Ok(Outcome::ReachedLimit { answered, ending })) => {
             let status = if answered {
@@ -909,7 +909,7 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
                 RunStatus::Failed
             };
             run.reached_limit = true;
-            finish(&run, &nano, status, ending).await?;
+            on_heap(|| finish(&run, &nano, status, ending)).await?;
         }
         Some(Ok(Outcome::NeedsApproval)) => {
             let waiting = db::transaction(async |_tx| {
@@ -930,7 +930,7 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
 
             // Stopped a moment ago, so there's nothing left to ask...
             if waiting == 0 {
-                finish(&run, &nano, RunStatus::Stopped, Ending::default()).await?;
+                on_heap(|| finish(&run, &nano, RunStatus::Stopped, Ending::default())).await?;
             }
         }
         Some(Err(error)) => {
@@ -940,7 +940,7 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
                 ..Ending::failed(reason)
             };
             laravel::report(error);
-            finish(&run, &nano, RunStatus::Failed, ending).await?;
+            on_heap(|| finish(&run, &nano, RunStatus::Failed, ending)).await?;
         }
         None => {
             // It runs none, and what the nano left going there isn't its own...
@@ -948,7 +948,7 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
                 progress.end_commands().await;
             }
 
-            finish(&run, &nano, RunStatus::Stopped, Ending::default()).await?;
+            on_heap(|| finish(&run, &nano, RunStatus::Stopped, Ending::default())).await?;
         }
     }
 
@@ -977,7 +977,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     }
 
     // Something else may have read them first, and then there's nothing to say...
-    if !is_subagents && !subagents::take(run).await? {
+    if !is_subagents && !on_heap(|| subagents::take(run)).await? {
         return Ok(Outcome::Finished(String::new()));
     }
 
@@ -1026,15 +1026,15 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     };
 
     // Nothing for a subagent, whose work isn't about a message there...
-    groups::hear(run, &nano).await?;
+    on_heap(|| groups::hear(run, &nano)).await?;
 
-    let goal = goals::begins(run).await?;
+    let goal = on_heap(|| goals::begins(run)).await?;
 
     if let Some(goal) = &goal {
-        goals::hear(run, &nano, goal).await?;
+        on_heap(|| goals::hear(run, &nano, goal)).await?;
     }
 
-    history::note_outside(&nano, run).await?;
+    on_heap(|| history::note_outside(&nano, run)).await?;
 
     let working_for = working_for(&nano, run, &transcript).await?;
 
@@ -1101,7 +1101,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             let offers = |tool: &str| tools.find(tool).is_some();
             let reviewed = reviewed.as_ref().map(|items| items.0.as_slice());
 
-            approvals::resolve(&nano, approved, reviewed, &pending, &gate, moved, offers).await?
+            on_heap(|| approvals::resolve(&nano, approved, reviewed, &pending, &gate, moved, offers)).await?
         };
 
         begin(&with).approvals(decisions).meta(meta(run, run.trigger))
@@ -1192,8 +1192,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
                 }
 
                 laravel::report(error);
-                deliveries::take_back(&nano, run).await?;
-                prompt = deliver(begin(&with), run, &nano, progress, false).await?;
+                on_heap(|| deliveries::take_back(&nano, run)).await?;
+                prompt = on_heap(|| deliver(begin(&with), run, &nano, progress, false)).await?;
                 continue;
             }
             Err(error) if so_far.asked.is_some_and(|asked| asked.elapsed() >= ANSWER_TIME) => {
@@ -1232,7 +1232,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             Ok(outcome) => return Ok(outcome),
         }
 
-        let decisions = match approvals::settle(run, &nano, &gate, &shown).await? {
+        let decisions = match on_heap(|| approvals::settle(run, &nano, &gate, &shown)).await? {
             Settled::Resume(decisions) => decisions,
             // Nobody was there half an hour ago, so it doesn't hold up the queue again...
             Settled::Waiting(_) if run.expired => Decisions::reject_all(NOBODY_ANSWERED),

@@ -8,8 +8,8 @@ import {
     dropReply,
     holds,
     inOne,
+    namesIn,
     pickedIn,
-    quoteText,
     rewrite,
     wholeText,
 } from '@/lib/replies';
@@ -36,26 +36,29 @@ test('a message with only files goes by their names', () => {
     expect(answered(message('user', '', ['a.png', 'b.csv'])).text).toBe('a.png, b.csv');
 });
 
-test('a quote says who wrote it, or that it’s gone', () => {
-    const quote = (original: Parameters<typeof quoteText>[0]['original']) =>
-        quoteText({ key: '4-0', at: 0, original }, 'Pip');
+test('a quote only has a name where it isn’t clear whose words it has', () => {
+    const [pip, you, ben, forwarded] = [
+        { by: 'assistant' as const },
+        { by: 'user' as const },
+        { by: 'user' as const, writer: 'Ben' },
+        { by: 'user' as const, forwarded: true },
+    ];
 
-    expect(quote({ by: 'user', writer: null, forwarded: false, text: 'Hi', is_part: false })).toBe(
-        'You: Hi',
-    );
-    expect(quote({ by: 'user', writer: null, forwarded: true, text: 'Hi', is_part: false })).toBe(
-        'Forwarded: Hi',
-    );
-    expect(
-        quote({ by: 'assistant', writer: null, forwarded: false, text: 'Hi', is_part: false }),
-    ).toBe('Pip: Hi');
-    expect(quote({ by: 'user', writer: 'Ben', forwarded: false, text: 'Hi', is_part: false })).toBe(
-        'Ben: Hi',
-    );
-    expect(
-        quote({ by: 'assistant', writer: null, forwarded: false, text: 'Hi', is_part: true }),
-    ).toBe('Pip: “Hi”');
-    expect(quote(null)).toContain('removed');
+    expect(namesIn([pip, pip, you, you, pip], 'Pip')).toEqual([
+        undefined,
+        undefined,
+        'You',
+        undefined,
+        'Pip',
+    ]);
+    // A group has no nano of its own...
+    expect(namesIn([{ ...pip, writer: 'Aura' }, ben, forwarded], '')).toEqual([
+        'Aura',
+        'Ben',
+        'Forwarded',
+    ]);
+    // Nobody can tell after one that's gone...
+    expect(namesIn([pip, null, pip], 'Pip')).toEqual([undefined, undefined, 'Pip']);
 });
 
 test('an answer to some words is only about those', () => {

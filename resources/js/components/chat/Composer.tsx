@@ -114,6 +114,9 @@ export default function Composer({
                 note
             )}
             <div className="chat-box">
+                <KeepAtItLine isOn={message.keepsAt} />
+                <DictationLine {...speaking} />
+                {picks.length > 0 && <Picks picks={picks} onRemove={remove} />}
                 <Replies
                     id={chipId}
                     message={message}
@@ -121,9 +124,6 @@ export default function Composer({
                     onKeyDown={sendWith}
                     onDropped={() => box.current?.focus()}
                 />
-                <KeepAtItLine isOn={message.keepsAt} />
-                <DictationLine {...speaking} />
-                {picks.length > 0 && <Picks picks={picks} onRemove={remove} />}
                 <textarea
                     {...skills.control}
                     {...mention.control}
@@ -132,7 +132,7 @@ export default function Composer({
                     rows={1}
                     aria-describedby={replies.length > 0 ? chipId : undefined}
                     aria-label={label}
-                    placeholder={placeholder ?? label}
+                    placeholder={replies.length > 0 ? 'Your answer' : (placeholder ?? label)}
                     maxLength={MAX_TEXT}
                     value={text}
                     onChange={({ target }) => write(target.value, target.selectionStart)}

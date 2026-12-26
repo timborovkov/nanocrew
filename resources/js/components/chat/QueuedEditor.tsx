@@ -5,7 +5,7 @@ import QuoteLine from '@/components/chat/QuoteLine';
 import { Button } from '@/components/ui/button';
 import { MAX_TEXT } from '@/lib/message';
 import { changeQueued, filesOf } from '@/lib/queue';
-import { idsOf } from '@/lib/replies';
+import { idsOf, namesIn } from '@/lib/replies';
 import type { QueuedMessage } from '@/lib/types';
 
 interface Props {
@@ -39,6 +39,10 @@ export default function QueuedEditor({
     const box = useRef<HTMLTextAreaElement>(null);
     const files = filesOf(message);
     const ids = idsOf(message.replies);
+    const names = namesIn(
+        message.replies.map(({ original }) => original),
+        who,
+    );
     const isEmpty = text.trim() === '' && !files;
 
     useEffect(() => {
@@ -66,9 +70,9 @@ export default function QueuedEditor({
             }}
         >
             {message.replies.length > 0 && (
-                <div className="px-1.5 pt-0.5">
+                <div className="space-y-1.5 px-1.5 pt-0.5 pb-2">
                     {message.replies.map((quote, index) => (
-                        <QuoteLine key={ids[index]} quote={quote} nano={who} />
+                        <QuoteLine key={ids[index]} quote={quote} nano={who} name={names[index]} />
                     ))}
                 </div>
             )}

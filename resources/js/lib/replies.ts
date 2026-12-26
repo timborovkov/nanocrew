@@ -99,16 +99,22 @@ export function writer(by: Said['by'], nano: string): string {
     return by === 'user' ? 'You' : nano;
 }
 
-export function quoteText({ original }: Quote, nano: string): string {
-    if (!original) {
-        return 'The message this answers was removed.';
-    }
+type Author = Pick<Answered, 'by' | 'writer' | 'forwarded'>;
 
-    const who = original.writer ?? writer(original.by, nano);
+export function whoWrote({ by, writer: other, forwarded }: Author, nano: string): string {
+    return forwarded ? 'Forwarded' : (other ?? writer(by, nano));
+}
 
-    const words = original.is_part ? `“${original.text}”` : original.text;
+/**
+ * The name to show at each of these quotes. It's left out where it's clear: for the nano whose chat this is,
+ * and where the one before has the same.
+ */
+export function namesIn(authors: (Author | null)[], nano: string): (string | undefined)[] {
+    const names = authors.map((author) => author && whoWrote(author, nano));
 
-    return `${original.forwarded ? 'Forwarded' : who}: ${words}`;
+    return names.map((name, index) =>
+        name && name !== (index === 0 ? nano : names[index - 1]) ? name : undefined,
+    );
 }
 
 type Part = Pick<Words, 'text' | 'mentions'>;
