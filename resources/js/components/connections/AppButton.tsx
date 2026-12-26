@@ -1,7 +1,6 @@
-import { PlusIcon } from 'lucide-react';
+import { CheckIcon } from 'lucide-react';
 
 import AppLogo from '@/components/connections/AppLogo';
-import { Badge } from '@/components/ui/badge';
 import type { App } from '@/lib/connections';
 
 interface Props {
@@ -19,29 +18,29 @@ export default function AppButton({ app, connected, setUp, onPick }: Props) {
         <button
             type="button"
             onClick={onPick}
-            className="flex h-full w-full items-center gap-3 rounded-xl border p-3 text-left outline-none transition-colors hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="flex h-full min-h-22 w-full items-center gap-3 rounded-xl bg-card p-3 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50"
         >
             <AppLogo app={app.id} name={app.name} className="size-10" />
             <span className="min-w-0 flex-1">
-                <span className="flex w-full items-center justify-between gap-2 text-body font-medium">
-                    {app.name}
+                <span className="flex items-baseline justify-between gap-2">
+                    <span className="truncate text-body font-medium">{app.name}</span>
                     {connected ? (
-                        <Badge variant="secondary">Connected</Badge>
+                        <span className="flex shrink-0 items-center gap-1 self-center text-label text-status-working">
+                            <CheckIcon className="size-3.5" />
+                            Connected
+                        </span>
                     ) : (
                         setUp && (
-                            <span className="shrink-0 text-label font-normal text-muted-foreground">
+                            <span className="shrink-0 text-label text-muted-foreground">
                                 {setUp}
                             </span>
                         )
                     )}
                 </span>
-                <span className="line-clamp-3 text-body-sm text-muted-foreground">{app.about}</span>
-                {connected && (
-                    <span className="mt-1 flex items-center gap-1 text-body-sm font-medium">
-                        <PlusIcon className="size-4" />
-                        Add another account
-                    </span>
-                )}
+                {/* Always two lines at most, so the tiles of a row are alike... */}
+                <span className="line-clamp-2 text-body-sm text-muted-foreground">
+                    {connected ? 'Add another account' : app.about}
+                </span>
             </span>
         </button>
     );

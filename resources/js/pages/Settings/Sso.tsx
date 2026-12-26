@@ -2,6 +2,8 @@ import { Head, router, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
+import Intro from '@/components/settings/Intro';
+import Setting from '@/components/settings/Setting';
 import ConfirmButton from '@/components/ConfirmButton';
 import { SecretField } from '@/components/connections/SecretFields';
 import CopyLine from '@/components/CopyLine';
@@ -19,7 +21,7 @@ import type { Confirm } from '@/lib/with-confirm';
 
 const URL = '/settings/sso';
 
-interface Setting {
+interface Provider {
     name: string;
     issuer: string;
     client_id: string;
@@ -40,7 +42,7 @@ interface Account {
 }
 
 interface Props {
-    setting: Setting | null;
+    setting: Provider | null;
     callbackAddress: string;
     /** Whether this browser logged in with it lately. */
     proved: boolean;
@@ -58,17 +60,17 @@ export default function Sso({ setting, callbackAddress, ...props }: Props) {
     const { confirm, dialog } = useConfirm();
 
     return (
-        <div className="space-y-8">
+        <>
             <Head title="Single sign-on" />
-            <section aria-labelledby="provider">
-                <h2 id="provider" className="mb-1 text-heading3 font-medium">
-                    Single sign-on
-                </h2>
-                <p className="mb-4 text-body text-muted-foreground">
-                    Let people log in with an account they have already, at Google, Microsoft,
-                    Authentik, Keycloak or any other provider with OpenID Connect. Make an app
-                    there, and give it this return address:
-                </p>
+            <Intro>
+                Let people log in with an account they have already, at Google, Microsoft,
+                Authentik, Keycloak or any other provider with OpenID Connect.
+            </Intro>
+            <Setting
+                id="provider"
+                title="Provider"
+                about="Make an app there, and give it the return address."
+            >
                 <div className="space-y-4">
                     <CopyLine label="Return address" text={callbackAddress} />
                     {/* What was typed is only about the provider that's saved... */}
@@ -79,7 +81,7 @@ export default function Sso({ setting, callbackAddress, ...props }: Props) {
                         confirm={confirm}
                     />
                 </div>
-            </section>
+            </Setting>
             {setting && (
                 <>
                     <Requirement
@@ -103,12 +105,12 @@ export default function Sso({ setting, callbackAddress, ...props }: Props) {
                 provider={props.connected ? setting?.name : undefined}
                 hasPasskey={passkeySupport(props.passkeyOrigin) === 'ready'}
             />
-        </div>
+        </>
     );
 }
 
 interface ProviderFormProps {
-    setting: Setting | null;
+    setting: Provider | null;
     withoutPassword: number;
     confirm: Confirm;
 }
@@ -270,17 +272,19 @@ function Requirement({ name, required, proved, unconnected, confirm }: Requireme
     }
 
     return (
-        <section aria-labelledby="required">
-            <h2 id="required" className="mb-1 text-heading3 font-medium">
-                {required ? 'It’s the only way to log in' : 'Make it the only way to log in'}
-            </h2>
-            <p className="mb-4 text-body wrap-anywhere text-muted-foreground">
-                {required
-                    ? `Passwords and passkeys don’t log anyone in. Everyone logs in with ${name} at least once a week.`
-                    : `Then passwords and passkeys don’t log anyone in, and everyone logs in with ${name} at least once a week.`}{' '}
-                If {name} breaks, run <code className="font-mono">nanocrew stop-requiring-sso</code>{' '}
-                on the server.
-            </p>
+        <Setting
+            id="required"
+            title={required ? 'It’s the only way to log in' : 'Make it the only way to log in'}
+            about={
+                <>
+                    {required
+                        ? `Passwords and passkeys don’t log anyone in. Everyone logs in with ${name} at least once a week.`
+                        : `Then passwords and passkeys don’t log anyone in, and everyone logs in with ${name} at least once a week.`}{' '}
+                    If {name} breaks, run{' '}
+                    <code className="font-mono">nanocrew stop-requiring-sso</code> on the server.
+                </>
+            }
+        >
             {required && (
                 <Button variant="secondary" onClick={change}>
                     Allow passwords again
@@ -306,7 +310,7 @@ function Requirement({ name, required, proved, unconnected, confirm }: Requireme
                 </p>
             )}
             <Problem text={failure} className="mt-2" />
-        </section>
+        </Setting>
     );
 }
 
@@ -332,15 +336,17 @@ function Accounts({ name, accounts, confirm }: AccountsProps) {
     }
 
     return (
-        <section aria-labelledby="accounts">
-            <h2 id="accounts" className="mb-1 text-heading3 font-medium">
-                Who’s connected
-            </h2>
-            <p className="mb-4 text-body wrap-anywhere text-muted-foreground">
-                {accounts.length > 0
-                    ? `Whoever has the account at ${name} gets in here as that person.`
-                    : 'Nobody yet.'}
-            </p>
+        <Setting
+            id="accounts"
+            title="Who’s connected"
+            about={
+                <>
+                    {accounts.length > 0
+                        ? `Whoever has the account at ${name} gets in here as that person.`
+                        : 'Nobody yet.'}
+                </>
+            }
+        >
             {accounts.length > 0 && (
                 <ul className="divide-y divide-border rounded-lg border border-border">
                     {accounts.map((account) => (
@@ -375,7 +381,7 @@ function Accounts({ name, accounts, confirm }: AccountsProps) {
                 </ul>
             )}
             <Problem text={failure} className="mt-2" />
-        </section>
+        </Setting>
     );
 }
 
@@ -400,9 +406,9 @@ function TurnOff({ name, withoutPassword, confirm }: TurnOffProps) {
     }
 
     return (
-        <div>
+        <Setting id="turn-off" title="Turn it off">
             <ConfirmButton
-                label="Turn off single sign-on"
+                label="Turn off"
                 title="Turn off single sign-on?"
                 action="Turn off"
                 onConfirm={turnOff}
@@ -412,6 +418,6 @@ function TurnOff({ name, withoutPassword, confirm }: TurnOffProps) {
                 still fit.
             </ConfirmButton>
             <Problem text={failure} className="mt-2" />
-        </div>
+        </Setting>
     );
 }

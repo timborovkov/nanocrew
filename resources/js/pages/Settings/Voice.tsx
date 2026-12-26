@@ -1,6 +1,8 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
+import Intro from '@/components/settings/Intro';
+import Setting from '@/components/settings/Setting';
 import Choice from '@/components/Choice';
 import Field from '@/components/Field';
 import ModelPicker from '@/components/models/ModelPicker';
@@ -27,18 +29,15 @@ export default function Voice() {
     }, [voice, userId]);
 
     return (
-        <div className="space-y-10">
+        <>
             <Head title="Voice" />
-            <section aria-labelledby="dictation" className="space-y-4">
-                <div>
-                    <h2 id="dictation" className="mb-1 text-heading3 font-medium">
-                        Dictation
-                    </h2>
-                    <p className="text-body text-muted-foreground">
-                        Speak a message instead of typing it, with the microphone in the message
-                        box.
-                    </p>
-                </div>
+            <Intro>Talk with your nanos, and have them read to you.</Intro>
+            <Setting
+                id="dictation"
+                title="Dictation"
+                about="Speak a message instead of typing it, with the microphone in the message box."
+                className="space-y-4"
+            >
                 {!window.isSecureContext && (
                     <p className="rounded-xl border px-4 py-3 text-body">
                         Browsers only allow the microphone over HTTPS or on this computer itself, so
@@ -46,33 +45,24 @@ export default function Voice() {
                     </p>
                 )}
                 {voice && <Dictation voice={voice} />}
-            </section>
-            <section aria-labelledby="aloud" className="space-y-4">
-                <div>
-                    <h2 id="aloud" className="mb-1 text-heading3 font-medium">
-                        Reading aloud
-                    </h2>
-                    <p className="text-body text-muted-foreground">
-                        Listen to an answer with the play button beside it. To have a nano read its
-                        answers by itself, open its profile.
-                    </p>
-                </div>
+            </Setting>
+            <Setting
+                id="aloud"
+                title="Reading aloud"
+                about="Listen to an answer with the play button beside it. To have a nano read its answers by itself, open its profile."
+                className="space-y-4"
+            >
                 {voice && <ReadingAloud aloud={voice.aloud} />}
-            </section>
-            <section aria-labelledby="talking" className="space-y-4">
-                <div>
-                    <h2 id="talking" className="mb-1 text-heading3 font-medium">
-                        Voice chat
-                    </h2>
-                    <p className="text-body text-muted-foreground">
-                        Talk with a nano instead of typing. With the two models above it answers a
-                        few seconds after you pause. A real-time model answers at once and lets you
-                        interrupt it, and costs more.
-                    </p>
-                </div>
+            </Setting>
+            <Setting
+                id="talking"
+                title="Voice chat"
+                about="Talk with a nano instead of typing. With the two models above it answers a few seconds after you pause. A real-time model answers at once and lets you interrupt it, and costs more."
+                className="space-y-4"
+            >
                 {voice && <Talking live={voice.live} />}
-            </section>
-        </div>
+            </Setting>
+        </>
     );
 }
 

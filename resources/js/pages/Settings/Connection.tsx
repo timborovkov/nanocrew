@@ -1,15 +1,14 @@
-import { Head, Link, router, useForm } from '@inertiajs/react';
-import { ArrowLeftIcon } from 'lucide-react';
+import { Head, router, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import GitAccess from '@/components/connections/GitAccess';
 import ServerAccess from '@/components/connections/ServerAccess';
 import ServerTools from '@/components/connections/ServerTools';
 import SignInAgain from '@/components/connections/SignInAgain';
+import BackTo from '@/components/settings/BackTo';
 import ConfirmButton from '@/components/ConfirmButton';
 import Field from '@/components/Field';
 import { Button } from '@/components/ui/button';
-import { buttonVariants } from '@/components/ui/button-variants';
 import { Input } from '@/components/ui/input';
 import { toolCount } from '@/lib/connections';
 import type { Registrar } from '@/lib/registrars';
@@ -30,16 +29,7 @@ export default function Connection({ server, tools, ...signIn }: Props) {
         <div className="space-y-8">
             <Head title={server.name} />
             <section aria-label={server.name} className="space-y-4">
-                <Link
-                    href="/settings/connections"
-                    className={buttonVariants({
-                        variant: 'ghost',
-                        size: 'sm',
-                        className: '-ml-2.5',
-                    })}
-                >
-                    <ArrowLeftIcon /> Apps
-                </Link>
+                <BackTo href="/settings/connections" label="Apps" />
                 <Name key={server.name} server={server} />
                 <p className="text-body-sm break-all text-muted-foreground">
                     {server.sign_in === 'managed' && 'Through Composio, at '}

@@ -1,5 +1,6 @@
 import { Head } from '@inertiajs/react';
 
+import Intro from '@/components/settings/Intro';
 import Channel from '@/components/messaging/Channel';
 import EmailMailbox from '@/components/messaging/EmailMailbox';
 import LarkSetup from '@/components/messaging/LarkSetup';
@@ -49,16 +50,19 @@ interface Props {
 
 export default function Messaging(props: Props) {
     return (
-        <div className="divide-y">
+        <>
             <Head title="Messaging" />
-            <Telegram {...props} />
-            <Slack {...props} />
-            <Whatsapp {...props} />
-            <Teams {...props} />
-            <Lark {...props} />
-            <Sms {...props} />
-            <Email {...props} />
-        </div>
+            <Intro>Write to your nanos from the apps you use anyway.</Intro>
+            <div className="divide-y border-y">
+                <Telegram {...props} />
+                <Slack {...props} />
+                <Whatsapp {...props} />
+                <Teams {...props} />
+                <Lark {...props} />
+                <Sms {...props} />
+                <Email {...props} />
+            </div>
+        </>
     );
 }
 

@@ -91,7 +91,7 @@ const ECHO = 300;
 
 const GONE = 'The model you picked for reading aloud is gone. Pick another one in Settings.';
 const LIVE_GONE =
-    'The model you picked for voice chat is gone. Pick another one in Settings, under Models > Voice.';
+    'The model you picked for voice chat is gone. Pick another one in Settings, under Voice.';
 const WHY_NO_LIVE =
     'Your browser can’t do this kind of voice chat here. It needs HTTPS and a recent browser.';
 const MOVED =

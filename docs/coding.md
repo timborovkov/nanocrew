@@ -1,6 +1,6 @@
 # Have Claude Code do the coding
 
-In Settings, under Apps > Coding, you get a computer for Claude Code. It's yours alone, apart from your nanos' computers, and it stays signed in. All your nanos can then hand it their coding.
+In Settings, under Coding, you get a computer for Claude Code. It's yours alone, apart from your nanos' computers, and it stays signed in. All your nanos can then hand it their coding.
 
 You need an account with Anthropic that includes Claude Code, and computers with [internet access](computers.md#internet-access). At a provider they have it. On your own machine, whoever runs Nanocrew turns it on for all computers at once, so read what that means first.
 

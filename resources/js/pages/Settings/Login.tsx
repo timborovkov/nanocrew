@@ -1,6 +1,7 @@
 import { Head, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
+import Intro from '@/components/settings/Intro';
 import ConfirmDialog from '@/components/login/ConfirmDialog';
 import Devices from '@/components/login/Devices';
 import Passkeys from '@/components/login/Passkeys';
@@ -35,9 +36,10 @@ export default function Login({
     const { confirm, dialog } = useConfirm();
 
     return (
-        <div className="space-y-8">
+        <>
             <Head title="Login" />
-            {typeof problem === 'string' && <Problem text={problem} />}
+            <Intro>How you log in, and where you are.</Intro>
+            {typeof problem === 'string' && <Problem text={problem} className="mb-8" />}
             {sso && <SsoAccount sso={sso} hasPassword={hasPassword} confirm={confirm} />}
             <Passkeys
                 origin={passkeyOrigin}
@@ -56,6 +58,6 @@ export default function Login({
                     passkeys.some(({ elsewhere }) => !elsewhere)
                 }
             />
-        </div>
+        </>
     );
 }

@@ -3,7 +3,7 @@ import { useState } from 'react';
 
 import ConfirmButton from '@/components/ConfirmButton';
 import Problem from '@/components/Problem';
-import BackToSkills from '@/components/skills/BackToSkills';
+import BackTo from '@/components/settings/BackTo';
 import EditSkill from '@/components/skills/EditSkill';
 import SkillAccess from '@/components/skills/SkillAccess';
 import SkillSwitch from '@/components/skills/SkillSwitch';
@@ -56,7 +56,7 @@ function Heading({ skill }: { skill: SkillCard }) {
 
     return (
         <header className="space-y-3">
-            <BackToSkills />
+            <BackTo href="/settings/skills" label="Skills" />
             <div className="flex items-center justify-between gap-4">
                 <h2 className="min-w-0 text-heading3 font-medium wrap-anywhere">{skill.name}</h2>
                 <SkillSwitch skill={skill} only="skill" onProblem={setProblem} />

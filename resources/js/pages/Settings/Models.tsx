@@ -2,6 +2,8 @@ import { Head, router, usePage } from '@inertiajs/react';
 import { PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 
+import Intro from '@/components/settings/Intro';
+import Setting from '@/components/settings/Setting';
 import ChatGptSignIn from '@/components/models/ChatGptSignIn';
 import ConnectionForm from '@/components/models/ConnectionForm';
 import ConnectionRow from '@/components/models/ConnectionRow';
@@ -42,15 +44,14 @@ export default function Models({
     const server = mainModel?.server;
 
     return (
-        <div className="space-y-8">
+        <>
             <Head title="Models" />
-            <section aria-labelledby="main-model">
-                <h2 id="main-model" className="mb-1 text-heading3 font-medium">
-                    Main model
-                </h2>
-                <p className="mb-4 text-body text-muted-foreground">
-                    Your nanos think with this, unless you give one its own model.
-                </p>
+            <Intro>What your nanos think with, and where it comes from.</Intro>
+            <Setting
+                id="main-model"
+                title="Main model"
+                about="Your nanos think with this, unless you give one its own model."
+            >
                 {mainModel?.server_is_closed && !mainModel.connection_id && (
                     <p className="mb-4 rounded-xl border bg-card p-3 text-body">
                         You need a model of your own, so connect a provider below. The server has
@@ -74,16 +75,13 @@ export default function Models({
                         onChange={saveEffort}
                     />
                 </div>
-            </section>
+            </Setting>
             {connections.length > 0 && (
-                <section aria-labelledby="backup-model">
-                    <h2 id="backup-model" className="mb-1 text-heading3 font-medium">
-                        Backup model
-                    </h2>
-                    <p className="mb-4 text-body text-muted-foreground">
-                        If a model still doesn’t answer after a few tries, your nanos finish what
-                        they’re doing with this one. Its provider then reads their work too.
-                    </p>
+                <Setting
+                    id="backup-model"
+                    title="Backup model"
+                    about="If a model still doesn’t answer after a few tries, your nanos finish what they’re doing with this one. Its provider then reads their work too."
+                >
                     <ModelPicker
                         label="Model"
                         url="/settings/backup-model"
@@ -91,15 +89,13 @@ export default function Models({
                         model={backupModel?.name ?? null}
                         fallback="None"
                     />
-                </section>
+                </Setting>
             )}
-            <section aria-labelledby="providers">
-                <h2 id="providers" className="mb-1 text-heading3 font-medium">
-                    Providers
-                </h2>
-                <p className="mb-4 text-body text-muted-foreground">
-                    Connect one with your own key, or your ChatGPT plan. Only your nanos use it.
-                </p>
+            <Setting
+                id="providers"
+                title="Providers"
+                about="Connect one with your own key, or your ChatGPT plan. Only your nanos use it."
+            >
                 {connections.length > 0 && (
                     <ul className="mb-3 space-y-3">
                         {connections.map((connection) => (
@@ -123,9 +119,9 @@ export default function Models({
                 ) : (
                     <AddProvider onAdd={setAdding} />
                 )}
-            </section>
+            </Setting>
             <Limits plans={plans} keys={keys} allowances={allowances} />
-        </div>
+        </>
     );
 }
 

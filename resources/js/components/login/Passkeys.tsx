@@ -1,6 +1,7 @@
 import { router } from '@inertiajs/react';
 import { useState } from 'react';
 
+import Setting from '@/components/settings/Setting';
 import ConfirmButton from '@/components/ConfirmButton';
 import RenamePasskey from '@/components/login/RenamePasskey';
 import Problem from '@/components/Problem';
@@ -54,15 +55,17 @@ export default function Passkeys({ origin, passkeys, onlyWay, confirm }: Props) 
     }
 
     return (
-        <section aria-labelledby="passkeys">
-            <h2 id="passkeys" className="mb-1 text-heading3 font-medium">
-                Passkeys
-            </h2>
-            <p className="mb-4 text-body text-muted-foreground">
-                {onlyWay
-                    ? `Everyone here logs in with ${onlyWay}, so a passkey only shows that it’s still you.`
-                    : 'Log in with your fingerprint, face, PIN or security key. Your other ways to log in keep working.'}
-            </p>
+        <Setting
+            id="passkeys"
+            title="Passkeys"
+            about={
+                <>
+                    {onlyWay
+                        ? `Everyone here logs in with ${onlyWay}, so a passkey only shows that it’s still you.`
+                        : 'Log in with your fingerprint, face, PIN or security key. Your other ways to log in keep working.'}
+                </>
+            }
+        >
             {passkeys.length > 0 && (
                 <ul className="mb-4 divide-y rounded-xl border">
                     {passkeys.map((passkey) => (
@@ -110,7 +113,7 @@ export default function Passkeys({ origin, passkeys, onlyWay, confirm }: Props) 
                 </p>
             )}
             <Problem text={error ?? failure} className="mt-2" />
-        </section>
+        </Setting>
     );
 }
 
