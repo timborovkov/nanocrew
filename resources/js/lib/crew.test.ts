@@ -13,6 +13,7 @@ const nano = (id: number, name: string, role = '', pinned: number | null = null)
     status: 'ready',
     preview: 'Ledger said hello',
     at: null,
+    used_at: '2026-12-26T09:00:00Z',
     pinned,
 });
 const group = (
@@ -28,6 +29,7 @@ const group = (
     status: 'ready',
     preview: '',
     at: null,
+    used_at: '2026-12-26T09:00:00Z',
     pinned,
 });
 
@@ -46,6 +48,21 @@ const names = (query: string, crew: Crew = home) => listCrew(crew, query).chats.
 test('what is pinned comes first, in its order', () => {
     expect(names('')).toEqual(['Gift box', 'Zoë', 'Scout', 'Ledger', 'Taxes']);
     expect(listCrew(home, ' ').archived).toEqual([old]);
+});
+
+test('the one used last is on top of those that aren’t pinned, nanos and groups alike', () => {
+    const used = <T extends Member | ListedGroup>(one: T, time: string): T => ({
+        ...one,
+        used_at: `2026-12-26T${time}:00Z`,
+    });
+    const crew: Crew = {
+        // A pinned one stays in its place, however long ago it was used...
+        crew: [used(scout, '11:47'), used(zoe, '04:12'), used(ledger, '13:59')],
+        groups: [used(group(2, 'Taxes', [zoe]), '13:16')],
+        archived: [],
+    };
+
+    expect(names('', crew)).toEqual(['Zoë', 'Ledger', 'Taxes', 'Scout']);
 });
 
 test('a search looks at names, roles and who is in a group, with every word', () => {

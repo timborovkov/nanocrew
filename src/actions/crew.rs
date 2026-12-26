@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::{pins, previews, runs};
-use crate::models::{Nano, Person, Run, RunStatus};
+use crate::models::{Nano, Person, Run, RunStatus, Trigger};
 
 const PREVIEW_CHARS: usize = 120;
 
@@ -26,6 +26,8 @@ pub struct Member {
     preview: String,
     /// When that was.
     at: Option<Timestamp>,
+    /// When something last happened in its chat, or when it was hired. The list goes by this.
+    used_at: Timestamp,
     /// Where it is among what they pinned, if they did.
     pinned: Option<u32>,
 }
@@ -152,6 +154,14 @@ pub async fn load(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
         .into_iter()
         .map(|nano| {
             let latest = latest.remove(&nano.conversation_id);
+            // The chat only has a message once its nano gets to it...
+            let written = unfinished
+                .iter()
+                .filter(|run| run.nano_id == nano.id && Trigger::WRITTEN.contains(&run.trigger))
+                .map(|run| run.created_at);
+            let used_at = written
+                .chain(latest.as_ref().map(|message| message.created_at))
+                .fold(nano.created_at, Ord::max);
             // A group shows what waits for the owner there...
             let runs = unfinished
                 .iter()
@@ -168,6 +178,7 @@ pub async fn load(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
                 status: Status::of(runs, viewer),
                 pinned: pins.nano(nano.id),
                 at: latest.as_ref().map(|message| message.created_at),
+                used_at,
                 preview: latest.map_or_else(String::new, |message| message.preview()),
             }
         })
