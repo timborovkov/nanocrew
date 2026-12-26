@@ -27,7 +27,7 @@ import { KINDS } from '@/lib/artifacts';
 import type { OwnPage, PageLink } from '@/lib/pages';
 import { inBackground, orSay } from '@/lib/saves';
 
-export interface Props {
+interface Props {
     page: OwnPage;
     /** The version on screen, which is the one that gets shared. */
     shown: number;

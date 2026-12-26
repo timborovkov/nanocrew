@@ -113,7 +113,6 @@ async function startServer() {
             DATABASE_URL: `sqlite://${folder}/storage/app/database.sqlite?mode=rwc&journal_mode=wal&busy_timeout=5000`,
             SESSION_DRIVER: 'database',
             CACHE_STORE: 'database',
-            QUEUE_CONNECTION: 'database',
             SHARE_SERVER_MODEL: 'true',
             ANTHROPIC_API_KEY: 'not-a-key',
             ANTHROPIC_BASE_URL: new URL('/v1', services.url).href,
@@ -339,7 +338,16 @@ async function removeComputers() {
     await Promise.all(names.map((name) => docker('rm', '--force', '--volumes', name)));
     await Promise.all(
         names.map((name) =>
-            docker('volume', 'rm', '--force', name, `${name}-profile`, `${name}-browser`),
+            docker(
+                'volume',
+                'rm',
+                '--force',
+                name,
+                `${name}-home`,
+                `${name}-profile`,
+                `${name}-browser`,
+                `${name}-tailscale`,
+            ),
         ),
     );
 }

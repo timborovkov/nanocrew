@@ -14,7 +14,7 @@ const said = (key: string, change: Partial<Said>): Line => ({
         text: key,
         trigger: 'message',
         files: [],
-        reply_to: null,
+        replies: [],
         ...change,
     },
 });

@@ -19,7 +19,7 @@ const MAX_LIST_BYTES: usize = 8 * 1024 * 1024;
 /// For the whole answer, however slowly it trickles in.
 const LIST_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_MODELS: usize = 2_000;
-pub const MAX_MODEL_ID_CHARS: usize = 200;
+const MAX_MODEL_ID_CHARS: usize = 200;
 
 /// Parts of the names of models that can't hold a conversation. Providers list them with the rest.
 const NOT_FOR_CHAT: [&str; 14] = [

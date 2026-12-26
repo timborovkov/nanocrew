@@ -148,7 +148,7 @@ export interface BackupsCard {
     files_at: string | null;
 }
 
-export interface BackupSchedule {
+interface BackupSchedule {
     enabled: boolean;
     /** From 1 for Monday to 7 for Sunday. */
     days: number[];
@@ -201,7 +201,7 @@ export interface PlaceCard {
     others: number;
 }
 
-export interface FilesProgress {
+interface FilesProgress {
     waiting: number;
     moving: number;
     done: number;
@@ -308,7 +308,7 @@ export interface ListChange {
     list: number;
 }
 
-export interface MemoryEntry {
+interface MemoryEntry {
     id: number;
     text: string;
     shared: boolean;
@@ -344,7 +344,7 @@ export interface Member extends Look {
     status: Status;
     preview: string;
     at: string | null;
-    /// Where it is among what someone pinned, or null if they didn’t.
+    /** Where it is among what someone pinned, or null if they didn’t. */
     pinned: number | null;
 }
 
@@ -361,7 +361,7 @@ export interface ListedGroup {
     status: Status;
     preview: string;
     at: string | null;
-    /// Where it is among what someone pinned, or null if they didn’t.
+    /** Where it is among what someone pinned, or null if they didn’t. */
     pinned: number | null;
 }
 
@@ -371,7 +371,7 @@ export type Archived = Face;
 /** Ignored, kept for it to read, or it gets to work on it too. */
 export type FromOthers = 'ignored' | 'kept' | 'wakes';
 
-export interface NanoMail {
+interface NanoMail {
     address: string;
     mode: FromOthers;
     /** Who else has it on. */
@@ -471,8 +471,18 @@ export interface SentFile {
 /** A message that was answered, as it shows above the answer. */
 export interface Quote {
     key: string;
+    /** Where the answer to it begins in the text. It goes on until the next one's. */
+    at: number;
     /** Null once it's gone. */
-    original: { by: Said['by']; writer: string | null; forwarded: boolean; text: string } | null;
+    original: {
+        by: Said['by'];
+        /** Someone else, or a nano in a group. */
+        writer: string | null;
+        forwarded: boolean;
+        text: string;
+        /** Whether that's only what the answer is about. */
+        is_part: boolean;
+    } | null;
 }
 
 export interface Said {
@@ -509,8 +519,8 @@ export interface Said {
     /** Someone else wrote it, and its owner passed it on. */
     forwarded?: boolean;
     files: SentFile[];
-    /** The message this one answers. */
-    reply_to: Quote | null;
+    /** The messages this one answers. */
+    replies: Quote[];
     /** When it was saved. A reply that's still being written has no time yet. */
     at?: string;
 }
@@ -531,7 +541,7 @@ export interface ToolUse {
     offered?: { name: string; person: string };
 }
 
-export interface ToolOutput {
+interface ToolOutput {
     kind: string;
     value: unknown;
 }
@@ -660,7 +670,7 @@ export interface QueuedMessage {
     id: number;
     text: string;
     files: { name: string; size: number }[];
-    reply_to: Quote | null;
+    replies: Quote[];
 }
 
 /** What whoever is looking has queued in one chat, in the order it goes. */
@@ -737,7 +747,7 @@ export interface Chat {
         writer: string | null;
         text: string;
         files: SentFile[];
-        reply_to: Quote | null;
+        replies: Quote[];
     }[];
     draft: Draft;
     working: boolean;
@@ -829,7 +839,7 @@ export interface Server {
 
 export type ToolRule = 'default' | 'allow' | 'ask' | 'block';
 
-export type Review = 'seen' | 'new' | 'changed';
+type Review = 'seen' | 'new' | 'changed';
 
 /** A tool of a connected server. */
 export interface ServerTool {
@@ -873,13 +883,12 @@ export interface Service {
     to_review: Record<string, Review>;
 }
 
-export type FileKind = 'folder' | 'file' | 'other';
+type FileKind = 'folder' | 'file' | 'other';
 
 export interface FileEntry {
     name: string;
     kind: FileKind;
     size: number;
-    modified_at: string | null;
 }
 
 /** A nano's computer, as its panel shows it. */
@@ -1138,7 +1147,7 @@ export interface Figures {
     characters: number;
 }
 
-export type UsageRange = 'week' | 'month' | 'this_month' | 'all';
+type UsageRange = 'week' | 'month' | 'this_month' | 'all';
 
 export interface UsageChoice {
     value: string;

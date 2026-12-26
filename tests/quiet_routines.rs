@@ -1,14 +1,11 @@
 //! Runs of routines that had nothing to report.
 
-use std::time::Duration;
-
 use app::actions::history::recent_runs;
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, crew, routine_cards, routine_runs, routines};
 use app::ai::NanoAgent;
 use app::models::{Nano, PushMessage, Routine, Run, TelegramAccount, TelegramOutgoing, User};
-use app::services::runner::Runner;
-use app::testing::owner;
+use app::testing::{owner, settle};
 use laravel::ai::{Agent, Reply};
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -17,20 +14,6 @@ use serde_json::Value;
 
 const MORNING: &str = "2027-01-08T08:00:00Z";
 const NOTHING: &str = "NO_RESPONSE";
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
-}
 
 /// A nano that looks for something every hour, and an owner who hears everything on their phone.
 async fn watching(app: &Application) -> laravel::Result<(User, Nano, Routine)> {

@@ -51,7 +51,6 @@ ENV APP_NAME=Nanocrew \
     DB_CONNECTION=sqlite \
     SESSION_DRIVER=database \
     CACHE_STORE=database \
-    QUEUE_CONNECTION=database \
     SERVER_HOST=0.0.0.0 \
     BUILT_IN_SEARCH=/run/search/wanted
 

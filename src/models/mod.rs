@@ -29,6 +29,7 @@ pub mod pin;
 pub mod push_subscription;
 pub mod queued_message;
 mod registered_app;
+pub mod reply;
 pub mod routine;
 pub mod run;
 pub mod schedule;
@@ -53,7 +54,7 @@ pub use awaited_command::AwaitedCommand;
 pub use backup::{BackupRun, BackupSchedule, BackupStatus, NanoFiles};
 pub use block::{Block, BlockKind, Card, ChartKind, Checked, NewBlock, PictureSource, Series, Tone};
 mod composio_setting;
-pub use chat_app::{ChatAccount, ChatApp, ChatAppPolicy, ChatCode, ChatKind, ChatOutgoing};
+pub use chat_app::{ChatAccount, ChatApp, ChatCode, ChatKind, ChatOutgoing};
 pub use composio_setting::ComposioSetting;
 pub use computer::{Brought, Computer, ComputerPlace, Place};
 pub use device::Device;
@@ -64,8 +65,8 @@ pub use group::{Group, GroupMessage, GroupPolicy, Seat};
 pub use list::{Field, FieldKind, List, ListPolicy, Record};
 pub use list_block::{BreakdownPart, Can, Measure, Period, RecordsPart, RecordsView, Total, TotalsPart};
 pub use mail::{
-    FromOthers, IncomingMail, KeptFile, KeptMail, MailAccount, MailCode, MailInbox, Mailbox, MailboxPolicy,
-    OutgoingMail, Proven, WaitingMail, WaitingMailPolicy,
+    FromOthers, IncomingMail, KeptFile, KeptMail, MailAccount, MailCode, MailInbox, Mailbox, OutgoingMail, Proven,
+    WaitingMail, WaitingMailPolicy,
 };
 pub use mcp_server::{McpServer, McpServerPolicy, ServerKind, SignIn};
 pub use mcp_tool::{McpTool, Review, ToolRule};
@@ -83,6 +84,7 @@ pub use pin::Pin;
 pub use push_subscription::{PushKey, PushMessage, PushSubscription, PushSubscriptionPolicy};
 pub use queued_message::{Pause, QueuedMessage, QueuedMessagePolicy};
 pub use registered_app::{RegisteredApp, RegisteredAppPolicy};
+pub use reply::Reply;
 pub use routine::{OnBehalf, Routine, RoutinePolicy};
 pub use run::{
     ChatId, Entry, Finding, ListChange, NanoChange, NanoPart, PartName, Reviewed, Run, RunStatus, SkillBefore, Trigger,
@@ -98,7 +100,7 @@ pub use subagent::{Outcome, Subagent, SubagentKind};
 pub use task::{
     Byline, NanoName, Task, TaskChange, TaskComment, TaskCommentPolicy, TaskPart, TaskPolicy, TaskPriority, TaskStatus,
 };
-pub use telegram::{TelegramAccount, TelegramBot, TelegramBotPolicy, TelegramCard, TelegramCode, TelegramOutgoing};
+pub use telegram::{TelegramAccount, TelegramBot, TelegramCard, TelegramCode, TelegramOutgoing};
 pub use timer::{MAX_TIMERS, Timer, Timers, Whens};
 pub use upload::{SharedFile, Upload};
 pub use usage_record::{Purpose, UsageRecord};

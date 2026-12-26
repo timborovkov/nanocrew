@@ -22,10 +22,10 @@ export default function SpaceMenu() {
             <DropdownMenu>
                 <DropdownMenuTrigger
                     aria-label={`Space: ${space.name}`}
-                    className="mx-3 mb-2 flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-body-sm text-muted-foreground outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring max-md:flex-1 max-md:text-heading3 max-md:font-semibold md:w-full md:text-body-sm md:text-muted-foreground pointer-coarse:min-h-10"
                 >
-                    <span className="min-w-0 flex-1 truncate">{space.name}</span>
-                    <ChevronsUpDownIcon className="size-3.5 shrink-0" />
+                    <span className="min-w-0 truncate md:flex-1">{space.name}</span>
+                    <ChevronsUpDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className="max-w-72">
                     {spaces.map(({ id, name }) => (

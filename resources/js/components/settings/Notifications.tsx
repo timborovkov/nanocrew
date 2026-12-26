@@ -131,7 +131,7 @@ function Privacy({ isPrivate }: { isPrivate: boolean }) {
             </h2>
             <SwitchField
                 label="Show names and messages"
-                hint="Off, a notification only says that a nano needs you or is done. On, anyone who sees your screen can read who it is and what it says. This also counts for notifications in Telegram."
+                hint="Off, a notification only says that a nano needs you or is done. On, anyone who sees your screen can read who it is and what it says. This also counts for notifications in your chat apps and email."
                 error={error}
                 checked={!isPrivate}
                 onChange={save}

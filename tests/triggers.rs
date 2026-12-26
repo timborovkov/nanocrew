@@ -8,9 +8,8 @@ use app::actions::routines::{Author, Change};
 use app::actions::{chats, routine_cards, routines, runs};
 use app::ai::NanoAgent;
 use app::models::{GithubEvent, Nano, Routine, Run, RunStatus, Trigger, User};
-use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::owner;
+use app::testing::{owner, settle};
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::ai::{Agent, Reply};
 use laravel::db::{self, values};
@@ -27,20 +26,6 @@ const FRIDAY: &str = "2027-01-08T08:00:00Z";
 
 fn at(time: &str) -> Timestamp {
     time.parse().expect("a time")
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 async fn nano(app: &Application) -> laravel::Result<(User, Nano)> {

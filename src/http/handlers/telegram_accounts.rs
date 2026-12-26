@@ -9,11 +9,11 @@ use crate::actions::devices::Login;
 use crate::actions::mail;
 use crate::actions::telegram::{accounts, bots};
 use crate::http::handlers::{chat_accounts, chat_apps, mail_accounts, mailboxes};
-use crate::models::{ChatKind, Nano, NanoPolicy, TelegramBotPolicy, User};
+use crate::models::{ChatKind, InstallPolicy, Nano, NanoPolicy, User};
 
 /// The Messaging page. Everyone sees which bot and address to write to, and only the install's owner can change it.
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
-    let manages_bot = user.can(TelegramBotPolicy::manage, ()).await?;
+    let manages_bot = user.can(InstallPolicy::manage, ()).await?;
     let bot = bots::current().await?.map(|bot| {
         json!({
             "username": bot.username,

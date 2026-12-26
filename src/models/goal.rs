@@ -17,6 +17,8 @@ pub struct Goal {
     pub user_id: u64,
     /// The run in which it was finished, or found that it needs its person.
     pub run_id: Option<u64>,
+    /// The run of the message they asked for it in, which can answer earlier ones.
+    pub asked_in: Option<u64>,
     /// What they wrote, word for word.
     pub text: String,
     #[default]

@@ -5,10 +5,10 @@ use laravel::validation::invalid;
 use crate::actions::devices::Login;
 use crate::actions::telegram::bots;
 use crate::http::handlers::telegram_accounts;
-use crate::models::{TelegramBotPolicy, User};
+use crate::models::{InstallPolicy, User};
 
 #[laravel::input]
-#[validate(authorize(TelegramBotPolicy::manage))]
+#[validate(authorize(InstallPolicy::manage))]
 pub struct Bot {
     /// Left out to keep the one it has, which nobody can read again.
     #[validate(max_length(200))]
@@ -30,7 +30,7 @@ pub async fn update(session: Session, Valid(input): Valid<Bot>) -> laravel::Resu
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
-    user.authorize(TelegramBotPolicy::manage, ()).await?;
+    user.authorize(InstallPolicy::manage, ()).await?;
 
     if let Some(bot) = bots::current().await? {
         bots::remove(bot).await?;

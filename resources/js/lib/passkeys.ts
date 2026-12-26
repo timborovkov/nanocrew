@@ -1,7 +1,7 @@
 import { keyBytes } from '@/lib/push';
 
 /** Whether passkeys work where this page is open, and if not, why. */
-export type PasskeySupport = 'ready' | 'unnamed' | 'elsewhere' | 'missing';
+type PasskeySupport = 'ready' | 'unnamed' | 'elsewhere' | 'missing';
 
 /** What the server says about each passkey a browser may use, or shouldn't make again. */
 interface Known {
@@ -32,14 +32,14 @@ export interface PasskeyRequest {
 }
 
 /** What goes back to the server. */
-export type MadePasskey = {
+type MadePasskey = {
     name: string;
     client_data: string;
     attestation: string;
     transports: string[];
 };
 
-export type PasskeyAnswer = {
+type PasskeyAnswer = {
     id: string;
     client_data: string;
     authenticator_data: string;

@@ -1,13 +1,12 @@
-import { router, useForm } from '@inertiajs/react';
+import { useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
-import ConfirmButton from '@/components/ConfirmButton';
 import { SecretField } from '@/components/connections/SecretFields';
+import SetupButtons from '@/components/messaging/SetupButtons';
 import TextField from '@/components/messaging/TextField';
 import type { ChatApp } from '@/components/messaging/types';
-import { Button } from '@/components/ui/button';
-import { ifOffline, inBackground } from '@/lib/saves';
+import { ifOffline } from '@/lib/saves';
 
 const URL = '/settings/messaging/apps/sms';
 
@@ -80,33 +79,16 @@ export default function SmsSetup({ app }: { app: ChatApp | null }) {
                     error={errors.number ?? offline}
                     onChange={(number) => setData('number', number)}
                 />
-                <div className="flex flex-wrap gap-2">
-                    <Button
-                        type="submit"
-                        variant={app ? 'outline' : 'default'}
-                        disabled={processing}
-                    >
-                        Save
-                    </Button>
-                    {app && (
-                        <ConfirmButton
-                            label="Remove SMS"
-                            title="Remove SMS?"
-                            action="Remove SMS"
-                            disabled={processing}
-                            onConfirm={() =>
-                                router.delete(URL, {
-                                    ...inBackground,
-                                    ...ifOffline(setOffline),
-                                    onStart: () => setOffline(undefined),
-                                })
-                            }
-                        >
-                            Nobody on this install can text their nanos any more. The number stays
-                            in your Twilio account, which goes on charging for it.
-                        </ConfirmButton>
-                    )}
-                </div>
+                <SetupButtons
+                    url={URL}
+                    isSetUp={app !== null}
+                    processing={processing}
+                    remove="Remove SMS"
+                    onProblem={setOffline}
+                >
+                    Nobody on this install can text their nanos any more. The number stays in your
+                    Twilio account, which goes on charging for it.
+                </SetupButtons>
             </form>
         </>
     );

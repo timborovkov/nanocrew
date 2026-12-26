@@ -70,7 +70,7 @@ export default function NewComment({ task, you, isGone, onTyping }: Props) {
         <form onSubmit={send} className="flex gap-3">
             <Face name={you} face={null} className="mt-1.5 size-6" />
             <div className="min-w-0 flex-1 space-y-2">
-                <div className="rounded-lg bg-muted px-3 dark:bg-accent py-2 focus-within:ring-2 focus-within:ring-ring/50">
+                <div className="rounded-lg bg-muted px-3 py-2 has-focus-visible:ring-2 has-focus-visible:ring-ring/50 dark:bg-accent">
                     <textarea
                         aria-label="Add a comment"
                         placeholder="Write a comment"

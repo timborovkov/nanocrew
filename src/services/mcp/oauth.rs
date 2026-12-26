@@ -417,7 +417,7 @@ impl Found {
 }
 
 impl Client {
-    pub fn is_expired(&self) -> bool {
+    fn is_expired(&self) -> bool {
         self.expires_at.is_some_and(|at| at <= now())
     }
 

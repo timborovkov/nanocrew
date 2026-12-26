@@ -53,7 +53,7 @@ interface Contents {
     arrayBuffer: () => Promise<ArrayBuffer>;
 }
 
-export interface Packed {
+interface Packed {
     path: string;
     /** None if only its name goes along. */
     file?: Contents;

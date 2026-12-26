@@ -144,7 +144,11 @@ When the words of a link name another site than the one it goes to, that one fol
 
 The chat's column is 800 px wide at most, as wide as the message box, so what's left and right belongs together and lines stay readable. Your messages are on the right in a soft bubble of the nano's colour. Only people have bubbles.
 
-What a nano says stands on the page itself, beside its face, whether it's a line or a long answer. In bubbles, an answer was a pile of boxes, each with another width. `lib/passages.ts` cuts it into passages, so each can move into its place. What people can do with an answer is in the space below it, on the left where its words begin, and that space is always high enough for it. A finger rests on a message instead, whoever wrote it, and gets the same in a menu (`MessageMenu`), as in other apps for chats. So no buttons show there, except to pause and stop what's read aloud. On a phone there's no room for the face, except above a turn in a group.
+What a nano says stands on the page itself, beside its face, whether it's a line or a long answer. In bubbles, an answer was a pile of boxes, each with another width. `lib/passages.ts` cuts it into passages, so each can move into its place. What people can do with an answer is in the space below it, on the left where its words begin, and that space is always high enough for it. A finger rests on a message instead, whoever wrote it, and gets the same in a menu (`MessageMenu`), as in other apps for chats. So no buttons show there, except to pause and stop what's read aloud. Beside words someone selected with a mouse floats a small Reply (`SelectionReply`), and on a phone it's under the text that Select text opens. Each Reply starts a new part of the same message (`Replies`).
+
+A message with answers reads as one text, while it's written and once it's sent: each quote is a thin line with small, quiet words (`chat-quote`), and the answer is right below it. No frames, icons or lines between the parts, and all of them the same distance apart. A name is only there where it isn't clear whose words those are (`namesIn`), and the button that takes a quote out shows under the pointer, or always on a phone.
+
+On a phone there's no room for the face, except above a turn in a group.
 
 A call that waits for an OK and the question about it are one card (`data-asks`). What another nano said has a line on its left, like a quote.
 
@@ -163,8 +167,6 @@ Cards in columns, for things that move from one state to the next.
 - **One filter is in the bar,** the one people use most, beside the search. The rest is in a menu with three dots.
 - To add one, write in the column itself. Drag a card to move it, with a finger after a long press. A menu on each card moves it too, for the keyboard. Either way it's there at once, and a message at the bottom offers to undo it for ten seconds.
 
-`lists/RecordBoard.tsx` is older and still has a box round each column. Don't copy it.
-
 ## Layouts
 
 From 768 px, every page lies on a sheet with round corners, on the grey ground of the sidebar. On a phone it fills the screen. The bar of a chat has no line under it, because what scrolls there fades out.
@@ -180,6 +182,8 @@ Build for 1280 px and 390 px, and look at both. Nothing may scroll sideways but 
 From 768 px the sidebar folds away, with the button in its top corner. While it's folded, the same button is at the start of each page's bar (`ShowSidebar`, in `PageHeader`), so a page without that bar needs it too. The browser remembers it.
 
 In the sidebar, Approvals has a number once something waits, in plain text, because a count isn't something to press. On that page, each card is just as its chat shows it, under the nano's face and name.
+
+On a phone the space is the title beside the logo, and the places are side by side under it, so more of the nanos are in sight.
 
 What someone pinned is on top, with a little space below it instead of a title. The pin is under the time of its row. With several, dragging a row moves it, with a finger after a long press, and so does the menu that its pin opens. From six chats on there's a search, because a field above three rows would only be in the way.
 
@@ -225,7 +229,7 @@ This comes from a screen that had all of it and was thrown away.
 - **A line round everything.** If all things have a border, none stands out. Start without, and add one where two things run into each other.
 - **Five columns squeezed next to each other.** At 200 px, titles break after two words. Show fewer, let them scroll, or make it a list.
 - **Form fields as a toolbar.** Five dropdowns above a list look like work to do. Show the one filter people use, and put the rest in a menu.
-- **A filled accent where nothing is the main action.** Black says "press this". A label, a chosen tab or a count isn't something to press. The filled `Badge` for new tools in `connections/ServerTools.tsx` still breaks this, so don't copy it.
+- **A filled accent where nothing is the main action.** Black says "press this". A label, a chosen tab or a count isn't something to press.
 - **Pictures with made-up filler.** "Task 1, Task 2, Lorem ipsum" hides what breaks. Try a screen with real sentences, a long title, a name with an accent, nothing at all, and more than fits. Use the same for pictures in the docs and in a pull request.
 
 ## Before you're done

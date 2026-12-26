@@ -110,7 +110,7 @@ function Breadcrumbs({ path, onOpen }: { path: string; onOpen: (path: string) =>
                         ) : (
                             <button
                                 type="button"
-                                className="break-all text-muted-foreground hover:text-foreground"
+                                className="inline-flex items-center rounded-sm break-all text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 pointer-coarse:min-h-10"
                                 onClick={() => onOpen(crumb.path)}
                             >
                                 {crumb.name}
@@ -190,7 +190,7 @@ function Listing({
                         <button
                             type="button"
                             disabled={entry.kind === 'other'}
-                            className="flex w-full items-center gap-3 px-3 py-2 text-left text-body hover:bg-muted disabled:pointer-events-none disabled:text-muted-foreground"
+                            className="flex w-full items-center gap-3 px-3 py-2 text-left text-body outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset disabled:pointer-events-none disabled:text-muted-foreground pointer-coarse:min-h-10"
                             onClick={() => onOpen(entry)}
                         >
                             {entry.kind === 'folder' ? (

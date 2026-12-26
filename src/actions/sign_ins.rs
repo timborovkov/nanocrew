@@ -153,7 +153,7 @@ pub async fn begin(
 }
 
 /// The client from the last sign-in. It only means something to the issuer it's from.
-pub fn known_client(server: &McpServer, found: &Found, redirect: &str) -> Option<Client> {
+fn known_client(server: &McpServer, found: &Found, redirect: &str) -> Option<Client> {
     let grant = read_grant(server)?;
 
     (grant.found.issuer == found.issuer && grant.client.works_for(redirect)).then_some(grant.client)

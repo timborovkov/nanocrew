@@ -25,7 +25,7 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep, timeout};
 
 use super::docker::{Exit, Input, MAX_ERROR_BYTES, Process, unavailable};
-use super::remote::{InUse, Looks, docker_line, fits, quote};
+use super::remote::{InUse, Looks, docker_line, fits, quote, until_it_fails};
 use super::starting::Start;
 use disks::{Disks, ROOT_FILE};
 
@@ -52,8 +52,6 @@ const MAX_RECONNECTS: u32 = 5;
 /// the next part waits until it's been read. A multiple of 3, so its Base64 has no padding.
 const PART_BYTES: usize = 3 * 1024 * 1024;
 const PART_CHARS: usize = PART_BYTES / 3 * 4;
-/// How long a command that stopped taking its input has to say why.
-const LAST_WORDS: Duration = Duration::from_secs(5);
 const INPUT_PART_BYTES: usize = 4 * 1024 * 1024;
 
 pub struct Railway {
@@ -811,17 +809,7 @@ impl Call {
     /// Give the command its input and pass its output on, until it ends.
     async fn follow(&self, output: &mut (impl AsyncWrite + Unpin), input: Option<Input>) -> laravel::Result<Exit> {
         let is_live = matches!(input, Some(Input::Live(_)));
-        let feed = async {
-            if let Some(input) = input
-                && let Err(error) = self.feed(input).await
-            {
-                // One that gives up early doesn't take it all, and its exit code says why...
-                sleep(LAST_WORDS).await;
-                return error;
-            }
-
-            std::future::pending().await
-        };
+        let feed = until_it_fails(input.map(|input| self.feed(input)));
 
         tokio::select! {
             exit = self.read(output, is_live) => exit,

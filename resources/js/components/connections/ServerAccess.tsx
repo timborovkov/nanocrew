@@ -16,8 +16,8 @@ export default function ServerAccess({ server }: { server: Server }) {
         inTurn((done) =>
             router.patch(`/settings/connections/${server.id}`, access, {
                 ...inBackground,
-                optimistic: (props) => ({
-                    server: { ...(props as unknown as { server: Server }).server, ...access },
+                optimistic: ({ server: current }) => ({
+                    server: { ...(current as Server), ...access },
                 }),
                 ...orSay(setProblem),
                 onSuccess: () => setProblem(undefined),

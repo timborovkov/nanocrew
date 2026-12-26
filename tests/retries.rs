@@ -5,28 +5,14 @@ use std::sync::{Arc, Mutex};
 use app::actions::nanos::open_conversation;
 use app::actions::{learning, nano_choices, runs};
 use app::models::{ModelConnection, Nano, Provider, Run, RunStatus, Trigger, User};
-use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::settle;
 use laravel::http::client::{self, FakeResponse, Request};
 use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
 type Asked = Arc<Mutex<Vec<Value>>>;
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..3000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
-}
 
 /// A nano whose owner has a model, and another one as a backup if they picked it.
 async fn nano(with_backup: bool) -> laravel::Result<(User, Nano)> {

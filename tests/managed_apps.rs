@@ -3,10 +3,14 @@ mod support;
 
 use std::time::Duration;
 
-use app::actions::connections;
-use app::models::{ComposioSetting, McpServer, SignIn, User};
+use app::actions::nanos::open_conversation;
+use app::actions::{chats, connections, managed_apps};
+use app::ai::NanoAgent;
+use app::models::{ComposioSetting, McpServer, Nano, SignIn, User};
 use app::services::composio::Composio;
 use app::services::mcp::Failure;
+use app::services::runner::Runner;
+use laravel::ai::{Agent, Reply};
 use laravel::http::client::reqwest::Url;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
@@ -243,6 +247,29 @@ async fn it_is_off_and_private_until_someone_says_otherwise(app: Application) ->
 }
 
 #[laravel::test(app = at_home)]
+async fn a_personal_key_is_told_apart_from_a_wrong_one(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let broker = Broker::open(&app).await;
+    let refusal = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    broker.0.change().instead = vec![("/toolkits?limit=1".to_owned(), refusal.to_owned())];
+
+    for (key, says) in [
+        ("ck_a-personal-one", "starts with “ak_”"),
+        ("ak_a-wrong-one", "Copy a project’s API key there again"),
+    ] {
+        app.put("/settings/composio")
+            .acting_as(&owner)
+            .json(json!({ "key": key, "shared": false }))
+            .await
+            .assert_invalid_messages(&[("key", says)]);
+    }
+
+    assert_eq!(ComposioSetting::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
 async fn its_key_goes_to_no_address_someone_typed(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let broker = Broker::open(&app).await;
@@ -397,6 +424,105 @@ async fn only_apps_that_need_nothing_else_are_offered(app: Application) -> larav
             "managed.apps.0",
             json!({ "id": "gmail", "name": "Gmail", "about": "Mail.", "tools": 40 }),
         );
+
+    Ok(())
+}
+
+/// What the nano gets back when it offers an app.
+async fn offer(app: &Application, user: &User, nano: &Nano, asked: Value) -> laravel::Result<Value> {
+    let _fake = NanoAgent::fake()
+        .script([Reply::call("offer_app", asked), Reply::text("There.")])
+        .prevent_stray_prompts();
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(user)
+        .json(json!({ "message": "Via Composio?" }))
+        .await
+        .assert_redirect();
+    let runner = laravel::resolve::<Runner>().await?;
+
+    while runner.is_active(nano.id) {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let chat = serde_json::to_value(chats::load(nano, user).await?)?;
+    let calls = chat["entries"].as_array().cloned().unwrap_or_default();
+
+    Ok(calls
+        .into_iter()
+        .rfind(|entry| entry["kind"] == "used")
+        .expect("a tool call")["output"]
+        .clone())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_nano_knows_whether_an_app_can_go_through_it(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
+    open_conversation(&nano).await?;
+    let broker = Broker::open(&app).await;
+    let sentry = json!({ "app": "Sentry" });
+    let secret = json!({ "app": "my secret 1234" });
+
+    let off = offer(&app, &user, &nano, sentry.clone()).await?;
+    assert_eq!(off["value"]["address"], "https://mcp.sentry.dev/mcp");
+    assert!(off["value"]["through"].is_null());
+    assert!(off.to_string().contains("isn't turned on"), "{off}");
+    let unknown = offer(&app, &user, &nano, secret.clone()).await?;
+    assert!(unknown.to_string().contains("isn't turned on"), "{unknown}");
+
+    turn_on(&app, &user, false).await;
+    let asked_before = broker.0.seen().len();
+
+    // Once it's on, the card goes through it, and its owner can still leave it out...
+    let through = offer(&app, &user, &nano, sentry).await?;
+    assert_eq!(through["value"]["app"], "sentry");
+    assert_eq!(through["value"]["through"], "composio");
+    assert_eq!(through["value"]["address"], "https://mcp.sentry.dev/mcp");
+
+    // Nothing a nano wrote gets on the card, or to Composio before someone looks for it there...
+    let other = offer(&app, &user, &nano, secret).await?;
+    assert_eq!(other["value"]["app"], "composio");
+    assert!(!other.to_string().contains("1234"), "{other}");
+    assert_eq!(broker.0.seen().len(), asked_before);
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn an_app_that_goes_through_it_is_not_offered_again(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
+    open_conversation(&nano).await?;
+    let broker = Broker::open(&app).await;
+    turn_on(&app, &user, false).await;
+    connect(&app, &user, &broker).await?;
+
+    let answer = offer(&app, &user, &nano, json!({ "app": "Gmail" })).await?;
+    assert!(answer["value"]["app"].is_null());
+    assert!(answer.to_string().contains("is connected already"), "{answer}");
+
+    // One that's connected directly too is used that way, though it came later...
+    let managed = McpServer::query().first_or_fail().await?;
+    let direct = McpServer::factory()
+        .for_(McpServer::user, &user)
+        .state(|server, _| {
+            server
+                .name("Gmail itself")
+                .slug("gmail_itself")
+                .address("https://gmailmcp.googleapis.com/mcp/v1")
+                .checked_at(Some(laravel::now().timestamp()))
+        })
+        .create()
+        .await?;
+    let answer = offer(&app, &user, &nano, json!({ "app": "Gmail" })).await?;
+    assert!(answer.to_string().contains("gmail_itself__"), "{answer}");
+
+    let twice: Vec<_> = managed_apps::connected_twice(&[&managed, &direct])
+        .into_iter()
+        .map(|(first, second)| (first.id, second.id))
+        .collect();
+    assert_eq!(twice, [(direct.id, managed.id)]);
+    assert!(managed_apps::connected_twice(&[&managed]).is_empty());
 
     Ok(())
 }

@@ -9,9 +9,8 @@ use app::models::{
     Exchange, ExchangeStatus, Goal, GoalStatus, ModelConnection, Nano, Provider, Purpose, PushMessage, Routine, Run,
     RunStatus, TelegramAccount, TelegramOutgoing, Trigger, UsageRecord, User,
 };
-use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::space_of;
+use app::testing::{settle, space_of};
 use laravel::ai::{Agent, Reply, Usage};
 use laravel::http::client;
 use laravel::model::{create, update};
@@ -118,20 +117,6 @@ async fn latest(nano: &Nano) -> laravel::Result<Run> {
         .order_by(Run::id.desc())
         .first_or_fail()
         .await
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..3000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 /// Wait until it's busy with a command.

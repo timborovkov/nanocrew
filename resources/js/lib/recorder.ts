@@ -104,7 +104,7 @@ export async function openMicrophone(
 }
 
 /** What happens while someone takes their turn in a conversation. */
-export interface Turn extends Omit<Listening<Recording>, 'onSecond' | 'onStart' | 'onProblem'> {
+interface Turn extends Omit<Listening<Recording>, 'onSecond' | 'onStart' | 'onProblem'> {
     /** They've begun to speak. */
     onSpeaking: () => void;
     /** The browser doesn't say how loud it is, so nobody can tell when they're done. */
@@ -252,7 +252,7 @@ function measure(stream: MediaStream): { level: () => number | undefined; close:
     };
 }
 
-export function whyNoMicrophone(error: unknown): string {
+function whyNoMicrophone(error: unknown): string {
     const name = error instanceof DOMException ? error.name : '';
 
     return (

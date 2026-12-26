@@ -19,8 +19,8 @@ export default function SkillAccess({ skill }: { skill: Skill }) {
             router.patch(`/settings/skills/${skill.id}`, access, {
                 ...inBackground,
                 only: ['skill'],
-                optimistic: (props) => ({
-                    skill: { ...(props as unknown as { skill: Skill }).skill, ...access },
+                optimistic: ({ skill: current }) => ({
+                    skill: { ...(current as Skill), ...access },
                 }),
                 ...orSay(setProblem),
                 onError: () => setProblem(NOT_SAVED),

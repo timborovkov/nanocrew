@@ -59,19 +59,6 @@ impl Mailbox {
     }
 }
 
-pub struct MailboxPolicy;
-
-#[policy]
-impl MailboxPolicy {
-    pub async fn manage(user: &User) -> laravel::Result<Access> {
-        Ok(if User::runs_install(user.id).await? {
-            Access::allow()
-        } else {
-            Access::deny_as_not_found()
-        })
-    }
-}
-
 /// Someone's own address. What's proven to come from there counts as theirs, though never as much as
 /// what they write in the app.
 #[model]

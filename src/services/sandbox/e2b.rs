@@ -25,7 +25,7 @@ use tokio::sync::{OwnedMutexGuard, oneshot, watch};
 use tokio::time::{Instant, sleep};
 
 use super::docker::{Exit, Input, MAX_ERROR_BYTES, Process, unavailable};
-use super::remote::{Build, docker_line, fits, quoted};
+use super::remote::{Build, docker_line, fits, quoted, until_it_fails};
 use super::starting::Start;
 use frames::{Event, Frames};
 
@@ -58,14 +58,12 @@ const MAX_FAILED_STARTS: u32 = 3;
 /// How long it may take until a machine shows up that E2B didn't confirm.
 const SHOWS_UP_WITHIN: Duration = Duration::from_secs(10);
 /// A build that has been going for longer than this doesn't get anywhere.
-pub const BUILD_LIMIT: Duration = Duration::from_mins(30);
+const BUILD_LIMIT: Duration = Duration::from_mins(30);
 
 /// E2B says something at least this often while a command is quiet.
 const PING_SECONDS: u64 = 50;
 const QUIET_FOR: Duration = Duration::from_secs(PING_SECONDS * 2);
 const INPUT_PART_BYTES: usize = 1024 * 1024;
-/// How long a command that stopped taking its input has to say why.
-const LAST_WORDS: Duration = Duration::from_secs(5);
 
 /// What a machine is marked with, to find it again whatever happened after it was made.
 const MARK: &str = "nanocrew";
@@ -915,17 +913,7 @@ impl Call {
     ) -> laravel::Result<Exit> {
         let (started, starting) = watch::channel(false);
 
-        let feed = async {
-            if let Some(input) = input
-                && let Err(error) = self.feed(input, starting).await
-            {
-                // One that gives up early doesn't take it all, and its exit code says why...
-                sleep(LAST_WORDS).await;
-                return error;
-            }
-
-            std::future::pending().await
-        };
+        let feed = until_it_fails(input.map(|input| self.feed(input, starting)));
         let keep_awake = async {
             loop {
                 sleep(EXTEND_EVERY).await;

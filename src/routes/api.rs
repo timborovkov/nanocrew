@@ -1,14 +1,11 @@
 use laravel::http::middleware::{LimitBody, LimitUploads};
 use laravel::prelude::*;
-use serde_json::json;
 
 use crate::actions::telegram::bots;
 use crate::actions::{call_settings, incoming_calls as calls};
 use crate::http::handlers::{github_deliveries, incoming_calls, phone_calls, teams, telegram, webhooks, whatsapp};
 
 pub fn routes(route: &mut Router) {
-    route.get("/version", async || Json(json!({ "laravel": laravel::VERSION })));
-
     // The path without the `/api` that every route here gets...
     route
         .post(bots::WEBHOOK_ROUTE, telegram::store)

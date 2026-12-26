@@ -409,7 +409,7 @@ async fn prepare(
 }
 
 /// What the voice model has to know before anyone speaks.
-pub async fn briefing(
+async fn briefing(
     Talker {
         user, nano, by_phone, ..
     }: &Talker,

@@ -11,7 +11,7 @@ use app::models::{
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::services::watchers::{Looking, Watchers};
-use app::testing::{owner, space_of};
+use app::testing::{owner, settle, space_of};
 use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine};
 use laravel::ai::{Agent, Reply};
 use laravel::http::client::{self, Request};
@@ -23,20 +23,6 @@ use serde_json::Value;
 const ENDPOINT: &str = "https://push.test/send/abc";
 const KEY: &str = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
 const AUTH: &str = "BTBZMqHH6r4Tts7J_aSIgg";
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
-}
 
 async fn nano(trusted: bool) -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;

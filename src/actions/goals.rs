@@ -10,9 +10,10 @@ use laravel::model::{create, update};
 use laravel::time::{SignedDuration, Timestamp};
 use serde::Serialize;
 
+use crate::actions::approvals::Gate;
 use crate::actions::delegation::{self, Aftermath};
 use crate::actions::runs::{self, Ending, Place};
-use crate::actions::{message_queue, spaces, spending, subagents};
+use crate::actions::{message_queue, replies, spaces, spending, subagents, unread_tools};
 use crate::ai::NanoAgent;
 use crate::models::{ChatId, Goal, GoalStatus, Nano, Person, Run, RunStatus, Trigger};
 
@@ -101,7 +102,7 @@ pub async fn shown(nano: &Nano, viewer: Person) -> laravel::Result<Option<Shown>
 }
 
 /// Have a nano keep at what someone writes to it. Call it in the transaction that saves the message.
-pub async fn set(nano: &Nano, person: Person, text: &str) -> laravel::Result<()> {
+pub async fn set(nano: &Nano, person: Person, text: &str) -> laravel::Result<Goal> {
     if open(nano.id, person).await?.is_some() {
         return Err(laravel::abort_with(409, "This nano keeps at something else already."));
     }
@@ -113,7 +114,41 @@ pub async fn set(nano: &Nano, person: Person, text: &str) -> laravel::Result<()>
         status: GoalStatus::Active,
         told_at: laravel::now(),
     })
-    .await?;
+    .await
+}
+
+/// The run of the message that asked for it, if that answers earlier ones.
+async fn asked_in(goal: &Goal) -> laravel::Result<Option<Run>> {
+    let run = match goal.asked_in {
+        Some(id) => Run::find(id).await?,
+        None => None,
+    };
+
+    Ok(run.filter(|run| !run.replies.is_empty()))
+}
+
+/// The messages that its person answered when they asked for it, as the model reads them. Without those,
+/// nobody could tell what "the second one" is.
+pub async fn quoted(goal: &Goal, nano: &Nano) -> laravel::Result<Option<String>> {
+    match asked_in(goal).await? {
+        Some(run) => replies::framed(nano, &run).await,
+        None => Ok(None),
+    }
+}
+
+/// Mark a run by what those messages may repeat, because `include` shows them to it long after.
+pub async fn hear(run: &mut Run, nano: &Nano, goal: &Goal) -> laravel::Result<()> {
+    let Some(asked) = asked_in(goal).await?.filter(|asked| asked.id != run.id) else {
+        return Ok(());
+    };
+    let sight = replies::sight_of(nano, (&asked).into(), &asked.replies).await?;
+
+    unread_tools::carry_over(run, &sight.runs).await?;
+
+    if sight.outside {
+        Gate::of(run).saw_outside().await?;
+        run.outside = true;
+    }
 
     Ok(())
 }
@@ -198,7 +233,13 @@ pub async fn include(agent: &NanoAgent, step: PendingStep) -> laravel::Result<Pe
     let Some(goal) = Goal::find(before.id).await? else {
         return Ok(step);
     };
-    let words = goal.text.replace('<', "&lt;");
+    let mut words = goal.text.replace('<', "&lt;");
+    let is_in_sight = |quoted: &String| step.messages().iter().any(|message| message.text().contains(quoted));
+
+    if let Some(quoted) = quoted(&goal, &agent.nano).await?.filter(|quoted| !is_in_sight(quoted)) {
+        words.push_str(&format!("\n\n{quoted}"));
+    }
+
     let state = match goal.status {
         GoalStatus::Active => guide(&goal),
         GoalStatus::NeedsYou => "You said that you need your owner for this. End your turn once you've told them \

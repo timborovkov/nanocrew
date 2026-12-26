@@ -1,5 +1,4 @@
 use std::io::Cursor;
-use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::{approvals, chats, page_links, pages, pictures, runs, spaces};
@@ -7,9 +6,8 @@ use app::ai::NanoAgent;
 use app::models::{
     ApprovalRule, Block, Effect, Nano, NewBlock, Page, PagePicture, PageRevision, RuleKind, Run, Skill, Trigger, User,
 };
-use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{join, owner};
+use app::testing::{join, owner, settle};
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
 use laravel::ai::{Agent, Reply};
 use laravel::http::client::{self, Request};
@@ -46,20 +44,6 @@ async fn call_from(nano: &Nano, trigger: Trigger, tool: &str, arguments: Value) 
     runs::enqueue(nano, owner(nano).await?, trigger, "Go").await?;
     settle(nano).await?;
     answer(nano).await
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 /// What the last tool that was called answered.

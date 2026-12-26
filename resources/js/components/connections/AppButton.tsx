@@ -1,9 +1,12 @@
+import { PlusIcon } from 'lucide-react';
+
 import AppLogo from '@/components/connections/AppLogo';
 import { Badge } from '@/components/ui/badge';
 import type { App } from '@/lib/connections';
 
 interface Props {
     app: Pick<App, 'id' | 'name' | 'about'>;
+    /** Another account of it can still be connected. */
     connected?: boolean;
     /** What it takes before the first sign-in, if a click isn't enough. */
     setUp?: string | null;
@@ -33,6 +36,12 @@ export default function AppButton({ app, connected, setUp, onPick }: Props) {
                     )}
                 </span>
                 <span className="block text-body-sm text-muted-foreground">{app.about}</span>
+                {connected && (
+                    <span className="mt-1 flex items-center gap-1 text-body-sm font-medium">
+                        <PlusIcon className="size-4" />
+                        Add another account
+                    </span>
+                )}
             </span>
         </button>
     );

@@ -19,10 +19,7 @@ export default function GitAccess({ server }: { server: Server }) {
                 {
                     ...inBackground,
                     optimistic: (props) => ({
-                        server: {
-                            ...(props as unknown as { server: Server }).server,
-                            on_computers,
-                        },
+                        server: { ...(props.server as Server), on_computers },
                     }),
                     ...orSay(setProblem),
                     onSuccess: () => setProblem(undefined),

@@ -9,7 +9,7 @@ const PAUSE = 1300;
 /** Speech has gaps, so the quietest moment within this time is the room. */
 const REMEMBER = 3000;
 
-export interface Turns {
+interface Turns {
     /** Says when someone begins to speak, and when they've stopped for good. */
     hear: (level: number, now: number) => 'begins' | 'over' | undefined;
     isSpeaking: () => boolean;

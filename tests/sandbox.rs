@@ -2891,7 +2891,7 @@ async fn a_token_for_github_signs_in_git_for_one_command() -> laravel::Result<()
     let name = new_name();
     let ask = "printf 'protocol=https\\nhost=github.com\\n\\n' | GIT_TERMINAL_PROMPT=0 git credential fill; \
                printf 'protocol=https\\nhost=example.com\\n\\n' | GIT_TERMINAL_PROMPT=0 git credential fill; \
-               gh auth token; cat; cat /proc/[0-9]*/cmdline | grep -ac 'ghp_[t]est'";
+               gh auth token; cat; cat /proc/[0-9]*/cmdline 2>/dev/null | grep -ac 'ghp_[t]est'";
 
     for run_id in [Some(1), None] {
         let signed_in = sandbox

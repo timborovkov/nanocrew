@@ -7,7 +7,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::actions::app_offers::offered_app;
+use crate::actions::app_offers::offered;
 use crate::actions::deliveries::CUT_SHORT;
 use crate::actions::people::Writer;
 use crate::actions::replies::{self, Quote};
@@ -57,7 +57,7 @@ pub enum Entry {
         forwarded: bool,
         files: Vec<Sent>,
         /// The message this one answers.
-        reply_to: Option<Quote>,
+        replies: Vec<Quote>,
         at: Timestamp,
     },
     Used(ToolUse),
@@ -258,7 +258,7 @@ impl Saved {
         said: &str,
         writer: Option<&str>,
         files: &HashMap<u64, Vec<Sent>>,
-        quotes: &HashMap<u64, Quote>,
+        quotes: &HashMap<u64, Vec<Quote>>,
         entries: &mut Vec<Entry>,
     ) {
         if self.message.role == Role::User {
@@ -280,7 +280,7 @@ impl Saved {
                 skill: self.skill_with(said),
                 forwarded: self.forwarded,
                 files: run_id.and_then(|id| files.get(&id).cloned()).unwrap_or_default(),
-                reply_to: run_id.and_then(|id| quotes.get(&id).cloned()),
+                replies: run_id.and_then(|id| quotes.get(&id).cloned()).unwrap_or_default(),
                 at: self.at,
             });
 
@@ -300,7 +300,7 @@ impl Saved {
                     skill: None,
                     forwarded: false,
                     files: Vec::new(),
-                    reply_to: None,
+                    replies: Vec::new(),
                     at: self.at,
                 }),
                 ContentPart::ToolCall(call) => {
@@ -458,7 +458,7 @@ impl ToolUse {
         Self {
             offered: person.and_then(|person| {
                 Some(Offered {
-                    name: offered_app(&self.tool, self.output.as_ref()?)?.name.to_owned(),
+                    name: offered(&self.tool, self.output.as_ref()?)?.name(),
                     person: person.to_owned(),
                 })
             }),
@@ -870,7 +870,7 @@ impl Transcript {
         viewer: Person,
         writers: &HashMap<u64, Writer>,
         files: &HashMap<u64, Vec<Sent>>,
-        quotes: &HashMap<u64, Quote>,
+        quotes: &HashMap<u64, Vec<Quote>>,
         prompts: &HashMap<u64, String>,
         hidden: &[Hidden],
     ) -> Vec<Entry> {
@@ -1013,19 +1013,6 @@ impl Transcript {
     /// Answer tool calls cut off by a crash or restart, because providers reject a history that
     /// has a call without a result. One that never began may have been waiting for a yes.
     pub async fn settle_interrupted_calls(&mut self, nano: &Nano) -> laravel::Result<()> {
-        self.settle(
-            nano,
-            |call, began| if began { interrupted(call) } else { declined(call) },
-        )
-        .await
-    }
-
-    /// Answer the calls waiting for the owner, who won't answer them any more.
-    pub async fn decline_pending_calls(&mut self, nano: &Nano) -> laravel::Result<()> {
-        self.settle(nano, |call, _| declined(call)).await
-    }
-
-    async fn settle(&mut self, nano: &Nano, answer: fn(ToolCall, bool) -> ToolResult) -> laravel::Result<()> {
         // One result would count for every call with the same ID...
         self.repair_call_ids().await?;
 
@@ -1041,7 +1028,7 @@ impl Transcript {
             .into_iter()
             .map(|call| {
                 let began = calls.started.as_ref().is_none_or(|started| started.contains(&call.id));
-                answer(call, began)
+                if began { interrupted(call) } else { declined(call) }
             })
             .collect();
 

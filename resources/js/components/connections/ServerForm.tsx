@@ -15,10 +15,10 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { GIT_HINT, SIGN_IN_OPTIONS } from '@/lib/connections';
+import { firstName, GIT_HINT, isConnected, nameHint, SIGN_IN_OPTIONS } from '@/lib/connections';
 import type { Access, App, Preset } from '@/lib/connections';
 import type { Registrar } from '@/lib/registrars';
-import type { Pickable } from '@/lib/types';
+import type { Pickable, Server } from '@/lib/types';
 
 interface Props {
     preset: Preset;
@@ -29,6 +29,8 @@ interface Props {
     isAlone: boolean;
     /** Who gets it, unless they pick others. */
     access: Access;
+    /** What this person has connected, since they can have several accounts of one app. */
+    servers: Server[];
     /** Connects the same app through Composio, if that's on and has it. */
     onManaged?: () => void;
     onClose: () => void;
@@ -62,10 +64,11 @@ export default function ServerForm(props: Props) {
     );
 }
 
-function Connect({ preset, registrar, redirectAddress, access, onClose }: Props) {
+function Connect({ preset, registrar, redirectAddress, access, servers, onClose }: Props) {
     const { app } = preset;
     const [onlyRead, setOnlyRead] = useState(true);
-    const form = useServerForm(preset, access);
+    const form = useServerForm(preset, access, servers);
+    const isAnother = app !== undefined && isConnected(app, servers);
     const oauth = form.data.sign_in === 'oauth';
 
     function submit(event: FormEvent) {
@@ -81,9 +84,7 @@ function Connect({ preset, registrar, redirectAddress, access, onClose }: Props)
 
     return (
         <form onSubmit={submit} className="space-y-4 rounded-xl border p-4">
-            <h3 className="text-body font-medium">
-                {app ? `Connect ${app.name}` : 'Connect a server'}
-            </h3>
+            <h3 className="text-body font-medium">{titleFor(app, isAnother)}</h3>
             {app && (
                 <p className="text-body-sm wrap-anywhere text-muted-foreground">
                     At {onlyRead && app.read_only ? app.read_only : app.address}
@@ -95,29 +96,19 @@ function Connect({ preset, registrar, redirectAddress, access, onClose }: Props)
                     it if you know whose address this is.
                 </p>
             )}
-            {/* The names of well-known ones only matter for a second account... */}
-            {(!app || form.errors.name || form.data.name !== preset.name) && (
-                <NameField form={form} />
-            )}
+            <NameField form={form} preset={preset} servers={servers} isAnother={isAnother} />
             {!app && <CustomFields form={form} />}
             {oauth ? (
                 <OwnPage
                     form={form}
                     app={app}
+                    isAnother={isAnother}
                     registrar={registrar}
                     redirectAddress={redirectAddress}
                 />
             ) : (
-                <WayInFields
-                    signIn={form.data.sign_in}
-                    onComputers={form.data.on_computers}
-                    header_name={form.data.header_name}
-                    secret={form.data.secret}
-                    errors={form.errors}
-                    onChange={(field, value) => form.setData(field, value)}
-                />
+                <WithSecret form={form} app={app} />
             )}
-            {app && <TokenHelp app={app} />}
             {app?.read_only && <OnlyRead app={app} checked={onlyRead} onChange={setOnlyRead} />}
             <GitSwitch form={form} app={app} />
             <WhoMayUse form={form} />
@@ -134,9 +125,17 @@ function Connect({ preset, registrar, redirectAddress, access, onClose }: Props)
     );
 }
 
-function useServerForm(preset: Preset, access: Access) {
+function titleFor(app: App | undefined, isAnother: boolean): string {
+    if (!app) {
+        return 'Connect a server';
+    }
+
+    return isAnother ? `Connect another ${app.name} account` : `Connect ${app.name}`;
+}
+
+function useServerForm(preset: Preset, access: Access, servers: Server[]) {
     return useForm({
-        name: preset.name,
+        name: firstName(preset.name, servers),
         address: preset.address,
         sign_in: preset.signIn,
         header_name: preset.headerName,
@@ -186,9 +185,29 @@ function WhoMayUse({ form: { data, setData } }: { form: ServerFormState }) {
     );
 }
 
-function NameField({ form: { data, setData, errors } }: { form: ServerFormState }) {
+interface NameFieldProps {
+    form: ServerFormState;
+    preset: Preset;
+    servers: Server[];
+    isAnother: boolean;
+}
+
+/** The names of well-known ones only matter once there's a second account, or another one like that. */
+function NameField({ form, preset, servers, isAnother }: NameFieldProps) {
+    const { data, setData, errors } = form;
+    const { app, name } = preset;
+    const isTaken = firstName(name, servers) !== name;
+
+    if (app && !isAnother && !isTaken && !errors.name && data.name === name) {
+        return null;
+    }
+
     return (
-        <Field label="Name" error={errors.name}>
+        <Field
+            label="Name"
+            hint={app && (isAnother || isTaken) ? nameHint(app.name) : undefined}
+            error={errors.name}
+        >
             {(control) => (
                 <Input
                     {...control}
@@ -242,36 +261,94 @@ function CustomFields({ form: { data, setData, errors } }: { form: ServerFormSta
 interface OwnPageProps {
     form: ServerFormState;
     app?: App;
+    /** Whether they have an account of it here already. */
+    isAnother: boolean;
     registrar?: Registrar;
     redirectAddress: string;
 }
 
-function OwnPage({ form, app, registrar, redirectAddress }: OwnPageProps) {
-    const { data, setData, errors } = form;
+function OwnPage({ form, app, isAnother, registrar, redirectAddress }: OwnPageProps) {
+    const { data, setData, errors, clearErrors } = form;
     const [ownApp, setOwnApp] = useState(false);
     const page = registrar ?? app;
+
+    function leaveOwnApp() {
+        setOwnApp(false);
+        clearErrors('client_id', 'client_secret');
+        setData((fields) => ({ ...fields, client_id: '', client_secret: '' }));
+    }
 
     return (
         <>
             <p className="text-body-sm text-muted-foreground">
                 You’ll sign in on {page ? `${page.name}’s` : 'the server’s'} own page and then come
-                back here.
+                back here.{isAnother && ' If you aren’t asked which account, sign out there first.'}
             </p>
             {registrar ? (
                 <Problem text={errors.client_id} />
             ) : ownApp || errors.client_id ? (
-                <ClientFields
-                    redirectAddress={redirectAddress}
-                    clientId={data.client_id}
-                    clientSecret={data.client_secret}
-                    error={errors.client_id}
-                    secretError={errors.client_secret}
-                    onClientId={(value) => setData('client_id', value)}
-                    onClientSecret={(value) => setData('client_secret', value)}
-                />
+                <>
+                    <ClientFields
+                        redirectAddress={redirectAddress}
+                        clientId={data.client_id}
+                        clientSecret={data.client_secret}
+                        error={errors.client_id}
+                        secretError={errors.client_secret}
+                        onClientId={(value) => setData('client_id', value)}
+                        onClientSecret={(value) => setData('client_secret', value)}
+                    />
+                    <Button type="button" variant="outline" size="sm" onClick={leaveOwnApp}>
+                        Sign in without my own app
+                    </Button>
+                </>
             ) : (
-                <Button type="button" variant="outline" size="sm" onClick={() => setOwnApp(true)}>
-                    Use my own app
+                <div className="flex flex-wrap gap-2">
+                    {app?.token_page && (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setData('sign_in', 'token')}
+                        >
+                            Use an API key instead
+                        </Button>
+                    )}
+                    <Button type="button" variant="ghost" size="sm" onClick={() => setOwnApp(true)}>
+                        Use my own app
+                    </Button>
+                </div>
+            )}
+        </>
+    );
+}
+
+function WithSecret({ form, app }: { form: ServerFormState; app?: App }) {
+    const { data, setData, errors } = form;
+    // An app that people sign in to, where they chose to enter a key...
+    const instead = app?.sign_in === 'oauth';
+
+    return (
+        <>
+            <WayInFields
+                signIn={data.sign_in}
+                onComputers={data.on_computers}
+                tokenLabel={instead ? 'API key' : undefined}
+                header_name={data.header_name}
+                secret={data.secret}
+                errors={errors}
+                onChange={(field, value) => setData(field, value)}
+            />
+            {app && <TokenHelp app={app} name={instead ? 'an API key' : 'a token'} />}
+            {instead && (
+                <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                        setData((fields) => ({ ...fields, sign_in: 'oauth', secret: '' }))
+                    }
+                >
+                    Sign in instead
                 </Button>
             )}
         </>
@@ -310,18 +387,18 @@ function GitSwitch({ form: { data, setData }, app }: { form: ServerFormState; ap
     ) : null;
 }
 
-function TokenHelp({ app }: { app: App }) {
+function TokenHelp({ app, name }: { app: App; name: string }) {
     if (app.id === 'github') {
         return <GitHubPermissions />;
     }
 
-    return app.token_page && <TokenPage page={app.token_page} />;
+    return app.token_page && <TokenPage page={app.token_page} name={name} />;
 }
 
-function TokenPage({ page }: { page: string }) {
+function TokenPage({ page, name }: { page: string; name: string }) {
     return (
         <p className="text-body-sm text-muted-foreground">
-            Get a token from{' '}
+            Get {name} from{' '}
             <a
                 href={page}
                 target="_blank"

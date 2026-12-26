@@ -149,7 +149,9 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - A nano can still see a routine's run after that. So such a run marks everything it read, and it counts for as long as the nano sees it. So does a run that could see one, and a routine's run that could see outside content in the chat. But that mark (`repeats_outside`) isn't passed on to a routine's next run, or it would never end.
 - Known limit: a nano, or a routine in run after run, can repeat outside content each time. Once the original is out of sight, the repeats count as clean. Between nanos they do 30 days after it was first read.
 - What counts as a hidden character is written down twice, in `services/hidden.rs` and `resources/js/lib/reveal.ts`. Change both, and add the case to `tests/fixtures/hidden-characters.json`.
-- A reply goes through `actions::replies`, in a nano's own chat only, since a group's messages are rows of its own (`GroupMessage`). `find` checks that the message is in that chat, `framed` gives it to the model as data, and `runs::enqueue_reply` carries its outside mark, also when the original is long out of sight. Only its own words can pick a skill, never what it quotes.
+- A message can answer several earlier ones, or parts of them (`models::Reply`), each with its own words, in a nano's chat and in a group. All of that goes through `actions::replies`. `read` checks that each message is in that chat and holds the words that were picked (`Original::holds`), so nobody quotes what wasn't said. `holds` in `lib/replies.ts` does the same, and both are tested with `tests/fixtures/picked-words.json`.
+- Only what someone typed goes in a run's `prompt`, a `GroupMessage`'s `text` or a `Goal`'s, so only that can pick a skill or counts as the owner's words. `framed` gives what it answers to the model as data. The outside mark comes along, also when the original is long out of sight: `runs::enqueue_reply` carries it in a nano's chat, `groups::hear` in a group, and `goals::hear` for as long as a nano keeps at something.
+- A message in a group that names nobody goes to the nanos it answers. `goesTo` in `lib/groups.ts` says the same before it's sent.
 - An import from another app (`actions::imports`) is a stranger's file. `services::imports` reads it without following any of it, and takes out hidden characters first and then what looks like a key, so a new field goes through `Cleaner::clean` as well. Say what kind of thing was left out and where, never what it was.
 - Memory, skills and routines from an import stay marked until their owner checked them (`Author::Import`). Every routine starts paused, and nothing in one starts a run, connects anything, or changes a mode or rule. What's said about when a routine runs is never dropped: what can't be a schedule here goes to its list of what's left to do.
 - Only the instructions in an import count as the owner's, so a bot whose instructions the page cut short can only come over once they were opened in full (`NewBot::is_cut_short`, which counts like `startOf` in `lib/imports.ts`).
@@ -286,7 +288,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - An OpenAPI description is a stranger's file. `services::api::document` stops while it reads one with too much in it, and counts what's looked at afterwards: go through it with `Document::resolve` and `looks_at`, never with a loop of your own. `actions::apis` reads one at a time for the whole server, and a run never waits for that.
 - An app in `services::apps` has its address from the service's own documentation, and answered there. What `services::registry` finds is a stranger's: it's only asked when someone searches, shows as not checked, and never gets into the list.
 - When there are many connected tools, `ai::tool_catalog` only sends the ones a nano looked up. Never put them behind one tool that calls them by name: rules, cards and versions go by each tool's own.
-- A nano only offers an app from that list (`offer_app`), as a card with nothing in it but our own words and the address. Connecting it is for its owner alone, in Settings: in a shared space, the others only read whose turn it is.
+- A nano only offers an app from that list (`offer_app`), at its own address or through Composio, as a card with nothing in it but our own words and the address (`app_offers::Offer`). While Composio is on, the card goes through there and also offers the direct way. An app that's connected both ways is used directly (`managed_apps::connected_twice`). For an app that isn't in the list, the card only leads to Composio's apps. What a nano calls it never gets on the card or to Composio, or it could send something out that way. Connecting it is for its owner alone, in Settings: in a shared space, the others only read whose turn it is.
 
 ### Connected tools
 
@@ -436,7 +438,6 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - `src/services/` — The Docker sandbox and the places it can be, the runner, the feed, model providers, MCP servers, APIs, and mail.
 - `src/config/` — Application configuration structs.
 - `src/console/` — Console commands.
-- `src/events/` & `src/listeners/` — Application events and listeners.
 - `database/migrations/` — Database migrations.
 - `resources/js/pages/` — Inertia React page components.
 - `resources/brand/` — The logo, and the script that makes every icon file from it. Never edit those by hand: change the drawing and run `bun run brand`.
@@ -446,7 +447,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 
 ## Commands
 
-- Run tests: `cargo test` (filter by name, e.g. `cargo test posts`)
+- Run tests: `cargo test` (filter by name, e.g. `cargo test nanos`)
 - Run app commands: `laravel <command>` (e.g. `laravel route:list`, `laravel list`, `laravel migrate`), or `cargo run -- <command>` if the `laravel` CLI is not installed
 - Try a model as a nano, which costs money: [docs/development.md](docs/development.md#see-how-well-a-model-does). A new behaviour of nanos gets a case in `tests/evals.rs`, with a good and a bad run
 - Lint Rust: `cargo clippy --all-targets`

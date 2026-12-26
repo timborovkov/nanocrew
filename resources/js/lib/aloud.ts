@@ -329,13 +329,19 @@ async function readAll(
     pieces: ((events: Events) => Track)[],
     askWhy?: (index: number) => Promise<unknown>,
 ): Promise<void> {
-    for (const [index, start] of pieces.entries()) {
+    async function playFrom(index: number): Promise<void> {
+        const start = pieces[index];
+
         if (mine !== session) {
             return;
         }
 
-        // Each has to be over before the next...
-        // eslint-disable-next-line no-await-in-loop
+        if (!start) {
+            close();
+            readNext();
+            return;
+        }
+
         const end = await new Promise<End>((resolve) => {
             mine.track = start({ onStart: () => started(mine), onEnd: resolve });
         });
@@ -345,7 +351,6 @@ async function readAll(
         }
 
         if (end !== 'ended') {
-            // eslint-disable-next-line no-await-in-loop
             await (end === 'failed' && askWhy?.(index));
 
             if (mine === session) {
@@ -354,10 +359,11 @@ async function readAll(
 
             return;
         }
+
+        return playFrom(index + 1);
     }
 
-    close();
-    readNext();
+    return playFrom(0);
 }
 
 function started(mine: Session): void {

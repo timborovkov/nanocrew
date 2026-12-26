@@ -114,7 +114,7 @@ pub async fn picture(key: &str, picture: &str) -> laravel::Result<PagePicture> {
     find_picture(&revision, picture).await
 }
 
-pub async fn find_picture(revision: &PageRevision, key: &str) -> laravel::Result<PagePicture> {
+async fn find_picture(revision: &PageRevision, key: &str) -> laravel::Result<PagePicture> {
     let missing = || laravel::abort(404);
 
     if !revision.pictures.0.iter().any(|used| used == key) {

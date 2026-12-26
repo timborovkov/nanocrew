@@ -10,26 +10,11 @@ use app::models::{Computer, Nano, Run, RunStatus, Trigger, User};
 use app::services::feed::{Audience, Feed, FeedEvent};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{owner, space_of};
+use app::testing::{owner, settle, space_of};
 use laravel::ai::{Agent, Reply};
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
-
-/// Wait for the nano to finish everything it was asked to do.
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
-}
 
 async fn send(app: &Application, user: &User, nano: &Nano, message: &str) -> laravel::Result<()> {
     app.post(format!("/nanos/{}/messages", nano.id))

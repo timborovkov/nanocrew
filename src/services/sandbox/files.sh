@@ -36,7 +36,7 @@ unset IFS
 
 case $action in
     list)
-        find . -mindepth 1 -maxdepth 1 ! -name '.nanocrew-*' -printf '%Y\t%s\t%T@\t%f\0' 2>/dev/null |
+        find . -mindepth 1 -maxdepth 1 ! -name '.nanocrew-*' -printf '%Y\t%s\t%f\0' 2>/dev/null |
             head -z -n "$limit"
         ;;
     search)

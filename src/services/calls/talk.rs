@@ -3,7 +3,7 @@
 //! The sound goes back and forth as it is. What this adds is everything around it: who's muted, what was
 //! really heard, what the model may do, and when it's over.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -392,9 +392,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Talk<'_, S> {
 }
 
 fn are_keys(keys: &str) -> bool {
-    let known: HashSet<char> = "0123456789*#".chars().collect();
-
-    (1..=MOST_KEYS).contains(&keys.len()) && keys.chars().all(|key| known.contains(&key))
+    (1..=MOST_KEYS).contains(&keys.len()) && keys.chars().all(|key| key.is_ascii_digit() || matches!(key, '*' | '#'))
 }
 
 /// What the voice model is told before it's on the phone.

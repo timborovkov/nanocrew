@@ -24,7 +24,7 @@ use tokio::sync::{OwnedMutexGuard, oneshot};
 use tokio::time::{Instant, sleep};
 
 use super::docker::{Exit, Input, Process, unavailable};
-use super::remote::{Build, InUse, Looks, docker_line, fits, quote, quoted};
+use super::remote::{Build, InUse, Looks, docker_line, fits, quote, quoted, until_it_fails};
 use super::starting::Start;
 
 const API: &str = "https://app.daytona.io/api";
@@ -73,8 +73,6 @@ const BREATHER: Duration = Duration::from_millis(50);
 const INPUT_PART_BYTES: usize = 1024 * 1024;
 /// How many parts of a live command's output go in one answer. They're at most 64 KiB each.
 const LIVE_PARTS: usize = 32;
-/// How long a command that stopped taking its input has to say why.
-const LAST_WORDS: Duration = Duration::from_secs(5);
 
 /// What our scripts end with.
 const LOST: i32 = 17;
@@ -793,17 +791,7 @@ impl Call {
     ) -> laravel::Result<Exit> {
         let first = self.start(script, input.is_some()).await;
 
-        let feed = async {
-            if let Some(input) = input
-                && let Err(error) = self.feed(input).await
-            {
-                // One that gives up early doesn't take it all, and its exit code says why...
-                sleep(LAST_WORDS).await;
-                return error;
-            }
-
-            std::future::pending().await
-        };
+        let feed = until_it_fails(input.map(|input| self.feed(input)));
         let keep_awake = async {
             loop {
                 sleep(EXTEND_EVERY).await;

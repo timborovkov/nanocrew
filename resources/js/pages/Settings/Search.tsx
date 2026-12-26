@@ -136,6 +136,7 @@ function SearchForm({
             {chosen?.wants === 'key' && (
                 <KeyFields
                     keepsKey={keepsKey}
+                    hasBuiltIn={hasBuiltIn}
                     optional={chosen.optional}
                     value={data.key}
                     error={errors.key}
@@ -170,6 +171,7 @@ function SearchForm({
 interface KeyFieldsProps {
     /** Whether the service has one already. */
     keepsKey: boolean;
+    hasBuiltIn: boolean;
     optional?: boolean;
     value: string;
     error?: string;
@@ -181,6 +183,7 @@ interface KeyFieldsProps {
 
 function KeyFields({
     keepsKey,
+    hasBuiltIn,
     optional,
     value,
     error,
@@ -204,7 +207,11 @@ function KeyFields({
             {(keepsKey || value !== '') && (
                 <SwitchField
                     label="Other people’s nanos may use this too, at your cost"
-                    hint="While this is off, their nanos can’t search the web."
+                    hint={
+                        hasBuiltIn
+                            ? 'While this is off, their nanos use the built-in search.'
+                            : 'While this is off, their nanos can’t search the web.'
+                    }
                     checked={shared}
                     onChange={onShare}
                 />

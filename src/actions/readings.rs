@@ -17,7 +17,7 @@ use crate::services::voice::readings::{Next, Reading, Readings, Sound};
 use crate::services::voice::{Failure, Part, Turn, prose, speak};
 
 /// What a voice of the device is saved with, in place of a model.
-pub const DEVICE: &str = "device";
+const DEVICE: &str = "device";
 
 const SAMPLE: &str = "Hello! This is how I sound when I read an answer to you. Shall we begin?";
 

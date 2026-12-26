@@ -1,7 +1,6 @@
 use std::time::Duration;
 
 use laravel::http::client::{self, PendingRequest, Response};
-use laravel::stream::StreamExt;
 use laravel::time::ToSpan;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -186,27 +185,18 @@ impl Api {
         let address = format!("{}/file/bot{}/{path}", self.base, self.token);
         let response = client::get(address)
             .redact_url()
+            // The address holds the bot token, so it may not follow redirects...
+            .configure_transport(|transport| {
+                transport.redirect(laravel::http::client::reqwest::redirect::Policy::none())
+            })
             .timeout(30.seconds())
             .stream()
             .await
             .map_err(|_| Refusal::Down)?;
 
-        if !response.successful() {
-            return Err(Refusal::Down);
-        }
-
-        let mut chunks = std::pin::pin!(response.chunks());
-        let mut bytes = Vec::new();
-
-        while let Some(chunk) = chunks.next().await {
-            bytes.extend_from_slice(&chunk.map_err(|_| Refusal::Down)?);
-
-            if bytes.len() > most {
-                return Ok(None);
-            }
-        }
-
-        Ok(Some(bytes))
+        crate::services::chat_apps::read_chunks(response, most)
+            .await
+            .map_err(|_| Refusal::Down)
     }
 
     fn request(&self, method: &str) -> PendingRequest {

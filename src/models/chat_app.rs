@@ -1,4 +1,3 @@
-use laravel::auth::{Access, policy};
 use laravel::model::{BelongsTo, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
@@ -58,19 +57,6 @@ pub struct ChatApp {
     pub heard_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
-}
-
-pub struct ChatAppPolicy;
-
-#[policy]
-impl ChatAppPolicy {
-    pub async fn manage(user: &User) -> laravel::Result<Access> {
-        Ok(if User::runs_install(user.id).await? {
-            Access::allow()
-        } else {
-            Access::deny_as_not_found()
-        })
-    }
 }
 
 /// Someone's own account in such an app, which counts as them.

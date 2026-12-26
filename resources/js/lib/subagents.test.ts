@@ -127,7 +127,7 @@ test('the task is not repeated among the steps', () => {
         text: 'Look',
         trigger: 'subagent',
         files: [],
-        reply_to: null,
+        replies: [],
     };
     const step = call('2-0', 'run_command');
 

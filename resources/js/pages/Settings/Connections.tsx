@@ -1,18 +1,17 @@
-import { Head, Link, usePage } from '@inertiajs/react';
-import { ChevronRightIcon } from 'lucide-react';
+import { Head, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
 import AppList from '@/components/connections/AppList';
-import AppLogo from '@/components/connections/AppLogo';
 import ManagedApps from '@/components/connections/ManagedApps';
 import ManagedForm from '@/components/connections/ManagedForm';
 import RegisteredApps from '@/components/connections/RegisteredApps';
 import ServerForm from '@/components/connections/ServerForm';
+import ServerRow from '@/components/connections/ServerRow';
 import Problem from '@/components/Problem';
 import { useManagedSearch } from '@/lib/use-managed-search';
-import { managedOf } from '@/lib/composio';
+import { askedOfComposio, managedOf } from '@/lib/composio';
 import type { Composio, ManagedFound, ManagedPick } from '@/lib/composio';
-import { appOf, askedFor, firstChoice, toolCount } from '@/lib/connections';
+import { appOf, askedFor, firstChoice } from '@/lib/connections';
 import type { App, Found, Preset } from '@/lib/connections';
 import { registrarOf } from '@/lib/registrars';
 import type { RegisteredApp, Registrar } from '@/lib/registrars';
@@ -39,8 +38,9 @@ export default function Connections(props: Props) {
     const { flash, url } = usePage<SharedProps>();
     const [adding, setAdding] = useState<Preset | null>(() => askedFor(apps, url));
     const [managed, setManaged] = useState<ManagedPick | null>(null);
-    const [atComposio, setAtComposio] = useState(false);
-    const search = useManagedSearch();
+    const [asked] = useState(() => askedOfComposio(apps, url));
+    const [atComposio, setAtComposio] = useState(asked !== null);
+    const search = useManagedSearch(composio.on ? asked : null);
     // Kept, because the page reads its props again soon after it opens, and these are gone then...
     const [{ problem, nano_ids: picked }] = useState(flash);
     const access = firstChoice(nanos, url, picked);
@@ -72,7 +72,12 @@ export default function Connections(props: Props) {
             </p>
             {typeof problem === 'string' && <Problem text={problem} className="mb-4" />}
             {managed ? (
-                <ManagedForm pick={managed} access={access} onClose={close} />
+                <ManagedForm
+                    pick={managed}
+                    access={access}
+                    servers={props.servers}
+                    onClose={close}
+                />
             ) : adding ? (
                 <ServerForm
                     preset={adding}
@@ -80,12 +85,14 @@ export default function Connections(props: Props) {
                     isAlone={isAlone}
                     redirectAddress={props.redirectAddress}
                     access={access}
+                    servers={props.servers}
                     onManaged={sameThere && (() => setManaged(sameThere))}
                     onClose={close}
                 />
             ) : atComposio ? (
                 <ManagedApps
                     composio={composio}
+                    connected={props.servers.filter((server) => server.sign_in === 'managed')}
                     found={props.managed}
                     search={search}
                     onPick={setManaged}
@@ -130,35 +137,5 @@ function Overview({ onPick, onComposio, ...props }: OverviewProps) {
                 <RegisteredApps apps={registeredApps} isAlone={props.isAlone} />
             )}
         </>
-    );
-}
-
-function ServerRow({ server, app }: { server: Server; app?: App }) {
-    const { id, name, host, tools, problem, to_review } = server;
-
-    return (
-        <li>
-            <Link
-                href={`/settings/connections/${id}`}
-                className="flex items-center gap-3 rounded-xl border p-3 outline-none transition-colors hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-            >
-                <AppLogo app={app?.id ?? server.managed_app} name={name} className="size-10" />
-                <span className="min-w-0 flex-1">
-                    <span className="block truncate text-body font-medium">{name}</span>
-                    <span className="block truncate text-body-sm text-muted-foreground">
-                        {host}, {toolCount(tools)}
-                    </span>
-                    {problem && (
-                        <span className="block text-body-sm text-destructive">{problem}</span>
-                    )}
-                    {to_review > 0 && (
-                        <span className="block text-body-sm">
-                            {toolCount(to_review)} new or changed
-                        </span>
-                    )}
-                </span>
-                <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
-            </Link>
-        </li>
     );
 }

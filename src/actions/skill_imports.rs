@@ -244,6 +244,7 @@ async fn preview(source: Source, items: &[Item]) -> Result<Preview, Problem> {
             path.to_owned(),
         )
     });
+    // Collected so the futures don't keep a borrowing closure inside `inertia::lazy`...
     let downloads: Vec<(String, Vec<u8>)> = stream::iter(wanted.collect::<Vec<_>>())
         .buffered(DOWNLOADS_AT_ONCE)
         .try_collect()

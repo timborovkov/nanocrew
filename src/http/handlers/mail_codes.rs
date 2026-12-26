@@ -6,17 +6,11 @@ use serde_json::{Value, json};
 use crate::actions::devices::Login;
 use crate::actions::mail::{accounts, mailbox};
 use crate::http::handlers::telegram_accounts::usable;
+use crate::http::handlers::telegram_codes::NewCode;
 use crate::models::User;
 
 /// How many codes someone can get in an hour. Each can make us send one mail.
 const PER_HOUR: u32 = 10;
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct NewCode {
-    /// Who answers once it's linked.
-    pub nano_id: u64,
-}
 
 /// Make a code to mail from the address someone wants to link.
 ///

@@ -120,8 +120,4 @@ impl UserFactory {
     pub fn newcomer(self) -> Self {
         self.state(|user, _| user.welcomed_at(None::<Timestamp>).setup_ended_at(None::<Timestamp>))
     }
-
-    pub fn unverified(self) -> Self {
-        self.state(|user, _| user.email_verified_at(None::<Timestamp>))
-    }
 }

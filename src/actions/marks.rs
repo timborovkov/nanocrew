@@ -75,13 +75,11 @@ impl Mark {
     /// The same, along with what other words may repeat.
     pub fn and(mut self, other: Self) -> Self {
         self.outside_since = self.outside_since.max(other.outside_since);
-        self.tools.extend(
-            other
-                .tools
-                .into_iter()
-                .filter(|tool| !self.tools.contains(tool))
-                .collect::<Vec<_>>(),
-        );
+        for tool in other.tools {
+            if !self.tools.contains(&tool) {
+                self.tools.push(tool);
+            }
+        }
 
         self
     }

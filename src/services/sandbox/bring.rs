@@ -29,7 +29,7 @@ const CHUNK_BYTES: usize = 512 * BLOCK_BYTES;
 const SCRIPT: &str = include_str!("bring.sh");
 
 /// Where files from a place go that can't be where they were. A number follows if it's taken.
-pub(super) fn folder_for(from: Place) -> &'static str {
+fn folder_for(from: Place) -> &'static str {
     match from {
         Place::Local => "files-from-this-machine",
         Place::Railway => "files-from-railway",

@@ -66,19 +66,6 @@ impl Api {
         }
     }
 
-    async fn entry(&self) -> Result<Option<Value>, Refusal> {
-        let found = self
-            .get("IncomingPhoneNumbers.json", &[("PhoneNumber", self.number())])
-            .await?;
-
-        Ok(found["incoming_phone_numbers"].as_array().and_then(|numbers| {
-            numbers
-                .iter()
-                .find(|number| number["phone_number"] == self.number())
-                .cloned()
-        }))
-    }
-
     async fn send_calls_to(&self, number: &Value, address: &str) -> Result<(), Refusal> {
         let sid = number["sid"]
             .as_str()
@@ -102,8 +89,7 @@ impl Api {
 
 /// It becomes part of an address, so only a real one will do.
 fn is_entry(sid: &str) -> bool {
-    sid.strip_prefix("PN")
-        .is_some_and(|rest| rest.len() == 32 && rest.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    crate::services::twilio::is_sid(sid, "PN")
 }
 
 /// What Twilio does with a call next.

@@ -586,7 +586,7 @@ async fn look(call: &PhoneCall, is_live: bool) -> laravel::Result<()> {
     let ending = match state {
         Some(State::Busy) => "The line was busy.",
         Some(State::NoAnswer) => "Nobody answered.",
-        Some(State::Canceled) => "It was canceled before anyone answered.",
+        Some(State::Canceled) => "It was cancelled before anyone answered.",
         Some(State::Failed) => "The call didn’t go through. The number may be wrong, or Twilio may not call there.",
         Some(State::Answered | State::Over) => {
             // The line can take a moment longer than the news that someone answered...

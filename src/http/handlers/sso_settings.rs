@@ -85,7 +85,6 @@ async fn accounts(viewer: &User, setting: &SsoSetting) -> laravel::Result<Vec<Va
             "name": user.name,
             "email": user.email,
             "email_there": account.email,
-            "has_password": user.has_password,
             "is_you": user.id == viewer.id,
         }));
     }

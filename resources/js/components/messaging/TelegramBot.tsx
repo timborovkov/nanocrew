@@ -1,13 +1,12 @@
-import { router, useForm } from '@inertiajs/react';
+import { useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
-import ConfirmButton from '@/components/ConfirmButton';
 import { SecretField } from '@/components/connections/SecretFields';
+import SetupButtons from '@/components/messaging/SetupButtons';
 import type { Bot } from '@/components/messaging/types';
 import SwitchField from '@/components/SwitchField';
-import { Button } from '@/components/ui/button';
-import { ifOffline, inBackground } from '@/lib/saves';
+import { ifOffline } from '@/lib/saves';
 
 const URL = '/settings/messaging/bot';
 
@@ -74,32 +73,16 @@ export default function TelegramBot({ bot, webhookPossible }: Props) {
                     disabled={!webhookPossible && !data.webhook}
                     onChange={(webhook) => setData('webhook', webhook)}
                 />
-                <div className="flex flex-wrap gap-2">
-                    <Button
-                        type="submit"
-                        variant={bot ? 'outline' : 'default'}
-                        disabled={processing}
-                    >
-                        Save
-                    </Button>
-                    {bot && (
-                        <ConfirmButton
-                            label="Remove bot"
-                            title={`Remove @${bot.username}?`}
-                            action="Remove bot"
-                            disabled={processing}
-                            onConfirm={() =>
-                                router.delete(URL, {
-                                    ...inBackground,
-                                    ...ifOffline(setOffline),
-                                    onStart: () => setOffline(undefined),
-                                })
-                            }
-                        >
-                            Nobody on this install can write to their nanos from Telegram any more.
-                        </ConfirmButton>
-                    )}
-                </div>
+                <SetupButtons
+                    url={URL}
+                    isSetUp={bot !== null}
+                    processing={processing}
+                    remove="Remove bot"
+                    question={`Remove @${bot?.username}?`}
+                    onProblem={setOffline}
+                >
+                    Nobody on this install can write to their nanos from Telegram any more.
+                </SetupButtons>
             </form>
         </>
     );

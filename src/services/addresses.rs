@@ -21,7 +21,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const NOT_YOURS: &str = "Only the person who set up Nanocrew can use an address on its own network.";
 pub const NEEDS_HTTPS: &str = "Use https:// for an address outside your own network.";
 
-/// Where to find a model server someone runs themselves.
+/// Where to find an external service someone connects or runs themselves.
 ///
 /// The person who set up this install may use addresses on the server's own network, so Ollama on
 /// localhost works. Everyone else only reaches the public internet. Names are checked again each
@@ -263,7 +263,7 @@ impl Resolve for Reach {
     }
 }
 
-/// Addresses no model server has. Link-local ones include a cloud machine's credentials.
+/// Addresses no external service has. Link-local ones include a cloud machine's credentials.
 fn is_off_limits(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => ip.is_link_local() || ip.is_unspecified() || ip.is_multicast() || ip.octets()[0] >= 240,

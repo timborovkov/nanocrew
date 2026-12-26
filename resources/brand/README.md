@@ -2,7 +2,7 @@
 
 A small n stands in the doorway of a big one: a nano at work in a place of your own.
 
-Everything here except the three drawings in `source/` is made by `bun run brand`, and so are `public/favicon.ico`, `public/icons/` and `resources/js/lib/logo.ts`. To change something, edit a drawing or `build.ts` and run it again.
+Everything here except the three drawings in `source/` is made by `bun run brand`, and so are `public/favicon.ico`, `public/icons/`, `resources/teams/{color,outline}.png` and `resources/js/lib/logo.ts`. To change something, edit a drawing or `build.ts` and run it again.
 
 | File           | What it's for                                                     |
 | -------------- | ----------------------------------------------------------------- |

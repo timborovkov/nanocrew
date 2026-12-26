@@ -4,7 +4,7 @@ interface Section {
     label: string;
 }
 
-export interface Tab {
+interface Tab {
     label: string;
     /** The first one is what the tab opens. */
     sections: [Section, ...Section[]];

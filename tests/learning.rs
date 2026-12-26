@@ -1,7 +1,5 @@
 //! How a nano looks back at a quiet chat and learns from it.
 
-use std::time::Duration;
-
 use app::actions::approvals::Gate;
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, crew, history, learning, memories, message_queue, nano_choices, runs, skills, spending};
@@ -9,7 +7,7 @@ use app::ai::NanoAgent;
 use app::models::{ApprovalMode, ChatId, Nano, PushMessage, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Browser;
-use app::testing::owner;
+use app::testing::{owner, settle};
 use laravel::ai::{Agent, Reply};
 use laravel::model::update;
 use laravel::testing::prelude::*;
@@ -20,20 +18,6 @@ const MORNING: &str = "2027-01-08T08:00:00Z";
 const NOTHING: &str = "NO_RESPONSE";
 const STEPS: &str = "1. Read the numbers.\n2. Write three short bullets, never a table.";
 const LEARNED: &str = "I'll keep your reports to three bullets from now on.";
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6_000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
-}
 
 async fn talk(nano: &Nano, turns: usize) -> laravel::Result<()> {
     for turn in 0..turns {

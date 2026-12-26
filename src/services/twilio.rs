@@ -33,6 +33,12 @@ pub struct Keys {
     pub since: i64,
 }
 
+/// Whether `sid` is a real Twilio ID with the given two-letter prefix.
+pub fn is_sid(sid: &str, prefix: &str) -> bool {
+    sid.strip_prefix(prefix)
+        .is_some_and(|rest| rest.len() == 32 && rest.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
 impl Keys {
     /// What's wrong with them, if that shows without asking.
     pub fn problem(&self) -> Option<&'static str> {
@@ -67,18 +73,23 @@ impl Api {
         Self { keys }
     }
 
-    /// Which number it is, if it's in the account and can do this.
-    pub async fn me(&self) -> Result<Result<Me, &'static str>, Refusal> {
+    /// Which entry Twilio keeps for this number, if it's in the account.
+    pub async fn entry(&self) -> Result<Option<Value>, Refusal> {
         let found = self
             .get("IncomingPhoneNumbers.json", &[("PhoneNumber", &self.keys.number)])
             .await?;
-        let number = found["incoming_phone_numbers"].as_array().and_then(|numbers| {
+
+        Ok(found["incoming_phone_numbers"].as_array().and_then(|numbers| {
             numbers
                 .iter()
                 .find(|number| number["phone_number"] == self.keys.number.as_str())
-        });
+                .cloned()
+        }))
+    }
 
-        let Some(number) = number else {
+    /// Which number it is, if it's in the account and can do this.
+    pub async fn me(&self) -> Result<Result<Me, &'static str>, Refusal> {
+        let Some(number) = self.entry().await? else {
             return Ok(Err("That number isn’t in this Twilio account."));
         };
 

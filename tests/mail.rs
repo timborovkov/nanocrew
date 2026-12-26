@@ -1,8 +1,6 @@
 #[path = "support/mail.rs"]
 mod provider;
 
-use std::time::Duration;
-
 use app::actions::mail::{accounts, inbox, mailbox, others};
 use app::actions::nanos::open_conversation;
 use app::actions::{approvals, chats, members, routine_runs, runs, subagents, uploads};
@@ -15,7 +13,7 @@ use app::services::mail::message::Mail;
 use app::services::mail::room::Mailroom;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{join, login, owner};
+use app::testing::{join, login, owner, settle};
 use laravel::ai::{Agent, Reply};
 use laravel::db;
 use laravel::model::{create, update};
@@ -111,20 +109,6 @@ fn draft<'a>(subject: &'a str, text: &'a str) -> Draft<'a> {
         text,
         more: String::new(),
     }
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 impl Home {

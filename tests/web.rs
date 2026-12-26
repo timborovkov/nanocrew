@@ -1,7 +1,6 @@
 //! Searching the web and reading pages without a nano's computer.
 
 use std::io::Write as _;
-use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::{approvals, chats, nano_choices, runs, subagents};
@@ -12,9 +11,8 @@ use app::models::{
 };
 use app::services::apps::APPS;
 use app::services::pdf;
-use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{join, owner, space_of};
+use app::testing::{join, owner, settle, space_of};
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use laravel::ai::{Agent, Reply};
@@ -52,21 +50,6 @@ async fn use_keenable() -> laravel::Result<()> {
     .await?;
 
     Ok(())
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    // Far longer than it takes, because the machine may be busy...
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 /// Have the nano call these tools, one after the other, and return the chat.

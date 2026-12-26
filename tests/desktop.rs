@@ -293,14 +293,9 @@ async fn a_nano_uses_the_desktop_itself() -> laravel::Result<()> {
 
     let worked: laravel::Result<_> = async {
         sandbox.run(&name, "seq 300 >note.txt").await?;
-        let started = std::time::Instant::now();
         let desktop = sandbox.see_desktop(&name).await?;
         keep("1-desktop", &desktop);
-        let opened_in = started.elapsed();
-        let again = std::time::Instant::now();
         sandbox.see_desktop(&name).await?;
-        let seen_in = again.elapsed();
-        println!("opened in {opened_in:?}, seen in {seen_in:?}");
 
         let missing = sandbox
             .use_desktop(&name, &desktop.view, &Action::Open("nothing.txt".into()), None)

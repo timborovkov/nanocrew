@@ -36,7 +36,7 @@ import {
 import { Input } from '@/components/ui/input';
 import SetupList from '@/components/welcome/SetupList';
 import { hasMany, listCrew, nameOf, pinnedOf, placeBehind, withPin, withPlace } from '@/lib/crew';
-import type { Listed } from '@/lib/crew';
+import type { Crew, Listed } from '@/lib/crew';
 import { useSidebarFolded } from '@/lib/folding';
 import { neighbour } from '@/lib/order';
 import { inBackground, inTurn, orSay } from '@/lib/saves';
@@ -48,7 +48,7 @@ import { cn } from '@/lib/utils';
 const iconLink = cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'text-muted-foreground');
 
 const place =
-    'flex items-center gap-2 rounded-lg px-3 py-2 text-body outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-sidebar-accent pointer-coarse:min-h-10';
+    'flex items-center gap-2 rounded-lg px-3 py-2 text-body outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-sidebar-accent max-md:px-2 pointer-coarse:min-h-10';
 
 interface Props {
     /** Where someone is, or already on their way to. */
@@ -67,16 +67,19 @@ export default function Sidebar({ path, className }: Props) {
             data-folded={isFolded || undefined}
             className={cn('sidebar flex min-h-0 flex-col bg-sidebar', className)}
         >
-            <header className="flex items-center gap-1 px-3 pt-[calc(0.75rem+var(--safe-top))] pb-2">
+            <header className="flex flex-wrap items-center gap-x-1 gap-y-2 px-3 pt-[calc(0.75rem+var(--safe-top))] pb-2 max-md:pt-[calc(0.25rem+var(--safe-top))] max-md:pb-0">
                 <Link
                     href="/"
-                    className="flex min-w-0 flex-1 items-center gap-2.5 px-2 py-1 text-heading3 pointer-coarse:py-2.5 font-semibold"
+                    className="flex min-w-0 flex-1 items-center gap-2.5 px-2 py-1 text-heading3 font-semibold max-md:flex-none pointer-coarse:min-h-10"
                 >
                     <Mark />
-                    <span className="truncate">{props.appName}</span>
+                    <span className="truncate max-md:sr-only">{props.appName}</span>
                 </Link>
                 <DropdownMenu>
-                    <DropdownMenuTrigger aria-label="Create" className={iconLink}>
+                    <DropdownMenuTrigger
+                        aria-label="Create"
+                        className={cn(iconLink, 'max-md:order-last')}
+                    >
                         <PlusIcon />
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-40">
@@ -95,9 +98,11 @@ export default function Sidebar({ path, className }: Props) {
                     </DropdownMenuContent>
                 </DropdownMenu>
                 <HideSidebar />
+                {/* On a phone it's the title, beside the logo... */}
+                <SpaceMenu />
             </header>
-            <SpaceMenu />
-            <div className="mx-2 mb-1 shrink-0">
+            {/* Side by side on a phone, so the list begins higher up... */}
+            <div className="mx-2 mb-1 shrink-0 max-md:mx-3 max-md:flex max-md:flex-wrap max-md:justify-between">
                 <Link
                     href={`/spaces/${props.space.id}/tasks`}
                     aria-current={path === `/spaces/${props.space.id}/tasks` ? 'page' : undefined}
@@ -246,6 +251,11 @@ function Chats({ path }: { path: string }) {
 
 type Say = (problem?: string) => void;
 
+/** What a pin changes, from the props that Inertia hands on without their types. */
+function crewIn({ crew, groups }: Record<string, unknown>): Omit<Crew, 'archived'> {
+    return { crew: crew as Crew['crew'], groups: groups as Crew['groups'] };
+}
+
 function togglePin(chat: Listed, onProblem: Say) {
     const isPinned = pinnedOf(chat) !== null;
 
@@ -255,7 +265,7 @@ function togglePin(chat: Listed, onProblem: Say) {
             ...inBackground,
             method: isPinned ? 'delete' : 'post',
             only: ['crew', 'groups'],
-            optimistic: (props) => withPin(props as unknown as SharedProps, chat, !isPinned),
+            optimistic: (props) => withPin(crewIn(props), chat, !isPinned),
             ...orSay(onProblem),
             onFinish: done,
         }),
@@ -270,7 +280,7 @@ function movePin(path: string, after: string | null, onProblem: Say) {
             method: 'put',
             data: placeBehind(after),
             only: ['crew', 'groups'],
-            optimistic: (props) => withPlace(props as unknown as SharedProps, path, after),
+            optimistic: (props) => withPlace(crewIn(props), path, after),
             ...orSay(onProblem),
             onFinish: done,
         }),
@@ -511,7 +521,7 @@ function RowLink(props: RowLinkProps) {
             draggable={onGrab ? false : undefined}
             onPointerDown={onGrab}
             className={cn(
-                'flex items-center gap-3 rounded-xl px-2.5 py-2 outline-none not-aria-[current=page]:hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-ring',
+                'flex items-center gap-3 rounded-xl px-2.5 py-2 max-md:py-1.5 outline-none not-aria-[current=page]:hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-ring',
                 onGrab && 'select-none [-webkit-touch-callout:none]',
             )}
         >

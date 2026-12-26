@@ -55,14 +55,12 @@ export function canReach(): boolean {
     return isReachable;
 }
 
-export function useReachable(): boolean {
-    return useSyncExternalStore(
-        (listener) => {
-            listeners.add(listener);
+function subscribe(listener: () => void): () => void {
+    listeners.add(listener);
 
-            return () => listeners.delete(listener);
-        },
-        canReach,
-        () => true,
-    );
+    return () => listeners.delete(listener);
+}
+
+export function useReachable(): boolean {
+    return useSyncExternalStore(subscribe, canReach, () => true);
 }

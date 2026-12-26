@@ -51,14 +51,16 @@ export function isDue(now: number, last: string | null): boolean {
     return now - Number(last ?? 0) > PAUSE;
 }
 
+function subscribe(listener: () => void): () => void {
+    listeners.add(listener);
+
+    return () => listeners.delete(listener);
+}
+
 /** Whether there's a new version that waits for them. */
 export function useIsOld(): boolean {
     return useSyncExternalStore(
-        (listener) => {
-            listeners.add(listener);
-
-            return () => listeners.delete(listener);
-        },
+        subscribe,
         () => isOld,
         () => false,
     );

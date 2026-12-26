@@ -1,12 +1,11 @@
-import { router, useForm } from '@inertiajs/react';
+import { useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
-import ConfirmButton from '@/components/ConfirmButton';
 import { SecretField } from '@/components/connections/SecretFields';
+import SetupButtons from '@/components/messaging/SetupButtons';
 import type { ChatApp } from '@/components/messaging/types';
-import { Button } from '@/components/ui/button';
-import { ifOffline, inBackground } from '@/lib/saves';
+import { ifOffline } from '@/lib/saves';
 
 const URL = '/settings/messaging/apps/slack';
 
@@ -105,33 +104,16 @@ export default function SlackSetup({ app }: { app: ChatApp | null }) {
                     error={errors.bot_token ?? offline}
                     onChange={(token) => setData('bot_token', token)}
                 />
-                <div className="flex flex-wrap gap-2">
-                    <Button
-                        type="submit"
-                        variant={app ? 'outline' : 'default'}
-                        disabled={processing}
-                    >
-                        Save
-                    </Button>
-                    {app && (
-                        <ConfirmButton
-                            label="Remove Slack"
-                            title="Remove Slack?"
-                            action="Remove Slack"
-                            disabled={processing}
-                            onConfirm={() =>
-                                router.delete(URL, {
-                                    ...inBackground,
-                                    ...ifOffline(setOffline),
-                                    onStart: () => setOffline(undefined),
-                                })
-                            }
-                        >
-                            Nobody on this install can write to their nanos from Slack any more. The
-                            app itself stays in your workspace until you delete it there.
-                        </ConfirmButton>
-                    )}
-                </div>
+                <SetupButtons
+                    url={URL}
+                    isSetUp={app !== null}
+                    processing={processing}
+                    remove="Remove Slack"
+                    onProblem={setOffline}
+                >
+                    Nobody on this install can write to their nanos from Slack any more. The app
+                    itself stays in your workspace until you delete it there.
+                </SetupButtons>
             </form>
         </>
     );

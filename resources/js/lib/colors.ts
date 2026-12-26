@@ -15,7 +15,7 @@ export const COLORS = [
 ];
 
 /** A colour as people see it: how light it is, how strong, and which hue, in degrees. */
-export interface Tone {
+interface Tone {
     light: number;
     strong: number;
     hue: number;

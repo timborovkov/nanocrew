@@ -1,6 +1,6 @@
 import type { ReloadOptions } from '@inertiajs/core';
 import { router } from '@inertiajs/react';
-import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 
 import { checkConnection } from '@/lib/online';
 import { oncePerFrame } from '@/lib/once-per-frame';
@@ -327,6 +327,16 @@ const LIVE_PROPS = [
     'nanosLearn',
     'telegramBot',
     'telegramAccount',
+    'slackApp',
+    'slackAccount',
+    'whatsappApp',
+    'whatsappAccount',
+    'teamsApp',
+    'teamsAccount',
+    'larkApp',
+    'larkAccount',
+    'smsApp',
+    'smsAccount',
     'mailbox',
     'mailAccount',
     'mailCode',
@@ -339,6 +349,9 @@ const LIVE_PROPS = [
     'hasPassword',
     'sso',
     'connections',
+    'servers',
+    'server',
+    'tools',
     'nanoUsage',
     'nanoSpent',
     'spending',
@@ -367,9 +380,11 @@ function draftKey({ nano_id: nano, group_id: group, subagent_id: subagent }: Wri
 }
 
 function useDraftOf(key: string): Draft | undefined {
-    const read = useCallback(() => drafts.get(key), [key]);
-
-    return useSyncExternalStore(subscribe, read, () => undefined);
+    return useSyncExternalStore(
+        subscribe,
+        () => drafts.get(key),
+        () => undefined,
+    );
 }
 
 /** What a nano is writing in its own chat right now, as streamed to this page. */
