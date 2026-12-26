@@ -20,7 +20,7 @@ export default function RecordBoard({ view, records, groupBy, actions }: Props) 
             {columnsOf(groupBy, records).map((column) => (
                 <li
                     key={column.choice}
-                    className="flex w-64 max-w-[80vw] shrink-0 snap-start flex-col gap-2 rounded-xl border bg-card p-2"
+                    className="flex w-64 max-w-[80vw] shrink-0 snap-start flex-col gap-2"
                 >
                     <h3 className="flex items-center gap-2 px-1 text-body-sm font-medium">
                         <span className="min-w-0 truncate">{reveal(column.choice) || 'None'}</span>
@@ -32,7 +32,7 @@ export default function RecordBoard({ view, records, groupBy, actions }: Props) 
                         {column.records.map((record) => (
                             <li
                                 key={record.id}
-                                className="flex items-start gap-1 rounded-lg border bg-background p-3"
+                                className="flex items-start gap-1 rounded-lg bg-card p-3 dark:bg-muted"
                             >
                                 <Card record={record} fields={others} />
                                 {actions && (

@@ -184,7 +184,7 @@ function day(date: string): string {
     return new Date(`${date}T00:00:00`).toLocaleDateString([], { dateStyle: 'medium' });
 }
 
-export interface Due {
+interface Due {
     label: string;
     /** Whether that day is over and the task isn't. */
     late: boolean;
@@ -400,7 +400,7 @@ export interface Look {
     task: number | undefined;
 }
 
-export const FIRST = 50;
+const FIRST = 50;
 export const MORE = 100;
 
 /** Read what the address says now. Anyone can write anything there. */

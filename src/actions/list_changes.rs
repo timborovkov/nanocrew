@@ -98,7 +98,7 @@ pub async fn of(
     })))
 }
 
-pub fn fields_of(list: &List) -> Fields {
+fn fields_of(list: &List) -> Fields {
     let fields = list.fields.0.iter();
 
     fields.map(|field| (field.id.clone(), field.name.clone())).collect()

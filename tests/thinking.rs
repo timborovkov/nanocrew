@@ -12,7 +12,7 @@ use app::ai::SAME_STEPS;
 use app::models::{ApprovalMode, ModelConnection, Nano, Run, RunStatus, Subagent, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{hand_off, join, owner, space_of};
+use app::testing::{hand_off, join, owner, settle, space_of};
 use laravel::db;
 use laravel::http::client::{self, Request};
 use laravel::testing::prelude::*;
@@ -227,20 +227,6 @@ fn answer(prefix: &mut Prefix, number: usize, parts: &[Part]) -> client::FakeRes
     client::response()
         .header("content-type", "text/event-stream")
         .body(body)
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 async fn nano(trusted: bool) -> laravel::Result<(User, Nano)> {

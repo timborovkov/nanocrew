@@ -30,7 +30,7 @@ pub const COOKIE: &str = "device";
 const PROVED: &str = "sso_at";
 /// How long a login with single sign-on counts, when that's required. Someone who can't log in at the
 /// provider any more is out after that.
-pub const SSO_DAYS: i64 = 7;
+const SSO_DAYS: i64 = 7;
 /// The framework's own, which logs someone in again without a session.
 const REMEMBER_COOKIE: &str = "remember_web";
 /// Where the framework says in a session whose it is.

@@ -7,7 +7,7 @@ import { MESSAGE_BOX } from '@/lib/message';
 import { isSharing } from '@/lib/share';
 
 /** What someone is in the middle of, next to the messages they're writing. */
-export interface Work {
+interface Work {
     /** The page they're on. */
     path: string;
     /** The last page where they filled in or chose something, other than a message. */

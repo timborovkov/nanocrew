@@ -5,9 +5,8 @@ use std::sync::{Arc, Mutex};
 use app::actions::nanos::open_conversation;
 use app::actions::{nano_choices, runs};
 use app::models::{ListedModel, ModelConnection, Nano, Run, RunStatus, Trigger, User};
-use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::join;
+use app::testing::{join, settle};
 use laravel::db;
 use laravel::db::Json;
 use laravel::http::client::{self, FakeResponse, Request};
@@ -18,20 +17,6 @@ use serde_json::Value;
 type Asked = Arc<Mutex<Vec<Value>>>;
 
 const SUMMARY: &str = "Half of the files are sorted.";
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
-}
 
 /// A nano whose model says that it can read this much.
 async fn nano(window: Option<u64>) -> laravel::Result<(User, Nano)> {

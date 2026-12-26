@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
 use laravel::model::{create, update};
@@ -5,6 +7,12 @@ use laravel::model::{create, update};
 use crate::actions::devices::Login;
 use crate::actions::subagents;
 use crate::models::{Nano, Person, Role, Run, RunStatus, SpaceMember, Subagent, SubagentKind, Trigger, User};
+use crate::services::runner::Runner;
+
+/// How often to look whether a nano is done. A minute in all, which is far longer than it takes, because the machine
+/// may be busy.
+const LOOKS: u32 = 6_000;
+const LOOK_AGAIN_AFTER: Duration = Duration::from_millis(10);
 
 /// Create a fresh application for tests, reading `.env.testing` or `.env` with the overrides below.
 pub fn create() -> Application {
@@ -84,6 +92,49 @@ pub async fn hand_off(nano: &Nano, name: &str, task: &str) -> laravel::Result<Su
     .await?;
 
     Ok(subagent)
+}
+
+/// Wait until a nano has finished everything it was asked to do.
+pub async fn settle(nano: &Nano) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+
+    for _ in 0..LOOKS {
+        if !runner.is_active(nano.id) {
+            return Ok(());
+        }
+
+        tokio::time::sleep(LOOK_AGAIN_AFTER).await;
+    }
+
+    panic!("the nano never finished");
+}
+
+/// Wait until no nano has anything left to do, whoever they pass it on to.
+pub async fn settle_all() -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+
+    for _ in 0..LOOKS {
+        let is_busy = Run::query()
+            .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running]))
+            .exists()
+            .await?;
+        let nanos = Nano::query().get().await?;
+
+        if !is_busy && !nanos.iter().any(|nano| runner.is_active(nano.id)) {
+            return Ok(());
+        }
+
+        tokio::time::sleep(LOOK_AGAIN_AFTER).await;
+    }
+
+    let left: Vec<_> = Run::query()
+        .get()
+        .await?
+        .into_iter()
+        .map(|run| (run.id, run.nano_id, run.status, run.error))
+        .collect();
+
+    panic!("the nanos never finished: {left:?}");
 }
 
 /// Let someone into a space, without an invite.

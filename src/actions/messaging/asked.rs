@@ -325,7 +325,7 @@ fn changed_parts(change: &NanoChange) -> Vec<Part> {
             PartName::Role => "Role",
             PartName::Instructions => "Instructions",
             PartName::Introduction => "Introduction",
-            PartName::Color => "Color",
+            PartName::Color => "Colour",
             PartName::Picture => "Picture",
             PartName::Model => "Model",
         };

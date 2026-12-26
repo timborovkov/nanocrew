@@ -6,7 +6,7 @@ import type { Face as Known } from '@/lib/types';
 
 /** The server has the same limits, in `handlers/groups.rs`. */
 export const MIN_MEMBERS = 2;
-export const MAX_MEMBERS = 10;
+const MAX_MEMBERS = 10;
 
 interface Props {
     nanos: Member[];

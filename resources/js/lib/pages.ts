@@ -312,7 +312,7 @@ export function isNumeric(rows: string[][], column: number): boolean {
     );
 }
 
-export interface Keyed<T> {
+interface Keyed<T> {
     key: string;
     item: T;
     index: number;

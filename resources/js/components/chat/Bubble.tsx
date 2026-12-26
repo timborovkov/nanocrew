@@ -167,7 +167,6 @@ interface UserBubbleProps extends Actions {
     files: SentFile[];
     quote: Quote | null;
     forwarded?: boolean;
-    /** Whether it came by email. */
     /** How it got here, if it wasn't written in the app. */
     source?: string;
     /** Whether the nano hasn't read it yet. */

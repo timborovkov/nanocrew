@@ -14,9 +14,8 @@ use app::models::{
     SavedLogin, Trigger, User, When,
 };
 use app::services::approvals::{Declared, Reach, tools};
-use app::services::runner::Runner;
 use app::services::sandbox::{Browser, Desktop, Sandbox};
-use app::testing::{hand_off, owner, space_of};
+use app::testing::{hand_off, owner, settle, space_of};
 use laravel::ai::{self, Agent, Reply};
 use laravel::db::{self, values};
 use laravel::model::{create, update};
@@ -43,20 +42,6 @@ async fn nano(mode: ApprovalMode) -> laravel::Result<(User, Nano)> {
     open_conversation(&nano).await?;
 
     Ok((user, nano))
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 async fn say(nano: &Nano, message: &str) -> laravel::Result<()> {

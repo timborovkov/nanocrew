@@ -223,6 +223,14 @@ pub async fn read_file(request: PendingRequest, most: usize) -> Result<Option<Ve
         .await
         .map_err(|_| Refusal::Down)?;
 
+    read_chunks(response, most).await
+}
+
+/// Read a streamed file response up to `most` bytes, or return `Ok(None)` if it's larger.
+pub async fn read_chunks(
+    response: laravel::http::client::StreamedResponse,
+    most: usize,
+) -> Result<Option<Vec<u8>>, Refusal> {
     if !response.successful() {
         return Err(Refusal::Down);
     }

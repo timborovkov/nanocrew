@@ -13,8 +13,8 @@ use app::models::{CallSetting, CallStatus, ModelConnection, Nano, PhoneCall, Pro
 use app::services::calls::line::FromPhone;
 use app::services::calls::live::LiveCalls;
 use app::services::calls::talk::{Line, Order, Phone, Speaker};
-use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::settle;
 use browser::Browser;
 use futures_util::{SinkExt, StreamExt};
 use laravel::ai::{Agent, Reply};
@@ -49,20 +49,6 @@ fn token() -> String {
 
 fn sid() -> String {
     format!("CA{}", "0".repeat(32))
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6_000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 async fn nano() -> laravel::Result<(User, Nano)> {

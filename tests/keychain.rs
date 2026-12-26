@@ -1,13 +1,10 @@
-use std::time::Duration;
-
 use app::actions::approvals::{self, Gate};
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, keychain, runs};
 use app::ai::NanoAgent;
 use app::models::{ApprovalMode, Effect, Nano, RuleKind, Run, RunStatus, SavedLogin, Trigger, User};
-use app::services::runner::Runner;
 use app::services::sandbox::{Browser, Page, Sandbox, Secret};
-use app::testing::owner;
+use app::testing::{owner, settle};
 use laravel::ai::{self, Agent, Reply};
 use laravel::crypt::{decrypt_string, encrypt_string};
 use laravel::model::{create, update};
@@ -38,20 +35,6 @@ async fn saved(user: &User, site: &str, asks: bool) -> laravel::Result<SavedLogi
         asks: asks,
     })
     .await
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..3000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 async fn say(nano: &Nano, message: &str) -> laravel::Result<()> {

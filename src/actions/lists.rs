@@ -15,7 +15,7 @@ use crate::models::{Field, FieldKind, List, Person, Record};
 use crate::services::feed::Feed;
 
 const MAX_LISTS: u64 = 50;
-pub const MAX_RECORDS: u64 = 5_000;
+const MAX_RECORDS: u64 = 5_000;
 const MAX_RECORD_BYTES: usize = 16 * 1024;
 const MAX_LIST_BYTES: u64 = 8 * 1024 * 1024;
 

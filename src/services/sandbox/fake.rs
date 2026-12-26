@@ -381,7 +381,6 @@ impl Fake {
                     name: name.to_owned(),
                     kind: Kind::File,
                     size: bytes.len() as u64,
-                    modified_at: None,
                 })
             })
             .collect();

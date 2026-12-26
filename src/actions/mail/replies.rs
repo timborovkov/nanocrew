@@ -1,8 +1,7 @@
 use super::{accounts, mailbox, outbox};
 use crate::actions::messaging::answers::{self, Origin};
-use crate::actions::messaging::written::{self, escaped, link};
-use crate::actions::messaging::{approval_address, chat_address};
-use crate::models::{IncomingMail, MailAccount, Mailbox, MessageRequest, Nano, Run, RunStatus, User};
+use crate::actions::messaging::{chat_address, written};
+use crate::models::{IncomingMail, MailAccount, Mailbox, MessageRequest, Nano, Run, RunStatus};
 
 /// How long an answer may be. The rest is in the app.
 const MAX_CHARS: usize = 20_000;
@@ -29,16 +28,7 @@ pub async fn ask(run: &Run, nano: &Nano) -> laravel::Result<()> {
         return Ok(());
     }
 
-    let is_private = User::find_or_fail(run.user_id).await?.private_notifications;
-    let name = if is_private {
-        "A nano".to_owned()
-    } else {
-        escaped(&nano.name)
-    };
-    let text = format!(
-        "{name} needs your answer before it can go on. You can only give it in the app:\n\n{}",
-        link(&approval_address(run))
-    );
+    let text = written::ask_in_app(run, nano).await?;
 
     for mail in mails(&requests).await? {
         outbox::put_answer(&mailbox, &account, &mail, mail_nano(run, nano), &text).await?;

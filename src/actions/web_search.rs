@@ -10,7 +10,7 @@ use crate::services::addresses::Address;
 use crate::services::search::{Found, Lookup, ServicePage, built_in, firecrawl, keenable, monid, searxng, treg};
 
 /// How many searches and pages one request may pay for, with everything it leads to.
-pub const MAX_PAID: u32 = 10;
+const MAX_PAID: u32 = 10;
 
 /// How far back the settings page counts.
 const LATELY: SignedDuration = SignedDuration::from_hours(30 * 24);
