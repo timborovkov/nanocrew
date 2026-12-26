@@ -3,7 +3,9 @@
 #
 #     docker build --tag nanocrew-desktop docker/computer
 
-FROM node:24-trixie-slim AS node
+# Even the newest Node.js comes with an older npm.
+FROM node:26-trixie-slim AS node
+RUN npm install --global --no-fund --no-audit npm@12
 
 FROM oven/bun:1-slim AS bun
 
@@ -131,6 +133,7 @@ ENV LANG=C.UTF-8 \
     BUN_INSTALL=/home/nano/.local \
     CARGO_INSTALL_ROOT=/home/nano/.local \
     NPM_CONFIG_PREFIX=/home/nano/.local \
+    NPM_CONFIG_UPDATE_NOTIFIER=false \
     PIP_BREAK_SYSTEM_PACKAGES=1 \
     PIP_ROOT_USER_ACTION=ignore
 
