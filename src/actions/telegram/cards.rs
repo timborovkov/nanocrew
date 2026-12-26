@@ -99,8 +99,14 @@ async fn shown(
 
     let takeover = asked::wants_takeover(asked);
     let done = if takeover { "I’m done" } else { "Allow once" };
+    let wants_login = asked.iter().any(asked::wants_login);
 
-    if asked.iter().any(asked::is_takeover) {
+    if wants_login {
+        text.push(&format!(
+            "\n\nEnter the login in the app, never here: {}",
+            approval_address(run)
+        ));
+    } else if asked.iter().any(asked::is_takeover) {
         text.push(&format!(
             "\n\nTake control in the app and do your part before you press “{done}”: {}",
             approval_address(run)
@@ -114,9 +120,16 @@ async fn shown(
         }
     }
 
-    let (yes, no) = if takeover { (done, "Skip") } else { (done, "Deny") };
+    let no = if takeover || wants_login { "Skip" } else { "Deny" };
+    let mut row = vec![(no, format!("d:{}", card.token))];
+
+    // A yes without the login would give it nothing...
+    if !wants_login {
+        row.insert(0, (done, format!("a:{}", card.token)));
+    }
+
     let mut body = replies::message(account.telegram_id, &text);
-    body["reply_markup"] = buttons(&[(yes, format!("a:{}", card.token)), (no, format!("d:{}", card.token))]);
+    body["reply_markup"] = buttons(&row);
 
     if approvals::covers_request(asked) {
         // In a row of its own, where all of it can be read...

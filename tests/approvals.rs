@@ -1407,6 +1407,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "use_tab" => json!({ "tab": "t1", "close": false }),
             "press_keys" => json!({ "site": site, "text": "a", "keys": ["Enter"] }),
             "request_takeover" => json!({ "reason": "Sign in." }),
+            "request_login" => json!({ "site": site }),
             "remember" => json!({ "fact": "Likes oats." }),
             "correct_memory" => json!({ "id": 1, "fact": "Likes oats." }),
             "forget_memory" => json!({ "id": 1 }),
@@ -1541,7 +1542,10 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
 
         let step = slow_step(tool, arguments);
         // These always pause for their owner, so what comes after is a prompt of its own...
-        let fake = if matches!(tool, "request_takeover" | "place_call" | "answer_mail") {
+        let fake = if matches!(
+            tool,
+            "request_takeover" | "request_login" | "place_call" | "answer_mail"
+        ) {
             ai::fake()
                 .script::<NanoAgent>([step])
                 .script::<NanoAgent>([Reply::text("OK.")])

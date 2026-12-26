@@ -469,6 +469,7 @@ impl NanoAgent {
             tools.push(browser::use_tab::tool());
             tools.push(browser::take_screenshot::tool());
             tools.push(browser::request_takeover::tool());
+            tools.push(keychain::request_login::tool());
 
             if self.has_logins {
                 tools.push(keychain::list_logins::tool());
@@ -567,18 +568,20 @@ impl Agent for NanoAgent {
             None => format!("Your job, as described by {by}:\n{job}"),
         };
         let logins = if self.has_logins {
-            " Your owner also saved logins for you. Before you ask them to sign in, look with list_logins, and use \
-             sign_in if there's one for the site. They only have to take over for a captcha, a code from their phone or \
-             email, or when that doesn't work. Never try to get around a captcha, or to see a password."
+            " Your owner also saved logins for you. Before you ask them for one, look with list_logins, and use \
+             sign_in if there's one for the site."
         } else {
             ""
         };
         let web = match self.browser {
             Browser::Ready => &format!(
                 "You also have a web browser, which is slower. Use it only to click or type, to sign in, for a page \
-                 that fetch_page can't read, or when there's something to look at. When a page needs something only \
-                 your owner can do, such as signing in, use request_takeover. Your browser stays signed in, so \
-                 look whether it still is before you ask.{logins}\n\n{TOOLS_AND_SIGN_INS} {}",
+                 that fetch_page can't read, or when there's something to look at. Your browser stays signed in, so \
+                 look whether it still is before you ask for anything.{logins} When a site needs a password you don't \
+                 have, open the page it's typed on and use request_login: your owner enters it in a form in the chat, \
+                 and you sign in with sign_in. For what only they can do there, such as a captcha, a code from their \
+                 phone or email, or when signing in doesn't work, use request_takeover. Never try to get around a \
+                 captcha, or to see a password.\n\n{TOOLS_AND_SIGN_INS} {}",
                 if self.connections.sign_in_to_github() {
                     GITHUB
                 } else {

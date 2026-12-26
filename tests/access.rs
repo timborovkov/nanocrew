@@ -85,6 +85,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /nanos/{nano}/messages", Members),
     ("GET /nanos/{nano}/uploads/{upload}", Members),
     ("POST /nanos/{nano}/approvals", Members),
+    ("POST /nanos/{nano}/logins", Members),
     ("POST /nanos/{nano}/stop", Members),
     ("POST /subagents/{subagent}/stop", TheirsInSight),
     ("POST /goals/{goal}/pause", Theirs),

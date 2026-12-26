@@ -404,7 +404,8 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - What's secret in one never reaches a nano, a prop, a log or an error. It only leaves through `keychain::open`, for `Sandbox::sign_in`, whose errors are always our own words (`why_not`).
 - It's only typed on its exact origin, in a field that hides it, in a form that stays there. `type_secret.js` checks that and types in one go, and the browser is asked to forget it in the same script on the computer, or a run that's stopped could leave it there.
 - Nothing is typed where commands can reach the browser (`keeps_browser_apart`).
-- Whether `sign_in` asks is up to the login (`SavedLogin::asks`), in every mode. The checking model never says yes to it, and no rule allows it for all logins.
+- Whether `sign_in` asks is up to the login (`SavedLogin::asks`), in every mode. The checking model never says yes to it, and no rule allows it for all logins. Only the login someone just gave a run (`Run::given_login`) goes without asking, for the rest of that run.
+- A nano asks for a login with `request_login`, which goes to the owner in every mode (`Reach::WantsLogin`). What they enter goes from the card to `keychain::give` in the transaction that answers it, for that nano alone and only for the site on the card. It never goes into a message, a draft or a chat app, where the card is only a link.
 - Another site needs the password again and drops the key for codes, or a copied session could have a nano type them on a site of its own.
 - Nanos never solve or get around a CAPTCHA. That's what `request_takeover` is for.
 
