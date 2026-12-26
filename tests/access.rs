@@ -112,6 +112,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /nanos/{nano}/files/image", Members),
     ("GET /nanos/{nano}/screenshots/{screenshot}", Members),
     ("GET /nanos/{nano}/screen", Members),
+    ("GET /nanos/{nano}/terminal", Members),
     ("GET /nanos/{nano}/talk", Members),
     ("POST /nanos/{nano}/archive", Members),
     ("DELETE /nanos/{nano}/archive", Members),
@@ -839,7 +840,7 @@ impl World {
 
         match route {
             // Only our own pages may open one. This still isn't a WebSocket, so it ends there...
-            "GET /nanos/{nano}/screen" | "GET /nanos/{nano}/talk" => {
+            "GET /nanos/{nano}/screen" | "GET /nanos/{nano}/terminal" | "GET /nanos/{nano}/talk" => {
                 request.header("Origin", &laravel::config().app.url).await
             }
             "PATCH /routines/{routine}" => request.json(json!({ "active": false })).await,

@@ -18,7 +18,7 @@ export default function ComputerStatus({
     archived: boolean;
 }) {
     return (
-        <div className="min-w-0 flex-1">
+        <div className="min-w-44 flex-1">
             <p className="flex items-center gap-2 text-body font-medium" role="status">
                 {isStarting(computer) && <Spinner role="presentation" aria-hidden />}
                 {STATES[computer.state]}

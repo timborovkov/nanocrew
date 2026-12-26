@@ -7,6 +7,7 @@ import ComputerStatus from '@/components/computer/ComputerStatus';
 import FilesFromBefore from '@/components/computer/FilesFromBefore';
 import FileBrowser from '@/components/computer/FileBrowser';
 import type { Place } from '@/components/computer/FileBrowser';
+import OpenTerminal from '@/components/computer/OpenTerminal';
 import Screens from '@/components/computer/Screens';
 import Tailscale from '@/components/computer/Tailscale';
 import { Spinner } from '@/components/ui/spinner';
@@ -141,14 +142,24 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
                 <Screens nano={nano} computer={computer} />
                 <div className="flex flex-wrap items-center gap-2">
                     <ComputerStatus computer={computer} archived={archived} />
-                    <ComputerButtons
-                        nano={nano}
-                        computer={computer}
-                        archived={archived}
-                        busy={busy}
-                        visit={visit}
-                        onReset={() => setPlace({ folder: '' })}
-                    />
+                    <div className="flex flex-wrap gap-2">
+                        <ComputerButtons
+                            nano={nano}
+                            computer={computer}
+                            archived={archived}
+                            busy={busy}
+                            visit={visit}
+                            onReset={() => setPlace({ folder: '' })}
+                        />
+                        {!archived && (
+                            <OpenTerminal
+                                path={`/nanos/${nano.id}/terminal`}
+                                title={`${nano.name}’s terminal`}
+                                about={`Programs here can see what you type, so never type a password. ${nano.name} keeps working meanwhile, and what you start ends when you close this.`}
+                                starting={`Connecting. If ${nano.name}’s computer is off, it starts first, which can take a few minutes.`}
+                            />
+                        )}
+                    </div>
                 </div>
                 {computer.browser_moved && (
                     <p className="text-body text-muted-foreground">
