@@ -1,4 +1,4 @@
-/** A row of choices of which one is on, like the sections of a tab in the settings. */
+/** A row of choices of which one is on. */
 export const segments = 'flex w-max gap-0.5 rounded-lg bg-muted p-0.5';
 
 /** One of them. Say with its own classes how it looks once it's on, because a link and a field differ. */

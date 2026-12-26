@@ -2,6 +2,8 @@ import { Head, router, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
+import Intro from '@/components/settings/Intro';
+import Setting from '@/components/settings/Setting';
 import CallNano from '@/components/CallNano';
 import type { Phone } from '@/components/CallNano';
 import Choice from '@/components/Choice';
@@ -13,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ifOffline } from '@/lib/saves';
 
-interface Setting {
+interface CallSetting {
     account: string;
     number: string;
     allowed: string;
@@ -34,7 +36,7 @@ interface Props {
     /** The phone they call from, if they said so. */
     phone: Phone | null;
     /** Only for whoever can change it. */
-    current: Setting | null;
+    current: CallSetting | null;
     models: { id: string; name: string }[];
     /** Whether Twilio can reach this server. */
     can_be_reached: boolean;
@@ -52,36 +54,31 @@ export default function Calls({
     return (
         <>
             <Head title="Calls" />
+            <Intro>
+                A nano can phone someone for you, such as a restaurant or a hotline. It asks you
+                before every call and says that it’s an AI. You read along, answer its questions and
+                can hang up. It takes a number at Twilio and a voice model from OpenRouter, and you
+                pay both by the minute.
+            </Intro>
             {number && <CallNano number={number} phone={phone} />}
-            <section aria-labelledby="calls">
-                <h2 id="calls" className="mb-1 text-heading3 font-medium">
-                    Calls
-                </h2>
-                <p className="mb-4 text-body text-muted-foreground">
-                    A nano can phone someone for you, such as a restaurant or a hotline. It asks you
-                    before every call and says that it’s an AI. You read along, answer its questions
-                    and can hang up. It takes a number at Twilio and a voice model from OpenRouter,
-                    and you pay both by the minute.
+            {!manages && (
+                <p className="text-body">
+                    {isOn ? 'Your nanos can call people.' : 'Calls are off for your nanos.'} Whoever
+                    installed Nanocrew can change this.
                 </p>
-                {!manages && (
-                    <p className="text-body">
-                        {isOn ? 'Your nanos can call people.' : 'Calls are off for your nanos.'}{' '}
-                        Whoever installed Nanocrew can change this.
-                    </p>
-                )}
-                {manages && !isReachable && (
-                    <p className="mb-4 rounded-xl border px-4 py-3 text-body">
-                        Twilio can’t reach this server yet. Its address, APP_URL, has to begin with
-                        https:// and work from the internet.
-                    </p>
-                )}
-                {manages && <CallForm {...rest} />}
-            </section>
+            )}
+            {manages && !isReachable && (
+                <p className="mb-8 rounded-xl border px-4 py-3 text-body">
+                    Twilio can’t reach this server yet. Its address, APP_URL, has to begin with
+                    https:// and work from the internet.
+                </p>
+            )}
+            {manages && <CallForm {...rest} />}
         </>
     );
 }
 
-const NEW: Setting = {
+const NEW: CallSetting = {
     account: '',
     number: '',
     allowed: '',
@@ -123,13 +120,12 @@ function CallForm({ current, models }: Pick<Props, 'current' | 'models'>) {
     }
 
     return (
-        <form onSubmit={save} className="space-y-8">
-            <section aria-labelledby="twilio" className="space-y-4">
-                <div>
-                    <h3 id="twilio" className="mb-1 text-body-lg font-medium">
-                        Your Twilio account
-                    </h3>
-                    <p className="text-body text-muted-foreground">
+        <form onSubmit={save}>
+            <Setting
+                id="twilio"
+                title="Your Twilio account"
+                about={
+                    <>
                         Twilio is the phone company that carries the calls. The next three are in{' '}
                         <a
                             href="https://console.twilio.com"
@@ -140,19 +136,18 @@ function CallForm({ current, models }: Pick<Props, 'current' | 'models'>) {
                             Twilio’s console
                         </a>
                         .
-                    </p>
-                </div>
+                    </>
+                }
+                className="space-y-4"
+            >
                 <AccountFields
                     values={data}
                     errors={errors}
                     keepsToken={current !== null && data.account === current.account}
                     onChange={(changed) => setData({ ...data, ...changed })}
                 />
-            </section>
-            <section aria-labelledby="limits" className="space-y-4">
-                <h3 id="limits" className="text-body-lg font-medium">
-                    Voice and limits
-                </h3>
+            </Setting>
+            <Setting id="limits" title="Voice and limits" className="space-y-4">
                 <Field label="Voice" error={errors.model}>
                     {(control) => (
                         <Choice
@@ -168,8 +163,8 @@ function CallForm({ current, models }: Pick<Props, 'current' | 'models'>) {
                     errors={errors}
                     onChange={(changed) => setData({ ...data, ...changed })}
                 />
-            </section>
-            <div className="flex items-center gap-3">
+            </Setting>
+            <div className="flex items-center gap-3 border-t pt-8">
                 <Button type="submit" disabled={processing}>
                     {current ? 'Save' : 'Turn on'}
                 </Button>
@@ -197,7 +192,7 @@ function CallForm({ current, models }: Pick<Props, 'current' | 'models'>) {
     );
 }
 
-type Values = Setting & { token: string };
+type Values = CallSetting & { token: string };
 
 interface FieldsProps {
     values: Values;

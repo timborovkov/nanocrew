@@ -126,7 +126,7 @@ For a website without any of that, just ask. When a nano needs [a login](keychai
 
 Nanos ask before they run a command, change a file or open a web page. They [search the web](web-search.md) without asking, unless the words look private. In Settings, under Approvals, you can let a model check instead, or turn asking off. You can also always allow, always ask about or block a tool or a site. Before you do, read [when nanos ask you](security.md#when-nanos-ask-you).
 
-**Approvals**, at the top of the list, has everything that waits for your OK in one place, from all your nanos, groups and spaces. Answer one after the other there, without going to each chat. The number beside it says how many there are, and notifications bring you there too.
+**Approvals**, below the list, has everything that waits for your OK in one place, from all your nanos, groups and spaces. Answer one after the other there, without going to each chat. The number beside it says how many there are, and notifications bring you there too.
 
 ## Logging in
 

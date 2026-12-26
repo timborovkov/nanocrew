@@ -2,6 +2,7 @@ import { Link, useForm } from '@inertiajs/react';
 import { useId } from 'react';
 import type { FormEvent } from 'react';
 
+import Setting from '@/components/settings/Setting';
 import Field from '@/components/Field';
 import Problem from '@/components/Problem';
 import SwitchField from '@/components/SwitchField';
@@ -38,10 +39,7 @@ export default function ScheduleForm({ backups, timezone }: Props) {
     }
 
     return (
-        <section aria-labelledby="schedule">
-            <h2 id="schedule" className="mb-3 text-heading3 font-medium">
-                Automatic backups
-            </h2>
+        <Setting id="schedule" title="Automatic backups">
             <form onSubmit={submit} className="space-y-4">
                 <SwitchField
                     label="Back up by itself"
@@ -117,7 +115,7 @@ export default function ScheduleForm({ backups, timezone }: Props) {
                     Save
                 </Button>
             </form>
-        </section>
+        </Setting>
     );
 }
 

@@ -1,8 +1,9 @@
 import { Head, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
+import Intro from '@/components/settings/Intro';
+import { appGrid } from '@/components/connections/app-grid';
 import AppList from '@/components/connections/AppList';
-import ComposioCard from '@/components/connections/ComposioCard';
 import ManagedApps from '@/components/connections/ManagedApps';
 import ManagedForm from '@/components/connections/ManagedForm';
 import RegisteredApps from '@/components/connections/RegisteredApps';
@@ -51,16 +52,13 @@ export default function Connections(props: Props) {
     }
 
     return (
-        <section aria-labelledby="connections">
+        <>
             <Head title="Apps" />
-            <h2 id="connections" className="mb-1 text-heading3 font-medium">
-                Apps
-            </h2>
-            <p className="mb-4 text-body text-muted-foreground">
+            <Intro>
                 Give your nanos tools from other services. Only connect ones you trust: they see
                 what your nanos send them. In a shared space, only you see what they return, but
                 everyone reads what a nano writes from it.
-            </p>
+            </Intro>
             {typeof problem === 'string' && <Problem text={problem} className="mb-4" />}
             {managed ? (
                 <ManagedForm
@@ -93,7 +91,7 @@ export default function Connections(props: Props) {
             ) : (
                 <Overview {...props} onPick={setAdding} onComposio={setAtComposio} />
             )}
-        </section>
+        </>
     );
 }
 
@@ -112,13 +110,12 @@ function Overview({ onPick, onComposio, ...props }: OverviewProps) {
 
     return (
         <>
-            {hasComposio && <ComposioCard on={composio.on} onOpen={() => onComposio('')} />}
             {servers.length > 0 && (
                 <section aria-labelledby="connected" className="mb-10">
-                    <h3 id="connected" className="mb-3 text-body-lg font-medium">
+                    <h2 id="connected" className="mb-3 text-heading3 font-medium">
                         Your connected apps
-                    </h3>
-                    <ul className="space-y-3">
+                    </h2>
+                    <ul className={appGrid}>
                         {servers.map((server) => (
                             <ServerRow key={server.id} server={server} app={appOf(server, apps)} />
                         ))}
@@ -130,9 +127,8 @@ function Overview({ onPick, onComposio, ...props }: OverviewProps) {
                 servers={servers}
                 registrars={registrars}
                 found={props.found}
-                besideComposio={hasComposio}
                 onPick={onPick}
-                onComposio={composio.on ? onComposio : undefined}
+                composio={hasComposio ? { on: composio.on, onOpen: onComposio } : undefined}
             />
             {registeredApps.length > 0 && (
                 <RegisteredApps apps={registeredApps} isAlone={props.isAlone} />

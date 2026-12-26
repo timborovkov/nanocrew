@@ -2,6 +2,7 @@ import { Head } from '@inertiajs/react';
 import { XIcon } from 'lucide-react';
 import { useState } from 'react';
 
+import Intro from '@/components/settings/Intro';
 import Segments from '@/components/Segments';
 import { Button } from '@/components/ui/button';
 import Pause from '@/components/usage/Pause';
@@ -52,6 +53,7 @@ export default function Usage({ usage, spending }: Props) {
     return (
         <div className="space-y-8">
             <Head title="Usage" />
+            <Intro>What your nanos used, and what it cost you.</Intro>
             {spending.paused && <Pause isPaused />}
             <Spent spending={spending} today={usage.to} />
             <section aria-label="Usage" className="space-y-4">

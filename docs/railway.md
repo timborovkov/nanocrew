@@ -11,7 +11,7 @@ Give Nanocrew a project of its own. The token it needs can change everything in 
 This makes the service with its volume, a domain and a `SIGN_UP_CODE`. Then:
 
 1. Copy `SIGN_UP_CODE` from the service's variables, open its domain and sign up with it. The first account owns the install.
-2. In the project's settings, under Tokens, create a token for the service's environment. Add it to the service as `RAILWAY_SANDBOX_TOKEN` and deploy the change, or enter it in Nanocrew's Settings, under Server. Nanos can chat without it, but have no computer.
+2. In the project's settings, under Tokens, create a token for the service's environment. Add it to the service as `RAILWAY_SANDBOX_TOKEN` and deploy the change, or enter it in Nanocrew's Settings, under Computers. Nanos can chat without it, but have no computer.
 3. [Connect a model](models.md) in Settings, under Models, and hire your first nano.
 
 It builds what's on `main`, which can be newer than the latest release.
@@ -37,7 +37,7 @@ It builds what's on `main`, which can be newer than the latest release.
     # APP_KEY=
     ```
 
-5. In the project's settings, under Tokens, create a token for the service's environment, and add it to the service as `RAILWAY_SANDBOX_TOKEN`. You can also enter it later in Nanocrew's Settings, under Server. Nanos can chat without it, but have no computer.
+5. In the project's settings, under Tokens, create a token for the service's environment, and add it to the service as `RAILWAY_SANDBOX_TOKEN`. You can also enter it later in Nanocrew's Settings, under Computers. Nanos can chat without it, but have no computer.
 6. Deploy the changes.
 7. Open your domain, and sign up with your `SIGN_UP_CODE`. The first account owns the install, and the code keeps strangers from getting there first.
 8. [Connect a model](models.md) in Settings, under Models, and hire your first nano.

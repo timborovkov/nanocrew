@@ -1,6 +1,7 @@
 import { router } from '@inertiajs/react';
 import { useState } from 'react';
 
+import Setting from '@/components/settings/Setting';
 import Choice from '@/components/Choice';
 import WholeTool from '@/components/connections/WholeTool';
 import Problem from '@/components/Problem';
@@ -62,19 +63,19 @@ export default function ServerTools({ serverId, tools }: Props) {
     }
 
     return (
-        <section aria-labelledby="tools" className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 id="tools" className="text-heading3 font-medium">
-                    Tools
-                </h2>
-                {tools.length > 1 && (
+        <Setting
+            id="tools"
+            title="Tools"
+            about="Default follows the nano’s approval setting, and asks you when a nano that can’t use this connection wants something from it through one that can. Allow covers that too, and counts until the tool changes. The names and descriptions come from the server."
+            action={
+                tools.length > 1 && (
                     <DropdownMenu>
                         <DropdownMenuTrigger
                             render={<Button variant="outline" size="sm" disabled={saving} />}
                         >
                             Set all
                         </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
+                        <DropdownMenuContent>
                             {RULE_OPTIONS.map(({ value, label }) => (
                                 <DropdownMenuItem key={value} onClick={() => choose(tools, value)}>
                                     {label}
@@ -82,13 +83,10 @@ export default function ServerTools({ serverId, tools }: Props) {
                             ))}
                         </DropdownMenuContent>
                     </DropdownMenu>
-                )}
-            </div>
-            <p className="text-body-sm text-muted-foreground">
-                Default follows the nano’s approval setting, and asks you when a nano that can’t use
-                this connection wants something from it through one that can. Allow covers that too,
-                and counts until the tool changes. The names and descriptions come from the server.
-            </p>
+                )
+            }
+            className="space-y-3"
+        >
             {unseen.length > 0 && (
                 <div className="flex flex-wrap items-center gap-3 rounded-xl bg-muted px-4 py-3">
                     <p className="min-w-60 flex-1 text-body">
@@ -126,7 +124,7 @@ export default function ServerTools({ serverId, tools }: Props) {
                     </li>
                 ))}
             </ul>
-        </section>
+        </Setting>
     );
 }
 

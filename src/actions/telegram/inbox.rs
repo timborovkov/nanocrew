@@ -726,7 +726,7 @@ async fn listen(
 async fn ask_to_listen(rows: &[&Row], account: &TelegramAccount, listener: &VoiceModel) -> laravel::Result<()> {
     let question = format!(
         "To write down voice messages, Nanocrew sends them to {}, where {} listens. Is that fine? You can pick \
-         something else in the app, in Settings, under Models > Voice.",
+         something else in the app, in Settings, under Voice.",
         listener.label, listener.name
     );
     let mut body = replies::message(account.telegram_id, &Rich::plain(&question));

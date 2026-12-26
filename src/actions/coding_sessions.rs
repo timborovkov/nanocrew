@@ -31,7 +31,7 @@ const RECENT: u64 = 5;
 const TOO_LONG: &str = "It worked for six hours without getting to its end, so it was stopped. It may have done part \
     of it.";
 const NOT_READY: &str = "Claude Code isn't signed in, so it can't work. Tell your owner that they can sign in, in \
-    Settings, under Apps > Coding. Don't do the work yourself instead unless they want that.";
+    Settings, under Coding. Don't do the work yourself instead unless they want that.";
 
 /// How each message about a session begins, which only its person gets to read.
 const OPENING: &str = "You sent Claude Code off in session ";

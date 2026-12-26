@@ -1,6 +1,7 @@
 import { router } from '@inertiajs/react';
 import { useState } from 'react';
 
+import Setting from '@/components/settings/Setting';
 import ConfirmButton from '@/components/ConfirmButton';
 import { Badge } from '@/components/ui/badge';
 import { inBackground, orSay } from '@/lib/saves';
@@ -23,10 +24,7 @@ export default function People({ space, members }: Props) {
     };
 
     return (
-        <section aria-labelledby="people" className="space-y-3">
-            <h3 id="people" className="text-body font-medium">
-                People
-            </h3>
+        <Setting id="people" title="People" className="space-y-3">
             <ul className="divide-y rounded-xl border bg-card">
                 {members.map((member) => (
                     <li key={member.id} className="flex flex-wrap items-center gap-2 px-3 py-2.5">
@@ -82,6 +80,6 @@ export default function People({ space, members }: Props) {
                     {error}
                 </p>
             )}
-        </section>
+        </Setting>
     );
 }

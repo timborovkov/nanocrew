@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { isSettings, isSettingsStart, sectionsAt, settingsFor, tabAt } from './settings';
+import { isSettings, isSettingsStart, pageAt, settingsFor } from './settings';
 
 test('only whoever runs the install sees what counts for all of it', () => {
     const titles = (runsInstall: boolean) => settingsFor(runsInstall).map(({ title }) => title);
@@ -9,27 +9,31 @@ test('only whoever runs the install sees what counts for all of it', () => {
     expect(titles(false)).not.toContain('This install');
 });
 
-test('a tab stays chosen for everything in it', () => {
-    expect(tabAt('/settings/search')?.label).toBe('Apps');
-    expect(tabAt('/settings/connections/7?tool=2')?.label).toBe('Apps');
-    expect(tabAt('/settings/skills/new')?.label).toBe('Skills');
-    expect(tabAt('/settings')?.label).toBe('General');
-    expect(tabAt('/settings/something')).toBeUndefined();
+test('no heading stands above a single page', () => {
+    for (const { title, pages } of settingsFor(true)) {
+        expect(pages.length, title).toBeGreaterThan(1);
+    }
 });
 
-test('its sections show on their own pages, and not further inside', () => {
-    const open = (url: string) => sectionsAt(url).find(({ isOpen }) => isOpen)?.label;
-
-    expect(open('/settings/voice')).toBe('Voice');
-    expect(open('/settings/connections?nano=2')).toBe('Apps');
-    expect(sectionsAt('/settings/connections/7')).toEqual([]);
-    expect(sectionsAt('/settings/usage')).toEqual([]);
+test('a page stays chosen for everything in it', () => {
+    expect(pageAt('/settings/search')?.label).toBe('Web search');
+    expect(pageAt('/settings/connections/7?tool=2')?.label).toBe('Apps');
+    expect(pageAt('/settings/skills/new')?.label).toBe('Skills');
+    expect(pageAt('/settings')?.label).toBe('General');
+    expect(pageAt('/settings/something')).toBeUndefined();
 });
 
-test('no page is in two places', () => {
-    const all = settingsFor(true).flatMap(({ tabs }) => tabs.flatMap(({ sections }) => sections));
+test('tells a page from what is further inside', () => {
+    expect(pageAt('/settings')?.isInside).toBe(false);
+    expect(pageAt('/settings/connections?nano=2')?.isInside).toBe(false);
+    expect(pageAt('/settings/connections/7')?.isInside).toBe(true);
+});
 
-    expect(new Set(all.map(({ href }) => href)).size).toBe(all.length);
+test('no page or name is there twice', () => {
+    const pages = settingsFor(true).flatMap((group) => group.pages);
+
+    expect(new Set(pages.map(({ href }) => href)).size).toBe(pages.length);
+    expect(new Set(pages.map(({ label }) => label)).size).toBe(pages.length);
 });
 
 test('knows the settings from their address', () => {

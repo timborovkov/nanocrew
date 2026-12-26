@@ -2,6 +2,8 @@ import { Head, router, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
+import Setting from '@/components/settings/Setting';
+import Intro from '@/components/settings/Intro';
 import Choice from '@/components/Choice';
 import ConfirmButton from '@/components/ConfirmButton';
 import { SecretField } from '@/components/connections/SecretFields';
@@ -30,28 +32,34 @@ interface Props {
 
 export default function Search({ manages, ...current }: Props) {
     return (
-        <section aria-labelledby="search">
+        <>
             <Head title="Web search" />
-            <h2 id="search" className="mb-1 text-heading3 font-medium">
-                Web search
-            </h2>
-            <p className="mb-4 text-body text-muted-foreground">
+            <Intro>
                 Nanos can search the web and read pages without starting their computer. If it has
                 no internet access, they can’t read pages on Never ask, because nobody would see
-                where they go.{' '}
-                {manages
-                    ? 'You choose where searches on this install go.'
-                    : 'This is where your nanos’ searches go.'}
-            </p>
-            {manages ? (
-                <SearchForm {...current} />
-            ) : (
-                <>
-                    <About service={current.service} />
-                    <p className="mt-4 text-body">Whoever installed Nanocrew can change this.</p>
-                </>
-            )}
-        </section>
+                where they go.
+            </Intro>
+            <Setting
+                id="service"
+                title="Service"
+                about={
+                    manages
+                        ? 'You choose where searches on this install go.'
+                        : 'This is where your nanos’ searches go.'
+                }
+            >
+                {manages ? (
+                    <SearchForm {...current} />
+                ) : (
+                    <>
+                        <About service={current.service} />
+                        <p className="mt-4 text-body">
+                            Whoever installed Nanocrew can change this.
+                        </p>
+                    </>
+                )}
+            </Setting>
+        </>
     );
 }
 
