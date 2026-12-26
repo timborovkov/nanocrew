@@ -39,6 +39,16 @@ case $action in
         find . -mindepth 1 -maxdepth 1 ! -name '.nanocrew-*' -printf '%Y\t%s\t%T@\t%f\0' 2>/dev/null |
             head -z -n "$limit"
         ;;
+    search)
+        # What to look for comes as input, so nothing in it can be an option. Neither follows symlinks.
+        if command -v rg >/dev/null; then
+            rg --no-config --line-number --no-heading --with-filename --color never --sort path --max-columns 300 \
+                --max-columns-preview --file - . 2>&1
+        else
+            grep --recursive --line-number --binary-files=without-match --extended-regexp --exclude='.*' \
+                --exclude-dir='.?*' --file=- . 2>&1 | cut -c 1-300
+        fi | head -n "$limit"
+        ;;
     read)
         [ -f "$name" ] || exit $NOT_FOUND
         exec 3<"$name"

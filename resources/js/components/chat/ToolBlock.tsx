@@ -63,6 +63,7 @@ const ICONS: Record<string, LucideIcon> = {
     give_files: PaperclipIcon,
     list_files: FolderIcon,
     read_file: FileTextIcon,
+    search_files: SearchIcon,
     write_file: FileTextIcon,
     edit_file: FileTextIcon,
     web_search: SearchIcon,

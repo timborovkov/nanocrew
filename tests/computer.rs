@@ -354,7 +354,11 @@ async fn a_nano_asks_before_changing_a_file_but_not_before_reading(app: Applicat
         .script([
             Reply::call("list_files", json!({ "folder": "" })),
             Reply::call("read_file", json!({ "path": "a.txt" })),
-            Reply::call("edit_file", json!({ "path": "a.txt", "old": "two", "new": "three" })),
+            Reply::call("search_files", json!({ "pattern": "^one", "folder": "" })),
+            Reply::call(
+                "edit_file",
+                json!({ "path": "a.txt", "edits": [{ "old": "two", "new": "three" }] }),
+            ),
         ])
         .prevent_stray_prompts();
 
@@ -365,6 +369,7 @@ async fn a_nano_asks_before_changing_a_file_but_not_before_reading(app: Applicat
 
     assert_eq!(entries[1]["output"]["value"]["entries"][0]["name"], "a.txt");
     assert_eq!(entries[2]["output"]["value"], "one two\n");
+    assert_eq!(entries[3]["output"]["value"], "a.txt:1:one two");
     assert_eq!(waiting.len(), 1);
     assert_eq!(sandbox.read_file(&nano.sandbox, "a.txt", 100).await?, b"one two");
 
@@ -375,7 +380,10 @@ async fn a_nano_asks_before_changing_a_file_but_not_before_reading(app: Applicat
 async fn a_trusted_nano_writes_and_edits_files(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
     let (user, nano) = nano(true).await?;
-    let edit = |old: &str| Reply::call("edit_file", json!({ "path": "a.txt", "old": old, "new": "three" }));
+    let edits = |all: &[&str]| {
+        let edits: Vec<_> = all.iter().map(|old| json!({ "old": old, "new": "three" })).collect();
+        Reply::call("edit_file", json!({ "path": "a.txt", "edits": edits }))
+    };
 
     let _fake = NanoAgent::fake()
         .script([
@@ -383,9 +391,10 @@ async fn a_trusted_nano_writes_and_edits_files(app: Application) -> laravel::Res
                 "write_file",
                 json!({ "path": "/workspace/a.txt", "content": "one two one" }),
             ),
-            edit("two"),
-            edit("one"),
-            edit("four"),
+            edits(&["two"]),
+            edits(&["one"]),
+            // The first of them fits, and still nothing is saved...
+            edits(&["one three", "four"]),
             Reply::call("write_file", json!({ "path": "/etc/passwd", "content": "" })),
             Reply::text("Done."),
         ])

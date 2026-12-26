@@ -2898,7 +2898,7 @@ async fn changes_to_a_file_wait_for_each_other(app: Application) -> laravel::Res
     for (tool, arguments, left) in [
         (
             "edit_file",
-            json!({ "path": "./a.txt", "old": "two", "new": "2" }),
+            json!({ "path": "./a.txt", "edits": [{ "old": "two", "new": "2" }] }),
             "1 2",
         ),
         ("write_file", json!({ "path": "a.txt", "content": "new" }), "new"),
