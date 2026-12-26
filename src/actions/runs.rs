@@ -1394,7 +1394,7 @@ async fn follow(
                 so_far.refused += usize::from(result.denied);
 
                 // The nano keeps seeing what a routine's run came to, long after its calls are gone...
-                if run.trigger == Trigger::Routine && !result.denied && Declared::of(&result.name).brings_outside {
+                if run.trigger == Trigger::Routine && Declared::showed_outside(&result) {
                     gate.saw_outside().await?;
                 }
 

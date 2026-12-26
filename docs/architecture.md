@@ -77,7 +77,7 @@ A few connected tools go along with each step. Once there are more than 20, or t
 
 `actions::spending` keeps what one person lets their nanos spend, and the switch that pauses them. Every model request goes through the `Meter`, so that's where both are checked, right before the request. Nothing that asks a model can forget it.
 
-A run never waits for the price list. Before each request with a limit, `before_asking` prices what's already written down with the list the server has. `tell_reached` finds who reached a limit in a tick of its own, because their routines stop without a run that could say so.
+A run never waits for the price list. When it's slow, runs go on without it for ten minutes, but what works out the costs still gets it, or a limit would count too late. Before each request with a limit, `before_asking` prices what's already written down with the list the server has. `tell_reached` finds who reached a limit in a tick of its own, because their routines stop without a run that could say so.
 
 ## Content from outside
 

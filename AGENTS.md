@@ -138,7 +138,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 
 ### Content from outside
 
-- A tool whose results may hold a stranger's words sets `brings_outside`, and a trigger whose message may has it in `Trigger::brings_outside`. After that, anything lasting (`Reach::Lasts`) needs a check, and no rule skips it. No nano can change its own instructions. Those of another count as managing (`Reach::Manages`), see below.
+- A tool whose results may hold a stranger's words sets `brings_outside`, and a trigger whose message may has it in `Trigger::brings_outside`. Ask `Declared::showed_outside` about a result: only an empty folder holds nobody's words. After that, anything lasting (`Reach::Lasts`) needs a check, and no rule skips it. No nano can change its own instructions. Those of another count as managing (`Reach::Manages`), see below.
 - On Never ask, saves run unchecked, but the memory is marked `unchecked` until the owner keeps or edits it. Showing a marked one to a nano brings in outside content too (`Gate::saw_outside`).
 - The mark follows a nano's words to other nanos. Take it with `Mark::of` when one says something to another, save it with the words, and `marks::give` it to the run that reads them. For anything else that passes words on, there's `runs::enqueue_carrying`.
 - The mark always follows within one chain. Beyond that, a chat hands on everything it can still see: what it read itself, always, and what it only heard, for 30 days (`REPEATS_FOR`) from when the words were first read. Every copy keeps that first time (`outside_at`, and `told_at` for tools), and a repeat never renews it, or two nanos would keep each other marked forever.

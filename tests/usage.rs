@@ -4,14 +4,16 @@ use app::actions::nanos::{open_conversation, retire};
 use app::actions::{nano_choices, runs, usage};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{ApprovalMode, ModelConnection, Nano, Provider, Purpose, Trigger, UsageRecord, User};
+use app::services::prices;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::owner;
 use laravel::ai::{self, Agent, Reply, Usage};
+use laravel::cache;
 use laravel::http::client::{self, HttpFake};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
-use laravel::time::Timestamp;
+use laravel::time::{Timestamp, ToSpan};
 
 const PRICES: &str = "https://models.test/*";
 
@@ -512,6 +514,23 @@ async fn a_plan_shows_what_nanos_used_lately(app: Application) -> laravel::Resul
         .equals("plans.0.five_hours", 1)
         .equals("plans.0.week", 11)
         .equals("plans.0.month", 111);
+
+    Ok(())
+}
+
+#[laravel::test(app = with_list)]
+async fn a_list_that_was_slow_for_a_run_still_says_what_it_cost(_app: Application) -> laravel::Result<()> {
+    let _list = fake_prices();
+    let (_, nano) = nano().await?;
+    let record = used(&nano, Provider::OpenAi, "gpt-x", 1_000_000).await?;
+    cache::put("model-prices-slow", &true, 10.minutes()).await?;
+
+    assert!(prices::load_soon().await?.is_none());
+    usage::price_new().await?;
+
+    assert!(UsageRecord::find_or_fail(record.id).await?.cost.is_some());
+    // Runs have it from then on too...
+    assert!(prices::load_soon().await?.is_some());
 
     Ok(())
 }

@@ -225,7 +225,7 @@ impl Saved {
     fn brings_outside(&self) -> bool {
         self.trigger.brings_outside()
             || self.message.content.iter().any(|part| match part {
-                ContentPart::ToolResult(result) => !result.denied && Declared::of(&result.name).brings_outside,
+                ContentPart::ToolResult(result) => Declared::showed_outside(result),
                 ContentPart::Attachment(_) => true,
                 _ => false,
             })

@@ -16,6 +16,7 @@ use crate::models::{Provider, UsageRecord};
 const SOON: Duration = Duration::from_secs(3);
 const SAVED: &str = "model-prices-sight-and-limits";
 const FAILED: &str = "model-prices-failed";
+const SLOW: &str = "model-prices-slow";
 const PER: f64 = 1_000_000.0;
 
 /// Prices by provider, and then by model.
@@ -114,13 +115,18 @@ pub async fn load() -> laravel::Result<Option<Prices>> {
     }
 }
 
-/// The same, for a run that's about to begin. When the list is slow, the next ones don't wait for it either.
+/// The same, for a run that's about to begin. When the list is slow, the next ones don't wait for it either, but
+/// whatever finds out what an answer cost still does, or a spending limit would come too late.
 pub async fn load_soon() -> laravel::Result<Option<Prices>> {
+    if cache::get::<bool>(SLOW).await?.is_some() {
+        return saved().await;
+    }
+
     if let Ok(prices) = tokio::time::timeout(SOON, load()).await {
         return prices;
     }
 
-    cache::put(FAILED, &true, 10.minutes()).await?;
+    cache::put(SLOW, &true, 10.minutes()).await?;
 
     Ok(None)
 }

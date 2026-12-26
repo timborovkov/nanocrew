@@ -432,6 +432,32 @@ async fn an_unchecked_memory_is_marked_until_the_owner_vouches_for_it(app: Appli
 }
 
 #[laravel::test]
+async fn only_a_folder_with_something_in_it_brings_in_outside_content(app: Application) -> laravel::Result<()> {
+    for (has_files, status) in [(false, RunStatus::Completed), (true, RunStatus::Waiting)] {
+        let sandbox = app.swap(Sandbox::fake());
+        let (_, nano) = nano(ApprovalMode::Ask).await?;
+        let _fake = ai::fake()
+            .script::<NanoAgent>([
+                Reply::call("list_files", json!({ "folder": "" })),
+                remember("Likes oats."),
+                Reply::text("Done."),
+            ])
+            .prevent_stray_prompts();
+
+        if has_files {
+            sandbox.write_file(&nano.sandbox, "pay-bob.txt", b"a").await?;
+        }
+
+        say(&nano, "I like oats").await?;
+
+        assert_eq!(approvals::has_outside_content(&nano).await?, has_files);
+        assert_eq!(latest_run(&nano).await?.status, status);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn what_a_nano_was_shown_still_counts_in_a_later_run(app: Application) -> laravel::Result<()> {
     app.swap(Sandbox::fake());
     let (user, nano) = nano(ApprovalMode::Ask).await?;

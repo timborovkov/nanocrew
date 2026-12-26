@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
+use laravel::ai::{ToolOutput, ToolResult};
 use laravel::http::client::reqwest::Url;
 use serde::Serialize;
 use serde_json::Value;
@@ -254,6 +255,15 @@ impl Declared {
             _ if is_connected(tool) => Self::EXTERNAL,
             _ => Self::new(Reach::Unknown, true),
         }
+    }
+
+    /// Whether a result may show words that neither the owner nor this nano wrote.
+    pub fn showed_outside(result: &ToolResult) -> bool {
+        // Nobody wrote anything in an empty folder...
+        let is_empty = result.name == "list_files"
+            && matches!(&result.output, ToolOutput::Json(listed) if listed["entries"].as_array().is_some_and(Vec::is_empty));
+
+        !result.denied && !is_empty && Self::of(&result.name).brings_outside
     }
 
     /// The tools that can leave the browser on another page, or change the one it's on. The owner
