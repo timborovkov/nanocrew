@@ -62,6 +62,8 @@ Commands can't get to this browser. A script that needs one, with Playwright or 
 
 With [a browser and internet access](#a-web-browser), a nano can work in your repositories. Git and the GitHub CLI are there, and it can install others, such as GitLab's.
 
+**For GitHub, one token can sign in all your nanos.** [Connect it once](connections.md#github), and turn on **Sign in git and gh with this token**. For anything else, or without a token, each nano signs in by itself:
+
 1. Ask for what you want: "Clone my shop repository and fix the footer."
 2. If the tool isn't signed in yet, the nano sends you an address and a code. Check that the address belongs to the service. Open it on your own phone or computer, enter the code, and allow it. The nano never sees your password.
 3. Say that you're done.

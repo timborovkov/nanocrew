@@ -70,6 +70,8 @@ pub mod place_computers;
 pub mod place_files;
 pub mod place_keys;
 pub mod place_tests;
+pub mod privacy_notices;
+pub mod privacy_settings;
 pub mod push_subscriptions;
 pub mod queued_messages;
 pub mod queued_places;

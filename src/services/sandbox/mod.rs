@@ -270,10 +270,11 @@ impl Mode {
         command: &str,
         run_id: Option<u64>,
         wait: Option<Duration>,
+        github: Option<&str>,
     ) -> laravel::Result<CommandOutput> {
         match self {
-            Self::Docker(docker) => docker.execute(name, command, run_id, wait).await,
-            Self::Fake(fake) => fake.run(command).await,
+            Self::Docker(docker) => docker.execute(name, command, run_id, wait, github).await,
+            Self::Fake(fake) => fake.run(command, github).await,
         }
     }
 
@@ -407,9 +408,22 @@ impl Sandbox {
         run_id: Option<u64>,
         wait: Option<Duration>,
     ) -> laravel::Result<CommandOutput> {
+        self.run_signed_in(name, command, run_id, wait, None).await
+    }
+
+    /// `run_for`, with a token that signs `git` and `gh` in to GitHub for this command alone.
+    pub async fn run_signed_in(
+        &self,
+        name: &str,
+        command: &str,
+        run_id: Option<u64>,
+        wait: Option<Duration>,
+        github: Option<&str>,
+    ) -> laravel::Result<CommandOutput> {
         // Before it starts, so whoever turns the computer on for something else knows...
         let running = Running::start(&self.running, name);
-        let mut done = self.turn_on(name).await?.run(name, command, run_id, wait).await?;
+        let mode = self.turn_on(name).await?;
+        let mut done = mode.run(name, command, run_id, wait, github).await?;
 
         // Otherwise it looks as if the command had failed by itself...
         if done.exit_code != Some(0) && running.was_cut_off() {
@@ -791,7 +805,7 @@ impl Sandbox {
 
         let trial = async {
             self.start_recorded(&mode, place, &name, None, None).await?;
-            mode.run(&name, "echo ready", None, None).await
+            mode.run(&name, "echo ready", None, None, None).await
         };
         let tried = match timeout(TRIAL_LIMIT, trial).await {
             Ok(Ok(output)) if output.exit_code == Some(0) => Ok(()),
@@ -889,6 +903,11 @@ impl Sandbox {
     /// Leave something in the fake browser's folder for downloads.
     pub fn add_download(&self, name: &str, bytes: &[u8]) {
         self.with_fake(|fake| fake.add_download(name, bytes));
+    }
+
+    /// The token for GitHub that each command on a fake computer got.
+    pub fn github_tokens(&self) -> Vec<Option<String>> {
+        self.with_fake(Fake::github_tokens).unwrap_or_default()
     }
 
     /// What the fake browser got to upload.

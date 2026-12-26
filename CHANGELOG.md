@@ -14,8 +14,10 @@ The first release. Nanocrew gives you AI teammates, called nanos, on a computer 
 - **They talk.** Speak with a nano, let it make phone calls for you, or have it join a meeting and write it up.
 - **Your model.** Anthropic, OpenAI, OpenRouter, Gemini, xAI, a ChatGPT plan, or one of your own with Ollama.
 - **Your apps.** Google Calendar, Slack, GitHub, Notion and others, any MCP server, and APIs with an OpenAPI description.
+- **Websites too.** Save a login, and a nano signs in with its browser and never sees the password.
 - **Where you are.** In the browser, as an app on your phone, and in Telegram, Slack, WhatsApp, Microsoft Teams, Lark, by SMS and by email.
 - **For more than one person.** Spaces you share, passkeys, single sign-on, and a board for your tasks.
+- **You see what leaves.** A small usage report is on, which you're told about first and can [turn off](https://github.com/timborovkov/nanocrew/blob/main/docs/telemetry.md). Errors to your own Sentry and AI traces to a service like Langfuse are there if you set them up.
 - **Yours to keep.** Backups on a schedule, and an import from Grok Bot, OpenClaw, Hermes, ChatGPT and Claude.
 
 It's early, so expect rough edges. Before you put it on a server, read [Security and known limits](https://github.com/timborovkov/nanocrew/blob/main/docs/security.md): Nanocrew controls Docker, which amounts to root on the machine.

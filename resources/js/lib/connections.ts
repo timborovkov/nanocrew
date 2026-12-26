@@ -45,6 +45,12 @@ export interface Preset {
     headerName: string;
 }
 
+/** What it means that git and gh use the token too. */
+export const GIT_HINT =
+    'The nanos below can then clone, push and open pull requests for you, without signing in one by one. ' +
+    'Commands go by your approval mode, not by the rules for this app’s tools. Whatever runs on a nano’s ' +
+    'computer meanwhile could read the token, also what others in a shared space left there.';
+
 export const CUSTOM: Preset = { name: '', address: '', signIn: 'none', headerName: '' };
 
 export function presetOf(app: App): Preset {
