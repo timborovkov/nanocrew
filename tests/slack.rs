@@ -9,9 +9,9 @@ use app::actions::runs;
 use app::ai::NanoAgent;
 use app::models::{ChatAccount, ChatApp, ChatKind, ChatOutgoing, Nano, Run, RunStatus, Skill, Trigger, User};
 use app::services::chat_apps::Api;
-use app::services::runner::Runner;
 use app::services::slack::incoming;
 use app::services::slack::socket::Line;
+use app::testing::settle;
 use futures_util::{SinkExt, StreamExt};
 use laravel::ai::{Agent, Reply};
 use laravel::crypt::encrypt_string;
@@ -165,20 +165,6 @@ impl Slack {
     fn text(&self, from: &str, text: &str) -> Value {
         self.message(from, text, json!({}))
     }
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 /// The install's owner, with a nano and Slack set up.

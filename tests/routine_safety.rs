@@ -10,7 +10,7 @@ use app::ai::NanoAgent;
 use app::models::{ApprovalMode, ModelConnection, Nano, Routine, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{owner, space_of};
+use app::testing::{owner, settle, space_of};
 use laravel::ai::{Agent, Reply};
 use laravel::db;
 use laravel::http::client::{self, Request};
@@ -24,20 +24,6 @@ const FRIDAY: &str = "2027-01-08T08:00:00Z";
 
 fn at(time: &str) -> Timestamp {
     time.parse().expect("a time")
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 async fn nano(app: &Application, trusted: bool) -> laravel::Result<(User, Nano)> {

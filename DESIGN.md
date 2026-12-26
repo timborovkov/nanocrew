@@ -79,6 +79,7 @@ It shows where something came from, or that someone is at work. `resources/css/m
 - **What's new moves in, what was there stands still.** A sent message rises from the box it was written in, a reply grows from its nano's side. Both take 240 ms with `--spring`, which goes a little too far and settles. A chat that was just opened doesn't move.
 - **Things glide between places.** The ground under the chosen row in the sidebar moves to the next one, and a panel slides in from its side, with `--glide`, in 200 to 220 ms.
 - **A nano at work is alive.** Its face breathes and looks around, or its pattern keeps changing, and the step it's on shimmers. It stops when the work does.
+- **What keeps moving costs nothing.** It only changes `translate`, `scale`, `rotate` or `opacity`, and inside a drawing `transform` with a `will-change`. Browsers move those by themselves. Anything else, like a background, is painted again with every frame, and then typing stutters for as long as a nano works.
 - **Buttons give a little** when they're pressed, and a logo tilts under the pointer.
 - **Never wait for a movement.** Everything can be used while it moves. Menus and dialogs take 75 to 150 ms, colours 100 ms, and nothing takes more than 240 ms. Only what goes on while a nano works is slower.
 - With `prefers-reduced-motion`, nothing moves. `app.css` sees to that for all of CSS. What JavaScript moves has to ask for itself.
@@ -162,8 +163,6 @@ Cards in columns, for things that move from one state to the next.
 - **One filter is in the bar,** the one people use most, beside the search. The rest is in a menu with three dots.
 - To add one, write in the column itself. Drag a card to move it, with a finger after a long press. A menu on each card moves it too, for the keyboard. Either way it's there at once, and a message at the bottom offers to undo it for ten seconds.
 
-`lists/RecordBoard.tsx` is older and still has a box round each column. Don't copy it.
-
 ## Layouts
 
 From 768 px, every page lies on a sheet with round corners, on the grey ground of the sidebar. On a phone it fills the screen. The bar of a chat has no line under it, because what scrolls there fades out.
@@ -224,7 +223,7 @@ This comes from a screen that had all of it and was thrown away.
 - **A line round everything.** If all things have a border, none stands out. Start without, and add one where two things run into each other.
 - **Five columns squeezed next to each other.** At 200 px, titles break after two words. Show fewer, let them scroll, or make it a list.
 - **Form fields as a toolbar.** Five dropdowns above a list look like work to do. Show the one filter people use, and put the rest in a menu.
-- **A filled accent where nothing is the main action.** Black says "press this". A label, a chosen tab or a count isn't something to press. The filled `Badge` for new tools in `connections/ServerTools.tsx` still breaks this, so don't copy it.
+- **A filled accent where nothing is the main action.** Black says "press this". A label, a chosen tab or a count isn't something to press.
 - **Pictures with made-up filler.** "Task 1, Task 2, Lorem ipsum" hides what breaks. Try a screen with real sentences, a long title, a name with an accent, nothing at all, and more than fits. Use the same for pictures in the docs and in a pull request.
 
 ## Before you're done

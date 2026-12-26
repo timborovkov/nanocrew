@@ -60,7 +60,7 @@ An answer takes a few seconds, because it's written before it's read. What you p
 
 ### Talk in real time
 
-With OpenRouter, you can pick a **real-time model** in Settings, under Models > Voice chat. It hears you and speaks by itself, so it answers at once, and you can interrupt it by speaking. It's off until you pick one, because it costs more.
+With OpenRouter, you can pick a **real-time model** in Settings, under Models > Voice. It hears you and speaks by itself, so it answers at once, and you can interrupt it by speaking. It's off until you pick one, because it costs more.
 
 - It answers small talk by itself. For everything else it asks your nano, which gets what you said in your own words and works on it with its own model, tools and approvals. What comes of it is told to you, and all of it is in the chat.
 - Small talk isn't kept. You see the last thing that was said above the bar, and the nano gets the talk so far when it's asked for something.

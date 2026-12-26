@@ -1,16 +1,13 @@
 //! What every way to reach a nano outside the app shares, without any of them.
 
-use std::time::Duration;
-
 use app::actions::messaging::answers::{self, Answer, Origin};
 use app::actions::messaging::asked::{self, Part};
 use app::actions::nanos::open_conversation;
 use app::actions::runs;
 use app::ai::NanoAgent;
 use app::models::{MessageRequest, Nano, Run, RunStatus, TelegramAccount, TelegramOutgoing, Trigger, User};
-use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::owner;
+use app::testing::{owner, settle};
 use laravel::ai::{Agent, Reply};
 use laravel::db;
 use laravel::model::create;
@@ -22,20 +19,6 @@ async fn nano() -> laravel::Result<Nano> {
     open_conversation(&nano).await?;
 
     Ok(nano)
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 /// Send a nano a message from somewhere that isn't Telegram, and let it finish.
@@ -194,7 +177,7 @@ async fn an_answer_is_given_once_and_telegram_leaves_it_alone(app: Application) 
     let given = answer(&run, &nano).await?.expect("an answer");
     let said: Vec<_> = given.said.iter().map(|said| said.content.as_str()).collect();
     assert_eq!(said, ["Here you go."]);
-    let apps: Vec<_> = given.made.apps.iter().map(|app| app.id).collect();
+    let apps: Vec<_> = given.made.apps.iter().map(|app| app.id()).collect();
     assert_eq!(apps, ["linear"]);
     assert_eq!(given.error.as_deref(), Some("A note."));
     assert_eq!(ids(&given.requests), ids(&waiting));

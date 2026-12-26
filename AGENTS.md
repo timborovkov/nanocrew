@@ -286,7 +286,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - An OpenAPI description is a stranger's file. `services::api::document` stops while it reads one with too much in it, and counts what's looked at afterwards: go through it with `Document::resolve` and `looks_at`, never with a loop of your own. `actions::apis` reads one at a time for the whole server, and a run never waits for that.
 - An app in `services::apps` has its address from the service's own documentation, and answered there. What `services::registry` finds is a stranger's: it's only asked when someone searches, shows as not checked, and never gets into the list.
 - When there are many connected tools, `ai::tool_catalog` only sends the ones a nano looked up. Never put them behind one tool that calls them by name: rules, cards and versions go by each tool's own.
-- A nano only offers an app from that list (`offer_app`), as a card with nothing in it but our own words and the address. Connecting it is for its owner alone, in Settings: in a shared space, the others only read whose turn it is.
+- A nano only offers an app from that list (`offer_app`), at its own address or through Composio, as a card with nothing in it but our own words and the address (`app_offers::Offer`). While Composio is on, the card goes through there and also offers the direct way. An app that's connected both ways is used directly (`managed_apps::connected_twice`). For an app that isn't in the list, the card only leads to Composio's apps. What a nano calls it never gets on the card or to Composio, or it could send something out that way. Connecting it is for its owner alone, in Settings: in a shared space, the others only read whose turn it is.
 
 ### Connected tools
 
@@ -405,6 +405,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Use `components/ui/` for controls, `Field` for labelled ones, `Choice` to pick one of a few and `Problem` for what went wrong. Start a missing one from shadcn/ui's Base UI version (`https://ui.shadcn.com/r/styles/base-nova/<name>.json`), with the first line the others have.
 - Use the colours and text sizes from `resources/css/tokens.css`, never raw values, so both themes work. Text keeps a contrast of 4.5:1. A new text size also goes in `SIZES` in `lib/utils.ts`.
 - What a chat shows is built from a few parts in `components/chat/`: `Message`, `ToolLine`, `ChatCard`, `Speaker` and `Timeline`. [DESIGN.md](DESIGN.md#a-chat) says what each is for. Anything new in a chat uses them, or says in `data-from` what it is, and `chat.css` sets the look and the space from that. Only people's messages are in a `bubble`. What a nano wrote is in `passage`s, on the page itself.
+- Typing must never draw the chat again. Only what's in the message box uses `useMessage`, which changes with every key. What a chat is in uses `useOpenChat`, `useWords`, `addTo` and `answerWith` from `lib/message.ts`.
 - `lib/activity.ts` decides which lines show and which calls fold, in a nano's chat and in a group. Whatever failed, needs the owner, shows a page or hands work to others never folds.
 - No shadows in a chat but the one under the message box, and no colour beyond the nano's own, links, a status, logos and code.
 - A nano can have any colour. Only `tint` in `lib/colors.ts` turns it into shades, and `tinted` in `tokens.css` into roles, so text stays readable. Never use `nano.color` for anything else.
@@ -435,7 +436,6 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - `src/services/` — The Docker sandbox and the places it can be, the runner, the feed, model providers, MCP servers, APIs, and mail.
 - `src/config/` — Application configuration structs.
 - `src/console/` — Console commands.
-- `src/events/` & `src/listeners/` — Application events and listeners.
 - `database/migrations/` — Database migrations.
 - `resources/js/pages/` — Inertia React page components.
 - `resources/brand/` — The logo, and the script that makes every icon file from it. Never edit those by hand: change the drawing and run `bun run brand`.
@@ -445,7 +445,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 
 ## Commands
 
-- Run tests: `cargo test` (filter by name, e.g. `cargo test posts`)
+- Run tests: `cargo test` (filter by name, e.g. `cargo test nanos`)
 - Run app commands: `laravel <command>` (e.g. `laravel route:list`, `laravel list`, `laravel migrate`), or `cargo run -- <command>` if the `laravel` CLI is not installed
 - Try a model as a nano, which costs money: [docs/development.md](docs/development.md#see-how-well-a-model-does). A new behaviour of nanos gets a case in `tests/evals.rs`, with a good and a bad run
 - Lint Rust: `cargo clippy --all-targets`

@@ -6,11 +6,11 @@ use serde_json::{Value, json};
 use crate::actions::devices::Login;
 use crate::actions::mail::mailbox::{self, Settings};
 use crate::http::handlers::telegram_accounts;
-use crate::models::{Mailbox, MailboxPolicy, User};
+use crate::models::{InstallPolicy, Mailbox, User};
 use crate::services::mail::server::Server;
 
 #[laravel::input]
-#[validate(authorize(MailboxPolicy::manage))]
+#[validate(authorize(InstallPolicy::manage))]
 pub struct Typed {
     #[validate(required, max_length(250))]
     pub address: String,
@@ -56,7 +56,7 @@ pub async fn update(session: Session, Valid(input): Valid<Typed>) -> laravel::Re
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
-    user.authorize(MailboxPolicy::manage, ()).await?;
+    user.authorize(InstallPolicy::manage, ()).await?;
 
     mailbox::remove().await?;
 

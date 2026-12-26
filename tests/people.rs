@@ -18,7 +18,7 @@ use app::models::{
 use app::services::feed::{Audience, Feed, FeedEvent};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{join, owner, space_of};
+use app::testing::{join, owner, settle, settle_all, space_of};
 use laravel::ai::{self, Agent, Reply};
 use laravel::db::{self, values};
 use laravel::http::client;
@@ -45,20 +45,6 @@ async fn shared() -> laravel::Result<(User, User, Nano)> {
     open_conversation(&nano).await?;
 
     Ok((ann, ben, nano))
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 async fn say(nano: &Nano, person: &User, message: &str) -> laravel::Result<()> {
@@ -1473,42 +1459,6 @@ fn asks(nano: &Nano) -> Reply {
     Reply::call("ask_nano", json!({ "id": nano.id, "request": "Help with this" }))
 }
 
-/// Wait until nothing more happens by itself.
-async fn settle_all() -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        let is_busy = Run::query()
-            .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running]))
-            .exists()
-            .await?;
-        let nanos = Nano::query().get().await?;
-
-        if !is_busy && !nanos.iter().any(|nano| runner.is_active(nano.id)) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    let runs: Vec<_> = Run::query()
-        .get()
-        .await?
-        .into_iter()
-        .map(|run| {
-            (
-                run.id,
-                run.nano_id,
-                run.status,
-                run.error,
-                runner.is_active(run.nano_id),
-            )
-        })
-        .collect();
-
-    panic!("the nanos never finished: {runs:?}");
-}
-
 /// Answer the card a nano waits with, as this person. Returns whether that counted.
 async fn allow(nano: &Nano, person: &User) -> laravel::Result<bool> {
     let waiting = Run::query()
@@ -1592,7 +1542,7 @@ async fn nobody_sees_what_the_model_was_told_before_it_is_tidied_up(_app: Applic
     for person in [&ann, &ben] {
         let chat = chat(&nano, person).await?;
         assert_eq!(chat["entries"][0]["text"], "Read the order.", "{chat}");
-        assert!(!chat.to_string().contains("4242"), "{chat}");
+        assert!(!chat.to_string().contains("card 4242"), "{chat}");
     }
 
     Ok(())

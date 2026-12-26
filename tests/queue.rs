@@ -10,7 +10,7 @@ use app::models::{
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{ended_login, join, login, space_of};
+use app::testing::{ended_login, join, login, settle_all, space_of};
 use futures_util::TryStreamExt;
 use laravel::ai::{Agent, Reply};
 use laravel::db;
@@ -19,27 +19,6 @@ use laravel::model::{create, update};
 use laravel::storage;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-
-/// Wait until no nano has anything left to do.
-async fn settle() -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        let busy = Run::query()
-            .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running]))
-            .exists()
-            .await?;
-        let nanos = Nano::query().get().await?;
-
-        if !busy && !nanos.iter().any(|nano| runner.is_active(nano.id)) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nanos never finished");
-}
 
 async fn nano() -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;
@@ -161,7 +140,7 @@ async fn queued_messages_each_get_a_turn_of_their_own(app: Application) -> larav
     assert_eq!(statuses().await?, [RunStatus::Running]);
 
     sandbox.finish_command();
-    settle().await?;
+    settle_all().await?;
 
     assert_eq!(statuses().await?, [RunStatus::Completed; 3]);
     assert_eq!(
@@ -183,7 +162,7 @@ async fn a_message_for_an_idle_nano_goes_right_away(app: Application) -> laravel
     let _fake = NanoAgent::fake().reply("Hello.").prevent_stray_prompts();
 
     queue(&app, &nano, &user, "Hi").await;
-    settle().await?;
+    settle_all().await?;
 
     assert_eq!(said(&nano, &user).await?, ["Hi", "Hello."]);
     assert_eq!(QueuedMessage::query().count().await?, 0);
@@ -201,7 +180,7 @@ async fn a_message_queued_as_the_work_ends_still_goes(app: Application) -> larav
         runs::enqueue(&nano, &user, Trigger::Message, "Work").await?;
         tokio::time::sleep(Duration::from_micros(round * 400)).await;
         queue(&app, &nano, &user, &format!("Late {round}")).await;
-        settle().await?;
+        settle_all().await?;
 
         assert_eq!(QueuedMessage::query().count().await?, 0, "round {round}");
     }
@@ -223,13 +202,13 @@ async fn a_stop_holds_what_is_queued_until_its_writer_says_so(app: Application) 
     queue(&app, &nano, &user, "First").await;
     queue(&app, &nano, &user, "Second").await;
     post(&app, &user, &format!("/nanos/{}/stop", nano.id)).await;
-    settle().await?;
+    settle_all().await?;
     app.tick("recover-runs").await?;
-    settle().await?;
+    settle_all().await?;
 
     // One that's added now waits with them, or it would overtake them...
     queue(&app, &nano, &user, "Third").await;
-    settle().await?;
+    settle_all().await?;
     let held = chat(&nano, &user).await?;
     assert_eq!(texts(&held["queue"]), ["First", "Second", "Third"]);
     assert_eq!(held["queue"]["paused"], "stopped");
@@ -238,12 +217,12 @@ async fn a_stop_holds_what_is_queued_until_its_writer_says_so(app: Application) 
 
     // One of them can go without the others...
     post(&app, &user, &format!("/queued-messages/{}/send", id("Second").await?)).await;
-    settle().await?;
+    settle_all().await?;
     assert_eq!(waiting(&nano, &user).await?, ["First", "Third"]);
     assert_eq!(statuses().await?, [RunStatus::Stopped, RunStatus::Completed]);
 
     post(&app, &user, &format!("/nanos/{}/queue", nano.id)).await;
-    settle().await?;
+    settle_all().await?;
 
     assert_eq!(waiting(&nano, &user).await?, Vec::<String>::new());
     let theirs: Vec<String> = Run::query().order_by(Run::id.asc()).pluck(Run::prompt).await?;
@@ -264,7 +243,7 @@ async fn a_turn_that_fails_holds_the_rest(app: Application) -> laravel::Result<(
     queue(&app, &nano, &user, "First").await;
     queue(&app, &nano, &user, "Second").await;
     sandbox.finish_command();
-    settle().await?;
+    settle_all().await?;
     drop(fake);
 
     // The first had no reply lined up...
@@ -293,7 +272,7 @@ async fn a_message_that_cannot_go_says_why(app: Application) -> laravel::Result<
     })
     .await?;
     sandbox.finish_command();
-    settle().await?;
+    settle_all().await?;
 
     // And again after it was told to go on...
     for _ in 0..2 {
@@ -336,7 +315,7 @@ async fn an_error_holds_only_the_queue_of_whose_message_it_was(app: Application)
     .await?;
     sandbox.finish_command();
     answered(&["Fine"]).await?;
-    settle().await?;
+    settle_all().await?;
 
     let queue = chat(&nano, &ann).await?["queue"].clone();
     assert_eq!(texts(&queue), ["Broken"]);
@@ -363,7 +342,7 @@ async fn send_now_joins_the_work_that_is_going_on(app: Application) -> laravel::
     assert_eq!(chat(&nano, &user).await?["queued"][0]["text"], "Second");
 
     sandbox.finish_command();
-    settle().await?;
+    settle_all().await?;
 
     assert_eq!(
         said(&nano, &user).await?,
@@ -395,7 +374,7 @@ async fn send_now_as_the_last_step_ends_gets_an_answer(app: Application) -> lara
             }
         }
 
-        settle().await?;
+        settle_all().await?;
         let sent = Run::query().filter(Run::prompt.eq("Now")).count().await?;
         assert_eq!(sent, round + 1);
     }
@@ -418,7 +397,7 @@ async fn a_message_that_has_gone_cannot_be_changed(app: Application) -> laravel:
         runs::enqueue(&nano, &user, Trigger::Message, "Work").await?;
         queue(&app, &nano, &user, "Before").await;
         let Some(message) = QueuedMessage::query().first().await? else {
-            settle().await?;
+            settle_all().await?;
             continue;
         };
         let path = format!("/queued-messages/{}", message.id);
@@ -434,7 +413,7 @@ async fn a_message_that_has_gone_cannot_be_changed(app: Application) -> laravel:
         } else {
             app.delete(&path).acting_as(&user).await
         };
-        settle().await?;
+        settle_all().await?;
 
         let last = Run::query().order_by(Run::id.desc()).first_or_fail().await?.prompt;
         let expected = match (answer.status().as_u16(), is_change) {
@@ -638,7 +617,7 @@ async fn files_and_the_quote_stay_with_their_message(app: Application) -> larave
     assert_eq!(kept().await?.len(), 1);
 
     sandbox.finish_command();
-    settle().await?;
+    settle_all().await?;
 
     let upload = Upload::query().first_or_fail().await?;
     assert_eq!(upload.name, "data.csv");
@@ -720,7 +699,7 @@ async fn others_neither_see_nor_touch_what_someone_queued(app: Application) -> l
 
     // They take turns, by who has waited longest...
     sandbox.finish_command();
-    settle().await?;
+    settle_all().await?;
     let order = Run::query().order_by(Run::id.asc()).pluck(Run::prompt).await?;
     assert_eq!(order, ["Look around", "Ann's secret", "Ann's other", "Ben's"]);
 
@@ -741,14 +720,14 @@ async fn a_stop_holds_only_the_queue_of_whoever_pressed_it(app: Application) -> 
     queue(&app, &nano, &ann, "Ann's").await;
     queue(&app, &nano, &ben, "Ben's").await;
     post(&app, &ann, &format!("/nanos/{}/stop", nano.id)).await;
-    settle().await?;
+    settle_all().await?;
 
     assert_eq!(waiting(&nano, &ann).await?, ["Ann's"]);
     assert_eq!(waiting(&nano, &ben).await?, Vec::<String>::new());
 
     // And Ben can't let Ann's go on...
     post(&app, &ben, &format!("/nanos/{}/queue", nano.id)).await;
-    settle().await?;
+    settle_all().await?;
     assert_eq!(waiting(&nano, &ann).await?, ["Ann's"]);
 
     Ok(())
@@ -787,7 +766,7 @@ async fn whoever_leaves_takes_their_queue_along(app: Application) -> laravel::Re
     );
 
     sandbox.finish_command();
-    settle().await?;
+    settle_all().await?;
     assert_eq!(statuses().await?, [RunStatus::Completed]);
 
     Ok(())
@@ -812,7 +791,7 @@ async fn a_queue_survives_a_restart(app: Application) -> laravel::Result<()> {
     }
 
     app.tick("recover-runs").await?;
-    settle().await?;
+    settle_all().await?;
 
     assert_eq!(said(&nano, &user).await?, ["First", "One.", "Second", "Two."]);
 
@@ -833,11 +812,11 @@ async fn a_question_to_its_writer_keeps_the_queue_waiting(app: Application) -> l
         .reply_with(|_| "Done.".to_owned());
 
     runs::enqueue(&nano, &ann, Trigger::Message, "Look around").await?;
-    settle().await?;
+    settle_all().await?;
     assert_eq!(statuses().await?, [RunStatus::Waiting]);
 
     queue(&app, &nano, &ann, "Ann's").await;
-    settle().await?;
+    settle_all().await?;
     let anns = chat(&nano, &ann).await?["queue"].clone();
     assert_eq!(texts(&anns), ["Ann's"]);
     assert_eq!(anns["is_busy"], true);
@@ -846,7 +825,7 @@ async fn a_question_to_its_writer_keeps_the_queue_waiting(app: Application) -> l
     // Her answer may take days, so nobody else waits for it...
     assert_eq!(chat(&nano, &ben).await?["queue"]["is_busy"], false);
     queue(&app, &nano, &ben, "Ben's").await;
-    settle().await?;
+    settle_all().await?;
     assert_eq!(waiting(&nano, &ben).await?, Vec::<String>::new());
     assert_eq!(waiting(&nano, &ann).await?, ["Ann's"]);
 
@@ -892,7 +871,7 @@ async fn it_waits_for_the_answer_of_another_nano(app: Application) -> laravel::R
     assert_eq!(waiting(&pip, &user).await?, ["Thanks"]);
 
     sandbox.finish_command();
-    settle().await?;
+    settle_all().await?;
 
     let said = said(&pip, &user).await?;
     assert_eq!(
@@ -913,7 +892,7 @@ async fn an_archived_nano_keeps_its_queue_on_hold(app: Application) -> laravel::
     start_command(&nano, &user).await?;
     queue(&app, &nano, &user, "First").await;
     post(&app, &user, &format!("/nanos/{}/stop", nano.id)).await;
-    settle().await?;
+    settle_all().await?;
     post(&app, &user, &format!("/nanos/{}/archive", nano.id)).await;
 
     // Neither goes while it's archived...
@@ -921,7 +900,7 @@ async fn an_archived_nano_keeps_its_queue_on_hold(app: Application) -> laravel::
     app.post(format!("/queued-messages/{}/send", id("First").await?))
         .acting_as(&user)
         .await;
-    settle().await?;
+    settle_all().await?;
     assert_eq!(waiting(&nano, &user).await?, ["First"]);
     assert_eq!(statuses().await?, [RunStatus::Stopped]);
 
@@ -929,7 +908,7 @@ async fn an_archived_nano_keeps_its_queue_on_hold(app: Application) -> laravel::
         .acting_as(&user)
         .await
         .assert_redirect();
-    settle().await?;
+    settle_all().await?;
     assert_eq!(waiting(&nano, &user).await?, ["First"]);
     assert_ne!(chat(&nano, &user).await?["queue"]["paused"], Value::Null);
 
@@ -1049,7 +1028,7 @@ async fn a_queue_does_not_wait_for_subagents(app: Application) -> laravel::Resul
     assert_eq!(Run::find_or_fail(subagents.id).await?.status, RunStatus::Running);
 
     laravel::resolve::<Runner>().await?.stop(nano.id, subagents.id);
-    settle().await
+    settle_all().await
 }
 
 #[laravel::test]
@@ -1067,7 +1046,7 @@ async fn a_group_does_not_wait_for_subagents(app: Application) -> laravel::Resul
     assert_eq!(Run::find_or_fail(subagents.id).await?.status, RunStatus::Running);
 
     laravel::resolve::<Runner>().await?.stop(crew.scout.id, subagents.id);
-    settle().await
+    settle_all().await
 }
 
 struct Crew {
@@ -1148,7 +1127,7 @@ async fn a_group_takes_the_next_message_when_everyone_is_done(app: Application) 
     assert_eq!(queue["is_busy"], true);
 
     sandbox.finish_command();
-    settle().await?;
+    settle_all().await?;
 
     assert_eq!(texts(&crew.queue().await?), Vec::<String>::new());
     let asked = Run::query().order_by(Run::id.asc()).pluck(Run::nano_id).await?;
@@ -1186,7 +1165,7 @@ async fn a_message_for_everyone_is_no_answer_to_a_later_question(app: Applicatio
     }
     sandbox.finish_command();
     answered(&["To everyone, next"]).await?;
-    settle().await?;
+    settle_all().await?;
 
     assert_eq!(
         recipients("To everyone, next").await?,
@@ -1226,7 +1205,7 @@ async fn an_answer_goes_to_whoever_had_asked(app: Application) -> laravel::Resul
     crew.say(&app, "And then rest", true).await;
     sandbox.finish_command();
     answered(&["The blue one", "And then rest"]).await?;
-    settle().await?;
+    settle_all().await?;
 
     assert_eq!(recipients("The blue one").await?, HashSet::from([asker]));
     assert_eq!(
@@ -1249,9 +1228,9 @@ async fn a_stop_holds_the_queue_of_a_group(app: Application) -> laravel::Result<
     crew.working().await?;
     crew.say(&app, "@Pip your turn", true).await;
     post(&app, &crew.user, &format!("/groups/{}/stop", crew.group.id)).await;
-    settle().await?;
+    settle_all().await?;
     app.tick("recover-runs").await?;
-    settle().await?;
+    settle_all().await?;
 
     let queue = crew.queue().await?;
     assert_eq!(texts(&queue), ["@Pip your turn"]);
@@ -1259,11 +1238,11 @@ async fn a_stop_holds_the_queue_of_a_group(app: Application) -> laravel::Result<
 
     // Work somewhere else is none of the group's business...
     runs::enqueue(&crew.pip, &crew.user, Trigger::Message, "Hi").await?;
-    settle().await?;
+    settle_all().await?;
     assert_eq!(texts(&crew.queue().await?), ["@Pip your turn"]);
 
     post(&app, &crew.user, &format!("/groups/{}/queue", crew.group.id)).await;
-    settle().await?;
+    settle_all().await?;
     assert_eq!(texts(&crew.queue().await?), Vec::<String>::new());
 
     Ok(())
@@ -1297,7 +1276,7 @@ async fn a_turn_that_fails_holds_what_waits_for_the_discussion(app: Application)
     let turn = named_turn().await?;
     runs::recover(turn, false).await?;
     drop(held);
-    settle().await?;
+    settle_all().await?;
 
     let queue = crew.queue().await?;
     assert_eq!(texts(&queue), ["@Pip write up who won"]);

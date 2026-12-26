@@ -20,7 +20,7 @@ export interface Browser {
 }
 
 /** Who can listen here, or why nobody can. */
-export type Way = 'model' | 'browser' | 'insecure' | 'gone' | 'keyboard' | 'off';
+type Way = 'model' | 'browser' | 'insecure' | 'gone' | 'keyboard' | 'off';
 
 export function wayToListen({ listens, listener, gone }: Voice, browser: Browser): Way {
     if (listens === 'off') {

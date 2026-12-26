@@ -1,7 +1,7 @@
 [Default Applications]
 x-scheme-handler/http=link.desktop
 x-scheme-handler/https=link.desktop
-inode/directory=thunar.desktop
+inode/directory=files.desktop
 text/plain=org.xfce.mousepad.desktop
 text/html=org.xfce.mousepad.desktop
 text/markdown=org.xfce.mousepad.desktop

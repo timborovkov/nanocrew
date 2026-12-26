@@ -5,6 +5,7 @@ import type { FormEvent } from 'react';
 import AppLogo from '@/components/connections/AppLogo';
 import ComposioNotice from '@/components/connections/ComposioNotice';
 import ComposioSetting from '@/components/connections/ComposioSetting';
+import ServerRow from '@/components/connections/ServerRow';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -12,10 +13,12 @@ import type { ManagedSearch } from '@/lib/use-managed-search';
 import type { Composio, ManagedApp, ManagedFound, ManagedPick } from '@/lib/composio';
 import { toolCount } from '@/lib/connections';
 import { reveal } from '@/lib/reveal';
-import type { SharedProps } from '@/lib/types';
+import type { Server, SharedProps } from '@/lib/types';
 
 interface Props {
     composio: Composio;
+    /** What this person connected through it. */
+    connected: Server[];
     /** What Composio has, once someone asked. */
     found?: ManagedFound;
     search: ManagedSearch;
@@ -24,7 +27,8 @@ interface Props {
 }
 
 /** The apps someone can connect through Composio, and what whoever runs the server can change about it. */
-export default function ManagedApps({ composio, found, search, onPick, onClose }: Props) {
+export default function ManagedApps(props: Props) {
+    const { composio, connected, search, onClose } = props;
     const { runsInstall } = usePage<SharedProps>().props;
 
     return (
@@ -45,14 +49,27 @@ export default function ManagedApps({ composio, found, search, onPick, onClose }
                     : 'Off. With a key from Composio, connecting hundreds more apps only takes a click and a sign-in, and nobody has to register one.'}
             </p>
             <ComposioNotice />
-            {composio.on && <Finder found={found} search={search} onPick={onPick} />}
-            {runsInstall && <ComposioSetting composio={composio} />}
+            {connected.length > 0 && (
+                <div className="space-y-3 py-3">
+                    <h4 className="text-body font-medium">Your connected apps</h4>
+                    <ul className="space-y-3">
+                        {connected.map((server) => (
+                            <ServerRow key={server.id} server={server} />
+                        ))}
+                    </ul>
+                </div>
+            )}
+            {composio.on && <Finder {...props} />}
+            {runsInstall && (
+                <ComposioSetting composio={composio} onTurnedOn={() => search.look('')} />
+            )}
         </section>
     );
 }
 
-function Finder({ found, search, onPick }: Pick<Props, 'found' | 'search' | 'onPick'>) {
-    const { words, setWords, searching, look } = search;
+/** Any app that Composio has a sign-in for, to connect one more. */
+function Finder({ connected, found, search, onPick }: Props) {
+    const { words, setWords, searching, popular, look } = search;
 
     function submit(event: FormEvent) {
         event.preventDefault();
@@ -60,12 +77,13 @@ function Finder({ found, search, onPick }: Pick<Props, 'found' | 'search' | 'onP
     }
 
     return (
-        <>
+        <div className="space-y-3">
+            <h4 className="text-body font-medium">Connect an app</h4>
             <form onSubmit={submit} className="flex gap-2">
                 <Input
                     type="search"
                     aria-label="Search Composio’s apps"
-                    placeholder="Search, or leave it empty for the most used"
+                    placeholder="Search all of Composio’s apps"
                     maxLength={100}
                     value={words}
                     onChange={(event) => setWords(event.target.value)}
@@ -74,19 +92,27 @@ function Finder({ found, search, onPick }: Pick<Props, 'found' | 'search' | 'onP
                     {searching ? 'Searching' : 'Search'}
                 </Button>
             </form>
-            <div aria-live="polite">
-                {!searching && found && <Results found={found} onPick={onPick} />}
+            <div aria-live="polite" className="space-y-3">
+                {!searching && found?.kind === 'apps' && popular && (
+                    <p className="text-body-sm text-muted-foreground">
+                        Popular at Composio. Search to find any other.
+                    </p>
+                )}
+                {!searching && found && (
+                    <Results connected={connected} found={found} onPick={onPick} />
+                )}
             </div>
-        </>
+        </div>
     );
 }
 
 interface ResultsProps {
+    connected: Server[];
     found: NonNullable<ManagedFound>;
     onPick: (pick: ManagedPick) => void;
 }
 
-function Results({ found, onPick }: ResultsProps) {
+function Results({ connected, found, onPick }: ResultsProps) {
     if (found.kind === 'problem') {
         return <Problem text={found.problem} />;
     }
@@ -102,13 +128,25 @@ function Results({ found, onPick }: ResultsProps) {
     return (
         <ul className="divide-y overflow-hidden rounded-xl border">
             {found.apps.map((app) => (
-                <Row key={app.id} app={app} onPick={() => onPick(app)} />
+                <Row
+                    key={app.id}
+                    app={app}
+                    isConnected={connected.some((server) => server.managed_app === app.id)}
+                    onPick={() => onPick(app)}
+                />
             ))}
         </ul>
     );
 }
 
-function Row({ app, onPick }: { app: ManagedApp; onPick: () => void }) {
+interface RowProps {
+    app: ManagedApp;
+    /** Another account of the same app can still be connected. */
+    isConnected: boolean;
+    onPick: () => void;
+}
+
+function Row({ app, isConnected, onPick }: RowProps) {
     const name = reveal(app.name);
 
     return (
@@ -120,8 +158,13 @@ function Row({ app, onPick }: { app: ManagedApp; onPick: () => void }) {
                     {reveal(app.about) || toolCount(app.tools)}
                 </p>
             </div>
-            <Button variant="outline" size="sm" aria-label={`Connect ${name}`} onClick={onPick}>
-                Connect
+            <Button
+                variant="outline"
+                size="sm"
+                aria-label={isConnected ? `Add another account of ${name}` : `Connect ${name}`}
+                onClick={onPick}
+            >
+                {isConnected ? 'Add another' : 'Connect'}
             </Button>
         </li>
     );

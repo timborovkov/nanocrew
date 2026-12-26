@@ -39,7 +39,7 @@ pub struct App {
     /// The address where it only offers tools that read.
     pub read_only: Option<&'static str>,
     pub sign_in: SignIn,
-    /// Where to get a token, for [`SignIn::Token`].
+    /// Where to get a token, for [`SignIn::Token`], or for whoever would rather not sign in.
     pub token_page: Option<&'static str>,
     /// Who someone has to register an app with first, for a service that doesn't take new ones by itself.
     /// It's the ID of a [`Registrar`](super::registrars::Registrar).
@@ -49,6 +49,10 @@ pub struct App {
     /// What to ask for when someone signs in, where the service would otherwise suggest everything.
     #[serde(skip)]
     pub(super) scope: Option<&'static str>,
+    /// A free tool that turns down a wrong key, for a server that lets everyone in and lists its tools
+    /// whichever key it gets.
+    #[serde(skip)]
+    pub key_check: Option<&'static str>,
     /// For an app that costs its owner money, the tools that are known not to.
     #[serde(skip)]
     free: Option<&'static [&'static str]>,
@@ -78,6 +82,7 @@ impl App {
             registrar: None,
             also: &[],
             scope: None,
+            key_check: None,
             free: None,
             costly_hosts: &[],
         }
@@ -94,6 +99,21 @@ impl App {
         Self {
             sign_in: SignIn::Token,
             token_page: Some(page),
+            ..self
+        }
+    }
+
+    /// One that people sign in to, and that takes a token as well.
+    const fn or_token_from(self, page: &'static str) -> Self {
+        Self {
+            token_page: Some(page),
+            ..self
+        }
+    }
+
+    const fn checks_key_with(self, tool: &'static str) -> Self {
+        Self {
+            key_check: Some(tool),
             ..self
         }
     }
@@ -154,6 +174,8 @@ pub static APPS: &[App] = &[
         "Search, SEO, social and company data from many services. You pay for each use.",
         "https://treg.to/mcp/",
     )
+    .or_token_from("https://treg.to/app")
+    .checks_key_with("balance")
     .costs_except(&[
         "balance",
         "call_result",
@@ -561,6 +583,23 @@ pub fn at(address: &str) -> Option<&'static App> {
         .find(|app| app.address == address || app.read_only == Some(address))
 }
 
+/// The app from our list that Composio calls this, such as `googlecalendar`.
+pub fn at_composio(slug: &str) -> Option<&'static App> {
+    APPS.iter().find(|app| is_same(app.id, slug))
+}
+
+/// Whether two names are the same but for how they're put together.
+pub fn is_same(one: &str, other: &str) -> bool {
+    let plain = |name: &str| -> String {
+        name.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+
+    plain(one) == plain(other)
+}
+
 /// Whether using this tool of a saved server can cost its owner money.
 pub fn is_costly(address: &str, tool: &str) -> bool {
     APPS.iter().any(|app| app.is_costly(address, tool))
@@ -701,7 +740,13 @@ mod tests {
                 app.id
             );
             assert!(app.name.len() <= 60);
-            assert_eq!(app.token_page.is_some(), app.sign_in == SignIn::Token, "{}", app.id);
+            assert!(app.sign_in != SignIn::Token || app.token_page.is_some(), "{}", app.id);
+            // Nobody should pay for a check...
+            assert!(
+                app.key_check.is_none_or(|tool| !app.is_costly(app.address, tool)),
+                "{}",
+                app.id
+            );
 
             for address in std::iter::once(app.address).chain(app.read_only) {
                 // Written as it's saved, or `at` wouldn't know it again...

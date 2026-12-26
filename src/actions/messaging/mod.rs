@@ -1,6 +1,6 @@
+use crate::actions::app_offers::Offer;
 use crate::actions::backup_schedules::PAGE as BACKUPS;
 use crate::models::{ChatId, Nano, Page, Run};
-use crate::services::apps::App;
 
 /// The page about usage.
 pub const USAGE: &str = "/settings/usage";
@@ -48,8 +48,8 @@ pub fn page_address(page: &Page) -> String {
 }
 
 /// Where the owner connects an app for a nano.
-pub fn connect_address(app: &App, nano: &Nano) -> String {
-    address(&format!("/settings/connections?add={}&nano={}", app.id, nano.id))
+pub fn connect_address(app: Offer, nano: &Nano) -> String {
+    address(&app.path(nano))
 }
 
 /// Where someone looks at the mails that wait for them.

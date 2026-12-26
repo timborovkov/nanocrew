@@ -74,7 +74,7 @@ async fn limit(throttle: Throttle, request: Request, next: Next) -> laravel::Res
         return Ok(next.run(request).await);
     }
 
-    let visitor = request.ip_network().to_string();
+    let visitor = request.ip_network();
 
     throttle.by(visitor).handle(request, next).await
 }

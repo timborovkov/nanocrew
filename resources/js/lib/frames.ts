@@ -42,7 +42,7 @@ export function whileRunning(id: string): () => void {
 }
 
 /** What a frame has to say. It's a stranger's word, whatever it is. */
-export type FromFrame = { kind: 'ready' } | { kind: 'link'; address: string };
+type FromFrame = { kind: 'ready' } | { kind: 'link'; address: string };
 
 export function readFrame(data: unknown, here: string): FromFrame | undefined {
     if (typeof data !== 'object' || data === null) {

@@ -10,9 +10,8 @@ use app::models::{
     ApprovalMode, ChatId, Exchange, ExchangeStatus, Group, GroupMessage, Nano, Run, RunStatus, SpaceMember, Trigger,
     User,
 };
-use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{join, space_of};
+use app::testing::{join, settle_all, space_of};
 use laravel::ai::{Agent, Reply};
 use laravel::http::client;
 use laravel::model::update;
@@ -88,32 +87,12 @@ fn anthropic_says(text: &str) -> String {
     .collect()
 }
 
-async fn settle() -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        let busy = Run::query()
-            .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running]))
-            .exists()
-            .await?;
-        let nanos = Nano::query().get().await?;
-
-        if !busy && !nanos.iter().any(|nano| runner.is_active(nano.id)) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nanos never finished");
-}
-
 impl Home {
     async fn say(&self, person: &User, text: &str, to: &Nano) -> laravel::Result<()> {
         let text = format!("@{} {text}", to.name);
         groups::post(&self.group, person, &text, &[to.id]).await?.expect("sent");
 
-        settle().await
+        settle_all().await
     }
 
     async fn chat(&self, viewer: &User) -> laravel::Result<Value> {
@@ -249,7 +228,7 @@ async fn a_card_in_a_group_is_only_for_who_it_asks(app: Application) -> laravel:
         .acting_as(ann)
         .await
         .assert_redirect();
-    settle().await?;
+    settle_all().await?;
     assert_eq!(statuses(&home.pip).await?, [RunStatus::Waiting]);
 
     Ok(())
@@ -461,7 +440,7 @@ async fn work_ends_for_whoever_leaves(app: Application) -> laravel::Result<()> {
         .first_or_fail()
         .await?;
     assert!(members::remove(&membership, ann).await?);
-    settle().await?;
+    settle_all().await?;
 
     // Nothing of his goes on, and no answer starts anything for him...
     assert_eq!(statuses(scout).await?, [RunStatus::Stopped]);
@@ -512,7 +491,7 @@ async fn a_nano_that_leaves_a_group_only_ends_its_own_work(app: Application) -> 
     assert_eq!(statuses(scout).await?, [RunStatus::Waiting]);
 
     change(json!({ "leave": [pip.id] })).await;
-    settle().await?;
+    settle_all().await?;
 
     assert_eq!(statuses(&ada).await?, [RunStatus::Stopped]);
     assert_eq!(Exchange::query().first_or_fail().await?.status, ExchangeStatus::Stopped);
@@ -564,7 +543,7 @@ async fn a_group_can_go_while_a_card_waits_for_someone_else(app: Application) ->
 
     // Ann can't answer it or stop it, so it's no reason to keep the group...
     app.delete(home.url()).acting_as(&home.ann).await.assert_redirect();
-    settle().await?;
+    settle_all().await?;
 
     assert_eq!(Group::query().count().await?, 0);
     assert_eq!(statuses(&home.scout).await?, [RunStatus::Stopped]);
@@ -599,7 +578,7 @@ async fn nanos_that_share_a_space_can_ask_each_other(app: Application) -> larave
         .prevent_stray_prompts();
 
     runs::enqueue(&home.pip, &home.ann, Trigger::Message, "Ask around").await?;
-    settle().await?;
+    settle_all().await?;
 
     let exchanges = Exchange::query().get().await?;
     assert_eq!(exchanges.len(), 1);
@@ -646,7 +625,7 @@ async fn work_between_nanos_goes_by_its_persons_modes(app: Application) -> larav
     }
 
     runs::enqueue(pip, ann, Trigger::Message, "Have it listed").await?;
-    settle().await?;
+    settle_all().await?;
     assert_eq!(sandbox.commands(), ["ls"]);
 
     Ok(())

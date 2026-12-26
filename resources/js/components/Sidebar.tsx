@@ -36,7 +36,7 @@ import {
 import { Input } from '@/components/ui/input';
 import SetupList from '@/components/welcome/SetupList';
 import { hasMany, listCrew, nameOf, pinnedOf, placeBehind, withPin, withPlace } from '@/lib/crew';
-import type { Listed } from '@/lib/crew';
+import type { Crew, Listed } from '@/lib/crew';
 import { useSidebarFolded } from '@/lib/folding';
 import { neighbour } from '@/lib/order';
 import { inBackground, inTurn, orSay } from '@/lib/saves';
@@ -251,6 +251,11 @@ function Chats({ path }: { path: string }) {
 
 type Say = (problem?: string) => void;
 
+/** What a pin changes, from the props that Inertia hands on without their types. */
+function crewIn({ crew, groups }: Record<string, unknown>): Omit<Crew, 'archived'> {
+    return { crew: crew as Crew['crew'], groups: groups as Crew['groups'] };
+}
+
 function togglePin(chat: Listed, onProblem: Say) {
     const isPinned = pinnedOf(chat) !== null;
 
@@ -260,7 +265,7 @@ function togglePin(chat: Listed, onProblem: Say) {
             ...inBackground,
             method: isPinned ? 'delete' : 'post',
             only: ['crew', 'groups'],
-            optimistic: (props) => withPin(props as unknown as SharedProps, chat, !isPinned),
+            optimistic: (props) => withPin(crewIn(props), chat, !isPinned),
             ...orSay(onProblem),
             onFinish: done,
         }),
@@ -275,7 +280,7 @@ function movePin(path: string, after: string | null, onProblem: Say) {
             method: 'put',
             data: placeBehind(after),
             only: ['crew', 'groups'],
-            optimistic: (props) => withPlace(props as unknown as SharedProps, path, after),
+            optimistic: (props) => withPlace(crewIn(props), path, after),
             ...orSay(onProblem),
             onFinish: done,
         }),

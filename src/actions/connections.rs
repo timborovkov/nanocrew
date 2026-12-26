@@ -273,9 +273,11 @@ pub async fn labels(person: impl Into<Person>) -> laravel::Result<Vec<Label>> {
                 .map(|tool| (schemas::model_name(&server.slug, &tool.name), tool.review()))
                 .collect(),
             id: server.id,
-            app: apps::at(&server.address)
-                .map(|app| app.id.to_owned())
-                .or_else(|| managed_apps::app_of(&server)),
+            app: apps::at(&server.address).map(|app| app.id.to_owned()).or_else(|| {
+                let slug = managed_apps::app_of(&server)?;
+
+                Some(apps::at_composio(&slug).map_or(slug, |app| app.id.to_owned()))
+            }),
             slug: server.slug,
             name: server.name,
             needs_sign_in: server.needs_sign_in,
@@ -411,7 +413,11 @@ pub async fn connect(
 
             Ok(Err(Failure::Address(advise(reason, is_owner, trusted))))
         }
-        opened => Ok(opened),
+        Ok(session) => Ok(match apps::at(&address.url).and_then(|app| app.key_check) {
+            Some(tool) => session.with_key_checked(tool).await,
+            None => Ok(session),
+        }),
+        failed => Ok(failed),
     }
 }
 
@@ -660,7 +666,7 @@ async fn ask_for_more(server_id: u64, scope: &str) -> laravel::Result<()> {
 
 /// Save the tools a server has now. New ones and ones that changed ask first, until their owner
 /// has looked at them.
-pub async fn keep_tools(server_id: u64, offered: &[Offered]) -> laravel::Result<()> {
+async fn keep_tools(server_id: u64, offered: &[Offered]) -> laravel::Result<()> {
     let changed_for = db::transaction(async |_tx| {
         let Some(server) = McpServer::find(server_id).await? else {
             return Ok(None);

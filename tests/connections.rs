@@ -17,11 +17,11 @@ use app::models::{
     ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, Nano, NanoChoice, OnBehalf, Person, Review,
     Routine, RuleKind, Run, RunStatus, SignIn, Space, SpaceInvite, SpaceMember, ToolRule, Trigger, User, When,
 };
+use app::services::addresses::Address;
 use app::services::feed::{Audience, Feed, FeedEvent};
-use app::services::mcp::{Failure, MAX_TOOLS};
-use app::services::runner::Runner;
+use app::services::mcp::{Credential, Failure, MAX_TOOLS, Session};
 use app::services::sandbox::Sandbox;
-use app::testing::{login, owner, space_of};
+use app::testing::{login, owner, settle, space_of};
 use laravel::ai::{self, Agent, Reply};
 use laravel::db;
 use laravel::http::client;
@@ -86,20 +86,6 @@ async fn crew_of(user: &User, trusted: bool) -> laravel::Result<Nano> {
     open_conversation(&nano).await?;
 
     Ok(nano)
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..3000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 async fn send(app: &Application, user: &User, nano: &Nano) -> laravel::Result<()> {
@@ -177,6 +163,31 @@ async fn someone_connects_a_server(app: Application) -> laravel::Result<()> {
         .map(|server| server.slug)
         .collect();
     assert_eq!(slugs, ["notes", "notes_2"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_server_that_lets_everyone_in_is_asked_about_the_key(_app: Application) -> laravel::Result<()> {
+    let wrong = r#"{ "error": "not signed in, or this token is invalid or expired", "detail": "invalid token" }"#;
+    let answers = [
+        (Call::Says(wrong.to_owned()), false),
+        (Call::Says(r#"{ "balance_usd": 4.2, "error": null }"#.to_owned()), true),
+        (Call::Says(r#"{ "error": "try again later" }"#.to_owned()), true),
+        // It may be down for a moment, which says nothing about the key...
+        (Call::Status(503), true),
+    ];
+
+    for (answer, works) in answers {
+        let server = FakeServer::start().await;
+        server.change().call = answer;
+        let address = Address::parse_exact(&server.address(), true).expect("an address");
+        let session = Session::open(&address, &Credential::Bearer(TOKEN.to_owned())).await;
+        let checked = session.expect("a session").with_key_checked("balance").await;
+
+        assert_eq!(checked.err(), (!works).then_some(Failure::NeedsSignIn));
+        assert_eq!(server.calls("tools/call")[0]["params"]["name"], "balance");
+    }
 
     Ok(())
 }

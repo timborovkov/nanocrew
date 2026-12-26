@@ -8,7 +8,7 @@ use crate::actions::chat_apps::setup;
 use crate::actions::devices::Login;
 use crate::actions::telegram::bots;
 use crate::http::handlers::{teams, telegram_accounts, whatsapp};
-use crate::models::{ChatApp, ChatAppPolicy, ChatKind, User};
+use crate::models::{ChatApp, ChatKind, InstallPolicy, User};
 use crate::services::chat_apps::Keys;
 use crate::services::lark::{Keys as LarkKeys, Place};
 use crate::services::slack::Tokens;
@@ -61,7 +61,7 @@ fn callback(app: &ChatApp) -> Option<Value> {
 }
 
 #[laravel::input]
-#[validate(authorize(ChatAppPolicy::manage))]
+#[validate(authorize(InstallPolicy::manage))]
 pub struct SlackTokens {
     #[validate(required, max_length(400))]
     pub app_token: String,
@@ -83,7 +83,7 @@ pub async fn slack(session: Session, Valid(input): Valid<SlackTokens>) -> larave
 }
 
 #[laravel::input]
-#[validate(authorize(ChatAppPolicy::manage))]
+#[validate(authorize(InstallPolicy::manage))]
 pub struct WhatsappSetup {
     #[validate(required, max_length(40))]
     pub phone_id: String,
@@ -123,7 +123,7 @@ pub async fn whatsapp(session: Session, Valid(input): Valid<WhatsappSetup>) -> l
 }
 
 #[laravel::input]
-#[validate(authorize(ChatAppPolicy::manage))]
+#[validate(authorize(InstallPolicy::manage))]
 pub struct TeamsSetup {
     #[validate(required, max_length(60))]
     pub app_id: String,
@@ -153,7 +153,7 @@ pub async fn teams(session: Session, Valid(input): Valid<TeamsSetup>) -> laravel
 
 /// The app to upload in Teams.
 pub async fn teams_package(Authenticated(user): Authenticated<User>) -> laravel::Result<Download> {
-    user.authorize(ChatAppPolicy::manage, ()).await?;
+    user.authorize(InstallPolicy::manage, ()).await?;
     let app = setup::current(ChatKind::Teams)
         .await?
         .ok_or_else(|| laravel::abort(404))?;
@@ -165,7 +165,7 @@ pub async fn teams_package(Authenticated(user): Authenticated<User>) -> laravel:
 }
 
 #[laravel::input]
-#[validate(authorize(ChatAppPolicy::manage))]
+#[validate(authorize(InstallPolicy::manage))]
 pub struct LarkSetup {
     pub place: Place,
     #[validate(required, max_length(60))]
@@ -189,7 +189,7 @@ pub async fn lark(session: Session, Valid(input): Valid<LarkSetup>) -> laravel::
 }
 
 #[laravel::input]
-#[validate(authorize(ChatAppPolicy::manage))]
+#[validate(authorize(InstallPolicy::manage))]
 pub struct TwilioSetup {
     #[validate(required, max_length(60))]
     pub account_sid: String,
@@ -231,7 +231,7 @@ pub async fn destroy(
     Authenticated(user): Authenticated<User>,
     Params(kind): Params<ChatKind>,
 ) -> laravel::Result<Redirect> {
-    user.authorize(ChatAppPolicy::manage, ()).await?;
+    user.authorize(InstallPolicy::manage, ()).await?;
 
     if let Some(app) = setup::current(kind).await? {
         setup::remove(app).await?;

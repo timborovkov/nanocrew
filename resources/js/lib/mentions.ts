@@ -3,7 +3,7 @@ import type { Face } from '@/lib/types';
 const MAX_NAME = 60;
 
 /** An `@` someone is typing after. */
-export interface Typed {
+interface Typed {
     /** Where the `@` is. */
     at: number;
     /** What follows it, up to the cursor. */

@@ -7,9 +7,8 @@ use app::actions::nanos::open_conversation;
 use app::actions::{chats, groups, nano_choices, readings, usage, voice};
 use app::ai::NanoAgent;
 use app::models::{Group, GroupMessage, ModelConnection, Nano, Provider, Purpose, Speaks, UsageRecord, User};
-use app::services::runner::Runner;
 use app::services::voice::Part;
-use app::testing::{login, space_of};
+use app::testing::{login, settle, space_of};
 use laravel::ai::Agent;
 use laravel::http::client::{self, HttpFake, Request};
 use laravel::model::create;
@@ -97,20 +96,6 @@ async fn chat(app: &Application) -> laravel::Result<Chat> {
         user,
         nano,
     })
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 async fn read(app: &Application, user: &User, nano: &Nano, key: &str, told: Option<&str>) -> TestResponse {

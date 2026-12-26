@@ -66,6 +66,7 @@ export default function AppsStep(props: WelcomeProps) {
                     isAlone={props.isAlone}
                     redirectAddress={props.redirectAddress}
                     access={EVERY_NANO}
+                    servers={servers}
                     onClose={() => setPicked(null)}
                 />
             ) : (

@@ -1,8 +1,8 @@
 use super::{accounts, outbox};
 use crate::actions::messaging::answers::{self, Answer, Made, Origin};
+use crate::actions::messaging::chat_address;
 use crate::actions::messaging::written::{self, escaped, link};
-use crate::actions::messaging::{approval_address, chat_address};
-use crate::models::{ChatAccount, ChatId, ChatKind, MessageRequest, Nano, Person, Run, RunStatus, User};
+use crate::models::{ChatAccount, ChatId, ChatKind, MessageRequest, Nano, Person, Run, RunStatus};
 use crate::services::slack::MOST_CHARS;
 
 /// Room for a link to the rest, and to what else there is.
@@ -38,16 +38,7 @@ pub async fn ask(run: &Run, nano: &Nano) -> laravel::Result<Vec<u64>> {
         };
         say(&account, nano, run.chat(), &said).await?;
 
-        let is_private = User::find_or_fail(run.user_id).await?.private_notifications;
-        let name = if is_private {
-            "A nano".to_owned()
-        } else {
-            escaped(&nano.name)
-        };
-        let text = format!(
-            "{name} needs your answer before it can go on. You can only give it in the app:\n\n{}",
-            link(&approval_address(run))
-        );
+        let text = written::ask_in_app(run, nano).await?;
         outbox::put(account.kind, &account.chat, &text, Some(nano.id)).await?;
         told.push(account.id);
     }

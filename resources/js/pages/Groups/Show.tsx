@@ -1,5 +1,6 @@
 import { Head, usePage } from '@inertiajs/react';
 import { useRef, useState } from 'react';
+import type { RefObject } from 'react';
 
 import Composer from '@/components/chat/Composer';
 import MessageQueue from '@/components/chat/MessageQueue';
@@ -11,7 +12,7 @@ import SubagentPanel from '@/components/chat/SubagentPanel';
 import SidePanel from '@/components/SidePanel';
 import { newestOwn } from '@/lib/chat';
 import { goesTo, isBusy } from '@/lib/groups';
-import { useMessage } from '@/lib/message';
+import { useMessage, useOpenChat } from '@/lib/message';
 import { useWatching } from '@/lib/watching';
 import { useSubagent } from '@/lib/subagent-panel';
 import type { Group, GroupChat, OpenedSubagent, Service, SharedProps } from '@/lib/types';
@@ -74,15 +75,10 @@ interface ChatProps {
 }
 
 function Chat({ group, chat, services, settingsOpen, onToggleSettings }: ChatProps) {
-    const { crew } = usePage<SharedProps>().props;
     const scroller = useRef<HTMLDivElement>(null);
     const address = `/groups/${group.id}`;
     const box = useRef<HTMLTextAreaElement>(null);
-    const message = useMessage(address, newestOwn(chat.lines), () =>
-        scroller.current?.scrollTo({ top: scroller.current.scrollHeight }),
-    );
-    const recipients = goesTo(message.text, message.picked, chat);
-    const asking = chat.members.find(({ id }) => id === chat.asking);
+    const outgoing = useOpenChat(address);
 
     return (
         <section
@@ -100,7 +96,7 @@ function Chat({ group, chat, services, settingsOpen, onToggleSettings }: ChatPro
                 chat={chat}
                 services={services}
                 scroller={scroller}
-                outgoing={message.outgoing}
+                outgoing={outgoing}
             />
             <MessageQueue
                 chat={address}
@@ -108,23 +104,43 @@ function Chat({ group, chat, services, settingsOpen, onToggleSettings }: ChatPro
                 queue={chat.queue}
                 onLeave={() => box.current?.focus()}
             />
-            <Composer
-                name={group.name}
-                chat={address}
-                placeholder={asking && `Answer ${asking.name}`}
-                working={isBusy(chat)}
-                canQueue={chat.queue.is_busy}
-                nanos={crew.filter(({ id }) => chat.members.some((member) => member.id === id))}
-                note={
-                    recipients.length > 0 && (
-                        <div className="mb-2 ml-auto w-fit max-w-full rounded-full border bg-dialog px-3 py-1.5">
-                            <SentTo faces={recipients} />
-                        </div>
-                    )
-                }
-                message={message}
-                box={box}
-            />
+            <MessageBox group={group} chat={chat} scroller={scroller} box={box} />
         </section>
+    );
+}
+
+interface MessageBoxProps extends Pick<ChatProps, 'group' | 'chat'> {
+    scroller: RefObject<HTMLDivElement | null>;
+    box: RefObject<HTMLTextAreaElement | null>;
+}
+
+/** On its own, because it's drawn again with every key and the chat is long. */
+function MessageBox({ group, chat, scroller, box }: MessageBoxProps) {
+    const { crew } = usePage<SharedProps>().props;
+    const address = `/groups/${group.id}`;
+    const message = useMessage(address, newestOwn(chat.lines), () =>
+        scroller.current?.scrollTo({ top: scroller.current.scrollHeight }),
+    );
+    const recipients = goesTo(message.text, message.picked, chat);
+    const asking = chat.members.find(({ id }) => id === chat.asking);
+
+    return (
+        <Composer
+            name={group.name}
+            chat={address}
+            placeholder={asking && `Answer ${asking.name}`}
+            working={isBusy(chat)}
+            canQueue={chat.queue.is_busy}
+            nanos={crew.filter(({ id }) => chat.members.some((member) => member.id === id))}
+            note={
+                recipients.length > 0 && (
+                    <div className="mb-2 ml-auto w-fit max-w-full rounded-full border bg-dialog px-3 py-1.5">
+                        <SentTo faces={recipients} />
+                    </div>
+                )
+            }
+            message={message}
+            box={box}
+        />
     );
 }

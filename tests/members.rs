@@ -13,7 +13,7 @@ use app::models::{
 use app::services::feed::{Feed, FeedEvent};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::join;
+use app::testing::{join, settle};
 use laravel::ai::{Agent, Reply};
 use laravel::db;
 use laravel::model::{create, update};
@@ -48,20 +48,6 @@ async fn member(user: &User, space_id: u64) -> laravel::Result<SpaceMember> {
         .filter(SpaceMember::user_id.eq(user.id) & SpaceMember::space_id.eq(space_id))
         .first_or_fail()
         .await
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..3000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 async fn wait_for(what: &str, is_so: impl AsyncFn() -> laravel::Result<bool>) -> laravel::Result<()> {

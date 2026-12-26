@@ -10,7 +10,6 @@
     --background: #ffffff;
     --foreground: #15171a;
     --card: #f6f7f9;
-    --card-foreground: var(--foreground);
     --popover: #ffffff;
     --popover-foreground: var(--foreground);
     --dialog: var(--popover);
@@ -61,10 +60,7 @@
     --ring: #6f7783;
 
     --sidebar: #f4f5f7;
-    --sidebar-foreground: var(--foreground);
     --sidebar-accent: #e4e6ea;
-    --sidebar-accent-foreground: var(--foreground);
-    --sidebar-border: var(--border);
 
     /* Things settle into place, and go a little past it first. */
     --spring: linear(0, 0.18 6%, 0.62 17%, 0.9 28%, 1.02 38%, 1.035 46%, 1.01 62%, 1);

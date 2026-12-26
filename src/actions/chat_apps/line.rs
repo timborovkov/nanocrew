@@ -84,7 +84,7 @@ fn see_to(kind: ChatKind, app: Option<ChatApp>, open: &OpenLines) {
         let listened = match setup::api(&app).await {
             Ok(Some(Api::Slack(api))) => listen(&app, &api).await,
             Ok(Some(Api::Lark(api))) => listen(&app, &api).await,
-            Ok(_) => wait(&app, setup::PAUSE).await,
+            Ok(_) => setup::wait(&app, setup::PAUSE).await,
             Err(error) => Err(error),
         };
 
@@ -110,12 +110,12 @@ async fn listen<C: Caller>(app: &ChatApp, api: &C) -> laravel::Result<()> {
             Err(Refusal::TooFast { seconds }) => {
                 let seconds = i64::try_from(seconds).unwrap_or(60).clamp(1, 3_600);
 
-                return wait(app, SignedDuration::from_secs(seconds)).await;
+                return setup::wait(app, SignedDuration::from_secs(seconds)).await;
             }
             Err(refusal) => {
                 let needs_someone = setup::note_refusal(app.kind, &refusal).await?;
 
-                return wait(app, if needs_someone { setup::PAUSE } else { AGAIN_AFTER }).await;
+                return setup::wait(app, if needs_someone { setup::PAUSE } else { AGAIN_AFTER }).await;
             }
         };
 
@@ -140,9 +140,9 @@ async fn listen<C: Caller>(app: &ChatApp, api: &C) -> laravel::Result<()> {
             Ended::TurnedOff => {
                 setup::note(app.kind, Some(setup::TURNED_OFF)).await?;
 
-                return wait(app, setup::PAUSE).await;
+                return setup::wait(app, setup::PAUSE).await;
             }
-            Ended::Dead => return wait(app, SignedDuration::from_secs(1)).await,
+            Ended::Dead => return setup::wait(app, SignedDuration::from_secs(1)).await,
         }
     }
 }
@@ -221,17 +221,6 @@ async fn catch_up<C: Caller>(app: &ChatApp, api: &C) -> laravel::Result<()> {
             }
         }
     }
-
-    Ok(())
-}
-
-async fn wait(app: &ChatApp, time: SignedDuration) -> laravel::Result<()> {
-    ChatApp::query()
-        .filter(ChatApp::id.eq(app.id))
-        .filter(ChatApp::encrypted_tokens.eq(app.encrypted_tokens.clone()))
-        .update()
-        .listen_after(Some(laravel::now().timestamp() + time))
-        .await?;
 
     Ok(())
 }
