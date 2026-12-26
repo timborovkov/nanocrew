@@ -112,6 +112,8 @@ Connect services such as Google Calendar, Slack, GitHub and Notion in Settings, 
 
 Most only take a click and a sign-in. Google, Slack, HubSpot and Asana need [a one-time set-up](connections.md#a-one-time-set-up) first.
 
+For a website without any of that, [save a login](keychain.md). A nano then signs in with its browser and never sees the password.
+
 ## Bots from another app
 
 [Bring your bots over](import.md) from Grok Bot, OpenClaw, Hermes, or an assistant such as ChatGPT or Claude, with their instructions, memory, skills and routines. Look at everything that was found, and choose what comes along.

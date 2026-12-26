@@ -31,6 +31,7 @@
 ## Give nanos more
 
 - [Connect other services](connections.md)
+- [Let them sign in to websites](keychain.md)
 - [Computers: more tools, internet, a browser and a desktop](computers.md)
 - [Where computers run: Docker, E2B or Daytona](places.md)
 - [Web search and reading pages](web-search.md)

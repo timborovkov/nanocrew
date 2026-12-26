@@ -162,7 +162,8 @@ pub struct FormButton {
 
 /// Fill in several fields of the open page in one go, and press a button at the end if you say which. Much faster
 /// than one by one. It stops at the first field that doesn't work and never presses the button then. Use
-/// upload_file for files, and leave passwords and cards to your owner, with request_takeover.
+/// upload_file for files, sign_in for a login your owner saved if you have it, and leave other passwords and cards to
+/// your owner, with request_takeover.
 #[ai::tool(sequential)]
 pub async fn fill_form(
     agent: &NanoAgent,
@@ -296,7 +297,7 @@ pub(super) fn browser<'a>(agent: &NanoAgent, sandbox: &'a Sandbox) -> &'a Sandbo
 }
 
 /// A page can lead anywhere by itself, so where it ended up is checked too.
-async fn untrusted(agent: &NanoAgent, sandbox: &Sandbox, mut page: Page) -> laravel::Result<Value> {
+pub(super) async fn untrusted(agent: &NanoAgent, sandbox: &Sandbox, mut page: Page) -> laravel::Result<Value> {
     if let Some(reason) = agent.gate.refuses_page(&page.address) {
         return Err(laravel::abort_with(403, reason));
     }

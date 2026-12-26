@@ -83,6 +83,7 @@ const TAKE_TURNS: &str = "\
 const BROWSE: &str = "\
     agent-browser batch \"$@\" --json --omit-command 8>&-
     code=$?
+    $AFTER
     page=$(timeout 5 agent-browser get url 2>/dev/null </dev/null 8>&-)
     case $page in http*) printf %s \"$page\" >.last-page ;; esac
     $ANY_DOWNLOADS
@@ -118,7 +119,7 @@ pub(super) const SETTLED_PATIENCE: Duration = Duration::from_secs(1);
 pub(super) const READS: usize = 3;
 /// When the open page's document began. A page can lead to another one and back while it's looked at, so
 /// the same address before and after isn't enough to tell that it stayed.
-const BEGAN: &str = "performance.timeOrigin";
+pub(super) const BEGAN: &str = "performance.timeOrigin";
 /// The open page's address and when it began. Asked for one by one, they can be of two pages, and a page
 /// that comes and goes in between would get the address of the ones around it. It's text, because for a
 /// list or an object the browser would first ask the page's own `then` what it stands for.
@@ -323,6 +324,10 @@ impl Answer {
             .and_then(|result| result[field].as_str())
             .unwrap_or_default()
             .to_owned()
+    }
+
+    pub(super) fn error(&self) -> &str {
+        self.error.as_deref().unwrap_or_default()
     }
 
     /// What a script on the page came to.
@@ -701,7 +706,7 @@ impl Sandbox {
         Ok(())
     }
 
-    async fn controls(&self, name: &str) -> laravel::Result<Controls> {
+    pub(super) async fn controls(&self, name: &str) -> laravel::Result<Controls> {
         let answers = self.browse(name, &[json!(["snapshot", "-i"])], &[]).await?;
         let snapshot = first(&answers)?;
 
@@ -920,13 +925,24 @@ impl Sandbox {
         commands: &[Value],
         options: &[&str],
     ) -> laravel::Result<Vec<Answer>> {
+        self.browse_and(name, commands, options, "").await
+    }
+
+    /// The same, with something for the computer to do right after, whatever came of it.
+    pub(super) async fn browse_and(
+        &self,
+        name: &str,
+        commands: &[Value],
+        options: &[&str],
+        after: &str,
+    ) -> laravel::Result<Vec<Answer>> {
         let _on = self.keep_on(name).await?;
 
         let docker = self.with_browser().await?;
         let commands = serde_json::to_vec(commands)?;
         let blocked = self.browser_rules(name);
         let settings = [AS_BROWSER.as_slice(), &["--env", &blocked]].concat();
-        let script = using_browser(&BROWSE.replace("$ANY_DOWNLOADS", ANY_DOWNLOADS));
+        let script = using_browser(&BROWSE.replace("$ANY_DOWNLOADS", ANY_DOWNLOADS).replace("$AFTER", after));
         let (code, answer) = docker
             .run_script(
                 name,
@@ -1055,7 +1071,7 @@ pub(super) fn stay_on(origin: &str) -> String {
     )
 }
 
-fn or_moved(error: laravel::Error, origin: &str) -> laravel::Error {
+pub(super) fn or_moved(error: laravel::Error, origin: &str) -> laravel::Error {
     if error.to_string().contains(MOVED) {
         moved(origin)
     } else {
@@ -1064,14 +1080,14 @@ fn or_moved(error: laravel::Error, origin: &str) -> laravel::Error {
 }
 
 /// What a page has to use right now.
-struct Controls {
+pub(super) struct Controls {
     lines: String,
     refs: Value,
 }
 
 impl Controls {
     /// What kind of control this is, if it's still called that and may be used.
-    fn role(&self, reference: &str, label: &str) -> laravel::Result<String> {
+    pub(super) fn role(&self, reference: &str, label: &str) -> laravel::Result<String> {
         let reference = reference.trim_start_matches('@');
         let control = &self.refs[reference];
 

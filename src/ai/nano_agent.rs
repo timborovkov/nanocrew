@@ -23,8 +23,8 @@ use super::team::{self, Team};
 use super::thinking::Thinking;
 use super::tool_catalog::{Catalog, find_tools};
 use super::tools::{
-    apps, artifacts, browser, calls, chats, commands, desktop, files, goals, lists, mails, meetings, nanos, pages,
-    routines, seeing, skills, tasks, web,
+    apps, artifacts, browser, calls, chats, commands, desktop, files, goals, keychain, lists, mails, meetings, nanos,
+    pages, routines, seeing, skills, tasks, web,
 };
 use crate::actions::approvals::Gate;
 use crate::actions::delegation::{plain, quoted};
@@ -146,6 +146,7 @@ pub struct NanoAgent {
     pub(super) in_routine: bool,
     /// Whether searches go anywhere for whoever it works for.
     can_search: bool,
+    has_logins: bool,
     /// Whether it can go to meetings for whoever it works for.
     joins_meetings: bool,
     /// Whether it can phone someone for whoever it works for.
@@ -189,6 +190,7 @@ impl NanoAgent {
             summarizer: None,
             in_routine: false,
             can_search: true,
+            has_logins: false,
             joins_meetings: false,
             calls_people: false,
             mail: None,
@@ -208,6 +210,11 @@ impl NanoAgent {
             working_for: name,
             ..self
         }
+    }
+
+    /// Tell it whether there are logins someone saved for it.
+    pub fn with_logins(self, has_logins: bool) -> Self {
+        Self { has_logins, ..self }
     }
 
     /// Tell it whether someone chose where searches go.
@@ -248,6 +255,7 @@ impl NanoAgent {
         Self {
             is_checker: true,
             can_search: self.can_search,
+            has_logins: false,
             ..Self::new(nano, self.gate.apart(), self.browser).as_subagent(true)
         }
     }
@@ -439,6 +447,11 @@ impl NanoAgent {
             tools.push(browser::take_screenshot::tool());
             tools.push(browser::request_takeover::tool());
 
+            if self.has_logins {
+                tools.push(keychain::list_logins::tool());
+                tools.push(keychain::sign_in::tool());
+            }
+
             if self.can_see {
                 tools.push(seeing::see_page::tool());
                 tools.push(seeing::click_at::tool());
@@ -526,12 +539,19 @@ impl Agent for NanoAgent {
             ),
             None => format!("Your job, as described by {by}:\n{job}"),
         };
+        let logins = if self.has_logins {
+            " Your owner also saved logins for you. Before you ask them to sign in, look with list_logins, and use \
+             sign_in if there's one for the site. They only have to take over for a captcha, a code from their phone or \
+             email, or when that doesn't work. Never try to get around a captcha, or to see a password."
+        } else {
+            ""
+        };
         let web = match self.browser {
             Browser::Ready => &format!(
                 "You also have a web browser, which is slower. Use it only to click or type, to sign in, for a page \
                  that fetch_page can't read, or when there's something to look at. When a page needs something only \
                  your owner can do, such as signing in, use request_takeover. Your browser stays signed in, so \
-                 look whether it still is before you ask.\n\n{TOOLS_AND_SIGN_INS} {}",
+                 look whether it still is before you ask.{logins}\n\n{TOOLS_AND_SIGN_INS} {}",
                 if self.connections.sign_in_to_github() {
                     GITHUB
                 } else {
