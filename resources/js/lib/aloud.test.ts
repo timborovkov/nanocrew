@@ -14,6 +14,7 @@ import {
     stopReadingIn,
 } from '@/lib/aloud';
 import { ALOUD, SPEAKER } from '@/lib/aloud.fake';
+import { oneByOne } from '@/lib/one-by-one.fake';
 import { chooseVoice } from '@/lib/player';
 import { deviceVoice, element, fakePlayer } from '@/lib/player.fake';
 import type { Aloud } from '@/lib/types';
@@ -191,11 +192,10 @@ async function hearOut() {
 test('new answers are read one after the other', async () => {
     [FIRST, SECOND, THIRD].forEach(readByItself);
 
-    await [FIRST, SECOND, THIRD].reduce(async (chain, { key }) => {
-        await chain;
+    await oneByOne([FIRST, SECOND, THIRD], async ({ key }) => {
         expect(currentReading()?.key).toBe(key);
         await hearOut();
-    }, Promise.resolve());
+    });
 
     expect(currentReading()).toBeUndefined();
 });
@@ -210,8 +210,7 @@ test('nothing follows once they stop it, leave or it fails', async () => {
         },
     ];
 
-    await endings.reduce(async (chain, end) => {
-        await chain;
+    await oneByOne(endings, async (end) => {
         readByItself(FIRST);
         readByItself(SECOND);
         await settle();
@@ -221,7 +220,7 @@ test('nothing follows once they stop it, leave or it fails', async () => {
         expect(currentReading()?.key).toBe('3-0');
         await hearOut();
         expect(currentReading()).toBeUndefined();
-    }, Promise.resolve());
+    });
 });
 
 test('nothing is read while the microphone listens', async () => {
@@ -304,13 +303,12 @@ test('what a broken server says is not shown', async () => {
         [409, '<html>'],
     ] as const;
 
-    await cases.reduce(async (chain, [status, body]) => {
-        await chain;
+    await oneByOne(cases, async ([status, body]) => {
         answers.post = refusal(status, body);
         readAloud(FIRST, TOLD);
         await settle();
         expect(currentReading()?.problem).toBe('Reading it aloud didn’t work. Try again.');
-    }, Promise.resolve());
+    });
 });
 
 test('a sample of a voice says itself who gets the text', async () => {

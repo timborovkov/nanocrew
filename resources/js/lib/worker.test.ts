@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 
+import { oneByOne } from '@/lib/one-by-one.fake';
 import { isForMembers } from '@/lib/worker';
 
 const ORIGIN = 'https://nanocrew.test';
@@ -148,11 +149,10 @@ describe('loading a page', () => {
         server(() => Promise.reject(new TypeError('Failed to fetch')));
         expect(await (await visit('/nanos/1'))?.text()).toContain('Can’t reach Nanocrew');
 
-        await [502, 503, 504].reduce(async (chain, status) => {
-            await chain;
+        await oneByOne([502, 503, 504], async (status) => {
             server(() => Promise.resolve(new Response('Bad gateway', { status })));
             expect(await (await visit('/nanos/1'))?.text()).toContain('Can’t reach Nanocrew');
-        }, Promise.resolve());
+        });
     });
 
     test('says there how long something shared waits', async () => {
@@ -249,10 +249,9 @@ describe('sharing', () => {
         expect(open.asked).toEqual([]);
         expect(await tell({ person: '1' })).toEqual([]);
 
-        await ['', 'about:client', `${ORIGIN}/share`].reduce(async (chain, from) => {
-            await chain;
+        await oneByOne(['', 'about:client', `${ORIGIN}/share`], async (from) => {
             expect((await share(shared, from))?.status).toBe(204);
-        }, Promise.resolve());
+        });
     });
 
     test('opens the page when there is no form in it', async () => {
@@ -344,10 +343,12 @@ describe('sharing', () => {
             { text: '', files: [], isLeftOut: true },
         ]);
 
-        await Array.from({ length: 20 }, (_, i) => String(i)).reduce(async (chain, text) => {
-            await chain;
-            await share({ text });
-        }, Promise.resolve());
+        await oneByOne(
+            Array.from({ length: 20 }, (_, i) => String(i)),
+            async (text) => {
+                await share({ text });
+            },
+        );
 
         const found = await tell({ person: '1' });
         expect(found.length).toBeLessThanOrEqual(11);
