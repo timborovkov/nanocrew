@@ -1,4 +1,5 @@
 import { emailOf } from '@/lib/emails';
+import { siteName } from '@/lib/keychain';
 import { reveal } from '@/lib/reveal';
 import { serviceCall } from '@/lib/tools';
 import type {
@@ -30,7 +31,7 @@ export const MODES: Record<ApprovalMode, Choice> = {
     },
     never: {
         label: 'Never ask',
-        detail: 'Nanos act without asking. What they save to memory and the routines and skills they set up aren’t checked either, even after reading a web page, and shared ones carry it to all your nanos. Only making or changing another nano still asks then. Blocks still count. A connected tool still asks if you set it to, if it’s new or changed, or if it’s for a nano that can’t use it itself.',
+        detail: 'Nanos act without asking. What they save to memory and the routines and skills they set up aren’t checked either, even after reading a web page, and shared ones carry it to all your nanos. Only making or changing another nano still asks then. Blocks still count. A connected tool still asks if you set it to, if it’s new or changed, or if it’s for a nano that can’t use it itself. So does a login in your keychain, unless you turned that off for it.',
     },
 };
 
@@ -60,6 +61,8 @@ const TOOLS: Record<string, string> = {
     choose: 'Choose from lists on web pages',
     fill_form: 'Fill in forms on web pages',
     upload_file: 'Upload files to web pages',
+    list_logins: 'Look at which logins you saved',
+    sign_in: 'Sign in with your saved logins',
     use_tab: 'Switch and close tabs',
     list_files: 'List files',
     read_file: 'Read files',
@@ -221,6 +224,15 @@ export function ruleScope({ kind, value, effect }: RuleTarget & Pick<Rule, 'effe
 
 /** What “Always allow” means for what's on the card, and where to undo it. */
 export function offered(offer: Offer, services: Service[]): { name: string; scope: string } {
+    if (offer.kind === 'login') {
+        const name = siteName(offer.value);
+
+        return {
+            name: `sign in on ${name}`,
+            scope: `Every nano that may use this login signs in on ${name} without asking. You can undo this in Settings, under Apps > Keychain.`,
+        };
+    }
+
     if (offer.kind !== 'connected') {
         return {
             name: ruleName(offer),
@@ -293,6 +305,7 @@ const QUESTIONS: Record<string, string> = {
     choose: 'Choose this?',
     fill_form: 'Fill this in?',
     upload_file: 'Upload this?',
+    sign_in: 'Sign in with this?',
     use_desktop: 'Do this on its desktop?',
     create_routine: 'Set up this routine?',
     change_routine: 'Change this routine?',

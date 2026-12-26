@@ -7,6 +7,7 @@ pub mod commands;
 pub mod desktop;
 pub mod files;
 pub mod goals;
+pub mod keychain;
 pub mod lists;
 pub mod mails;
 pub mod meetings;
