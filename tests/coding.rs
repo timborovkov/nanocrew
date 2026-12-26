@@ -1,0 +1,140 @@
+use std::time::Duration;
+
+use app::actions::coding::{self, State};
+use app::actions::nanos::remove_leftover_computers;
+use app::http::handlers::coding_terminals::{Opening, attend};
+use app::models::{CodingComputer, Computer, User};
+use app::services::sandbox::Sandbox;
+use laravel::testing::prelude::*;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::time::timeout;
+
+#[path = "support/socket.rs"]
+mod socket;
+
+use socket::{BINARY, connection, framed};
+
+const SOON: Duration = Duration::from_secs(10);
+
+fn opening(sign_in: bool) -> Opening {
+    Opening {
+        columns: 100,
+        rows: 30,
+        sign_in,
+    }
+}
+
+/// Someone whose computer is on.
+async fn set_up(sandbox: &Sandbox) -> laravel::Result<(User, CodingComputer)> {
+    let user = User::factory().create().await?;
+    let computer = coding::computer_for(&user, &app::testing::login()).await?;
+    sandbox.start(&computer.sandbox).await?;
+
+    Ok((user, computer))
+}
+
+#[laravel::test]
+async fn someone_signs_in_on_a_computer_of_their_own(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let user = User::factory().create().await?;
+    let login = app::testing::login();
+
+    for sign_in in [true, false] {
+        let (mut socket, mut page) = connection(true).await;
+        let opening = opening(sign_in);
+        let use_it = async {
+            let mut first = [0];
+            timeout(SOON, page.read_exact(&mut first)).await??;
+            page.write_all(&framed(BINARY, b"code\r")).await?;
+            while sandbox.typed_in_terminals().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            drop(page);
+
+            laravel::Result::<()>::Ok(())
+        };
+        let (ended, used) = tokio::join!(attend(&mut socket, &user, &login, &sandbox, &opening), use_it);
+        used?;
+        assert_eq!(ended?, 1000);
+    }
+
+    let terminals = sandbox.terminals();
+    assert!(terminals[0].contains("claude auth login"), "{terminals:?}");
+    assert_eq!(terminals[1..], ["shell 100x30"]);
+    assert_eq!(CodingComputer::query().count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_page_says_whether_claude_code_is_signed_in(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, computer) = set_up(&sandbox).await?;
+    let stranger = User::factory().create().await?;
+
+    for (said, state) in [
+        (r#"{ "loggedIn": true, "authMethod": "claude.ai" }"#, "signed_in"),
+        (r#"{ "loggedIn": false }"#, "signed_out"),
+        (r#"{ "loggedIn": true }"#, "signed_in"),
+        ("claude: not found", "signed_out"),
+    ] {
+        sandbox.answer_commands(said);
+        coding::look_at_sign_in(&user, &sandbox).await?;
+        app.get("/settings/coding")
+            .acting_as(&user)
+            .await
+            .assert_inertia()
+            .component("Settings/Coding")
+            .equals("coding", state);
+    }
+
+    app.get("/settings/coding")
+        .acting_as(&stranger)
+        .await
+        .assert_inertia()
+        .equals("coding", "none");
+
+    // Asking never turns it on...
+    sandbox.interrupt(&computer.sandbox).await?;
+    coding::look_at_sign_in(&user, &sandbox).await?;
+    assert!(!sandbox.is_running(&computer.sandbox).await?);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nothing_is_set_up_without_internet_access(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let user = User::factory().create().await?;
+    let (mut socket, _page) = connection(true).await;
+    let login = app::testing::login();
+    let refused = attend(&mut socket, &user, &login, &sandbox, &opening(true)).await;
+
+    assert!(refused.is_err_and(|error| error.to_string().contains("no internet access")));
+    assert_eq!(coding::state(&user, &sandbox).await?, State::Offline);
+    assert_eq!(CodingComputer::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_coding_computer_stays_until_its_owner_deletes_it(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser().recorded());
+    let (user, computer) = set_up(&sandbox).await?;
+    let (_, others) = set_up(&sandbox).await?;
+
+    remove_leftover_computers(laravel::resolve().await?).await?;
+    assert!(sandbox.is_running(&computer.sandbox).await?);
+    assert_eq!(Computer::query().count().await?, 2);
+
+    app.delete("/settings/coding").acting_as(&user).await.assert_redirect();
+    assert_eq!(coding::state(&user, &sandbox).await?, State::None);
+    let left = Computer::query().get().await?;
+    assert_eq!(
+        left.iter().map(|computer| &computer.sandbox).collect::<Vec<_>>(),
+        [&others.sandbox]
+    );
+    assert!(CodingComputer::find(others.id).await?.is_some());
+
+    Ok(())
+}

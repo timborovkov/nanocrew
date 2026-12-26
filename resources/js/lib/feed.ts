@@ -326,6 +326,7 @@ const LIVE_PROPS = [
     'starters',
     'nanosLearn',
     'logins',
+    'coding',
     'telegramBot',
     'telegramAccount',
     'slackApp',
