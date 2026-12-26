@@ -294,6 +294,36 @@ async fn a_model_that_sees_can_record_its_desktop(app: Application) -> laravel::
 }
 
 #[laravel::test(app = with_list)]
+async fn it_starts_a_program_on_its_desktop(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(Provider::Anthropic, "claude-sees").await?;
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let command = json!({ "command": "npm start", "wait": 5, "on_desktop": true });
+    let (_http, asked) = model(move |number, _| match number {
+        1 | 2 => calls(number, "run_command", &command),
+        3 => calls(3, "see_desktop", &json!({})),
+        _ => says("Done."),
+    });
+
+    // Without a desktop, nothing runs at all...
+    runs::enqueue(&nano, &user, Trigger::Message, "Start the app").await?;
+    settle(&nano).await?;
+    assert!(sandbox.commands().is_empty());
+
+    sandbox.add_desktop(Desktop::Ready);
+    asked.lock().expect("lock").clear();
+    runs::enqueue(&nano, &user, Trigger::Message, "Try again").await?;
+    settle(&nano).await?;
+
+    assert_eq!(sandbox.commands()[..], ["npm start", "npm start"]);
+    assert!(sandbox.is_desktop_open(&nano.sandbox).await?);
+    let asked = asked.lock().expect("lock").clone();
+    let last = asked[3]["messages"].to_string();
+    assert!(last.contains("budget.xlsx") && last.contains("has_keyboard"), "{last}");
+
+    Ok(())
+}
+
+#[laravel::test(app = with_list)]
 async fn a_model_that_cannot_see_is_not_offered_pictures(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano(Provider::Anthropic, "claude-blind").await?;
     app.swap(Sandbox::fake_with_browser()).add_desktop(Desktop::Ready);

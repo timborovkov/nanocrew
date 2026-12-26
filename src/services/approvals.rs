@@ -597,7 +597,11 @@ impl Standing {
         let connected = self.connected.get(tool);
         let rule = connected.map(|tool| tool.rule);
 
-        if self.has_for(tool, Effect::Block) || rule == Some(ToolRule::Block) {
+        // Its window is of use only with that tool, so a rule against one is against both...
+        let shows = tool == "run_command" && arguments["on_desktop"] == true;
+        let has = |effect| self.has_for(tool, effect) || shows && self.has(RuleKind::Tool, "use_desktop", effect);
+
+        if has(Effect::Block) || rule == Some(ToolRule::Block) {
             return Verdict::Refuse(
                 "Your owner blocked this tool. Don't try to get the same result another way.".into(),
             );
@@ -687,7 +691,7 @@ impl Standing {
             // A rule for the site says more than one for the tool...
             (Reach::Visits(_), _) if site.as_ref().is_some_and(|site| self.allows(site)) => Verdict::Allow,
             (Reach::Visits(_), _) if site.as_ref().is_some_and(|site| self.asks(site)) => Verdict::Ask,
-            _ if self.has_for(tool, Effect::Ask) => Verdict::Ask,
+            _ if has(Effect::Ask) => Verdict::Ask,
             (Reach::Looks | Reach::Remembers, _) => Verdict::Allow,
             // They chose not to be asked, but not for what a stranger may have made up...
             (Reach::Codes(_), _) if !self.outside => Verdict::Allow,
@@ -968,6 +972,24 @@ mod tests {
 
         assert!(matches!(decide(Effect::Block), Verdict::Refuse(_)));
         assert_eq!(decide(Effect::Allow), Verdict::Ask);
+    }
+
+    #[test]
+    fn a_no_to_the_desktop_is_one_to_starting_something_there() {
+        for (effect, on_desktop) in [(Effect::Block, true), (Effect::Ask, true), (Effect::Block, false)] {
+            let rules = vec![
+                rule(RuleKind::Tool, "run_command", Effect::Allow),
+                rule(RuleKind::Tool, "use_desktop", effect),
+            ];
+            let decided = standing(ApprovalMode::Ask, false, rules)
+                .decide("run_command", &json!({ "command": "ls", "on_desktop": on_desktop }));
+
+            match (effect, on_desktop) {
+                (_, false) => assert_eq!(decided, Verdict::Allow),
+                (Effect::Block, _) => assert!(matches!(decided, Verdict::Refuse(_))),
+                _ => assert_eq!(decided, Verdict::Ask),
+            }
+        }
     }
 
     #[test]
