@@ -126,7 +126,8 @@ export default function Timeline({
                 data-scroller
                 className="h-full mask-y-from-[calc(100%-1rem)] overflow-y-auto overscroll-contain outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
             >
-                <div ref={content} className="chat-column pt-6 pb-8">
+                {/* With a mouse, the last message has its buttons in the space below it... */}
+                <div ref={content} className="chat-column pt-6 pb-8 pointer-fine:pb-14">
                     <div
                         data-faces={faces || undefined}
                         data-live={live || undefined}
