@@ -57,8 +57,17 @@ export default function OfferCard({ nanoId, offer, services }: Props) {
                 </Button>
             }
         >
-            <p>At {offer.address}</p>
-            <p>You sign in there yourself. Your nano never sees your password or key.</p>
+            {offer.address === undefined ? (
+                <p>
+                    You sign in to the app yourself. Composio keeps that sign-in and sees what your
+                    nano sends and gets there.
+                </p>
+            ) : (
+                <>
+                    <p>At {offer.address}</p>
+                    <p>You sign in there yourself. Your nano never sees your password or key.</p>
+                </>
+            )}
         </ChatCard>
     );
 }

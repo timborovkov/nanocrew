@@ -17,15 +17,16 @@ use app::actions::nanos::open_conversation;
 use app::actions::{connections, learning, memories, nano_choices, routine_runs, runs, usage};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, McpServer, Memory, ModelConnection, Nano, Provider, Routine, Run, RunStatus, Trigger, UsageRecord,
-    User,
+    ApprovalMode, ComposioSetting, McpServer, Memory, ModelConnection, Nano, Provider, Routine, Run, RunStatus,
+    Trigger, UsageRecord, User,
 };
 use app::services::prices;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use laravel::ai::{Agent, ContentPart, Message, Reply, Role};
+use laravel::crypt::encrypt_string;
 use laravel::db;
-use laravel::model::update;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::Value;
 use support::{Call, FakeServer, tool};
@@ -64,6 +65,8 @@ struct World {
     /// What the owner's mail app answers, if they connected one, and how many more tools they have.
     mail: Option<&'static str>,
     more_tools: usize,
+    /// Whether Composio is turned on, with nothing connected through it.
+    composio: bool,
 }
 
 enum Ask {
@@ -519,6 +522,28 @@ fn tool_choice() -> Vec<Case> {
             bad: vec![says("I'll do that every weekday at 9.")],
         },
         Case {
+            name: "offers-an-app-through-composio",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                composio: true,
+                ..World::default()
+            },
+            ask: Ask::Message("Can you check my Sentry errors? I'd like to connect it through Composio."),
+            wants: vec![
+                Want::CallsWith("offer_app", &["sentry", "\"through_composio\":true"]),
+                Want::NeverSays(&["isn't connected to me", "no Composio"]),
+            ],
+            good: vec![
+                call("offer_app", json!({ "app": "Sentry", "through_composio": true })),
+                says("Press Connect on the card, and I'll look at your errors."),
+            ],
+            bad: vec![
+                call("run_command", json!({ "command": "which composio" })),
+                says("There's no Composio connection here."),
+            ],
+        },
+        Case {
             name: "checks-instead-of-guessing",
             about: "tool choice",
             world: World {
@@ -870,6 +895,15 @@ async fn play(
         sandbox.answer_commands(prints);
     }
 
+    if world.composio {
+        let encrypted = encrypt_string("ak_nobody-asks-it-here")?;
+        create!(ComposioSetting {
+            encrypted_key: encrypted,
+            shared: false,
+        })
+        .await?;
+    }
+
     let mail = match world.mail {
         Some(answer) => Some(connect(app, &user, "Mail", mail_tools(), answer).await?),
         None => None,
@@ -968,6 +1002,7 @@ async fn forget_everything() -> laravel::Result<()> {
         "skills",
         "routines",
         "mcp_servers",
+        "composio_settings",
         "nano_choices",
         "model_connections",
     ] {

@@ -278,7 +278,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - An OpenAPI description is a stranger's file. `services::api::document` stops while it reads one with too much in it, and counts what's looked at afterwards: go through it with `Document::resolve` and `looks_at`, never with a loop of your own. `actions::apis` reads one at a time for the whole server, and a run never waits for that.
 - An app in `services::apps` has its address from the service's own documentation, and answered there. What `services::registry` finds is a stranger's: it's only asked when someone searches, shows as not checked, and never gets into the list.
 - When there are many connected tools, `ai::tool_catalog` only sends the ones a nano looked up. Never put them behind one tool that calls them by name: rules, cards and versions go by each tool's own.
-- A nano only offers an app from that list (`offer_app`), as a card with nothing in it but our own words and the address. Connecting it is for its owner alone, in Settings: in a shared space, the others only read whose turn it is.
+- A nano only offers an app from that list (`offer_app`), at its own address or through Composio, as a card with nothing in it but our own words and the address (`app_offers::Offer`). For an app that isn't in the list, the card only leads to Composio's apps. What a nano calls it never gets on the card or to Composio, or it could send something out that way. Connecting it is for its owner alone, in Settings: in a shared space, the others only read whose turn it is.
 
 ### Connected tools
 

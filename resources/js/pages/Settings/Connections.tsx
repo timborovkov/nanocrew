@@ -9,7 +9,7 @@ import ServerForm from '@/components/connections/ServerForm';
 import ServerRow from '@/components/connections/ServerRow';
 import Problem from '@/components/Problem';
 import { useManagedSearch } from '@/lib/use-managed-search';
-import { managedOf } from '@/lib/composio';
+import { askedOfComposio, managedOf } from '@/lib/composio';
 import type { Composio, ManagedFound, ManagedPick } from '@/lib/composio';
 import { appOf, askedFor, firstChoice } from '@/lib/connections';
 import type { App, Found, Preset } from '@/lib/connections';
@@ -38,8 +38,9 @@ export default function Connections(props: Props) {
     const { flash, url } = usePage<SharedProps>();
     const [adding, setAdding] = useState<Preset | null>(() => askedFor(apps, url));
     const [managed, setManaged] = useState<ManagedPick | null>(null);
-    const [atComposio, setAtComposio] = useState(false);
-    const search = useManagedSearch();
+    const [asked] = useState(() => askedOfComposio(apps, url));
+    const [atComposio, setAtComposio] = useState(asked !== null);
+    const search = useManagedSearch(composio.on ? asked : null);
     // Kept, because the page reads its props again soon after it opens, and these are gone then...
     const [{ problem, nano_ids: picked }] = useState(flash);
     const access = firstChoice(nanos, url, picked);

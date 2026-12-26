@@ -109,6 +109,11 @@ async fn key_for(user_id: u64) -> laravel::Result<Option<String>> {
     Ok(decrypt_string(&setting.encrypted_key).ok())
 }
 
+/// Whether this person can connect apps with it.
+pub async fn is_on_for(user_id: u64) -> laravel::Result<bool> {
+    Ok(key_for(user_id).await?.is_some())
+}
+
 /// Turn it on, enter another key, or choose who may use it. Without a key, it keeps the one it has.
 pub async fn choose(login: &Login, key: Option<&str>, shared: bool) -> laravel::Result<Result<(), String>> {
     let encrypted = match key.map(str::trim).filter(|key| !key.is_empty()) {

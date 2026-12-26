@@ -50,6 +50,10 @@ It's not private like the rest. Composio is in between:
 
 To turn it on, make an account there and open [your project's API keys](https://dashboard.composio.dev/~/project/settings/api-keys). If you land on Composio Connect, switch to Platform and open Settings, then API Keys. Copy the key that starts with `ak_`. The one under Connect starts with `ck_`, is only for your own apps and doesn't work here. Then, in Nanocrew's Settings, under Apps, pick Composio and enter it. The project's key is stored encrypted and never shown again. Choose there whether others on the server may use it too. They sign in with their own accounts, and what they use counts towards your plan at Composio.
 
+Your nanos know whether it's on. If a task needs an app, or you ask for one through Composio, you get a card in the chat that leads there.
+
+The apps you connected at Composio itself, or in another program, don't show up in Nanocrew. Each connection here has a sign-in of its own, so connect the app here once.
+
 If you remove a connection, or turn all of it off, Nanocrew tells Composio to end the sign-in at the app and forget it.
 
 ## Something with a token
