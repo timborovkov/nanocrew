@@ -1,4 +1,4 @@
-import { MARK, WORD } from '@/lib/logo';
+import { LIGHT, MARK, WORD } from '@/lib/logo';
 import { cn } from '@/lib/utils';
 
 /** The mark alone. Its edges are sharp at 16 pixels and multiples of that. */
@@ -16,7 +16,9 @@ export function Mark({ className = 'size-4', label }: { className?: string; labe
     );
 }
 
-/** The mark beside the name. */
+const [BIG, SMALL] = MARK.split(/(?<=z)(?=M)/);
+
+/** The mark beside the name, with the light on. For where Nanocrew speaks for itself. */
 export default function Logo({ className = 'h-8' }: { className?: string }) {
     return (
         <svg
@@ -25,7 +27,9 @@ export default function Logo({ className = 'h-8' }: { className?: string }) {
             aria-label="Nanocrew"
             className={cn('aspect-[822/160] shrink-0', className)}
         >
-            <path d={MARK} className="fill-foreground" />
+            <path d={LIGHT} className="fill-light" />
+            <path d={BIG} className="fill-foreground" />
+            <path d={SMALL} className="fill-on-light" />
             <path d={WORD} transform="translate(205 30)" className="fill-foreground" />
         </svg>
     );

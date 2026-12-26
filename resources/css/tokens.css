@@ -41,6 +41,10 @@
     /* Under the logos of other apps, which are drawn for white. The same in both themes. */
     --logo-tile: #ffffff;
 
+    /* The light in our logo's doorway, and what stands in front of it. The same in both themes, never text. */
+    --light: #ffc72e;
+    --on-light: #15171a;
+
     --link: #3451c6;
     --destructive: oklch(0.465 0.185 18);
     --warning: oklch(0.495 0.105 75);

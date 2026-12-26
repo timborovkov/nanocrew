@@ -1,54 +1,66 @@
 /**
- * Makes every logo and icon file from the three drawings in `source/`. Run it with `bun run brand`.
+ * Makes every logo and icon file from the four drawings in `source/`. Run it with `bun run brand`.
  */
 import { Resvg } from '@resvg/resvg-js';
 
 // The same as the app's text, light and dark.
 const INK = '#15171a';
 const PAPER = '#f1f2f4';
+// The light in the doorway.
+const LIGHT = '#ffc72e';
 
 const here = import.meta.dir;
 const icons = `${here}/../../public/icons`;
 
-const [mark, word, tagline] = await Promise.all(['mark', 'word', 'tagline'].map(outlineOf));
+const [mark, word, tagline, light] = await Promise.all(
+    ['mark', 'word', 'tagline', 'light'].map(outlineOf),
+);
+// The big n, and the small one in its doorway, which stands in the light and so is always dark.
+const [big, small] = mark?.split(/(?<=z)(?=M)/) ?? [];
 
-/** The colour of the mark and of the word, by what the file's name ends in. */
-const versions: Record<string, [mark: string, word: string]> = {
-    '': [INK, INK],
-    '-on-dark': [PAPER, PAPER],
-    '-black': ['#000', '#000'],
-    '-white': ['#fff', '#fff'],
+/** How the mark is drawn, and the colour of the word, by what the file's name ends in. */
+const versions: Record<string, [mark: (transform?: string) => string, word: string]> = {
+    '': [(transform) => lit(INK, transform), INK],
+    '-on-dark': [(transform) => lit(PAPER, transform), PAPER],
+    // Yellow on yellow would be gone, so there the light is white...
+    '-on-yellow': [(transform) => lit(INK, transform, '#fff'), INK],
+    '-ink': [(transform) => path(mark, INK, transform), INK],
+    '-paper': [(transform) => path(mark, PAPER, transform), PAPER],
+    '-black': [(transform) => path(mark, '#000', transform), '#000'],
+    '-white': [(transform) => path(mark, '#fff', transform), '#fff'],
 };
 
 await Promise.all(
-    Object.entries(versions).flatMap(([suffix, [markColor, wordColor]]) => [
-        save(`mark${suffix}`, '0 0 160 160', path(mark, markColor)),
-        save(`wordmark${suffix}`, '0 -2 617 104', path(word, wordColor)),
-        save(
-            `logo${suffix}`,
-            '0 0 822 160',
-            path(mark, markColor) + path(word, wordColor, 'translate(205 30)'),
-        ),
+    Object.entries(versions).flatMap(([suffix, [draw, wordColor]]) => [
+        save(`mark${suffix}`, '0 0 160 160', draw()),
+        save(`logo${suffix}`, '0 0 822 160', draw() + path(word, wordColor, 'translate(205 30)')),
         save(
             `logo-stacked${suffix}`,
             '0 0 617 402',
-            path(mark, markColor, 'translate(188.5) scale(1.5)') +
-                path(word, wordColor, 'translate(0 300)'),
+            draw('translate(188.5) scale(1.5)') + path(word, wordColor, 'translate(0 300)'),
         ),
     ]),
+);
+
+// The name has no light in it, so it needs no version without.
+await Promise.all(
+    ['', '-on-dark', '-black', '-white'].map((suffix) =>
+        save(`wordmark${suffix}`, '0 -2 617 104', path(word, versions[suffix]?.[1] ?? INK)),
+    ),
 );
 
 // The app draws it inline, so it has the right colour from the first paint...
 await Bun.write(
     `${here}/../js/lib/logo.ts`,
-    `// Made by resources/brand/build.ts.\nexport const MARK =\n    '${mark}';\nexport const WORD =\n    '${word}';\n`,
+    `// Made by resources/brand/build.ts.\nexport const MARK =\n    '${mark}';\nexport const WORD =\n    '${word}';\nexport const LIGHT = '${light}';\n`,
 );
 
 await Bun.write(
     `${icons}/icon.svg`,
     svg(
         '0 0 160 160',
-        `<style>path{fill:${INK}}@media (prefers-color-scheme:dark){path{fill:${PAPER}}}</style><path d="${mark}"/>`,
+        `<style>.big{fill:${INK}}@media (prefers-color-scheme:dark){.big{fill:${PAPER}}}</style>` +
+            `${path(light, LIGHT)}<path class="big" d="${big}"/>${path(small, INK)}`,
     ),
 );
 
@@ -80,12 +92,22 @@ await Bun.write(
             `<rect width="1280" height="640" fill="${INK}"/>` +
                 path(word, PAPER, 'translate(88 240)') +
                 path(tagline, PAPER, 'translate(90 390) scale(1.1)') +
-                path(mark, PAPER, 'translate(792 240) scale(2.5)'),
+                lit(PAPER, 'translate(792 240) scale(2.5)'),
             1280,
             640,
         ),
     ),
 );
+
+/**
+ * The mark with the light on: the big n in a colour, and the small one in front of the light. The light
+ * goes on a little under the big n, or a thin line would show between them at odd sizes.
+ */
+function lit(color: string, transform?: string, shine = LIGHT): string {
+    const drawing = path(light, shine) + path(big, color) + path(small, INK);
+
+    return transform ? `<g transform="${transform}">${drawing}</g>` : drawing;
+}
 
 async function outlineOf(name: string): Promise<string> {
     const drawing = await Bun.file(`${here}/source/${name}.svg`).text();
@@ -114,22 +136,23 @@ async function save(name: string, viewBox: string, content: string): Promise<voi
     await Bun.write(`${here}/${name}.svg`, svg(viewBox, content, width, height));
 }
 
-/** The mark alone, in the middle of a square. */
-function square(size: number, inner: number, color: string, behind = ''): string {
+/** Where the mark goes to be in the middle of a square. */
+function middle(size: number, inner: number): string {
     const edge = (size - inner) / 2;
 
-    return svg(
-        `0 0 ${size} ${size}`,
-        behind + path(mark, color, `translate(${edge} ${edge}) scale(${inner / 160})`),
-        size,
-    );
+    return `translate(${edge} ${edge}) scale(${inner / 160})`;
+}
+
+/** The mark alone in one colour, for systems that only take that. */
+function square(size: number, inner: number, color: string): string {
+    return svg(`0 0 ${size} ${size}`, path(mark, color, middle(size, inner)), size);
 }
 
 /** An app's icon. Without rounded corners it fills the square, for systems that cut their own. */
 function tile(size: number, inner: number, radius = 0): string {
     const ground = `<rect width="${size}" height="${size}" rx="${radius}" fill="${INK}"/>`;
 
-    return square(size, inner, PAPER, ground);
+    return svg(`0 0 ${size} ${size}`, ground + lit(PAPER, middle(size, inner)), size);
 }
 
 function png(drawing: string): Buffer {
