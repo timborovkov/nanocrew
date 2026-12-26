@@ -212,6 +212,19 @@ fn listed_as(provider: Provider) -> Option<&'static str> {
 }
 
 impl Prices {
+    /// The name the list has for a model, if it's on it. Any other name may be someone's own.
+    pub fn listed(&self, provider: Provider, model: &str) -> Option<&str> {
+        let provider = listed_as(provider)?;
+        let find = |name: &str| {
+            let seen = self.sees.get(provider).and_then(|models| models.get_key_value(name));
+            let priced = self.costs.get(provider).and_then(|models| models.get_key_value(name));
+
+            seen.map(|(name, _)| name).or(priced.map(|(name, _)| name))
+        };
+
+        find(model).or_else(|| find(plain_name(model))).map(String::as_str)
+    }
+
     /// Whether a model takes pictures, if the list says so.
     pub fn sees(&self, provider: Provider, model: &str) -> Option<bool> {
         let models = self.sees.get(listed_as(provider)?)?;
