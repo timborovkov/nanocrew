@@ -31,7 +31,14 @@ Google only sends people back to a domain with https, or to `localhost`.
 
 The app works for people in the workspace you make it in. An admin may have to approve it.
 
-## More apps through Composio
+## Many apps at once
+
+At the top of the list are services where one connection reaches many others. The company behind each is in between, and sees what your nanos send and get.
+
+- **[Composio](#composio)** has sign-ins for hundreds of apps.
+- **Treg and Monid** have search, company data and more from many services. You pay for each use, so they ask you every time until you set a tool to “Always allow”.
+
+### Composio
 
 This is optional, and off until whoever runs the server turns it on. [Composio](https://composio.dev) is a company that has sign-ins for hundreds of apps, so nobody has to register one. With it, Google, Slack, HubSpot and Asana also only take a click and a sign-in.
 
@@ -41,7 +48,7 @@ It's not private like the rest. Composio is in between:
 - It sees everything your nanos send to the app and get from it, and may keep that for up to a year.
 - It learns the address of your server. Nanocrew doesn't tell it who you are, but the app's sign-in may.
 
-To turn it on, make an account and a project there, and enter the project's API key in Settings, under Apps. It's stored encrypted and never shown again. Choose there whether others on the server may use it too. They sign in with their own accounts, and what they use counts towards your plan at Composio.
+To turn it on, make an account and a project there. In Settings, under Apps, pick Composio and enter the project's API key. It's stored encrypted and never shown again. Choose there whether others on the server may use it too. They sign in with their own accounts, and what they use counts towards your plan at Composio.
 
 If you remove a connection, or turn all of it off, Nanocrew tells Composio to end the sign-in at the app and forget it.
 
@@ -55,7 +62,14 @@ With Railway, Render or DigitalOcean connected, a nano can start servers you pay
 
 ## Services that aren't in the list
 
-Enter the address of any MCP server, or add an API that has an OpenAPI description. If a server only lets in registered apps, choose “Use my own app”.
+Under “Can’t find your app?”, below the list, are the other ways:
+
+- **Search Composio**, if it's turned on.
+- **Search the public list of MCP servers.** Anyone can add to it, and Nanocrew hasn't checked what's in it. What you search for goes to registry.modelcontextprotocol.io.
+- **Enter the address of an MCP server**, also one you run yourself.
+- **Add an API** that has an OpenAPI description.
+
+If a server only lets in registered apps, choose “Use my own app”.
 
 ## Many tools at once
 
