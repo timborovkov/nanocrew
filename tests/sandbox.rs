@@ -162,6 +162,58 @@ async fn a_browser_is_recorded_without_its_pauses() -> laravel::Result<()> {
 }
 
 #[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_recording_that_is_cut_off_or_breaks_is_over() -> laravel::Result<()> {
+    let name = new_name();
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 60));
+    let ffmpegs = || sandbox.run(&name, "pgrep -c -x ffmpeg");
+
+    let worked: laravel::Result<_> = async {
+        sandbox
+            .run(
+                &name,
+                "mkdir /tmp/pages && cd /tmp/pages && echo Hello >index.html
+                nohup python3 -m http.server --bind 127.0.0.1 8000 >/dev/null 2>&1 </dev/null &
+                sleep 1",
+            )
+            .await?;
+        sandbox.open_page(&name, "http://127.0.0.1:8000/").await?;
+
+        // Its run is stopped while it starts, at one moment or another...
+        let mut left = Vec::new();
+        for wait in [30, 150, 400] {
+            let start = sandbox.start_recording(&name, ScreenOf::Browser, Some(1));
+            let cut_off = tokio::time::timeout(Duration::from_millis(wait), start).await.is_err();
+            sandbox.end_recording_of(&name, 1).await?;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            left.push((cut_off, ffmpegs().await?.output));
+            let _ = sandbox.stop_recording(&name, Some(1)).await;
+        }
+
+        // One that can't be made a video doesn't keep it from another.
+        sandbox.start_recording(&name, ScreenOf::Browser, Some(1)).await?;
+        sandbox.end_recording(&name, ScreenOf::Browser).await?;
+        let raw = "echo nothing >/home/browser/.recording/raw.mkv";
+        docker(&["exec", "--user", "browser", &name, "sh", "-c", raw]);
+        let broken = sandbox.stop_recording(&name, Some(1)).await.err();
+        sandbox.start_recording(&name, ScreenOf::Browser, Some(1)).await?;
+        let clip = sandbox.stop_recording(&name, Some(1)).await?;
+
+        Ok((left, broken, clip))
+    }
+    .await;
+    sandbox.destroy(&name).await?;
+    let (left, broken, clip) = worked?;
+
+    assert!(left.iter().any(|(cut_off, _)| *cut_off), "{left:?}");
+    assert!(left.iter().all(|(_, left)| left.trim() == "0"), "{left:?}");
+    assert!(broken.is_some_and(|error| error.to_string().contains("broke")));
+    assert!(clip.video.len() > 500);
+
+    Ok(())
+}
+
+#[tokio::test]
 #[ignore = "needs Docker"]
 async fn only_its_owner_can_change_a_file_and_everyone_can_read_it() -> laravel::Result<()> {
     let (sandbox, name) = sandbox(20);
