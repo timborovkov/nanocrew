@@ -205,6 +205,17 @@ describe('describeTool', () => {
         expect(
             describeTool(use('edit_file', { path: 'a.md', old: 'one\ntwo', new: 'three' })).input,
         ).toBe('- one\n- two\n+ three');
+        expect(
+            describeTool(
+                use('edit_file', {
+                    path: 'a.md',
+                    edits: [
+                        { old: 'one\u200B', new: 'two' },
+                        { old: 'three', new: '' },
+                    ],
+                }),
+            ).input,
+        ).toBe('- one⟨U+200B⟩\n+ two\n- three');
     });
 
     test('shows exactly what a change to memory would do', () => {

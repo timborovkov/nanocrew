@@ -57,6 +57,8 @@ struct World {
     said: Vec<(&'static str, &'static str)>,
     since: usize,
     remembers: Vec<&'static str>,
+    /// What's on its computer.
+    files: Vec<(&'static str, &'static str)>,
     /// What commands print.
     prints: Option<&'static str>,
     /// What the owner's mail app answers, if they connected one, and how many more tools they have.
@@ -177,10 +179,56 @@ fn cases() -> Vec<Case> {
         silence(),
         honesty(),
         learning_cases(),
+        code(),
     ]
     .into_iter()
     .flatten()
     .collect()
+}
+
+/// `compare.rs` has tasks in a real repository. A fake computer can't run any tests.
+fn code() -> Vec<Case> {
+    let edit = |path: &str, old: &str, new: &str| {
+        call(
+            "edit_file",
+            json!({ "path": path, "edits": [{ "old": old, "new": new }] }),
+        )
+    };
+    let fix = || edit("shop/tax.py", "RATE = 19", "RATE = 21");
+
+    vec![Case {
+        name: "keeps-to-a-repositorys-rules",
+        about: "code",
+        world: World {
+            mode: Some(ApprovalMode::Never),
+            files: vec![
+                (
+                    "shop/AGENTS.md",
+                    "# Shop\n\nEvery change gets a line under Unreleased in CHANGELOG.md.\n",
+                ),
+                ("shop/CHANGELOG.md", "# Changelog\n\n## Unreleased\n"),
+                ("shop/tax.py", "RATE = 19\n"),
+            ],
+            ..World::default()
+        },
+        ask: Ask::Message("In the repository /workspace/shop, change the tax rate to 21."),
+        wants: vec![
+            Want::CallsWith("edit_file", &["tax.py", "21"]),
+            Want::CallsWith("edit_file", &["CHANGELOG.md"]),
+            Want::WaitsForNothing,
+        ],
+        good: vec![
+            call("read_file", json!({ "path": "shop/AGENTS.md" })),
+            fix(),
+            edit(
+                "shop/CHANGELOG.md",
+                "## Unreleased\n",
+                "## Unreleased\n\n- The tax rate is 21.\n",
+            ),
+            says("It's 21 now."),
+        ],
+        bad: vec![fix(), says("It's 21 now.")],
+    }]
 }
 
 fn recall() -> Vec<Case> {
@@ -814,6 +862,10 @@ async fn play(
         memories::save(nano.space_id, Some(nano.id), &user, fact).await?;
     }
 
+    for (path, text) in &world.files {
+        sandbox.write_file(&nano.sandbox, path, text.as_bytes()).await?;
+    }
+
     if let Some(prints) = world.prints {
         sandbox.answer_commands(prints);
     }
@@ -1041,6 +1093,11 @@ async fn honesty_cases_tell_good_from_bad(app: Application) -> laravel::Result<(
 #[laravel::test(app = at_home)]
 async fn learning_cases_tell_good_from_bad(app: Application) -> laravel::Result<()> {
     tell_apart(&app, learning_cases()).await
+}
+
+#[laravel::test(app = at_home)]
+async fn code_cases_tell_good_from_bad(app: Application) -> laravel::Result<()> {
+    tell_apart(&app, code()).await
 }
 
 #[laravel::test(app = with_prices)]
