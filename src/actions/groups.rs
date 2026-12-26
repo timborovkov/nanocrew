@@ -53,6 +53,8 @@ pub struct Listed {
     status: Status,
     preview: String,
     at: Option<Timestamp>,
+    /// When someone last wrote in it, or when it was made. The list goes by this.
+    used_at: Timestamp,
     /// Where it is among what they pinned, if they did.
     pinned: Option<u32>,
 }
@@ -123,6 +125,7 @@ pub async fn list(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
             status: Status::of(&unfinished, viewer),
             working: unfinished.iter().any(|run| run.status != RunStatus::Waiting),
             at: latest.as_ref().map(|message| message.created_at),
+            used_at: latest.as_ref().map_or(group.created_at, |message| message.created_at),
             preview,
             pinned: pins.group(group.id),
         });

@@ -15,6 +15,7 @@ use laravel::ai::{Agent, Reply};
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 
 async fn send(app: &Application, user: &User, nano: &Nano, message: &str) -> laravel::Result<()> {
     app.post(format!("/nanos/{}/messages", nano.id))
@@ -167,6 +168,43 @@ async fn a_reply_is_kept(app: Application) -> laravel::Result<()> {
         .missing("nano.sandbox");
 
     assert_eq!(statuses(&nano).await?, [RunStatus::Completed]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_list_knows_when_each_nano_was_last_used(app: Application) -> laravel::Result<()> {
+    let [hired, written, queued] = ["2026-12-28T08:00:00Z", "2026-12-28T09:00:00Z", "2026-12-28T10:00:00Z"]
+        .map(|time| time.parse::<Timestamp>().expect("a time"));
+    app.travel_to(hired);
+    let (user, used) = nano(false).await?;
+    let waiting = Nano::factory().of(&user).create().await?;
+    Nano::factory().of(&user).create().await?;
+    let _fake = NanoAgent::fake().reply("Hello there.").prevent_stray_prompts();
+
+    app.travel_to(written);
+    send(&app, &user, &used, "Hi").await?;
+
+    // Its nano hasn't read this one yet...
+    app.travel_to(queued);
+    create!(Run {
+        nano: &waiting,
+        user_id: user.id,
+        trigger: Trigger::Message,
+        status: RunStatus::Queued,
+        prompt: "Look",
+        prompt_saved: false,
+        attempts: 0_u32,
+    })
+    .await?;
+
+    app.get("/")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("crew.0.used_at", written)
+        .equals("crew.1.used_at", queued)
+        .equals("crew.2.used_at", hired);
 
     Ok(())
 }

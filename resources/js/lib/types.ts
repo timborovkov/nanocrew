@@ -347,6 +347,8 @@ export interface Member extends Look {
     status: Status;
     preview: string;
     at: string | null;
+    /** When something last happened in it, or when it was made. */
+    used_at: string;
     /** Where it is among what someone pinned, or null if they didn’t. */
     pinned: number | null;
 }
@@ -364,6 +366,8 @@ export interface ListedGroup {
     status: Status;
     preview: string;
     at: string | null;
+    /** When something last happened in it, or when it was made. */
+    used_at: string;
     /** Where it is among what someone pinned, or null if they didn’t. */
     pinned: number | null;
 }
