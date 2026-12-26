@@ -84,6 +84,24 @@
         }
     }
 
+    /*
+     * A finger at the end of what scrolls lifts the whole screen in a browser, which shows a flat band
+     * of the background above or below it. That isn't how an app on a phone feels. Each part of a page
+     * scrolls by itself, so the screen itself stays still.
+     */
+    html,
+    body {
+        overscroll-behavior: none;
+    }
+
+    /* A page of the app fills the screen, so there is nothing for the screen itself to scroll. */
+    @media screen {
+        html:has(.app-screen),
+        html:has(.app-screen) body {
+            overflow: hidden;
+        }
+    }
+
     body {
         @apply bg-background text-body text-foreground antialiased;
     }
