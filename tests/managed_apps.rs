@@ -388,9 +388,7 @@ async fn a_connection_says_which_app_it_is_for(app: Application) -> laravel::Res
     connect(&app, &user, &broker).await?;
 
     let page = app.get("/settings/connections").acting_as(&user).await;
-    page.assert_inertia()
-        .equals("servers.0.managed_app", "gmail")
-        .equals("apps.0.category", "Many apps at once");
+    page.assert_inertia().equals("servers.0.managed_app", "gmail");
     assert_eq!(connections::labels(&user).await?[0].app.as_deref(), Some("gmail"));
 
     Ok(())
@@ -402,27 +400,36 @@ async fn only_apps_that_need_nothing_else_are_offered(app: Application) -> larav
     let broker = Broker::open(&app).await;
     turn_on(&app, &user, false).await;
     broker.answers(
-        "/toolkits?sort_by=usage&limit=100&search=mail+box",
-        &json!({ "items": [
+        "/toolkits?sort_by=usage&limit=1000",
+        &json!({ "next_cursor": "Mg==", "items": [
             { "slug": "gmail", "name": "Gmail", "composio_managed_auth_schemes": ["OAUTH2"], "no_auth": false,
-              "meta": { "description": "Mail.", "tools_count": 40 } },
+              "meta": { "description": "Mail.", "tools_count": 40, "categories": [{ "id": "mail", "name": "Email" }] } },
             { "slug": "own", "name": "Own", "composio_managed_auth_schemes": [], "no_auth": false },
             { "slug": "../x", "name": "Odd", "composio_managed_auth_schemes": ["OAUTH2"], "no_auth": false },
         ] }),
     );
+    // There's more on the next page, and one that moved there meanwhile...
+    broker.answers(
+        "/toolkits?sort_by=usage&limit=1000&cursor=Mg%3D%3D",
+        &json!({ "next_cursor": null, "items": [
+            { "slug": "gmail", "name": "Gmail", "composio_managed_auth_schemes": ["OAUTH2"] },
+            { "slug": "figma", "name": "Figma", "composio_managed_auth_schemes": ["OAUTH2"] },
+        ] }),
+    );
+    let asked_before = broker.0.seen().len();
 
-    let page = app
-        .get("/settings/connections?managed=mail%20box")
-        .acting_as(&user)
-        .await;
+    // Nobody asks Composio before someone opens its apps...
+    let page = app.get("/settings/connections").acting_as(&user).await;
+    assert_eq!(broker.0.seen().len(), asked_before);
     let page = page.assert_inertia();
     page.missing("managed").equals("composio.on", true);
     page.reload_only(&["managed"])
         .await
-        .has_count("managed.apps", 1)
+        .has_count("managed.apps", 2)
+        .equals("managed.apps.1.id", "figma")
         .equals(
             "managed.apps.0",
-            json!({ "id": "gmail", "name": "Gmail", "about": "Mail.", "tools": 40 }),
+            json!({ "id": "gmail", "name": "Gmail", "about": "Mail.", "tools": 40, "categories": ["Email"] }),
         );
 
     Ok(())

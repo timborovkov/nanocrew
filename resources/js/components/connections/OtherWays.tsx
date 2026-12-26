@@ -33,7 +33,7 @@ export default function OtherWays({ search, found, onPick, onComposio }: Props) 
                 {onComposio && (
                     <Way
                         title="Look at Composio"
-                        about="It has hundreds more apps. What you search for is sent there."
+                        about="It has hundreds more apps, each with a click and a sign-in."
                         action={
                             <Button variant="outline" onClick={onComposio}>
                                 Search Composio
