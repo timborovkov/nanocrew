@@ -69,6 +69,7 @@ const FOR_OTHERS: Record<string, string> = {
     tell_nano: 'Message another nano',
     give_files: 'Give files',
     request_takeover: 'Ask for help in its browser',
+    request_login: 'Ask for a login',
     start_subagent: 'Start a subagent',
     message_subagent: 'Write to a subagent',
     stop_subagent: 'Stop a subagent',
@@ -350,6 +351,8 @@ export function describeTool(
                 input: signsIn(use.arguments.fields),
                 output: page(result) || plain,
             };
+        case 'request_login':
+            return { title: `Ask you for a login for ${site(text('site'))}`, output: plain };
         case 'use_tab':
             return {
                 title: use.arguments.close === true ? 'Close a tab' : 'Go to another tab',

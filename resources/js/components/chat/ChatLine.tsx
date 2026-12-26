@@ -1,14 +1,12 @@
-import ApprovalCard from '@/components/chat/ApprovalCard';
+import AnswerCard from '@/components/chat/AnswerCard';
 import { Bubble, HiddenRuns } from '@/components/chat/Bubble';
 import type { Actions } from '@/components/chat/Bubble';
 import ExchangeEntry from '@/components/chat/ExchangeEntry';
 import FoldLine from '@/components/chat/FoldLine';
 import SubagentLine from '@/components/chat/SubagentLine';
-import TakeoverCard from '@/components/chat/TakeoverCard';
 import ToolBlock from '@/components/chat/ToolBlock';
 import WaitingCard from '@/components/chat/WaitingCard';
 import type { Line } from '@/lib/activity';
-import { wantsTakeover } from '@/lib/screen';
 import { approvalNote, exchangeIn } from '@/lib/teamwork';
 import type { Exchange, Service, Subagent } from '@/lib/types';
 
@@ -98,10 +96,8 @@ export default function ChatLine({
 
             const note = approvalNote(nano.name, line.card.errand, group);
 
-            return wantsTakeover(line.card.questions) ? (
-                <TakeoverCard nano={nano} card={line.card} note={note} />
-            ) : (
-                <ApprovalCard
+            return (
+                <AnswerCard
                     nano={nano}
                     card={line.card}
                     held={line.held}

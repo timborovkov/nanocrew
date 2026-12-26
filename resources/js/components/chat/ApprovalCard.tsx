@@ -18,12 +18,12 @@ import { Button } from '@/components/ui/button';
 import { alsoHeld, covered, offered, question, reasons } from '@/lib/approvals';
 import { cardId } from '@/lib/jump';
 import { loginName } from '@/lib/keychain';
-import { isTakeover } from '@/lib/screen';
+import { isLoginRequest, isTakeover } from '@/lib/screen';
 import { serviceCall, toolNames } from '@/lib/tools';
 import type { Card, Nano, Question, Service } from '@/lib/types';
 import { useAnswer } from '@/lib/use-answer';
 
-interface Props {
+export interface Props {
     nano: Pick<Nano, 'id' | 'name'> & { is_shared?: boolean };
     card: Card;
     /** How many other calls in the same step wait for the answer. */
@@ -120,6 +120,7 @@ export default function ApprovalCard({ nano, card, held, services, note }: Props
                 <p>This login is gone, or {nano.name} may not use it any more.</p>
             )}
             {unseen.length > 0 && <Unseen unseen={unseen} uses={uses} />}
+            <LoginNeeded asked={asked} nano={nano} />
             {asked.some(isTakeover) && <Takeover nano={nano} />}
             {held > 0 && <p>{alsoHeld(held)}</p>}
             {offer && asked.some(({ lent }) => lent) && (
@@ -127,6 +128,19 @@ export default function ApprovalCard({ nano, card, held, services, note }: Props
             )}
         </ChatCard>
     );
+}
+
+/** The form for a login is only on a card of its own, so here it has to be in the keychain first. */
+function LoginNeeded({ asked, nano }: { asked: Question[] } & Pick<Props, 'nano'>) {
+    return asked.some(isLoginRequest) ? (
+        <p>
+            It also wants a login. Add it in{' '}
+            <Link href="/settings/keychain" className="text-link hover:underline">
+                your keychain
+            </Link>{' '}
+            before you allow this, and let {nano.name} use it.
+        </p>
+    ) : null;
 }
 
 /** Saying yes to this together with something else also tells the nano that its owner is done. */
