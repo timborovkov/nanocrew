@@ -99,7 +99,7 @@ If a nano uses the desktop, its model's provider gets a picture of all of it eac
 
 ## HTML that nanos make
 
-Slides, games and other HTML from a nano run in a frame of their own, in the app and behind a shared link. They can't read your sign-in, use Nanocrew as you, or send data to any site. Pictures are saved with the artifact, so opening one asks no other site for them.
+Slides, games and other HTML from a nano run in a frame of their own, in the app and behind a shared link. So does an HTML file you open from a chat. They can't read your sign-in, use Nanocrew as you, or send data to any site. Pictures are saved with the artifact, so opening one asks no other site for them.
 
 Scripts, styles and fonts can load from a few well-known sites, the same ones as in Claude: cdnjs, jsDelivr, unpkg, Tailwind, jQuery, Plotly and Google Fonts. When an artifact uses one, that company sees the IP address of whoever opens it, but not the address of your Nanocrew. Whoever runs the install can turn this off in Settings, General, Privacy. Nanos then write everything into the artifact itself, and one that already uses a library says that something may be missing.
 

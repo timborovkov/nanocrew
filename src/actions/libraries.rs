@@ -40,7 +40,13 @@ pub async fn let_load(login: &Login, may_load: bool) -> laravel::Result<()> {
 
 /// Whether a version counts on some that this install doesn't load, so people know why it looks unfinished.
 pub async fn are_missing(kind: PageKind, shown: &PageRevision) -> laravel::Result<bool> {
-    let needs_some = kind == PageKind::Html && shown.source.as_deref().is_some_and(sources::uses_libraries);
+    match shown.source.as_deref() {
+        Some(source) if kind == PageKind::Html => are_missing_in(source).await,
+        _ => Ok(false),
+    }
+}
 
-    Ok(needs_some && !may_load().await?)
+/// The same for any HTML, such as a file from a chat.
+pub async fn are_missing_in(html: &str) -> laravel::Result<bool> {
+    Ok(sources::uses_libraries(html) && !may_load().await?)
 }

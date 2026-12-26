@@ -117,7 +117,7 @@ async function startServer() {
             ANTHROPIC_API_KEY: 'not-a-key',
             ANTHROPIC_BASE_URL: new URL('/v1', services.url).href,
             CONNECTIONS_ON_OWN_NETWORK: 'true',
-            SANDBOX_IMAGE: process.env.PICTURES_IMAGE ?? 'nanocrew-computer',
+            SANDBOX_IMAGE: process.env.PICTURES_IMAGE ?? 'nanocrew-desktop',
             SANDBOX_NETWORK: 'bridge',
             SANDBOX_MEMORY: '1g',
         },

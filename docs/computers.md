@@ -6,7 +6,7 @@ Each nano has a computer: a Docker container of its own, with a folder called `/
 | ------------------------------------------------------------------------ | ------------------------------------------------------------------- |
 | [Tools](#whats-installed), and [a desktop](#a-desktop)                   | nothing                                                             |
 | [Internet access](#internet-access), and [a web browser](#a-web-browser) | nothing at a provider, `SANDBOX_NETWORK=bridge` on your own machine |
-| [Smaller computers](#smaller-computers)                                  | `SANDBOX_IMAGE` and `SANDBOX_MEMORY`                                |
+| [Smaller computers](#smaller-computers)                                  | `SANDBOX_MEMORY`                                                    |
 
 ## What's installed
 
@@ -24,14 +24,15 @@ All of it is in one image, `ghcr.io/timborovkov/nanocrew-desktop`. It's about 1.
 
 ### Smaller computers
 
-On a machine with little memory or disk, leave out the desktop:
+On a machine with little memory, give each computer less:
 
 ```sh
-SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-computer
 SANDBOX_MEMORY=1g
 ```
 
-It has all the rest, and is about 0.7 GB smaller. Without a browser, `SANDBOX_MEMORY=512m` is enough. Any other image works too, like `debian:trixie-slim`, but then a nano has only what's in there, and no browser.
+That turns off the desktop, and all the rest works. If your nanos don't use a browser, `SANDBOX_MEMORY=512m` is enough.
+
+On a machine with little disk, `SANDBOX_IMAGE` takes any other image, like `debian:trixie-slim`. A nano then has only what's in there, and no browser.
 
 ## Internet access
 
@@ -72,7 +73,7 @@ Tools stay installed and signed in, also when the computer slept, stopped or was
 
 Not every tool has a sign-in with a code. For one that opens a page instead, the nano can ask you to sign in in its browser. Don't send a password or token in the chat. Before you sign in to anything, read [what a nano can do with that](security.md#tools-that-are-signed-in).
 
-This needs an image of `nanocrew-computer` from after commands and browser [were kept apart](#if-you-have-an-older-image). Build it again to get the tools above.
+If your image is from before commands and browser [were kept apart](#if-you-have-an-older-image), get a newer one first.
 
 ## Your own machines and servers
 
@@ -91,7 +92,7 @@ The nano is a device of its own in your network. Nothing there can connect to it
 
 It stays connected when the computer slept, stopped or was replaced. It ends when you press Disconnect, reset the computer, switch [where computers run](places.md) or leave the space, and it isn't in backups. The device can stay in Tailscale's list after that. Remove it there. Before you connect one, read [what a nano can do with that](security.md#your-own-machines).
 
-This needs a newer image of `nanocrew-computer`. Build or download it again if Connect says so.
+If Connect says that the image is too old, download or build it again.
 
 ## A desktop
 
@@ -120,9 +121,9 @@ It needs an image that [keeps commands and the browser apart](#if-you-have-an-ol
 
 ## Keep the image up to date
 
-With `ghcr.io/timborovkov/nanocrew-computer` or `-desktop` there's nothing to do. There's a new version when we add something, and every Monday with Debian's security updates. Nanocrew asks once an hour, downloads it, and moves each nano to it as [below](#when-a-computer-is-replaced). If it can't ask, nanos go on with what they have.
+With `ghcr.io/timborovkov/nanocrew-desktop` there's nothing to do. There's a new version when we add something, and every Monday with Debian's security updates. Nanocrew asks once an hour, downloads it, and moves each nano to it as [below](#when-a-computer-is-replaced). If it can't ask, nanos go on with what they have.
 
-To choose for yourself when that happens, name one version by its digest: `ghcr.io/timborovkov/nanocrew-computer@sha256:…`. Nanos then stay on it until you name another one.
+To choose for yourself when that happens, name one version by its digest: `ghcr.io/timborovkov/nanocrew-desktop@sha256:…`. Nanos then stay on it until you name another one.
 
 An image of your own that's based on one of ours is kept up to date in the same way, if its name says where it's from, like `ghcr.io/you/computer`, and anyone can download it. For any other image, a nano keeps the version its computer first had.
 
@@ -131,16 +132,10 @@ An image of your own that's based on one of ours is kept up to date in the same 
 In your copy of this repository:
 
 ```sh
-docker build --pull --no-cache --tag nanocrew-computer docker/computer
+docker build --pull --no-cache --tag nanocrew-desktop docker/computer
 ```
 
-For the one with a desktop:
-
-```sh
-docker build --pull --no-cache --target desktop --tag nanocrew-desktop docker/computer
-```
-
-Then set `SANDBOX_IMAGE` to `nanocrew-computer` or `nanocrew-desktop`. This only works with computers on this machine, and Nanocrew can't update such an image. So build it again now and then, to get security updates, and after you update Nanocrew.
+Then set `SANDBOX_IMAGE=nanocrew-desktop`. This only works with computers on this machine, and Nanocrew can't update such an image. So build it again now and then, to get security updates, and after you update Nanocrew.
 
 ## When a computer is replaced
 
@@ -152,10 +147,10 @@ Resetting a computer, in its panel, deletes all of it.
 
 ## If you have an older image
 
-An image of `nanocrew-computer` from before commands and browser were kept apart lets programs on the computer see and use the browser, also while you type. Nanocrew tells you so before you take control. To move, [use the published image](#keep-the-image-up-to-date) without a digest, or build yours again.
+`nanocrew-desktop` replaces the images `nanocrew-computer` and `nanocrew-browser`, which are no longer updated. If `SANDBOX_IMAGE` names one of those, take it out of `.env`.
+
+An image from before commands and browser were kept apart lets programs on the computer see and use the browser, also while you type. Nanocrew tells you so before you take control. To move, [use the published image](#keep-the-image-up-to-date) without a digest, or build yours again.
 
 After that, commands no longer run as root, `pip` and `npm` install into the nano's own home folder, and every nano's browser is signed out once.
 
 Going back to a Nanocrew from before that with the new image leaves nanos unable to change their files. So go back to the older image first.
-
-`nanocrew-computer` replaces the old `nanocrew-browser` image, which is no longer updated.
