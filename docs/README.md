@@ -7,6 +7,7 @@
 - [Run it on Railway](railway.md)
 - [Settings in `.env`](configure.md)
 - [Connect a model](models.md), and [see what it costs](costs.md)
+- [Report a problem](../CONTRIBUTING.md#report-a-bug)
 
 ## Use it
 

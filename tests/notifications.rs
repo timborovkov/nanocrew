@@ -420,7 +420,8 @@ async fn links_to_what_is_in_the_general_settings_now_still_work(app: Applicatio
             .acting_as(&user)
             .await
             .assert_inertia()
-            .component("Settings/General");
+            .component("Settings/General")
+            .with("version", env!("CARGO_PKG_VERSION"));
     }
 
     Ok(())

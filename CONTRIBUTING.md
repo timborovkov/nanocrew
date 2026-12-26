@@ -4,7 +4,9 @@ Bug reports, ideas and changes are welcome. Nanocrew is early, so please open an
 
 ## Report a bug
 
-[Open an issue](https://github.com/timborovkov/nanocrew/issues/new/choose). Say what you did, what you expected and what happened, and where Nanocrew runs. Take keys, names and addresses out of logs and pictures first.
+[Open an issue](https://github.com/timborovkov/nanocrew/issues/new/choose). Say what happened, in your own words. A picture or a bit of the log helps, but send it without if you don't have one, and we'll ask if we need more. Take out keys, names and addresses first.
+
+In the app, Settings, under General, has the version and a link to the same form.
 
 If it's a hole that could hurt someone, don't open an issue. [SECURITY.md](SECURITY.md) says how to tell us.
 
