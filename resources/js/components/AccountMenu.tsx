@@ -23,7 +23,7 @@ export default function AccountMenu() {
         <DropdownMenu>
             <DropdownMenuTrigger
                 aria-label={`Account: ${userName}`}
-                className="m-2 flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-left outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-sidebar-accent pointer-coarse:min-h-11"
+                className="m-2 max-md:my-1 flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-left outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-sidebar-accent pointer-coarse:min-h-11"
             >
                 <span
                     aria-hidden="true"
