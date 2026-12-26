@@ -390,6 +390,15 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - When agent-browser is updated, run the tests in `tests/sandbox.rs` again.
 - An image without the label `nanocrew.apart` has none of that: commands there can read and move the browser, also while its owner was asked to use it. It keeps its sign-ins in `{name}-browser`, and `screens::show` lets nobody take control there before they were told (`EXPOSED`).
 
+### The terminal
+
+- A terminal is `http/handlers/terminals.rs`, over `services/sandbox/terminal.rs`. Everyone in the nano's space may open one, by the same checks as for the live screen, and it ends when they leave or are logged out.
+- It's for people. Never give a nano one, or let what's said there reach a model: `Standing::decide` doesn't see it.
+- `Sandbox::terminal` takes a computer's name and maybe a command. That command comes from us, never from a request, and can be seen by all that runs there, so it holds no secret. Neither does the shell's environment, so no token goes in.
+- Never save or log what's typed or shown. What's typed counts as seen by whatever the nano runs, so the page says never to type a password.
+- It doesn't hold the nano back, and has no `NANOCREW_RUN`, so stopping a run leaves it alone. Whatever stops the whole computer ends it.
+- Only typing keeps one open. What a program says doesn't, or it would keep a machine on that costs money.
+
 ### The keychain
 
 - A `SavedLogin` is one person's, never the space's. `keychain::usable` is the one place that says which ones a nano can use, and only for the person it works for.
