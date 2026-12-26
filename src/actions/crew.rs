@@ -27,7 +27,7 @@ pub struct Member {
     /// When that was.
     at: Option<Timestamp>,
     /// Where it is among what they pinned, if they did.
-    pinned: Option<u64>,
+    pinned: Option<u32>,
 }
 
 /// One nano set aside, in the shelf below the crew.
