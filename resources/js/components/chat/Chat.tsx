@@ -1,5 +1,6 @@
 import { usePage } from '@inertiajs/react';
 import { useRef } from 'react';
+import type { RefObject } from 'react';
 
 import ArchivedNotice from '@/components/chat/ArchivedNotice';
 import CallCard from '@/components/chat/CallCard';
@@ -16,7 +17,7 @@ import MessageQueue from '@/components/chat/MessageQueue';
 import VoiceChatBar, { useTalking } from '@/components/chat/VoiceChatBar';
 import ModelHint from '@/components/models/ModelHint';
 import { newestOwn, ownCards } from '@/lib/chat';
-import { answerWith, useMessage } from '@/lib/message';
+import { addTo, answerWith, useMessage, useOpenChat } from '@/lib/message';
 import type { Command } from '@/lib/commands';
 import { hasOwnAtWork } from '@/lib/subagents';
 import type { Answered } from '@/lib/replies';
@@ -33,16 +34,87 @@ interface Props {
 }
 
 export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: Props) {
-    const { crew } = usePage<SharedProps>().props;
     const scroller = useRef<HTMLDivElement>(null);
     const box = useRef<HTMLTextAreaElement>(null);
+    const address = `/nanos/${nano.id}`;
+    const outgoing = useOpenChat(address);
+
+    function reply(answer: Answered) {
+        answerWith(address, answer);
+        box.current?.focus();
+    }
+
+    return (
+        <DropZone
+            label={`Chat with ${nano.name}`}
+            hint="Drop files to add them"
+            closed={nano.archived_at !== null}
+            onFiles={(files) => addTo(address, files)}
+        >
+            <ChatHeader nano={nano} chat={chat} openPanel={openPanel} onOpenPanel={onOpenPanel} />
+            <Conversation
+                nano={nano}
+                chat={chat}
+                services={services}
+                scroller={scroller}
+                outgoing={outgoing}
+                onReply={nano.archived_at ? undefined : reply}
+                ideas={
+                    !nano.archived_at && <Suggestions role={nano.role} chat={address} box={box} />
+                }
+            />
+            {nano.archived_at ? (
+                <ArchivedNotice nano={nano} />
+            ) : (
+                <>
+                    <ModelHint nano={nano} />
+                    {chat.meetings.map((meeting) => (
+                        <MeetingCard key={meeting.id} meeting={meeting} />
+                    ))}
+                    {chat.calls.map((call) => (
+                        <CallCard key={call.id} call={call} name={nano.name} />
+                    ))}
+                    {chat.commands.map((command) => (
+                        <CommandCard
+                            key={command.id}
+                            command={command}
+                            chat={`/nanos/${nano.id}`}
+                        />
+                    ))}
+                    {chat.goal && <GoalCard key={chat.goal.id} goal={chat.goal} />}
+                    <MessageQueue
+                        chat={`/nanos/${nano.id}`}
+                        who={nano.name}
+                        queue={chat.queue}
+                        onLeave={() => box.current?.focus()}
+                    />
+                    <MessageBox
+                        nano={nano}
+                        chat={chat}
+                        scroller={scroller}
+                        box={box}
+                        onOpenPanel={onOpenPanel}
+                    />
+                </>
+            )}
+        </DropZone>
+    );
+}
+
+interface MessageBoxProps extends Pick<Props, 'nano' | 'chat' | 'onOpenPanel'> {
+    scroller: RefObject<HTMLDivElement | null>;
+    box: RefObject<HTMLTextAreaElement | null>;
+}
+
+/** Where they write or talk. On its own, because it's drawn again with every key and the chat is long. */
+function MessageBox({ nano, chat, scroller, box, onOpenPanel }: MessageBoxProps) {
+    const { crew } = usePage<SharedProps>().props;
     const address = `/nanos/${nano.id}`;
     const message = useMessage(address, newestOwn(chat.entries, chat.queued), () =>
         scroller.current?.scrollTo({ top: scroller.current.scrollHeight }),
     );
-
-    const talk = useVoiceChat(`/nanos/${nano.id}`);
-    const startTalking = useTalking(`/nanos/${nano.id}`, nano.name);
+    const talk = useVoiceChat(address);
+    const startTalking = useTalking(address, nano.name);
 
     const canKeepAt = !chat.goal || message.keepsAt;
 
@@ -82,88 +154,25 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
         },
     ];
 
-    function reply(answer: Answered) {
-        answerWith(address, answer);
-        box.current?.focus();
+    if (talk) {
+        return (
+            <VoiceChatBar talk={talk} chat={chat} needsAnswer={ownCards(chat.cards).length > 0} />
+        );
     }
 
     return (
-        <DropZone
-            label={`Chat with ${nano.name}`}
-            hint="Drop files to add them"
-            closed={nano.archived_at !== null}
-            onFiles={message.add}
-        >
-            <ChatHeader nano={nano} chat={chat} openPanel={openPanel} onOpenPanel={onOpenPanel} />
-            <Conversation
-                nano={nano}
-                chat={chat}
-                services={services}
-                scroller={scroller}
-                outgoing={message.outgoing}
-                onReply={nano.archived_at ? undefined : reply}
-                ideas={
-                    !nano.archived_at &&
-                    !talk && <Suggestions role={nano.role} message={message} box={box} />
-                }
-            />
-            {nano.archived_at ? (
-                <ArchivedNotice nano={nano} />
-            ) : (
-                <>
-                    <ModelHint nano={nano} />
-                    {chat.meetings.map((meeting) => (
-                        <MeetingCard key={meeting.id} meeting={meeting} />
-                    ))}
-                    {chat.calls.map((call) => (
-                        <CallCard key={call.id} call={call} name={nano.name} />
-                    ))}
-                    {chat.commands.map((command) => (
-                        <CommandCard
-                            key={command.id}
-                            command={command}
-                            chat={`/nanos/${nano.id}`}
-                        />
-                    ))}
-                    {chat.goal && <GoalCard key={chat.goal.id} goal={chat.goal} />}
-                    <MessageQueue
-                        chat={`/nanos/${nano.id}`}
-                        who={nano.name}
-                        queue={chat.queue}
-                        onLeave={() => box.current?.focus()}
-                    />
-                    {talk ? (
-                        <VoiceChatBar
-                            talk={talk}
-                            chat={chat}
-                            needsAnswer={ownCards(chat.cards).length > 0}
-                        />
-                    ) : (
-                        <Composer
-                            name={nano.name}
-                            chat={`/nanos/${nano.id}`}
-                            working={
-                                chat.working || chat.teamwork.is_own || hasOwnAtWork(chat.subagents)
-                            }
-                            // It has all the time it needs, so there's nothing to wait for...
-                            canQueue={chat.queue.is_busy && !message.keepsAt}
-                            tools={
-                                canKeepAt && (
-                                    <KeepAtItButton
-                                        isOn={message.keepsAt}
-                                        onToggle={toggleKeepAt}
-                                    />
-                                )
-                            }
-                            commands={commands}
-                            others={crew.filter(({ id }) => id !== nano.id)}
-                            onTalk={startTalking}
-                            message={message}
-                            box={box}
-                        />
-                    )}
-                </>
-            )}
-        </DropZone>
+        <Composer
+            name={nano.name}
+            chat={address}
+            working={chat.working || chat.teamwork.is_own || hasOwnAtWork(chat.subagents)}
+            // It has all the time it needs, so there's nothing to wait for...
+            canQueue={chat.queue.is_busy && !message.keepsAt}
+            tools={canKeepAt && <KeepAtItButton isOn={message.keepsAt} onToggle={toggleKeepAt} />}
+            commands={commands}
+            others={crew.filter(({ id }) => id !== nano.id)}
+            onTalk={startTalking}
+            message={message}
+            box={box}
+        />
     );
 }
