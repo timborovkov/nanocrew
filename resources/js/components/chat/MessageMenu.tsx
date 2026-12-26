@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 
 import { PlayItem } from '@/components/chat/Listen';
 import Markdown from '@/components/chat/Markdown';
+import { ReplyToSelected, SELECTING } from '@/components/chat/SelectionReply';
 import { Button } from '@/components/ui/button';
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -18,7 +19,7 @@ interface Props {
     text: string;
     /** Whether that's Markdown, as a nano writes it. */
     isMarkdown: boolean;
-    onReply?: () => void;
+    onReply?: (part?: string) => void;
     reading?: Reading;
     /** The message itself. */
     children: ReactNode;
@@ -126,9 +127,21 @@ function HeldMessage({ text, isMarkdown, onReply, reading, children }: Props) {
                 {result}
             </span>
             <Dialog open={isSelecting} onOpenChange={setIsSelecting}>
-                <DialogContent size="md">
+                <DialogContent
+                    size="md"
+                    // Replying moves on to the text box...
+                    finalFocus={() => {
+                        const stays = !movesOn.current;
+                        movesOn.current = false;
+
+                        return stays;
+                    }}
+                >
                     <DialogTitle>Select text</DialogTitle>
-                    <div className="text-body-lg wrap-anywhere select-text">
+                    <div
+                        data-selectable={onReply && SELECTING}
+                        className="text-body-lg wrap-anywhere select-text"
+                    >
                         {isMarkdown ? (
                             <Markdown text={text} />
                         ) : (
@@ -137,6 +150,16 @@ function HeldMessage({ text, isMarkdown, onReply, reading, children }: Props) {
                             </p>
                         )}
                     </div>
+                    {onReply && (
+                        <ReplyToSelected
+                            text={text}
+                            onReply={(part) => {
+                                movesOn.current = true;
+                                setIsSelecting(false);
+                                onReply(part);
+                            }}
+                        />
+                    )}
                 </DialogContent>
             </Dialog>
         </>

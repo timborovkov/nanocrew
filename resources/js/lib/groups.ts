@@ -1,6 +1,7 @@
 import type { Line as Shown } from '@/lib/activity';
 import { cardStatus, currentEntries, isPassing, newestDraft, ownCards } from '@/lib/chat';
 import { addressed } from '@/lib/mentions';
+import type { Reply } from '@/lib/replies';
 import { hasOwnAtWork, subagentStatus } from '@/lib/subagents';
 import { listNames } from '@/lib/teamwork';
 import type { Card, Draft, GroupChat, Line, Seated } from '@/lib/types';
@@ -97,6 +98,7 @@ export function goesTo(
     text: string,
     picked: number[],
     { members, asking }: Pick<GroupChat, 'members' | 'asking'>,
+    replies: Pick<Reply, 'nano'>[] = [],
 ): Seated[] {
     if (text.trim() === '') {
         return [];
@@ -104,8 +106,13 @@ export function goesTo(
 
     const named = addressed(text, picked, members);
 
+    // Without a name, it's for whoever they answer, as in `groups.rs`...
+    const here = members.filter(({ archived }) => !archived).map(({ id }) => id);
+    const quoted = here.filter((id) => replies.some(({ nano }) => nano === id));
+    const next = asking === null ? [] : [asking];
+
     // An archived nano can be named, but gets nothing...
-    return some(named ?? (asking === null ? [] : [asking]), members).filter(
+    return some(named ?? (quoted.length > 0 ? quoted : next), members).filter(
         ({ archived }) => !archived,
     );
 }

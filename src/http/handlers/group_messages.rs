@@ -5,14 +5,19 @@ use laravel::validation::invalid;
 use crate::actions::devices::Login;
 use crate::actions::groups;
 use crate::actions::message_queue::{self, Words};
+use crate::actions::replies::{self, Answer, Within};
 use crate::models::{ChatId, Group, GroupPolicy, User};
 use crate::services::feed::Feed;
 
 #[laravel::input]
 #[validate(authorize(GroupPolicy::manage, route))]
 pub struct NewGroupMessage {
-    #[validate(required, max_length(20000))]
-    pub message: String,
+    #[validate(max_length(20000))]
+    pub message: Option<String>,
+    /// The messages in this group that it answers, each with what they wrote under it.
+    #[validate(max_items(20).message("One message can answer up to :max others."))]
+    #[serde(default)]
+    pub replies: Vec<Answer>,
     /// The nanos picked from the list of mentions, because two can have the same name.
     #[validate(max_items(50))]
     #[serde(default)]
@@ -28,16 +33,26 @@ pub async fn store(
     feed: Inject<Feed>,
     Valid(input): Valid<NewGroupMessage>,
 ) -> laravel::Result<Redirect> {
-    let taken = if input.queued == Some(true) {
-        let words = Words {
-            text: &input.message,
-            mentions: &input.mentions,
-            ..Words::default()
-        };
+    let message = input.message.unwrap_or_default();
+    let written = match replies::read(Within::Group(group.id), &input.replies, &message).await? {
+        Ok(written) => written,
+        Err((field, problem)) => invalid!(field.as_str() => problem),
+    };
 
+    if written.text.is_empty() {
+        invalid!("message" => "Write a message.");
+    }
+
+    let words = Words {
+        text: &written.text,
+        mentions: &input.mentions,
+        replies: &written.replies,
+        ..Words::default()
+    };
+    let taken = if input.queued == Some(true) {
         message_queue::add(ChatId::Group(group.id), &user, &Login::of(&session), &words).await?
     } else {
-        groups::post(&group, &user, &input.message, &input.mentions).await?
+        groups::post_words(&group, &user, &words).await?
     };
 
     if let Err(refusal) = taken {

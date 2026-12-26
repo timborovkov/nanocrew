@@ -728,7 +728,7 @@ describe('signInsNeeded', () => {
         text: 'Hi',
         trigger: 'message',
         files: [],
-        reply_to: null,
+        replies: [],
         at: '2026-01-01T00:00:00Z',
     });
     const called = (tool: string, failed: boolean): Entry => ({

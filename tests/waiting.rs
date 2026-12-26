@@ -820,7 +820,7 @@ async fn what_gemini_said_and_thought_is_sent_back_once(app: Application) -> lar
     let entries = chat(&nano).await?["entries"].clone();
     app.post(format!("/nanos/{}/messages", nano.id))
         .acting_as(&user)
-        .json(json!({ "message": "And say hi", "reply_to": entries[1]["key"] }))
+        .json(json!({ "message": "And say hi", "replies": [{ "to": entries[1]["key"] }] }))
         .await
         .assert_redirect();
     settle(&nano).await?;
@@ -854,7 +854,7 @@ async fn what_gemini_said_and_thought_is_sent_back_once(app: Application) -> lar
     assert_eq!(last.to_string().matches("Let me look.").count(), 2);
     let after = chat(&nano).await?["entries"].clone();
     assert_eq!(after[1]["key"], entries[1]["key"]);
-    assert_eq!(after[2]["reply_to"]["original"]["text"], "Let me look.");
+    assert_eq!(after[2]["replies"][0]["original"]["text"], "Let me look.");
 
     Ok(())
 }
@@ -1127,7 +1127,7 @@ async fn a_reply_keeps_what_it_answers_when_a_step_moves(app: Application) -> la
     assert_eq!(said["text"], "Let me look.");
     app.post(format!("/nanos/{}/messages", nano.id))
         .acting_as(&user)
-        .json(json!({ "message": "Please do", "reply_to": said["key"] }))
+        .json(json!({ "message": "Please do", "replies": [{ "to": said["key"] }] }))
         .await
         .assert_redirect();
     settle(&nano).await?;
@@ -1138,8 +1138,8 @@ async fn a_reply_keeps_what_it_answers_when_a_step_moves(app: Application) -> la
 
     let after = chat(&nano).await?["entries"].clone();
     assert_eq!(after[1]["key"], said["key"]);
-    assert_eq!(after[2]["reply_to"]["key"], said["key"]);
-    assert_eq!(after[2]["reply_to"]["original"]["text"], "Let me look.");
+    assert_eq!(after[2]["replies"][0]["key"], said["key"]);
+    assert_eq!(after[2]["replies"][0]["original"]["text"], "Let me look.");
     // Every entry still has a key of its own...
     let keys: std::collections::HashSet<_> = after
         .as_array()
@@ -1400,8 +1400,8 @@ async fn only_a_messages_own_words_pick_a_skill_while_a_card_waits(app: Applicat
     assert_eq!(picked["skill"], "weekly-report", "{picked}");
 
     // What it quotes starts with the skill's name, but nobody is asking for it now...
-    send(json!({ "message": "What was that?", "reply_to": picked["key"] })).await?;
-    send(json!({ "message": "/weekly-report again", "reply_to": picked["key"] })).await?;
+    send(json!({ "message": "What was that?", "replies": [{ "to": picked["key"] }] })).await?;
+    send(json!({ "message": "/weekly-report again", "replies": [{ "to": picked["key"] }] })).await?;
 
     let requests = requests.lock().expect("lock").clone();
     for (request, picks, quotes) in [(1, true, false), (2, false, true), (3, true, true)] {
@@ -1416,7 +1416,7 @@ async fn only_a_messages_own_words_pick_a_skill_while_a_card_waits(app: Applicat
         .into_iter()
         .flatten()
         .filter(|entry| entry["by"] == "user")
-        .map(|entry| (entry["skill"].as_str(), entry["reply_to"].is_object()))
+        .map(|entry| (entry["skill"].as_str(), entry["replies"][0].is_object()))
         .collect();
     assert_eq!(
         skills,

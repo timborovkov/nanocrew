@@ -3,7 +3,7 @@ import { expect, onTestFinished, test } from 'bun:test';
 import { isGivingUp, SPEAK, whyNotYet } from '@/lib/speaking';
 
 test('words that wait say why', () => {
-    const sending = { text: 'Hi', picks: [], mentions: [] };
+    const sending = { text: 'Hi', picks: [], mentions: [], replies: [] };
 
     expect(whyNotYet({ preparing: 0 }, false)).toBeUndefined();
     expect(whyNotYet({ preparing: 0, sending }, false)).toContain('still on its way');

@@ -7,6 +7,8 @@ import Message from '@/components/chat/Message';
 import QuoteLine from '@/components/chat/QuoteLine';
 import { readableIn } from '@/lib/aloud';
 import { isByItself } from '@/lib/chat';
+import { answersBeingSent, answersIn, namesIn } from '@/lib/replies';
+import type { Answer } from '@/lib/replies';
 import { reveal } from '@/lib/reveal';
 import type { Outgoing } from '@/lib/drafts';
 import type { HiddenRuns as Hidden, Nano, Quote, Said, SentFile } from '@/lib/types';
@@ -16,6 +18,8 @@ export interface Actions {
     /** Left out where messages can't be answered. */
     onReply?: (
         message: Pick<Said, 'key' | 'by' | 'writer' | 'text' | 'files' | 'forwarded'>,
+        /** The words they picked in it, if they did. */
+        part?: string,
     ) => void;
     /** Go to the message with this key. Left out where none answers another. */
     onJump?: (key: string) => void;
@@ -36,19 +40,7 @@ const SOURCES: Partial<Record<Said['trigger'], string>> = { mail: 'By email', sm
 
 /** Something that was said, by a person or the nano. */
 export function Bubble({ entry, author, ...actions }: BubbleProps) {
-    const {
-        key,
-        by,
-        writer,
-        text,
-        files,
-        forwarded,
-        trigger,
-        routine,
-        skill,
-        at,
-        reply_to: quote,
-    } = entry;
+    const { key, by, writer, text, files, forwarded, trigger, routine, skill, at, replies } = entry;
     const { onReply } = actions;
 
     if (by === 'assistant') {
@@ -61,7 +53,7 @@ export function Bubble({ entry, author, ...actions }: BubbleProps) {
                 text={text}
                 heading={routine && <RoutineName name={routine} />}
                 // Until it's saved, there's nothing yet to answer...
-                onReply={at && onReply ? () => onReply(entry) : undefined}
+                onReply={at && onReply ? (part) => onReply(entry, part) : undefined}
                 place={readableIn(actions.place, entry)}
             >
                 {(text || files.length === 0) && (
@@ -91,7 +83,7 @@ export function Bubble({ entry, author, ...actions }: BubbleProps) {
             writer={writer}
             text={text}
             files={files}
-            quote={quote}
+            quotes={replies}
             forwarded={forwarded}
             source={SOURCES[trigger]}
             skill={skill}
@@ -165,7 +157,7 @@ interface UserBubbleProps extends Actions {
     writer?: string | null;
     text: string;
     files: SentFile[];
-    quote: Quote | null;
+    quotes: Quote[];
     forwarded?: boolean;
     /** How it got here, if it wasn't written in the app. */
     source?: string;
@@ -182,7 +174,7 @@ export function UserBubble({
     writer,
     text,
     files,
-    quote,
+    quotes,
     forwarded = false,
     source,
     queued = false,
@@ -190,6 +182,7 @@ export function UserBubble({
     onReply,
     onJump,
 }: UserBubbleProps) {
+    const answers = answersIn(text, quotes);
     const notes = [skill && `With the skill ${skill}`, queued && 'Not read yet'].filter(Boolean);
 
     return (
@@ -202,27 +195,69 @@ export function UserBubble({
             heading={[first && writer, forwarded && 'Forwarded', source]
                 .filter(Boolean)
                 .join(' · ')}
-            quote={quote && onJump && <QuoteLine quote={quote} nano={nano.name} onJump={onJump} />}
             note={notes.join(', ')}
             noteLater={queued}
             onReply={
                 onReply &&
-                (() => onReply({ key: name, by: 'user', writer, text, files, forwarded }))
+                ((part) => onReply({ key: name, by: 'user', writer, text, files, forwarded }, part))
             }
         >
             {files.length > 0 && <Files own files={files} />}
-            {text && (
-                <p dir="auto" className="bubble whitespace-pre-wrap">
-                    {text}
-                </p>
-            )}
+            <Answers answers={answers} nano={nano.name} onJump={onJump} />
         </Message>
     );
 }
 
+interface AnswersProps {
+    answers: Answer[];
+    /** What the nano is called. */
+    nano: string;
+    onJump?: (key: string) => void;
+}
+
+/** What someone wrote, each part under what it answers. */
+function Answers({ answers, nano, onJump }: AnswersProps) {
+    const names = namesIn(
+        answers.map(({ quote }) => quote?.original ?? null),
+        nano,
+    );
+
+    return (
+        answers.some(({ quote, text }) => quote || text) && (
+            <div className="bubble">
+                {answers.map(({ id, quote, text }, index) => (
+                    <div key={id} className="chat-answer">
+                        {quote && (
+                            <QuoteLine
+                                quote={quote}
+                                nano={nano}
+                                name={names[index]}
+                                onJump={onJump}
+                            />
+                        )}
+                        {text && (
+                            <p dir="auto" className="whitespace-pre-wrap">
+                                {text}
+                            </p>
+                        )}
+                    </div>
+                ))}
+            </div>
+        )
+    );
+}
+
+interface JustSentProps {
+    outgoing: Outgoing;
+    /** What the nano is called. A group has several, and what they said has their name. */
+    nano?: string;
+    day?: string;
+}
+
 /** What they just sent, which shows before the server has it, under the day if it's the first of one. */
-export function JustSent({ outgoing, day }: { outgoing: Outgoing; day?: string }) {
-    const { text, picks } = outgoing;
+export function JustSent({ outgoing, nano = '', day }: JustSentProps) {
+    const { picks } = outgoing;
+    const answers = answersBeingSent(outgoing);
 
     return (
         <>
@@ -240,11 +275,7 @@ export function JustSent({ outgoing, day }: { outgoing: Outgoing; day?: string }
                         }))}
                     />
                 )}
-                {text.trim() && (
-                    <p dir="auto" className="bubble whitespace-pre-wrap">
-                        {text.trim()}
-                    </p>
-                )}
+                <Answers answers={answers} nano={nano} />
             </Message>
         </>
     );

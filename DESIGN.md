@@ -144,7 +144,11 @@ When the words of a link name another site than the one it goes to, that one fol
 
 The chat's column is 800 px wide at most, as wide as the message box, so what's left and right belongs together and lines stay readable. Your messages are on the right in a soft bubble of the nano's colour. Only people have bubbles.
 
-What a nano says stands on the page itself, beside its face, whether it's a line or a long answer. In bubbles, an answer was a pile of boxes, each with another width. `lib/passages.ts` cuts it into passages, so each can move into its place. What people can do with an answer is in the space below it, on the left where its words begin, and that space is always high enough for it. A finger rests on a message instead, whoever wrote it, and gets the same in a menu (`MessageMenu`), as in other apps for chats. So no buttons show there, except to pause and stop what's read aloud. On a phone there's no room for the face, except above a turn in a group.
+What a nano says stands on the page itself, beside its face, whether it's a line or a long answer. In bubbles, an answer was a pile of boxes, each with another width. `lib/passages.ts` cuts it into passages, so each can move into its place. What people can do with an answer is in the space below it, on the left where its words begin, and that space is always high enough for it. A finger rests on a message instead, whoever wrote it, and gets the same in a menu (`MessageMenu`), as in other apps for chats. So no buttons show there, except to pause and stop what's read aloud. Beside words someone selected with a mouse floats a small Reply (`SelectionReply`), and on a phone it's under the text that Select text opens. Each Reply starts a new part of the same message (`Replies`).
+
+A message with answers reads as one text, while it's written and once it's sent: each quote is a thin line with small, quiet words (`chat-quote`), and the answer is right below it. No frames, icons or lines between the parts, and all of them the same distance apart. A name is only there where it isn't clear whose words those are (`namesIn`), and the button that takes a quote out shows under the pointer, or always on a phone.
+
+On a phone there's no room for the face, except above a turn in a group.
 
 A call that waits for an OK and the question about it are one card (`data-asks`). What another nano said has a line on its left, like a quote.
 

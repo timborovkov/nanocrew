@@ -48,7 +48,7 @@ export function currentEntries(
             text: draft.text,
             trigger: 'message',
             files: [],
-            reply_to: null,
+            replies: [],
         });
     }
 

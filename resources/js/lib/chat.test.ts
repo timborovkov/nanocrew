@@ -56,7 +56,7 @@ const said = (text: string): Entry => ({
     text,
     trigger: 'message',
     files: [],
-    reply_to: null,
+    replies: [],
 });
 
 describe('currentEntries', () => {

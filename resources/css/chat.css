@@ -90,11 +90,25 @@
     }
 
     .chat-quote {
-        @apply mb-1 flex max-w-full items-center gap-1 text-label text-muted-foreground;
+        @apply min-w-0 border-s-2 border-input ps-2.5 text-body-sm wrap-anywhere text-muted-foreground;
 
-        [data-from='owner'] & {
-            @apply ms-auto;
+        .bubble & {
+            @apply border-current/35 text-current/85;
         }
+    }
+
+    /* A part of a message, with what it answers. */
+    .chat-answer {
+        @apply space-y-1.5;
+
+        + .chat-answer {
+            @apply mt-3.5;
+        }
+    }
+
+    /* Small words need more room below a round corner. */
+    .bubble:has(> :first-child > .chat-quote) {
+        @apply pt-3;
     }
 
     /* A mouse finds them beside the message it's on. What's read aloud can always be stopped. */
