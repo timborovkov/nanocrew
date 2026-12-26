@@ -51,6 +51,8 @@ pub fn configure_without_database() -> ApplicationBuilder {
         ("OTEL_SDK_DISABLED", "true"),
         ("QUEUE_CONNECTION", "sync"),
         ("RAILWAY_SANDBOX_TOKEN", ""),
+        // A test that forgets its fake sandbox would download the real one, which is over 1 GB...
+        ("SANDBOX_IMAGE", "registry.test/computer"),
         ("SEARCH_ENGINE", "database"),
         ("SENTRY_DSN", ""),
         ("SESSION_DRIVER", "memory"),
