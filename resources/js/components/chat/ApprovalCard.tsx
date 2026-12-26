@@ -23,7 +23,7 @@ import type { Card, Nano, Question, Service } from '@/lib/types';
 import { useAnswer } from '@/lib/use-answer';
 
 interface Props {
-    nano: Pick<Nano, 'id' | 'name'>;
+    nano: Pick<Nano, 'id' | 'name'> & { is_shared?: boolean };
     card: Card;
     /** How many other calls in the same step wait for the answer. */
     held: number;

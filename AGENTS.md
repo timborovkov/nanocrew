@@ -132,7 +132,8 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - A nano can have several `waiting` runs, and still works on one run at a time. So `waiting` says nothing about whether it's busy, and nothing may expect a single card. They can be in different chats: `waiting::open` has all of them, and `waiting::open_here` those of the chat the nano is loaded for.
 - A card is one run and its `waits_in`, the saved message its calls are in, which stays the same for as long as it waits. Providers reuse the IDs of calls, so always name a card by that message and all the calls it shows. Answer it with `runs::answer`, and end one nobody will answer with `waiting::close`.
 - A routine's card expires by queueing its run with a no, and keeps its `waits_in`, so the step still moves and is refused.
-- Read cards from `chats::load`, or `chats::cards` for a nano in a group.
+- Read cards from `chats::load`, or `chats::cards` for a nano in a group. `approval_queue::load` has those of one person from all chats, for the page with everything that waits (`/approvals`). It only gathers what's theirs to answer, and nothing there answers several at once.
+- Tell someone about a card with `messaging::approval_path` or `approval_address`, never the chat's address. While that page is open in front of them, nothing else tells them.
 - An answered step moves to the end of the conversation, in the transaction that uses up the answer. So what it returns counts as outside content from there, and a crash either keeps the answer or loses it, but never uses it twice.
 - Work goes on while a card waits, so what a nano did for others can come in the middle of someone's paused run. `history::start_of` begins after the last of that, because the run's own part is sent as it was saved. Someone else's card only says who it waits for (`Card::person`).
 
