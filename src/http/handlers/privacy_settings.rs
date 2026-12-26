@@ -1,7 +1,7 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
-use crate::actions::telemetry;
+use crate::actions::{libraries, telemetry};
 use crate::models::{InstallPolicy, User};
 use crate::services::{ai_traces, error_reports};
 
@@ -22,6 +22,7 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
             reportedDay => reported_day.filter(|_| manages),
             errorsTo => error_reports::host(),
             tracesTo => ai_traces::host(),
+            loadsLibraries => libraries::may_load().await?,
         },
     ))
 }

@@ -1044,6 +1044,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let in_routine = routine_runs::is_behind(run).await?;
     let logins = on_heap(|| keychain::usable(&nano, (&*run).into())).await?;
     let can_search = web_search::is_on_for((&*run).into()).await?;
+    let loads_libraries = super::libraries::may_load().await?;
     let joins_meetings = meeting_settings::for_person((&*run).into()).await?.is_some();
     let calls_people = call_settings::for_person((&*run).into()).await?.is_some();
     let mail = match others::for_run(run).await? {
@@ -1069,6 +1070,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .looking_back(learns)
             .with_logins(!logins.is_empty())
             .searching(can_search)
+            .loading_libraries(loads_libraries)
             .joining_meetings(joins_meetings)
             .calling_people(calls_people)
             .getting_mail(mail.clone())

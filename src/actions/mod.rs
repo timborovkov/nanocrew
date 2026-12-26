@@ -34,6 +34,7 @@ pub mod incoming_calls;
 pub mod invites;
 pub mod keychain;
 pub mod learning;
+pub mod libraries;
 pub mod list_changes;
 pub mod list_files;
 pub mod lists;

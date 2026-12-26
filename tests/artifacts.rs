@@ -1,13 +1,17 @@
+use std::io::Cursor;
 use std::time::Duration;
 
+use app::actions::approvals::Gate;
 use app::actions::nanos::open_conversation;
 use app::actions::sources::{Replacement, Rewrite};
 use app::actions::{chats, pages, runs};
 use app::ai::NanoAgent;
-use app::models::{Block, Nano, Page, PageKind, PageRevision, Run, Trigger, User};
+use app::models::{Block, Nano, Page, PageKind, PagePicture, PageRevision, Run, Trigger, User};
 use app::services::runner::Runner;
+use app::services::sandbox::Browser;
 use app::services::sandbox::Sandbox;
 use app::testing::owner;
+use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
 use laravel::ai::{Agent, Reply};
 use laravel::db::{self, Json};
 use laravel::testing::prelude::*;
@@ -74,7 +78,7 @@ async fn call(nano: &Nano, tool: &str, arguments: Value) -> laravel::Result<Valu
 }
 
 async fn make(nano: &Nano, kind: PageKind, source: &str) -> laravel::Result<Page> {
-    pages::make_source(nano, kind, None, "Letter", source.to_owned(), false).await
+    pages::make_source(nano, &Sandbox::fake(), kind, None, "Letter", source.to_owned(), false).await
 }
 
 async fn latest(page: &Page) -> laravel::Result<PageRevision> {
@@ -327,7 +331,7 @@ async fn an_older_version_comes_back_where_it_was_open(app: Application) -> lara
     let (user, nano) = nano().await?;
     let page = make(&nano, PageKind::Drawing, CUP).await?;
     let wider = CUP.replace("h9", "h5");
-    pages::change_source(&page, 1, None, Rewrite::Whole(wider), false).await?;
+    pages::change_source(&nano, &Sandbox::fake(), &page, 1, None, Rewrite::Whole(wider), false).await?;
 
     let old = open(
         &app,
@@ -379,10 +383,28 @@ async fn what_came_from_outside_stays_marked(app: Application) -> laravel::Resul
     }
 
     // What stays is still theirs. Only a whole new one isn't, until the old one comes back...
-    pages::change_source(&page, 1, None, edits(&[("mine", "ours")]), false).await?;
+    pages::change_source(
+        &nano,
+        &Sandbox::fake(),
+        &page,
+        1,
+        None,
+        edits(&[("mine", "ours")]),
+        false,
+    )
+    .await?;
     assert!(latest(&page).await?.outside);
     let page = Page::find_or_fail(page.id).await?;
-    pages::change_source(&page, 2, None, Rewrite::Whole("All mine".to_owned()), false).await?;
+    pages::change_source(
+        &nano,
+        &Sandbox::fake(),
+        &page,
+        2,
+        None,
+        Rewrite::Whole("All mine".to_owned()),
+        false,
+    )
+    .await?;
     assert!(!latest(&page).await?.outside);
     pages::restore(&page, 1).await?;
     assert!(latest(&page).await?.outside);
@@ -454,7 +476,16 @@ async fn a_link_shows_only_what_was_shared(app: Application) -> laravel::Result<
     let (user, nano) = nano().await?;
     let page = make(&nano, PageKind::Document, "First").await?;
     let link = share(&app, &user, &page, false).await?;
-    let newer = pages::change_source(&page, 1, Some("New"), Rewrite::Whole("Second".to_owned()), false).await?;
+    let newer = pages::change_source(
+        &nano,
+        &Sandbox::fake(),
+        &page,
+        1,
+        Some("New"),
+        Rewrite::Whole("Second".to_owned()),
+        false,
+    )
+    .await?;
 
     let html = app.get(&link).await.assert_ok().text();
     let shown = props(&html);
@@ -572,7 +603,21 @@ async fn html_runs_where_it_gets_to_nothing(app: Application) -> laravel::Result
     }
 
     // With it, a script in there could do anything the person looking at it can...
-    assert!(!policy.contains("allow-same-origin") && !policy.contains("http"));
+    assert!(!policy.contains("allow-same-origin"));
+    // Only scripts, styles and fonts come from elsewhere, or a picture's address could carry something out...
+    for part in policy.split(';').filter(|part| part.contains("http")) {
+        let kind = part.split_whitespace().next().expect("a kind");
+        assert!(["script-src", "style-src", "font-src"].contains(&kind), "{part}");
+    }
+    for part in [
+        "img-src data: blob:;",
+        "media-src data: blob:;",
+        "https://cdnjs.cloudflare.com",
+    ] {
+        assert!(policy.contains(part), "{part}");
+    }
+    assert!(!policy.contains("connect-src"));
+    frame.assert_header("referrer-policy", "no-referrer");
     assert!(frame.header("set-cookie").is_none());
     // One policy each, and whatever is around it keeps it from going to another site...
     app.get("/login")
@@ -583,11 +628,222 @@ async fn html_runs_where_it_gets_to_nothing(app: Application) -> laravel::Result
 }
 
 #[laravel::test]
+async fn whoever_runs_the_install_can_keep_libraries_out(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+    let (other, _) = self::nano().await?;
+    let chart = "<script src=\"https://cdnjs.cloudflare.com/a.js\"></script><p>Costs</p>";
+    let page = make(&nano, PageKind::Html, chart).await?;
+    let plain = make(&nano, PageKind::Html, "<p>Costs</p>").await?;
+    let link = share(&app, &user, &page, false).await?;
+    let choose = async |user: &User, loads: bool| {
+        app.put("/settings/artifacts")
+            .acting_as(user)
+            .json(json!({ "loads_libraries": loads }))
+            .await
+    };
+    let policy = async || {
+        app.get("/p/frame")
+            .await
+            .header("content-security-policy")
+            .expect("a policy")
+            .to_owned()
+    };
+    let misses = async |page: &Page| {
+        open(&app, &user, &format!("/pages/{}", page.id)).await["shown"]["misses_libraries"].clone()
+    };
+
+    // It's on until someone turns it off, and only they can...
+    choose(&other, false).await.assert_not_found();
+    assert!(policy().await.contains("https://cdnjs.cloudflare.com"));
+    assert_eq!(misses(&page).await, false);
+
+    choose(&user, false).await.assert_redirect();
+    let strict = policy().await;
+    assert!(
+        !strict.contains("http") && strict.contains("script-src 'unsafe-inline'"),
+        "{strict}"
+    );
+
+    // Whoever opens one that needs them hears why it looks unfinished, and no one else does...
+    assert_eq!(misses(&page).await, true);
+    assert_eq!(misses(&plain).await, false);
+    let shared = props(&app.get(&link).await.assert_ok().text());
+    assert_eq!(shared["misses_libraries"], true);
+
+    // Its nano knows before and after...
+    let _fake = NanoAgent::fake().script([
+        Reply::call(
+            "make_artifact",
+            json!({ "title": "A", "kind": "html", "source": chart }),
+        ),
+        Reply::text("OK."),
+    ]);
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Go").await?;
+    let runner = laravel::resolve::<Runner>().await?;
+    while runner.is_active(nano.id) {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let person = owner(&nano).await?;
+    let told = |loads| {
+        NanoAgent::new(nano.clone(), Gate::new(person), Browser::Ready)
+            .loading_libraries(loads)
+            .instructions()
+    };
+    assert!(told(false).contains("load no libraries") && !told(true).contains("load no libraries"));
+    let chat = open(&app, &user, &format!("/nanos/{}", nano.id)).await;
+    assert!(chat["chat"].to_string().contains("This install loads none"), "{chat}");
+
+    choose(&user, true).await.assert_redirect();
+    assert_eq!(misses(&page).await, false);
+
+    Ok(())
+}
+
+fn photo(side: u32, color: u8) -> Vec<u8> {
+    let mut bytes = Cursor::new(Vec::new());
+    DynamicImage::ImageRgb8(RgbImage::from_pixel(side, side, Rgb([color, 80, 20])))
+        .write_to(&mut bytes, ImageFormat::Png)
+        .expect("a picture");
+
+    bytes.into_inner()
+}
+
+#[laravel::test]
+async fn html_keeps_pictures_from_the_computer(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+    sandbox.write_file(&nano.sandbox, "a.png", &photo(8, 200)).await?;
+    sandbox.write_file(&nano.sandbox, "b.png", &photo(8, 10)).await?;
+
+    let source_of = "<img src=\"/workspace/a.png\"><p style=\"background: url(/workspace/a.png)\">Hi</p>";
+    let made = call(
+        &nano,
+        "make_artifact",
+        json!({ "title": "Cup", "kind": "html", "source": source_of }),
+    )
+    .await?;
+    assert_eq!(made["note"], Value::Null, "{made}");
+    let page = Page::find_or_fail(made["page"].as_u64().expect("an id")).await?;
+    let picture = PagePicture::query().first_or_fail().await?;
+    let named = format!("picture:{}", picture.key);
+    assert_eq!(source(&page).await?, source_of.replace("/workspace/a.png", &named));
+
+    // The file can go, and the picture stays with the artifact, also behind a link...
+    sandbox.clear(&nano.sandbox, "a.png").await?;
+    let opened = open(&app, &user, &format!("/pages/{}", page.id)).await;
+    let inlined = opened["shown"]["inlined"][&picture.key].as_str().expect("a picture");
+    assert!(inlined.starts_with("data:image/jpeg;base64,"), "{inlined}");
+    let link = share(&app, &user, &page, false).await?;
+    let shared = props(&app.get(&link).await.assert_ok().text());
+    assert_eq!(shared["inlined"][&picture.key], json!(inlined));
+
+    // An edit keeps what's there and adds another...
+    let changed = call(
+        &nano,
+        "change_artifact",
+        json!({ "id": page.id, "revision": 1, "edits": [{ "find": "Hi", "replace": "<img src='/workspace/b.png'>" }] }),
+    )
+    .await?;
+    assert_eq!(changed["revision"], 2, "{changed}");
+    assert_eq!(latest(&page).await?.pictures.0.len(), 2);
+
+    // Going back to the first version has only its own...
+    pages::restore(&Page::find_or_fail(page.id).await?, 1).await?;
+    assert_eq!(latest(&page).await?.pictures.0, [picture.key]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn html_with_a_picture_that_does_not_fit_saves_nothing(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (_, nano) = nano().await?;
+    sandbox.write_file(&nano.sandbox, "b.png", b"<script>").await?;
+
+    let many: String = (0..25)
+        .map(|number| format!("<img src='/workspace/{number}.png'>"))
+        .collect();
+    // Another artifact's picture isn't this one's...
+    let unknown = format!("<img src='picture:{}'>", "a".repeat(32));
+
+    for (wrong, why) in [
+        ("<img src='/workspace/b.png'>", "PNG, JPEG"),
+        ("<img src='/workspace/missing.png'>", "missing.png"),
+        ("<img src='/workspace/../../etc/a.png'>", ""),
+        (many.as_str(), "up to 24"),
+        (unknown.as_str(), "doesn't have"),
+    ] {
+        let refused = call(
+            &nano,
+            "make_artifact",
+            json!({ "title": "A", "kind": "html", "source": wrong }),
+        )
+        .await?;
+        assert!(
+            refused.as_str().is_some_and(|refused| refused.contains(why)),
+            "{wrong}: {refused}"
+        );
+    }
+
+    assert_eq!(Page::query().count().await?, 0);
+
+    // What can't be shown is only said, and code about a file stays as it is...
+    let made = call(
+        &nano,
+        "make_artifact",
+        json!({ "title": "A", "kind": "html", "source": "<video src='/workspace/a.mp4'></video>" }),
+    )
+    .await?;
+    assert!(
+        made["note"].as_str().is_some_and(|note| note.contains("/workspace/")),
+        "{made}"
+    );
+    let code = make(&nano, PageKind::Code, "open('/workspace/b.png')").await?;
+    assert_eq!(source(&code).await?, "open('/workspace/b.png')");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn pictures_in_html_take_up_only_so_much_room(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (_, nano) = nano().await?;
+    let mut noise = 1_u32;
+    let mut names = String::new();
+
+    // Noise doesn't get smaller, so each of these takes over a megabyte...
+    for number in 0..5 {
+        let picture = RgbImage::from_fn(1500, 1500, |_, _| {
+            noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let [red, green, blue, _] = noise.to_be_bytes();
+            Rgb([red, green, blue])
+        });
+        let mut bytes = Cursor::new(Vec::new());
+        DynamicImage::ImageRgb8(picture)
+            .write_to(&mut bytes, ImageFormat::Jpeg)
+            .expect("a picture");
+        let path = format!("{number}.jpg");
+        sandbox.write_file(&nano.sandbox, &path, &bytes.into_inner()).await?;
+        names.push_str(&format!("<img src='/workspace/{path}'>"));
+    }
+
+    let refused = pages::make_source(&nano, &sandbox, PageKind::Html, None, "A", names, false)
+        .await
+        .expect_err("it's too much");
+    assert!(refused.to_string().contains("over 4 MB"), "{refused}");
+    assert_eq!(PagePicture::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn html_that_was_kept_as_code_shows(_app: Application) -> laravel::Result<()> {
     let (_, nano) = nano().await?;
     let make = async |language| {
         pages::make_source(
             &nano,
+            &Sandbox::fake(),
             PageKind::Code,
             Some(language),
             "Old",
@@ -625,7 +881,11 @@ async fn a_drawing_that_would_freeze_a_browser_is_never_shown(app: Application) 
     let cup = make(&nano, PageKind::Drawing, &format!("\n<?xml version=\"1.0\"?>\n{CUP}")).await?;
     assert!(source(&cup).await?.starts_with("<?xml"));
     let more = [("</svg>", "<g id=\"b\"><use href=\"#b\"/></g></svg>")];
-    assert!(pages::change_source(&cup, 1, None, edits(&more), false).await.is_err());
+    assert!(
+        pages::change_source(&nano, &Sandbox::fake(), &cup, 1, None, edits(&more), false)
+            .await
+            .is_err()
+    );
     pages::delete(cup).await?;
 
     // Any other one just shows...
@@ -644,7 +904,16 @@ async fn a_drawing_that_would_freeze_a_browser_is_never_shown(app: Application) 
     assert_eq!(props(&app.get(&link).await.assert_ok().text())["can_show"], true);
 
     // One from a backup or from before wasn't counted when it was saved...
-    pages::change_source(&page, 1, None, Rewrite::Whole(CUP.to_owned()), false).await?;
+    pages::change_source(
+        &nano,
+        &Sandbox::fake(),
+        &page,
+        1,
+        None,
+        Rewrite::Whole(CUP.to_owned()),
+        false,
+    )
+    .await?;
     assert_eq!(open(&app, &user, &address).await["shown"]["can_show"], true);
     PageRevision::query()
         .filter(PageRevision::page_id.eq(page.id))
@@ -680,7 +949,16 @@ async fn sources_take_up_only_so_much_room(app: Application) -> laravel::Result<
     share(&app, &user, &page, false).await?;
 
     for version in 1..30 {
-        page = pages::change_source(&page, page.revision, None, Rewrite::Whole(big(version)), false).await?;
+        page = pages::change_source(
+            &nano,
+            &Sandbox::fake(),
+            &page,
+            page.revision,
+            None,
+            Rewrite::Whole(big(version)),
+            false,
+        )
+        .await?;
     }
 
     let kept: Vec<u32> = PageRevision::query()

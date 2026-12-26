@@ -1,5 +1,7 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
 use laravel::db::{self, FromRow, Json, col};
 use laravel::model::{create, update};
 use laravel::time::Timestamp;
@@ -22,6 +24,9 @@ const MAX_BLOCKS: usize = 60;
 pub const MAX_PICTURES: usize = 24;
 const MAX_LIST_BLOCKS: usize = 12;
 const MAX_CONTENT_BYTES: usize = 400 * 1024;
+
+/// How large all pictures in the source of one artifact may be together. They go along with it to the browser.
+const MAX_SOURCE_PICTURES: usize = 4 * 1024 * 1024;
 
 /// How far back a page can be restored. The one that people with the link see is always kept.
 const KEPT_REVISIONS: usize = 50;
@@ -58,7 +63,8 @@ pub enum Content {
 /// What a new revision says.
 enum Body {
     Blocks(Vec<Drawn>),
-    Source(String),
+    /// With the pictures it names by their path, which get a key when they're kept.
+    Source(String, HashMap<String, Redrawn>),
 }
 
 /// A block on its way to a page.
@@ -202,6 +208,7 @@ pub async fn make(
 /// Make anything that isn't a page, from its source.
 pub async fn make_source(
     nano: &Nano,
+    sandbox: &Sandbox,
     kind: PageKind,
     language: Option<&str>,
     title: &str,
@@ -213,7 +220,9 @@ pub async fn make_source(
     let source = sources::tidy(kind, source);
     sources::check(kind, &source).map_err(refused)?;
 
-    add(nano, kind, language, &title, Body::Source(source), outside).await
+    let drawn = draw_named(nano, sandbox, kind, &source).await?;
+
+    add(nano, kind, language, &title, Body::Source(source, drawn), outside).await
 }
 
 async fn add(
@@ -290,6 +299,8 @@ pub async fn change(
 
 /// Change anything that isn't a page. `seen` means the same as for one.
 pub async fn change_source(
+    nano: &Nano,
+    sandbox: &Sandbox,
     page: &Page,
     seen: u32,
     title: Option<&str>,
@@ -311,11 +322,17 @@ pub async fn change_source(
 
     let source = source.map(|source| sources::tidy(page.kind, source));
 
-    if let Some(source) = &source {
-        sources::check(page.kind, source).map_err(refused)?;
-    }
+    let body = match source {
+        Some(source) => {
+            sources::check(page.kind, &source).map_err(refused)?;
+            let drawn = draw_named(nano, sandbox, page.kind, &source).await?;
 
-    amend(page, seen, title, source.map(Body::Source), outside).await
+            Some(Body::Source(source, drawn))
+        }
+        None => None,
+    };
+
+    amend(page, seen, title, body, outside).await
 }
 
 /// The newest revision, if that's the one its nano read.
@@ -377,7 +394,7 @@ pub async fn restore(page: &Page, number: u32) -> laravel::Result<()> {
             Some(source) => {
                 sources::check(page.kind, &source).map_err(refused)?;
 
-                Body::Source(source)
+                Body::Source(source, HashMap::new())
             }
             None => Body::Blocks(old.blocks.0.into_iter().map(Drawn::Ready).collect()),
         };
@@ -441,7 +458,7 @@ pub async fn delete(page: Page) -> laravel::Result<()> {
 async fn save(page: &mut Page, body: Body, outside: bool, restored_from: Option<u32>) -> laravel::Result<()> {
     let (drawn, source) = match body {
         Body::Blocks(drawn) => (drawn, None),
-        Body::Source(source) => (Vec::new(), Some(source)),
+        Body::Source(source, pictures) => (Vec::new(), Some(keep_named(page, source, pictures).await?)),
     };
     let mut blocks = Vec::with_capacity(drawn.len());
 
@@ -467,7 +484,10 @@ async fn save(page: &mut Page, body: Body, outside: bool, restored_from: Option<
         Some(source) => sources::preview(page.kind, source),
         None => Block::preview(&blocks),
     };
-    let used: Vec<String> = blocks.iter().filter_map(Block::picture).map(str::to_owned).collect();
+    let used: Vec<String> = match &source {
+        Some(source) if page.kind == PageKind::Html => sources::picture_keys(source),
+        _ => blocks.iter().filter_map(Block::picture).map(str::to_owned).collect(),
+    };
 
     create!(PageRevision {
         page_id: page.id,
@@ -490,6 +510,119 @@ async fn save(page: &mut Page, body: Body, outside: bool, restored_from: Option<
     prune(page).await
 }
 
+/// Read and draw the pictures that HTML names by where they are on its nano's computer.
+async fn draw_named(
+    nano: &Nano,
+    sandbox: &Sandbox,
+    kind: PageKind,
+    source: &str,
+) -> laravel::Result<HashMap<String, Redrawn>> {
+    if kind != PageKind::Html {
+        return Ok(HashMap::new());
+    }
+
+    let paths: BTreeSet<&str> = sources::workspace_pictures(source)
+        .into_iter()
+        .map(|at| &source[at])
+        .collect();
+
+    if paths.len() + sources::picture_keys(source).len() > MAX_PICTURES {
+        return Err(too_many_named());
+    }
+
+    let mut drawn = HashMap::with_capacity(paths.len());
+
+    for path in paths {
+        let bytes = sandbox
+            .read_file(&nano.sandbox, sources::in_workspace(path), MAX_BYTES)
+            .await?;
+        let picture = pictures::redraw(bytes)
+            .await
+            .map_err(|error| refused(format!("{path}: {error}")))?;
+
+        drawn.insert(path.to_owned(), picture);
+    }
+
+    Ok(drawn)
+}
+
+/// Keep those pictures, and put their keys in the source. From then on it doesn't matter what happens to the
+/// files.
+async fn keep_named(page: &Page, mut source: String, pictures: HashMap<String, Redrawn>) -> laravel::Result<String> {
+    if page.kind != PageKind::Html {
+        return Ok(source);
+    }
+
+    let mut keys = HashMap::with_capacity(pictures.len());
+
+    for (path, picture) in pictures {
+        keys.insert(path, keep(page, picture).await?.key);
+    }
+
+    // From the end, so the places before it stay where they are...
+    for at in sources::workspace_pictures(&source).into_iter().rev() {
+        if let Some(key) = keys.get(&source[at.clone()]) {
+            source.replace_range(at, &sources::picture(key));
+        }
+    }
+
+    sources::check(page.kind, &source).map_err(refused)?;
+
+    let used = sources::picture_keys(&source);
+    let kept = named(page.id, &used).await?;
+
+    if kept.len() < used.len() {
+        return Err(refused(
+            "It names a picture by a key that this artifact doesn't have. Give the picture's path in /workspace/."
+                .to_owned(),
+        ));
+    }
+
+    if kept.len() > MAX_PICTURES {
+        return Err(too_many_named());
+    }
+
+    if kept.iter().map(|picture| picture.image.len()).sum::<usize>() > MAX_SOURCE_PICTURES {
+        return Err(refused(format!(
+            "Its pictures are over {} MB together. Make them smaller, or use fewer.",
+            MAX_SOURCE_PICTURES / 1024 / 1024
+        )));
+    }
+
+    Ok(source)
+}
+
+async fn named(page_id: u64, keys: &[String]) -> laravel::Result<Vec<PagePicture>> {
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    PagePicture::query()
+        .filter(PagePicture::page_id.eq(page_id))
+        .filter(PagePicture::key.is_in(keys.to_vec()))
+        .get()
+        .await
+}
+
+/// The pictures in a source by their keys, as addresses that hold all of them. The frame that shows HTML
+/// can't load any from us.
+pub async fn inlined(revision: &PageRevision) -> laravel::Result<BTreeMap<String, String>> {
+    if revision.source.is_none() {
+        return Ok(BTreeMap::new());
+    }
+
+    let kept = named(revision.page_id, &revision.pictures.0).await?;
+
+    Ok(kept
+        .into_iter()
+        .map(|picture| {
+            let data = BASE64_STANDARD.encode(&picture.image);
+
+            (picture.key, format!("data:{};base64,{data}", picture.media_type))
+        })
+        .collect())
+}
+
 /// The page may have the same picture from before, and then it isn't kept twice.
 async fn keep(page: &Page, picture: Redrawn) -> laravel::Result<PagePicture> {
     let digest: String = Sha256::digest(&picture.bytes)
@@ -508,7 +641,7 @@ async fn keep(page: &Page, picture: Redrawn) -> laravel::Result<PagePicture> {
         None => {
             create!(PagePicture {
                 page_id: page.id,
-                key: laravel::str::random(32),
+                key: laravel::str::random(sources::PICTURE_KEY),
                 digest: digest,
                 media_type: picture.media_type,
                 width: picture.width,
@@ -763,6 +896,10 @@ fn too_many() -> laravel::Error {
     refused(format!(
         "A page holds up to {MAX_BLOCKS} blocks, and up to {MAX_PICTURES} of them can be pictures."
     ))
+}
+
+fn too_many_named() -> laravel::Error {
+    refused(format!("HTML holds up to {MAX_PICTURES} pictures."))
 }
 
 fn changed_meanwhile() -> laravel::Error {

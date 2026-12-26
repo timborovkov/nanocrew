@@ -1,5 +1,8 @@
 use laravel::prelude::*;
 
+use crate::actions::libraries;
+use crate::actions::sources::{FONTS, SCRIPTS, STYLES};
+
 /// Hands itself over to the HTML it gets from the page around it. There's nothing of any artifact in here,
 /// so its address tells nobody anything.
 const FRAME: &str = r#"<!doctype html>
@@ -82,20 +85,39 @@ const FRAME: &str = r#"<!doctype html>
 "#;
 
 /// What HTML that a nano made may do. `sandbox` without `allow-same-origin` gives it an origin of its own, so
-/// it never gets to the app, its cookies or what it keeps. Nothing loads from anywhere, and what gets out
-/// is in docs/architecture.md, under HTML.
+/// it never gets to the app, its cookies or what it keeps. Libraries and fonts load from a few well-known
+/// places, unless whoever runs the install turned that off, and nothing else does, and what gets out is in docs/architecture.md, under HTML.
 /// Where it may go is up to the page around it (`frame-src` in `http::middleware`). `form-action` lets a
 /// script handle a form that never gets sent.
-const POLICY: &str = "sandbox allow-scripts allow-forms allow-modals; default-src 'none'; \
-                      script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; \
-                      img-src data: blob:; media-src data: blob:; font-src data:; \
-                      base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+fn policy(loads_libraries: bool) -> String {
+    let from = |sites: &[&str]| {
+        if loads_libraries {
+            sites.join(" ")
+        } else {
+            String::new()
+        }
+    };
+
+    format!(
+        "sandbox allow-scripts allow-forms allow-modals; default-src 'none'; \
+         script-src 'unsafe-inline' 'unsafe-eval' {}; style-src 'unsafe-inline' {}; font-src data: {}; \
+         img-src data: blob:; media-src data: blob:; worker-src blob:; \
+         base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+        from(SCRIPTS),
+        from(STYLES),
+        from(FONTS),
+    )
+}
 
 /// The empty frame that shows HTML, in the app and on a shared page alike.
-pub async fn show() -> Response {
-    FRAME.with_headers([
-        ("content-type", "text/html; charset=utf-8"),
-        ("content-security-policy", POLICY),
-        ("x-dns-prefetch-control", "off"),
-    ])
+pub async fn show() -> laravel::Result<Response> {
+    let policy = policy(libraries::may_load().await?);
+
+    Ok(FRAME.with_headers([
+        ("content-type", "text/html; charset=utf-8".to_owned()),
+        ("content-security-policy", policy),
+        // The places it loads from needn't know whose Nanocrew this is...
+        ("referrer-policy", "no-referrer".to_owned()),
+        ("x-dns-prefetch-control", "off".to_owned()),
+    ]))
 }
