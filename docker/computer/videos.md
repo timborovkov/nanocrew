@@ -17,21 +17,31 @@ OUT="-c:v libx264 -crf 23 -pix_fmt yuv420p -movflags +faststart"
 # How long it is
 ffprobe -v error -show_entries format=duration:stream=width,height -of default=nw=1 in.mp4
 
-# One picture for each 2 seconds, to find where to cut and to check the result
-ffmpeg -nostdin -v error -y -i in.mp4 -vf "fps=1/2,scale=320:-1,tile=5x6" -frames:v 1 sheet.png
+# One picture for each 2 seconds, to find where to cut and to check the result. Each sheet has a minute
+rm -f sheet-*.png
+ffmpeg -nostdin -v error -y -i in.mp4 -vf "fps=1/2,scale=320:-1,tile=5x6" sheet-%d.png
 
 # Keep 1.5 to 9 seconds
 ffmpeg -nostdin -v error -y -ss 1.5 -to 9 -i in.mp4 $OUT cut.mp4
 
-# Twice as fast
-ffmpeg -nostdin -v error -y -i in.mp4 -vf "setpts=PTS/2,fps=30" $OUT fast.mp4
+# Whether it has sound. It says "audio" if so
+ffprobe -v error -select_streams a -show_entries stream=codec_type -of csv=p=0 in.mp4
+
+# Twice as fast, without sound
+ffmpeg -nostdin -v error -y -i in.mp4 -vf "setpts=PTS/2,fps=30" -an $OUT fast.mp4
 
 # Only one part of the picture, larger: width:height:left:top, in the video's own shape
 ffmpeg -nostdin -v error -y -i in.mp4 -vf "crop=640:400:300:200,scale=1280:800" $OUT close.mp4
 
-# Join two with a crossfade of half a second. offset is the length of the first, less that half second
+# Join two, without sound, with a crossfade of half a second. offset is the length of the first, less that half second
 ffmpeg -nostdin -v error -y -i a.mp4 -i b.mp4 -filter_complex \
-    "[0]fps=30,settb=AVTB[a];[1]fps=30,settb=AVTB[b];[a][b]xfade=duration=0.5:offset=3.5" $OUT joined.mp4
+    "[0]fps=30,settb=AVTB[a];[1]fps=30,settb=AVTB[b];[a][b]xfade=duration=0.5:offset=3.5" -an $OUT joined.mp4
+
+# The same two for videos that all have sound
+ffmpeg -nostdin -v error -y -i loud.mp4 -filter_complex "[0:v]setpts=PTS/2,fps=30;[0:a]atempo=2" $OUT loud-fast.mp4
+ffmpeg -nostdin -v error -y -i loud.mp4 -i loud.mp4 -filter_complex \
+    "[0:v]fps=30,settb=AVTB[a];[1:v]fps=30,settb=AVTB[b];[a][b]xfade=duration=0.5:offset=3.5;[0:a][1:a]acrossfade=d=0.5" \
+    $OUT loud-joined.mp4
 
 # Captions from captions.srt. The commas in the style need their backslashes
 ffmpeg -nostdin -v error -y -i in.mp4 \
@@ -164,4 +174,4 @@ Leave out `--quality draft` for the final one. `hyperframes snapshot --at 1,4` m
 
 ## Before you show it
 
-You can't watch a video, so look at pictures of it: make `sheet.png` as above and open it on your desktop, if you have one. Check that captions fit, are there long enough to read and cover nothing that matters. If you can't look at pictures, say that you didn't see the result.
+You can't watch a video, so look at pictures of it: make sheets as above, look at all of them, and open them on your desktop, if you have one. You can't hear one either, so say so if it has sound. Check that captions fit, are there long enough to read and cover nothing that matters. If you can't look at pictures, say that you didn't see the result.

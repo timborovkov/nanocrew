@@ -54,14 +54,20 @@ mkdir film
 ffmpeg -nostdin -v error -f lavfi -i testsrc2=s=1280x800:r=15:d=10 -vf "select='mod(n,7)'" -fps_mode vfr -pix_fmt yuv420p in.mp4
 ffmpeg -nostdin -v error -i in.mp4 -t 4 -c copy a.mp4
 cp a.mp4 b.mp4 && cp a.mp4 film/clip.mp4
+ffmpeg -nostdin -v error -i a.mp4 -f lavfi -i sine=d=4 -c:v copy -c:a aac -shortest loud.mp4
 printf '1\n00:00:00,500 --> 00:00:03,000\nPress Continue\n' > captions.srt
 block sh 1 > cut.sh && bash -e cut.sh > told.txt
-test -s sheet.png
+test -s sheet-1.png
 block html 1 > film/index.html
 block sh 2 > film/render.sh
 (cd film && bash -e render.sh > told.txt 2>&1) || { cat film/told.txt; exit 1; }
-for video in cut fast close joined captioned film/draft; do
+for video in cut fast close joined captioned film/draft loud-fast loud-joined; do
     echo $video $(ffprobe -v error -show_entries stream=width:format=duration -of default=nw=1:nk=1 $video.mp4)
+done
+# The sound lasts as long as the picture...
+for video in loud-fast loud-joined; do
+    ffprobe -v error -show_entries stream=duration -of csv=p=0 $video.mp4 | sort -n | tr '\n' ' ' |
+        awk 'NF != 2 || $2 - $1 > 0.3 { exit 1 }'
 done"#;
 
 #[tokio::test]
@@ -94,6 +100,8 @@ async fn a_video_is_edited_as_the_guide_says() -> laravel::Result<()> {
         ("joined", "1280", 7.5),
         ("captioned", "1280", 10.0),
         ("film/draft", "1920", 8.0),
+        ("loud-fast", "1280", 2.0),
+        ("loud-joined", "1280", 7.5),
     ];
     assert_eq!(videos.len(), expected.len(), "{}", made.output);
     for ((video, width, seconds), (name, wide, long)) in videos.into_iter().zip(expected) {
