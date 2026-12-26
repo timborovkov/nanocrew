@@ -27,9 +27,9 @@ use serde_json::Value;
 #[path = "../database/migrations/2026_12_25_150000_find_what_joined_a_run.rs"]
 mod find_what_joined_a_run;
 
-const TOKEN: &str = "123456:AAEhBP0av28fcTx-kAL_0123456789abcde";
+const TOKEN: &str = "123456:not_a_real-token-only-for-tests";
 /// Another bot's.
-const OTHER_TOKEN: &str = "654321:AAEhBP0av28fcTx-kAL_0123456789abcde";
+const OTHER_TOKEN: &str = "654321:not_a_real-token-only-for-tests";
 const SECRET: &str = "only-telegram-knows";
 
 /// Someone's Telegram account.
