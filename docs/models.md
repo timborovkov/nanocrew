@@ -6,6 +6,14 @@ While you're setting up, **Try it** asks the model one short question, so you kn
 
 Everyone connects their own. A key is only used for the work of the person it belongs to.
 
+## How much it thinks
+
+Many models can be told how much to think before they answer. More effort is more careful, but slower, and uses more tokens. Pick Low, Medium or High for all your nanos in Settings, under Models, or for one in its profile. Until you do, each model goes by its own default.
+
+Checking actions for you and summing up long conversations always take low effort, whatever you picked.
+
+Nanocrew only tells a model what the [public list](configure.md) says it takes. For any other model, one on your own server, or with `MODEL_LIST_URL=off`, your choice changes nothing.
+
 ## When a model doesn't answer
 
 If a provider is busy or can't be reached, a nano tries again up to three times. Each time it waits a bit longer, and nothing it did before is lost or done twice.
