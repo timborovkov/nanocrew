@@ -21,23 +21,10 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
     const isStart = isSettingsStart(shown);
     const isLoading = shown !== url;
     const page = pageAt(shown);
-    // Only a page of the list has its title below, and on a narrow start page that's hidden with the rest...
-    const Title = isStart || page?.isInside ? 'h1' : 'p';
-    const parent = page?.isInside ? page : { href: '/settings', label: 'All settings' };
 
     return (
         <div className="flex h-full flex-col">
-            <PageHeader back={isStart ? undefined : parent} backBelow={isStart ? 'md' : 'lg'}>
-                {/* Beside the list, the page has its title below, so this only says where they are... */}
-                <Title className={cn('text-heading3 font-medium', !isStart && 'max-lg:hidden')}>
-                    Settings
-                </Title>
-                {!isStart && (
-                    <Title className="min-w-0 truncate text-heading3 font-medium lg:hidden">
-                        {page?.label}
-                    </Title>
-                )}
-            </PageHeader>
+            <Bar page={page} isStart={isStart} />
             <div className="flex min-h-0 flex-1">
                 <Pages current={pageAt(path)?.href} className={cn(!isStart && 'max-lg:hidden')} />
                 <div
@@ -58,6 +45,34 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
                 </div>
             </div>
         </div>
+    );
+}
+
+/** Leads back on a narrow screen: to the list, or to the page that this one is inside. */
+function Bar({ page, isStart }: { page: ReturnType<typeof pageAt>; isStart: boolean }) {
+    if (isStart) {
+        return (
+            <PageHeader>
+                <h1 className="text-heading3 font-medium">Settings</h1>
+            </PageHeader>
+        );
+    }
+
+    const isInside = page?.isInside === true;
+    // A page of the list has its title below...
+    const Title = isInside ? 'h1' : 'p';
+
+    return (
+        <PageHeader
+            back={isInside ? page : { href: '/settings', label: 'All settings' }}
+            backBelow="lg"
+        >
+            {/* Beside the list, this only says where they are... */}
+            <Title className="text-heading3 font-medium max-lg:hidden">Settings</Title>
+            <Title className="min-w-0 truncate text-heading3 font-medium lg:hidden">
+                {page?.label}
+            </Title>
+        </PageHeader>
     );
 }
 
