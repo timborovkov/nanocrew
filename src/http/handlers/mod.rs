@@ -124,6 +124,7 @@ pub mod telegram;
 pub mod telegram_accounts;
 pub mod telegram_bots;
 pub mod telegram_codes;
+pub mod terminals;
 pub mod timezones;
 pub mod uploads;
 pub mod usage;

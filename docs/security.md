@@ -54,6 +54,8 @@ If a nano uses the desktop, its model's provider gets a picture of all of it eac
 
 [The desktop](computers.md#a-desktop) isn't kept from what a nano runs, as its browser is. Never type a password there.
 
+[A terminal](computers.md#a-terminal) isn't kept from it either. What someone types there runs at once, without a card, and no rule for the nano counts for it. Everyone in the space can open one, as they can have the nano run commands. So whoever may use a nano can read everything in its computer's home folder, such as the sign-ins of its tools.
+
 ## Tools that are signed in
 
 - A tool such as [the GitHub CLI](computers.md#github-gitlab-and-other-tools) keeps its access in a file on the nano's computer. Unlike the browser's sign-ins, everything the nano runs can read that file, including code from a repository it cloned.
