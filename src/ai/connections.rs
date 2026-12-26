@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use crate::actions::approvals::Gate;
-use crate::actions::{apis, connections, tool_places};
+use crate::actions::{apis, connections, github_access, tool_places};
 use crate::ai::NanoAgent;
 use crate::ai::tool_catalog::Catalog;
 use crate::models::{McpServer, McpTool, Nano, Person, Review, ServerKind, SignIn};
@@ -31,6 +31,7 @@ const REFRESH_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct Connections {
     lines: Vec<Arc<Line>>,
     catalog: Arc<Catalog>,
+    signs_in_to_github: bool,
 }
 
 struct Line {
@@ -62,7 +63,12 @@ impl Connections {
 
         join_all(others.into_iter().map(refresh)).await;
 
-        let connections = Self::offered_by(nano, gate, servers, asked_about).await?;
+        let connections = Self {
+            signs_in_to_github: github_access::token_for(nano, gate.person(), gate.run_id())
+                .await?
+                .is_some(),
+            ..Self::offered_by(nano, gate, servers, asked_about).await?
+        };
         gate.tell_about(nano, connections.versions(), connections.unread())
             .await?;
 
@@ -118,7 +124,13 @@ impl Connections {
         Ok(Self {
             lines,
             catalog: Arc::new(catalog),
+            signs_in_to_github: false,
         })
+    }
+
+    /// Whether `git` and `gh` are signed in to GitHub in every command.
+    pub fn sign_in_to_github(&self) -> bool {
+        self.signs_in_to_github
     }
 
     /// The tools of these servers, named so they can't be taken for each other's or for our own.
