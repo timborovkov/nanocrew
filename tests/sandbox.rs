@@ -50,7 +50,7 @@ const CUTS: &str = "ffmpeg -nostdin -i /workspace/clip.mp4 -vf \"select='gt(scen
     | grep -c pts_time";
 
 #[tokio::test]
-#[ignore = "needs Docker and the nanocrew-computer image"]
+#[ignore = "needs Docker and the computer's image"]
 async fn a_browser_is_recorded_without_its_pauses() -> laravel::Result<()> {
     let name = new_name();
     let sandbox = Sandbox::docker(config(&computer_image(), "1g", 60));
