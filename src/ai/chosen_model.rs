@@ -2,11 +2,15 @@ use std::borrow::Cow;
 use std::fmt;
 use std::time::Duration;
 
-use laravel::ai::{Agent, InsufficientCredits, Overloaded, PendingPrompt, ProviderError, RateLimited, Step};
+use laravel::ai::{
+    Agent, InsufficientCredits, Overloaded, PendingPrompt, ProviderError, ProviderOptions, RateLimited,
+    ReasoningEffort, Step,
+};
 use laravel::cache;
 use laravel::config::ai::{Ai, ProviderConfig};
 use laravel::http::client::{self, ConnectionError};
 use laravel::time::ToSpan;
+use serde_json::json;
 
 use super::caching::Caching;
 use super::room::Limits;
@@ -15,7 +19,7 @@ use crate::actions::usage::Meter;
 use crate::actions::{chatgpt, nano_choices};
 use crate::config::ai::has_key;
 use crate::config::services::Registration;
-use crate::models::{ModelConnection, Nano, Person, Provider, Purpose, User};
+use crate::models::{Effort, ModelConnection, Nano, Person, Provider, Purpose, User};
 use crate::services::addresses::Address;
 use crate::services::ai_traces::Trace;
 use crate::services::prices;
@@ -37,6 +41,10 @@ pub struct ChosenModel {
     /// Who it answers for, and so whose use it is.
     person: Person,
     connected: Option<Connected>,
+    /// How much the person wants their nanos to think, if they said so.
+    effort: Option<Effort>,
+    /// What it can be told about that. A model that can't refuses the whole request.
+    efforts: Vec<Effort>,
 }
 
 struct Connected {
@@ -54,11 +62,14 @@ impl ChosenModel {
     pub async fn of(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Self> {
         let person = person.into();
         let own = nano_choices::of(nano, person).await?;
+        let user = User::find_or_fail(person.id()).await?;
+        let model = own.model_connection_id.zip(own.model_name);
+        let model = model.or(user.model_connection_id.zip(user.model_name));
 
-        match own.model_connection_id.zip(own.model_name) {
-            Some(own) => Self::chosen(person, Some(own)).await,
-            None => Self::main(person).await,
-        }
+        Self::chosen(person, model)
+            .await?
+            .told(own.effort.or(user.effort))
+            .await
     }
 
     /// Someone's main model, which their nanos use unless they have one of their own.
@@ -66,7 +77,10 @@ impl ChosenModel {
         let person = person.into();
         let user = User::find_or_fail(person.id()).await?;
 
-        Self::chosen(person, user.model_connection_id.zip(user.model_name)).await
+        Self::chosen(person, user.model_connection_id.zip(user.model_name))
+            .await?
+            .told(user.effort)
+            .await
     }
 
     async fn chosen(person: Person, choice: Option<(u64, String)>) -> laravel::Result<Self> {
@@ -87,10 +101,29 @@ impl ChosenModel {
             return Err(RunFailure::new(reason, "this person may not use the server's model").into());
         }
 
-        Ok(Self {
+        Ok(Self::servers(person))
+    }
+
+    fn servers(person: Person) -> Self {
+        Self {
             person,
             connected: None,
-        })
+            effort: None,
+            efforts: Vec::new(),
+        }
+    }
+
+    /// Have it think this much when it works, as far as it can be told.
+    async fn told(mut self, effort: Option<Effort>) -> laravel::Result<Self> {
+        if let Some((provider, model)) = self.asked()
+            && let Some(prices) = prices::load_soon().await?
+        {
+            self.efforts = prices.efforts(provider, &model);
+        }
+
+        self.effort = effort;
+
+        Ok(self)
     }
 
     /// The model someone picked to check actions, or nothing if they haven't or it's gone. It's never
@@ -99,24 +132,36 @@ impl ChosenModel {
         let person = person.into();
         let user = User::find_or_fail(person.id()).await?;
 
-        match (user.approval_connection_id, user.approval_model_name) {
-            (Some(connection_id), Some(model)) => Self::connected(person, connection_id, model).await,
-            (None, Some(model)) if server_model_for(person).await?.as_ref() == Some(&model) => Ok(Some(Self {
-                person,
-                connected: None,
-            })),
-            _ => Ok(None),
+        let model = match (user.approval_connection_id, user.approval_model_name) {
+            (Some(connection_id), Some(model)) => Self::connected(person, connection_id, model).await?,
+            (None, Some(model)) if server_model_for(person).await?.as_ref() == Some(&model) => {
+                Some(Self::servers(person))
+            }
+            _ => None,
+        };
+
+        match model {
+            Some(model) => model.told(None).await.map(Some),
+            None => Ok(None),
         }
     }
 
     /// The model someone picked to go on with when theirs doesn't answer, or nothing if they haven't. It
     /// costs them something else and is another company, so nobody gets one without having picked it.
-    pub async fn backup_for(person: impl Into<Person>) -> laravel::Result<Option<Self>> {
+    pub async fn backup_for(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Option<Self>> {
         let person = person.into();
         let user = User::find_or_fail(person.id()).await?;
 
-        match user.backup_connection_id.zip(user.backup_model_name) {
-            Some((connection_id, model)) => Self::connected(person, connection_id, model).await,
+        let Some((connection_id, model)) = user.backup_connection_id.zip(user.backup_model_name) else {
+            return Ok(None);
+        };
+
+        match Self::connected(person, connection_id, model).await? {
+            Some(backup) => {
+                let own = nano_choices::of(nano, person).await?.effort;
+
+                backup.told(own.or(user.effort)).await.map(Some)
+            }
             None => Ok(None),
         }
     }
@@ -150,7 +195,6 @@ impl ChosenModel {
         let window = window.and_then(|listed| listed.window);
 
         Ok(Some(Self {
-            person,
             connected: Some(Connected {
                 window,
                 id: connection.id,
@@ -158,6 +202,7 @@ impl ChosenModel {
                 access,
                 model,
             }),
+            ..Self::servers(person)
         }))
     }
 
@@ -201,6 +246,10 @@ impl ChosenModel {
             | Purpose::Talk
             | Purpose::Test => prompt,
         };
+        let prompt = match self.effort_for(purpose) {
+            Some(effort) => self.think(prompt, effort),
+            None => prompt,
+        };
 
         match &self.connected {
             Some(Connected {
@@ -212,6 +261,33 @@ impl ChosenModel {
             }) => prompt.provider(access.target(name.clone(), *id)).model(model.as_str()),
             None => prompt,
         }
+    }
+
+    /// How much it's told to think. Checking a call and summing up are small tasks, whatever the person chose.
+    fn effort_for(&self, purpose: Purpose) -> Option<Effort> {
+        let effort = match purpose {
+            Purpose::Work => self.effort,
+            Purpose::Check | Purpose::Summary => Some(Effort::Low),
+            Purpose::Listen | Purpose::Speak | Purpose::Call | Purpose::Talk | Purpose::Test => None,
+        };
+
+        effort.filter(|effort| self.efforts.contains(effort))
+    }
+
+    fn think<A: Agent>(&self, prompt: PendingPrompt<A>, effort: Effort) -> PendingPrompt<A> {
+        // The framework would also turn thinking on, with a fixed budget for some models. That needs all of the
+        // earlier thinking, which can't always go back. This replaces an output schema, which we never send...
+        if let Some((Provider::Anthropic, _)) = self.asked() {
+            let options = ProviderOptions::new().set("anthropic", "output_config", json!({ "effort": effort }));
+
+            return prompt.provider_options(options);
+        }
+
+        prompt.reasoning(match effort {
+            Effort::Low => ReasoningEffort::Low,
+            Effort::Medium => ReasoningEffort::Medium,
+            Effort::High => ReasoningEffort::High,
+        })
     }
 
     /// Whether it can look at pictures. One that isn't on the public list yet can if its provider's usually do.

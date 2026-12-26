@@ -402,6 +402,8 @@ export interface Nano extends Look {
     archived_at: string | null;
     model_connection_id: number | null;
     model_name: string | null;
+    /** How much it thinks, or null to follow the account. */
+    effort: Effort | null;
     /** What reads its answers to you, or null for the voice you picked for every nano. */
     voice: string | null;
     /** What has that voice: a model, or `device`. */
@@ -424,6 +426,9 @@ export interface Memory {
     updated_at: string;
 }
 
+/** How much a model thinks before it answers. */
+export type Effort = 'low' | 'medium' | 'high';
+
 /** The model nanos use when they don't have their own. */
 export interface MainModel {
     /** Empty while it's the one from the server's `.env`. */
@@ -433,6 +438,8 @@ export interface MainModel {
     server: string | null;
     /** Whether the server has one that only others may use. */
     server_is_closed: boolean;
+    /** How much their nanos think, or null to leave it to the model. */
+    effort: Effort | null;
 }
 
 export type Provider =

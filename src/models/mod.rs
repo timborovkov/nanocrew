@@ -75,7 +75,7 @@ pub use memory::{Memory, MemoryPolicy};
 pub use message_request::MessageRequest;
 pub use model_connection::{ListedModel, ModelConnection, ModelConnectionPolicy, Provider};
 pub use nano::{COLOR, Nano, NanoPicture, NanoPolicy, Notify, PICTURES};
-pub use nano_choice::NanoChoice;
+pub use nano_choice::{Effort, NanoChoice};
 pub use page::{Page, PageKind, PagePicture, PagePolicy, PageRevision};
 pub use passkey::{Passkey, PasskeyPolicy};
 pub use person::Person;

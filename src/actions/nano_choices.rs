@@ -2,7 +2,7 @@ use laravel::model::create;
 use serde::Serialize;
 
 use crate::actions::mail::others;
-use crate::models::{ApprovalMode, Nano, NanoChoice, Notify, Person};
+use crate::models::{ApprovalMode, Effort, Nano, NanoChoice, Notify, Person};
 
 /// What a person chose for a nano. An empty mode or model follows their account.
 #[derive(Default, Serialize)]
@@ -10,6 +10,7 @@ pub struct Choice {
     pub approval_mode: Option<ApprovalMode>,
     pub model_connection_id: Option<u64>,
     pub model_name: Option<String>,
+    pub effort: Option<Effort>,
     pub notify: Notify,
     pub voice: Option<String>,
     /// What has that voice: a model, or `device`.
@@ -55,6 +56,7 @@ pub async fn of(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Choic
         approval_mode: row.approval_mode,
         model_connection_id: row.model_connection_id,
         model_name: row.model_name,
+        effort: row.effort,
         notify: row.notify.unwrap_or_default(),
         voice: row.voice,
         voice_model: row.voice_model,
@@ -104,6 +106,19 @@ pub async fn set_model(nano: &Nano, person: impl Into<Person>, model: Option<(u6
             model_name: model,
             ..
         }),
+    )
+    .await?;
+
+    Ok(())
+}
+
+/// Have it think this much, or nothing for what they chose for all of their nanos.
+pub async fn set_effort(nano: &Nano, person: impl Into<Person>, effort: Option<Effort>) -> laravel::Result<()> {
+    let user_id = person.into().id();
+
+    NanoChoice::update_or_create(
+        NanoChoice::user_id.eq(user_id) & NanoChoice::nano_id.eq(nano.id),
+        create!(NanoChoice { effort: effort, .. }),
     )
     .await?;
 

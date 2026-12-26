@@ -1215,7 +1215,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
                         tokio::time::sleep(pause).await;
                     }
                     Next::Backup => {
-                        let Some(backup) = tries.backup(&with.model, run).await? else {
+                        let Some(backup) = tries.backup(&with.model, &nano, run).await? else {
                             return Err(error);
                         };
                         laravel::report(error);
