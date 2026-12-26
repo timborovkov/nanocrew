@@ -127,7 +127,7 @@ mod tests {
             ("localhost:5000/computer", true),
             ("ghcr.io/someone/computer@sha256:12", false),
             // Built on this machine, or as good as...
-            ("nanocrew-computer", false),
+            ("nanocrew-desktop", false),
             ("someone/computer:2", false),
         ] {
             assert_eq!(can_have_newer(image), can, "{image}");

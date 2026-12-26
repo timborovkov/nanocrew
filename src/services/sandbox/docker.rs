@@ -1334,8 +1334,7 @@ impl Docker {
         }
 
         let command = match image.as_str() {
-            "nanocrew-computer" => format!("docker build --tag {image} docker/computer"),
-            "nanocrew-desktop" => format!("docker build --target desktop --tag {image} docker/computer"),
+            "nanocrew-desktop" => format!("docker build --tag {image} docker/computer"),
             _ => format!("docker pull {image}"),
         };
 
@@ -1691,12 +1690,8 @@ mod tests {
     fn a_missing_image_comes_with_the_command_that_gets_it() {
         for (image, command) in [
             (
-                "nanocrew-computer",
-                "docker build --tag nanocrew-computer docker/computer",
-            ),
-            (
                 "nanocrew-desktop",
-                "docker build --target desktop --tag nanocrew-desktop docker/computer",
+                "docker build --tag nanocrew-desktop docker/computer",
             ),
             ("debian:trixie-slim", "docker pull debian:trixie-slim"),
         ] {

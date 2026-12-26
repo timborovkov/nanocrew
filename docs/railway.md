@@ -53,7 +53,7 @@ It builds what's on `main`, which can be newer than the latest release.
 
 ## How computers start fast
 
-An image with a browser is more than 600 MB to download. So when Nanocrew starts, and whenever there's a new version of `SANDBOX_IMAGE`, it prepares a disk that has it already, and new computers start from that. For a few minutes this needs a sandbox of its own, called `nanocrew-prepares-…`, which no nano ever uses.
+The image of nanos' computers is about 1.2 GB to download. So when Nanocrew starts, and whenever there's a new version of `SANDBOX_IMAGE`, it prepares a disk that has it already, and new computers start from that. For a few minutes this needs a sandbox of its own, called `nanocrew-prepares-…`, which no nano ever uses.
 
 The disk is a checkpoint in the same environment, called `nanocrew-image-…`. Nanocrew deletes the ones it made and no longer needs, and leaves all others alone, also those of another Nanocrew in the same environment. If a disk can't be made or doesn't work, a new computer downloads the image itself. After three failures, Nanocrew stops trying until it restarts or there's a new image.
 

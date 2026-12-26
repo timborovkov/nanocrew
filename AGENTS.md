@@ -466,7 +466,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Format Rust: `cargo fmt`
 - Check everything in the frontend: `bun run verify`
 - Format frontend: `bun fmt`
-- Run the Docker sandbox tests too: `docker build --tag nanocrew-computer docker/computer` and `docker build --target desktop --tag nanocrew-desktop docker/computer`, then `cargo test -- --include-ignored`. With `TEST_COMPUTER_IMAGE=nanocrew-desktop`, `cargo test --test sandbox -- --include-ignored` tests that image as a computer too
+- Run the Docker sandbox tests too: `docker build --tag nanocrew-desktop docker/computer`, then `cargo test -- --include-ignored`
 - Build frontend assets: `bun run build`
 
 ## Conventions
