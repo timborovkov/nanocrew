@@ -36,14 +36,19 @@ pub fn configure_without_database() -> ApplicationBuilder {
         ("INERTIA_SSR", "false"),
         ("MAIL_MAILER", "log"),
         ("MODEL_LIST_URL", "off"),
+        ("DO_NOT_TRACK", ""),
+        ("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
+        ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", ""),
         ("OTEL_SDK_DISABLED", "true"),
         ("QUEUE_CONNECTION", "sync"),
         ("RAILWAY_SANDBOX_TOKEN", ""),
         ("SEARCH_ENGINE", "database"),
+        ("SENTRY_DSN", ""),
         ("SESSION_DRIVER", "memory"),
         ("SMS_SENDER", "log"),
         // Nobody has this address, so no test can reach the real one...
         ("TELEGRAM_API_URL", "https://telegram.test"),
+        ("TELEMETRY", "off"),
         ("WORKFLOW_STORE", "memory"),
     ])
 }

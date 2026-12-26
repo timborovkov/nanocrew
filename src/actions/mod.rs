@@ -81,6 +81,7 @@ pub mod subagents;
 pub mod tailnets;
 pub mod tasks;
 pub mod telegram;
+pub mod telemetry;
 pub mod tool_places;
 pub mod transcripts;
 pub mod unread_tools;

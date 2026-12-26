@@ -15,6 +15,7 @@ use crate::config::ai::has_key;
 use crate::config::services::Registration;
 use crate::models::{ModelConnection, Nano, Person, Provider, Purpose, User};
 use crate::services::addresses::Address;
+use crate::services::ai_traces::Trace;
 use crate::services::prices;
 use crate::services::providers::{self, Access, Refusal};
 
@@ -154,7 +155,12 @@ impl ChosenModel {
             purpose,
             connection: self.connected.as_ref().map(|to| (to.id, to.access.provider)),
         };
-        let prompt = prompt.middleware(meter.middleware());
+        let trace = Trace::begin(
+            nano.map_or("Nanocrew", |nano| nano.name.as_str()),
+            nano.map(|nano| nano.conversation_id.as_str()),
+            purpose,
+        );
+        let prompt = prompt.middleware(meter.middleware(trace));
         // These are single requests that nothing follows, so there's nothing to gain...
         let prompt = match purpose {
             Purpose::Work => self.caching().ask(prompt),

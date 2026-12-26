@@ -14,9 +14,9 @@ use crate::actions::mail;
 use crate::actions::telegram::{inbox, outbox};
 use crate::actions::{
     awaited_commands, backup_schedules, bringing, github_deliveries, goals, lists, meetings, members, nanos,
-    phone_calls, places, push, routine_runs, spending, subagents, tasks, uploads, usage,
+    phone_calls, places, push, routine_runs, spending, subagents, tasks, telemetry, uploads, usage,
 };
-use crate::config::services::{Proxies, RailwayConfig, TrustedProxies};
+use crate::config::services::{Proxies, RailwayConfig, Sentry, TrustedProxies};
 use crate::http::middleware::{
     HandleInertiaRequests, encrypt_history, guard_shared_pages, keep_built_files, keep_new_cookies, know_device,
     limit_permissions, refuse_nanos_browser, text_compression,
@@ -24,23 +24,37 @@ use crate::http::middleware::{
 use crate::models::User;
 use crate::routes;
 use crate::services::addresses;
+use crate::services::error_reports::ErrorReports;
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
 pub fn configure() -> ApplicationBuilder {
+    let error_reports = ErrorReports::default();
+    let reporter = error_reports.clone();
+
     Application::configure()
         .with_migrations(migrations())
         .with_schema(laravel::db::schema!("database/schema"))
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
         })
-        .with_services(|app| {
+        .with_services(move |app| {
             app.instance(addresses::client());
+            app.instance(error_reports);
         })
         // A provider's key has no business in the session. People paste them into the address too...
-        .with_errors(|errors, _| {
+        .with_errors(move |errors, config| {
+            // Finding out who called whom takes a while, so only when someone gets to see it...
+            errors.capture_backtraces(
+                config
+                    .section::<Sentry>()
+                    .dsn
+                    .as_deref()
+                    .is_some_and(|dsn| !dsn.is_empty()),
+            );
+            errors.report_all(move |error| reporter.take(error));
             errors.dont_flash(["key", "address", "secret", "client_secret", "token", "auth", "password"]);
 
             // Otherwise a refusal waits in the session for the next page load, which can be another
@@ -60,6 +74,11 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(1.minute(), usage::price_new)
                 .name("price-usage")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.hour(), telemetry::report_due)
+                .name("report-usage")
+                .immediately()
                 .when(|host| host.is_server());
             ticks
                 .every(1.minute(), spending::tell_reached)

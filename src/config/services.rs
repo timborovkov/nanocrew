@@ -1,3 +1,4 @@
+use std::convert::Infallible;
 use std::net::IpAddr;
 use std::str::FromStr;
 
@@ -55,6 +56,69 @@ pub struct ModelList {
     /// What models cost, and which can see. `off` has nobody ask for it.
     #[env("MODEL_LIST_URL", default = "https://models.dev/api.json")]
     pub url: String,
+}
+
+/// The report about how much Nanocrew is used. See `actions::telemetry`.
+#[derive(Debug, Clone, Section)]
+pub struct Telemetry {
+    #[env("TELEMETRY", default = Consent(true))]
+    pub consent: Consent,
+
+    /// The wish not to be counted that several tools share. Anything but a no counts as one.
+    #[env("DO_NOT_TRACK")]
+    pub do_not_track: Option<String>,
+
+    #[env("TELEMETRY_URL", default = "https://nanocrew-telemetry.timb.dev/v1/reports")]
+    pub url: String,
+}
+
+/// Only a clear yes is one, so a misspelt `off` doesn't leave it on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Consent(pub bool);
+
+impl FromStr for Consent {
+    type Err = Infallible;
+
+    fn from_str(answer: &str) -> Result<Self, Infallible> {
+        Ok(Self(matches!(
+            answer.trim().to_ascii_lowercase().as_str(),
+            "" | "on" | "true" | "1" | "yes"
+        )))
+    }
+}
+
+/// Where errors go. Nowhere until someone sets it.
+#[derive(Clone, Section)]
+pub struct Sentry {
+    #[env("SENTRY_DSN")]
+    pub dsn: Option<String>,
+
+    /// Tells several installs apart that send to one project.
+    #[env("SENTRY_ENVIRONMENT")]
+    pub environment: Option<String>,
+}
+
+/// Where the traces of what models are asked and answer go. The names are the ones OpenTelemetry gave them.
+#[derive(Clone, Section)]
+pub struct Traces {
+    #[env("OTEL_EXPORTER_OTLP_ENDPOINT")]
+    pub endpoint: Option<String>,
+
+    #[env("OTEL_EXPORTER_OTLP_HEADERS")]
+    pub headers: Option<String>,
+
+    /// For traces alone, and taken as it is.
+    #[env("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")]
+    pub traces_endpoint: Option<String>,
+
+    #[env("OTEL_EXPORTER_OTLP_TRACES_HEADERS")]
+    pub traces_headers: Option<String>,
+
+    #[env("OTEL_SERVICE_NAME", default = "nanocrew")]
+    pub service: String,
+
+    #[env("OTEL_SDK_DISABLED", default = false)]
+    pub disabled: bool,
 }
 
 #[derive(Debug, Clone, Section)]
@@ -153,6 +217,16 @@ fn is_proxy(proxy: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_clear_yes_to_telemetry_is_one() {
+        for yes in ["on", "TRUE", "1", " yes ", ""] {
+            assert_eq!(yes.parse(), Ok(Consent(true)), "{yes}");
+        }
+        for no in ["off", "false", "0", "no", "disabled", "of"] {
+            assert_eq!(no.parse(), Ok(Consent(false)), "{no}");
+        }
+    }
 
     #[test]
     fn proxies_are_addresses_and_networks() {

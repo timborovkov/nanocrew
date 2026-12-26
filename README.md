@@ -54,17 +54,18 @@ Coming from Grok Bot, OpenClaw, Hermes, ChatGPT or Claude? [Bring your bots over
 
 ## What stays with you
 
-There's no Nanocrew account and no Nanocrew cloud, and it sends no analytics. Chats, files, memories and backups are on your machine, and saved keys and sign-ins are encrypted there.
+There's no Nanocrew account and no Nanocrew cloud. Chats, files, memories and backups are on your machine, and saved keys and sign-ins are encrypted there.
 
 Some things do go out, and you decide about each:
 
-| What goes out                            | Who gets it                                                                       | How to keep it in                                                                          |
-| ---------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| What a nano reads and writes as it works | The provider of the model you choose                                              | Use [a model of your own](docs/models.md#ollama), with Ollama for example                  |
-| Web searches, and visits to web pages    | Google and DuckDuckGo, and the sites, with your server's address but not who asks | [Turn search off](docs/web-search.md) or choose another service, and block sites           |
-| What a nano sends, buys or changes       | Whoever it's for                                                                  | Nanos ask you first, until [you tell them not to](docs/security.md#when-nanos-ask-you)     |
-| What you use an app or a service for     | That service, such as Telegram or Google Calendar                                 | Nothing is connected until you do it                                                       |
-| Requests for new prices and images       | [models.dev](https://models.dev) and GitHub, with your server's address           | `MODEL_LIST_URL=off`, and [images of your own](docs/computers.md#build-the-image-yourself) |
+| What goes out                                                     | Who gets it                                                                       | How to keep it in                                                                          |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| What a nano reads and writes as it works                          | The provider of the model you choose                                              | Use [a model of your own](docs/models.md#ollama), with Ollama for example                  |
+| Web searches, and visits to web pages                             | Google and DuckDuckGo, and the sites, with your server's address but not who asks | [Turn search off](docs/web-search.md) or choose another service, and block sites           |
+| What a nano sends, buys or changes                                | Whoever it's for                                                                  | Nanos ask you first, until [you tell them not to](docs/security.md#when-nanos-ask-you)     |
+| What you use an app or a service for                              | That service, such as Telegram or Google Calendar                                 | Nothing is connected until you do it                                                       |
+| A daily count of what's used, without names, content or addresses | The people who make Nanocrew, once a notice told you and a day has passed         | `TELEMETRY=off`. [This is all of it](docs/telemetry.md)                                    |
+| Requests for new prices and images                                | [models.dev](https://models.dev) and GitHub, with your server's address           | `MODEL_LIST_URL=off`, and [images of your own](docs/computers.md#build-the-image-yourself) |
 
 Each nano has a computer of its own, which starts without internet access on your machine. What it runs there can't get at what its browser is signed in to.
 

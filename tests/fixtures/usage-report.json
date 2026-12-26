@@ -1,0 +1,32 @@
+{
+    "install": "0b9c1f7e-3d52-4b8a-9a55-2f6f0c3f8d11",
+    "day": "2027-01-05",
+    "version": "0.1.0",
+    "computers": "local",
+    "people": "1",
+    "nanos": "2-5",
+    "runs": "2-5",
+    "models": [
+        {
+            "provider": "open_ai",
+            "model": "gpt-x",
+            "requests": 2,
+            "input_tokens": 300,
+            "output_tokens": 30
+        },
+        {
+            "provider": "compatible",
+            "model": "other",
+            "requests": 1,
+            "input_tokens": 5,
+            "output_tokens": 1
+        }
+    ],
+    "errors": [
+        {
+            "type": "serde_json::error::Error",
+            "place": "src/services/prices.rs:125",
+            "times": 3
+        }
+    ]
+}

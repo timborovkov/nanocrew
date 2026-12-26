@@ -2,7 +2,7 @@ use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
 
 use crate::actions::spaces::{self, SpaceCard};
-use crate::actions::{crew, groups, models, push, spending, voice, welcome};
+use crate::actions::{crew, groups, models, push, spending, telemetry, voice, welcome};
 use crate::models::{Group, Nano, User};
 use crate::services::own_sites;
 
@@ -55,6 +55,11 @@ impl inertia::Middleware for HandleInertiaRequests {
             None => false,
         };
 
+        let telemetry_notice = match runs_install {
+            true => telemetry::notice().await?,
+            false => None,
+        };
+
         let on_hold = match &user {
             Some(user) => spending::on_hold(user).await?,
             None => None,
@@ -80,6 +85,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             timezone => timezone,
             onHold => on_hold,
             runsInstall => runs_install,
+            telemetryNotice => telemetry_notice,
             wasAnswered => inertia::lazy(async move || match &answered {
                 Some(user) => welcome::was_answered(user).await,
                 None => Ok(false),

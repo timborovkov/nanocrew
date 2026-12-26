@@ -1,4 +1,5 @@
 pub mod addresses;
+pub mod ai_traces;
 pub mod api;
 pub mod approvals;
 pub mod apps;
@@ -12,6 +13,7 @@ pub mod chatgpt;
 pub mod composio;
 pub mod controls;
 pub mod csv;
+pub mod error_reports;
 pub mod feed;
 pub mod github;
 pub mod github_payload;

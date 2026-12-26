@@ -95,6 +95,10 @@ It also makes the two pictures in `public/icons/` that Android and Chrome show w
 
 Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust), and its docs for the version we use come with the source of the `laravel-rust` crate.
 
+## Usage reports
+
+The Worker that takes [usage reports](telemetry.md) is in [`telemetry/`](../telemetry/README.md), which also says how to put it online. From source, Nanocrew sends none while `APP_ENV` is `local`.
+
 ## Compare models on a computer
 
 `tests/compare.rs` gives a model sixteen tasks in a nano's browser and on its desktop, such as filling in a form, picking a date, sorting by dragging and correcting a spreadsheet. A task counts as done by what the test site received or what's in the file, not by what the nano says.
