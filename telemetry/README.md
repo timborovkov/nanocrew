@@ -6,22 +6,15 @@ Only whoever owns that address needs this. If you run Nanocrew, you don't.
 
 ## Put it online
 
-It needs the domain `timb.dev` at Cloudflare, without a DNS record for `nanocrew-telemetry` yet, and a PostHog project in the EU. Turn on "Discard client IP data" in the settings of that project as well.
+You do this once, in the browser. `timb.dev` has to be in the same Cloudflare account, without a DNS record for `nanocrew-telemetry` yet.
 
-```sh
-cd telemetry
-bunx wrangler@4 login
-bunx wrangler@4 deploy
-bunx wrangler@4 secret put POSTHOG_TOKEN
-```
+1. In [PostHog](https://eu.posthog.com), make a project in the EU. Turn on "Discard client IP data" in its settings, and copy its project token, which starts with `phc_`.
+2. In [Cloudflare](https://dash.cloudflare.com), under Workers & Pages, create one from a GitHub repository and pick this one. Name it `nanocrew-telemetry`, and set the root directory to `telemetry`.
+3. In its settings, under Variables and Secrets, add a secret called `POSTHOG_TOKEN` with that token.
 
-The last one asks for the project's token, which starts with `phc_`. Until it's there, the Worker answers 503 and installs try again an hour later.
+Cloudflare makes the address from `wrangler.jsonc`, and puts every change on `main` online by itself. Without the secret, the Worker answers 503 and installs try again an hour later.
 
-Then see whether it's there. This answers 422, because it isn't a report:
-
-```sh
-curl --include --data '{}' https://nanocrew-telemetry.timb.dev/v1/reports
-```
+To see whether it's there, open <https://nanocrew-telemetry.timb.dev>. It leads to the guide about reports.
 
 ## In PostHog
 
