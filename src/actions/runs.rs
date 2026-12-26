@@ -13,6 +13,7 @@ use tokio::time::Instant;
 use crate::actions::approvals::{self, Gate, Settled, Sight};
 use crate::actions::delegation::Aftermath;
 use crate::actions::deliveries::{self, Delivery, meta};
+use crate::actions::heard;
 use crate::actions::history;
 use crate::actions::mail::others;
 use crate::actions::nanos::PARTICIPANT;
@@ -1067,6 +1068,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let loads_libraries = super::libraries::may_load().await?;
     let joins_meetings = meeting_settings::for_person((&*run).into()).await?.is_some();
     let calls_people = call_settings::for_person((&*run).into()).await?.is_some();
+    let has_heard = heard::is_any(&nano, (&*run).into()).await?;
     let mail = match others::for_run(run).await? {
         Some(inbox) => Some((inbox.clone(), others::address(&inbox, &nano).await?)),
         None => None,
@@ -1093,6 +1095,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .searching(can_search)
             .loading_libraries(loads_libraries)
             .joining_meetings(joins_meetings)
+            .having_heard(has_heard)
             .calling_people(calls_people)
             .getting_mail(mail.clone())
     };
