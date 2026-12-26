@@ -1,6 +1,7 @@
 import { usePage } from '@inertiajs/react';
 import { ArrowLeftIcon } from 'lucide-react';
 
+import { appGrid } from '@/components/connections/app-grid';
 import AppLogo from '@/components/connections/AppLogo';
 import ComposioNotice from '@/components/connections/ComposioNotice';
 import ComposioSetting from '@/components/connections/ComposioSetting';
@@ -37,9 +38,9 @@ export default function ManagedApps(props: Props) {
                 </Button>
                 <div className="flex items-center gap-3">
                     <AppLogo app="composio" name="Composio" className="size-10" />
-                    <h3 id="composio" className="text-body-lg font-medium">
+                    <h2 id="composio" className="text-heading3 font-medium">
                         Apps through Composio
-                    </h3>
+                    </h2>
                 </div>
                 <ol className="list-decimal space-y-1 pl-5 text-body">
                     {!composio.on && <li>Turn Composio on with a key. You only do this once.</li>}
@@ -49,13 +50,17 @@ export default function ManagedApps(props: Props) {
                 </ol>
                 <ComposioNotice />
             </div>
-            {!composio.on && runsInstall && <ComposioSetting composio={composio} />}
+            {!composio.on && runsInstall && (
+                <div className="max-w-2xl">
+                    <ComposioSetting composio={composio} />
+                </div>
+            )}
             {connected.length > 0 && (
                 <section aria-labelledby="managed" className="space-y-3">
-                    <h4 id="managed" className="text-body font-medium">
+                    <h3 id="managed" className="text-body-lg font-medium">
                         Your connected apps
-                    </h4>
-                    <ul className="space-y-3">
+                    </h3>
+                    <ul className={appGrid}>
                         {connected.map((server) => (
                             <ServerRow key={server.id} server={server} />
                         ))}
@@ -73,10 +78,12 @@ export default function ManagedApps(props: Props) {
             )}
             {composio.on && runsInstall && (
                 <section aria-labelledby="managed-setting" className="space-y-3">
-                    <h4 id="managed-setting" className="text-body font-medium">
+                    <h3 id="managed-setting" className="text-body-lg font-medium">
                         Composio on this server
-                    </h4>
-                    <ComposioSetting composio={composio} />
+                    </h3>
+                    <div className="max-w-2xl">
+                        <ComposioSetting composio={composio} />
+                    </div>
                 </section>
             )}
         </section>

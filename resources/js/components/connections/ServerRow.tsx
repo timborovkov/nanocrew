@@ -14,13 +14,13 @@ export default function ServerRow({ server, app }: { server: Server; app?: App }
         <li>
             <Link
                 href={`/settings/connections/${id}`}
-                className="flex items-center gap-3 rounded-xl border p-3 outline-none transition-colors hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="flex h-full items-center gap-3 rounded-xl border p-3 outline-none transition-colors hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
             >
                 <AppLogo app={app?.id ?? server.managed_app} name={name} className="size-10" />
                 <span className="min-w-0 flex-1">
                     <span className="block truncate text-body font-medium">{name}</span>
                     <span className="block truncate text-body-sm text-muted-foreground">
-                        {sign_in === 'managed' ? 'Through Composio' : host}, {toolCount(tools)}
+                        {toolCount(tools)}, {sign_in === 'managed' ? 'through Composio' : host}
                     </span>
                     {problem && (
                         <span className="block text-body-sm text-destructive">{problem}</span>

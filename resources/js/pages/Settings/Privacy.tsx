@@ -2,6 +2,8 @@ import { Head, usePage } from '@inertiajs/react';
 import { useId } from 'react';
 import type { ReactNode } from 'react';
 
+import Setting from '@/components/settings/Setting';
+import Intro from '@/components/settings/Intro';
 import CodeText from '@/components/CodeText';
 import LibrariesSwitch from '@/components/settings/LibrariesSwitch';
 import type { SharedProps } from '@/lib/types';
@@ -35,8 +37,9 @@ export default function Privacy(props: Props) {
     const { runsInstall } = usePage<SharedProps>().props;
 
     return (
-        <div className="space-y-8">
+        <>
             <Head title="Privacy" />
+            <Intro>What this install sends to others, and to whom.</Intro>
             <Part title="AI traces">
                 {tracesTo ? (
                     <p>
@@ -98,7 +101,7 @@ export default function Privacy(props: Props) {
                 </p>
                 {runsInstall && <LibrariesSwitch isOn={loadsLibraries} />}
             </Part>
-            <p className="text-body">
+            <p className="border-t pt-8 text-body">
                 <a
                     href={GUIDE}
                     target="_blank"
@@ -108,7 +111,7 @@ export default function Privacy(props: Props) {
                     Everything that’s sent, and how to change it
                 </a>
             </p>
-        </div>
+        </>
     );
 }
 
@@ -116,12 +119,9 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
     const id = useId();
 
     return (
-        <section aria-labelledby={id}>
-            <h2 id={id} className="mb-1 text-heading3 font-medium">
-                {title}
-            </h2>
-            <div className="space-y-3 text-body">{children}</div>
-        </section>
+        <Setting id={id} title={title} className="space-y-3 text-body">
+            {children}
+        </Setting>
     );
 }
 

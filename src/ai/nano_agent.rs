@@ -54,7 +54,7 @@ const LOOK_UP_UNSEEN: &str = "To look something up on the web, use web_search. Y
 
 const SEARCH_IS_OFF: &str = "You can't search the web, because web_search is turned off. If a task needs a \
     search and no service your owner connected can do it, say that whoever installed Nanocrew can choose a search \
-    service in Settings, under Apps > Web search.";
+    service in Settings, under Web search.";
 
 const ONLY_SEARCH: &str = "To look something up on the web, use web_search. You can't open pages, so go by what the \
     results say, and say which pages are worth reading.";
@@ -636,13 +636,13 @@ impl Agent for NanoAgent {
         let meetings = if self.joins_meetings {
             ""
         } else {
-            " You can't join video meetings: whoever installed Nanocrew can set that up in Settings, under Apps > Meetings."
+            " You can't join video meetings: whoever installed Nanocrew can set that up in Settings, under Meetings."
         };
 
         let calls = if self.calls_people {
             ""
         } else {
-            " You can't call anyone on the phone: whoever installed Nanocrew can set that up in Settings, under Apps > Calls."
+            " You can't call anyone on the phone: whoever installed Nanocrew can set that up in Settings, under Calls."
         };
 
         let mail = match &self.mail {

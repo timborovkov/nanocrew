@@ -1,6 +1,7 @@
 import { router } from '@inertiajs/react';
 import { useRef, useState } from 'react';
 
+import Setting from '@/components/settings/Setting';
 import DownloadButton from '@/components/backups/DownloadButton';
 import ConfirmButton from '@/components/ConfirmButton';
 import Problem from '@/components/Problem';
@@ -34,15 +35,7 @@ export default function SavedBackups({ saved, problem, timezone }: Props) {
     }
 
     return (
-        <section aria-labelledby="saved">
-            <h2
-                ref={heading}
-                id="saved"
-                tabIndex={-1}
-                className="mb-3 text-heading3 font-medium outline-none"
-            >
-                Saved backups
-            </h2>
+        <Setting id="saved" title="Saved backups" titleRef={heading}>
             <Problem text={error ?? problem ?? undefined} className="mb-3" />
             {saved.length === 0 && !problem && (
                 <p className="text-body text-muted-foreground">There are none.</p>
@@ -87,6 +80,6 @@ export default function SavedBackups({ saved, problem, timezone }: Props) {
                     })}
                 </ul>
             )}
-        </section>
+        </Setting>
     );
 }

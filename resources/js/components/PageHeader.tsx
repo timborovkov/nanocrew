@@ -9,6 +9,8 @@ import { cn } from '@/lib/utils';
 interface Props {
     children: ReactNode;
     back?: { href: string; label: string };
+    /** How wide the screen has to be for what it leads back to to be beside the page. */
+    backBelow?: 'md' | 'lg';
     /** Without a line under it, where what scrolls below fades out by itself. */
     plain?: boolean;
 }
@@ -16,7 +18,7 @@ interface Props {
 const CREW = { href: '/', label: 'Back to your crew' };
 
 /** The bar at the top of a page. On a phone it has a way back, which is to the sidebar if nothing is closer. */
-export default function PageHeader({ children, back = CREW, plain }: Props) {
+export default function PageHeader({ children, back = CREW, backBelow = 'md', plain }: Props) {
     return (
         <header
             className={cn(
@@ -29,12 +31,13 @@ export default function PageHeader({ children, back = CREW, plain }: Props) {
                 aria-label={back.label}
                 className={cn(
                     buttonVariants({ variant: 'ghost', size: 'icon' }),
-                    '-ml-2 md:hidden',
+                    '-ml-2',
+                    backBelow === 'lg' ? 'lg:hidden' : 'md:hidden',
                 )}
             >
                 <ChevronLeftIcon />
             </Link>
-            <ShowSidebar className="-ml-2" />
+            <ShowSidebar className={cn('-ml-2', backBelow === 'lg' && 'max-lg:ml-0')} />
             {children}
         </header>
     );

@@ -1,10 +1,9 @@
-import { Head, Link, usePage } from '@inertiajs/react';
-import { ArrowLeftIcon } from 'lucide-react';
+import { Head, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
 import ApiForm from '@/components/connections/ApiForm';
 import ApiSource from '@/components/connections/ApiSource';
-import { buttonVariants } from '@/components/ui/button-variants';
+import BackTo from '@/components/settings/BackTo';
 import type { ApiPreview, Source } from '@/lib/apis';
 import { firstChoice } from '@/lib/connections';
 import type { Pickable, SharedProps } from '@/lib/types';
@@ -17,12 +16,7 @@ export default function NewApi() {
     return (
         <section aria-labelledby="new-api" className="space-y-4">
             <Head title="Add an API" />
-            <Link
-                href="/settings/connections"
-                className={buttonVariants({ variant: 'ghost', size: 'sm', className: '-ml-2.5' })}
-            >
-                <ArrowLeftIcon /> Apps
-            </Link>
+            <BackTo href="/settings/connections" label="Apps" />
             <h2 id="new-api" className="text-heading3 font-medium">
                 Add an API
             </h2>

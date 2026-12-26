@@ -3,6 +3,7 @@ import { router, usePage } from '@inertiajs/react';
 import { CheckIcon, ChevronDownIcon } from 'lucide-react';
 import { useState } from 'react';
 
+import Setting from '@/components/settings/Setting';
 import Problem from '@/components/Problem';
 import { ifOffline, inBackground, inTurn } from '@/lib/saves';
 import { timezones } from '@/lib/timezone';
@@ -35,14 +36,11 @@ export default function Timezone() {
     }
 
     return (
-        <section aria-labelledby="timezone">
-            <h2 id="timezone" className="mb-1 text-heading3 font-medium">
-                Timezone
-            </h2>
-            <p className="mb-4 text-body text-muted-foreground">
-                Routines go by this clock and move along when you change it. A reminder for one set
-                time stays at the moment you chose.
-            </p>
+        <Setting
+            id="timezone"
+            title="Timezone"
+            about="Routines go by this clock and move along when you change it. A reminder for one set time stays at the moment you chose."
+        >
             <Combobox.Root
                 items={timezones(current)}
                 itemToStringLabel={readable}
@@ -95,6 +93,6 @@ export default function Timezone() {
                 </Combobox.Portal>
             </Combobox.Root>
             <Problem text={error} className="mt-1.5" />
-        </section>
+        </Setting>
     );
 }

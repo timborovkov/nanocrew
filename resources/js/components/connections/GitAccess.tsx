@@ -1,6 +1,7 @@
 import { router } from '@inertiajs/react';
 import { useState } from 'react';
 
+import Setting from '@/components/settings/Setting';
 import GitHubPermissions from '@/components/connections/GitHubPermissions';
 import SwitchField from '@/components/SwitchField';
 import { GIT_HINT } from '@/lib/connections';
@@ -31,10 +32,7 @@ export default function GitAccess({ server }: { server: Server }) {
     }
 
     return (
-        <section aria-labelledby="git" className="space-y-4">
-            <h2 id="git" className="text-heading3 font-medium">
-                Git on their computers
-            </h2>
+        <Setting id="git" title="Git on their computers" className="space-y-4">
             <SwitchField
                 label="Sign in git and gh with this token"
                 hint={GIT_HINT}
@@ -43,6 +41,6 @@ export default function GitAccess({ server }: { server: Server }) {
                 onChange={save}
             />
             <GitHubPermissions />
-        </section>
+        </Setting>
     );
 }

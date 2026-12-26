@@ -1,72 +1,44 @@
 import { Link, usePage } from '@inertiajs/react';
 import { ChevronRightIcon } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 
 import { LateSpinner } from '@/components/Loading';
 import PageHeader from '@/components/PageHeader';
-import { segment, segments } from '@/components/ui/segment-variants';
-import { isSettings, isSettingsStart, sectionsAt, settingsFor, tabAt } from '@/lib/settings';
+import { isSettings, isSettingsStart, pageAt, settingsFor } from '@/lib/settings';
 import type { SharedProps } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { useVisiting } from '@/lib/visiting';
 
-/** The tabs beside the page. On a phone they're a page of their own, and each tab leads back to it. */
+/** The list of pages beside the one that's open. On a narrow screen it's a page of its own, and each leads back to it. */
 export default function SettingsLayout({ children }: { children: ReactNode }) {
-    const { url, props } = usePage<SharedProps>();
+    const { url } = usePage();
     const visiting = useVisiting();
     const path = visiting?.path ?? url;
     // What's chosen changes at once, but a phone only goes there once there's something to show...
-    const shown = visiting?.slow ? path : url;
+    // Whoever leaves the settings still sees this page until then.
+    const shown = visiting?.slow && isSettings(path) ? path : url;
     const isStart = isSettingsStart(shown);
-    const isLoading = !!visiting?.slow && isSettings(path);
-    const current = tabAt(path);
+    const isLoading = shown !== url;
+    const page = pageAt(shown);
 
     return (
         <div className="flex h-full flex-col">
-            <PageHeader back={isStart ? undefined : { href: '/settings', label: 'All settings' }}>
-                <h1 className="min-w-0 truncate text-heading3 font-medium">
-                    <span className={cn(!isStart && 'max-md:hidden')}>Settings</span>
-                    {!isStart && <span className="md:hidden">{tabAt(shown)?.label}</span>}
-                </h1>
-            </PageHeader>
+            <Bar page={page} isStart={isStart} />
             <div className="flex min-h-0 flex-1">
-                <nav
-                    aria-label="Settings"
-                    className={cn(
-                        'shrink-0 space-y-4 overflow-y-auto p-3 max-md:flex-1 md:w-52',
-                        !isStart && 'max-md:hidden',
-                    )}
-                >
-                    {settingsFor(!!props.runsInstall).map(({ title, tabs }) => (
-                        <section key={title} aria-label={title}>
-                            <h2 className="px-3 py-1 text-label text-muted-foreground">{title}</h2>
-                            <ul>
-                                {tabs.map(({ label, sections }) => (
-                                    <li key={label}>
-                                        <Link
-                                            href={sections[0].href}
-                                            aria-current={
-                                                label === current?.label ? 'page' : undefined
-                                            }
-                                            className="flex items-center rounded-lg px-3 py-1.5 text-body outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:hover:bg-accent md:text-muted-foreground md:hover:text-foreground md:aria-[current=page]:bg-accent md:aria-[current=page]:text-foreground pointer-coarse:min-h-10"
-                                        >
-                                            <span className="flex-1">{label}</span>
-                                            <ChevronRightIcon className="size-4 text-muted-foreground md:hidden" />
-                                        </Link>
-                                    </li>
-                                ))}
-                            </ul>
-                        </section>
-                    ))}
-                </nav>
+                <Pages current={pageAt(path)?.href} className={cn(!isStart && 'max-lg:hidden')} />
                 <div
                     className={cn(
                         'min-w-0 flex-1 overflow-y-auto p-5 md:p-8',
-                        isStart && 'max-md:hidden',
+                        isStart && 'max-lg:hidden',
                     )}
                 >
-                    <div className="max-w-xl">
-                        <Sections path={path} />
+                    <div className="@container/settings mx-auto max-w-5xl">
+                        {page && !page.isInside && (
+                            <h1 className="mb-2 text-heading2 font-semibold max-lg:sr-only">
+                                {page.label}
+                            </h1>
+                        )}
                         {isLoading ? <LateSpinner className="py-16" /> : null}
                         <div hidden={isLoading}>{children}</div>
                     </div>
@@ -76,31 +48,72 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
     );
 }
 
-function Sections({ path }: { path: string }) {
-    const sections = sectionsAt(path);
-
-    if (sections.length === 0) {
-        return null;
+/** Leads back on a narrow screen: to the list, or to the page that this one is inside. */
+function Bar({ page, isStart }: { page: ReturnType<typeof pageAt>; isStart: boolean }) {
+    if (isStart) {
+        return (
+            <PageHeader>
+                <h1 className="text-heading3 font-medium">Settings</h1>
+            </PageHeader>
+        );
     }
 
+    const isInside = page?.isInside === true;
+    // A page of the list has its title below...
+    const Title = isInside ? 'h1' : 'p';
+
     return (
-        <nav aria-label="In this tab" className="mb-6 overflow-x-auto">
-            <ul className={segments}>
-                {sections.map(({ href, label, isOpen }) => (
-                    <li key={href}>
-                        <Link
-                            href={href}
-                            aria-current={isOpen ? 'page' : undefined}
-                            className={cn(
-                                segment,
-                                'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-[current=page]:bg-background aria-[current=page]:text-foreground',
-                            )}
-                        >
-                            {label}
-                        </Link>
-                    </li>
-                ))}
-            </ul>
+        <PageHeader
+            back={isInside ? page : { href: '/settings', label: 'All settings' }}
+            backBelow="lg"
+        >
+            {/* Beside the list, this only says where they are... */}
+            <Title className="text-heading3 font-medium max-lg:hidden">Settings</Title>
+            <Title className="min-w-0 truncate text-heading3 font-medium lg:hidden">
+                {page?.label}
+            </Title>
+        </PageHeader>
+    );
+}
+
+function Pages({ current, className }: { current?: string; className?: string }) {
+    const { runsInstall } = usePage<SharedProps>().props;
+    const list = useRef<HTMLElement>(null);
+
+    // On a low window, the one that's open can be further down...
+    useEffect(() => {
+        list.current?.querySelector('[aria-current=page]')?.scrollIntoView({ block: 'nearest' });
+    }, [current]);
+
+    return (
+        <nav
+            ref={list}
+            aria-label="Settings"
+            className={cn(
+                'shrink-0 space-y-5 overflow-y-auto p-4 max-lg:flex-1 lg:w-60 lg:border-r lg:px-3',
+                className,
+            )}
+        >
+            {settingsFor(!!runsInstall).map(({ title, pages }) => (
+                <section key={title} aria-label={title}>
+                    <h2 className="px-3 pb-1.5 text-label text-muted-foreground">{title}</h2>
+                    <ul className="max-lg:divide-y max-lg:overflow-hidden max-lg:rounded-xl max-lg:bg-card lg:space-y-px">
+                        {pages.map(({ href, label, Icon }) => (
+                            <li key={href}>
+                                <Link
+                                    href={href}
+                                    aria-current={href === current ? 'page' : undefined}
+                                    className="group/page flex items-center gap-3 px-3 py-2.5 text-body outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset lg:gap-2.5 lg:rounded-lg lg:py-1.5 lg:aria-[current=page]:bg-accent lg:aria-[current=page]:font-medium"
+                                >
+                                    <Icon className="size-4 shrink-0 text-muted-foreground lg:group-aria-[current=page]/page:text-foreground" />
+                                    <span className="flex-1">{label}</span>
+                                    <ChevronRightIcon className="size-4 text-muted-foreground lg:hidden" />
+                                </Link>
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            ))}
         </nav>
     );
 }

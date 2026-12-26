@@ -1,6 +1,7 @@
 import { router } from '@inertiajs/react';
 import { useState } from 'react';
 
+import Setting from '@/components/settings/Setting';
 import NanoChoice from '@/components/connections/NanoChoice';
 import Problem from '@/components/Problem';
 import type { Access } from '@/lib/connections';
@@ -30,16 +31,14 @@ export default function SkillAccess({ skill }: { skill: Skill }) {
     }
 
     return (
-        <section aria-labelledby="access" className="space-y-3">
-            <h2 id="access" className="text-body-lg font-medium">
-                Who may use it
-            </h2>
-            <p className="text-body-sm text-muted-foreground">
-                Your nanos only use it for you. In a shared space, others can open the files it puts
-                on a nano’s computer.
-            </p>
+        <Setting
+            id="access"
+            title="Who may use it"
+            about="Your nanos only use it for you. In a shared space, others can open the files it puts on a nano’s computer."
+            className="space-y-3"
+        >
             <NanoChoice access={skill} onChange={save} />
             <Problem text={problem} />
-        </section>
+        </Setting>
     );
 }
