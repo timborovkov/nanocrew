@@ -1,15 +1,14 @@
-import { router, useForm } from '@inertiajs/react';
+import { useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
-import ConfirmButton from '@/components/ConfirmButton';
 import { SecretField } from '@/components/connections/SecretFields';
 import CopyLine from '@/components/CopyLine';
 import OutLink from '@/components/messaging/OutLink';
+import SetupButtons from '@/components/messaging/SetupButtons';
 import TextField from '@/components/messaging/TextField';
 import type { Callback, ChatApp } from '@/components/messaging/types';
-import { Button } from '@/components/ui/button';
-import { ifOffline, inBackground } from '@/lib/saves';
+import { ifOffline } from '@/lib/saves';
 
 const URL = '/settings/messaging/apps/whatsapp';
 
@@ -78,33 +77,16 @@ export default function WhatsappSetup({ app }: { app: ChatApp | null }) {
                     error={errors.app_secret ?? offline}
                     onChange={(secret) => setData('app_secret', secret)}
                 />
-                <div className="flex flex-wrap gap-2">
-                    <Button
-                        type="submit"
-                        variant={app ? 'outline' : 'default'}
-                        disabled={processing}
-                    >
-                        Save
-                    </Button>
-                    {app && (
-                        <ConfirmButton
-                            label="Remove WhatsApp"
-                            title="Remove WhatsApp?"
-                            action="Remove WhatsApp"
-                            disabled={processing}
-                            onConfirm={() =>
-                                router.delete(URL, {
-                                    ...inBackground,
-                                    ...ifOffline(setOffline),
-                                    onStart: () => setOffline(undefined),
-                                })
-                            }
-                        >
-                            Nobody on this install can write to their nanos from WhatsApp any more.
-                            The number stays in your account at Meta.
-                        </ConfirmButton>
-                    )}
-                </div>
+                <SetupButtons
+                    url={URL}
+                    isSetUp={app !== null}
+                    processing={processing}
+                    remove="Remove WhatsApp"
+                    onProblem={setOffline}
+                >
+                    Nobody on this install can write to their nanos from WhatsApp any more. The
+                    number stays in your account at Meta.
+                </SetupButtons>
             </form>
         </>
     );

@@ -29,12 +29,12 @@ export const SOURCES: { value: Source; label: string }[] = [
     { value: 'assistant', label: 'ChatGPT, Claude or another assistant' },
 ];
 
-export interface NewMemory {
+interface NewMemory {
     id: string;
     text: string;
 }
 
-export interface NewSkill {
+interface NewSkill {
     id: string;
     name: string;
     description: string;
@@ -154,7 +154,7 @@ export function explainFailure(error: unknown): string | undefined {
     }
 }
 
-export function partsOf({ memories, skills, routines }: NewBot): string[] {
+function partsOf({ memories, skills, routines }: NewBot): string[] {
     return [...memories, ...skills, ...routines].map(({ id }) => id);
 }
 

@@ -1,5 +1,4 @@
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::routines::{self, Saved};
@@ -11,9 +10,8 @@ use app::models::{
     ApprovalMode, Effect, ModelConnection, Nano, RuleKind, Run, RunStatus, Skill, SkillFile, SpaceMember, Trigger,
     User, When,
 };
-use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{join, owner};
+use app::testing::{join, owner, settle};
 use laravel::ai::{self, Agent, Reply};
 use laravel::http::client::{self, HttpFake, Request};
 use laravel::model::{create, update};
@@ -81,20 +79,6 @@ async fn rewrite(skill: &Skill, steps: &str, files: &[(&str, &str)]) -> laravel:
     assert!(matches!(saved, skills::Saved::Done(_)));
 
     Ok(())
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 async fn say(nano: &Nano, message: &str) -> laravel::Result<()> {

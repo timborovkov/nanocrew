@@ -15,7 +15,7 @@ use app::models::{
 use app::services::api::Operation;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{hand_off, join, owner, space_of};
+use app::testing::{hand_off, join, owner, settle, space_of};
 use laravel::ai::{Agent, Reply};
 use laravel::crypt::encrypt_string;
 use laravel::db::{self, Json};
@@ -208,20 +208,6 @@ impl Telegram {
             "callback_query": { "id": "q", "from": { "id": from, "first_name": "Ada" }, "data": data },
         })
     }
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 /// The install's owner, with a nano and a bot that Telegram calls.

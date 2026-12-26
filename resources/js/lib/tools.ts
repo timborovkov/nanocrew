@@ -817,7 +817,7 @@ export function toolNames(uses: NamedCall[], others: NamedCall[]): string {
 }
 
 /** Inputs as lines of `name: value`, with everything in them on screen. */
-export function readable(input: Record<string, unknown>): string {
+function readable(input: Record<string, unknown>): string {
     return Object.entries(input)
         .map(([name, value]) => {
             const text = reveal(
@@ -839,7 +839,6 @@ function gifts(names: string[], to: string): string {
     return to ? `${reveal(to)} ${files}` : files;
 }
 
-/** The paths a nano gave of files on its computer. */
 /** What the browser downloaded on the way. */
 function downloaded(result: Record<string, unknown>): string {
     const { saved, lost } = asRecord(result.downloads);
@@ -877,6 +876,7 @@ function texts(value: unknown): string[] {
     return Array.isArray(value) ? value.map((one) => reveal(asText(one))) : [];
 }
 
+/** The paths a nano gave of files on its computer. */
 function filePaths(files: unknown): string {
     const paths = texts(files);
 

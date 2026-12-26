@@ -56,7 +56,7 @@ export function placeOf(step: Step, steps: Step[]) {
 }
 
 /** One line of what's left to do, in the sidebar. */
-export interface ToDo {
+interface ToDo {
     key: 'model' | 'nano' | 'app' | 'phone';
     label: string;
     /** Where that's done, or nothing for what opens right there. */

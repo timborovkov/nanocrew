@@ -69,8 +69,7 @@ export default function Timezone() {
                             <Combobox.Input
                                 placeholder="Search for a city"
                                 aria-label="Search timezones"
-                                // off-scale: 16px below md stops iOS Safari zooming into a focused field.
-                                className="w-full border-b bg-transparent px-3 py-2 text-[16px]/6 outline-none placeholder:text-muted-foreground md:text-body"
+                                className="w-full border-b bg-transparent px-3 py-2 text-body outline-none placeholder:text-muted-foreground"
                             />
                             <Combobox.Empty className="text-body-sm text-muted-foreground not-empty:p-3">
                                 Nothing matches. Try a large city nearby.

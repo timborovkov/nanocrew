@@ -6,7 +6,7 @@ import { jumpTo, messageId } from '@/lib/jump';
 import type { Chat, Earlier, Entry } from '@/lib/types';
 
 /** Where to load an earlier part of the chat, as the server wants it. */
-export type Around = Record<'around', string>;
+type Around = Record<'around', string>;
 
 interface Reach {
     /** What's on the page: the latest part, with an earlier one in its place if there is one. */

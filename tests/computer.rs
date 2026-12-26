@@ -9,6 +9,7 @@ use app::models::{Nano, Screenshot, User};
 use app::services::feed::{Feed, FeedEvent};
 use app::services::runner::Runner;
 use app::services::sandbox::{Desktop, Sandbox};
+use app::testing::settle;
 use futures_util::StreamExt;
 use laravel::ai::{Agent, Reply};
 use laravel::http::client::Attachment;
@@ -49,16 +50,6 @@ async fn approve(app: &Application, user: &User, nano: &Nano) -> laravel::Result
         .assert_redirect();
 
     settle(nano).await
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    while runner.is_active(nano.id) {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    Ok(())
 }
 
 /// What the nano's tools answered, as the page gets it.

@@ -23,7 +23,7 @@ export interface Shown {
 }
 
 /** Texts someone typed over the ones of a task. */
-export type TextDrafts = Partial<Record<TextPart, TextDraft>>;
+type TextDrafts = Partial<Record<TextPart, TextDraft>>;
 
 type TextPart = 'title' | 'description';
 

@@ -1,14 +1,13 @@
 //! Nanos in video meetings.
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, meetings, runs};
 use app::ai::NanoAgent;
 use app::models::{Meeting, MeetingService, MeetingSetting, MeetingStatus, Nano, Run, Trigger, Upload, User};
-use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::settle;
 use laravel::ai::{Agent, Reply};
 use laravel::crypt::{decrypt_string, encrypt_string};
 use laravel::http::client;
@@ -21,20 +20,6 @@ const VEXA: &str = "http://127.0.0.1:18056";
 const RECALL: &str = "https://us-east-1.recall.ai/api/v1";
 const KEY: &str = "not a real key";
 const LINK: &str = "https://meet.google.com/abc-defg-hij?authuser=1";
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6_000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
-}
 
 async fn nano() -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;

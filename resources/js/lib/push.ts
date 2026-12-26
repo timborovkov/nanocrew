@@ -19,7 +19,7 @@ export function pushSupport(): Support {
 }
 
 /** What the server needs to reach this browser. */
-export type Browser = {
+type Browser = {
     endpoint: string;
     key: string;
     auth: string;

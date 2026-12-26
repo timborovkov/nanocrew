@@ -3,7 +3,6 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use laravel::stream::{Stream, try_stream};
-use laravel::time::Timestamp;
 use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 
@@ -41,7 +40,6 @@ pub struct Entry {
     pub name: String,
     pub kind: Kind,
     pub size: u64,
-    pub modified_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -352,26 +350,24 @@ async fn script(
 }
 
 impl Folder {
-    /// Read `kind`, `size`, `time` and `name`, with a tab between them and a null after each entry.
+    /// Read `kind`, `size` and `name`, with a tab between them and a null after each entry.
     fn parse(listing: &[u8]) -> Self {
         let mut entries: Vec<Entry> = listing
             .split(|byte| *byte == 0)
             .filter_map(|entry| {
                 let entry = String::from_utf8_lossy(entry);
-                let mut fields = entry.splitn(4, '\t');
+                let mut fields = entry.splitn(3, '\t');
                 let kind = match fields.next()? {
                     "d" => Kind::Folder,
                     "f" => Kind::File,
                     _ => Kind::Other,
                 };
                 let size = fields.next()?.parse().ok()?;
-                let modified = fields.next()?.split('.').next()?.parse().ok()?;
 
                 Some(Entry {
                     name: fields.next()?.to_owned(),
                     kind,
                     size,
-                    modified_at: Timestamp::from_second(modified).ok(),
                 })
             })
             .collect();
@@ -508,8 +504,7 @@ mod tests {
 
     #[test]
     fn a_listing_puts_folders_first_and_survives_odd_names() {
-        let folder =
-            Folder::parse(b"f\t12\t1790000000.5\tb.txt\0d\t4096\t1790000000.0\tz\0N\t3\t1.0\ta\tb\nc\0nonsense\0");
+        let folder = Folder::parse(b"f\t12\tb.txt\0d\t4096\tz\0N\t3\ta\tb\nc\0nonsense\0");
         let names: Vec<_> = folder
             .entries
             .iter()

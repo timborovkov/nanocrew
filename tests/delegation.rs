@@ -8,7 +8,7 @@ use app::ai::team::Team;
 use app::models::{ApprovalMode, Exchange, ExchangeStatus, Nano, Run, RunStatus, Skill, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{owner, space_of};
+use app::testing::{owner, settle_all, space_of};
 use laravel::ai::{Agent, Reply};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -39,26 +39,6 @@ async fn pair() -> laravel::Result<(User, Nano, Nano)> {
     let scout = named(&user, "Scout", true).await?;
 
     Ok((user, pip, scout))
-}
-
-async fn settle() -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        let busy = Run::query()
-            .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running]))
-            .exists()
-            .await?;
-        let nanos = Nano::query().get().await?;
-
-        if !busy && !nanos.iter().any(|nano| runner.is_active(nano.id)) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nanos never finished");
 }
 
 /// Wait until a nano's command is going.
@@ -113,7 +93,7 @@ async fn a_nano_asks_another_and_carries_on_with_the_answer(_app: Application) -
         .prevent_stray_prompts();
 
     runs::enqueue(&pip, owner(&pip).await?, Trigger::Message, "Find my hat").await?;
-    settle().await?;
+    settle_all().await?;
 
     assert_eq!(statuses().await?, [ExchangeStatus::Answered]);
     assert_eq!(last_text(&pip).await?, "It's in the attic.");
@@ -145,7 +125,7 @@ async fn a_nano_knows_that_a_mention_in_its_own_chat_is_another_nano(_app: Appli
         .expect("a group");
     let _fake = NanoAgent::fake().reply("Hi.").prevent_stray_prompts();
     runs::enqueue(&pip, owner(&pip).await?, Trigger::Message, "@Scout, look").await?;
-    settle().await?;
+    settle_all().await?;
 
     let mut run = Run::query().first_or_fail().await?;
     let mentions = "writes @ and one of those names";
@@ -169,7 +149,7 @@ async fn the_list_says_when_the_last_words_are_another_nanos(app: Application) -
         .prevent_stray_prompts();
 
     runs::enqueue(&pip, owner(&pip).await?, Trigger::Message, "Tidy up").await?;
-    settle().await?;
+    settle_all().await?;
 
     app.get("/")
         .acting_as(&user)
@@ -195,7 +175,7 @@ async fn an_answer_waits_until_the_nano_is_really_done(_app: Application) -> lar
         .prevent_stray_prompts();
 
     runs::enqueue(&pip, owner(&pip).await?, Trigger::Message, "Plan and price").await?;
-    settle().await?;
+    settle_all().await?;
 
     let exchanges = Exchange::query().order_by(Exchange::id.asc()).get().await?;
     assert_eq!(exchanges[0].answer.as_deref(), Some("The plan costs ten."));
@@ -218,7 +198,7 @@ async fn nanos_that_keep_asking_each_other_run_out(_app: Application) -> laravel
     }
 
     runs::enqueue(&pip, owner(&pip).await?, Trigger::Message, "Go").await?;
-    settle().await?;
+    settle_all().await?;
 
     let exchanges = Exchange::query().get().await?;
     assert!(exchanges.len() >= MAX_DEPTH as usize && exchanges.len() as u64 <= MAX_ASKS);
@@ -238,7 +218,7 @@ async fn one_request_can_only_ask_so_often(_app: Application) -> laravel::Result
         .reply_with(|_| "OK.".to_owned());
 
     runs::enqueue(&pip, owner(&pip).await?, Trigger::Message, "Go").await?;
-    settle().await?;
+    settle_all().await?;
 
     assert_eq!(Exchange::query().count().await?, MAX_ASKS);
     assert_eq!(Run::query().filter(Run::nano_id.eq(asker)).count().await?, MAX_ASKS + 1);
@@ -262,7 +242,7 @@ async fn only_the_owners_other_nanos_can_be_asked(_app: Application) -> laravel:
             .prevent_stray_prompts();
 
         runs::enqueue(&pip, owner(&pip).await?, Trigger::Message, "Ask").await?;
-        settle().await?;
+        settle_all().await?;
     }
 
     assert_eq!(Exchange::query().count().await?, 0);
@@ -283,7 +263,7 @@ async fn asking_a_trusted_nano_lends_no_freedom(app: Application) -> laravel::Re
         .prevent_stray_prompts();
 
     runs::enqueue(&pip, owner(&pip).await?, Trigger::Message, "List it").await?;
-    settle().await?;
+    settle_all().await?;
 
     assert_eq!(sandbox.commands(), Vec::<String>::new());
 
@@ -343,7 +323,7 @@ async fn trust_taken_away_later_counts_for_what_was_asked_before(app: Applicatio
         let loser = if loses == "Pip" { &mut pip } else { &mut scout };
         nano_choices::set_mode(loser, &user, Some(ApprovalMode::Ask)).await?;
         sandbox.finish_command();
-        settle().await?;
+        settle_all().await?;
 
         assert_eq!(
             chat(&rex).await?["cards"][0]["questions"][0]["arguments"]["command"],
@@ -356,7 +336,7 @@ async fn trust_taken_away_later_counts_for_what_was_asked_before(app: Applicatio
             .acting_as(&user)
             .await
             .assert_redirect();
-        settle().await?;
+        settle_all().await?;
     }
 
     Ok(())
@@ -374,10 +354,10 @@ async fn a_card_of_its_own_keeps_nobody_elses_work_off_a_nano(_app: Application)
         .prevent_stray_prompts();
 
     runs::enqueue(&rex, owner(&rex).await?, Trigger::Message, "Own work").await?;
-    settle().await?;
+    settle_all().await?;
     let card = chat(&rex).await?["cards"].clone();
     runs::enqueue(&pip, owner(&pip).await?, Trigger::Message, "Go").await?;
-    settle().await?;
+    settle_all().await?;
 
     assert_eq!(last_text(&pip).await?, "Rex helped.");
     assert_eq!(chat(&rex).await?["cards"], card);
@@ -402,7 +382,7 @@ async fn an_answer_goes_back_to_the_group_it_was_asked_from(_app: Application) -
     groups::post(&group, &user, "@Pip are we ready", &[])
         .await?
         .expect("sent");
-    settle().await?;
+    settle_all().await?;
 
     let chat = serde_json::to_value(group_chats::load(&group, &user).await?)?;
     let lines = chat["lines"].as_array().expect("lines");
@@ -442,7 +422,7 @@ async fn stop_ends_everything_the_request_set_off(app: Application) -> laravel::
         .acting_as(&user)
         .await
         .assert_redirect();
-    settle().await?;
+    settle_all().await?;
 
     assert!(sandbox.was_interrupted());
     assert_eq!(statuses().await?, [ExchangeStatus::Stopped, ExchangeStatus::Stopped]);
@@ -500,12 +480,12 @@ async fn the_asker_hears_when_a_nano_fails_or_goes_away(app: Application) -> lar
         .prevent_stray_prompts();
 
     runs::enqueue(&pip, owner(&pip).await?, Trigger::Message, "Look around").await?;
-    settle().await?;
+    settle_all().await?;
     app.post(format!("/nanos/{}/archive", rex.id))
         .acting_as(&user)
         .await
         .assert_redirect();
-    settle().await?;
+    settle_all().await?;
     assert!(fake.recorded()[2].text.contains("Rex was archived before it answered."));
     assert_eq!(last_text(&pip).await?, "Rex is gone.");
     drop(fake);
@@ -516,12 +496,12 @@ async fn the_asker_hears_when_a_nano_fails_or_goes_away(app: Application) -> lar
         .reply("Ada is gone.")
         .prevent_stray_prompts();
     runs::enqueue(&pip, owner(&pip).await?, Trigger::Message, "Again").await?;
-    settle().await?;
+    settle_all().await?;
     app.delete(format!("/nanos/{}", ada.id))
         .acting_as(&user)
         .await
         .assert_redirect();
-    settle().await?;
+    settle_all().await?;
     assert!(fake.recorded()[2].text.contains("Ada was deleted before it answered."));
     drop(fake);
 
@@ -530,7 +510,7 @@ async fn the_asker_hears_when_a_nano_fails_or_goes_away(app: Application) -> lar
         .script([asks(&scout, "Look"), Reply::text("Asked Scout.")])
         .prevent_stray_prompts();
     runs::enqueue(&pip, owner(&pip).await?, Trigger::Message, "Once more").await?;
-    settle().await?;
+    settle_all().await?;
 
     let last = Exchange::query().order_by(Exchange::id.desc()).first_or_fail().await?;
     assert_eq!(last.status, ExchangeStatus::Failed);
@@ -545,7 +525,7 @@ async fn the_asker_hears_when_a_nano_fails_or_goes_away(app: Application) -> lar
     // It stays there once Scout did something else...
     let _fake = NanoAgent::fake().reply("Fine.").prevent_stray_prompts();
     runs::enqueue(&scout, owner(&scout).await?, Trigger::Message, "How are you?").await?;
-    settle().await?;
+    settle_all().await?;
     assert!(chat(&scout).await?["error"].is_null());
 
     let shown = chat(&pip).await?;
@@ -569,12 +549,12 @@ async fn work_for_a_nano_that_went_away_ends(app: Application) -> laravel::Resul
         .prevent_stray_prompts();
 
     runs::enqueue(&pip, owner(&pip).await?, Trigger::Message, "Look around").await?;
-    settle().await?;
+    settle_all().await?;
     app.delete(format!("/nanos/{}", pip.id))
         .acting_as(&user)
         .await
         .assert_redirect();
-    settle().await?;
+    settle_all().await?;
 
     assert_eq!(statuses().await?, [ExchangeStatus::Stopped]);
     let asked = chat(&rex).await?;
@@ -594,7 +574,7 @@ async fn a_restart_leaves_nobody_waiting(app: Application) -> laravel::Result<()
         .reply("Scout found nothing.")
         .prevent_stray_prompts();
     runs::enqueue(&pip, owner(&pip).await?, Trigger::Message, "Go").await?;
-    settle().await?;
+    settle_all().await?;
     drop(fake);
 
     // As if the server had died while Scout worked on it, too often to try again...
@@ -613,7 +593,7 @@ async fn a_restart_leaves_nobody_waiting(app: Application) -> laravel::Result<()
 
     let fake = NanoAgent::fake().reply("Scout broke off.").prevent_stray_prompts();
     app.tick("recover-runs").await?;
-    settle().await?;
+    settle_all().await?;
 
     assert_eq!(statuses().await?, [ExchangeStatus::Failed]);
     assert_eq!(last_text(&pip).await?, "Scout broke off.");
@@ -668,12 +648,12 @@ async fn work_for_another_nano_only_uses_the_skills_of_who_does_it(app: Applicat
     update!(skill { all_nanos: false }).await?;
     skill.nanos().sync(&[pip.id]).await?;
     runs::enqueue(&pip, owner(&pip).await?, Trigger::Message, "Get me the report").await?;
-    settle().await?;
+    settle_all().await?;
     assert!(!chat(&scout).await?.to_string().contains("Read the notes."));
 
     skill.nanos().sync(&[scout.id]).await?;
     runs::enqueue(&pip, owner(&pip).await?, Trigger::Message, "And the next one").await?;
-    settle().await?;
+    settle_all().await?;
     let scouts = chat(&scout).await?;
     assert!(scouts.to_string().contains("Read the notes."));
 
@@ -704,7 +684,7 @@ async fn work_for_another_waits_while_the_owner_has_the_browser(app: Application
         .prevent_stray_prompts();
 
     runs::enqueue(&pip, owner(&pip).await?, Trigger::Message, "What do I have?").await?;
-    settle().await?;
+    settle_all().await?;
 
     // It reaches the owner with the name of the nano whose browser it is, and who wants it...
     let card = chat(&scout).await?["cards"][0].clone();
@@ -735,7 +715,7 @@ async fn work_for_another_waits_while_the_owner_has_the_browser(app: Application
 
     drop(control);
     runner.wake(scout.id)?;
-    settle().await?;
+    settle_all().await?;
     assert_eq!(statuses().await?, [ExchangeStatus::Answered]);
     assert_eq!(last_text(&pip).await?, "You have ten euros.");
 

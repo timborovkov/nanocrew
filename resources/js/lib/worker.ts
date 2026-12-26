@@ -98,14 +98,16 @@ function openHere(url: string): void {
     }
 }
 
+function subscribe(listener: () => void): () => void {
+    listeners.add(listener);
+
+    return () => listeners.delete(listener);
+}
+
 /** Where a notification goes, if that has to wait for them. */
 export function useHeld(): string | undefined {
     return useSyncExternalStore(
-        (listener) => {
-            listeners.add(listener);
-
-            return () => listeners.delete(listener);
-        },
+        subscribe,
         () => held,
         () => undefined,
     );

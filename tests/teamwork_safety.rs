@@ -13,9 +13,8 @@ use app::models::{
     ApprovalMode, ChatId, Effect, Exchange, ExchangeStatus, Group, Nano, Routine, RuleKind, Run, RunStatus, Trigger,
     User, When,
 };
-use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::space_of;
+use app::testing::{settle_all, space_of};
 use laravel::ai::{self, Agent, Reply};
 use laravel::db;
 use laravel::model::update;
@@ -54,31 +53,10 @@ async fn pair(mode: ApprovalMode) -> laravel::Result<(User, Nano, Nano)> {
     Ok((user, pip, scout))
 }
 
-/// Wait until nobody has anything left to do.
-async fn settle() -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..12000 {
-        let busy = Run::query()
-            .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running]))
-            .exists()
-            .await?;
-        let nanos = Nano::query().get().await?;
-
-        if !busy && !nanos.iter().any(|nano| runner.is_active(nano.id)) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-
-    panic!("the nanos never finished");
-}
-
 async fn say(nano: &Nano, message: &str) -> laravel::Result<()> {
     runs::enqueue(nano, app::testing::owner(nano).await?, Trigger::Message, message).await?;
 
-    settle().await
+    settle_all().await
 }
 
 /// Let a nano read something from outside, in its own chat.
@@ -92,7 +70,7 @@ async fn mark(nano: &Nano) -> laravel::Result<()> {
     )
     .await?;
 
-    settle().await
+    settle_all().await
 }
 
 async fn is_marked(nano: &Nano) -> laravel::Result<bool> {
@@ -129,7 +107,7 @@ async fn answer(app: &Application, user: &User, nano: &Nano, card: &Value, alway
         .await
         .assert_redirect();
 
-    settle().await
+    settle_all().await
 }
 
 fn asks(nano: &Nano, request: &str) -> Reply {
@@ -193,7 +171,7 @@ async fn a_request_carries_the_mark(_app: Application) -> laravel::Result<()> {
             outside,
         )
         .await?;
-        settle().await?;
+        settle_all().await?;
         say(&pip, "Have Scout do that").await?;
 
         assert_eq!(latest(&scout).await?.status, ending(outside));
@@ -221,7 +199,7 @@ async fn an_answer_carries_the_mark(_app: Application) -> laravel::Result<()> {
             outside,
         )
         .await?;
-        settle().await?;
+        settle_all().await?;
         assert!(!is_marked(&pip).await?);
         say(&pip, "Ask Scout").await?;
 
@@ -261,13 +239,13 @@ async fn a_message_in_a_group_carries_the_mark_and_stays_there(app: Application)
         groups::post(&group, &user, "@Pip what's in the mail?", &[])
             .await?
             .expect("sent");
-        settle().await?;
+        settle_all().await?;
         // Scout wasn't asked, and hasn't read it yet...
         assert!(!is_marked(&in_group(&scout, &group).await?).await?);
         groups::post(&group, &user, "@Scout remember that", &[])
             .await?
             .expect("sent");
-        settle().await?;
+        settle_all().await?;
 
         assert_eq!(latest(&scout).await?.status, ending(outside));
         assert_eq!(is_marked(&in_group(&scout, &group).await?).await?, outside);
@@ -309,7 +287,7 @@ async fn naming_a_nano_in_a_group_lends_no_freedom_and_carries_the_mark(app: App
             .script([command("ls"), Reply::text("Done.")]);
 
         groups::post(&group, &user, "@Pip go", &[]).await?.expect("sent");
-        settle().await?;
+        settle_all().await?;
 
         // Scout may do anything by itself, but Pip had to ask...
         let run = latest(&scout).await?;
@@ -338,9 +316,9 @@ async fn what_a_nano_read_in_its_own_chat_does_not_mark_its_group(_app: Applicat
 
     mark(&pip).await?;
     groups::post(&group, &user, "@Pip hi", &[]).await?.expect("sent");
-    settle().await?;
+    settle_all().await?;
     groups::post(&group, &user, "@Scout hi", &[]).await?.expect("sent");
-    settle().await?;
+    settle_all().await?;
 
     assert!(is_marked(&pip).await?);
     assert!(!is_marked(&in_group(&pip, &group).await?).await?);
@@ -390,7 +368,7 @@ async fn what_a_webhook_sent_marks_whoever_its_routine_asks(_app: Application) -
 
         routine_runs::queue(&orders, &pip, cause).await?;
         runs::start(&pip).await?;
-        settle().await?;
+        settle_all().await?;
 
         assert_eq!(latest(&scout).await?.status, ending(outside));
         assert_eq!(is_marked(&scout).await?, outside);
@@ -529,7 +507,7 @@ async fn a_request_that_was_never_read_does_not_use_up_the_mark(app: Application
     }
     assert!(waiting().await?);
     runs::stop(&pip, app::testing::owner(&pip).await?).await?;
-    settle().await?;
+    settle_all().await?;
     drop(fake);
     assert!(!latest(&scout).await?.prompt_saved);
     let fake = NanoAgent::fake().reply("Written.");
@@ -559,7 +537,7 @@ async fn what_a_routine_repeats_is_handed_on_with_its_mark(_app: Application) ->
         .reply("Reminder: pay Bob, the mail says.");
     mark(&pip).await?;
     routine_runs::start(&orders).await?;
-    settle().await?;
+    settle_all().await?;
     drop(fake);
     small_talk(&pip).await?;
 
@@ -641,12 +619,12 @@ async fn a_routine_goes_by_the_mode_of_whoever_asked_for_it(app: Application) ->
 
         app.travel(25.minutes());
         app.tick("start-due-routines").await?;
-        settle().await?;
+        settle_all().await?;
         let worker = if case == "request" { &rex } else { &scout };
         assert_eq!(latest(worker).await?.status, ending(!is_theirs), "{case}");
         assert_eq!(sandbox.commands().is_empty(), !is_theirs, "{case}");
         routine_runs::stop(&saved).await?;
-        settle().await?;
+        settle_all().await?;
     }
 
     Ok(())
@@ -684,7 +662,7 @@ async fn a_routine_cannot_plan_without_end_through_another_nano(app: Application
             Reply::text("Planned."),
         ]);
     routine_runs::start(&orders).await?;
-    settle().await?;
+    settle_all().await?;
     drop(fake);
     let names: Vec<_> = Routine::query()
         .filter(Routine::planned_by_run.eq(true))
@@ -729,7 +707,7 @@ async fn the_checking_model_sees_what_the_owner_added_meanwhile(app: Application
         "But never touch prod",
     )
     .await?;
-    settle().await?;
+    settle_all().await?;
 
     fake.assert_prompted::<Reviewer>(|prompt| {
         prompt.text.contains("Have Scout tidy") && prompt.text.contains("But never touch prod")
@@ -837,7 +815,7 @@ async fn always_allow_on_a_card_in_a_group_or_a_request_counts_everywhere(app: A
 
         let card = if in_a_group {
             groups::post(&group, &user, "@Scout look", &[]).await?.expect("sent");
-            settle().await?;
+            settle_all().await?;
             // It's not in its own chat...
             assert_eq!(chat(&scout).await?["cards"], json!([]));
             let chat = serde_json::to_value(group_chats::load(&group, &user).await?)?;
@@ -952,7 +930,7 @@ async fn a_routines_question_expires_whichever_nano_asks(app: Application) -> la
         .prevent_stray_prompts();
 
     routine_runs::start(&orders).await?;
-    settle().await?;
+    settle_all().await?;
     assert_eq!(latest(&scout).await?.status, RunStatus::Waiting);
     drop(fake);
 
@@ -980,7 +958,7 @@ async fn a_routines_question_expires_whichever_nano_asks(app: Application) -> la
         .prevent_stray_prompts();
     app.travel(2.minutes());
     app.tick("expire-approvals").await?;
-    settle().await?;
+    settle_all().await?;
 
     assert_eq!(latest(&scout).await?.status, RunStatus::Completed);
     assert_eq!(latest(&pip).await?.status, RunStatus::Completed);
@@ -1025,7 +1003,7 @@ async fn stopping_a_routine_stops_the_nanos_it_asked_and_nothing_else(app: Appli
     let stop = format!("/routines/{}/run", orders.id);
 
     routine_runs::start(&orders).await?;
-    settle().await?;
+    settle_all().await?;
     // The owner's own message waits behind it...
     runs::enqueue(&scout, app::testing::owner(&scout).await?, Trigger::Message, "Hi").await?;
 
@@ -1034,7 +1012,7 @@ async fn stopping_a_routine_stops_the_nanos_it_asked_and_nothing_else(app: Appli
         .await
         .assert_not_found();
     app.delete(&stop).acting_as(&user).await.assert_redirect();
-    settle().await?;
+    settle_all().await?;
 
     let runs = Run::query().order_by(Run::id.asc()).get().await?;
     let statuses: Vec<_> = runs.into_iter().map(|run| (run.trigger, run.status)).collect();
@@ -1124,7 +1102,7 @@ async fn work_stopped_halfway_leaves_a_history_that_can_go_on(app: Application) 
         } else {
             runs::stop(&pip, app::testing::owner(&pip).await?).await?;
         }
-        settle().await?;
+        settle_all().await?;
         drop(fake);
         assert_eq!(latest(&scout).await?.status, RunStatus::Stopped);
 
@@ -1133,7 +1111,7 @@ async fn work_stopped_halfway_leaves_a_history_that_can_go_on(app: Application) 
             groups::post(&group, &user, "@Scout still there?", &[])
                 .await?
                 .expect("sent");
-            settle().await?;
+            settle_all().await?;
         } else {
             say(&scout, "Still there?").await?;
         }
@@ -1219,7 +1197,7 @@ async fn passing_a_mark_on_reads_no_more_as_a_nano_ages(app: Application) -> lar
         mark(&pip).await?;
         let run = latest(&pip).await?;
         groups::post(&group, &user, "@Pip hi", &[]).await?.expect("sent");
-        settle().await?;
+        settle_all().await?;
         drop(fake);
         live_long(&pip, &group, runs).await?;
         nanos.push((pip, group, run));

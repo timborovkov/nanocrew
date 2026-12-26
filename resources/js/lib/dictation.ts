@@ -108,16 +108,14 @@ export function currentDictation(): Dictation | undefined {
     return dictation;
 }
 
-export function useDictation(): Dictation | undefined {
-    return useSyncExternalStore(
-        (listener) => {
-            listeners.add(listener);
+function subscribe(listener: () => void): () => void {
+    listeners.add(listener);
 
-            return () => listeners.delete(listener);
-        },
-        currentDictation,
-        () => undefined,
-    );
+    return () => listeners.delete(listener);
+}
+
+export function useDictation(): Dictation | undefined {
+    return useSyncExternalStore(subscribe, currentDictation, () => undefined);
 }
 
 /** Whether someone is speaking, or their words are on their way. */

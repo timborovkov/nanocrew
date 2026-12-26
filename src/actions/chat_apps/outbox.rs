@@ -82,7 +82,7 @@ async fn deliver(app: &ChatApp, api: &Api, mut message: ChatOutgoing, now: Times
         Ok(()) => {
             message.delete().await?;
 
-            // Slack says on its line whether all is well. Here, only this does...
+            // Socket apps and SMS polling clear their own problem; webhook apps only learn here...
             if matches!(app.kind, ChatKind::Whatsapp | ChatKind::Teams) && app.problem.is_some() {
                 setup::note(app.kind, None).await?;
             }

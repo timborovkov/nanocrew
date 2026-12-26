@@ -1,32 +1,15 @@
 //! The page with everything that waits for someone's OK.
 
-use std::time::Duration;
-
 use app::actions::nanos::open_conversation;
 use app::actions::{groups, members, runs};
 use app::ai::NanoAgent;
 use app::models::{Nano, SpaceMember, Trigger, User};
-use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{join, space_of};
+use app::testing::{join, settle, space_of};
 use laravel::ai::{Agent, Reply};
 use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("it never ended");
-}
 
 async fn nano(user: &User, name: &str) -> laravel::Result<Nano> {
     let mut nano = Nano::factory().of(user).create().await?;

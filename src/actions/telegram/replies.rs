@@ -108,7 +108,7 @@ async fn send_pages(account: &TelegramAccount, nano: &Nano, pages: &[Page]) -> l
 }
 
 /// Say who's talking, if that isn't who they picked.
-pub fn headed(account: &TelegramAccount, nano: &Nano, text: Rich) -> Rich {
+fn headed(account: &TelegramAccount, nano: &Nano, text: Rich) -> Rich {
     if account.nano_id == Some(nano.id) {
         return text;
     }

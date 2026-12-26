@@ -1,14 +1,13 @@
-import { router, useForm } from '@inertiajs/react';
+import { useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
-import ConfirmButton from '@/components/ConfirmButton';
 import { SecretField } from '@/components/connections/SecretFields';
+import SetupButtons from '@/components/messaging/SetupButtons';
 import TextField from '@/components/messaging/TextField';
 import type { Mailbox } from '@/components/messaging/types';
 import SwitchField from '@/components/SwitchField';
-import { Button } from '@/components/ui/button';
-import { ifOffline, inBackground } from '@/lib/saves';
+import { ifOffline } from '@/lib/saves';
 
 const URL = '/settings/messaging/mailbox';
 
@@ -156,33 +155,18 @@ export default function EmailMailbox({ mailbox }: { mailbox: Mailbox | null }) {
                     checked={data.at_home}
                     onChange={(at_home) => setData('at_home', at_home)}
                 />
-                <div className="flex flex-wrap gap-2">
-                    <Button
-                        type="submit"
-                        variant={mailbox ? 'outline' : 'default'}
-                        disabled={processing}
-                    >
-                        {processing ? 'Signing in…' : 'Save'}
-                    </Button>
-                    {mailbox && (
-                        <ConfirmButton
-                            label="Remove mailbox"
-                            title="Remove this mailbox?"
-                            action="Remove mailbox"
-                            disabled={processing}
-                            onConfirm={() =>
-                                router.delete(URL, {
-                                    ...inBackground,
-                                    ...ifOffline(setOffline),
-                                    onStart: () => setOffline(undefined),
-                                })
-                            }
-                        >
-                            Nobody on this install can write to their nanos by email any more. The
-                            mails stay at your provider.
-                        </ConfirmButton>
-                    )}
-                </div>
+                <SetupButtons
+                    url={URL}
+                    isSetUp={mailbox !== null}
+                    processing={processing}
+                    save={processing ? 'Signing in…' : 'Save'}
+                    remove="Remove mailbox"
+                    question="Remove this mailbox?"
+                    onProblem={setOffline}
+                >
+                    Nobody on this install can write to their nanos by email any more. The mails
+                    stay at your provider.
+                </SetupButtons>
             </form>
         </>
     );

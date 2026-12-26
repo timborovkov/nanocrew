@@ -1013,19 +1013,6 @@ impl Transcript {
     /// Answer tool calls cut off by a crash or restart, because providers reject a history that
     /// has a call without a result. One that never began may have been waiting for a yes.
     pub async fn settle_interrupted_calls(&mut self, nano: &Nano) -> laravel::Result<()> {
-        self.settle(
-            nano,
-            |call, began| if began { interrupted(call) } else { declined(call) },
-        )
-        .await
-    }
-
-    /// Answer the calls waiting for the owner, who won't answer them any more.
-    pub async fn decline_pending_calls(&mut self, nano: &Nano) -> laravel::Result<()> {
-        self.settle(nano, |call, _| declined(call)).await
-    }
-
-    async fn settle(&mut self, nano: &Nano, answer: fn(ToolCall, bool) -> ToolResult) -> laravel::Result<()> {
         // One result would count for every call with the same ID...
         self.repair_call_ids().await?;
 
@@ -1041,7 +1028,7 @@ impl Transcript {
             .into_iter()
             .map(|call| {
                 let began = calls.started.as_ref().is_none_or(|started| started.contains(&call.id));
-                answer(call, began)
+                if began { interrupted(call) } else { declined(call) }
             })
             .collect();
 
