@@ -1,5 +1,5 @@
-import { router, usePage } from '@inertiajs/react';
-import { useState } from 'react';
+import { usePage } from '@inertiajs/react';
+import { ArrowLeftIcon } from 'lucide-react';
 import type { FormEvent } from 'react';
 
 import AppLogo from '@/components/connections/AppLogo';
@@ -8,6 +8,7 @@ import ComposioSetting from '@/components/connections/ComposioSetting';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import type { ManagedSearch } from '@/lib/use-managed-search';
 import type { Composio, ManagedApp, ManagedFound, ManagedPick } from '@/lib/composio';
 import { toolCount } from '@/lib/connections';
 import { reveal } from '@/lib/reveal';
@@ -17,52 +18,50 @@ interface Props {
     composio: Composio;
     /** What Composio has, once someone asked. */
     found?: ManagedFound;
+    search: ManagedSearch;
     onPick: (pick: ManagedPick) => void;
+    onClose: () => void;
 }
 
-/** The apps someone can connect through Composio. While that's off, only whoever can turn it on sees it. */
-export default function ManagedApps({ composio, found, onPick }: Props) {
+/** The apps someone can connect through Composio, and what whoever runs the server can change about it. */
+export default function ManagedApps({ composio, found, search, onPick, onClose }: Props) {
     const { runsInstall } = usePage<SharedProps>().props;
 
-    if (!composio.on && !runsInstall) {
-        return null;
-    }
-
     return (
-        <section aria-labelledby="more-apps" className="mt-10 space-y-3">
-            <h3 id="more-apps" className="text-body-lg font-medium">
-                More apps through Composio
-            </h3>
+        <section aria-labelledby="composio" className="space-y-3">
+            <Button variant="ghost" className="-ml-2.5" onClick={onClose}>
+                <ArrowLeftIcon />
+                All apps
+            </Button>
+            <div className="flex items-center gap-3">
+                <AppLogo app="composio" name="Composio" className="size-10" />
+                <h3 id="composio" className="text-body-lg font-medium">
+                    Apps through Composio
+                </h3>
+            </div>
             <p className="text-body-sm">
                 {composio.on
                     ? 'Hundreds of apps, each with a click and a sign-in.'
                     : 'Off. With a key from Composio, connecting hundreds more apps only takes a click and a sign-in, and nobody has to register one.'}
             </p>
             <ComposioNotice />
-            {composio.on && <Finder found={found} onPick={onPick} />}
+            {composio.on && <Finder found={found} search={search} onPick={onPick} />}
             {runsInstall && <ComposioSetting composio={composio} />}
         </section>
     );
 }
 
-function Finder({ found, onPick }: Pick<Props, 'found' | 'onPick'>) {
-    const [words, setWords] = useState('');
-    const [searching, setSearching] = useState(false);
+function Finder({ found, search, onPick }: Pick<Props, 'found' | 'search' | 'onPick'>) {
+    const { words, setWords, searching, look } = search;
 
-    function search(event: FormEvent) {
+    function submit(event: FormEvent) {
         event.preventDefault();
-        router.reload({
-            only: ['managed'],
-            data: { managed: words.trim() },
-            preserveUrl: true,
-            onStart: () => setSearching(true),
-            onFinish: () => setSearching(false),
-        });
+        look(words);
     }
 
     return (
         <>
-            <form onSubmit={search} className="flex gap-2">
+            <form onSubmit={submit} className="flex gap-2">
                 <Input
                     type="search"
                     aria-label="Search Composio’s apps"
@@ -114,7 +113,7 @@ function Row({ app, onPick }: { app: ManagedApp; onPick: () => void }) {
 
     return (
         <li className="flex items-center gap-3 p-3">
-            <AppLogo name={name} className="size-10" />
+            <AppLogo app={app.id} name={name} className="size-10" />
             <div className="min-w-0 flex-1 wrap-anywhere">
                 <p className="text-body font-medium">{name}</p>
                 <p className="line-clamp-2 text-body-sm text-muted-foreground">
