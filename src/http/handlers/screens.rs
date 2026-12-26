@@ -24,22 +24,22 @@ const IDLE_FOR: Duration = Duration::from_mins(15);
 const GOES_OFF_WITHIN: Duration = Duration::from_secs(1);
 /// The nano waits for whoever had control as long as that's asked.
 const SAYS_WHETHER_ON_WITHIN: Duration = Duration::from_secs(5);
-const PING_EVERY: Duration = Duration::from_secs(20);
+pub(super) const PING_EVERY: Duration = Duration::from_secs(20);
 /// How long to wait for someone who doesn't answer, like a laptop that was closed.
-const GONE_AFTER: Duration = Duration::from_mins(1);
+pub(super) const GONE_AFTER: Duration = Duration::from_mins(1);
 
 /// Why it ended, for `resources/js/lib/screen.ts`.
-const ENDED: u16 = 1000;
-const REFUSED: u16 = 4000;
-const PAUSED: u16 = 4001;
+pub(super) const ENDED: u16 = 1000;
+pub(super) const REFUSED: u16 = 4000;
+pub(super) const PAUSED: u16 = 4001;
 const EXPOSED: u16 = 4002;
 const NOT_OPEN: u16 = 4003;
 /// The connection ended, and the computer is still on, as far as anyone can tell. A program on the desktop
 /// can do that to everyone there.
-const LOST: u16 = 4004;
+pub(super) const LOST: u16 = 4004;
 
 /// Browsers take no more than this in the reason for closing.
-const MAX_REASON_BYTES: usize = 123;
+pub(super) const MAX_REASON_BYTES: usize = 123;
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 /// Someone who only watches has nothing to paste.
 const MAX_WATCHERS_MESSAGE_BYTES: usize = 16 * 1024;
@@ -304,15 +304,7 @@ async fn relay(socket: &mut WebSocket, nano: &Nano, sandbox: &Sandbox, purpose: 
                         return Ok(ENDED);
                     }
                 }
-                None => {
-                    // A computer that's going off ends its screen first, and still counts as on then...
-                    sleep(GOES_OFF_WITHIN).await;
-
-                    return Ok(match timeout(SAYS_WHETHER_ON_WITHIN, sandbox.is_running(&nano.sandbox)).await {
-                        Ok(Ok(false)) => ENDED,
-                        _ => LOST,
-                    });
-                }
+                None => return Ok(why_it_stopped(sandbox, &nano.sandbox).await),
             },
             received = socket.recv() => {
                 heard = Instant::now();
@@ -347,8 +339,19 @@ async fn relay(socket: &mut WebSocket, nano: &Nano, sandbox: &Sandbox, purpose: 
     }
 }
 
+/// What to close a connection with that the computer ended.
+pub(super) async fn why_it_stopped(sandbox: &Sandbox, name: &str) -> u16 {
+    // One that's going off ends its programs first, and still counts as on then...
+    sleep(GOES_OFF_WITHIN).await;
+
+    match timeout(SAYS_WHETHER_ON_WITHIN, sandbox.is_running(name)).await {
+        Ok(Ok(false)) => ENDED,
+        _ => LOST,
+    }
+}
+
 /// Send something, unless nobody takes it.
-async fn reaches(socket: &mut WebSocket, message: Message) -> bool {
+pub(super) async fn reaches(socket: &mut WebSocket, message: Message) -> bool {
     matches!(timeout(GONE_AFTER, socket.send(message)).await, Ok(Ok(())))
 }
 

@@ -19,7 +19,8 @@ use crate::http::handlers::{
     sessions, settings, setups, shared_memories, shares, skill_imports, skill_settings, skill_updates, skill_vouches,
     skills, space_invites, space_members, spaces, spending_limits, sso_accounts, sso_confirmations, sso_logins,
     sso_settings, starter_skills, stops, subagent_stops, tailnets, task_comments, task_moves, tasks, telegram_accounts,
-    telegram_bots, telegram_codes, timezones, uploads, usage, voice_settings, vouches, waiting_mails, watches, welcome,
+    telegram_bots, telegram_codes, terminals, timezones, uploads, usage, voice_settings, vouches, waiting_mails,
+    watches, welcome,
 };
 use crate::http::middleware::{
     limit_challenges, limit_confirmations, limit_pictures, limit_visits, refuse_nanos_browser,
@@ -152,6 +153,7 @@ pub fn routes(route: &mut Router) {
             .middleware(Timeout::after(2.minutes()));
         route.get("/nanos/{nano}/files/image", images::show);
         route.get("/nanos/{nano}/screen", screens::show);
+        route.get("/nanos/{nano}/terminal", terminals::show);
         route.get("/nanos/{nano}/talk", live_voice::talk);
         route.get("/nanos/{nano}/screenshots/{screenshot}", screenshots::show);
         route.post("/nanos/{nano}/archive", archives::store);
