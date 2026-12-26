@@ -409,6 +409,16 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - It doesn't hold the nano back, and has no `NANOCREW_RUN`, so stopping a run leaves it alone. Whatever stops the whole computer ends it.
 - Only typing keeps one open. What a program says doesn't, or it would keep a machine on that costs money.
 
+### The coding computer
+
+- Coding agents such as Claude Code run on a `CodingComputer`, one for each person, never on a nano's. `actions::coding` has all of it, and `coding::computer_of` only ever takes the person it's for.
+- No nano gets a shell or a file there, or its name: the sign-in is in its home folder, where every command could read it.
+- People sign in with the agent's own program, in a terminal. Never take a password, code or token for one ourselves, never read its files, and never save or log what that terminal shows. We only ask the program whether it's signed in.
+- Its terminal is always for whoever asks (`coding_terminals`), so its address has no ID. It says whether to sign in, and never which command.
+- It's a computer without a nano. Whatever goes through all computers has to know that, such as `remove_leftover_computers`, `places::left_in` and `backups`.
+- A restored database only keeps those this install already has. A copy would otherwise get into the original's, with the sign-in on it.
+- A computer in another place starts empty, so a switch sets `signed_in` back.
+
 ### The keychain
 
 - A `SavedLogin` is one person's, never the space's. `keychain::usable` is the one place that says which ones a nano can use, and only for the person it works for.

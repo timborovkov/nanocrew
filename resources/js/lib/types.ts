@@ -197,7 +197,7 @@ export interface PlaceCard {
     computers: number;
     /** How many nanos' files from here were brought over, unless nanos use these computers now. */
     files: FilesProgress | null;
-    /** How many of those belong to other people's nanos. */
+    /** How many of those belong to other people. */
     others: number;
 }
 

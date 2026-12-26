@@ -366,12 +366,14 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
     uploads::remove_all(nano_id).await
 }
 
-/// Remove computers that belong to no nano, like what `retire` couldn't. Otherwise the files stay for
+/// Remove computers that belong to nobody any more, like what `retire` couldn't. Otherwise the files stay for
 /// good, and elsewhere a machine does too.
 pub async fn remove_leftover_computers(sandbox: Inject<Sandbox>) -> laravel::Result<()> {
-    let leftovers = db::query!("SELECT * FROM computers WHERE sandbox NOT IN (SELECT sandbox FROM nanos)")
-        .select_as::<Computer>()
-        .await?;
+    let leftovers = db::query!(
+        "SELECT * FROM computers WHERE sandbox NOT IN (SELECT sandbox FROM nanos UNION SELECT sandbox FROM coding_computers)"
+    )
+    .select_as::<Computer>()
+    .await?;
     let names: BTreeSet<String> = leftovers.into_iter().map(|computer| computer.sandbox).collect();
 
     for name in names {
