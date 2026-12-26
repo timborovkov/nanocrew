@@ -408,6 +408,14 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - It's a computer without a nano. Whatever goes through all computers has to know that, such as `remove_leftover_computers`, `places::left_in` and `backups`.
 - A restored database only keeps those this install already has. A copy would otherwise get into the original's, with the sign-in on it.
 - A computer in another place starts empty, so a switch sets `signed_in` back.
+- A nano only hands work over with `start_coding` and `continue_coding`, by the name of a `CodingWorkplace`. `workplaces::usable` is the one place that says which ones it can use, and only for the person it works for. The repository and branch come from the workplace, never from the nano.
+- Whether that asks is up to the workplace (`Reach::Codes`), in every mode, and no rule allows it for all.
+- What runs there is the fixed script in `actions::coding_sessions`, with everything else as quoted arguments. Claude Code gets no MCP servers and none of its account's apps.
+- What Claude Code said is outside content, and a session belongs to its person and nano. Whatever ends a nano's work ends its sessions too (`coding_sessions::stopped` and `stopped_all`).
+- What a card shows of a workplace is what a yes is for (`Reviewed::workplace`), and a session keeps the repository it began with.
+- Everything one turn does there carries the session's `mark`, and `halt` ends all of that, also what was only about to begin. So use that, never only the command.
+- `MAX_PER_MESSAGE` counts since the owner's last message, not for a chain, because each turn of a goal has a chain of its own. Otherwise a nano and Claude Code could keep each other going for good.
+- How a session went is only for its person. `coding_sessions::without` keeps it from others' models.
 
 ### The keychain
 
