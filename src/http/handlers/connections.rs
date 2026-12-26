@@ -38,6 +38,8 @@ pub struct NewConnection {
     /// The nanos that may use it. Leave out for all of them.
     #[validate(max_items(1000))]
     pub nano_ids: Option<Vec<u64>>,
+    /// For GitHub, whether `git` and `gh` on their computers use the token too.
+    pub on_computers: Option<bool>,
 }
 
 #[laravel::input]
@@ -48,6 +50,7 @@ pub struct EditConnection {
     pub all_nanos: Sometimes<bool>,
     #[validate(max_items(1000))]
     pub nano_ids: Sometimes<Vec<u64>>,
+    pub on_computers: Sometimes<bool>,
 }
 
 #[laravel::query]
@@ -132,6 +135,7 @@ pub async fn store(
         header_name,
         secret,
         nano_ids: input.nano_ids,
+        on_computers: input.on_computers.unwrap_or_default(),
     };
     let server = connections::add(&user, &Login::of(&session), new, Ok(&line)).await?;
 
@@ -221,6 +225,10 @@ pub async fn update(
     if let Some(all_nanos) = input.all_nanos.present() {
         let nano_ids = input.nano_ids.present().map(Vec::as_slice).unwrap_or_default();
         connections::share(&mcp_server, &Login::of(&session), *all_nanos, nano_ids).await?;
+    }
+
+    if let Some(on_computers) = input.on_computers.present() {
+        connections::use_on_computers(&mcp_server, &Login::of(&session), *on_computers).await?;
     }
 
     Ok(redirect!(show, &mcp_server))

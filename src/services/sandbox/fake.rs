@@ -39,6 +39,7 @@ pub struct Fake {
     printed: Mutex<Option<String>>,
     pub browser: bool,
     commands: Mutex<Vec<String>>,
+    github_tokens: Mutex<Vec<Option<String>>>,
     files: Mutex<BTreeMap<String, Vec<u8>>>,
     running: AtomicBool,
     interrupted: AtomicBool,
@@ -91,8 +92,9 @@ impl Fake {
         }
     }
 
-    pub async fn run(&self, command: &str) -> laravel::Result<CommandOutput> {
+    pub async fn run(&self, command: &str, github: Option<&str>) -> laravel::Result<CommandOutput> {
         lock(&self.commands).push(command.to_owned());
+        lock(&self.github_tokens).push(github.map(str::to_owned));
 
         if self.goes_on.load(Ordering::Relaxed) {
             return Ok(going_on());
@@ -315,6 +317,10 @@ impl Fake {
 
     pub fn browser_moved_at(&self) -> Option<Timestamp> {
         *lock(&self.browser_moved_at)
+    }
+
+    pub fn github_tokens(&self) -> Vec<Option<String>> {
+        lock(&self.github_tokens).clone()
     }
 
     pub fn commands(&self) -> Vec<String> {

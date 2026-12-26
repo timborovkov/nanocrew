@@ -2,6 +2,7 @@ import { useForm, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
+import GitHubPermissions from '@/components/connections/GitHubPermissions';
 import NanoChoice from '@/components/connections/NanoChoice';
 import { ClientFields } from '@/components/connections/SecretFields';
 import RegisterApp from '@/components/connections/RegisterApp';
@@ -9,11 +10,12 @@ import WayInFields from '@/components/connections/WayInFields';
 import Choice from '@/components/Choice';
 import Field from '@/components/Field';
 import Problem from '@/components/Problem';
+import SwitchField from '@/components/SwitchField';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { SIGN_IN_OPTIONS } from '@/lib/connections';
+import { GIT_HINT, SIGN_IN_OPTIONS } from '@/lib/connections';
 import type { Access, App, Preset } from '@/lib/connections';
 import type { Registrar } from '@/lib/registrars';
 import type { Pickable } from '@/lib/types';
@@ -108,24 +110,16 @@ function Connect({ preset, registrar, redirectAddress, access, onClose }: Props)
             ) : (
                 <WayInFields
                     signIn={form.data.sign_in}
+                    onComputers={form.data.on_computers}
                     header_name={form.data.header_name}
                     secret={form.data.secret}
                     errors={form.errors}
                     onChange={(field, value) => form.setData(field, value)}
                 />
             )}
-            {app?.token_page && <TokenPage page={app.token_page} />}
-            {app?.read_only && (
-                <Label className="items-start gap-3 text-body font-normal">
-                    <Checkbox checked={onlyRead} onCheckedChange={setOnlyRead} />
-                    <span>
-                        Only read
-                        <span className="block text-body-sm text-muted-foreground">
-                            Turn this off to also get the tools that change things.
-                        </span>
-                    </span>
-                </Label>
-            )}
+            {app && <TokenHelp app={app} />}
+            {app?.read_only && <OnlyRead app={app} checked={onlyRead} onChange={setOnlyRead} />}
+            <GitSwitch form={form} app={app} />
             <WhoMayUse form={form} />
             {app && <Problem text={form.errors.address ?? form.errors.sign_in} />}
             <div className="flex gap-2">
@@ -149,6 +143,7 @@ function useServerForm(preset: Preset, access: Access) {
         secret: '',
         client_id: '',
         client_secret: '',
+        on_computers: false,
         ...access,
     });
 }
@@ -281,6 +276,46 @@ function OwnPage({ form, app, registrar, redirectAddress }: OwnPageProps) {
             )}
         </>
     );
+}
+
+interface OnlyReadProps {
+    app: App;
+    checked: boolean;
+    onChange: (checked: boolean) => void;
+}
+
+function OnlyRead({ app, checked, onChange }: OnlyReadProps) {
+    return (
+        <Label className="items-start gap-3 text-body font-normal">
+            <Checkbox checked={checked} onCheckedChange={onChange} />
+            <span>
+                Only read
+                <span className="block text-body-sm text-muted-foreground">
+                    Turn this off to also get the tools that change things.
+                    {app.id === 'github' && ' It doesn’t limit git and gh, only the token does.'}
+                </span>
+            </span>
+        </Label>
+    );
+}
+
+function GitSwitch({ form: { data, setData }, app }: { form: ServerFormState; app?: App }) {
+    return app?.id === 'github' ? (
+        <SwitchField
+            label="Sign in git and gh with this token too"
+            hint={GIT_HINT}
+            checked={data.on_computers}
+            onChange={(checked) => setData('on_computers', checked)}
+        />
+    ) : null;
+}
+
+function TokenHelp({ app }: { app: App }) {
+    if (app.id === 'github') {
+        return <GitHubPermissions />;
+    }
+
+    return app.token_page && <TokenPage page={app.token_page} />;
 }
 
 function TokenPage({ page }: { page: string }) {

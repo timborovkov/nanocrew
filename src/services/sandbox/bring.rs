@@ -358,7 +358,7 @@ mod tests {
         for (name, command) in names.iter().zip(commands) {
             start(docker, name).await?;
             assert_eq!(
-                docker.execute(name, command, None, None).await?.exit_code,
+                docker.execute(name, command, None, None, None).await?.exit_code,
                 Some(0),
                 "{command}"
             );
@@ -411,13 +411,13 @@ mod tests {
         docker.kill(&names[0]).await?;
         let brought = bring((&docker, &names[0]), (&docker, &names[1]), FOLDER, MAX_BYTES).await;
         let was_started = docker.is_running(&names[0]).await?;
-        let after = docker.execute(&names[1], list, None, None).await?;
+        let after = docker.execute(&names[1], list, None, None, None).await?;
         start(&docker, &names[0]).await?;
         // Its owner may write to a folder that was closed...
         docker
-            .execute(&names[0], "rm .nanocrew-left; chmod u+w closed", None, None)
+            .execute(&names[0], "rm .nanocrew-left; chmod u+w closed", None, None, None)
             .await?;
-        let before = docker.execute(&names[0], list, None, None).await?;
+        let before = docker.execute(&names[0], list, None, None, None).await?;
         remove(&docker, &names).await?;
 
         assert_eq!(brought?, (Brought::Files, None));
@@ -436,16 +436,22 @@ mod tests {
         let [root, nano, last] = &names;
         start(&before, root).await?;
         before
-            .execute(root, "mkdir -m 700 a; echo one > a/b; mkdir -m 555 closed", None, None)
+            .execute(
+                root,
+                "mkdir -m 700 a; echo one > a/b; mkdir -m 555 closed",
+                None,
+                None,
+                None,
+            )
             .await?;
         start(&apart, nano).await?;
         start(&before, last).await?;
 
         let there = bring((&before, root), (&apart, nano), FOLDER, MAX_BYTES).await;
         let look = "stat -c %U a a/b closed; echo two >> a/b && chmod u+w closed && cat a/b; id -un";
-        let as_nano = apart.execute(nano, look, None, None).await?;
+        let as_nano = apart.execute(nano, look, None, None, None).await?;
         let back = bring((&apart, nano), (&before, last), FOLDER, MAX_BYTES).await;
-        let as_root = before.execute(last, look, None, None).await?;
+        let as_root = before.execute(last, look, None, None, None).await?;
         remove(&before, &names).await?;
 
         assert_eq!(there?, (Brought::Files, None));
@@ -469,6 +475,7 @@ mod tests {
             .execute(
                 new.1,
                 "cat a files-from-railway/a files-from-railway-2/b; ls -A",
+                None,
                 None,
                 None,
             )
@@ -501,11 +508,11 @@ mod tests {
         let (old, new) = ((&docker, names[0].as_str()), (&docker, names[1].as_str()));
 
         let too_big = bring(old, new, FOLDER, 8 * 1024 * 1024).await;
-        let left = docker.execute(new.1, "ls -A", None, None).await?;
+        let left = docker.execute(new.1, "ls -A", None, None, None).await?;
         // Its own tar can't be trusted to say anything true, or be there at all...
-        docker.execute(new.1, "rm /usr/bin/tar", None, None).await?;
+        docker.execute(new.1, "rm /usr/bin/tar", None, None, None).await?;
         let no_tar = bring(old, new, FOLDER, MAX_BYTES).await;
-        let left_again = docker.execute(new.1, "ls -A", None, None).await?;
+        let left_again = docker.execute(new.1, "ls -A", None, None, None).await?;
         let gone = bring((&docker, "nanocrew-test-none"), new, FOLDER, MAX_BYTES).await;
         remove(&docker, &names).await?;
 
@@ -529,11 +536,11 @@ mod tests {
 
         let brought = bring((&docker, &names[0]), (&docker, &names[1]), FOLDER, MAX_BYTES).await;
         let was_started = docker.is_running(&names[0]).await?;
-        let found = docker.execute(&names[1], "cat a", None, None).await?;
+        let found = docker.execute(&names[1], "cat a", None, None, None).await?;
         let nothing = bring((&docker, &empty[0]), (&docker, &empty[1]), FOLDER, MAX_BYTES).await;
         // Its nano can go on with it, if computers move back...
         start(&docker, &names[0]).await?;
-        let kept = docker.execute(&names[0], "cat a", None, None).await?;
+        let kept = docker.execute(&names[0], "cat a", None, None, None).await?;
         remove(&docker, &names).await?;
         remove(&docker, &empty).await?;
 
@@ -553,7 +560,7 @@ mod tests {
 
         let brought = bring((&docker, &names[0]), (&docker, &names[1]), FOLDER, MAX_BYTES).await;
         let found = docker
-            .execute(&names[1], "ls -A; ls files-from-railway | wc -l", None, None)
+            .execute(&names[1], "ls -A; ls files-from-railway | wc -l", None, None, None)
             .await?;
         remove(&docker, &names).await?;
 
@@ -591,6 +598,7 @@ mod tests {
                 "real-ls -A; cat b files-from-railway/b; real-ls files-from-railway",
                 None,
                 None,
+                None,
             )
             .await?;
         docker.remove(&name).await?;
@@ -618,7 +626,7 @@ mod tests {
         // It has a few seconds to put things back...
         tokio::time::sleep(Duration::from_secs(4)).await;
         let found = docker
-            .execute(&name, "ls -A; ls -A .nanocrew-before | wc -l", None, None)
+            .execute(&name, "ls -A; ls -A .nanocrew-before | wc -l", None, None, None)
             .await?;
         docker.remove(&name).await?;
 
@@ -652,7 +660,7 @@ mod tests {
         for copy in ["docker \"$@\"; exit 1", "docker \"$@\" | head -c 1100", "echo nonsense"] {
             let (old, program) = docker_that_copies(copy);
             let brought = bring((&old, &names[0]), (&docker, &names[1]), FOLDER, MAX_BYTES).await;
-            let left = docker.execute(&names[1], "ls -A", None, None).await?;
+            let left = docker.execute(&names[1], "ls -A", None, None, None).await?;
             std::fs::remove_file(program)?;
 
             assert_eq!(left.output, "", "{copy}");
@@ -675,7 +683,7 @@ mod tests {
         let names = computers(&docker, ["truncate -s 1M a", answer]).await?;
 
         let brought = bring((&docker, &names[0]), (&docker, &names[1]), FOLDER, MAX_BYTES).await;
-        let left = docker.execute(&names[1], "ls -A", None, None).await?;
+        let left = docker.execute(&names[1], "ls -A", None, None, None).await?;
         remove(&docker, &names).await?;
 
         assert!(brought.expect_err("too full").to_string().contains("enough room"));

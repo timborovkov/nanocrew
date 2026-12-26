@@ -175,6 +175,7 @@ async fn add(
             header_name: None,
             secret: Some(managed_apps::write_holder(&holder)?),
             nano_ids,
+            on_computers: false,
         };
 
         connections::add(user, &Login::of(session), new, opened.as_ref().map_err(Clone::clone)).await
