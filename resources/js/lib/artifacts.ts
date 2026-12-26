@@ -20,6 +20,8 @@ export interface Shown {
     source: string | null;
     /** The pictures in the source by their keys, as addresses that hold all of them. */
     inlined: Record<string, string>;
+    /** Whether it uses a library or a font that this install doesn't load. */
+    misses_libraries: boolean;
     /** Not for a drawing that would freeze the browser. */
     can_show: boolean;
 }

@@ -577,7 +577,17 @@ async fn a_link_shows_the_page_and_nothing_else(app: Application) -> laravel::Re
         assert_eq!(
             names,
             [
-                "appName", "blocks", "can_show", "errors", "head", "inlined", "kind", "language", "savedAt", "source",
+                "appName",
+                "blocks",
+                "can_show",
+                "errors",
+                "head",
+                "inlined",
+                "kind",
+                "language",
+                "misses_libraries",
+                "savedAt",
+                "source",
                 "title"
             ],
             "{props}"

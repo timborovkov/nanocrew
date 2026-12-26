@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::images::inline;
 use crate::actions::drawings;
-use crate::actions::{self, page_links, page_lists, pages, spaces};
+use crate::actions::{self, libraries, page_links, page_lists, pages, spaces};
 use crate::models::{Nano, Page, PageKind, PagePicture, PagePolicy, PageRevision, User};
 
 #[laravel::input]
@@ -67,6 +67,7 @@ pub async fn open(user: &User, page: &Page, shown: &PageRevision) -> laravel::Re
             "blocks": shown.blocks.0,
             "source": shown.source,
             "inlined": pages::inlined(shown).await?,
+            "misses_libraries": libraries::are_missing(page.kind, shown).await?,
             "can_show": can_show(page.kind, shown),
         }),
         versions: pages::versions(page).await?,

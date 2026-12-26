@@ -5,7 +5,7 @@ use laravel::session::Session;
 use super::pages::{can_show, serve};
 use crate::actions::devices::Login;
 use crate::actions::page_links::{self, Shared};
-use crate::actions::pages;
+use crate::actions::{libraries, pages};
 use crate::models::{Page, PagePolicy, User};
 
 #[laravel::input]
@@ -50,6 +50,7 @@ pub async fn show(Params(key): Params<String>) -> laravel::Result<View> {
             language => language,
             can_show => can_show(kind, &revision),
             inlined => pages::inlined(&revision).await?,
+            misses_libraries => libraries::are_missing(kind, &revision).await?,
             blocks => revision.blocks.0,
             source => revision.source,
             savedAt => revision.created_at,

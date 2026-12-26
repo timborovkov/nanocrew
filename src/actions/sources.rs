@@ -127,6 +127,14 @@ pub fn needs_other_sites(source: &str) -> bool {
     has("<script", "src=", "", SCRIPTS) || has("<link", "href=", "stylesheet", STYLES)
 }
 
+/// Whether HTML names one of the places that libraries and fonts load from.
+pub fn uses_libraries(source: &str) -> bool {
+    [SCRIPTS, STYLES, FONTS]
+        .into_iter()
+        .flatten()
+        .any(|site| source.contains(site))
+}
+
 fn is_at(address: &str, site: &str) -> bool {
     address
         .strip_prefix(site)

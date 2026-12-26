@@ -1,12 +1,14 @@
 use std::io::Cursor;
 use std::time::Duration;
 
+use app::actions::approvals::Gate;
 use app::actions::nanos::open_conversation;
 use app::actions::sources::{Replacement, Rewrite};
 use app::actions::{chats, pages, runs};
 use app::ai::NanoAgent;
 use app::models::{Block, Nano, Page, PageKind, PagePicture, PageRevision, Run, Trigger, User};
 use app::services::runner::Runner;
+use app::services::sandbox::Browser;
 use app::services::sandbox::Sandbox;
 use app::testing::owner;
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
@@ -621,6 +623,79 @@ async fn html_runs_where_it_gets_to_nothing(app: Application) -> laravel::Result
     app.get("/login")
         .await
         .assert_header("content-security-policy", "frame-src 'self'");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn whoever_runs_the_install_can_keep_libraries_out(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+    let (other, _) = self::nano().await?;
+    let chart = "<script src=\"https://cdnjs.cloudflare.com/a.js\"></script><p>Costs</p>";
+    let page = make(&nano, PageKind::Html, chart).await?;
+    let plain = make(&nano, PageKind::Html, "<p>Costs</p>").await?;
+    let link = share(&app, &user, &page, false).await?;
+    let choose = async |user: &User, loads: bool| {
+        app.put("/settings/artifacts")
+            .acting_as(user)
+            .json(json!({ "loads_libraries": loads }))
+            .await
+    };
+    let policy = async || {
+        app.get("/p/frame")
+            .await
+            .header("content-security-policy")
+            .expect("a policy")
+            .to_owned()
+    };
+    let misses = async |page: &Page| {
+        open(&app, &user, &format!("/pages/{}", page.id)).await["shown"]["misses_libraries"].clone()
+    };
+
+    // It's on until someone turns it off, and only they can...
+    choose(&other, false).await.assert_not_found();
+    assert!(policy().await.contains("https://cdnjs.cloudflare.com"));
+    assert_eq!(misses(&page).await, false);
+
+    choose(&user, false).await.assert_redirect();
+    let strict = policy().await;
+    assert!(
+        !strict.contains("http") && strict.contains("script-src 'unsafe-inline'"),
+        "{strict}"
+    );
+
+    // Whoever opens one that needs them hears why it looks unfinished, and no one else does...
+    assert_eq!(misses(&page).await, true);
+    assert_eq!(misses(&plain).await, false);
+    let shared = props(&app.get(&link).await.assert_ok().text());
+    assert_eq!(shared["misses_libraries"], true);
+
+    // Its nano knows before and after...
+    let _fake = NanoAgent::fake().script([
+        Reply::call(
+            "make_artifact",
+            json!({ "title": "A", "kind": "html", "source": chart }),
+        ),
+        Reply::text("OK."),
+    ]);
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Go").await?;
+    let runner = laravel::resolve::<Runner>().await?;
+    while runner.is_active(nano.id) {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let person = owner(&nano).await?;
+    let told = |loads| {
+        NanoAgent::new(nano.clone(), Gate::new(person), Browser::Ready)
+            .loading_libraries(loads)
+            .instructions()
+    };
+    assert!(told(false).contains("load no libraries") && !told(true).contains("load no libraries"));
+    let chat = open(&app, &user, &format!("/nanos/{}", nano.id)).await;
+    assert!(chat["chat"].to_string().contains("This install loads none"), "{chat}");
+
+    choose(&user, true).await.assert_redirect();
+    assert_eq!(misses(&page).await, false);
 
     Ok(())
 }

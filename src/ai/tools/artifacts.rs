@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::pages::{find_own, saved};
-use crate::actions::pages;
 use crate::actions::sources::{self, Replacement, Rewrite};
+use crate::actions::{libraries, pages};
 use crate::ai::NanoAgent;
 use crate::models::PageKind;
 use crate::services::sandbox::Sandbox;
@@ -73,7 +73,7 @@ pub async fn make_artifact(
 
     let outside = agent.gate.has_outside();
     let kind = kind_of(kind, language.as_deref());
-    let note = note(kind, &source);
+    let note = note(kind, &source, libraries::may_load().await?);
     let made = pages::make_source(
         &agent.nano,
         &sandbox,
@@ -125,9 +125,12 @@ pub async fn change_artifact(
         (Some(edits), None) => Rewrite::Edits(edits.into_iter().map(Replacement::from).collect()),
     };
 
+    let loads_libraries = libraries::may_load().await?;
     let note = match &rewrite {
-        Rewrite::Whole(source) => note(page.kind, source),
-        Rewrite::Edits(edits) => edits.iter().find_map(|edit| note(page.kind, &edit.replace)),
+        Rewrite::Whole(source) => note(page.kind, source, loads_libraries),
+        Rewrite::Edits(edits) => edits
+            .iter()
+            .find_map(|edit| note(page.kind, &edit.replace, loads_libraries)),
         Rewrite::Same => None,
     };
     let outside = agent.gate.has_outside();
@@ -157,9 +160,16 @@ fn kind_of(kind: ArtifactKind, language: Option<&str>) -> PageKind {
 }
 
 /// What its nano wouldn't notice otherwise, because it doesn't see what its owner sees.
-fn note(kind: PageKind, source: &str) -> Option<&'static str> {
+fn note(kind: PageKind, source: &str, loads_libraries: bool) -> Option<&'static str> {
     if kind != PageKind::Html {
         return None;
+    }
+
+    if !loads_libraries && sources::uses_libraries(source) {
+        return Some(
+            "It has a library or a font from another site. This install loads none, so that part is missing. Write \
+             what it needs into the source, with change_artifact.",
+        );
     }
 
     if sources::needs_other_sites(source) {

@@ -5,8 +5,8 @@ use laravel::session::StartSession;
 
 use crate::actions::{managed_apps as managed, sign_ins, sso};
 use crate::http::handlers::{
-    apis, approval_queue, approval_rules, approval_settings, approvals, archives, backup_downloads, backups,
-    call_settings, chat_accounts, chat_apps, chatgpt_sign_ins, computer_places, computers, confirmations,
+    apis, approval_queue, approval_rules, approval_settings, approvals, archives, artifact_settings, backup_downloads,
+    backups, call_settings, chat_accounts, chat_apps, chatgpt_sign_ins, computer_places, computers, confirmations,
     connection_checks, connection_sign_ins, connection_tests, connection_tools, connections, devices, dictations, feed,
     files, goals, group_files, group_messages, group_stops, groups, images, imports, incoming_calls, invited_accounts,
     invites, joins, learning, list_exports, list_imports, lists, live_voice, mail_accounts, mail_codes, mailboxes,
@@ -359,6 +359,7 @@ pub fn routes(route: &mut Router) {
         route.delete("/settings/approval-rules/{approval_rule}", approval_rules::destroy);
 
         route.get("/settings/privacy", privacy_settings::show);
+        route.put("/settings/artifacts", artifact_settings::update);
         route.post("/settings/privacy/notice", privacy_notices::store);
         route.delete("/settings/privacy/notice", privacy_notices::destroy);
 
