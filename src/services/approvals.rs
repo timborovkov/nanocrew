@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
+use laravel::ai::{ToolOutput, ToolResult};
 use laravel::http::client::reqwest::Url;
 use serde::Serialize;
 use serde_json::Value;
@@ -56,10 +57,14 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 80] = [
+const TOOLS: [&str; 84] = [
     "run_command",
     "check_command",
     "stop_command",
+    "read_result",
+    "search_chat",
+    "read_chat",
+    "find_tools",
     "write_file",
     "edit_file",
     "web_search",
@@ -191,7 +196,8 @@ impl Declared {
     /// whatever its server says about it.
     pub fn of(tool: &str) -> Self {
         match tool {
-            "recall_memory" | "list_routines" | "take_screenshot" | "use_skill" => Self::LOOKS,
+            // What's found in a chat says itself what was in sight then...
+            "recall_memory" | "search_chat" | "read_chat" | "find_tools" | "list_routines" | "take_screenshot" | "use_skill" => Self::LOOKS,
             // The nano it asks goes by the asker's mode, and hears what may come from outside...
             "ask_nano" | "tell_nano" => Self::LOOKS,
             // What someone else wrote about them tells the gate itself...
@@ -225,6 +231,8 @@ impl Declared {
             "leave_meeting" => Self::LOOKS,
             "read_mail" => Self::READS,
             "place_call" | "answer_mail" => Self::new(Reach::SpeaksFor, false),
+            // It repeats what any other tool returned...
+            "read_result" => Self::READS,
             // They only see to what had its yes...
             "check_command" | "stop_command" => Self::READS,
             // The last one is in chats from before there were subagents...
@@ -247,6 +255,15 @@ impl Declared {
             _ if is_connected(tool) => Self::EXTERNAL,
             _ => Self::new(Reach::Unknown, true),
         }
+    }
+
+    /// Whether a result may show words that neither the owner nor this nano wrote.
+    pub fn showed_outside(result: &ToolResult) -> bool {
+        // Nobody wrote anything in an empty folder...
+        let is_empty = result.name == "list_files"
+            && matches!(&result.output, ToolOutput::Json(listed) if listed["entries"].as_array().is_some_and(Vec::is_empty));
+
+        !result.denied && !is_empty && Self::of(&result.name).brings_outside
     }
 
     /// The tools that can leave the browser on another page, or change the one it's on. The owner

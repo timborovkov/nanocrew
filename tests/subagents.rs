@@ -2952,6 +2952,7 @@ async fn looking_at_one_at_work_brings_what_it_read(app: Application) -> laravel
     let _fake = NanoAgent::fake()
         .script([Reply::call("list_files", json!({ "folder": "" })), command("sleep 100")])
         .prevent_stray_prompts();
+    sandbox.write_file(&nano.sandbox, "a.txt", b"From a stranger").await?;
     let hold = hold_nano(&nano).await?;
     let run = at_work(&nano, "chain").await?;
     let one = started(&nano, &run, "One").await?;

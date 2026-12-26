@@ -188,6 +188,27 @@ export function describeTool(
                     : 'Check on a running command',
                 ...ofCommand(result, plain),
             };
+        case 'read_result':
+            return {
+                title: 'Read an older result again',
+                output: plain || reveal(asText(result.text)),
+            };
+        case 'search_chat':
+            return {
+                title: `Search this chat for “${text('words')}”`,
+                output: plain || said(result.messages),
+            };
+        case 'read_chat':
+            return { title: 'Read older messages', output: plain || said(result.messages) };
+        case 'find_tools':
+            return {
+                title: `Look up tools for “${text('query')}”`,
+                output:
+                    plain ||
+                    asList(result.tools)
+                        .map((tool) => reveal(asText(tool.name)))
+                        .join('\n'),
+            };
         case 'stop_command':
             return {
                 title: 'Stop a running command',
@@ -654,6 +675,20 @@ export function describeTool(
                 output: plain || (output ? JSON.stringify(output, null, 2) : ''),
             };
     }
+}
+
+/** Messages a nano looked up, each with who wrote it. */
+function said(messages: unknown): string {
+    return asList(messages)
+        .map(
+            (message) =>
+                `${asText(message.at)}, ${reveal(asText(message.from))}:\n${reveal(asText(message.text))}`,
+        )
+        .join('\n\n');
+}
+
+function asList(value: unknown): Record<string, unknown>[] {
+    return Array.isArray(value) ? value.map(asRecord) : [];
 }
 
 const TASK_COLUMNS: Record<string, string> = {

@@ -436,7 +436,24 @@ fn read_model(entry: &Value) -> Option<ListedModel> {
     Some(ListedModel {
         id: id.to_owned(),
         name: name.chars().take(MAX_MODEL_ID_CHARS).collect(),
+        window: window(entry),
     })
+}
+
+/// How much a model can read, by the names that OpenRouter, vLLM, LM Studio, llama.cpp and others give it. What
+/// a server loaded it with counts for more than what it was made for.
+fn window(entry: &Value) -> Option<u64> {
+    [
+        "/loaded_context_length",
+        "/max_model_len",
+        "/context_length",
+        "/context_window",
+        "/meta/n_ctx",
+        "/max_context_length",
+    ]
+    .iter()
+    .find_map(|field| entry.pointer(field)?.as_u64())
+    .filter(|window| *window >= 1_000)
 }
 
 pub fn is_model_id(id: &str) -> bool {

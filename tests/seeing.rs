@@ -352,3 +352,30 @@ async fn a_provider_that_refuses_a_picture_gets_no_more(app: Application) -> lar
 
     Ok(())
 }
+
+#[laravel::test(app = with_list)]
+async fn the_list_says_how_much_a_model_reads(_app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(Provider::Anthropic, "claude-small").await?;
+    let list = json!({ "anthropic": { "models": { "claude-small": {
+        "limit": { "context": 40_000, "output": 64_000 },
+    } } } });
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&asked);
+    let _fake = client::fake()
+        .with("https://models.test/*", client::response().json(list))
+        .with("*", move |request: &Request| {
+            kept.lock().expect("lock").push(request.json::<Value>().expect("json"));
+
+            client::response()
+                .header("content-type", "text/event-stream")
+                .body(says("Done."))
+        });
+
+    runs::enqueue(&nano, &user, Trigger::Message, "Hi").await?;
+    settle(&nano).await?;
+
+    // An answer gets at most a quarter of what it can read...
+    assert_eq!(asked.lock().expect("lock")[0]["max_tokens"], json!(10_000));
+
+    Ok(())
+}

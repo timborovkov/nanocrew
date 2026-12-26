@@ -100,14 +100,10 @@ export function Bubble({ entry, author, ...actions }: BubbleProps) {
 }
 
 /** Why a nano goes on though nobody wrote to it. */
-function SystemNote({ entry: { trigger, text, files } }: { entry: Said }) {
+function SystemNote({ entry: { text, files } }: { entry: Said }) {
     return (
         <div className="grid w-full justify-items-center gap-2">
-            <p className="chat-note wrap-anywhere">
-                {trigger === 'recovery'
-                    ? 'The server restarted, so it picked up where it left off.'
-                    : text}
-            </p>
+            <p className="chat-note wrap-anywhere">{text}</p>
             {files.length > 0 && <Files files={files} />}
         </div>
     );

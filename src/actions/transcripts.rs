@@ -9,10 +9,10 @@ use serde_json::{Value, json};
 
 use crate::actions::app_offers::offered_app;
 use crate::actions::deliveries::CUT_SHORT;
-use crate::actions::groups;
 use crate::actions::people::Writer;
 use crate::actions::replies::{self, Quote};
 use crate::actions::uploads::Sent;
+use crate::actions::{groups, runs};
 use crate::ai::skills::sent_with;
 use crate::models::{ChatId, Nano, Person, Run, Trigger};
 use crate::services::approvals::{Declared, is_connected};
@@ -188,12 +188,14 @@ struct Saved {
 }
 
 impl Saved {
-    /// Whether a page leaves it out: what the nano read about its subagents, which have lines of their own,
-    /// and a reply to that or in a routine that says there's nothing to say.
+    /// Whether a page leaves it out: what the nano read about its subagents, which have lines of their own, or
+    /// before it looked back, and a reply to that or in a routine that says there's nothing to say.
     fn is_left_out(&self, may_pass: &HashSet<u64>) -> bool {
-        (self.trigger == Trigger::Report || self.routine.is_some())
+        let is_told = matches!(self.trigger, Trigger::Report | Trigger::Learning);
+
+        (is_told || self.routine.is_some())
             && match self.message.role {
-                Role::User => self.trigger == Trigger::Report,
+                Role::User => is_told,
                 Role::Assistant => {
                     let text = self.message.text();
                     // Only one that broke off can be the beginning of a pass. "NO" may be all there is to say...
@@ -223,7 +225,7 @@ impl Saved {
     fn brings_outside(&self) -> bool {
         self.trigger.brings_outside()
             || self.message.content.iter().any(|part| match part {
-                ContentPart::ToolResult(result) => !result.denied && Declared::of(&result.name).brings_outside,
+                ContentPart::ToolResult(result) => Declared::showed_outside(result),
                 ContentPart::Attachment(_) => true,
                 _ => false,
             })
@@ -261,6 +263,11 @@ impl Saved {
     ) {
         if self.message.role == Role::User {
             let run_id = self.asked_by();
+            let said = if self.trigger == Trigger::Recovery {
+                runs::why_it_went_on(said)
+            } else {
+                said
+            };
 
             entries.push(Entry::Said {
                 key: self.key(),
@@ -383,8 +390,13 @@ pub struct Transcript {
 static DRAFT_VERSION: AtomicU64 = AtomicU64::new(1);
 
 /// A skill is its owner's, so its steps are too. Only whoever was offered an app can connect it, and the
-/// answer to that may say what they have connected. The steps of a subagent are for its person.
-const PERSONAL_TOOLS: [&str; 11] = [
+/// answer to that may say what they have connected. The steps of a subagent are for its person. What's read again
+/// may be from any of these, or from a connected tool. What's found in a chat says who their owner is.
+const PERSONAL_TOOLS: [&str; 15] = [
+    "read_result",
+    "search_chat",
+    "read_chat",
+    "find_tools",
     "use_skill",
     "save_skill",
     "change_skill",
@@ -565,6 +577,7 @@ impl Transcript {
                 SELECT id FROM (
                     SELECT id FROM agent_conversation_messages
                     WHERE conversation_id = {conversation_id} AND json_extract(meta, '$.routine') IS NULL
+                    AND json_extract(meta, '$.quiet') IS NULL
                     ORDER BY id DESC LIMIT {MAX_ROWS}
                 )
             ) OR id IN (
@@ -1130,6 +1143,10 @@ fn rows_of(nano: &Nano) -> db::Builder {
     db::table("agent_conversation_messages")
         .select(["id", "role", "status", "content", "payload", "meta", "created_at"])
         .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))
+        // The chat says where it left out what a routine did, but nobody hears of any other quiet run...
+        .filter(db::raw!(
+            "(json_extract(meta, '$.quiet') IS NULL OR json_extract(meta, '$.routine') IS NOT NULL)"
+        ))
 }
 
 /// The last of these, oldest first.

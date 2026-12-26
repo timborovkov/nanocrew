@@ -7,7 +7,8 @@ use serde_json::json;
 use crate::actions::mail::others;
 use crate::actions::uploads::{self, Stored};
 use crate::actions::{
-    awaited_commands, delegation, goals, groups, meetings, phone_calls, replies, routine_runs, routines, subagents,
+    awaited_commands, delegation, goals, groups, learning, meetings, phone_calls, replies, routine_runs, routines,
+    subagents,
 };
 use crate::ai::skills;
 use crate::models::{Nano, Person, Run, Trigger, Upload};
@@ -167,6 +168,7 @@ impl Delivery {
             Trigger::Meeting => meetings::told(run).await? + &files,
             Trigger::Call => phone_calls::told(run).await? + &files,
             Trigger::Command => awaited_commands::told(run).await?,
+            Trigger::Learning => learning::told(),
             // Nor can a mail's...
             Trigger::Inbox => others::told(run).await?,
             Trigger::Mail => as_mailed(&run.prompt) + &more,

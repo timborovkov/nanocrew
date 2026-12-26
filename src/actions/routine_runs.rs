@@ -412,6 +412,11 @@ pub async fn settle_down(run: &Run, nano: &Nano) -> laravel::Result<()> {
         return Ok(());
     }
 
+    hush(run, nano).await
+}
+
+/// Leave all of a run out of the chat, and of what its nano sees.
+pub async fn hush(run: &Run, nano: &Nano) -> laravel::Result<()> {
     let (run_id, conversation_id) = (run.id, nano.conversation_id.as_str());
 
     db::query!(
@@ -527,7 +532,9 @@ pub async fn told(run: &Run) -> laravel::Result<Option<String>> {
         told.push_str(&format!(
             " If this is about watching for something, and there is nothing, or nothing new since you last told your \
              owner, reply with exactly {PASS} and nothing else. Then nobody is disturbed. Never do that if you were \
-             asked for something each time, if anything went wrong, or if your owner should know what you did."
+             asked for something each time, if anything went wrong, or if your owner should know what you did. Your \
+             owner only gets your last reply. A memory you save in this run doesn't tell them, so what you found now \
+             is news until that reply says it."
         ));
     }
 
