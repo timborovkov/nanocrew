@@ -16,8 +16,8 @@ use crate::actions::skills::{self, Contents, read_name};
 use crate::actions::transcripts::{self, Transcript};
 use crate::actions::waiting::{self, Elsewhere, Moved};
 use crate::actions::{
-    connections, delegation, list_changes, managing, nano_choices, pages, people, spaces, tailnets, unread_tools,
-    uploads, web_pages, web_search,
+    connections, delegation, keychain, list_changes, managing, nano_choices, pages, people, spaces, tailnets,
+    unread_tools, uploads, web_pages, web_search,
 };
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
@@ -27,7 +27,8 @@ use crate::models::{
     Review, Reviewed, RuleKind, Run, SkillBefore, ToolRule, Trigger, User, YesToList,
 };
 use crate::services::approvals::{
-    Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, Verdict, Versions, is_connected, records_changed,
+    Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, UsableLogin, Verdict, Versions, is_connected,
+    records_changed,
 };
 use crate::services::own_sites;
 use crate::services::sandbox::{OpenPage, PageMark, Sandbox, UNTRUSTED};
@@ -464,6 +465,18 @@ async fn standing(nano: &Nano, person: Person, run_id: Option<u64>) -> laravel::
             None => Vec::new(),
         },
         offline: laravel::resolve::<Sandbox>().await?.is_offline(),
+        logins: keychain::usable(&nano, person)
+            .await?
+            .into_iter()
+            .map(|login| {
+                let usable = UsableLogin {
+                    site: login.site,
+                    asks: login.asks,
+                };
+
+                (login.id, usable)
+            })
+            .collect(),
     })
 }
 
@@ -1205,12 +1218,26 @@ pub struct Question {
     pub list: Option<ListChange>,
     /// What it would do to another nano.
     pub nano: Option<NanoChange>,
+    /// The login it signs in with.
+    pub login: Option<AskedLogin>,
     /// Whether it can't run any more, even with a yes, because its server's tool changed or went away.
     pub outdated: bool,
     /// Whether it uses a service for another nano that can't use it itself.
     pub lent: bool,
     #[serde(skip)]
     pub connected: Option<Connected>,
+}
+
+/// A login as the card names it.
+#[derive(Clone, Serialize)]
+pub struct AskedLogin {
+    #[serde(skip)]
+    id: u64,
+    pub site: String,
+    pub username: String,
+    /// Whether its owner wants to be asked each time, so they can say that's not needed any more.
+    #[serde(skip)]
+    asks: bool,
 }
 
 /// The waiting calls the owner has to answer. The others are settled already.
@@ -1224,6 +1251,22 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
         web_search::page_reader(run.into()).await?
     } else {
         None
+    };
+    let logins = if pending.iter().any(|call| call.tool == "sign_in") {
+        keychain::usable(nano, run.into()).await?
+    } else {
+        Vec::new()
+    };
+    let login_of = |call: &PendingApproval| {
+        let id = call.arguments["login"].as_u64().filter(|_| call.tool == "sign_in")?;
+        let login = logins.iter().find(|login| login.id == id)?;
+
+        Some(AskedLogin {
+            id,
+            site: login.site.clone(),
+            username: login.username.clone(),
+            asks: login.asks,
+        })
     };
     let changed = |call: &PendingApproval| {
         let changes = matches!(call.tool.as_str(), "change_page" | "change_artifact");
@@ -1264,8 +1307,11 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
                 .filter(|_| is_passed_on)
                 .map(|service| format!("If Nanocrew can't read the page itself, {service} gets this address."));
 
+            let login = login_of(&call);
+
             Some(Question {
-                outdated: is_connected(&call.tool) && now.is_none(),
+                outdated: is_connected(&call.tool) && now.is_none() || call.tool == "sign_in" && login.is_none(),
+                login,
                 lent: lent.is_some(),
                 request: now.as_ref().and_then(|tool| tool.request(&call.arguments)),
                 reason: match (reason, sent_on) {
@@ -1329,6 +1375,12 @@ pub enum Offer {
         #[serde(skip)]
         fingerprint: String,
     },
+    /// Using one login, on its own site.
+    Login {
+        value: String,
+        #[serde(skip)]
+        login_id: u64,
+    },
 }
 
 /// The rule that would answer all of these from now on, if there's a single one.
@@ -1350,6 +1402,13 @@ fn lasting_yes(question: &Question) -> Option<Offer> {
         });
     }
 
+    if let Some(login) = &question.login {
+        return login.asks.then(|| Offer::Login {
+            value: login.site.clone(),
+            login_id: login.id,
+        });
+    }
+
     let (kind, value) = Declared::of(&question.tool).lasting_yes(&question.tool, &question.arguments)?;
 
     Some(match kind {
@@ -1367,6 +1426,18 @@ pub async fn rules(person: impl Into<Person>) -> laravel::Result<Vec<ApprovalRul
         .await
 }
 
+/// Drop the rule that said to ask about a tool.
+async fn no_longer_ask(person: Person, tool: &str) -> laravel::Result<()> {
+    ApprovalRule::query()
+        .filter(ApprovalRule::user_id.eq(person.id()))
+        .filter(ApprovalRule::kind.eq(RuleKind::Tool))
+        .filter(ApprovalRule::value.eq(tool))
+        .filter(ApprovalRule::effect.eq(Effect::Ask))
+        .delete()
+        .await
+        .map(|_| ())
+}
+
 /// Always allow something from now on, even if a rule said to ask until now. A block stays, and so
 /// does asking about the sites under this one.
 pub async fn always_allow(person: impl Into<Person>, offer: Offer) -> laravel::Result<()> {
@@ -1375,6 +1446,11 @@ pub async fn always_allow(person: impl Into<Person>, offer: Offer) -> laravel::R
     let (kind, value) = match offer {
         Offer::Tool { value } => (RuleKind::Tool, value),
         Offer::Site { value } => (RuleKind::Site, value),
+        Offer::Login { login_id, .. } => {
+            keychain::always_allow(person, login_id).await?;
+
+            return no_longer_ask(person, "sign_in").await;
+        }
         Offer::Connected {
             value,
             server_id,
@@ -1384,14 +1460,7 @@ pub async fn always_allow(person: impl Into<Person>, offer: Offer) -> laravel::R
             connections::always_allow(server_id, tool_id, &fingerprint).await?;
 
             // Its own rule takes over from one that said to ask...
-            return ApprovalRule::query()
-                .filter(ApprovalRule::user_id.eq(user_id))
-                .filter(ApprovalRule::kind.eq(RuleKind::Tool))
-                .filter(ApprovalRule::value.eq(value))
-                .filter(ApprovalRule::effect.eq(Effect::Ask))
-                .delete()
-                .await
-                .map(|_| ());
+            return no_longer_ask(person, &value).await;
         }
     };
     let rule = ApprovalRule::user_id.eq(user_id) & ApprovalRule::kind.eq(kind) & ApprovalRule::value.eq(value.as_str());
@@ -1511,6 +1580,7 @@ mod tests {
                 changed: 0,
                 yes_to_lists: Vec::new(),
                 offline: false,
+                logins: HashMap::new(),
             };
             let decision = answer(&standing, true, Some(&reviewed), &call, true);
 

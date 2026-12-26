@@ -59,6 +59,7 @@ pub struct Fake {
     page: Mutex<Option<Page>>,
     downloads: Mutex<Vec<(String, Vec<u8>)>>,
     lent: Mutex<Vec<(String, Vec<u8>)>>,
+    secrets: Mutex<Vec<(super::Secret, String)>>,
     /// What was sent to its screen, if it has one.
     typed: Arc<Mutex<Option<Vec<u8>>>>,
     screen_dropped: Arc<Notify>,
@@ -516,6 +517,15 @@ impl Fake {
                 })
             }),
         })
+    }
+
+    pub fn note_secret(&self, kind: super::Secret, value: &str) {
+        lock(&self.secrets).push((kind, value.to_owned()));
+    }
+
+    /// What was typed of someone's logins.
+    pub fn secrets(&self) -> Vec<(super::Secret, String)> {
+        lock(&self.secrets).clone()
     }
 
     pub fn show_page(&self, page: Page) {

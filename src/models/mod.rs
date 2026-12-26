@@ -31,6 +31,7 @@ pub mod queued_message;
 mod registered_app;
 pub mod routine;
 pub mod run;
+mod saved_login;
 pub mod schedule;
 pub mod screenshot;
 pub mod search_setting;
@@ -87,6 +88,7 @@ pub use run::{
     ChatId, Entry, Finding, ListChange, NanoChange, NanoPart, PartName, Reviewed, Run, RunStatus, SkillBefore, Trigger,
     YesToList,
 };
+pub use saved_login::{SavedLogin, SavedLoginPolicy};
 pub use schedule::{BadSchedule, Kind, MIN_MINUTES, Schedule, When};
 pub use screenshot::Screenshot;
 pub use search_setting::{SearchService, SearchSetting};

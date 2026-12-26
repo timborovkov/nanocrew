@@ -84,6 +84,7 @@ pub mod routine_owners;
 pub mod routine_runs;
 pub mod routine_webhooks;
 pub mod routines;
+pub mod saved_logins;
 pub mod screens;
 pub mod screenshots;
 pub mod search_settings;

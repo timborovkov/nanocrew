@@ -21,6 +21,7 @@ mod railway;
 mod registry;
 mod remote;
 mod screen;
+mod signing_in;
 mod starting;
 mod tailnet;
 mod workspaces;
@@ -51,6 +52,7 @@ pub use hands::{Action, Button, Chord, DESKTOP};
 pub use places::{Build, Key};
 pub use pointing::{Gesture, Keys, Sight, Spot, View};
 pub use screen::{Screen, ScreenInput, ScreenOf};
+pub use signing_in::{Secret, SecretFilling};
 pub use starting::Stage;
 pub use tailnet::{Joined, NotJoined, Tailnet};
 pub use workspaces::{NotPacked, Unavailable, Unread, Workspaces};
@@ -877,6 +879,11 @@ impl Sandbox {
     /// Change what the fake browser has open.
     pub fn show_page(&self, page: Page) {
         self.with_fake(|fake| fake.show_page(page));
+    }
+
+    /// What the fake browser typed of someone's logins.
+    pub fn typed_secrets(&self) -> Vec<(Secret, String)> {
+        self.with_fake(Fake::secrets).unwrap_or_default()
     }
 
     /// Leave something in the fake browser's folder for downloads.

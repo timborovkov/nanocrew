@@ -12,7 +12,8 @@ use app::config::services::SandboxConfig;
 use app::models::{ApprovalMode, Effect, Nano, RuleKind, User};
 use app::services::approvals::{Rule, Standing};
 use app::services::sandbox::{
-    Act, BROWSER_MARK, Filling, Gesture, Halt, Keys, Kind, NotJoined, Page, PageMark, Sandbox, Screen, Spot, Target,
+    Act, BROWSER_MARK, Filling, Gesture, Halt, Keys, Kind, NotJoined, Page, PageMark, Sandbox, Screen, Secret,
+    SecretFilling, Spot, Target,
 };
 use laravel::stream::{StreamExt, TryStreamExt};
 use laravel::testing::prelude::*;
@@ -988,6 +989,99 @@ async fn the_browser_fills_in_a_form_in_one_go() -> laravel::Result<()> {
     Ok(())
 }
 
+/// Pages to sign in on. What was sent is in the text of the one after.
+const SIGN_IN: &str = r#"mkdir -p /tmp/login && cd /tmp/login
+cat >serve.py <<'END'
+from http.server import BaseHTTPRequestHandler, HTTPServer
+form = '<title>Login</title><form %s><label>User <input name=u></label><label>Password <input type=password name=p></label><button>Go</button></form>'
+pages = {
+    '/get': form % '',
+    '/away': form % 'method=post action=http://localhost:8000/in',
+    '/stays': form % 'onsubmit="event.preventDefault()"',
+}
+class Site(BaseHTTPRequestHandler):
+    def answer(self, text):
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html')
+        self.end_headers()
+        self.wfile.write(text.encode())
+    def do_GET(self):
+        self.answer(pages.get(self.path, form % 'method=post action=/in'))
+    def do_POST(self):
+        self.answer('<title>In</title>sent ' + self.rfile.read(int(self.headers['Content-Length'])).decode())
+HTTPServer(('127.0.0.1', 8000), Site).serve_forever()
+END
+python3 serve.py >/dev/null 2>&1 & sleep 1"#;
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn the_browser_signs_in_without_telling_the_password() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
+    let name = new_name();
+    sandbox.run(&name, SIGN_IN).await?;
+
+    let password = "s3cret";
+    let sign_in = async |path: &str, site: &str, password_in: &str| {
+        let page = sandbox
+            .open_page(&name, &format!("http://127.0.0.1:8000{path}"))
+            .await?;
+        let user = target(&page.controls, "User");
+        let secret = target(&page.controls, password_in);
+        let button = target(&page.controls, "Go");
+        let fields = [
+            SecretFilling {
+                reference: &user,
+                label: "User",
+                kind: Secret::Username,
+                value: "ada",
+            },
+            SecretFilling {
+                reference: &secret,
+                label: password_in,
+                kind: Secret::Password,
+                value: password,
+            },
+        ];
+
+        sandbox.sign_in(&name, site, &fields, Some((&button, "Go"))).await
+    };
+    let home = "http://127.0.0.1:8000";
+
+    let sent = sign_in("/", home, "Password").await;
+    // A password never ends up in an address...
+    let by_address = sign_in("/get", home, "Password").await;
+    let away = sign_in("/away", home, "Password").await;
+    let in_sight = sign_in("/", home, "User").await;
+    let elsewhere = sign_in("/", "http://localhost:8000", "Password").await;
+    let stays = sign_in("/stays", home, "Password").await;
+    let left = sandbox.read_page(&name).await;
+    sandbox.destroy(&name).await?;
+
+    for page in [&sent, &by_address] {
+        let page = page.as_ref().expect("signed in");
+        assert_eq!(page.text, "sent u=ada&p=[hidden]");
+        assert!(!page.address.contains('?'), "{}", page.address);
+    }
+
+    let says = |answer: laravel::Result<Page>, wanted: &str| {
+        let error = answer.err().map(|error| error.to_string()).unwrap_or_default();
+        assert!(
+            error.contains(wanted) && !error.contains(password),
+            "{wanted} in {error}"
+        );
+    };
+    says(away, "to another site than the login is for");
+    says(in_sight, "the right kind of field");
+    says(elsewhere, "localhost:8000");
+
+    for page in [stays?, left?] {
+        assert!(!page.controls.contains(password), "{}", page.controls);
+        assert!(!page.controls.contains("•"), "{}", page.controls);
+    }
+
+    Ok(())
+}
+
 /// A page with lists, files and other tabs. What it did last is its title.
 const FORMS: &str = r#"mkdir -p /tmp/forms && cd /tmp/forms
 echo 'a,b' >'my "list".csv'
@@ -1398,6 +1492,7 @@ perl /tmp/pages.pl >/dev/null 2>&1 &"#;
         yes_to_lists: Vec::new(),
         connected: Default::default(),
         own_sites: Default::default(),
+        logins: Default::default(),
         awaits_takeover: false,
         offline: false,
     };

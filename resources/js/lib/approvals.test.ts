@@ -75,6 +75,11 @@ describe('for a connected tool', () => {
         expect(scope).toContain('under Apps');
         expect(scope).toContain('when a nano that can’t use it asks one that can');
         expect(offered({ kind: 'site', value: 'a.test' }, [notes]).scope).toContain('Approvals');
+
+        const login = offered({ kind: 'login', value: 'https://accounts.a.test' }, [notes]);
+        expect(login.name).toBe('sign in on accounts.a.test');
+        expect(login.scope).toContain('Every nano that may use this login');
+        expect(login.scope).toContain('Keychain');
     });
 });
 

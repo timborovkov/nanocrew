@@ -208,6 +208,13 @@ Its owner signs in there, and types there while they have control. If a nano's o
 - everyone else's picture ends while someone has control, because codes and messages can be read while they're typed,
 - only our own pages can open the live screen, because a browser lets any site open a WebSocket.
 
+Someone can keep logins for their nanos (`actions::keychain`). A nano names a login and the fields, and `Sandbox::sign_in` types it:
+
+- What can go wrong is a page that gets a password meant for another, or a nano that gets to read it. So one script in the page looks at the address, the field and where the form leads, and types right then, with nothing in between.
+- The field is emptied in the same command on the computer. If the server or the run stops in the middle, the password still doesn't stay there.
+- The browser's errors may repeat a script, and so the password. A nano only gets our own words for them.
+- A login is for one exact origin. Someone who got into an account here could otherwise point it at a site of their own, and have a nano type the password there.
+
 A model that takes pictures can also look at the page and point at it (`ai/tools/seeing.rs`):
 
 - Most providers take no picture in a tool's result, so each one goes in a message right after it (`ai/pictures.rs`). That message is never saved, and old pictures drop out several at a time, so a provider's cache of the conversation holds.

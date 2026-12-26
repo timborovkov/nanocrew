@@ -91,6 +91,15 @@ pub async fn describe(run: &Run, nano: &Nano, asked: &[Question]) -> laravel::Re
             parts.push(words(format!(" “{}”", reveal(artifact))));
         }
 
+        if let Some(login) = &question.login {
+            let username = match login.username.as_str() {
+                "" => String::new(),
+                username => format!(", as {username}"),
+            };
+            parts.push(words("\n"));
+            parts.push(Part::Block(reveal(&format!("{}{username}", login.site))));
+        }
+
         if let Some(entry) = &question.entry {
             let place = if entry.shared { "Shared memory" } else { "Its memory" };
             parts.push(words(format!("\n{place} says now:\n")));
@@ -252,6 +261,8 @@ pub fn name(question: &Question) -> String {
         "choose" => "Choose from a list on a web page",
         "fill_form" => "Fill in a form on a web page",
         "upload_file" => "Upload files to a web page",
+        "list_logins" => "Look at your saved logins",
+        "sign_in" => "Sign in with a login you saved",
         "press_keys" => "Type or press keys on a web page",
         "use_desktop" => "Use its desktop",
         "request_takeover" => "Needs you in its browser",

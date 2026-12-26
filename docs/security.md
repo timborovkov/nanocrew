@@ -42,7 +42,7 @@ On Never ask, they aren't. A page could then plant something for later chats and
 - If its model can look at pictures, that model's provider gets a picture of the page each time the nano looks, clicks at a point or scrolls. The picture shows whatever is on the page then, also when you're signed in there.
 - Whatever the browser downloads, whether the nano or you did it, ends up in the nano's files. Everyone in the space can open those. On Ask you see which files it wants to upload, and to which site, before it does.
 - Its commands can't use the browser, because they run as another user, unless [the image is an older one](computers.md#if-you-have-an-older-image).
-- Whatever you type on a page, its nano may be able to read.
+- Whatever you type on a page, its nano may be able to read. That's different for [logins in your keychain](keychain.md#what-a-nano-gets-to-know).
 - Never sign in to Nanocrew itself in a nano's browser, because the nano could act as you. Nanocrew refuses that browser, but with an older image a command can interfere with it, so there that isn't a guarantee.
 - **Known limit:** a page can lay an invisible frame from another site over its own button, so a click you approve on one site could land on the other.
 - Sites can see that it's a nano's browser, and some may turn it away.
@@ -105,7 +105,7 @@ Slides, games and other HTML from a nano run in a frame of their own, in the app
 
 ## Keys and sign-ins
 
-- Saved API keys and sign-ins are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again and turn on notifications again, and the owner has to enter the key for the place computers run.
+- Saved API keys, sign-ins and logins for websites are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again and turn on notifications again, and the owner has to enter the key for the place computers run.
 - A [backup](backups.md) holds that key and everything else, so guard it like a password.
 - Changing your password, adding or removing a passkey and logging out everywhere else ask for your password or a passkey again.
 - If a passkey seems to have a copy, that login is refused, and the list in Settings, under Login, warns you.
