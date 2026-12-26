@@ -12,6 +12,10 @@ A page that opened inside another app, such as Instagram or Slack, can't be inst
 
 When you first open the installed app, it offers to turn on [notifications](notifications.md). On an iPhone or iPad they only work there, from iOS 16.4 on.
 
+The app's icon shows how many approvals wait for you, where your device can do that. On an iPhone or iPad, that takes notifications as well. While the app is closed, the number only changes with the next notification.
+
+In Chrome and Edge on a computer, you can hide the bar on top of the app's window: click the small arrow in it, beside the window's buttons.
+
 ## What the address has to be
 
 - **`https://`:** everything works. [Run it on a server](server.md) says how to get it.
