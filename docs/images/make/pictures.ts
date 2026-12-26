@@ -105,6 +105,7 @@ async function startServer() {
             APP_DEBUG: 'false',
             APP_KEY: `base64:${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64')}`,
             APP_NAME: 'Nanocrew',
+            TELEMETRY: 'off',
             APP_URL: ADDRESS,
             LOG_CHANNEL: 'stderr',
             LOG_LEVEL: 'warn',
