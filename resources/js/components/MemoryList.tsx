@@ -255,7 +255,7 @@ function DeleteMemory({ memory }: { memory: Memory }) {
             <AlertDialogContent>
                 <AlertDialogHeader>
                     <AlertDialogTitle>Delete this from memory?</AlertDialogTitle>
-                    <AlertDialogDescription className="line-clamp-4 break-words">
+                    <AlertDialogDescription className="line-clamp-4">
                         {memory.text}
                     </AlertDialogDescription>
                 </AlertDialogHeader>
