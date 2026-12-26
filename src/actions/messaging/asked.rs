@@ -241,6 +241,7 @@ pub fn name(question: &Question) -> String {
         "run_command" => "Run a command",
         "write_file" => "Write a file",
         "edit_file" => "Edit a file",
+        "search_files" => "Search files",
         "web_search" => "Search the web",
         "open_page" => "Open a web page",
         "fetch_page" => "Read a web page",
