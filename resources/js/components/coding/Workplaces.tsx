@@ -5,6 +5,7 @@ import { useState } from 'react';
 import WorkplaceDialog from '@/components/coding/WorkplaceDialog';
 import ConfirmButton from '@/components/ConfirmButton';
 import Problem from '@/components/Problem';
+import Setting from '@/components/settings/Setting';
 import { Button } from '@/components/ui/button';
 import { startsFrom } from '@/lib/coding';
 import type { Workplace } from '@/lib/coding';
@@ -23,19 +24,25 @@ export default function Workplaces({ workplaces, nanos }: Props) {
     const [problem, setProblem] = useState<string>();
 
     return (
-        <section aria-labelledby="workplaces" className="mt-8">
-            <h3 id="workplaces" className="mb-1 text-body font-medium">
-                Workplaces
-            </h3>
-            <p className="mb-4 text-body text-muted-foreground">
-                A workplace is a repository that your nanos can have Claude Code work in. Ask a nano
-                for a change there, and it tells you how it went. Claude Code does everything there
-                without asking, with what your{' '}
-                <Link className="text-link underline" href="/settings/connections">
-                    GitHub connection
-                </Link>{' '}
-                may do if you turned that on for <code>git</code> and <code>gh</code>.
-            </p>
+        <Setting
+            id="workplaces"
+            title="Workplaces"
+            about={
+                <>
+                    <p>
+                        A workplace is a repository that your nanos can have Claude Code work in.
+                        Ask a nano for a change there, and it tells you how it went.
+                    </p>
+                    <p>
+                        Claude Code does everything there without asking, with what your{' '}
+                        <Link className="text-link underline" href="/settings/connections">
+                            GitHub connection
+                        </Link>{' '}
+                        may do if you turned that on for <code>git</code> and <code>gh</code>.
+                    </p>
+                </>
+            }
+        >
             <Problem text={problem} className="mb-4" />
             {workplaces.length > 0 && (
                 <ul className="mb-4 divide-y overflow-hidden rounded-xl border">
@@ -59,7 +66,7 @@ export default function Workplaces({ workplaces, nanos }: Props) {
                     onClose={() => setOpen(undefined)}
                 />
             )}
-        </section>
+        </Setting>
     );
 }
 

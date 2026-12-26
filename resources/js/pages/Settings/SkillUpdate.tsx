@@ -1,7 +1,7 @@
 import { Head, useForm } from '@inertiajs/react';
 
 import Problem from '@/components/Problem';
-import BackToSkills from '@/components/skills/BackToSkills';
+import BackTo from '@/components/settings/BackTo';
 import LeftOut from '@/components/skills/LeftOut';
 import { Button } from '@/components/ui/button';
 import { changesIn } from '@/lib/skills';
@@ -23,7 +23,7 @@ export default function SkillUpdate({ skill, contents, fingerprint, latest }: Pr
     return (
         <div className="space-y-6">
             <Head title={`Update ${skill.name}`} />
-            <BackToSkills href={`/settings/skills/${skill.id}`} label={skill.name} />
+            <BackTo href={`/settings/skills/${skill.id}`} label={skill.name} />
             <h2 className="text-heading3 font-medium wrap-anywhere">Update {skill.name}</h2>
             {latest.kind === 'nothing' && <Problem text={latest.problem} />}
             {version && changes.length === 0 && (

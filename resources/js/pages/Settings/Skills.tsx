@@ -2,6 +2,8 @@ import { Head, Link, usePage } from '@inertiajs/react';
 import { PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 
+import Setting from '@/components/settings/Setting';
+import Intro from '@/components/settings/Intro';
 import Problem from '@/components/Problem';
 import LearningSwitch from '@/components/skills/LearningSwitch';
 import SkillSwitch from '@/components/skills/SkillSwitch';
@@ -20,16 +22,13 @@ export default function Skills({ skills, starters, nanosLearn }: Props) {
     const [problem, setProblem] = useState<string>();
 
     return (
-        <section aria-labelledby="skills">
+        <>
             <Head title="Skills" />
-            <h2 id="skills" className="mb-1 text-heading3 font-medium">
-                Skills
-            </h2>
-            <p className="mb-4 text-body text-muted-foreground">
+            <Intro>
                 Steps for tasks that come back. A nano loads one when it fits, or when you start a
                 message with / and its name. You can also tell a nano to save what it just did as a
                 skill.
-            </p>
+            </Intro>
             <Problem text={problem} className="mb-4" />
             {skills.length > 0 && (
                 <ul className="mb-4 space-y-3">
@@ -38,7 +37,7 @@ export default function Skills({ skills, starters, nanosLearn }: Props) {
                     ))}
                 </ul>
             )}
-            <div className="flex flex-wrap gap-2">
+            <div className="mb-8 flex flex-wrap gap-2">
                 <Button nativeButton={false} render={<Link href="/settings/skills/new" />}>
                     <PlusIcon /> New skill
                 </Button>
@@ -50,23 +49,21 @@ export default function Skills({ skills, starters, nanosLearn }: Props) {
                     Add from GitHub
                 </Button>
             </div>
-            <div className="mt-8">
+            <Setting id="learning" title="Learning">
                 <LearningSwitch isOn={nanosLearn} />
-            </div>
+            </Setting>
             {starters.length > 0 && <Starters starters={starters} />}
-        </section>
+        </>
     );
 }
 
 function Starters({ starters }: { starters: SkillChoice[] }) {
     return (
-        <section aria-labelledby="starters" className="mt-10">
-            <h3 id="starters" className="mb-1 text-body-lg font-medium">
-                Starter skills
-            </h3>
-            <p className="mb-4 text-body text-muted-foreground">
-                Read one, and add it if you like it. No nano has it before that.
-            </p>
+        <Setting
+            id="starters"
+            title="Starter skills"
+            about="Read one, and add it if you like it. No nano has it before that."
+        >
             <ul className="divide-y overflow-hidden rounded-xl border">
                 {starters.map(({ name, description }) => (
                     <li key={name}>
@@ -80,7 +77,7 @@ function Starters({ starters }: { starters: SkillChoice[] }) {
                     </li>
                 ))}
             </ul>
-        </section>
+        </Setting>
     );
 }
 

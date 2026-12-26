@@ -2,6 +2,7 @@ import { useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
+import Setting from '@/components/settings/Setting';
 import Field from '@/components/Field';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
@@ -43,15 +44,17 @@ export default function PasswordForm({ isFirst, confirm }: Props) {
     }
 
     return (
-        <section aria-labelledby="password">
-            <h2 id="password" className="mb-1 text-heading3 font-medium">
-                Password
-            </h2>
-            <p className="mb-4 text-body text-muted-foreground">
-                {isFirst
-                    ? 'You have none. With one, you can still log in if single sign-on is turned off. Setting it also logs you out everywhere else.'
-                    : 'Changing it also logs you out everywhere else.'}
-            </p>
+        <Setting
+            id="password"
+            title="Password"
+            about={
+                <>
+                    {isFirst
+                        ? 'You have none. With one, you can still log in if single sign-on is turned off. Setting it also logs you out everywhere else.'
+                        : 'Changing it also logs you out everywhere else.'}
+                </>
+            }
+        >
             <form onSubmit={submit} className="space-y-4">
                 <Field label="New password" error={form.errors.password}>
                     {(control) => (
@@ -89,6 +92,6 @@ export default function PasswordForm({ isFirst, confirm }: Props) {
                 </div>
             </form>
             <Problem text={failure} className="mt-2" />
-        </section>
+        </Setting>
     );
 }

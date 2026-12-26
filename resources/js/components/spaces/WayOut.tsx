@@ -1,6 +1,7 @@
 import { Form, router } from '@inertiajs/react';
 import { useState } from 'react';
 
+import Setting from '@/components/settings/Setting';
 import ConfirmButton from '@/components/ConfirmButton';
 import Field from '@/components/Field';
 import { Button } from '@/components/ui/button';
@@ -31,10 +32,11 @@ export default function WayOut({ space, members, hasOthers }: Props) {
     const isLastOwner = space.role === 'owner' && owners.length === 1;
 
     return (
-        <section aria-labelledby="way-out" className="space-y-3">
-            <h3 id="way-out" className="text-body font-medium">
-                {space.role === 'owner' ? 'Leave or delete' : 'Leave'}
-            </h3>
+        <Setting
+            id="way-out"
+            title={space.role === 'owner' ? 'Leave or delete' : 'Leave'}
+            className="space-y-3"
+        >
             {isLastOwner && members.length > 1 && (
                 <p className="text-body-sm text-muted-foreground">
                     You’re the only owner. Make someone else an owner before you leave.
@@ -73,7 +75,7 @@ export default function WayOut({ space, members, hasOthers }: Props) {
                     {error}
                 </p>
             )}
-        </section>
+        </Setting>
     );
 }
 

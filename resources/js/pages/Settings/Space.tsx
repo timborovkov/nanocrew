@@ -1,5 +1,7 @@
 import { Form, Head, usePage } from '@inertiajs/react';
 
+import Setting from '@/components/settings/Setting';
+import Intro from '@/components/settings/Intro';
 import Field from '@/components/Field';
 import Invites from '@/components/spaces/Invites';
 import People from '@/components/spaces/People';
@@ -20,15 +22,14 @@ export default function Space({ members, invites, can_send }: Props) {
 
     return (
         // What someone typed or copied in one space means nothing in the next...
-        <div key={space.id} className="space-y-8">
-            <Head title="Space" />
-            <div>
-                <h2 className="mb-1 text-heading3 font-medium break-words">{space.name}</h2>
-                <p className="text-body text-muted-foreground">
-                    Everyone here can use its nanos, read their chats, and change their memory and
-                    files. Each person’s keys, connected apps and approvals stay their own.
-                </p>
-            </div>
+        <div key={space.id}>
+            <Head title="People" />
+            <Intro>
+                Everyone in{' '}
+                <strong className="font-medium wrap-anywhere text-foreground">{space.name}</strong>{' '}
+                can use its nanos, read their chats, and change their memory and files. Each
+                person’s keys, connected apps and approvals stay their own.
+            </Intro>
             {space.role === 'owner' && <Rename space={space} />}
             <People space={space} members={members} />
             {invites && <Invites space={space} invites={invites} canSend={can_send} />}
@@ -39,37 +40,39 @@ export default function Space({ members, invites, can_send }: Props) {
 
 function Rename({ space }: { space: SpaceCard }) {
     return (
-        <Form
-            key={space.name}
-            action={`/spaces/${space.id}`}
-            method="patch"
-            options={{ preserveScroll: true }}
-            className="space-y-3"
-        >
-            {({ errors, processing, isDirty }) => (
-                <>
-                    <Field label="Name" error={errors.name}>
-                        {(control) => (
-                            <Input
-                                {...control}
-                                name="name"
-                                defaultValue={space.name}
-                                maxLength={60}
-                                autoComplete="off"
-                                required
-                            />
-                        )}
-                    </Field>
-                    <Button
-                        type="submit"
-                        variant="secondary"
-                        size="sm"
-                        disabled={processing || !isDirty}
-                    >
-                        Rename
-                    </Button>
-                </>
-            )}
-        </Form>
+        <Setting id="space-name" title="Name">
+            <Form
+                key={space.name}
+                action={`/spaces/${space.id}`}
+                method="patch"
+                options={{ preserveScroll: true }}
+                className="space-y-3"
+            >
+                {({ errors, processing, isDirty }) => (
+                    <>
+                        <Field label="What this space is called" error={errors.name}>
+                            {(control) => (
+                                <Input
+                                    {...control}
+                                    name="name"
+                                    defaultValue={space.name}
+                                    maxLength={60}
+                                    autoComplete="off"
+                                    required
+                                />
+                            )}
+                        </Field>
+                        <Button
+                            type="submit"
+                            variant="secondary"
+                            size="sm"
+                            disabled={processing || !isDirty}
+                        >
+                            Rename
+                        </Button>
+                    </>
+                )}
+            </Form>
+        </Setting>
     );
 }

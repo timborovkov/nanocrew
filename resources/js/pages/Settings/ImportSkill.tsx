@@ -4,7 +4,7 @@ import type { FormEvent } from 'react';
 import NanoChoice from '@/components/connections/NanoChoice';
 import Field from '@/components/Field';
 import Problem from '@/components/Problem';
-import BackToSkills from '@/components/skills/BackToSkills';
+import BackTo from '@/components/settings/BackTo';
 import LeftOut from '@/components/skills/LeftOut';
 import SkillText from '@/components/skills/SkillText';
 import { Button } from '@/components/ui/button';
@@ -25,7 +25,7 @@ export default function ImportSkill({ address, looked }: Props) {
     return (
         <div className="space-y-6">
             <Head title="Add a skill from GitHub" />
-            <BackToSkills />
+            <BackTo href="/settings/skills" label="Skills" />
             <h2 className="text-heading3 font-medium">Add from GitHub</h2>
             <AddressForm key={address} address={address} problem={problem} />
             {looked?.kind === 'several' && <Several address={address} folders={looked.folders} />}

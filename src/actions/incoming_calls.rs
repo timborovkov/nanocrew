@@ -209,10 +209,9 @@ async fn connect(sid: &str, link: &CallLink, line: &Url) -> laravel::Result<Stri
         None => None,
     };
     let (Some(nano), Some(setting), Some(user)) = (nano, setting(person).await?, User::find(person.id()).await?) else {
-        return Ok(Answer::Say(
-            "There's nobody to answer. Pick a nano in Nanocrew's settings, under Apps > Calls. Goodbye.",
-        )
-        .twiml());
+        return Ok(
+            Answer::Say("There's nobody to answer. Pick a nano in Nanocrew's settings, under Calls. Goodbye.").twiml(),
+        );
     };
 
     if spaces::role(person, nano.space_id).await?.is_none() {

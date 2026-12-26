@@ -1,6 +1,7 @@
 import { router } from '@inertiajs/react';
 import { useState } from 'react';
 
+import Setting from '@/components/settings/Setting';
 import ConfirmButton from '@/components/ConfirmButton';
 import SsoLogin from '@/components/login/SsoLogin';
 import Problem from '@/components/Problem';
@@ -33,20 +34,22 @@ export default function SsoAccount({ sso, hasPassword, confirm }: Props) {
     }
 
     return (
-        <section aria-labelledby="sso">
-            <h2 id="sso" className="mb-1 text-heading3 font-medium wrap-anywhere">
-                {sso.name}
-            </h2>
-            <p className="mb-4 text-body wrap-anywhere text-muted-foreground">
-                {sso.connected
-                    ? `You can log in with your ${sso.name} account${sso.email ? `, ${sso.email}` : ''}.`
-                    : `Connect your ${sso.name} account to log in with it.`}
-                {sso.required && ' Everyone here has to.'}
-                {sso.connected &&
-                    !sso.required &&
-                    !hasPassword &&
-                    ' To disconnect it, set a password first.'}
-            </p>
+        <Setting
+            id="sso"
+            title={sso.name}
+            about={
+                <>
+                    {sso.connected
+                        ? `You can log in with your ${sso.name} account${sso.email ? `, ${sso.email}` : ''}.`
+                        : `Connect your ${sso.name} account to log in with it.`}
+                    {sso.required && ' Everyone here has to.'}
+                    {sso.connected &&
+                        !sso.required &&
+                        !hasPassword &&
+                        ' To disconnect it, set a password first.'}
+                </>
+            }
+        >
             {!sso.connected && (
                 <SsoLogin
                     label={`Connect ${sso.name}`}
@@ -68,6 +71,6 @@ export default function SsoAccount({ sso, hasPassword, confirm }: Props) {
                 </ConfirmButton>
             )}
             <Problem text={failure} className="mt-2" />
-        </section>
+        </Setting>
     );
 }
