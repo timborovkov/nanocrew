@@ -1310,6 +1310,18 @@ async fn adjust(
         }
     }
 
+    // These have no files in a backup. So one is only kept if this install has it still, and never when the name
+    // could be another install's...
+    if has_table(database, "coding_computers").await? {
+        for sandbox in names(database, "SELECT sandbox FROM coding_computers").await? {
+            if !leftovers.contains(&sandbox) {
+                db::query!(database, "DELETE FROM coding_computers WHERE sandbox = {sandbox}")
+                    .delete()
+                    .await?;
+            }
+        }
+    }
+
     if has_table(database, "computers").await? {
         let now = laravel::now();
 
@@ -1414,7 +1426,7 @@ impl Contents {
             .collect()
     }
 
-    /// Computers of deleted nanos that are still to be removed.
+    /// Computers without a nano: those of coding agents, and of deleted nanos that are still to be removed.
     fn leftovers(&self) -> BTreeSet<String> {
         let mut names = self.sandboxes();
         names.retain(|name| !self.nanos.contains_key(name));

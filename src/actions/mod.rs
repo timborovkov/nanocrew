@@ -14,6 +14,7 @@ pub mod chat_apps;
 pub mod chat_search;
 pub mod chatgpt;
 pub mod chats;
+pub mod coding;
 pub mod computers;
 pub mod confirmations;
 pub mod connection_names;
