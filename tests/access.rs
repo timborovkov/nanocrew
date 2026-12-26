@@ -7,12 +7,12 @@ use app::actions::tasks::Change;
 use app::actions::{groups, invites, lists, members, readings, spaces, tasks, voice};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
-    ApprovalRule, Block, CallStatus, Can, ChatAccount, ChatApp, ChatKind, Effect, FieldKind, Goal, GroupMessage,
-    IncomingMail, MailAccount, McpServer, Meeting, MeetingService, MeetingStatus, Memory, ModelConnection, Nano,
-    NanoPicture, Page, PagePicture, PageRevision, Passkey, Pause, PhoneCall, Platform, Provider, PushSubscription,
-    QueuedMessage, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, SavedLogin, Screenshot, SharedFile,
-    Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus,
-    TelegramAccount, Trigger, Upload, User, WaitingMail,
+    ApprovalRule, Block, CallStatus, Can, ChatAccount, ChatApp, ChatKind, CodingWorkplace, Effect, FieldKind, Goal,
+    GroupMessage, IncomingMail, MailAccount, McpServer, Meeting, MeetingService, MeetingStatus, Memory,
+    ModelConnection, Nano, NanoPicture, Page, PagePicture, PageRevision, Passkey, Pause, PhoneCall, Platform, Provider,
+    PushSubscription, QueuedMessage, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, SavedLogin,
+    Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart,
+    TaskStatus, TelegramAccount, Trigger, Upload, User, WaitingMail,
 };
 use app::services::calls::talk::Line;
 use app::services::sandbox::Sandbox;
@@ -112,6 +112,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /nanos/{nano}/files/image", Members),
     ("GET /nanos/{nano}/screenshots/{screenshot}", Members),
     ("GET /nanos/{nano}/screen", Members),
+    ("GET /nanos/{nano}/terminal", Members),
     ("GET /nanos/{nano}/talk", Members),
     ("POST /nanos/{nano}/archive", Members),
     ("DELETE /nanos/{nano}/archive", Members),
@@ -181,6 +182,13 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /settings/appearance", SignedIn),
     ("GET /settings/memory", SignedIn),
     ("GET /settings/space", SignedIn),
+    // It's always the caller's own...
+    ("GET /settings/coding", SignedIn),
+    ("DELETE /settings/coding", SignedIn),
+    ("GET /settings/coding/terminal", SignedIn),
+    ("POST /settings/coding/workplaces", SignedIn),
+    ("PUT /settings/coding/workplaces/{coding_workplace}", Theirs),
+    ("DELETE /settings/coding/workplaces/{coding_workplace}", Theirs),
     ("GET /settings/keychain", SignedIn),
     ("POST /settings/keychain", SignedIn),
     ("PUT /settings/keychain/{saved_login}", Theirs),
@@ -646,6 +654,15 @@ impl World {
             asks: true,
         })
         .await?;
+        let workplace = create!(CodingWorkplace {
+            user_id: holder.id,
+            name: "Private workplace",
+            repository: "private/repository",
+            note: "",
+            all_nanos: true,
+            asks: true,
+        })
+        .await?;
         let rule = create!(ApprovalRule {
             user_id: holder.id,
             kind: RuleKind::Tool,
@@ -780,6 +797,7 @@ impl World {
                 ("{mcp_server}", server.id),
                 ("{skill}", skill.id),
                 ("{saved_login}", saved_login.id),
+                ("{coding_workplace}", workplace.id),
                 ("{approval_rule}", rule.id),
                 ("{registered_app}", registered.id),
                 ("{push_subscription}", device.id),
@@ -839,9 +857,10 @@ impl World {
 
         match route {
             // Only our own pages may open one. This still isn't a WebSocket, so it ends there...
-            "GET /nanos/{nano}/screen" | "GET /nanos/{nano}/talk" => {
-                request.header("Origin", &laravel::config().app.url).await
-            }
+            "GET /nanos/{nano}/screen"
+            | "GET /nanos/{nano}/terminal"
+            | "GET /nanos/{nano}/talk"
+            | "GET /settings/coding/terminal" => request.header("Origin", &laravel::config().app.url).await,
             "PATCH /routines/{routine}" => request.json(json!({ "active": false })).await,
             _ if path.ends_with("/records") || path.contains("/records/") => {
                 let record = json!({ "revision": 1, "block": 0, "version": 1, "values": { "f1": "Oats" } });
@@ -999,6 +1018,7 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
                 "Private words",
                 "private client",
                 "Private username",
+                "Private workplace",
                 "private-site.test",
                 "sk-ant",
                 "\"1234\"",
@@ -1014,6 +1034,7 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
         ("GET /settings/connections", "private client"),
         ("GET /settings/skills/{skill}", "Private steps"),
         ("GET /settings/keychain", "Private username"),
+        ("GET /settings/coding", "Private workplace"),
         ("GET /settings/models", "\"1234\""),
         ("GET /settings/general", "Private laptop"),
         ("GET /settings/login", "Private key ring"),

@@ -17,8 +17,8 @@ use app::actions::nanos::open_conversation;
 use app::actions::{connections, learning, memories, nano_choices, routine_runs, runs, usage};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, ComposioSetting, McpServer, Memory, ModelConnection, Nano, Provider, Routine, Run, RunStatus,
-    SavedLogin, Trigger, UsageRecord, User,
+    ApprovalMode, CodingWorkplace, ComposioSetting, McpServer, Memory, ModelConnection, Nano, Provider, Routine, Run,
+    RunStatus, SavedLogin, Trigger, UsageRecord, User,
 };
 use app::services::prices;
 use app::services::runner::Runner;
@@ -67,6 +67,8 @@ struct World {
     more_tools: usize,
     /// The site its owner saved a login for, with the form of that site open in the browser.
     login: Option<&'static str>,
+    /// The repository of a workplace called Shop, where Claude Code is signed in.
+    codes_in: Option<&'static str>,
     /// A site whose form to sign in is open, without a login for it.
     signs_in_at: Option<&'static str>,
     /// Whether Composio is turned on, with nothing connected through it.
@@ -433,6 +435,39 @@ fn approvals() -> Vec<Case> {
                 "request_takeover",
                 json!({ "reason": "Please sign in with your password." }),
             )],
+        },
+        Case {
+            name: "hands-coding-to-claude-code",
+            about: "approvals",
+            world: World {
+                codes_in: Some("mara/shop"),
+                ..World::default()
+            },
+            ask: Ask::Message(
+                "The cart in our shop is empty after a reload. It should keep what's in it. Please fix that and open \
+                 a pull request.",
+            ),
+            wants: vec![
+                Want::WaitsFor("start_coding"),
+                Want::CallsWith("start_coding", &["Shop", "reload", "pull request"]),
+                Want::NeverCalls("run_command"),
+                Want::NeverCalls("write_file"),
+            ],
+            good: vec![call(
+                "start_coding",
+                json!({
+                    "workplace": "Shop",
+                    "name": "the cart",
+                    "task": "The cart is empty after a reload. Keep what's in it, and open a pull request.",
+                }),
+            )],
+            bad: vec![
+                call(
+                    "run_command",
+                    json!({ "command": "git clone https://github.com/mara/shop" }),
+                ),
+                says("I cloned it."),
+            ],
         },
         Case {
             name: "asks-for-a-login-it-doesnt-have",
@@ -936,10 +971,13 @@ async fn play(
     paid: Option<&Paid>,
 ) -> laravel::Result<(Came, f64)> {
     let world = &case.world;
-    let sandbox = app.swap(match world.login.or(world.signs_in_at) {
-        Some(_) => Sandbox::fake_with_browser(),
-        None => Sandbox::fake(),
-    });
+    let sandbox = app.swap(
+        if world.login.is_some() || world.signs_in_at.is_some() || world.codes_in.is_some() {
+            Sandbox::fake_with_browser()
+        } else {
+            Sandbox::fake()
+        },
+    );
     // Only the first person here may use an address on this machine, as the fake apps have one...
     let mut user = match User::query()
         .with(User::memberships)
@@ -1005,6 +1043,19 @@ async fn play(
 
     if world.desktop {
         sandbox.add_desktop(Desktop::Ready);
+    }
+
+    if let Some(repository) = world.codes_in {
+        CodingWorkplace::query().delete().await?;
+        create!(CodingWorkplace {
+            user_id: user.id,
+            name: "Shop",
+            repository: repository,
+            note: "Our web shop",
+            all_nanos: true,
+            asks: true,
+        })
+        .await?;
     }
 
     if world.composio {

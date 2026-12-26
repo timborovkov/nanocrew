@@ -3,6 +3,9 @@ pub mod artifact_setting;
 pub mod awaited_command;
 mod backup;
 pub mod block;
+mod coding_computer;
+mod coding_session;
+mod coding_workplace;
 pub mod computer;
 pub mod device;
 pub mod exchange;
@@ -56,6 +59,9 @@ pub use artifact_setting::ArtifactSetting;
 pub use awaited_command::AwaitedCommand;
 pub use backup::{BackupRun, BackupSchedule, BackupStatus, NanoFiles};
 pub use block::{Block, BlockKind, Card, ChartKind, Checked, NewBlock, PictureSource, Series, Tone};
+pub use coding_computer::CodingComputer;
+pub use coding_session::CodingSession;
+pub use coding_workplace::{CodingWorkplace, CodingWorkplacePolicy};
 mod composio_setting;
 pub use chat_app::{ChatAccount, ChatApp, ChatCode, ChatKind, ChatOutgoing};
 pub use composio_setting::ComposioSetting;
@@ -90,8 +96,8 @@ pub use registered_app::{RegisteredApp, RegisteredAppPolicy};
 pub use reply::Reply;
 pub use routine::{OnBehalf, Routine, RoutinePolicy};
 pub use run::{
-    ChatId, Entry, Finding, ListChange, NanoChange, NanoPart, PartName, Reviewed, Run, RunStatus, SkillBefore, Trigger,
-    YesToList,
+    AskedWorkplace, ChatId, Entry, Finding, ListChange, NanoChange, NanoPart, PartName, Reviewed, Run, RunStatus,
+    SkillBefore, Trigger, YesToList,
 };
 pub use saved_login::{SavedLogin, SavedLoginPolicy};
 pub use schedule::{BadSchedule, Kind, MIN_MINUTES, Schedule, When};

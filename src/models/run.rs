@@ -339,6 +339,18 @@ pub struct Reviewed {
     /// What it would do to another nano.
     #[serde(default)]
     pub nano: Option<NanoChange>,
+    /// Where it would have Claude Code work.
+    #[serde(default)]
+    pub workplace: Option<AskedWorkplace>,
+}
+
+/// Where Claude Code would work, as its owner saw it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskedWorkplace {
+    pub repository: String,
+    pub branch: Option<String>,
+    /// What the nano called the session, for one it goes on in.
+    pub session: Option<String>,
 }
 
 /// What a call would do to another nano, as it's shown to whoever says yes to it.
