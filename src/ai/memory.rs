@@ -87,14 +87,14 @@ pub async fn remember(
     /// True to share it with all of your owner's nanos. Leave out to keep it to yourself.
     shared: Option<bool>,
 ) -> laravel::Result<String> {
-    agent.check(&call, "remember", json!({})).await?;
+    let approved = agent.check(&call, "remember", json!({})).await?;
 
     let nano = &agent.nano;
     let shared = shared.unwrap_or(false);
     agent.keeps_to_itself(shared)?;
     let keeper = (!shared).then_some(nano.id);
 
-    match memories::save(nano.space_id, keeper, author(agent), written(&fact)?).await? {
+    match memories::save(nano.space_id, keeper, author(agent, approved), written(&fact)?).await? {
         Saved::Known => Ok(KNOWN.to_owned()),
         saved => outcome(saved, "Remembered."),
     }
@@ -111,12 +111,12 @@ pub async fn correct_memory(
     #[validate(min_length = 1, max_length = 1_000)]
     fact: String,
 ) -> laravel::Result<String> {
-    agent.check(&call, "correct_memory", json!({})).await?;
+    let approved = agent.check(&call, "correct_memory", json!({})).await?;
 
     let memory = find(&agent.nano, id).await?;
     agent.keeps_to_itself(memory.nano_id.is_none())?;
     let seen = agent.shown.get(id)?;
-    let saved = memories::correct(&memory, author(agent), Some(&seen), written(&fact)?).await?;
+    let saved = memories::correct(&memory, author(agent, approved), Some(&seen), written(&fact)?).await?;
 
     if saved == Saved::Done {
         agent.shown.add(Memory::find(id).await?.iter());
@@ -197,11 +197,12 @@ async fn show(agent: &NanoAgent, memories: &[&Memory]) -> laravel::Result<()> {
     Ok(())
 }
 
-fn author(agent: &NanoAgent) -> Author {
+/// Nobody is asked before it's saved, so what a stranger may have shaped is marked for its owner to look at.
+fn author(agent: &NanoAgent, approved: bool) -> Author {
     Author {
         person: agent.gate.person(),
         nano_id: Some(agent.nano.id),
-        unchecked: agent.gate.saves_unchecked(),
+        unchecked: agent.gate.has_outside() && !approved,
     }
 }
 
