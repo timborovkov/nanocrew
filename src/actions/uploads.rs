@@ -269,6 +269,10 @@ pub async fn read(file: &Stored) -> laravel::Result<Vec<u8>> {
     Ok(disk()?.get_with_limit(&file.path, file.size).await?.to_vec())
 }
 
+pub(super) async fn read_video(path: &str, size: u64) -> laravel::Result<Vec<u8>> {
+    Ok(disk()?.get_with_limit(path, size).await?.to_vec())
+}
+
 /// Whether two files on disk of this size have the same in them.
 pub(super) async fn is_same(one: &str, other: &str, size: u64) -> laravel::Result<bool> {
     let disk = disk()?;

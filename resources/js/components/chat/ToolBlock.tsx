@@ -90,6 +90,7 @@ const ICONS: Record<string, LucideIcon> = {
     use_tab: GlobeIcon,
     take_screenshot: CameraIcon,
     record_screen: VideoIcon,
+    show_video: VideoIcon,
     request_takeover: HandIcon,
     remember: BookmarkIcon,
     correct_memory: BookmarkIcon,

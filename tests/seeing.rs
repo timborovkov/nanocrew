@@ -286,7 +286,10 @@ async fn a_model_that_sees_can_record_its_desktop(app: Application) -> laravel::
     runs::enqueue(&nano, &user, Trigger::Message, "Show me").await?;
     settle(&nano).await?;
 
-    assert_eq!(Recording::query().first_or_fail().await?.screen, ScreenOf::Desktop);
+    assert_eq!(
+        Recording::query().first_or_fail().await?.screen,
+        Some(ScreenOf::Desktop)
+    );
     // The model gets no picture of it...
     assert_eq!(asked.lock().expect("lock").iter().map(pictures).sum::<usize>(), 0);
 

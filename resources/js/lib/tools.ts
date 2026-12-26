@@ -414,6 +414,10 @@ export function describeTool(
             };
         case 'record_screen':
             return recorded(text('action'), result, plain);
+        case 'show_video':
+            return typeof result.video === 'number'
+                ? { title: 'Video', video: result.video }
+                : { title: `Show ${text('path')}`, output: plain };
         case 'ask_nano':
             return {
                 title: 'Message another nano',
@@ -999,6 +1003,10 @@ function recorded(
     result: Record<string, unknown>,
     output: string | undefined,
 ): Partial<ToolView> & Pick<ToolView, 'title'> {
+    if (action === 'copy') {
+        return { title: 'Copy a video to its files', output: asText(result.file) || output };
+    }
+
     if (action !== 'stop') {
         const screen = action === 'start_desktop' ? 'desktop' : 'browser';
 
@@ -1038,6 +1046,7 @@ const ON_THE_COMPUTER = new Set([
     'sign_in',
     'take_screenshot',
     'record_screen',
+    'show_video',
     'give_files',
 ]);
 

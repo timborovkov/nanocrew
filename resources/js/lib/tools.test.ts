@@ -67,6 +67,18 @@ describe('describeTool', () => {
         expect(record('stop', { video: 3, ended_early: 'It got too long.' }).output).toBe(
             'It ended before the nano stopped it.',
         );
+        expect(record('copy', { file: 'videos/video-3.mp4' })).toEqual({
+            title: 'Copy a video to its files',
+            output: 'videos/video-3.mp4',
+        });
+    });
+
+    test('a video that a nano edited is there to watch', () => {
+        const show = (value?: unknown) =>
+            describeTool(use('show_video', { path: 'cut.mp4' }, value));
+
+        expect(show({ video: 5 })).toEqual({ title: 'Video', video: 5 });
+        expect(show().title).toBe('Show cut.mp4');
     });
 
     test('what a nano does on its desktop says all that it types, presses or opens', () => {

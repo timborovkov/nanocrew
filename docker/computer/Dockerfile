@@ -58,6 +58,11 @@ FROM scratch AS pptx
 ADD --checksum=sha256:160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba \
     https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-1.0.2-py3-none-any.whl /
 
+# Makes videos from web pages. Its lock file has the checksum of all it brings.
+FROM node AS hyperframes
+COPY hyperframes/package.json hyperframes/package-lock.json /hyperframes/
+RUN cd /hyperframes && npm ci --ignore-scripts --no-audit --no-fund
+
 FROM debian:trixie-slim AS ports
 RUN apt-get update && apt-get install --yes --no-install-recommends gcc libc6-dev
 COPY no_ports.c /
@@ -102,6 +107,19 @@ RUN --mount=from=gh,target=/tmp/gh dpkg --install /tmp/gh/gh.deb
 COPY --from=pptx / /tmp/pptx
 RUN pip install --break-system-packages --no-cache-dir --no-deps --no-index --root-user-action ignore /tmp/pptx/*.whl \
     && rm -r /tmp/pptx
+
+# For videos. It would report what's done with it, look for updates and leave a program running otherwise.
+COPY --from=hyperframes /hyperframes/node_modules /usr/local/lib/hyperframes/node_modules
+RUN ln -s ../lib/hyperframes/node_modules/.bin/hyperframes /usr/local/bin/hyperframes \
+    && install --directory /usr/local/share/nanocrew
+COPY --chmod=644 videos.md /usr/local/share/nanocrew/videos.md
+ENV DO_NOT_TRACK=1 \
+    HYPERFRAMES_BROWSER_PATH=/usr/bin/chromium \
+    HYPERFRAMES_NO_AUTO_INSTALL=1 \
+    HYPERFRAMES_NO_TELEMETRY=1 \
+    HYPERFRAMES_NO_UPDATE_CHECK=1 \
+    HYPERFRAMES_NO_WARM_CHECK=1 \
+    HYPERFRAMES_SKIP_SKILLS=1
 
 # A nano's commands run as a user of their own, so they can't get to the browser or change what it uses.
 # The label lets Nanocrew see that. Only root could change the files below, and nothing runs as root.

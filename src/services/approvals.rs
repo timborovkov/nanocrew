@@ -62,7 +62,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 88] = [
+const TOOLS: [&str; 89] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -96,6 +96,7 @@ const TOOLS: [&str; 88] = [
     "use_desktop",
     "take_screenshot",
     "record_screen",
+    "show_video",
     "request_takeover",
     "remember",
     "correct_memory",
@@ -206,7 +207,7 @@ impl Declared {
     pub fn of(tool: &str) -> Self {
         match tool {
             // What's found in a chat says itself what was in sight then...
-            "recall_memory" | "search_chat" | "read_chat" | "find_tools" | "list_routines" | "take_screenshot" | "record_screen" | "use_skill" => Self::LOOKS,
+            "recall_memory" | "search_chat" | "read_chat" | "find_tools" | "list_routines" | "take_screenshot" | "record_screen" | "show_video" | "use_skill" => Self::LOOKS,
             // The nano it asks goes by the asker's mode, and hears what may come from outside...
             "ask_nano" | "tell_nano" => Self::LOOKS,
             // What someone else wrote about them tells the gate itself...

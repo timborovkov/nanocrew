@@ -19,6 +19,8 @@ pub enum RecordingAction {
     StartDesktop,
     /// End it and show the video in the chat.
     Stop,
+    /// Copy a finished `video` to your files, only if you want to edit it. What you edited goes to show_video.
+    Copy,
 }
 
 /// Record a video of your screen for your owner. Use it when they ask for one, such as proof, a demo or clips for a
@@ -31,6 +33,8 @@ pub async fn record_screen(
     call: ToolContext,
     sandbox: Inject<Sandbox>,
     action: RecordingAction,
+    /// Only for copy: the number that `stop` gave the video.
+    video: Option<u64>,
 ) -> laravel::Result<Value> {
     agent.check(&call, "record_screen", json!({})).await?;
 
@@ -39,6 +43,7 @@ pub async fn record_screen(
         RecordingAction::StartBrowser => (ScreenOf::Browser, "open_page, click and the like", "desktop"),
         RecordingAction::StartDesktop => (ScreenOf::Desktop, "use_desktop", "browser"),
         RecordingAction::Stop => return stop(agent, &sandbox).await,
+        RecordingAction::Copy => return copy(agent, &sandbox, video).await,
     };
 
     if !agent.has_screen(screen) {
@@ -56,6 +61,40 @@ pub async fn record_screen(
     Ok(json!({
         "recording": format!("Your {}. Only what you do with {tools} is on it, not your {other}.", screen.word()),
         "note": "Pauses are cut out. It ends by itself after five minutes. Stop it when you're done.",
+    }))
+}
+
+/// Show your owner a video from your files in the chat, such as one you edited or made: an MP4 of 25 MB at most.
+/// Recordings show there by themselves. Before you edit or make a video, read /usr/local/share/nanocrew/videos.md
+/// with run_command, if it's there. It has tested commands for cuts, captions, titles and motion.
+#[ai::tool(sequential)]
+pub async fn show_video(
+    agent: &NanoAgent,
+    call: ToolContext,
+    sandbox: Inject<Sandbox>,
+    /// The video's path in /workspace.
+    #[validate(min_length = 1, max_length = 1024)]
+    path: String,
+) -> laravel::Result<Value> {
+    agent.check(&call, "show_video", json!({})).await?;
+
+    let kept = recordings::keep_edited(&agent.nano, &sandbox, &path).await;
+    let recording = agent.used(kept)?;
+
+    Ok(json!({
+        "video": recording.id,
+        "note": "Your owner can watch and download it in the chat.",
+    }))
+}
+
+async fn copy(agent: &NanoAgent, sandbox: &Sandbox, video: Option<u64>) -> laravel::Result<Value> {
+    let video = video.ok_or_else(|| laravel::abort_with(422, "Say which video, by the number that stop gave it."))?;
+    let copied = recordings::copy_to_files(&agent.nano, sandbox, video).await;
+    let path = agent.used(copied)?;
+
+    Ok(json!({
+        "file": path,
+        "note": "First read /usr/local/share/nanocrew/videos.md, if it's there. When you're done, use show_video.",
     }))
 }
 
