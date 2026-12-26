@@ -152,6 +152,7 @@ pub async fn openrouter() -> Option<Vec<Speaking>> {
             model: ListedModel {
                 id: id.to_owned(),
                 name: entry["name"].as_str().unwrap_or(id).chars().take(200).collect(),
+                ..ListedModel::default()
             },
             voices,
         })

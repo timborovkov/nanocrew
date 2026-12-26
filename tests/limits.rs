@@ -1069,6 +1069,10 @@ async fn why_a_nano_failed_is_not_for_the_one_that_asked(app: Application) -> la
     let (_provider, requests) = provider(vec![
         calls(0, "ask_nano", &json!({ "id": scout.id, "request": "Sort the files" })),
         says("I asked Scout."),
+        // The first time and each of the three it's asked again...
+        broken.clone(),
+        broken.clone(),
+        broken.clone(),
         broken,
         says("Scout couldn't do it."),
         says("I don't know why."),
@@ -1082,7 +1086,7 @@ async fn why_a_nano_failed_is_not_for_the_one_that_asked(app: Application) -> la
     let exchange = &shown["teamwork"]["exchanges"][0];
     let why = exchange["problem"].as_str().expect("a reason");
     let requests = requests.lock().expect("lock").clone();
-    assert_eq!(requests.len(), 5);
+    assert_eq!(requests.len(), 8);
 
     // Someone else in the space isn't told either...
     let ben = User::factory().create().await?;
@@ -1091,7 +1095,7 @@ async fn why_a_nano_failed_is_not_for_the_one_that_asked(app: Application) -> la
     assert_eq!(others["teamwork"]["exchanges"][0]["problem"], Value::Null);
     assert!(!others.to_string().contains(why), "{others}");
 
-    for request in &requests[3..] {
+    for request in &requests[6..] {
         assert!(request.to_string().contains("Scout couldn't finish."));
         assert!(!request.to_string().contains(why), "{why}");
     }
@@ -1201,7 +1205,7 @@ async fn a_subagent_is_only_told_about_tools_it_has(app: Application) -> laravel
         (
             SearchService::Keenable,
             vec![],
-            vec!["list_files", "read_file", "web_search"],
+            vec!["list_files", "read_file", "web_search", "read_result"],
             "You can't open pages",
         ),
         (
@@ -1215,6 +1219,7 @@ async fn a_subagent_is_only_told_about_tools_it_has(app: Application) -> laravel
                 "stop_command",
                 "web_search",
                 "fetch_page",
+                "read_result",
             ],
             "fetch_page to read a page",
         ),
@@ -1222,13 +1227,13 @@ async fn a_subagent_is_only_told_about_tools_it_has(app: Application) -> laravel
         (
             SearchService::Off,
             vec![rule("fetch_page")],
-            vec!["list_files", "read_file", "fetch_page"],
+            vec!["list_files", "read_file", "fetch_page", "read_result"],
             "but you can't search",
         ),
         (
             SearchService::Keenable,
             vec![(RuleKind::Tool, "web_search", Effect::Ask)],
-            vec!["list_files", "read_file"],
+            vec!["list_files", "read_file", "read_result"],
             "You can't look anything up",
         ),
     ] {

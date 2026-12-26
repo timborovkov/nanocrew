@@ -308,6 +308,11 @@ pub async fn ended(run: &Run, status: RunStatus) -> laravel::Result<()> {
         _ => Pause::Failed,
     };
 
+    // It wasn't what they asked for...
+    if run.trigger == Trigger::Learning {
+        return Ok(());
+    }
+
     // A nano that another one named in a group works on the same message as the rest of them...
     let is_for_nano = match run.exchange_id {
         Some(id) => delegation::brought(id)
@@ -537,7 +542,8 @@ async fn hold(chat: ChatId, person: Person) -> laravel::Result<Hold> {
     let (unfinished, nanos, group_id) = match chat {
         ChatId::Nano(id) => {
             let mut unfinished = runs::unfinished(vec![id]).await?;
-            unfinished.retain(|run| run.conversation() == chat);
+            // It stops looking back once there's something to do...
+            unfinished.retain(|run| run.conversation() == chat && run.trigger != Trigger::Learning);
 
             (unfinished, vec![Nano::find_or_fail(id).await?], None)
         }

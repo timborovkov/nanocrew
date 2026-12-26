@@ -35,6 +35,8 @@ pub struct Fake {
     endless: bool,
     goes_on: AtomicBool,
     was_stopped: AtomicBool,
+    /// What every command prints.
+    printed: Mutex<Option<String>>,
     pub browser: bool,
     commands: Mutex<Vec<String>>,
     files: Mutex<BTreeMap<String, Vec<u8>>>,
@@ -108,6 +110,8 @@ impl Fake {
                                });
                            }
                        }
+        } else if let Some(printed) = &*lock(&self.printed) {
+            printed.clone()
         } else {
             format!("ran: {command}")
         };
@@ -121,6 +125,10 @@ impl Fake {
     }
 
     /// Have commands go on in the background from now on, or be over.
+    pub fn answer_commands(&self, printed: &str) {
+        *lock(&self.printed) = Some(printed.to_owned());
+    }
+
     pub fn go_on(&self, goes_on: bool) {
         self.goes_on.store(goes_on, Ordering::Relaxed);
     }

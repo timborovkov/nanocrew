@@ -35,6 +35,22 @@ pub async fn main(
     Ok(model_connections::back(&headers))
 }
 
+/// Set the model someone's nanos go on with when theirs doesn't answer.
+pub async fn backup(
+    Authenticated(mut user): Authenticated<User>,
+    Valid(input): Valid<ModelChoice>,
+) -> laravel::Result<Redirect> {
+    let (connection_id, model) = read(&user, input).await?.map(by_id).unzip();
+
+    update!(user {
+        backup_connection_id: connection_id,
+        backup_model_name: model,
+    })
+    .await?;
+
+    Ok(redirect!(model_connections::index))
+}
+
 /// Set the model that checks actions on Auto. The server's own goes by its name, without a
 /// connection, so it's always something the person picked.
 pub async fn approvals(

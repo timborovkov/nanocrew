@@ -3,6 +3,7 @@ import { PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import Problem from '@/components/Problem';
+import LearningSwitch from '@/components/skills/LearningSwitch';
 import SkillSwitch from '@/components/skills/SkillSwitch';
 import { Button } from '@/components/ui/button';
 import { whoHas } from '@/lib/skills';
@@ -12,9 +13,10 @@ interface Props {
     skills: Skill[];
     /** Skills that come with the server and aren't theirs yet. */
     starters: SkillChoice[];
+    nanosLearn: boolean;
 }
 
-export default function Skills({ skills, starters }: Props) {
+export default function Skills({ skills, starters, nanosLearn }: Props) {
     const [problem, setProblem] = useState<string>();
 
     return (
@@ -47,6 +49,9 @@ export default function Skills({ skills, starters }: Props) {
                 >
                     Add from GitHub
                 </Button>
+            </div>
+            <div className="mt-8">
+                <LearningSwitch isOn={nanosLearn} />
             </div>
             {starters.length > 0 && <Starters starters={starters} />}
         </section>
