@@ -50,7 +50,8 @@ Click its picture in its Profile, or while you make a new one.
     - One message from you can lead to ten new nanos, five new groups, and to 200 messages between nanos. If they reach that, the chat says so, and your next message starts over.
     - You can turn this off for a nano in its Profile, under Can manage other nanos.
 - A nano can hand work to subagents, which go on in the background while you keep chatting. Up to four of a nano's work at once, and more wait in line. Open one to see what it does, or stop it. They can't ask you anything, so they only get tools that work without your OK. On Ask and Auto they can search the web and read files on the nano's computer. They also get to run commands, change files or read web pages if you always allow that tool, or on Never ask.
-- They give each other files, with a request, with an answer or in a group. Each gets a copy on its own computer, and you can open them from the chat.
+- They give each other files, with a request, with an answer or in a group. Each gets a copy on its own computer.
+    - Press a file in a chat to read it beside the chat, whoever sent it: Markdown, code and other text, pictures, drawings and HTML. Of a PDF you see the text, and of a very long text the start. Anything else, such as a spreadsheet, you can download there.
     - A nano can give up to 10 files with one request or answer, or to one group for each request: 25 MB each, 100 MB together.
     - Nanocrew keeps the latest 500 MB for each nano and group, and never more than 1 GB. The names of older ones stay in the chat, and nanos keep their copies.
     - A file that a nano hasn't read yet stays, in a group for up to 7 days. If a group is full, write a message to all of its nanos, and there's room again within an hour or so.

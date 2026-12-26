@@ -1,5 +1,6 @@
 import DrawingImage from '@/components/artifacts/DrawingImage';
 import HtmlFrame from '@/components/artifacts/HtmlFrame';
+import MissingLibraries from '@/components/artifacts/MissingLibraries';
 import SourceText from '@/components/artifacts/SourceText';
 import PageArticle from '@/components/pages/PageArticle';
 import PageHeading from '@/components/pages/PageHeading';
@@ -67,14 +68,7 @@ export default function ArtifactView(props: Props) {
         // Another version starts afresh. It has a title of its own...
         return (
             <div className="flex h-full min-h-0 flex-1 flex-col">
-                {shown.misses_libraries && (
-                    <p className="shrink-0 border-b bg-card px-5 py-2 text-body print:hidden">
-                        Something may be missing here. This uses a library or a font from another
-                        site, and this Nanocrew doesn’t load any.
-                        {!alone &&
-                            ' Whoever runs it can change that in Settings, under Privacy. Or ask for a version without.'}
-                    </p>
-                )}
+                {shown.misses_libraries && <MissingLibraries alone={alone} />}
                 <HtmlFrame
                     key={text}
                     id={pictures}

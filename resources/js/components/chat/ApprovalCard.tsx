@@ -192,10 +192,8 @@ function AlwaysAllow({ name, scope, disabled, onConfirm }: AlwaysAllowProps) {
             </AlertDialogTrigger>
             <AlertDialogContent>
                 <AlertDialogHeader>
-                    <AlertDialogTitle className="break-words">
-                        Always allow: {name}
-                    </AlertDialogTitle>
-                    <AlertDialogDescription className="break-words">{scope}</AlertDialogDescription>
+                    <AlertDialogTitle>Always allow: {name}</AlertDialogTitle>
+                    <AlertDialogDescription>{scope}</AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                     <AlertDialogCancel>Cancel</AlertDialogCancel>

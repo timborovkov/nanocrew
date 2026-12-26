@@ -71,9 +71,7 @@ function Connect({ nano, disabled }: { nano: Nano; disabled: boolean }) {
             </DialogTrigger>
             <DialogContent size="md">
                 <DialogHeader>
-                    <DialogTitle className="break-words">
-                        Connect {nano.name} to your Tailscale network
-                    </DialogTitle>
+                    <DialogTitle>Connect {nano.name} to your Tailscale network</DialogTitle>
                     <DialogDescription>
                         Its commands can then get to the machines you choose, for example with SSH.
                     </DialogDescription>
