@@ -55,6 +55,7 @@ pub mod models;
 pub mod nano_choices;
 pub mod nanos;
 pub mod notices;
+pub mod opened_files;
 pub mod page_links;
 pub mod page_lists;
 pub mod pages;

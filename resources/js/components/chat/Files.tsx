@@ -1,5 +1,7 @@
+import { Link, usePage } from '@inertiajs/react';
 import { PaperclipIcon } from 'lucide-react';
 
+import { BESIDE, besideAddress, fileAt } from '@/lib/beside';
 import { fileSize } from '@/lib/files';
 import type { SentFile } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -10,12 +12,25 @@ interface Props {
     own?: boolean;
 }
 
-/** The files that came with a message. An image opens in a new tab, and anything else downloads. */
+/** The files that came with a message, with pictures below the rest. Each opens beside the chat. */
 export default function Files({ files, own = false }: Props) {
+    const isPicture = ({ image, href }: SentFile) => image && Boolean(href);
+    const others = files.filter((file) => !isPicture(file));
+    const pictures = files.filter(isPicture);
+
+    return (
+        <div className="flex max-w-full flex-col gap-2">
+            {others.length > 0 && <Row label="Files" files={others} own={own} />}
+            {pictures.length > 0 && <Row label="Pictures" files={pictures} own={own} />}
+        </div>
+    );
+}
+
+function Row({ label, files, own }: { label: string; files: SentFile[]; own: boolean }) {
     return (
         <ul
-            aria-label="Files"
-            className={cn('flex max-w-full flex-wrap items-end gap-1', own && 'justify-end')}
+            aria-label={label}
+            className={cn('flex max-w-full flex-wrap gap-2', own && 'justify-end')}
         >
             {files.map((file) => (
                 <li key={file.id} className="max-w-full">
@@ -27,6 +42,8 @@ export default function Files({ files, own = false }: Props) {
 }
 
 function File({ name, size, image, href }: SentFile) {
+    const { url } = usePage();
+
     // Still on its way, so there's nothing to open yet...
     if (href === '') {
         return (
@@ -48,27 +65,31 @@ function File({ name, size, image, href }: SentFile) {
         );
     }
 
-    return (
-        <a
-            href={href}
-            target={image ? '_blank' : undefined}
-            rel="noreferrer"
-            className="block rounded-3xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-        >
-            {image ? (
-                <img
-                    src={href}
-                    alt={name}
-                    loading="lazy"
-                    className="h-40 max-w-full rounded-3xl bg-chat-nano object-cover"
-                />
-            ) : (
-                <span className="flex items-center gap-2 rounded-3xl bg-chat-nano px-4 py-2.5 text-body hover:underline">
-                    <PaperclipIcon className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="truncate">{name}</span>
-                    <span className="shrink-0 text-muted-foreground">{fileSize(size)}</span>
-                </span>
-            )}
+    const look = 'block rounded-3xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50';
+    const shown = image ? (
+        <img
+            src={href}
+            alt={name}
+            loading="lazy"
+            className="h-40 max-w-full rounded-3xl bg-chat-nano object-cover"
+        />
+    ) : (
+        <span className="flex items-center gap-2 rounded-3xl bg-chat-nano px-4 py-2.5 text-body hover:underline">
+            <PaperclipIcon className="size-4 shrink-0 text-muted-foreground" />
+            <span className="truncate">{name}</span>
+            <span className="shrink-0 text-muted-foreground">{fileSize(size)}</span>
+        </span>
+    );
+    const file = fileAt(href);
+
+    // One that's just being sent is only in this browser...
+    return file ? (
+        <Link href={besideAddress(url, file)} {...BESIDE} className={look}>
+            {shown}
+        </Link>
+    ) : (
+        <a href={href} target="_blank" rel="noreferrer" className={look}>
+            {shown}
         </a>
     );
 }

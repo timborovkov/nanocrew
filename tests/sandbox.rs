@@ -1,7 +1,7 @@
 //! Runs real containers, so these need Docker, and the images in `docker` for some:
 //!
 //! ```sh
-//! docker build --tag nanocrew-computer docker/computer
+//! docker build --tag nanocrew-desktop docker/computer
 //! cargo test --test sandbox -- --ignored
 //! ```
 
@@ -31,7 +31,7 @@ fn config(image: &str, memory: &str, command_timeout: u64) -> SandboxConfig {
 
 /// The computer's image, or another build of it to test.
 fn computer_image() -> String {
-    std::env::var("TEST_COMPUTER_IMAGE").unwrap_or_else(|_| "nanocrew-computer".to_owned())
+    std::env::var("TEST_COMPUTER_IMAGE").unwrap_or_else(|_| "nanocrew-desktop".to_owned())
 }
 
 fn new_name() -> String {

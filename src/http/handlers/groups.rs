@@ -2,6 +2,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::{Sometimes, invalid};
 
+use crate::actions::opened_files::{self, Which};
 use crate::actions::{self, spaces};
 use crate::models::{Group, GroupPolicy, User};
 use crate::services::feed::Feed;
@@ -64,6 +65,9 @@ pub async fn store(
 pub struct Place {
     /// The subagent that's open beside the chat.
     pub subagent: Option<u64>,
+    /// The file that's open there: one that came with a message, or that the group has.
+    pub upload: Option<u64>,
+    pub shared: Option<u64>,
 }
 
 pub async fn show(
@@ -97,16 +101,23 @@ pub async fn show(
         .collect();
     let skills = actions::skills::choices(&present, &user).await?;
 
+    let file = Which {
+        upload: place.upload,
+        shared: place.shared,
+    };
+    let may_delete = user.can(GroupPolicy::delete, &group).await?;
+
     Ok(inertia::render(
         "Groups/Show",
         props! {
             group => &group,
             groupChat => chat,
             subagent => subagent,
+            openedFile => inertia::lazy(async move || opened_files::open(&user, file).await),
             services => services,
             skills => skills,
             pages => pages,
-            mayDelete => user.can(GroupPolicy::delete, &group).await?,
+            mayDelete => may_delete,
             isShared => spaces::is_shared(group.space_id).await?,
         },
     ))

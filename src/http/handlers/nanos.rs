@@ -10,7 +10,8 @@ use laravel::validation::{Sometimes, invalid};
 use super::{nano_pictures, welcome};
 use crate::actions::devices::Login;
 use crate::actions::nanos::{Edit, Profile};
-use crate::actions::{self, page_lists, pages, spaces};
+use crate::actions::opened_files::Which;
+use crate::actions::{self, opened_files, page_lists, pages, spaces};
 use crate::models::{
     self, ApprovalMode, COLOR, Effort, FromOthers, Nano, NanoPolicy, Notify, PICTURES, PagePolicy, PageRevision, User,
 };
@@ -164,6 +165,9 @@ pub struct Place {
     pub revision: Option<u32>,
     pub looks: Option<String>,
     pub touched: Option<String>,
+    /// The file that's open beside the chat: one that came with a message, or that a group has.
+    pub upload: Option<u64>,
+    pub shared: Option<u64>,
 }
 
 /// What's open beside a nano's chat. Something that's gone, or isn't this nano's, is nothing: the chat still
@@ -221,6 +225,11 @@ pub async fn show(
     let (opener, opened_by) = (nano.clone(), user.clone());
     let (seer, seen_by) = (nano.clone(), user.clone());
     let (chooser, chosen_by) = (nano.clone(), user.clone());
+    let file = Which {
+        upload: place.upload,
+        shared: place.shared,
+    };
+    let file_reader = user.clone();
     let looks = page_lists::read_looks(place.looks.as_deref());
     let touched = place.touched.as_deref().map(super::pages::read_touched);
     let is_part = touched.is_some();
@@ -269,6 +278,7 @@ pub async fn show(
                     None => HashMap::new(),
                 })
             }),
+            openedFile => inertia::lazy(async move || opened_files::open(&file_reader, file).await),
             lists => actions::lists::listed(nano.space_id).await?,
             memoryFitsShared => memory_fits_shared,
             mayDelete => may_delete,

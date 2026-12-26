@@ -115,7 +115,7 @@ function Controls({ nano, kind, request, actions, onClose }: ControlsProps) {
                     <DialogTitle className="text-body font-medium">
                         {nano.name}’s {kind}: <span role="status">{status}</span>
                     </DialogTitle>
-                    <DialogDescription className="text-body-sm wrap-anywhere text-muted-foreground">
+                    <DialogDescription className="text-body-sm">
                         {request ??
                             `${nano.name} waits until you’re done. ${kind === 'desktop' ? `Save your work: the rest is lost when someone stops ${nano.name} or the computer turns off.` : `${isShared ? 'It and everyone in this space' : 'It'} can use whatever you sign in to.`}`}
                         <span className="block">

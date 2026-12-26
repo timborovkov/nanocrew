@@ -100,9 +100,7 @@ export default function PageMenu({ page, mayManage, onError, children }: Props) 
             <AlertDialog open={open === 'delete'} onOpenChange={() => setOpen(null)}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
-                        <AlertDialogTitle className="break-words">
-                            Delete “{reveal(page.title)}”?
-                        </AlertDialogTitle>
+                        <AlertDialogTitle>Delete “{reveal(page.title)}”?</AlertDialogTitle>
                         <AlertDialogDescription>
                             This deletes every version of it, and its link stops working. You can’t
                             undo it.

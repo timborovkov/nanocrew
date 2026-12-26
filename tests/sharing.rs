@@ -390,6 +390,25 @@ async fn everyone_in_a_group_gets_what_a_nano_gives_it(app: Application) -> lara
         .await
         .assert_not_found();
 
+    // It opens beside the chat for the same people...
+    let stranger = User::factory().create().await?;
+    let elsewhere = named(&stranger, "Dot").await?;
+    app.get(format!("/groups/{}?shared={}", group.id, file.id))
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("openedFile.name", "plan _b_.md")
+        .equals("openedFile.kind", "document")
+        .equals("openedFile.text", "# Plan")
+        .equals("openedFile.href", href);
+    app.get(format!("/nanos/{}?shared={}", elsewhere.id, file.id))
+        .acting_as(&stranger)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("openedFile", Value::Null);
+
     // ...and goes with it.
     assert_eq!(on_disk().await?.len(), 1);
     groups::disband(group, &user).await?.expect("disbanded");

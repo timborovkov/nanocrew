@@ -219,6 +219,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Our own screens never draw a nano's markup. A document goes through `Markdown`, and a drawing is only ever shown as an image (`asImage`), also on a shared page. Nothing serves a source as a file, and nothing a nano wrote runs, except HTML in its frame.
 - HTML only runs in `HtmlFrame`, over `/p/frame`, which has an origin of its own and no way out ([why](docs/architecture.md#html)). Never give either `allow-same-origin`, `allow-popups` or a way to load something from anywhere but `sources::SCRIPTS`, `STYLES` and `FONTS`, never a picture or data, and never take `frame-src` off a page, or a script could send what it knows elsewhere. Whoever runs the install can turn those three off, so ask `libraries::may_load`. What the frame says goes through `readFrame`. It runs once someone opens it, never in a chat.
 - A picture in HTML comes from the nano's computer. `pages::draw_named` redraws it, and the source keeps its key. The browser gets it as `data:` (`pages::inlined`), all of one artifact within `MAX_SOURCE_PICTURES`.
+- A file from a chat opens beside it (`actions::opened_files`, `FilePanel`), for whoever may download it, and is a stranger's too. So it's drawn by the same parts as an artifact, and its own address still only serves plain images and downloads.
 - A chat doesn't get the sources, only how long they are (`ToolUse::new`). The artifact has them.
 - What's on a page is data that our components draw (`models::Block`), never HTML. No part of one may hold markup, a style or an address that loads something. A new kind of block needs its limits in `NewBlock::check`.
 - A page belongs to its nano's space, and everyone there may read and pin it (`PagePolicy::view`). Only whoever hired the nano and the space's owners may share, rename, restore or delete it (`PagePolicy::manage`), because the public may be reading it.
@@ -475,7 +476,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Format Rust: `cargo fmt`
 - Check everything in the frontend: `bun run verify`
 - Format frontend: `bun fmt`
-- Run the Docker sandbox tests too: `docker build --tag nanocrew-computer docker/computer` and `docker build --target desktop --tag nanocrew-desktop docker/computer`, then `cargo test -- --include-ignored`. With `TEST_COMPUTER_IMAGE=nanocrew-desktop`, `cargo test --test sandbox -- --include-ignored` tests that image as a computer too
+- Run the Docker sandbox tests too: `docker build --tag nanocrew-desktop docker/computer`, then `cargo test -- --include-ignored`
 - Build frontend assets: `bun run build`
 
 ## Conventions

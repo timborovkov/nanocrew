@@ -125,3 +125,8 @@ export async function isAnimatedPng(file: File): Promise<boolean> {
 export function fileCount(count: number): string {
     return count === 1 ? '1 file' : `${count} files`;
 }
+
+/** Whether a text is code or a table, where a line that's too long goes on to the side and not below. */
+export function hasLongLines(name: string): boolean {
+    return !/(^|\.)(md|markdown|txt|text|log|readme|license|notice)$/i.test(name);
+}

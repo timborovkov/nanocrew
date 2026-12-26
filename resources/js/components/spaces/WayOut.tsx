@@ -85,7 +85,7 @@ function DeleteSpace({ space }: { space: Space }) {
             </DialogTrigger>
             <DialogContent>
                 <DialogHeader>
-                    <DialogTitle className="break-words">Delete {space.name}?</DialogTitle>
+                    <DialogTitle>Delete {space.name}?</DialogTitle>
                     <DialogDescription>
                         Its nanos, chats, memory, files and routines are gone for everyone. This
                         can’t be undone.
