@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use futures_util::FutureExt;
 use laravel::time::Timestamp;
+use tokio::time::sleep;
 
 use super::daytona::Daytona;
 use super::docker::{Input, Process, unavailable};
@@ -16,6 +17,21 @@ use super::starting::Start;
 /// Linux takes less than this in one argument.
 const MAX_COMMAND_BYTES: usize = 128 * 1024;
 const MAX_QUOTED_CHARS: usize = 300;
+/// How long a command that stopped taking its input has to say why.
+const LAST_WORDS: Duration = Duration::from_secs(5);
+
+/// Give a command its input, if there is any. It only ends when the command stopped taking that.
+pub async fn until_it_fails(feeding: Option<impl Future<Output = laravel::Result<()>>>) -> laravel::Error {
+    if let Some(feeding) = feeding
+        && let Err(error) = feeding.await
+    {
+        // One that gives up early doesn't take it all, and its exit code says why...
+        sleep(LAST_WORDS).await;
+        return error;
+    }
+
+    std::future::pending().await
+}
 
 /// How far a provider is with what machines start from.
 pub enum Build {
