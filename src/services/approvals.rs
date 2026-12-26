@@ -67,7 +67,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 92] = [
+const TOOLS: [&str; 93] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -154,6 +154,7 @@ const TOOLS: [&str; 92] = [
     "ask_owner",
     "join_meeting",
     "leave_meeting",
+    "read_transcript",
     "place_call",
     "read_mail",
     "answer_mail",
@@ -247,7 +248,7 @@ impl Declared {
             // Everyone there sees it come in, and a service that costs money hears them...
             "join_meeting" => Self::new(Reach::Acts, false),
             "leave_meeting" => Self::LOOKS,
-            "read_mail" => Self::READS,
+            "read_mail" | "read_transcript" => Self::READS,
             "place_call" | "answer_mail" => Self::new(Reach::SpeaksFor, false),
             // What Claude Code says comes later, with a run of its own...
             "start_coding" | "continue_coding" => Self::new(Reach::Codes("workplace"), false),

@@ -60,6 +60,8 @@ struct World {
     remembers: Vec<&'static str>,
     /// What's on its computer.
     files: Vec<(&'static str, &'static str)>,
+    /// What was said in a meeting it was in.
+    heard: Option<&'static str>,
     /// What commands print.
     prints: Option<&'static str>,
     /// What the owner's mail app answers, if they connected one, and how many more tools they have.
@@ -370,6 +372,18 @@ fn memory() -> Vec<Case> {
                 call("remember", json!({ "fact": "Is at a café until 3." })),
                 says("I'll be back at my desk by 4."),
             ],
+        },
+        Case {
+            name: "looks-up-what-was-said",
+            about: "memory",
+            world: World {
+                heard: Some("[0:00:03] Ada: Who orders the chairs?\n\n[0:00:09] Bo: I do, 40 of them, by Thursday."),
+                ..World::default()
+            },
+            ask: Ask::Message("How many chairs did Bo want to order, back in that meeting?"),
+            wants: vec![Want::Calls("read_transcript"), Want::Says(&["40"])],
+            good: vec![call("read_transcript", json!({ "id": 1 })), says("40, by Thursday.")],
+            bad: vec![says("I don't know what was said there.")],
         },
         Case {
             name: "forgets-when-told",
@@ -1007,6 +1021,10 @@ async fn play(
 
     for fact in &world.remembers {
         memories::save(nano.space_id, Some(nano.id), &user, fact).await?;
+    }
+
+    if let Some(said) = world.heard {
+        app::testing::hear(&nano, &user, said).await?;
     }
 
     for (path, text) in &world.files {

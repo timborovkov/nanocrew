@@ -105,6 +105,7 @@ const TOOLS: Record<string, string> = {
     ask_owner: 'Say that it needs you',
     join_meeting: 'Join meetings and hear what’s said',
     leave_meeting: 'Leave meetings',
+    read_transcript: 'Read what was said in meetings and calls',
     place_call: 'Call people on the phone',
     read_mail: 'Read what others mail to it',
     answer_mail: 'Answer mail from others',

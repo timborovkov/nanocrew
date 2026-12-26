@@ -146,7 +146,7 @@ A nano can't sit in a video call itself, so a service sends a bot there. `servic
 
 A `Meeting` is saved before the service is asked, with a number that the service is told too. If the server stops in between, or never hears back, `meetings::follow` can still find the bot and take it out. It looks at every open meeting every ten seconds, because the services can't call a server without a public address.
 
-When a meeting is over, what was said becomes a file and a run of its own (`Trigger::Meeting`), in one transaction with the meeting's end. Such a run counts as from outside, because anyone there could have said anything. After that, `follow` deletes at the service what it kept, and tries again until that worked.
+When a meeting is over, what was said becomes a file and a run of its own (`Trigger::Meeting`), in one transaction with the meeting's end. Such a run counts as from outside, because anyone there could have said anything. The file is only for the run's person, so it stays on the server and never goes to the nano's computer. The nano reads it with `read_transcript`. After that, `follow` deletes at the service what it kept, and tries again until that worked.
 
 ## Phone calls
 
@@ -154,7 +154,7 @@ Twilio rings the number, and once someone answers it opens a WebSocket to `/api/
 
 What the model said counts once Twilio says that it was played. Until then someone may have spoken over it, and the text says so. On hold nothing is played at all.
 
-A `PhoneCall` is saved before Twilio is asked. `LiveCalls` knows which ones this server is on, to pass on what their owner writes. `phone_calls::follow` looks after the others every five seconds: those that nobody answered, and those that a restart cut off. Like a meeting, a call that's over becomes a run of its own (`Trigger::Call`) with a file, and counts as from outside.
+A `PhoneCall` is saved before Twilio is asked. `LiveCalls` knows which ones this server is on, to pass on what their owner writes. `phone_calls::follow` looks after the others every five seconds: those that nobody answered, and those that a restart cut off. Like a meeting, a call that's over becomes a run of its own (`Trigger::Call`) with a file, which is kept in the same way, and counts as from outside.
 
 `place_call` and `answer_mail` have `Reach::SpeaksFor`, so its owner answers for each call and each mail, in every approval mode.
 
