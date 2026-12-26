@@ -7,7 +7,7 @@ use laravel::model::update;
 use serde_json::json;
 
 use crate::actions::transcripts::{self, Transcript, interrupted};
-use crate::actions::{approvals, groups, people, unread_tools};
+use crate::actions::{approvals, coding_sessions, groups, people, unread_tools};
 use crate::ai::skills;
 use crate::ai::summary::{MANY, Summary};
 use crate::models::{ChatId, Nano, Person, Run, RunStatus, Trigger};
@@ -139,7 +139,11 @@ impl Row {
                         }
                         // What was said there is only for its person, so others get what the page shows them...
                         Some(trigger) if trigger.is_private() => people::quoted(name, writer_id, &self.content),
-                        _ => people::quoted(name, writer_id, &skills::without(&self.content, text)),
+                        _ => people::quoted(
+                            name,
+                            writer_id,
+                            &coding_sessions::without(&skills::without(&self.content, text)),
+                        ),
                     };
                 }
             }

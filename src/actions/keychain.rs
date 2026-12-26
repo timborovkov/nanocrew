@@ -332,7 +332,7 @@ fn read_code_key(typed: &Typed<'_>) -> laravel::Result<Result<Option<String>, ()
 }
 
 /// Leave out the nanos that aren't theirs, or are gone.
-async fn own_nanos(user_id: u64, nano_ids: &[u64]) -> laravel::Result<Vec<u64>> {
+pub async fn own_nanos(user_id: u64, nano_ids: &[u64]) -> laravel::Result<Vec<u64>> {
     let user = User::find_or_fail(user_id).await?;
     let nanos = spaces::nanos_of(&user).await?;
 

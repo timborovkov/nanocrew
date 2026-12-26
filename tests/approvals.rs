@@ -9,9 +9,9 @@ use app::actions::{
 };
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ApprovalRule, CallSetting, ChatId, Effect, FromOthers, MailInbox, McpServer, McpTool, MeetingService,
-    MeetingSetting, Memory, ModelConnection, Nano, PageKind, Person, Provider, Routine, RuleKind, Run, RunStatus,
-    SavedLogin, Trigger, User, When,
+    ApprovalMode, ApprovalRule, CallSetting, ChatId, CodingWorkplace, Effect, FromOthers, MailInbox, McpServer,
+    McpTool, MeetingService, MeetingSetting, Memory, ModelConnection, Nano, PageKind, Person, Provider, Routine,
+    RuleKind, Run, RunStatus, SavedLogin, Trigger, User, When,
 };
 use app::services::approvals::{Declared, Reach, tools};
 use app::services::sandbox::{Browser, Desktop, Sandbox};
@@ -1461,6 +1461,9 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "use_skill" => json!({ "name": "report" }),
             "save_skill" => json!({ "name": "report", "description": "For reports.", "steps": "Go." }),
             "change_skill" => json!({ "name": "report", "steps": "Go." }),
+            "start_coding" => json!({ "workplace": "Tea", "name": "Tea", "task": "Make tea." }),
+            "continue_coding" => json!({ "workplace": "Tea", "session": 1, "message": "Make tea." }),
+            "stop_coding" => json!({ "session": 1 }),
             other => panic!("say what to call {other} with, so it's checked here too"),
         };
         let sandbox = app.swap(Sandbox::fake_that_never_finishes());
@@ -1501,6 +1504,18 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
                 site: "https://example.com",
                 username: "ada",
                 encrypted_password: laravel::crypt::encrypt_string("tea")?,
+                all_nanos: true,
+                asks: false,
+            })
+            .await?;
+        }
+
+        if tool.ends_with("_coding") {
+            create!(CodingWorkplace {
+                user_id: user.id,
+                name: "Tea",
+                repository: "ada/tea",
+                note: "",
                 all_nanos: true,
                 asks: false,
             })

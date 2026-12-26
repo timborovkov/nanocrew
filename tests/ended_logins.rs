@@ -1125,7 +1125,7 @@ async fn streams_end(app: Application) -> laravel::Result<()> {
 
 /// The page connects again by itself, which only works with a login that still counts.
 #[laravel::test]
-async fn the_live_screen_ends(app: Application) -> laravel::Result<()> {
+async fn the_live_screen_and_a_terminal_end(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake_with_screen());
     let user = User::factory().create().await?;
     let nano = Nano::factory().of(&user).create().await?;
@@ -1136,13 +1136,14 @@ async fn the_live_screen_ends(app: Application) -> laravel::Result<()> {
         laravel::config().app.url
     );
 
-    for control in [false, true] {
+    for address in [
+        "screen?screen=browser&control=false&exposed=false",
+        "screen?screen=browser&control=true&exposed=false",
+        "terminal?columns=80&rows=24",
+    ] {
         let mut there = Browser::new(&app);
         there.log_in(&user).await;
-        let url = format!(
-            "/nanos/{}/screen?screen=browser&control={control}&exposed=false",
-            nano.id
-        );
+        let url = format!("/nanos/{}/{address}", nano.id);
         let mut screen = there.open(&url, &headers).await;
         let mut first = [0];
         timeout(SOON, screen.read_exact(&mut first)).await??;

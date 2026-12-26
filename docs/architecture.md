@@ -234,6 +234,31 @@ A nano uses it too, with `use_desktop`, if its model can see. Here it's the othe
 - The screen has a user, a size and settings of its own. Otherwise a program on it could end it, make it huge or pass it on.
 - A program can still end the connections to it, and chooses the pointer's shape and size. So the page connects again by itself, and the pointer is drawn into the picture.
 
+### The terminal
+
+A person's own shell on a computer, as `nano`. It says what it shows, and hears what's typed, over the input and output of a small script, as the screens do (`services/sandbox/lines.rs`). So it needs no open port and works in every place.
+
+- Nobody has to wait for it, because a nano's own commands and those of its subagents run side by side too. So it doesn't reserve the nano, and whoever is typing doesn't stop its work.
+- Its page says how much it has drawn, and the script stops reading once too much is on its way. Otherwise Ctrl+C would come after megabytes that a program had already said.
+- When the connection ends, the script ends every process of the shell's session. A closed page can't come back to a shell, so nothing would ever end what it left there. `setsid` starts a session of its own, so that stays.
+- It isn't offered where commands reach the browser: a person could then watch someone else sign in, without anything saying so.
+
+### The coding computer
+
+Coding agents keep their sign-in in a file that every command of the same user can read. So they don't run on nanos' computers, where a page a nano read could have it send that file away. They run on one more computer for each person, without a nano (`models::CodingComputer`), and signing in once there is enough for all nanos.
+
+- Signing in is `claude auth login` in a terminal, over the same script as a nano's. Anthropic lets others host its program if everyone signs in themselves with Anthropic's own flow, and this way we never touch what's secret.
+- Claude Code is installed there with npm the first time, into the home folder, and not in our image. Nobody who doesn't want it has to download it.
+- `signed_in` is what it said when a terminal closed. Asking each time the page opens would keep the computer on.
+
+A nano never gets a command there. It picks a workplace by its name and writes a task, and `actions::coding_sessions` puts both into a fixed script as arguments. So what it can reach is what Claude Code does with the task.
+
+- The work goes on after the nano's turn, like a command it waits for: it's saved in `coding_sessions`, the `follow-coding` tick looks for its end, and a `Trigger::Command` run tells the nano in the same chain. That's why it's only for a nano's own chat. Elsewhere someone expects the answer from the turn itself.
+- The script prints the session's ID and one word for how it went before anything Claude Code said. Only the first line like that counts, because the rest can be anyone's.
+- Every session has a git worktree and a branch, over one copy of the repository. A lock lets only one of them get or update that copy at a time.
+- Claude Code runs with `bypassPermissions`, because nobody can answer it. The computer of its own is what holds it. MCP servers and the apps of the Claude account are off, or a nano could reach them through it without any of our rules.
+- Cloud sessions can't be started from a script yet, only from Claude Code's own screen. So all work is on this computer.
+
 ## What leaves an install about itself
 
 [What Nanocrew reports](telemetry.md) says what goes out. Three parts do it, and none of them can hold up or fail anything else.

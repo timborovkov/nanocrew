@@ -9,12 +9,12 @@ use crate::actions::runs::{self, Ending, Place};
 use crate::actions::shared_files::{self, Exchanged};
 use crate::actions::uploads::Sent;
 use crate::actions::{
-    approvals, awaited_commands, github_deliveries, groups, message_queue, routine_runs, spaces, steering, subagents,
-    unread_tools, waiting,
+    approvals, awaited_commands, coding_sessions, github_deliveries, groups, message_queue, routine_runs, spaces,
+    steering, subagents, unread_tools, waiting,
 };
 use crate::models::{
-    ApprovalMode, ChatId, Exchange, ExchangeStatus, Group, GroupMessage, Nano, OnBehalf, Pause, Person, Run, RunStatus,
-    Trigger,
+    ApprovalMode, ChatId, CodingSession, Exchange, ExchangeStatus, Group, GroupMessage, Nano, OnBehalf, Pause, Person,
+    Run, RunStatus, Trigger,
 };
 use crate::services::feed::Feed;
 use crate::services::runner::Runner;
@@ -51,6 +51,8 @@ pub struct Aftermath {
     interrupt: BTreeSet<(u64, u64)>,
     /// Commands in the background that have to end, each on its nano's computer.
     end: Vec<(Nano, String)>,
+    /// What Claude Code does that has to end, each with whose chat shows it.
+    halt: Vec<(Nano, CodingSession)>,
 }
 
 impl Aftermath {
@@ -63,6 +65,11 @@ impl Aftermath {
 
         for (nano, command) in &self.end {
             awaited_commands::end(nano, command).await;
+            laravel::resolve::<Feed>().await?.changed(nano);
+        }
+
+        for (nano, session) in &self.halt {
+            coding_sessions::halt(session).await;
             laravel::resolve::<Feed>().await?.changed(nano);
         }
 
@@ -94,14 +101,22 @@ impl Aftermath {
         }
     }
 
+    pub fn halting(sessions: Vec<(Nano, CodingSession)>) -> Self {
+        Self {
+            halt: sessions,
+            ..Self::default()
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.wake.is_empty() && self.interrupt.is_empty() && self.end.is_empty()
+        self.wake.is_empty() && self.interrupt.is_empty() && self.end.is_empty() && self.halt.is_empty()
     }
 
     pub fn add(&mut self, other: Self) {
         self.wake.extend(other.wake);
         self.interrupt.extend(other.interrupt);
         self.end.extend(other.end);
+        self.halt.extend(other.halt);
     }
 }
 
@@ -715,6 +730,7 @@ pub async fn end_all(nano: &Nano, person: Option<Person>) -> laravel::Result<Aft
 
     let mut aftermath = stop(chains).await?;
     aftermath.add(end(runs).await?);
+    aftermath.add(coding_sessions::stopped_all(Some(nano), person).await?);
 
     Ok(aftermath)
 }
@@ -742,6 +758,7 @@ pub async fn end_all_for(person: Person) -> laravel::Result<Aftermath> {
 
     let mut aftermath = stop(chains).await?;
     aftermath.add(end(runs).await?);
+    aftermath.add(coding_sessions::stopped_all(None, Some(person)).await?);
 
     Ok(aftermath)
 }

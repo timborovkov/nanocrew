@@ -19,7 +19,7 @@ use super::bringing::{self, Progress};
 use super::spaces;
 use crate::actions::devices::Login;
 use crate::config::services::RailwayConfig;
-use crate::models::{Computer, ComputerPlace, Nano, Person, Place, User};
+use crate::models::{CodingComputer, Computer, ComputerPlace, Nano, Person, Place, User};
 use crate::services::feed::Feed;
 use crate::services::runner::{Runner, Worker};
 use crate::services::sandbox::{Build, Key, Sandbox, UNAVAILABLE};
@@ -220,7 +220,7 @@ pub async fn cards(owner: &User, sandbox: &Sandbox) -> laravel::Result<Vec<Place
 /// The computers in a place.
 struct Left {
     computers: usize,
-    /// Those of nanos in spaces the owner isn't in.
+    /// Those of nanos in spaces the owner isn't in, and what others' coding agents run on.
     others: usize,
 }
 
@@ -230,13 +230,18 @@ async fn left_in(place: Place, owner: &User, sandbox: &Sandbox) -> laravel::Resu
     computers.retain(|computer| !sandbox.is_trying_out(&computer.sandbox));
 
     let own: Vec<u64> = spaces::nanos_of(owner).await?.iter().map(|nano| nano.id).collect();
-    let others: HashSet<String> = Nano::query()
+    let mut others: HashSet<String> = Nano::query()
         .filter(Nano::id.is_not_in(own))
         .get()
         .await?
         .into_iter()
         .map(|nano| nano.sandbox)
         .collect();
+    let coding = CodingComputer::query()
+        .filter(CodingComputer::user_id.ne(owner.id))
+        .get()
+        .await?;
+    others.extend(coding.into_iter().map(|computer| computer.sandbox));
 
     Ok(Left {
         others: computers
@@ -370,9 +375,9 @@ fn left_behind(place: Place, Left { computers, others }: &Left) -> String {
     };
     let whose = match (others, computers) {
         (0, _) => String::new(),
-        (_, 1) => " It belongs to someone else's nano.".to_owned(),
-        (1, _) => " 1 of them belongs to someone else's nano.".to_owned(),
-        _ => format!(" {others} of them belong to other people's nanos."),
+        (_, 1) => " It belongs to someone else.".to_owned(),
+        (1, _) => " 1 of them belongs to someone else.".to_owned(),
+        _ => format!(" {others} of them belong to other people."),
     };
     let name = place.label();
 
@@ -573,7 +578,11 @@ pub async fn choose(
     }
 
     while_nanos_rest(owner, sandbox, runner, feed, async || {
-        switch(before, place, sandbox).await.map(Ok)
+        switch(before, place, sandbox).await?;
+        // They start empty there...
+        CodingComputer::query().update().signed_in(false).await?;
+
+        Ok(Ok(()))
     })
     .await
 }

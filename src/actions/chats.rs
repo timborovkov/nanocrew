@@ -12,7 +12,7 @@ use crate::actions::subagents::{self, Shown};
 use crate::actions::transcripts::{Draft, Entry, ToolUse, Transcript};
 use crate::actions::uploads::{self, Sent};
 use crate::actions::waiting::Step;
-use crate::actions::{awaited_commands, goals, meetings, phone_calls, runs};
+use crate::actions::{awaited_commands, coding_sessions, goals, meetings, phone_calls, runs};
 use crate::models::{ChatId, Nano, Person, Run, RunStatus, Trigger, User};
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
@@ -184,6 +184,8 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
     let latest = latest.filter(|_| !working);
     let other_latest = latest.as_ref().and_then(|run| other(run.id));
     let (error, note) = how_it_went(latest, other_latest);
+    let mut commands = awaited_commands::shown(nano, viewer).await?;
+    commands.extend(coding_sessions::shown(nano, viewer).await?);
 
     Ok(Chat {
         entries: transcript.entries(
@@ -219,7 +221,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
         goal: goals::shown(nano, viewer).await?,
         meetings: meetings::shown(nano, viewer).await?,
         calls: phone_calls::shown(nano, viewer).await?,
-        commands: awaited_commands::shown(nano, viewer).await?,
+        commands,
     })
 }
 

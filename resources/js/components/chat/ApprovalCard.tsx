@@ -1,4 +1,5 @@
 import { Link } from '@inertiajs/react';
+import { Fragment } from 'react';
 import type { MouseEvent } from 'react';
 
 import ChatCard from '@/components/chat/ChatCard';
@@ -16,8 +17,10 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { alsoHeld, covered, offered, question, reasons } from '@/lib/approvals';
+import { startsFrom } from '@/lib/coding';
 import { cardId } from '@/lib/jump';
 import { loginName } from '@/lib/keychain';
+import { reveal } from '@/lib/reveal';
 import { isLoginRequest, isTakeover } from '@/lib/screen';
 import { serviceCall, toolNames } from '@/lib/tools';
 import type { Card, Nano, Question, Service } from '@/lib/types';
@@ -87,22 +90,7 @@ export default function ApprovalCard({ nano, card, held, services, note }: Props
                 )
             }
         >
-            {asked.map(
-                ({ id, request }) =>
-                    request && (
-                        <p key={id} className="font-mono text-label break-all text-foreground">
-                            {request}
-                        </p>
-                    ),
-            )}
-            {asked.map(
-                ({ id, login }) =>
-                    login && (
-                        <p key={id} className="wrap-anywhere text-foreground">
-                            {loginName(login)}
-                        </p>
-                    ),
-            )}
+            <About asked={asked} />
             {note && <p>{note}</p>}
             {reasons(asked).map((reason) => (
                 <p key={reason}>{reason}</p>
@@ -116,9 +104,7 @@ export default function ApprovalCard({ nano, card, held, services, note }: Props
                     won’t be used. {nothingLeft && `${nano.name} can ask again.`}
                 </p>
             )}
-            {asked.some(({ tool, outdated }) => tool === 'sign_in' && outdated) && (
-                <p>This login is gone, or {nano.name} may not use it any more.</p>
-            )}
+            <Gone asked={asked} name={nano.name} />
             {unseen.length > 0 && <Unseen unseen={unseen} uses={uses} />}
             <LoginNeeded asked={asked} nano={nano} />
             {asked.some(isTakeover) && <Takeover nano={nano} />}
@@ -127,6 +113,33 @@ export default function ApprovalCard({ nano, card, held, services, note }: Props
                 <p>Always allow also counts when other nanos ask through {nano.name}.</p>
             )}
         </ChatCard>
+    );
+}
+
+/** What the calls are about, where their inputs don't say it. */
+function About({ asked }: { asked: Question[] }) {
+    return asked.map(({ id, request, login, workplace }) => (
+        <Fragment key={id}>
+            {request && <p className="font-mono text-label break-all text-foreground">{request}</p>}
+            {login && <p className="wrap-anywhere text-foreground">{loginName(login)}</p>}
+            {workplace && (
+                <p className="wrap-anywhere text-foreground">{reveal(startsFrom(workplace))}</p>
+            )}
+        </Fragment>
+    ));
+}
+
+/** Says why something can't go ahead, for what isn't a connected tool. */
+function Gone({ asked, name }: { asked: Question[]; name: string }) {
+    const gone = new Set(asked.filter(({ outdated }) => outdated).map(({ tool }) => tool));
+
+    return (
+        <>
+            {gone.has('sign_in') && <p>This login is gone, or {name} may not use it any more.</p>}
+            {(gone.has('start_coding') || gone.has('continue_coding')) && (
+                <p>This workplace changed since {name} asked, or is gone.</p>
+            )}
+        </>
     );
 }
 
