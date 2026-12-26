@@ -468,7 +468,14 @@ export interface SentFile {
 export interface Quote {
     key: string;
     /** Null once it's gone. */
-    original: { by: Said['by']; writer: string | null; forwarded: boolean; text: string } | null;
+    original: {
+        by: Said['by'];
+        writer: string | null;
+        forwarded: boolean;
+        text: string;
+        /** Whether that's only what the answer is about. */
+        is_part: boolean;
+    } | null;
 }
 
 export interface Said {

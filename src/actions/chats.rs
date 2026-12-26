@@ -317,13 +317,13 @@ async fn runs_of(
     let answers: Vec<_> = runs
         .iter()
         .chain(unread)
-        .filter_map(|run| Some((run.id, run.reply_to.as_deref()?)))
+        .filter_map(|run| Some((run.id, run.reply_to.as_deref()?, run.reply_part.as_deref())))
         .collect();
-    let quotes = replies::quotes(nano, viewer, answers.iter().map(|(_, key)| *key)).await?;
+    let quotes = replies::quotes(nano, viewer, answers.iter().map(|(_, key, _)| *key)).await?;
 
     let answers = answers
         .into_iter()
-        .filter_map(|(id, key)| Some((id, quotes.get(key)?.clone())))
+        .filter_map(|(id, key, part)| Some((id, quotes.get(key)?.clone().only(part))))
         .collect();
     let prompts = runs.iter().map(|run| (run.id, run.prompt.clone())).collect();
     let work = runs.into_iter().map(|run| (run.id, Work::from(run))).collect();

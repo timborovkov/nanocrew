@@ -71,7 +71,7 @@ export default function Conversation(props: Props) {
         place,
         onJump: jump,
         onReply:
-            onReply && ((message: Parameters<typeof answered>[0]) => onReply(answered(message))),
+            onReply && ((...message: Parameters<typeof answered>) => onReply(answered(...message))),
     };
 
     if (entries.length === 0 && chat.queued.length === 0 && !outgoing && !error) {

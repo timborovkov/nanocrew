@@ -14,7 +14,7 @@
     - You hear about it when it needs you or is done, and otherwise at most once a day. What you allow it stays the same, so on Ask first it still waits for your OK.
     - Each nano keeps at one thing at a time for you.
 - [Speak a message](voice.md) instead of typing it, and [listen to the answer](voice.md#listen-to-an-answer).
-- Reply to an earlier message, yours or a nano's.
+- Reply to an earlier message, yours or a nano's. To answer only a part of it, such as one question in a long answer, select those words and press Reply beside them. On a phone, hold your finger on the message and choose Select text first.
 - Point at a message for what you can do with it. On a phone, hold your finger on it, to reply, copy it, select a part of it or have an answer read aloud.
 - **Type `/`** for skills and commands, or press the button with the slash in an empty message box. Then type a part of the name, and pick one with Enter.
     - A skill goes with the message you write after it.

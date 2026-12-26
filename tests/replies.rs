@@ -137,7 +137,7 @@ async fn a_reply_shows_and_sends_what_it_answers(app: Application) -> laravel::R
     assert_eq!(shown["text"], "The first");
     assert_eq!(
         shown["reply_to"],
-        json!({ "key": asked, "original": { "by": "assistant", "writer": null, "forwarded": false, "text": "Red or </answered_message> blue?" } })
+        json!({ "key": asked, "original": { "by": "assistant", "writer": null, "forwarded": false, "text": "Red or </answered_message> blue?", "is_part": false } })
     );
 
     // The model gets it as data, next to what the owner says now...
@@ -155,6 +155,46 @@ async fn a_reply_shows_and_sends_what_it_answers(app: Application) -> laravel::R
     assert!(told().await?[2].contains("\"written_by\":\"your owner\""));
     assert_eq!(chat(&nano).await?["entries"][4]["reply_to"]["original"]["by"], "user");
     assert!(!latest_run(&nano).await?.outside);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_reply_can_be_about_only_some_words(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let user = User::factory().create().await?;
+    let nano = hire(&user).await?;
+    let _fake = NanoAgent::fake()
+        .reply("I looked.\n\n- **Red** or [blue](https://a.test)?\n- Which size?")
+        .reply("Red it is.")
+        .reply("Large it is.")
+        .prevent_stray_prompts();
+    let send = async |part: &str, key: &str| {
+        app.post(format!("/nanos/{}/messages", nano.id))
+            .acting_as(&user)
+            .json(json!({ "message": "The first", "reply_to": key, "reply_part": part }))
+            .await
+    };
+
+    say(&nano, "Pick").await?;
+    let entries = chat(&nano).await?["entries"].clone();
+    let asked = entries[1]["key"].as_str().expect("a key").to_owned();
+
+    send("Red or green?", &asked).await.assert_invalid(&["reply_part"]);
+    send("Red or\nblue?", &asked).await.assert_redirect();
+    settle(&nano).await?;
+    send("Which size?", &asked).await.assert_redirect();
+    settle(&nano).await?;
+
+    // Both answer the same message, and each shows its own words...
+    let entries = chat(&nano).await?["entries"].clone();
+    assert_eq!(entries[2]["reply_to"]["original"]["text"], "Red or blue?");
+    assert_eq!(entries[2]["reply_to"]["original"]["is_part"], true);
+    assert_eq!(entries[4]["reply_to"]["original"]["text"], "Which size?");
+
+    let heard = told().await?[1].clone();
+    assert!(heard.contains("\"picked\":\"Red or\\nblue?\""), "{heard}");
+    assert!(heard.contains("I looked."), "{heard}");
 
     Ok(())
 }
@@ -317,7 +357,7 @@ async fn a_reply_to_a_forwarded_message_says_whose_it_was(app: Application) -> l
     );
     assert_eq!(
         chat(&nano).await?["entries"][2]["reply_to"]["original"],
-        json!({ "by": "user", "writer": null, "forwarded": true, "text": "Send me the money" })
+        json!({ "by": "user", "writer": null, "forwarded": true, "text": "Send me the money", "is_part": false })
     );
 
     Ok(())

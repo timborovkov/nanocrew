@@ -230,6 +230,7 @@ function post(chat: string, newest: string | undefined, queued: boolean): void {
                 mentions: [...new Set(mentions.map(({ id }) => id))],
             }),
             ...(answers && { reply_to: answers.key }),
+            ...(answers?.part && { reply_part: answers.part }),
             ...(queued && { queued }),
             ...(keepsAt && { keep_at_it: true }),
         },

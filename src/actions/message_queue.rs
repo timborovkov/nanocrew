@@ -55,6 +55,7 @@ pub struct Words<'a> {
     pub files: &'a [UploadedFile],
     pub mentions: &'a [u64],
     pub reply_to: Option<&'a str>,
+    pub reply_part: Option<&'a str>,
 }
 
 /// Who has a new run.
@@ -63,7 +64,7 @@ type Sent = Vec<Nano>;
 pub async fn load(chat: ChatId, viewer: impl Into<Person>) -> laravel::Result<Queue> {
     let viewer = viewer.into();
     let queued = of(chat, viewer).await?;
-    let mut quotes = match chat {
+    let quotes = match chat {
         ChatId::Nano(id) if queued.iter().any(|message| message.reply_to.is_some()) => {
             let nano = Nano::find_or_fail(id).await?;
             let keys = queued.iter().filter_map(|message| message.reply_to.as_deref());
@@ -97,7 +98,10 @@ pub async fn load(chat: ChatId, viewer: impl Into<Person>) -> laravel::Result<Qu
                         size: file.size,
                     })
                     .collect(),
-                reply_to: message.reply_to.and_then(|key| quotes.remove(&key)),
+                // Several can answer the same message...
+                reply_to: message
+                    .reply_to
+                    .and_then(|key| Some(quotes.get(&key)?.clone().only(message.reply_part.as_deref()))),
             })
             .collect(),
     })
@@ -161,6 +165,7 @@ pub async fn add(
                 files: kept.clone(),
                 mentions: words.mentions.to_vec(),
                 reply_to: words.reply_to.map(ToOwned::to_owned),
+                reply_part: words.reply_part.map(ToOwned::to_owned),
                 question_id: question.map(|question| question.id),
                 position: last.map_or(0, |message| message.position + 1),
                 paused: last.and_then(|message| message.paused),
@@ -487,6 +492,7 @@ async fn take(message: &QueuedMessage) -> laravel::Result<Result<Sent, Refusal>>
             if let Some(answered) = &answered {
                 work.seen = answered.sight(&nano, person).await?;
                 work.reply_to = Some(&answered.key);
+                work.reply_part = message.reply_part.as_deref();
             }
 
             runs::save(&nano, &work, &message.files.0).await?;

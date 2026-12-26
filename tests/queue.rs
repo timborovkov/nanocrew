@@ -595,10 +595,15 @@ async fn files_and_the_quote_stay_with_their_message(app: Application) -> larave
         .expect("a key")
         .to_owned();
 
-    for name in ["data.csv", "other.csv"] {
+    for (name, part) in [("data.csv", "Look"), ("other.csv", "around")] {
         app.post(format!("/nanos/{}/messages", nano.id))
             .acting_as(&user)
-            .form([("message", ""), ("queued", "1"), ("reply_to", key.as_str())])
+            .form([
+                ("message", ""),
+                ("queued", "1"),
+                ("reply_to", key.as_str()),
+                ("reply_part", part),
+            ])
             .attach("files[]", Attachment::from_data("a,b", name))
             .await
             .assert_redirect();
@@ -609,7 +614,8 @@ async fn files_and_the_quote_stay_with_their_message(app: Application) -> larave
         queue["messages"][0]["files"],
         json!([{ "name": "data.csv", "size": 3 }])
     );
-    assert_eq!(queue["messages"][0]["reply_to"]["original"]["text"], "Look around");
+    assert_eq!(queue["messages"][0]["reply_to"]["original"]["text"], "Look");
+    assert_eq!(queue["messages"][1]["reply_to"]["original"]["text"], "around");
 
     // They're old enough to be swept up, and still wanted...
     let disk = storage::disk("local")?;
@@ -650,7 +656,7 @@ async fn files_and_the_quote_stay_with_their_message(app: Application) -> larave
         .iter()
         .find(|entry| entry["files"][0]["name"] == "data.csv")
         .expect("the message");
-    assert_eq!(sent["reply_to"]["original"]["text"], "Look around");
+    assert_eq!(sent["reply_to"]["original"]["text"], "Look");
 
     Ok(())
 }

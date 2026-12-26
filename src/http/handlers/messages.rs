@@ -25,6 +25,9 @@ pub struct NewMessage {
     /// The key of the message in this chat that it answers.
     #[validate(max_length(60))]
     pub reply_to: Option<String>,
+    /// The words in that message that it's about, if they picked some.
+    #[validate(max_length(8000))]
+    pub reply_part: Option<String>,
     /// It waits until the work that's going on is done.
     pub queued: Option<bool>,
     /// The nano keeps at it until it's done, however long that takes.
@@ -53,6 +56,14 @@ pub async fn store(
         invalid!("reply_to" => "The message you answered isn’t in this chat any more.");
     }
 
+    let part = input.reply_part.as_deref();
+
+    if let (Some(original), Some(part)) = (&original, part)
+        && !original.holds(part)
+    {
+        invalid!("reply_part" => "The words you picked aren’t in that message. Select them again.");
+    }
+
     if input.spoken == Some(true) && message.trim().is_empty() {
         invalid!("message" => "Say something first.");
     }
@@ -72,6 +83,7 @@ pub async fn store(
             text: &message,
             files: &input.files,
             reply_to: input.reply_to.as_deref(),
+            reply_part: part,
             ..Words::default()
         };
 
@@ -81,7 +93,7 @@ pub async fn store(
     } else if input.spoken == Some(true) {
         runs::enqueue_spoken(&nano, &user, &message).await?;
     } else if let Some(original) = original {
-        runs::enqueue_reply(&nano, &user, &message, &input.files, &original).await?;
+        runs::enqueue_reply(&nano, &user, &message, &input.files, &original, part).await?;
     } else {
         runs::enqueue_with_files(&nano, &user, Trigger::Message, &message, &input.files).await?;
     }

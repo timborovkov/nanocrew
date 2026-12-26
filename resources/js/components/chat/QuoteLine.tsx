@@ -15,7 +15,10 @@ export default function QuoteLine({ quote, nano, onJump }: Props) {
     const content = (
         <>
             <ReplyIcon aria-hidden="true" className="size-3 shrink-0" />
-            <span dir="auto" className="truncate">
+            <span
+                dir="auto"
+                className={quote.original?.is_part ? 'line-clamp-2 text-start' : 'truncate'}
+            >
                 <span className="sr-only">In reply to </span>
                 {quoteText(quote, nano)}
             </span>

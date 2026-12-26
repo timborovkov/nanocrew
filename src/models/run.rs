@@ -75,6 +75,8 @@ pub struct Run {
     pub outside: bool,
     /// The message this one answers, by its key in the chat.
     pub reply_to: Option<String>,
+    /// The words in it that this one is about, if they picked some.
+    pub reply_part: Option<String>,
     /// How long the nano worked on it. Waiting for an answer doesn't count.
     #[default]
     pub worked_ms: u64,

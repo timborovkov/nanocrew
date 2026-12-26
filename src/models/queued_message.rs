@@ -25,6 +25,8 @@ pub struct QueuedMessage {
     pub mentions: Json<Vec<u64>>,
     /// The key of the message it answers.
     pub reply_to: Option<String>,
+    /// The words in it that this one is about, if they picked some.
+    pub reply_part: Option<String>,
     /// The nano's question in the group that was open when they wrote this. A later one isn't what it answers.
     pub question_id: Option<u64>,
     /// Its place among what this person queued in this chat.

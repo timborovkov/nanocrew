@@ -275,18 +275,20 @@ pub async fn enqueue_talked(
 }
 
 /// `enqueue_with_files`, for someone's message that answers another one in the chat. If that
-/// one may hold a stranger's words, so does the quote of it.
+/// one may hold a stranger's words, so does the quote of it. `part` is what they picked in it.
 pub async fn enqueue_reply(
     nano: &Nano,
     person: impl Into<Person>,
     prompt: &str,
     files: &[UploadedFile],
     original: &Original,
+    part: Option<&str>,
 ) -> laravel::Result<Run> {
     let person = person.into();
     let work = Work {
         seen: original.sight(nano, person).await?,
         reply_to: Some(&original.key),
+        reply_part: part,
         ..Work::new(person, Trigger::Message, prompt)
     };
 
@@ -304,6 +306,8 @@ pub struct Work<'a> {
     pub forwarded: bool,
     /// The key of the message it answers.
     pub reply_to: Option<&'a str>,
+    /// The words in it that it's about, if they picked some.
+    pub reply_part: Option<&'a str>,
     /// Whether the nano keeps at it until it's done.
     pub keeps_at: bool,
     /// Whether it was said in a voice chat, where the answer is read aloud.
@@ -321,6 +325,7 @@ impl<'a> Work<'a> {
             seen: Sight::default(),
             forwarded: false,
             reply_to: None,
+            reply_part: None,
             keeps_at: false,
             spoken: false,
             talk: None,
@@ -343,6 +348,7 @@ pub async fn save(nano: &Nano, work: &Work<'_>, kept: &[uploads::Kept]) -> larav
         spoken: work.spoken,
         talk: work.talk.map(ToOwned::to_owned),
         reply_to: work.reply_to.map(ToOwned::to_owned),
+        reply_part: work.reply_part.map(ToOwned::to_owned),
     })
     .await?;
 
