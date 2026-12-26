@@ -194,7 +194,7 @@ async fn an_answer_is_given_once_and_telegram_leaves_it_alone(app: Application) 
     let given = answer(&run, &nano).await?.expect("an answer");
     let said: Vec<_> = given.said.iter().map(|said| said.content.as_str()).collect();
     assert_eq!(said, ["Here you go."]);
-    let apps: Vec<_> = given.made.apps.iter().map(|app| app.id).collect();
+    let apps: Vec<_> = given.made.apps.iter().map(|app| app.id()).collect();
     assert_eq!(apps, ["linear"]);
     assert_eq!(given.error.as_deref(), Some("A note."));
     assert_eq!(ids(&given.requests), ids(&waiting));

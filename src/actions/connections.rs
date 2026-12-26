@@ -273,9 +273,11 @@ pub async fn labels(person: impl Into<Person>) -> laravel::Result<Vec<Label>> {
                 .map(|tool| (schemas::model_name(&server.slug, &tool.name), tool.review()))
                 .collect(),
             id: server.id,
-            app: apps::at(&server.address)
-                .map(|app| app.id.to_owned())
-                .or_else(|| managed_apps::app_of(&server)),
+            app: apps::at(&server.address).map(|app| app.id.to_owned()).or_else(|| {
+                let slug = managed_apps::app_of(&server)?;
+
+                Some(apps::at_composio(&slug).map_or(slug, |app| app.id.to_owned()))
+            }),
             slug: server.slug,
             name: server.name,
             needs_sign_in: server.needs_sign_in,

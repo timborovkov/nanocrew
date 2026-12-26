@@ -15,10 +15,10 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { GIT_HINT, SIGN_IN_OPTIONS } from '@/lib/connections';
+import { firstName, GIT_HINT, isConnected, nameHint, SIGN_IN_OPTIONS } from '@/lib/connections';
 import type { Access, App, Preset } from '@/lib/connections';
 import type { Registrar } from '@/lib/registrars';
-import type { Pickable } from '@/lib/types';
+import type { Pickable, Server } from '@/lib/types';
 
 interface Props {
     preset: Preset;
@@ -29,6 +29,8 @@ interface Props {
     isAlone: boolean;
     /** Who gets it, unless they pick others. */
     access: Access;
+    /** What this person has connected, since they can have several accounts of one app. */
+    servers: Server[];
     /** Connects the same app through Composio, if that's on and has it. */
     onManaged?: () => void;
     onClose: () => void;
@@ -62,10 +64,11 @@ export default function ServerForm(props: Props) {
     );
 }
 
-function Connect({ preset, registrar, redirectAddress, access, onClose }: Props) {
+function Connect({ preset, registrar, redirectAddress, access, servers, onClose }: Props) {
     const { app } = preset;
     const [onlyRead, setOnlyRead] = useState(true);
-    const form = useServerForm(preset, access);
+    const form = useServerForm(preset, access, servers);
+    const isAnother = app !== undefined && isConnected(app, servers);
     const oauth = form.data.sign_in === 'oauth';
 
     function submit(event: FormEvent) {
@@ -81,9 +84,7 @@ function Connect({ preset, registrar, redirectAddress, access, onClose }: Props)
 
     return (
         <form onSubmit={submit} className="space-y-4 rounded-xl border p-4">
-            <h3 className="text-body font-medium">
-                {app ? `Connect ${app.name}` : 'Connect a server'}
-            </h3>
+            <h3 className="text-body font-medium">{titleFor(app, isAnother)}</h3>
             {app && (
                 <p className="text-body-sm wrap-anywhere text-muted-foreground">
                     At {onlyRead && app.read_only ? app.read_only : app.address}
@@ -95,15 +96,13 @@ function Connect({ preset, registrar, redirectAddress, access, onClose }: Props)
                     it if you know whose address this is.
                 </p>
             )}
-            {/* The names of well-known ones only matter for a second account... */}
-            {(!app || form.errors.name || form.data.name !== preset.name) && (
-                <NameField form={form} />
-            )}
+            <NameField form={form} preset={preset} servers={servers} isAnother={isAnother} />
             {!app && <CustomFields form={form} />}
             {oauth ? (
                 <OwnPage
                     form={form}
                     app={app}
+                    isAnother={isAnother}
                     registrar={registrar}
                     redirectAddress={redirectAddress}
                 />
@@ -134,9 +133,17 @@ function Connect({ preset, registrar, redirectAddress, access, onClose }: Props)
     );
 }
 
-function useServerForm(preset: Preset, access: Access) {
+function titleFor(app: App | undefined, isAnother: boolean): string {
+    if (!app) {
+        return 'Connect a server';
+    }
+
+    return isAnother ? `Connect another ${app.name} account` : `Connect ${app.name}`;
+}
+
+function useServerForm(preset: Preset, access: Access, servers: Server[]) {
     return useForm({
-        name: preset.name,
+        name: firstName(preset.name, servers),
         address: preset.address,
         sign_in: preset.signIn,
         header_name: preset.headerName,
@@ -186,9 +193,29 @@ function WhoMayUse({ form: { data, setData } }: { form: ServerFormState }) {
     );
 }
 
-function NameField({ form: { data, setData, errors } }: { form: ServerFormState }) {
+interface NameFieldProps {
+    form: ServerFormState;
+    preset: Preset;
+    servers: Server[];
+    isAnother: boolean;
+}
+
+/** The names of well-known ones only matter once there's a second account, or another one like that. */
+function NameField({ form, preset, servers, isAnother }: NameFieldProps) {
+    const { data, setData, errors } = form;
+    const { app, name } = preset;
+    const isTaken = firstName(name, servers) !== name;
+
+    if (app && !isAnother && !isTaken && !errors.name && data.name === name) {
+        return null;
+    }
+
     return (
-        <Field label="Name" error={errors.name}>
+        <Field
+            label="Name"
+            hint={app && (isAnother || isTaken) ? nameHint(app.name) : undefined}
+            error={errors.name}
+        >
             {(control) => (
                 <Input
                     {...control}
@@ -242,11 +269,13 @@ function CustomFields({ form: { data, setData, errors } }: { form: ServerFormSta
 interface OwnPageProps {
     form: ServerFormState;
     app?: App;
+    /** Whether they have an account of it here already. */
+    isAnother: boolean;
     registrar?: Registrar;
     redirectAddress: string;
 }
 
-function OwnPage({ form, app, registrar, redirectAddress }: OwnPageProps) {
+function OwnPage({ form, app, isAnother, registrar, redirectAddress }: OwnPageProps) {
     const { data, setData, errors } = form;
     const [ownApp, setOwnApp] = useState(false);
     const page = registrar ?? app;
@@ -255,7 +284,7 @@ function OwnPage({ form, app, registrar, redirectAddress }: OwnPageProps) {
         <>
             <p className="text-body-sm text-muted-foreground">
                 You’ll sign in on {page ? `${page.name}’s` : 'the server’s'} own page and then come
-                back here.
+                back here.{isAnother && ' If you aren’t asked which account, sign out there first.'}
             </p>
             {registrar ? (
                 <Problem text={errors.client_id} />

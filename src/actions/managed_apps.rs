@@ -11,6 +11,7 @@ use crate::actions::devices::Login;
 use crate::actions::sign_ins::Purpose;
 use crate::actions::{connection_names, connections};
 use crate::models::{ComposioSetting, McpServer, Person, SignIn, User};
+use crate::services::apps;
 use crate::services::composio::{Composio, Holder, KEY_HEADER, ManagedApp, Trouble};
 use crate::services::mcp::{Credential, Failure};
 
@@ -107,6 +108,11 @@ async fn key_for(user_id: u64) -> laravel::Result<Option<String>> {
 
     // Unreadable after `APP_KEY` changes...
     Ok(decrypt_string(&setting.encrypted_key).ok())
+}
+
+/// Whether this person can connect apps with it.
+pub async fn is_on_for(user_id: u64) -> laravel::Result<bool> {
+    Ok(key_for(user_id).await?.is_some())
 }
 
 /// Turn it on, enter another key, or choose who may use it. Without a key, it keeps the one it has.
@@ -318,6 +324,22 @@ fn read_holder(server: &McpServer) -> Option<Holder> {
 /// Which app a connection is for, also once its sign-in ended.
 pub fn app_of(server: &McpServer) -> Option<String> {
     read_holder(server).map(|holder| holder.app)
+}
+
+/// The connections through Composio to an app that's also connected directly, each after the direct one.
+pub fn connected_twice<'a>(servers: &[&'a McpServer]) -> Vec<(&'a McpServer, &'a McpServer)> {
+    let direct = servers
+        .iter()
+        .filter_map(|server| apps::at(&server.address).map(|app| (*server, app)));
+
+    direct
+        .flat_map(|(direct, app)| {
+            servers
+                .iter()
+                .filter(move |server| app_of(server).is_some_and(|slug| apps::is_same(&slug, app.id)))
+                .map(move |managed| (direct, *managed))
+        })
+        .collect()
 }
 
 /// What to send with a connection's calls.

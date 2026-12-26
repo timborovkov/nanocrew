@@ -1,6 +1,13 @@
 import { expect, test } from 'bun:test';
 
-import { appsFor, askedFor, firstChoice, isConnected, presetOfListed } from '@/lib/connections';
+import {
+    appsFor,
+    askedFor,
+    firstChoice,
+    firstName,
+    isConnected,
+    presetOfListed,
+} from '@/lib/connections';
 import type { App } from '@/lib/connections';
 
 test('firstChoice picks the nanos a new connection starts with', () => {
@@ -88,6 +95,12 @@ test('isConnected knows an app by either of its addresses', () => {
 
     expect(isConnected(tasks, [{ address: 'https://tasks.test/readonly' }])).toBe(true);
     expect(isConnected(tasks, [{ address: 'https://tasks.test/other' }])).toBe(false);
+});
+
+test('firstName leaves it to people when there is one like that', () => {
+    expect(firstName('Sentry', [])).toBe('Sentry');
+    expect(firstName('Sentry', [{ name: 'Sentry for work' }])).toBe('Sentry');
+    expect(firstName('Sentry', [{ name: 'Gmail' }, { name: ' sentry' }])).toBe('');
 });
 
 test('presetOfListed never passes for an app from our own list', () => {
