@@ -142,7 +142,7 @@
     }
 
     /* In a window of its own there are no links to other places, only parts of the app. */
-    @media (display-mode: standalone) {
+    @media (display-mode: standalone) or (display-mode: window-controls-overlay) {
         nav a {
             cursor: default;
         }

@@ -204,6 +204,8 @@ A wide panel (`SidePanel` with `wide`) is for something to read or work on, like
 
 The app also runs in a window of its own, up to the edges of a phone. What reaches an edge uses `app-bar`, `app-cover` or the `--safe-*` values, which keep clear of a notch and the bar at the bottom. What fills the screen uses `--visible`, which leaves out the keyboard. A line about the app itself goes in `AppNotice`, above everything, and never covers a page.
 
+On a computer the app can go without the system's bar on top, so the window's own buttons lie on it. The sheet starts below them, and the ground beside them moves the window. `app-screen.css` sees to that with `--safe-top` too.
+
 The screen itself never scrolls or pulls past its end: a finger at the end of what scrolls stays there, as in an app rather than a web page. Each part of the page scrolls by itself. On a phone a keyboard lays over the page rather than making it small, so `useKeyboard` keeps the bar on top clear of it and follows the field someone types in. While it's open, a drag that scrolls nothing moves nothing (`lib/still.ts`).
 
 It should feel like an app, not like a web page. `app.css` sees to that for everything at once: what a finger presses dims right away, a double tap never zooms, and what's in a `nav` can't be selected or dragged away.

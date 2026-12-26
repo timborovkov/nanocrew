@@ -18,6 +18,7 @@ async fn the_manifest_has_what_browsers_ask_for(app: Application) -> laravel::Re
 
     assert_eq!(manifest["name"], "Nanocrew");
     assert_eq!(manifest["display"], "standalone");
+    assert_eq!(manifest["display_override"], json!(["window-controls-overlay"]));
     assert!(icons.iter().any(|icon| icon["sizes"] == "192x192"));
     assert!(icons.iter().any(|icon| icon["sizes"] == "512x512"));
     assert!(icons.iter().any(|icon| icon["purpose"] == "maskable"));
@@ -28,6 +29,15 @@ async fn the_manifest_has_what_browsers_ask_for(app: Application) -> laravel::Re
             .assert_ok()
             .assert_header("content-type", "image/png")
             .assert_header("cache-control", "public, max-age=86400");
+    }
+
+    let user = User::factory().create().await?;
+
+    for shortcut in manifest["shortcuts"].as_array().expect("shortcuts") {
+        app.get(shortcut["url"].as_str().expect("an address"))
+            .acting_as(&user)
+            .await
+            .assert_ok();
     }
 
     // What Android shows before someone installs it...
