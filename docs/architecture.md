@@ -212,7 +212,9 @@ Its owner signs in there, and types there while they have control. If a nano's o
 - everyone else's picture ends while someone has control, because codes and messages can be read while they're typed,
 - only our own pages can open the live screen, because a browser lets any site open a WebSocket.
 
-Someone can keep logins for their nanos (`actions::keychain`). A nano names a login and the fields, and `Sandbox::sign_in` types it:
+Someone can keep logins for their nanos (`actions::keychain`). A nano that has none for a site asks with `request_login`. Its card has a form, and what's typed there goes to `POST /nanos/{nano}/logins`, never through a message, a run or the model. `keychain::give` saves it and `runs::record_answer` answers the card in one transaction, so there's never one without the other. The answer only counts for the site on the card. The run remembers which login it got (`Run::given_login`) and uses that without asking again, or its owner would say yes twice in a row. The page stays as it is while the card waits, as for a takeover, because the owner can sign in there themselves instead.
+
+A nano names a login and the fields, and `Sandbox::sign_in` types it:
 
 - What can go wrong is a page that gets a password meant for another, or a nano that gets to read it. So one script in the page looks at the address, the field and where the form leads, and types right then, with nothing in between.
 - The field is emptied in the same command on the computer. If the server or the run stops in the middle, the password still doesn't stay there.

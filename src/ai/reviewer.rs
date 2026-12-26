@@ -582,6 +582,7 @@ fn rubric(tool: &str) -> Rubric {
         | Reach::Acts
         | Reach::Visits(_)
         | Reach::HandsOver
+        | Reach::WantsLogin(_)
         | Reach::SignsIn(_)
         | Reach::SpeaksFor
         | Reach::Unknown => ACTION,

@@ -63,6 +63,7 @@ const TOOLS: Record<string, string> = {
     upload_file: 'Upload files to web pages',
     list_logins: 'Look at which logins you saved',
     sign_in: 'Sign in with your saved logins',
+    request_login: 'Ask you for a login',
     use_tab: 'Switch and close tabs',
     list_files: 'List files',
     read_file: 'Read files',
