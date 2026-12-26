@@ -877,7 +877,6 @@ export interface FileEntry {
     name: string;
     kind: FileKind;
     size: number;
-    modified_at: string | null;
 }
 
 /** A nano's computer, as its panel shows it. */

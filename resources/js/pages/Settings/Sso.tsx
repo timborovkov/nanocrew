@@ -35,7 +35,6 @@ interface Account {
     email: string;
     /** What the provider said last. */
     email_there: string | null;
-    has_password: boolean;
     /** Theirs is in Settings, under Login. */
     is_you: boolean;
 }
