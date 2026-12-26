@@ -44,7 +44,8 @@ pub struct ErrorReports(Arc<Mutex<Seen>>);
 #[derive(Default)]
 struct Seen {
     counts: HashMap<Kind, u64>,
-    sent: HashMap<Kind, Instant>,
+    /// By `issue`.
+    sent: HashMap<Vec<String>, Instant>,
 }
 
 static SENDING: Semaphore = Semaphore::const_new(MAX_SENDING);
@@ -65,7 +66,7 @@ impl ErrorReports {
             return;
         };
 
-        if self.was_just_sent(&kind) {
+        if self.was_just_sent(issue(&kind, error)) {
             return;
         }
 
@@ -106,15 +107,15 @@ impl ErrorReports {
         }
     }
 
-    fn was_just_sent(&self, kind: &Kind) -> bool {
+    fn was_just_sent(&self, issue: Vec<String>) -> bool {
         let mut seen = self.seen();
         seen.sent.retain(|_, sent| sent.elapsed() < PAUSE);
 
-        if seen.sent.contains_key(kind) {
+        if seen.sent.contains_key(&issue) {
             return true;
         }
 
-        seen.sent.insert(kind.clone(), Instant::now());
+        seen.sent.insert(issue, Instant::now());
 
         false
     }
@@ -125,21 +126,41 @@ impl ErrorReports {
 }
 
 fn kind_of(error: &laravel::Error) -> Kind {
-    let place = match error.location() {
-        Some(at) if at.file().starts_with("src/") => Some(format!("{}:{}", at.file(), at.line())),
-        Some(_) => None,
-        // A panic only has it here...
-        None => error.frames().into_iter().find_map(|frame| {
-            let file = frame.file.filter(|file| frame.in_app && file.starts_with("src/"))?;
-
-            Some(format!("{file}:{}", frame.line?))
-        }),
-    };
+    let place = line_of(error).map(|(file, line)| format!("{file}:{line}"));
 
     Kind {
         name: error.type_name().to_owned(),
         place: place.unwrap_or_else(|| ELSEWHERE.to_owned()),
     }
+}
+
+/// Where in our code it was. The frames of a release have no lines, because those would more than double its size.
+fn line_of(error: &laravel::Error) -> Option<(String, u32)> {
+    let (file, line) = match error.location() {
+        Some(at) => (at.file().to_owned(), at.line()),
+        None if error.type_name().ends_with("::Panic") => line_of_panic(&error.to_string())?,
+        None => return None,
+    };
+
+    file.starts_with("src/").then_some((file, line))
+}
+
+/// A panic only says it in its text: `panic at src/app.rs:12:5: what it said`.
+fn line_of_panic(text: &str) -> Option<(String, u32)> {
+    let mut parts = text.strip_prefix("panic at ")?.splitn(3, ':');
+
+    Some((parts.next()?.to_owned(), parts.next()?.parse().ok()?))
+}
+
+/// What Sentry shows as one. Whatever goes wrong with a model has the same type and place, so what it was counts too.
+fn issue(kind: &Kind, error: &laravel::Error) -> Vec<String> {
+    let mut issue = vec![kind.name.clone(), kind.place.clone()];
+
+    if let Some(failure) = error.downcast_ref::<RunFailure>() {
+        issue.push(failure.to_string());
+    }
+
+    issue
 }
 
 /// What to say about an error, if we wrote it. Everyone else's can quote anything.
@@ -232,38 +253,54 @@ async fn send(dsn: &Dsn, kind: &Kind, error: laravel::Error) -> Result<(), Strin
 
 /// An error as Sentry wants it. It has nothing about who it happened to, what they asked for or this machine.
 fn event(id: &str, now: &str, kind: &Kind, error: &laravel::Error) -> Value {
-    // Sentry wants the call that failed last...
-    let frames: Vec<Value> = error
-        .frames()
-        .into_iter()
-        .rev()
-        .map(|frame| {
-            json!({
-                "function": frame.function,
-                "filename": frame.file,
-                "lineno": frame.line,
-                "colno": frame.column,
-                "in_app": frame.in_app,
-            })
-        })
-        .collect();
+    let frames = frames(error);
     let environment = laravel::config().section::<Sentry>().environment.clone();
 
     json!({
         "event_id": id,
         "timestamp": now,
-        "platform": "rust",
+        // What Sentry calls Rust. It files anything it doesn't know under "other"...
+        "platform": "native",
         "level": "error",
         "release": concat!("nanocrew@", env!("CARGO_PKG_VERSION")),
         "environment": environment.unwrap_or_else(|| "production".to_owned()),
         "transaction": kind.place,
-        "fingerprint": [kind.name, kind.place],
+        "fingerprint": issue(kind, error),
         "exception": { "values": [{
             "type": kind.name,
             "value": message(error).unwrap_or_else(|| format!("at {}", kind.place)),
             "stacktrace": (!frames.is_empty()).then(|| json!({ "frames": frames })),
         }] },
     })
+}
+
+/// The way to it, with the call that failed last, as Sentry wants it.
+fn frames(error: &laravel::Error) -> Vec<Value> {
+    // The framework goes by files alone, and takes some of the system's own C code for ours...
+    let is_ours = |function: &str| function.starts_with("app::") || function.starts_with("<app::");
+    let mut line = line_of(error);
+    let mut frames: Vec<Value> = error
+        .frames()
+        .into_iter()
+        .map(|frame| {
+            let in_app = frame.function.as_deref().is_some_and(is_ours);
+            let (file, number) = match line.take_if(|_| in_app) {
+                Some((file, line)) => (Some(file), Some(line)),
+                None => (frame.file, frame.line),
+            };
+
+            json!({ "function": frame.function, "filename": file, "lineno": number, "in_app": in_app })
+        })
+        .collect();
+
+    // None of them was ours, or there are none...
+    if let Some((file, line)) = line {
+        frames.insert(0, json!({ "filename": file, "lineno": line, "in_app": true }));
+    }
+
+    frames.reverse();
+
+    frames
 }
 
 #[cfg(test)]
@@ -287,6 +324,15 @@ mod tests {
         for wrong in ["", "abc", "https://o1.ingest.sentry.io/42", "https://abc@sentry.io/"] {
             assert_eq!(address(wrong), None, "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_panic_says_where_it_was() {
+        assert_eq!(
+            line_of_panic("panic at src/app.rs:12:5: went: wrong"),
+            Some(("src/app.rs".to_owned(), 12))
+        );
+        assert_eq!(line_of_panic("panic: went wrong"), None);
     }
 
     #[test]

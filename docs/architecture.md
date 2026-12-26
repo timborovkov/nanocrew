@@ -227,7 +227,7 @@ A nano uses it too, with `use_desktop`, if its model can see. Here it's the othe
 
 `actions::telemetry` makes the usage report from the database when it's due. The page in Settings gets it from the same function, so what people see is what's sent. It counts whole days that begin after the notice was shown, so nothing from before is ever in it.
 
-`services::error_reports` hears of every error. An error of a library can quote what it was given, like the start of an answer that isn't JSON, so the message only goes to Sentry when its type is one of ours.
+`services::error_reports` hears of every error. An error of a library can quote what it was given, like the start of an answer that isn't JSON, so the message only goes to Sentry when its type is one of ours. Whatever goes wrong with a model comes from the same line, so Sentry keeps those apart by their message.
 
 `services::ai_traces` hangs on `Meter`, which every request to a model passes anyway. We don't use the traces of the framework: they'd have each query and each address, also those of shared pages, and add a header to requests that go to strangers' servers.
 

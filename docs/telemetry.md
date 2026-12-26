@@ -58,9 +58,9 @@ SENTRY_DSN=https://…@….ingest.de.sentry.io/…
 
 A service that understands Sentry's format works too, such as [GlitchTip](https://glitchtip.com). `SENTRY_ENVIRONMENT` names this install, if several share a project.
 
-Sentry gets the kind of error, the way through the code that led to it, and the version. An error's message is only there if Nanocrew wrote it itself, with keys left out as far as they can be recognised, because the others can quote what someone wrote. It isn't told who it happened to, what they asked for or what your server is called. Such a message can still name something of yours, such as an app you connected.
+Sentry gets the kind of error, the way through the code that led to it, and the version. An error's message is only there if Nanocrew wrote it itself, with keys left out as far as they can be recognised, because the others can quote what someone wrote. It isn't told who it happened to, what they asked for or what your server is called. Like any service, it sees the address your server sends from. Such a message can still name something of yours, such as an app you connected.
 
-The same error goes there at most once in ten minutes. The log always has all of them.
+The same error goes there at most once in ten minutes. What goes wrong with a model is told apart by what it was, such as a key that didn't work or a provider that didn't answer. The log always has all of them. Errors in people's browsers aren't sent.
 
 ## AI traces
 
@@ -77,8 +77,10 @@ OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer sk-lf-…,langfuse-project-id=�
 
 That address is for Langfuse in the EU. In the US it's `https://us.cloud.langfuse.com/api/public/otel`, and your own has yours at the start, like `https://langfuse.example.com/api/public/otel`. Your own needs version 3.22 or newer.
 
+The secret key and the project's ID are both in Langfuse, in the project's settings. If Nanocrew runs on Railway, put the two under Variables of its service there, without the quotes.
+
 Each request to a model becomes one entry, and all that belong to one piece of work are together. A nano's name is the name of the trace, and its conversation the session.
 
-What looks like a key or a password is left out, but Nanocrew can't recognise every one. Pictures, files and the model's thinking are left out too, and very long texts are cut. If the service doesn't answer, Nanocrew tries once more and then lets that entry go. Nanos never wait for it.
+What looks like a key or a password is left out, but Nanocrew can't recognise every one. Pictures, files, the model's thinking, phone calls, dictation and what's read aloud are left out too, and very long texts are cut. If the service doesn't answer, Nanocrew tries once more and then lets that entry go. Nanos never wait for it.
 
 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and `OTEL_EXPORTER_OTLP_TRACES_HEADERS` win over the two above, and the address in the first is used exactly as it is. `OTEL_SERVICE_NAME` changes the name `nanocrew`. `OTEL_SDK_DISABLED=true` turns traces off.

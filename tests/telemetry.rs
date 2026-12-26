@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::{runs, telemetry};
-use app::ai::NanoAgent;
+use app::ai::{NanoAgent, RunFailure};
 use app::models::{
     ChatApp, ChatKind, McpServer, Nano, Provider, Purpose, Run, RunStatus, SignIn, TelegramBot, Trigger, UsageRecord,
     UsageReport, User,
@@ -422,10 +422,35 @@ async fn sentry_hears_of_an_error_without_what_it_quotes(_app: Application) -> l
         "{bodies:?}"
     );
     assert!(bodies.iter().all(|body| !body.contains("what someone wrote")));
+    // Sentry has no platform called Rust...
+    assert!(bodies.iter().all(|body| body.contains(r#""platform":"native""#)));
 
     let counts = laravel::resolve::<ErrorReports>().await?.counts();
     let quoted = counts.iter().find(|(kind, _)| kind.name.contains("serde_json"));
     assert_eq!(quoted.map(|(_, times)| *times), Some(3));
+
+    Ok(())
+}
+
+#[laravel::test(app = with_sentry)]
+async fn sentry_keeps_what_goes_wrong_with_a_model_apart(_app: Application) -> laravel::Result<()> {
+    let http = client::fake().with(SENTRY, client::response().json(json!({})));
+
+    for failure in [
+        RunFailure::out_of_time(),
+        RunFailure::no_answer(),
+        RunFailure::out_of_time(),
+    ] {
+        laravel::report(failure);
+    }
+
+    let sent = sent_to(&http, SENTRY, 2).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    assert_eq!(sent_to(&http, SENTRY, 2).await.len(), 2);
+    assert!(sent.iter().any(|request| {
+        String::from_utf8_lossy(request.body()).contains("a nano's model failed: the model took too long\"]")
+    }));
 
     Ok(())
 }
