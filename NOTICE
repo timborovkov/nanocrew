@@ -43,8 +43,13 @@ https://github.com/Wombosvideo/tw-animate-css, also under the MIT License above.
 Copyright (c) 2025 Wombosvideo.
 
 The logos of other apps in public/apps come from Simple Icons,
-https://github.com/simple-icons/simple-icons, version 16.41.0, under CC0 1.0. Each
-logo is a trademark of its owner, and is only there to name that service.
+https://github.com/simple-icons/simple-icons, version 16.41.0, under CC0 1.0, and
+from theSVG, https://github.com/glincker/thesvg, version 4.1.9, which comes with the
+MIT License above. Copyright (c) 2025 thesvg.org. Those of monday.com and Typeform
+come from https://github.com/gilbarbara/logos, version 1.2.21 at Iconify, under CC0 1.0.
+Those of Treg, Monid and DeepWiki are their own. Some were made smaller or got
+another colour. Each logo is a trademark of its owner, and is only there to name that
+service.
 
 The words in src/services/imports/wallet-words.txt are the English list of BIP-39,
 https://github.com/bitcoin/bips/tree/master/bip-0039, unchanged. It comes with the
