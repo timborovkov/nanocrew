@@ -65,7 +65,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 89] = [
+const TOOLS: [&str; 90] = [
     "run_command",
     "check_command",
     "stop_command",
