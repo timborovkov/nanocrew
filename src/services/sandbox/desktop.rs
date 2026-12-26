@@ -38,7 +38,23 @@ const LET_IN: &str =
 const SECRET: &str = "XAUTHORITY=/home/screen/secret";
 
 /// Starts the programs that make up the desktop. See `docker/computer/desktop/start.sh`.
-const FILL: &str = "exec /usr/local/lib/nanocrew/desktop";
+const FILL: &str = "/usr/local/lib/nanocrew/desktop";
+/// Waits until windows are looked after. One that opens before that never gets the keyboard by itself.
+const UNTIL_MANAGED: &str = "exec python3 -I -c '
+import ctypes, time
+x = ctypes.CDLL(\"libX11.so.6\")
+x.XOpenDisplay.restype, x.XDefaultRootWindow.restype = ctypes.c_void_p, ctypes.c_ulong
+display = ctypes.c_void_p(x.XOpenDisplay(None))
+root, count = ctypes.c_ulong(x.XDefaultRootWindow(display)), ctypes.c_int()
+x.XListProperties.restype = ctypes.POINTER(ctypes.c_ulong)
+x.XInternAtom.restype = ctypes.c_ulong
+managed = x.XInternAtom(display, b\"_NET_SUPPORTING_WM_CHECK\", 0)
+for _ in range(100):
+    names = x.XListProperties(display, root, ctypes.byref(count))
+    if names and managed in names[:count.value]:
+        break
+    time.sleep(0.1)
+'";
 
 const IS_OPEN: &str = "pgrep -x -u screen Xtigervnc >/dev/null && [ -S .screen/socket ]";
 
@@ -189,7 +205,7 @@ pub(super) async fn put_up_desktop(docker: &Docker, name: &str) -> laravel::Resu
             name,
             &on_display(&display),
             TIME_LIMIT,
-            (FILL, &[]),
+            (&format!("{FILL}\n{UNTIL_MANAGED}"), &[]),
             &[],
             MAX_ANSWER_BYTES,
         )
