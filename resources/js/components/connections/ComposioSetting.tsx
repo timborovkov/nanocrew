@@ -52,14 +52,12 @@ function KeyForm({ composio, onClose }: { composio: Composio; onClose: () => voi
                 </a>
                 , and copy the project’s API key. Composio charges that account for what your nanos
                 do, once it’s over what’s free.
+                {composio.on && ' With a key from another project, everyone has to sign in again.'}
             </p>
             <SecretField
-                label={composio.on ? 'New API key' : 'API key'}
-                hint={
-                    composio.on
-                        ? 'Leave it empty to keep the one that’s saved. With a key from another project, everyone has to sign in again.'
-                        : 'Stored encrypted. You can’t see it again.'
-                }
+                label="API key"
+                hint="Stored encrypted. You can’t see it again."
+                saved={composio.on}
                 value={data.key}
                 error={errors.key}
                 required={!composio.on}

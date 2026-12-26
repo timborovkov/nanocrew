@@ -1,10 +1,9 @@
 import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
-import Field from '@/components/Field';
+import { SecretField } from '@/components/connections/SecretFields';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { PLACES } from '@/lib/places';
 import type { PlaceCard } from '@/lib/types';
 
@@ -32,28 +31,19 @@ export default function KeyForm({ card, onClose }: { card: PlaceCard; onClose: (
     return (
         <form onSubmit={submit} className="w-full space-y-4">
             <p className="text-body-sm text-muted-foreground">{keyHelp}</p>
-            <Field
+            <SecretField
                 label={keyLabel}
                 hint="Stored encrypted. You can replace it, but not see it again."
+                saved={card.key.from === 'settings'}
+                value={data.key}
                 error={problem}
-            >
-                {(control) => (
-                    <Input
-                        {...control}
-                        type="password"
-                        value={data.key}
-                        autoComplete="off"
-                        spellCheck={false}
-                        maxLength={500}
-                        required
-                        onChange={(event) => {
-                            // What was said about the last one says nothing about this one...
-                            form.clearErrors();
-                            form.setData('key', event.target.value);
-                        }}
-                    />
-                )}
-            </Field>
+                maxLength={500}
+                onChange={(key) => {
+                    // What was said about the last one says nothing about this one...
+                    form.clearErrors();
+                    form.setData('key', key);
+                }}
+            />
             <Problem text={leftBehind} />
             <div className="flex flex-wrap gap-2">
                 <Button type="submit" disabled={processing}>

@@ -110,6 +110,7 @@ Look here before you make one. Controls are in `components/ui/`, the others besi
 | To delete something in a row        | `destructive-ghost`, which is quiet until pointed at                                                             |
 | A question before something happens | `ConfirmButton`. Its text says what will happen or be lost. Only what can't be undone is red                     |
 | A field                             | `Field` round `Input`, `Textarea` or `Choice`. It ties the label, hint and error together                        |
+| A key or password that's kept       | `SecretField`. With `saved`, it says that there is one, because nobody gets to see it again                      |
 | One of a few                        | `Choice`. With two that are on and off, `SwitchField`, which also says what it does                              |
 | A few ways to look at something     | `Segments`, all in sight. The sections of a tab in the settings look the same                                    |
 | Several of a few                    | `Checkbox`                                                                                                       |

@@ -41,6 +41,20 @@ function fieldsOf(mailbox: Mailbox | null) {
     };
 }
 
+/** Whether the saved password still counts. It only goes to the servers it was typed for. */
+function isSameLogin(data: ReturnType<typeof fieldsOf>, mailbox: Mailbox): boolean {
+    const saved = fieldsOf(mailbox);
+
+    return (
+        data.imap_host === saved.imap_host &&
+        data.imap_port === saved.imap_port &&
+        data.smtp_host === saved.smtp_host &&
+        data.smtp_port === saved.smtp_port &&
+        data.at_home === saved.at_home &&
+        (data.username || data.address) === (saved.username || saved.address)
+    );
+}
+
 function Trouble({ what, why }: { what: string; why?: string | null }) {
     return why ? (
         <p role="status" className="mb-4 text-body-sm text-warning">
@@ -53,6 +67,7 @@ function Trouble({ what, why }: { what: string; why?: string | null }) {
 export default function EmailMailbox({ mailbox }: { mailbox: Mailbox | null }) {
     const [offline, setOffline] = useState<string>();
     const { data, setData, transform, put, processing, errors, reset } = useForm(fieldsOf(mailbox));
+    const keepsPassword = mailbox !== null && isSameLogin(data, mailbox);
 
     function save(event: FormEvent) {
         event.preventDefault();
@@ -126,15 +141,12 @@ export default function EmailMailbox({ mailbox }: { mailbox: Mailbox | null }) {
                     onChange={(username) => setData('username', username)}
                 />
                 <SecretField
-                    label={mailbox ? 'New password' : 'Password'}
-                    hint={
-                        mailbox
-                            ? 'Leave it empty to keep the one that’s saved.'
-                            : 'Many providers want an app password here, made in your account there. You can’t see it again.'
-                    }
+                    label="Password"
+                    hint="Many providers want an app password here, made in your account there. You can’t see it again."
+                    saved={keepsPassword}
                     value={data.password}
                     error={errors.password ?? offline}
-                    required={!mailbox}
+                    required={!keepsPassword}
                     onChange={(password) => setData('password', password)}
                 />
                 <SwitchField
