@@ -66,6 +66,11 @@ If a nano uses the desktop, its model's provider gets a picture of all of it eac
 - Everyone in the space can use the account through the nano.
 - To end the access, revoke it at the service. On GitHub, that's in Settings, under Applications. Resetting the computer only deletes the nano's copy.
 
+## Coding agents
+
+- [Claude Code](coding.md) runs on a computer of its own for each person, so nanos and others in a shared space never reach its sign-in. Whatever code runs there can.
+- To end the sign-in, use `claude auth logout` there, or end the session in your account at Anthropic. Deleting the computer only deletes its copy.
+
 ## Your own machines
 
 - A nano that's [connected to your Tailscale network](computers.md#your-own-machines-and-servers) can reach whatever your access rules let its tag reach, whenever it runs a command. Allow only the machines and ports it needs.
