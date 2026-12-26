@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { Spinner } from '@/components/ui/spinner';
 import type { Option, Section } from '@/lib/models';
 import { optionKey, sections } from '@/lib/models';
-import { inBackground, inTurn } from '@/lib/saves';
+import { inBackground, inTurn, orSay } from '@/lib/saves';
 import type { ModelGroup } from '@/lib/types';
 
 interface Props {
@@ -38,15 +38,16 @@ export default function ModelPicker({
 }: Props) {
     const modelGroups = usePage<Partial<Record<typeof groups, ModelGroup[]>>>().props[groups];
     const [query, setQuery] = useState('');
-    const [saving, setSaving] = useState(false);
+    const [picked, setPicked] = useState<Option>();
     const [error, setError] = useState<string>();
-    const value: Option = {
+    const saved: Option = {
         key: optionKey(connectionId, model),
         label: model ?? fallback,
         detail: null,
         connectionId,
         model,
     };
+    const value = picked ?? saved;
 
     function openChange(open: boolean) {
         if (open) {
@@ -61,7 +62,7 @@ export default function ModelPicker({
             return;
         }
 
-        setSaving(true);
+        setPicked(option);
         setError(undefined);
         inTurn((done) =>
             router.put(
@@ -69,9 +70,11 @@ export default function ModelPicker({
                 { connection_id: option.connectionId, model: option.model },
                 {
                     ...inBackground,
+                    ...orSay(setError),
                     onError: (errors) => setError(errors.model),
                     onFinish: () => {
-                        setSaving(false);
+                        // They may have picked another one meanwhile...
+                        setPicked((now) => (now === option ? undefined : now));
                         done();
                     },
                 },
@@ -96,17 +99,12 @@ export default function ModelPicker({
                 // Typing on the closed picker would save the first match, before they see it.
                 onValueChange={(option, { reason }) => reason === 'item-press' && choose(option)}
                 onOpenChange={openChange}
-                disabled={saving}
                 autoHighlight
             >
                 <Combobox.Label className="text-body-sm font-medium">{label}</Combobox.Label>
                 <Combobox.Trigger className="mt-1.5 flex h-8 w-full items-center gap-2 rounded-lg border border-input px-3 text-left text-body outline-none hover:bg-accent focus-visible:border-ring pointer-coarse:min-h-10 dark:bg-input/30 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50">
                     <span className="min-w-0 flex-1 truncate">{value.label}</span>
-                    {saving ? (
-                        <Spinner />
-                    ) : (
-                        <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground" />
-                    )}
+                    <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground" />
                 </Combobox.Trigger>
                 <Combobox.Portal>
                     <Combobox.Positioner sideOffset={4} align="start" className="isolate z-50">

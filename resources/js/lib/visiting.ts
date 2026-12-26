@@ -9,7 +9,7 @@ interface Visit {
     slow: boolean;
 }
 
-const SLOW = 150;
+const SLOW = 250;
 
 /** How many layouts here do that. A page without one keeps its bar at the top. */
 let layouts = 0;

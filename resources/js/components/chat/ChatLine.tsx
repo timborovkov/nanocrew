@@ -1,3 +1,5 @@
+import { memo } from 'react';
+
 import AnswerCard from '@/components/chat/AnswerCard';
 import { Bubble, HiddenRuns } from '@/components/chat/Bubble';
 import type { Actions } from '@/components/chat/Bubble';
@@ -7,6 +9,7 @@ import SubagentLine from '@/components/chat/SubagentLine';
 import ToolBlock from '@/components/chat/ToolBlock';
 import WaitingCard from '@/components/chat/WaitingCard';
 import type { Line } from '@/lib/activity';
+import { isAlike } from '@/lib/same';
 import { approvalNote, exchangeIn } from '@/lib/teamwork';
 import type { Exchange, Service, Subagent } from '@/lib/types';
 
@@ -15,7 +18,7 @@ interface Props extends Actions {
     /** The group it's in, where the nano isn't the only one. */
     group?: string;
     exchanges: Exchange[];
-    /** The subagents that have their line here. Only these, or each line would be drawn again with every word. */
+    /** The subagents that have their line here. */
     started?: Subagent[];
     services: Service[];
     startingComputer: boolean;
@@ -23,8 +26,11 @@ interface Props extends Actions {
     onToggle: (runId: number, isOpen: boolean) => void;
 }
 
-/** One line of a chat: something said, something done, or something that waits for an answer. */
-export default function ChatLine({
+/**
+ * One line of a chat: something said, something done, or something that waits for an answer. A chat can
+ * have hundreds and changes with every word that comes, so only those that changed are drawn again.
+ */
+export default memo(function ChatLine({
     line,
     first,
     nano,
@@ -109,4 +115,15 @@ export default function ChatLine({
         case 'gap':
             return <p className="chat-note">Some messages in between aren’t shown.</p>;
     }
+}, isAsBefore);
+
+/** The line itself, its nano and its subagents are put together anew each time, from parts that stay the same. */
+function isAsBefore(before: Props, next: Props): boolean {
+    const names = Object.keys({ ...before, ...next }) as (keyof Props)[];
+
+    return names.every((name) =>
+        ['line', 'nano', 'started'].includes(name)
+            ? isAlike(before[name], next[name])
+            : Object.is(before[name], next[name]),
+    );
 }
