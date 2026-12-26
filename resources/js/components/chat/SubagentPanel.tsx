@@ -28,8 +28,6 @@ interface Props {
 }
 
 const NOTHING: ReadonlySet<never> = new Set();
-/** A subagent has none of its own. */
-const NO_PLACES = { at: new Map(), loose: [] };
 
 /** What a subagent was asked, what it did, and what came of it. */
 export default function SubagentPanel({ subagent, nano, services, onClose }: Props) {
@@ -139,7 +137,6 @@ function Step({ line, nano, services }: StepProps) {
             line={line}
             nano={nano}
             exchanges={[]}
-            subagents={NO_PLACES}
             services={services}
             startingComputer={false}
             onOpen={ignore}

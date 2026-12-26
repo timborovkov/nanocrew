@@ -38,6 +38,8 @@
         animation: breathe 1.6s ease-in-out infinite;
 
         .character-eyes {
+            /* Only then it gets a layer of its own, or each frame would lay out and paint the page again... */
+            will-change: transform;
             animation: look-around 2.8s ease-in-out infinite;
         }
     }
@@ -85,22 +87,35 @@
         }
     }
 
-    /* Something that's going on right now, such as a step. */
+    /*
+     * Something that's going on right now, such as a step. A light in the colour of the page passes over the
+     * words. It moves by itself, because a moving background would be painted again with every frame.
+     */
     .shimmer {
-        background: linear-gradient(
+        position: relative;
+        overflow: clip;
+        color: var(--muted-foreground);
+
+        &::after {
+            content: '';
+            position: absolute;
+            inset-block: 0;
+            left: 0;
+            width: 250%;
+            background: linear-gradient(
                 100deg,
-                var(--muted-foreground) 35%,
+                transparent 35%,
                 var(--background) 50%,
-                var(--muted-foreground) 65%
-            )
-            0 0 / 250% 100%;
-        background-clip: text;
-        color: transparent;
-        animation: shimmer 1.8s linear infinite;
+                transparent 65%
+            );
+            pointer-events: none;
+            animation: shimmer 1.8s linear infinite;
+        }
 
         @media (prefers-reduced-motion: reduce) {
-            background: none;
-            color: var(--muted-foreground);
+            &::after {
+                content: none;
+            }
         }
     }
 
@@ -171,36 +186,36 @@
     }
 }
 
+/* `transform`, because browsers can't move a part of a drawing by itself with `translate`. */
 @keyframes look-around {
     0%,
     15%,
     100% {
-        translate: 0;
-        scale: 1;
+        transform: translateX(0) scaleY(1);
     }
 
     25%,
     45% {
-        translate: -3px 0;
+        transform: translateX(-3px) scaleY(1);
     }
 
     55%,
     75% {
-        translate: 3px 0;
+        transform: translateX(3px) scaleY(1);
     }
 
     88% {
-        scale: 1 0.1;
+        transform: translateX(0) scaleY(0.1);
     }
 }
 
 @keyframes shimmer {
     from {
-        background-position: 100% 0;
+        translate: -60%;
     }
 
     to {
-        background-position: -25% 0;
+        translate: 15%;
     }
 }
 

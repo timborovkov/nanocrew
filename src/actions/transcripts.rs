@@ -7,7 +7,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::actions::app_offers::offered_app;
+use crate::actions::app_offers::offered;
 use crate::actions::deliveries::CUT_SHORT;
 use crate::actions::people::Writer;
 use crate::actions::replies::{self, Quote};
@@ -460,7 +460,7 @@ impl ToolUse {
         Self {
             offered: person.and_then(|person| {
                 Some(Offered {
-                    name: offered_app(&self.tool, self.output.as_ref()?)?.name.to_owned(),
+                    name: offered(&self.tool, self.output.as_ref()?)?.name(),
                     person: person.to_owned(),
                 })
             }),

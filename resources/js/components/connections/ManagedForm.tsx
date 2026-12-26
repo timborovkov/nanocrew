@@ -8,22 +8,27 @@ import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { ManagedPick } from '@/lib/composio';
+import { firstName, nameHint } from '@/lib/connections';
 import type { Access } from '@/lib/connections';
 import { reveal } from '@/lib/reveal';
+import type { Server } from '@/lib/types';
 
 interface Props {
     pick: ManagedPick;
     /** Who gets it, unless they pick others. */
     access: Access;
+    /** What this person has connected, since they can have several accounts of one app. */
+    servers: Server[];
     onClose: () => void;
 }
 
 /** Connects an app through Composio, which sends people to its sign-in and back here. */
-export default function ManagedForm({ pick, access, onClose }: Props) {
+export default function ManagedForm({ pick, access, servers, onClose }: Props) {
     const name = reveal(pick.name).slice(0, 60);
+    const isAnother = servers.some((server) => server.managed_app === pick.id);
     const { data, setData, transform, post, processing, errors } = useForm({
         app: pick.id,
-        name,
+        name: firstName(name, servers),
         address: '',
         ...access,
     });
@@ -40,9 +45,21 @@ export default function ManagedForm({ pick, access, onClose }: Props) {
 
     return (
         <form onSubmit={submit} className="space-y-4 rounded-xl border p-4">
-            <h3 className="text-body font-medium">Connect {name} through Composio</h3>
+            <h3 className="text-body font-medium">
+                Connect {isAnother ? `another ${name} account` : name} through Composio
+            </h3>
             <ComposioNotice />
-            <Field label="Name" error={errors.name}>
+            {isAnother && (
+                <p className="text-body-sm text-muted-foreground">
+                    You’ll sign in on the app’s own page. If you aren’t asked which account, sign
+                    out there first.
+                </p>
+            )}
+            <Field
+                label="Name"
+                hint={isAnother || !firstName(name, servers) ? nameHint(name) : undefined}
+                error={errors.name}
+            >
                 {(control) => (
                     <Input
                         {...control}
