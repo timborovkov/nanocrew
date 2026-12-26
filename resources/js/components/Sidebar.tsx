@@ -39,6 +39,7 @@ import { hasMany, listCrew, nameOf, pinnedOf, placeBehind, withPin, withPlace } 
 import type { Crew, Listed } from '@/lib/crew';
 import { useSidebarFolded } from '@/lib/folding';
 import { neighbour } from '@/lib/order';
+import { restore } from '@/lib/archive';
 import { inBackground, inTurn, orSay } from '@/lib/saves';
 import { shortTime } from '@/lib/time';
 import type { Archived, SharedProps, Status } from '@/lib/types';
@@ -427,12 +428,7 @@ function Shelf({
                             size="icon"
                             aria-label={`Restore ${nano.name}`}
                             className="text-muted-foreground"
-                            onClick={() =>
-                                router.delete(`/nanos/${nano.id}/archive`, {
-                                    preserveScroll: true,
-                                    preserveState: true,
-                                })
-                            }
+                            onClick={() => restore(nano)}
                         >
                             <ArchiveRestoreIcon />
                         </Button>

@@ -396,7 +396,8 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - What's secret in one never reaches a nano, a prop, a log or an error. It only leaves through `keychain::open`, for `Sandbox::sign_in`, whose errors are always our own words (`why_not`).
 - It's only typed on its exact origin, in a field that hides it, in a form that stays there. `type_secret.js` checks that and types in one go, and the browser is asked to forget it in the same script on the computer, or a run that's stopped could leave it there.
 - Nothing is typed where commands can reach the browser (`keeps_browser_apart`).
-- Whether `sign_in` asks is up to the login (`SavedLogin::asks`), in every mode. The checking model never says yes to it, and no rule allows it for all logins.
+- Whether `sign_in` asks is up to the login (`SavedLogin::asks`), in every mode. The checking model never says yes to it, and no rule allows it for all logins. Only the login someone just gave a run (`Run::given_login`) goes without asking, for the rest of that run.
+- A nano asks for a login with `request_login`, which goes to the owner in every mode (`Reach::WantsLogin`). What they enter goes from the card to `keychain::give` in the transaction that answers it, for that nano alone and only for the site on the card. It never goes into a message, a draft or a chat app, where the card is only a link.
 - Another site needs the password again and drops the key for codes, or a copied session could have a nano type them on a site of its own.
 - Nanos never solve or get around a CAPTCHA. That's what `request_takeover` is for.
 
@@ -421,6 +422,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Use the colours and text sizes from `resources/css/tokens.css`, never raw values, so both themes work. Text keeps a contrast of 4.5:1. A new text size also goes in `SIZES` in `lib/utils.ts`.
 - What a chat shows is built from a few parts in `components/chat/`: `Message`, `ToolLine`, `ChatCard`, `Speaker` and `Timeline`. [DESIGN.md](DESIGN.md#a-chat) says what each is for. Anything new in a chat uses them, or says in `data-from` what it is, and `chat.css` sets the look and the space from that. Only people's messages are in a `bubble`. What a nano wrote is in `passage`s, on the page itself.
 - Typing must never draw the chat again. Only what's in the message box uses `useMessage`, which changes with every key. What a chat is in uses `useOpenChat`, `useWords`, `addTo` and `answerWith` from `lib/message.ts`.
+- What the server sends keeps its identity where it's the same as before (`lib/same.ts`), so `ChatLine` and the cards on the board, which are `memo`, are only drawn when theirs changed. Give those handlers that stay the same too. A long chat shows its latest lines first and the rest right after (`lib/gradually.ts`).
 - `lib/activity.ts` decides which lines show and which calls fold, in a nano's chat and in a group. Whatever failed, needs the owner, shows a page or hands work to others never folds.
 - No shadows in a chat but the one under the message box, and no colour beyond the nano's own, links, a status, logos and code.
 - A nano can have any colour. Only `tint` in `lib/colors.ts` turns it into shades, and `tinted` in `tokens.css` into roles, so text stays readable. Never use `nano.color` for anything else.
@@ -437,6 +439,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - What a phone shares stays with `public/sw.js` until `lib/share.ts` says that it's in a chat or not wanted, because any visit after a deploy loads the whole page. It's only for whoever was signed in when it came (`sharesAreFor`), and it adds to what waits, up to a limit. Any site can send something there too, so nothing goes in a message before people saw each share by itself on that page.
 - A page that follows the feed gets nothing any more after a deploy. `lib/updates.ts` loads a chat again when nothing is going on in it, and only says so on other pages, so never reload one yourself.
 - What covers a page on a phone has a `BackCloses`, so Android's Back closes that first. [DESIGN.md](DESIGN.md#layouts) says how to stay clear of a notch and the keyboard.
+- A choice, a switch or a deletion shows at once with `optimistic`. What just happened out of sight goes to `say` in `lib/toasts.ts`, and so does a failed save without a place for a `Problem` (`orToast`).
 - A refused save goes to its visit's `onError` or its form's `errors`, never to the page's `errors` prop. Saves that happen by themselves use `inBackground` and `inTurn` from `lib/saves.ts`.
 
 ## Project Layout

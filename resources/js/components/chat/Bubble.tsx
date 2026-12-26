@@ -19,7 +19,8 @@ export interface Actions {
     onReply?: (
         message: Pick<Said, 'key' | 'by' | 'writer' | 'text' | 'files' | 'forwarded'>,
         /** The words they picked in it, if they did. */
-        part?: string,
+        part: string | undefined,
+        nano: Actions['nano'],
     ) => void;
     /** Go to the message with this key. Left out where none answers another. */
     onJump?: (key: string) => void;
@@ -53,7 +54,7 @@ export function Bubble({ entry, author, ...actions }: BubbleProps) {
                 text={text}
                 heading={routine && <RoutineName name={routine} />}
                 // Until it's saved, there's nothing yet to answer...
-                onReply={at && onReply ? (part) => onReply(entry, part) : undefined}
+                onReply={at && onReply ? (part) => onReply(entry, part, actions.nano) : undefined}
                 place={readableIn(actions.place, entry)}
             >
                 {(text || files.length === 0) && (
@@ -199,7 +200,8 @@ export function UserBubble({
             noteLater={queued}
             onReply={
                 onReply &&
-                ((part) => onReply({ key: name, by: 'user', writer, text, files, forwarded }, part))
+                ((part) =>
+                    onReply({ key: name, by: 'user', writer, text, files, forwarded }, part, nano))
             }
         >
             {files.length > 0 && <Files own files={files} />}

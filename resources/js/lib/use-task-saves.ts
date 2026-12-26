@@ -65,9 +65,7 @@ export function createTaskSaves(
 
     function send(
         start: (visit: Visit) => void,
-        onSaved?: Visit['onSuccess'],
-        move?: WaitingMove,
-        isStillMeant = () => true,
+        { onSaved, onFailed, move, isStillMeant = () => true }: Sending = {},
     ) {
         if (move) {
             moves = [...moves, move];
@@ -75,8 +73,18 @@ export function createTaskSaves(
         }
 
         inTurn((done) => {
-            if (!isStillMeant()) {
+            let isSaved = false;
+            const finish = () => {
+                if (move) {
+                    moves = moves.filter((one) => one !== move);
+                    onMoves(moves);
+                }
+
                 done();
+            };
+
+            if (!isStillMeant()) {
+                finish();
 
                 return;
             }
@@ -88,19 +96,22 @@ export function createTaskSaves(
                 preserveUrl: true,
                 ...orSay(onProblem),
                 onStart: () => onProblem(undefined),
-                onSuccess: onSaved,
+                onSuccess: (page) => {
+                    isSaved = true;
+
+                    return onSaved?.(page);
+                },
                 onError: (errors) => {
                     onProblem(problemOf(errors));
                     // Show what's there now, to look at before trying again...
                     router.reload({ only: TASK_PROPS });
                 },
                 onFinish: () => {
-                    if (move) {
-                        moves = moves.filter((one) => one !== move);
-                        onMoves(moves);
+                    if (!isSaved) {
+                        onFailed?.();
                     }
 
-                    done();
+                    finish();
                 },
             });
         });
@@ -137,7 +148,7 @@ export function createTaskSaves(
         change: (
             task: TaskCard,
             edit: TaskEdit,
-            onSaved?: (move: TaskMove | undefined) => void,
+            { onSaved, onFailed }: Told<TaskMove | undefined> = {},
         ) => {
             let before: number | undefined;
 
@@ -146,13 +157,16 @@ export function createTaskSaves(
                     before = shown().moved?.id;
                     patch(task, edit, visit);
                 },
-                ({ props }) => {
-                    const moved = props.moved as TaskMove | null | undefined;
-                    const isTheirs = moved?.task_id === task.id && moved.id !== before;
+                {
+                    onSaved: ({ props }) => {
+                        const moved = props.moved as TaskMove | null | undefined;
+                        const isTheirs = moved?.task_id === task.id && moved.id !== before;
 
-                    onSaved?.(isTheirs ? moved : undefined);
+                        onSaved?.(isTheirs ? moved : undefined);
+                    },
+                    onFailed,
+                    move: edit.status && { id: task.id, status: edit.status },
                 },
-                edit.status && { id: task.id, status: edit.status },
             );
         },
         /**
@@ -177,47 +191,77 @@ export function createTaskSaves(
 
                     patch(task, edit, visit, isOpen ? undefined : mine.version);
                 },
-                () => {
-                    // Whatever they typed on top of this knows it...
-                    for (const other of texts) {
-                        if (other.task === task.id) {
-                            parts.forEach((part) =>
-                                other.known[part].push(asSaved(part, text(part))),
-                            );
+                {
+                    onSaved: () => {
+                        // Whatever they typed on top of this knows it...
+                        for (const other of texts) {
+                            if (other.task === task.id) {
+                                parts.forEach((part) =>
+                                    other.known[part].push(asSaved(part, text(part))),
+                                );
+                            }
                         }
-                    }
 
-                    onSaved?.();
-                },
-                undefined,
-                () => {
-                    const { open } = shown();
+                        onSaved?.();
+                    },
+                    isStillMeant: () => {
+                        const { open } = shown();
 
-                    texts.delete(mine);
+                        texts.delete(mine);
 
-                    return (
-                        open?.id !== task.id ||
-                        parts.every((part) => mine.known[part].includes(open[part]))
-                    );
+                        return (
+                            open?.id !== task.id ||
+                            parts.every((part) => mine.known[part].includes(open[part]))
+                        );
+                    },
                 },
             );
         },
-        /** Undo a move. Only the server knows whether it's still the last one. */
-        takeBack: ({ id, task_id }: TaskMove, status: TaskStatus, onSaved?: () => void) =>
-            send((visit) => router.delete(`/moves/${id}`, visit), onSaved, { id: task_id, status }),
-        remove: (task: TaskCard, onSaved?: () => void) =>
+        /**
+         * Undo a move, also one that's still on its way. `saved` is asked once that has arrived. Only the
+         * server knows whether it's still the last one.
+         */
+        takeBack: (task: number, saved: () => TaskMove | undefined, status: TaskStatus) =>
+            send((visit) => router.delete(`/moves/${saved()?.id}`, visit), {
+                move: { id: task, status },
+                isStillMeant: () => saved() !== undefined,
+            }),
+        remove: (task: TaskCard, { onSaved, onFailed }: Told = {}) =>
             send(
                 (visit) =>
                     router.delete(`/tasks/${task.id}`, {
                         ...visit,
                         data: { version: versionOf(task) },
                     }),
-                onSaved,
+                {
+                    onSaved: () => onSaved?.(),
+                    onFailed,
+                    move: { id: task.id, status: null },
+                },
             ),
-        restore: (id: number, onSaved?: () => void) =>
-            send((visit) => router.post(`/tasks/${id}/restore`, {}, visit), onSaved),
+        /** With the column it was in, it's back there at once if it's still being deleted. */
+        restore: (id: number, onSaved?: () => void, status?: TaskStatus) =>
+            send((visit) => router.post(`/tasks/${id}/restore`, {}, visit), {
+                onSaved,
+                move: status && { id, status },
+            }),
         removeComment: (id: number) => send((visit) => router.delete(`/comments/${id}`, visit)),
     };
+}
+
+/** Who hears how a save went. */
+interface Told<Saved = void> {
+    onSaved?: (saved: Saved) => void;
+    onFailed?: () => void;
+}
+
+interface Sending {
+    onSaved?: Visit['onSuccess'];
+    onFailed?: () => void;
+    /** What the board shows until it's saved. */
+    move?: WaitingMove;
+    /** Asked once it's its turn. */
+    isStillMeant?: () => boolean;
 }
 
 /** A text that waits for its turn. */

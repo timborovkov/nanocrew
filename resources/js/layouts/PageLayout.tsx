@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import AppNotice from '@/components/AppNotice';
+import { useAppScreen } from '@/lib/app-screen';
 import { useNoStrayDrops } from '@/lib/drops';
 import { useFeed } from '@/lib/feed';
 import { useKeyboard } from '@/lib/keyboard';
@@ -16,6 +17,7 @@ export default function PageLayout({ children }: { children: ReactNode }) {
     useNoStrayDrops();
     useDetectedTimezone();
     useLightPrint();
+    useAppScreen();
     useKeyboard();
 
     return (
