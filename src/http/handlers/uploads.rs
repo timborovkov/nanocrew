@@ -11,7 +11,7 @@ pub async fn show(
 ) -> laravel::Result<FileResponse> {
     user.authorize(NanoPolicy::manage, &nano).await?;
 
-    if upload.nano_id != nano.id {
+    if upload.nano_id != nano.id || !actions::uploads::is_for(&upload, (&user).into()).await? {
         return Err(laravel::abort(404));
     }
 

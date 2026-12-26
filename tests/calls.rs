@@ -7,14 +7,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, phone_calls, runs};
+use app::actions::{chats, history, phone_calls, runs};
 use app::ai::NanoAgent;
 use app::models::{CallSetting, CallStatus, ModelConnection, Nano, PhoneCall, Provider, Run, Trigger, Upload, User};
 use app::services::calls::line::FromPhone;
 use app::services::calls::live::LiveCalls;
 use app::services::calls::talk::{Line, Order, Phone, Speaker};
 use app::services::sandbox::Sandbox;
-use app::testing::settle;
+use app::testing::{join, settle};
 use browser::Browser;
 use futures_util::{SinkExt, StreamExt};
 use laravel::ai::{Agent, Reply};
@@ -636,4 +636,56 @@ async fn calls_are_set_up_in_settings(app: Application) -> laravel::Result<()> {
     assert_eq!(CallSetting::query().count().await?, 0);
 
     Ok(())
+}
+
+#[laravel::test(app = app)]
+async fn only_its_person_and_their_model_read_a_call(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+    let other = User::factory().create().await?;
+    join(&other, nano.space_id).await?;
+    set_up().await?;
+    let twilio = Twilio::fake();
+    twilio.is("completed");
+    let _fake = NanoAgent::fake().reply("You have a table.").reply("Hi.").reply("Hi.");
+    let said = vec![Line::new(Speaker::Them, "Your test results are in.")];
+    call(&nano, &user, CallStatus::Talking, said).await?;
+    app.travel(1.minutes());
+    follow(&nano).await?;
+
+    let run = runs::enqueue(&nano, &other, Trigger::Message, "Hi there").await?;
+    let theirs = history::before(&nano, &run)
+        .await?
+        .expect("what came before")
+        .before(&[]);
+    let theirs = serde_json::to_string(&theirs)?;
+    assert!(theirs.contains("The call with Trattoria Rossi is over"), "{theirs}");
+    for private in ["Your test results", THEIRS, "Book a table"] {
+        assert!(!theirs.contains(private), "{private}: {theirs}");
+    }
+    settle(&nano).await?;
+
+    // Nor can they open the file, and it's not where everyone can look...
+    let file = Upload::query().first_or_fail().await?;
+    let address = format!("/nanos/{}/uploads/{}", nano.id, file.id);
+    app.get(&address).acting_as(&other).await.assert_status(404);
+    app.get(&address).acting_as(&user).await.assert_status(200);
+    assert!(!chat(&nano, &other).await?.to_string().contains(&file.name));
+    assert!(chat(&nano, &user).await?.to_string().contains(&file.name));
+    assert!(
+        sandbox
+            .read_file(&nano.sandbox, &file.workspace_path(), 1000)
+            .await
+            .is_err()
+    );
+
+    // Their own model still knows...
+    let run = runs::enqueue(&nano, &user, Trigger::Message, "And?").await?;
+    let own = history::before(&nano, &run)
+        .await?
+        .expect("what came before")
+        .before(&[]);
+    assert!(serde_json::to_string(&own)?.contains("Your test results are in."));
+
+    settle(&nano).await
 }

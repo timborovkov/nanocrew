@@ -5,7 +5,7 @@ use laravel::foundation::ApplicationBuilder;
 use laravel::model::{create, update};
 
 use crate::actions::devices::Login;
-use crate::actions::subagents;
+use crate::actions::{subagents, uploads};
 use crate::models::{Nano, Person, Role, Run, RunStatus, SpaceMember, Subagent, SubagentKind, Trigger, User};
 use crate::services::runner::Runner;
 
@@ -135,6 +135,24 @@ pub async fn settle_all() -> laravel::Result<()> {
         .collect();
 
     panic!("the nanos never finished: {left:?}");
+}
+
+/// A meeting that a nano heard for someone, written up long ago.
+pub async fn hear(nano: &Nano, user: &User, said: &str) -> laravel::Result<()> {
+    let run = create!(Run {
+        nano: nano,
+        user_id: user.id,
+        trigger: Trigger::Meeting,
+        status: RunStatus::Completed,
+        prompt: "The Zoom meeting is over",
+        prompt_saved: true,
+        chain: laravel::str::uuid7().to_string(),
+        attempts: 1,
+    })
+    .await?;
+    let file = uploads::keep_bytes(nano, "Meeting 2026-05-04 10.00.md", said.as_bytes().to_vec()).await?;
+
+    uploads::attach(nano, &run, &[file]).await
 }
 
 /// Let someone into a space, without an invite.
