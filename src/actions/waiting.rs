@@ -251,7 +251,10 @@ pub async fn make_way(nano: &Nano, run: &Run) -> laravel::Result<Moved> {
     if let (Some(_), Some(message_id)) = (run.approved, run.waits_in)
         && let Some(step) = Step::load(nano, message_id).await?
     {
-        let hands_over = step.message.tool_calls().any(|call| call.name == "request_takeover");
+        let hands_over = step
+            .message
+            .tool_calls()
+            .any(|call| Declared::needs_their_hands(&call.name));
         let moved =
             if run.browser_taken || hands_over || called_since(nano, message_id, &Declared::MOVE_THE_BROWSER).await? {
                 Moved::Yes
@@ -435,7 +438,7 @@ pub async fn elsewhere(nano: &Nano, run: &Run) -> laravel::Result<Vec<Elsewhere>
     Ok(calls)
 }
 
-/// Whether a nano waits for its owner to use its browser.
+/// Whether a nano waits for its owner to use its browser, or to give it a login for the page there.
 pub async fn has_takeover(nano: &Nano) -> laravel::Result<bool> {
     let steps = open(nano).await?;
     let mut asked = steps
@@ -443,7 +446,7 @@ pub async fn has_takeover(nano: &Nano) -> laravel::Result<bool> {
         .filter_map(|run| run.review.as_ref())
         .flat_map(|items| items.iter());
 
-    Ok(asked.any(|item| item.tool == "request_takeover"))
+    Ok(asked.any(|item| Declared::needs_their_hands(&item.tool)))
 }
 
 /// The latest step that waits in this chat, or 0. A run read everything before it, and isn't done with it.
@@ -472,7 +475,7 @@ async fn write_results(nano: &Nano, step: &Row, results: Vec<ToolResult>, status
 }
 
 fn still_open(call: ToolCall) -> ToolResult {
-    let output = if call.name == "request_takeover" {
+    let output = if Declared::needs_their_hands(&call.name) {
         format!("{STILL_OPEN} {LEAVE_THE_PAGE}")
     } else {
         STILL_OPEN.to_owned()

@@ -12,6 +12,7 @@ use crate::ai::summary::Summary;
 use super::{GithubEvent, Nano, OnBehalf, Reply, User};
 
 /// One piece of work for a nano, from the message that asked for it to the final reply.
+use crate::services::approvals::Declared;
 use crate::services::sandbox::PageMark;
 
 #[model]
@@ -99,6 +100,9 @@ pub struct Run {
     /// What its owner said yes to for as long as it works on this. Read it with `list_changes::covered`.
     #[serde(skip)]
     pub yes_to_lists: Option<Json<Vec<YesToList>>>,
+    /// The login its owner gave it when it asked, so using that needs no yes for as long as it works on this.
+    #[serde(skip)]
+    pub given_login: Option<u64>,
     /// The routine it belongs to, and what that was called at the time.
     pub routine_id: Option<u64>,
     pub routine_name: Option<String>,
@@ -156,7 +160,7 @@ pub struct Run {
 }
 
 impl Run {
-    /// Whether all it waits for is that its owner uses the nano's browser.
+    /// Whether all it waits for is that its owner uses the nano's browser, or gives it a login.
     pub fn only_wants_takeover(&self) -> bool {
         let mut asked = self
             .review
@@ -165,7 +169,7 @@ impl Run {
             .filter(|item| matches!(item.finding, Finding::Asked(_)))
             .peekable();
 
-        asked.peek().is_some() && asked.all(|item| item.tool == "request_takeover")
+        asked.peek().is_some() && asked.all(|item| Declared::needs_their_hands(&item.tool))
     }
 
     /// When the words from outside that it brought in were first read.

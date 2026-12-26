@@ -51,7 +51,16 @@ export default function NanoMail({ nano }: { nano: Nano }) {
             router.patch(
                 `/nanos/${nano.id}`,
                 { mail: mode },
-                { ...inBackground, ...orSay(setError), onFinish: done },
+                {
+                    ...inBackground,
+                    ...orSay(setError),
+                    optimistic: ({ nano: now }) => {
+                        const known = now as Nano;
+
+                        return { nano: { ...known, mail: known.mail && { ...known.mail, mode } } };
+                    },
+                    onFinish: done,
+                },
             ),
         );
     }

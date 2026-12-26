@@ -8,9 +8,9 @@ use crate::http::handlers::{
     apis, approval_queue, approval_rules, approval_settings, approvals, archives, artifact_settings, backup_downloads,
     backups, call_settings, chat_accounts, chat_apps, chatgpt_sign_ins, coding_computers, coding_terminals,
     coding_workplaces, computer_places, computers, confirmations, connection_checks, connection_sign_ins,
-    connection_tests, connection_tools, connections, devices, dictations, feed, files, goals, group_files,
-    group_messages, group_stops, groups, images, imports, incoming_calls, invited_accounts, invites, joins, learning,
-    list_exports, list_imports, lists, live_voice, mail_accounts, mail_codes, mailboxes, managed_apps,
+    connection_tests, connection_tools, connections, devices, dictations, feed, files, given_logins, goals,
+    group_files, group_messages, group_stops, groups, images, imports, incoming_calls, invited_accounts, invites,
+    joins, learning, list_exports, list_imports, lists, live_voice, mail_accounts, mail_codes, mailboxes, managed_apps,
     meeting_settings, meetings, memories, messages, model_choices, model_connections, model_tests, nano_pictures,
     nanos, notifications, old_files, open_spaces, page_frames, page_links, page_records, page_versions, pages,
     passkey_logins, passkeys, passwords, pauses, phone_calls, pin_places, pins, place_computers, place_files,
@@ -104,6 +104,7 @@ pub fn routes(route: &mut Router) {
         route.get("/nanos/{nano}/uploads/{upload}", uploads::show);
         route.get("/approvals", approval_queue::index);
         route.post("/nanos/{nano}/approvals", approvals::store);
+        route.post("/nanos/{nano}/logins", given_logins::store);
         route.post("/nanos/{nano}/stop", stops::store);
         route.post("/subagents/{subagent}/stop", subagent_stops::store);
         route.put("/nanos/{nano}/model", model_choices::nano);

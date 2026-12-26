@@ -387,7 +387,7 @@ fn told(error: laravel::Error, origin: &str) -> laravel::Error {
     } else if said.contains(TAKES_PASSWORD) {
         laravel::abort_with(
             422,
-            "That's a password field, and only your owner may type there. Use request_takeover.",
+            "That's a password field, and you may not type there. Use sign_in with a saved login, or request_login to get one.",
         )
     } else {
         error

@@ -1,7 +1,7 @@
 import { router } from '@inertiajs/react';
 
 import { Switch } from '@/components/ui/switch';
-import { ifOffline, inBackground, inTurn } from '@/lib/saves';
+import { inBackground, inTurn, orSay } from '@/lib/saves';
 import type { Routine } from '@/lib/types';
 
 interface Props {
@@ -19,7 +19,15 @@ export default function ActiveSwitch({ routine, onError }: Props) {
                 { active },
                 {
                     ...inBackground,
-                    ...ifOffline(onError),
+                    ...orSay(onError),
+                    optimistic: ({ routines }) =>
+                        routines
+                            ? {
+                                  routines: (routines as Routine[]).map((one) =>
+                                      one.id === routine.id ? { ...one, active } : one,
+                                  ),
+                              }
+                            : undefined,
                     onError: (errors) => onError(Object.values(errors)[0]),
                     onFinish: done,
                 },

@@ -34,6 +34,12 @@ interface Props {
     children: ReactNode;
 }
 
+interface NoteProps {
+    isOwn: boolean;
+    isLate: boolean;
+    children: ReactNode;
+}
+
 /**
  * One message, on the side of whoever wrote it. `chat.css` gives it its look and the space around
  * it, going by `data-from`.
@@ -63,6 +69,7 @@ export default function Message({
             data-from={from}
             data-first={first || undefined}
             data-enter={isNew || undefined}
+            data-actions={Boolean(text || onReply) || undefined}
             data-aloud={place !== undefined || undefined}
             className={cn('chat-message group/message', isOwn && 'self-end')}
         >
@@ -77,18 +84,27 @@ export default function Message({
                 <MessageActions text={text} onReply={onReply} reading={reading} />
             </div>
             {place && <ListenNote place={place} name={name} />}
-            {note && (
-                <p
-                    className={cn(
-                        'chat-below mt-1 px-1 text-label wrap-anywhere text-muted-foreground',
-                        isOwn && 'text-right',
-                        noteLater && 'after-a-while',
-                    )}
-                >
-                    {note}
-                </p>
-            )}
+            <Note isOwn={isOwn} isLate={noteLater}>
+                {note}
+            </Note>
         </article>
+    );
+}
+
+/** Below a message, such as why it wasn't read. */
+function Note({ isOwn, isLate, children }: NoteProps) {
+    return (
+        children && (
+            <p
+                className={cn(
+                    'chat-below mt-1 px-1 text-label wrap-anywhere text-muted-foreground',
+                    isOwn && 'text-right',
+                    isLate && 'after-a-while',
+                )}
+            >
+                {children}
+            </p>
+        )
     );
 }
 

@@ -8,6 +8,7 @@ use app::testing::{owner, settle};
 use laravel::ai::{self, Agent, Reply};
 use laravel::crypt::{decrypt_string, encrypt_string};
 use laravel::model::{create, update};
+use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
@@ -336,6 +337,18 @@ async fn only_the_nanos_someone_chose_hear_of_a_login(_app: Application) -> lara
     assert!(!has_tool(agent().with_logins(true).as_subagent(true)));
     assert!(!has_tool(agent().with_logins(true).looking_back(true)));
 
+    // Without one, it can ask...
+    let can_ask = |agent: NanoAgent| {
+        agent
+            .tools()
+            .as_slice()
+            .iter()
+            .any(|tool| tool.name() == "request_login")
+    };
+    assert!(can_ask(agent()));
+    assert!(!can_ask(agent().as_subagent(true)));
+    assert!(!can_ask(agent().looking_back(true)));
+
     Ok(())
 }
 
@@ -372,6 +385,202 @@ async fn deleting_a_login_takes_it_from_every_nano(app: Application) -> laravel:
 
     assert_eq!(SavedLogin::query().count().await?, 0);
     assert_eq!(laravel::db::table("nano_saved_login").count().await?, 0);
+
+    Ok(())
+}
+
+fn request_login(site: &str) -> Reply {
+    Reply::call("request_login", json!({ "site": site }))
+}
+
+/// What the form on the card sends.
+async fn filled_in(nano: &Nano) -> laravel::Result<Value> {
+    let card = chat(nano).await?["cards"][0].clone();
+
+    Ok(json!({
+        "message_id": card["message_id"],
+        "calls": [card["questions"][0]["id"]],
+        "site": card["questions"][0]["login"]["site"],
+        "username": "ada",
+        "password": PASSWORD,
+        "asks": true,
+    }))
+}
+
+async fn give(app: &Application, user: &User, nano: &Nano, given: &Value) -> laravel::Result<TestResponse> {
+    let response = app
+        .post(format!("/nanos/{}/logins", nano.id))
+        .acting_as(user)
+        .json(given)
+        .await;
+    settle(nano).await?;
+
+    Ok(response)
+}
+
+#[laravel::test]
+async fn a_nano_asks_for_a_login_and_goes_on_with_it(app: Application) -> laravel::Result<()> {
+    for mode in [ApprovalMode::Ask, ApprovalMode::Auto, ApprovalMode::Never] {
+        let sandbox = app.swap(Sandbox::fake_with_browser());
+        let (user, nano) = nano(mode).await?;
+        let other = Nano::factory().of(&user).create().await?;
+        sandbox.show_page(Page {
+            address: "https://example.com/login".to_owned(),
+            ..Page::default()
+        });
+        // The next one to be saved...
+        let id = SavedLogin::query().max(SavedLogin::id).await?.unwrap_or(0) + 1;
+        let _fake = ai::fake()
+            .script::<NanoAgent>([request_login("https://example.com/login?next=a")])
+            .script::<NanoAgent>([sign_in(id, "https://example.com"), Reply::text("I'm in.")])
+            .script::<NanoAgent>([sign_in(id, "https://example.com")])
+            .prevent_stray_prompts();
+
+        say(&nano, "Get my statement").await?;
+        assert_eq!(status(&nano).await?, RunStatus::Waiting, "{mode:?}");
+        let question = chat(&nano).await?["cards"][0]["questions"][0].clone();
+        assert_eq!(
+            question["login"],
+            json!({ "site": "https://example.com", "username": "" })
+        );
+
+        give(&app, &user, &nano, &filled_in(&nano).await?)
+            .await?
+            .assert_redirect();
+        assert_eq!(status(&nano).await?, RunStatus::Completed, "{mode:?}");
+        assert_eq!(sandbox.typed_secrets().len(), 2);
+
+        // Only for the nano that asked...
+        let login = SavedLogin::find_or_fail(id).await?;
+        assert_eq!(
+            (login.site.as_str(), login.asks, login.all_nanos),
+            ("https://example.com", true, false)
+        );
+        assert_eq!(decrypt_string(&login.encrypted_password)?, PASSWORD);
+        assert_eq!(keychain::usable(&nano, (&user).into()).await?.len(), 1);
+        assert!(keychain::usable(&other, (&user).into()).await?.is_empty());
+        assert!(!chat(&nano).await?.to_string().contains("hunter2"));
+
+        // That yes was for this request...
+        say(&nano, "And the one before").await?;
+        assert_eq!(status(&nano).await?, RunStatus::Waiting, "{mode:?}");
+        assert_eq!(sandbox.typed_secrets().len(), 2);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_login_from_a_card_is_only_for_its_site_and_person(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(ApprovalMode::Ask).await?;
+    let (stranger, _) = self::nano(ApprovalMode::Ask).await?;
+    let theirs = saved(&stranger, "https://example.com", false).await?;
+    let elsewhere = saved(&user, "https://other.test", false).await?;
+    let _fake = ai::fake()
+        .script::<NanoAgent>([request_login("https://example.com")])
+        .prevent_stray_prompts();
+    say(&nano, "Sign in").await?;
+    let given = filled_in(&nano).await?;
+
+    for (field, value, status) in [
+        ("site", json!("https://evil.test"), 422),
+        ("password", Value::Null, 422),
+        ("calls", json!(["another"]), 409),
+        ("message_id", json!(1_000_000), 409),
+        ("login", json!(theirs.id), 409),
+        ("login", json!(elsewhere.id), 409),
+    ] {
+        let mut wrong = given.clone();
+        wrong[field] = value;
+        give(&app, &user, &nano, &wrong).await?.assert_status(status);
+    }
+
+    give(&app, &stranger, &nano, &given).await?.assert_status(404);
+
+    // Nothing is left of any of them...
+    assert_eq!(SavedLogin::query().count().await?, 2);
+    assert_eq!(status(&nano).await?, RunStatus::Waiting);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_card_offers_what_is_saved_and_a_new_password_replaces_the_old(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    sandbox.show_page(Page {
+        address: "https://example.com/login".to_owned(),
+        ..Page::default()
+    });
+    let (user, nano) = nano(ApprovalMode::Never).await?;
+    let mut login = saved(&user, "https://example.com", true).await?;
+    update!(login { all_nanos: false }).await?;
+    let _fake = ai::fake()
+        .script::<NanoAgent>([request_login("https://example.com")])
+        .script::<NanoAgent>([sign_in(login.id, "https://example.com"), Reply::text("Wrong password.")])
+        .script::<NanoAgent>([request_login("https://example.com")])
+        .script::<NanoAgent>([Reply::text("Thanks.")])
+        .prevent_stray_prompts();
+
+    say(&nano, "Sign in").await?;
+    let question = chat(&nano).await?["cards"][0]["questions"][0].clone();
+    assert_eq!(question["other_logins"], json!([{ "id": login.id, "username": "ada" }]));
+
+    let mut given = filled_in(&nano).await?;
+    given["login"] = json!(login.id);
+    given["password"] = Value::Null;
+    give(&app, &user, &nano, &given).await?.assert_redirect();
+    assert_eq!(status(&nano).await?, RunStatus::Completed);
+    assert_eq!(sandbox.typed_secrets().len(), 2);
+
+    say(&nano, "Try again").await?;
+    let mut given = filled_in(&nano).await?;
+    given["password"] = json!("a new one");
+    give(&app, &user, &nano, &given).await?.assert_redirect();
+
+    let kept = SavedLogin::query().first_or_fail().await?;
+    assert_eq!(SavedLogin::query().count().await?, 1);
+    assert_eq!(decrypt_string(&kept.encrypted_password)?, "a new one");
+    assert!(kept.encrypted_code_key.is_some());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn someone_can_sign_in_themselves_or_say_no_to_a_login(app: Application) -> laravel::Result<()> {
+    for (approve, says) in [(true, "gave you no login"), (false, "Your owner said no")] {
+        app.swap(Sandbox::fake_with_browser());
+        let (user, nano) = nano(ApprovalMode::Never).await?;
+        let _fake = ai::fake()
+            .script::<NanoAgent>([request_login("https://example.com")])
+            .script::<NanoAgent>([Reply::text("OK.")])
+            .prevent_stray_prompts();
+
+        say(&nano, "Sign in").await?;
+        answer(&app, &user, &nano, approve, false).await?;
+
+        assert_eq!(status(&nano).await?, RunStatus::Completed);
+        assert!(chat(&nano).await?.to_string().contains(says), "{says}");
+        assert_eq!(SavedLogin::query().count().await?, 0);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nobody_enters_a_login_that_could_never_be_typed(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    sandbox.expose_browser();
+    let (_, nano) = nano(ApprovalMode::Never).await?;
+    let _fake = ai::fake()
+        .script::<NanoAgent>([request_login("https://example.com")])
+        .script::<NanoAgent>([Reply::text("I can't.")])
+        .prevent_stray_prompts();
+
+    say(&nano, "Sign in").await?;
+
+    assert_eq!(status(&nano).await?, RunStatus::Completed);
+    assert!(chat(&nano).await?.to_string().contains("older image"));
 
     Ok(())
 }

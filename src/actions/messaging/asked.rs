@@ -51,6 +51,11 @@ pub fn is_takeover(question: &Question) -> bool {
     question.tool == "request_takeover"
 }
 
+/// Whether its owner has to enter a login. That's only possible in the app, and never in a chat.
+pub fn wants_login(question: &Question) -> bool {
+    question.tool == "request_login"
+}
+
 /// Who a run works for and in which group, when that isn't plainly its owner in the nano's own chat.
 /// The card in the app says the same.
 async fn reason(run: &Run) -> laravel::Result<Option<String>> {
@@ -141,6 +146,8 @@ pub async fn describe(run: &Run, nano: &Nano, asked: &[Question]) -> laravel::Re
                 String::new()
             } else if let Some(email) = &email {
                 head(email)
+            } else if wants_login(question) {
+                String::new()
             } else if change.is_empty() {
                 readable(&question.arguments)
             } else {
@@ -277,6 +284,7 @@ pub fn name(question: &Question) -> String {
         "start_coding" => "Have Claude Code do this",
         "continue_coding" => "Have Claude Code go on",
         "stop_coding" => "Stop Claude Code",
+        "request_login" => "Wants a login from you, for its browser",
         "press_keys" => "Type or press keys on a web page",
         "use_desktop" => "Use its desktop",
         "request_takeover" => "Needs you in its browser",

@@ -24,7 +24,7 @@ use crate::ai::reviewer::{self, Action, OwnerWords};
 use crate::ai::{ChosenModel, RunFailure};
 use crate::models::{
     ApprovalMode, ApprovalRule, AskedWorkplace, ChatId, Effect, Entry, Finding, ListChange, McpTool, Memory, Nano,
-    NanoChange, Person, Review, Reviewed, RuleKind, Run, SkillBefore, ToolRule, Trigger, User, YesToList,
+    NanoChange, Person, Review, Reviewed, RuleKind, Run, SavedLogin, SkillBefore, ToolRule, Trigger, User, YesToList,
 };
 use crate::services::approvals::{
     Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, UsableLogin, Verdict, Versions, is_connected,
@@ -465,7 +465,8 @@ async fn standing(nano: &Nano, person: Person, run_id: Option<u64>) -> laravel::
             .map(|login| {
                 let usable = UsableLogin {
                     site: login.site,
-                    asks: login.asks,
+                    // They just entered it for this...
+                    asks: login.asks && run.as_ref().and_then(|run| run.given_login) != Some(login.id),
                 };
 
                 (login.id, usable)
@@ -666,6 +667,11 @@ const TURNED_DOWN_BEFORE: &str = "Your owner already said no to this. Don't try 
 const ALREADY_ASKED: &str =
     "Your owner has already been asked for exactly this, and hasn't answered yet. It runs if they say yes.";
 
+/// Said before its owner enters a login that could never be typed.
+const EXPOSED: &str = "This computer isn't on, or has an older image where commands can read what's typed in the browser. \
+    So nothing can be signed in with a saved login there. Open the page first. If it still doesn't work, ask your owner \
+    to sign in themselves, with request_takeover.";
+
 const ASKED_TWICE: &str = "This also waits in another request. Each yes runs it once.";
 const CHANGED_MEANWHILE: &str =
     "This tool changed since you asked, so it wasn't used. Read its description again before you ask again.";
@@ -733,6 +739,15 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
         let (other, why_not) = match other {
             Ok(other) => (other, why_not),
             Err(reason) => (None, Some(reason)),
+        };
+        let why_not = match why_not {
+            None if verdict == Verdict::Ask
+                && matches!(Declared::of(&call.tool).reach, Reach::WantsLogin(_))
+                && !keeps_browser_apart(nano).await =>
+            {
+                Some(EXPOSED.to_owned())
+            }
+            why_not => why_not,
         };
         let for_owner = other.as_ref().and_then(|change| change.for_owner.clone());
         let finding = match verdict {
@@ -1283,10 +1298,12 @@ pub struct Question {
     pub list: Option<ListChange>,
     /// What it would do to another nano.
     pub nano: Option<NanoChange>,
-    /// The login it signs in with.
+    /// The login it signs in with. When it asks for one, only its site.
     pub login: Option<AskedLogin>,
     /// Where it has Claude Code work.
     pub workplace: Option<AskedWorkplace>,
+    /// The ones its owner has for a site it wants a login for, and that it may not use yet.
+    pub other_logins: Vec<OtherLogin>,
     /// Whether it can't run any more, even with a yes, because its server's tool changed or went away.
     pub outdated: bool,
     /// Whether it uses a service for another nano that can't use it itself.
@@ -1307,6 +1324,26 @@ pub struct AskedLogin {
     asks: bool,
 }
 
+/// A login that a nano could get.
+#[derive(Clone, Serialize)]
+pub struct OtherLogin {
+    pub id: u64,
+    pub username: String,
+}
+
+/// Whether a login is what these ask for, and theirs. It has to be all that waits, since nobody saw the rest.
+pub async fn is_wanted(asked: &[Question], id: u64, person: Person) -> laravel::Result<bool> {
+    let [only] = asked else {
+        return Ok(false);
+    };
+    let site = only.login.as_ref().filter(|_| only.tool == "request_login");
+    let login = SavedLogin::find(id).await?;
+
+    Ok(site
+        .zip(login)
+        .is_some_and(|(wanted, login)| login.user_id == person.id() && login.site == wanted.site))
+}
+
 /// The waiting calls the owner has to answer. The others are settled already.
 pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) -> laravel::Result<Vec<Question>> {
     let mut connected = if pending.iter().any(|call| is_connected(&call.tool)) {
@@ -1319,12 +1356,38 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
     } else {
         None
     };
-    let logins = if pending.iter().any(|call| call.tool == "sign_in") {
+    let wants_login = pending.iter().any(|call| call.tool == "request_login");
+    let logins = if wants_login || pending.iter().any(|call| call.tool == "sign_in") {
         keychain::usable(nano, run.into()).await?
     } else {
         Vec::new()
     };
+    let all_logins = if wants_login {
+        keychain::of(run.into()).await?
+    } else {
+        Vec::new()
+    };
+    let others_at = |site: &str| {
+        let new = all_logins
+            .iter()
+            .filter(|login| login.site == site && logins.iter().all(|usable| usable.id != login.id));
+
+        new.map(|login| OtherLogin {
+            id: login.id,
+            username: login.username.clone(),
+        })
+        .collect()
+    };
     let login_of = |call: &PendingApproval| {
+        if call.tool == "request_login" {
+            return Some(AskedLogin {
+                id: 0,
+                site: keychain::read_site(call.arguments["site"].as_str()?)?,
+                username: String::new(),
+                asks: false,
+            });
+        }
+
         let id = call.arguments["login"].as_u64().filter(|_| call.tool == "sign_in")?;
         let login = logins.iter().find(|login| login.id == id)?;
 
@@ -1382,6 +1445,10 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
                 outdated: is_connected(&call.tool) && now.is_none()
                     || call.tool == "sign_in" && login.is_none()
                     || codes(&call.tool) && !is_same_workplace(&workplaces, item, &call),
+                other_logins: match &login {
+                    Some(login) if call.tool == "request_login" => others_at(&login.site),
+                    _ => Vec::new(),
+                },
                 login,
                 workplace,
                 lent: lent.is_some(),

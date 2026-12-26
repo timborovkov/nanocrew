@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 
 import { Face, PrioritySign, StatusSign } from '@/components/tasks/signs';
 import { CommentCount, DueDate } from '@/components/tasks/TaskFacts';
@@ -86,7 +86,7 @@ function Group({ column: { status, count, tasks }, actions, onMore }: GroupProps
 const CELL =
     'whitespace-nowrap text-body-sm text-muted-foreground empty:hidden @3xl:px-3 @3xl:empty:table-cell';
 
-function Row({ task, actions }: { task: TaskCard; actions: TaskActions }) {
+const Row = memo(function Row({ task, actions }: { task: TaskCard; actions: TaskActions }) {
     const hasPriority = task.priority !== 'normal' && isOpen(task.status);
 
     return (
@@ -141,4 +141,4 @@ function Row({ task, actions }: { task: TaskCard; actions: TaskActions }) {
             </td>
         </tr>
     );
-}
+});

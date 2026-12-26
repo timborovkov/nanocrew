@@ -68,6 +68,7 @@ export default function LinkedEmail({ mailbox, account }: Props) {
                 {
                     ...inBackground,
                     ...ifOffline(setError),
+                    optimistic: () => ({ mailAccount: { ...account, nano_id } }),
                     onError: (errors) => setError(errors.nano_id),
                     onFinish: done,
                 },

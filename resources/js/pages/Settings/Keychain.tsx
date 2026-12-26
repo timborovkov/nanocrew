@@ -28,8 +28,9 @@ export default function Keychain({ logins, nanos }: Props) {
             </h2>
             <p className="mb-2 text-body text-muted-foreground">
                 Logins for websites, so your nanos can sign in with their browser. A nano sees the
-                site and the username, and never the password. For a CAPTCHA, or a code from your
-                phone, it asks you to use its browser.
+                site and the username, and never the password. When it needs one that isn’t here, it
+                asks for it in the chat. For a CAPTCHA, or a code from your phone, it asks you to
+                use its browser.
             </p>
             <p className="mb-4 text-body text-muted-foreground">
                 Once a nano is signed in, it stays signed in. In a shared space, everyone who uses

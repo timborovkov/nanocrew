@@ -187,6 +187,8 @@ pub enum Answer {
     ForRequest,
     /// Save a rule too, so nothing like it is asked again.
     Always,
+    /// They gave it the login it asked for, which is saved by now.
+    Login(u64),
     No,
 }
 
@@ -485,6 +487,10 @@ pub async fn record_answer(
             approvals::always_allow(person, offer).await?;
         }
 
+        if let Answer::Login(id) = answer {
+            laravel::abort_unless(approvals::is_wanted(&asked, id, person).await?, 422)?;
+        }
+
         let mut yes_to_lists = run.yes_to_lists.take().map(|yes| yes.0).unwrap_or_default();
 
         match answer {
@@ -494,12 +500,19 @@ pub async fn record_answer(
             }
             // They think differently about it now...
             Answer::No => yes_to_lists.clear(),
-            Answer::Once | Answer::Always => {}
+            Answer::Once | Answer::Always | Answer::Login(_) => {}
         }
+
+        let given_login = match answer {
+            Answer::Login(id) => Some(id),
+            Answer::No => None,
+            Answer::Once | Answer::ForRequest | Answer::Always => run.given_login,
+        };
 
         update!(run {
             status: RunStatus::Queued,
             yes_to_lists: Some(Json(yes_to_lists)),
+            given_login: given_login,
             approved: Some(answer != Answer::No),
             stopping: false,
             expired: false,
