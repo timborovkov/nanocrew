@@ -192,12 +192,9 @@ function KeyFields({
     return (
         <>
             <SecretField
-                label={keyLabel(keepsKey, optional)}
-                hint={
-                    keepsKey
-                        ? 'Leave it empty to keep the one that’s saved.'
-                        : 'You can’t see it again.'
-                }
+                label={optional && !keepsKey ? 'API key (optional)' : 'API key'}
+                hint="You can’t see it again."
+                saved={keepsKey}
                 value={value}
                 error={error}
                 required={!keepsKey && !optional}
@@ -253,12 +250,6 @@ function RemoveKey({ label, worksWithout, disabled, onOffline, onRemoved }: Remo
                 : `${label} stays chosen, but searches fail until you enter a new one.`}
         </ConfirmButton>
     );
-}
-
-function keyLabel(keepsKey: boolean, optional = false): string {
-    const label = keepsKey ? 'New API key' : 'API key';
-
-    return optional && !keepsKey ? `${label} (optional)` : label;
 }
 
 function paidNote(count: number | null): string {

@@ -2,18 +2,43 @@ import CopyLine from '@/components/CopyLine';
 import Field from '@/components/Field';
 import { Input } from '@/components/ui/input';
 
+/** Stands where the one that's saved would be. It says nothing about how long that is. */
+const DOTS = '•'.repeat(16);
+
 interface SecretProps {
     label: string;
     value: string;
     error?: string;
     hint?: string;
     required?: boolean;
+    /** Whether there is one already. It never comes back here, so this is how people know. */
+    saved?: boolean;
+    placeholder?: string;
+    maxLength?: number;
     onChange: (value: string) => void;
 }
 
-export function SecretField({ label, value, error, hint, required = true, onChange }: SecretProps) {
+/** A key, token or password that's kept. Left empty where it isn't required, the saved one stays. */
+export function SecretField({
+    label,
+    value,
+    error,
+    hint,
+    required = true,
+    saved = false,
+    placeholder,
+    maxLength = 8000,
+    onChange,
+}: SecretProps) {
+    const stays = saved && !required;
+
     return (
-        <Field label={label} hint={hint} error={error}>
+        <Field
+            label={label}
+            hint={stays ? 'To replace it, enter a new one.' : hint}
+            error={error}
+            saved={saved}
+        >
             {(control) => (
                 <Input
                     {...control}
@@ -21,7 +46,8 @@ export function SecretField({ label, value, error, hint, required = true, onChan
                     value={value}
                     autoComplete="off"
                     spellCheck={false}
-                    maxLength={8000}
+                    placeholder={stays ? DOTS : placeholder}
+                    maxLength={maxLength}
                     required={required}
                     onChange={(event) => onChange(event.target.value)}
                 />

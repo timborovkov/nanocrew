@@ -59,6 +59,7 @@ export default function TeamsSetup({ app }: { app: ChatApp | null }) {
                 />
                 <SecretField
                     label="Client secret"
+                    saved={app !== null}
                     hint="Its value, not its ID. It runs out on the day you picked at Microsoft. You can’t see it again here."
                     value={data.client_secret}
                     error={errors.client_secret ?? offline}

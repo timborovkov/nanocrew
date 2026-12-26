@@ -90,14 +90,16 @@ export default function SlackSetup({ app }: { app: ChatApp | null }) {
             )}
             <form autoComplete="off" onSubmit={save} className="space-y-4">
                 <SecretField
-                    label={app ? 'New app-level token' : 'App-level token'}
+                    label="App-level token"
+                    saved={app !== null}
                     hint="It starts with xapp-."
                     value={data.app_token}
                     error={errors.app_token}
                     onChange={(token) => setData('app_token', token)}
                 />
                 <SecretField
-                    label={app ? 'New bot token' : 'Bot token'}
+                    label="Bot token"
+                    saved={app !== null}
                     hint="It starts with xoxb-. You can’t see either of them again."
                     value={data.bot_token}
                     error={errors.bot_token ?? offline}

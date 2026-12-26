@@ -125,6 +125,8 @@ function ProviderForm({ setting, withoutPassword, confirm }: ProviderFormProps) 
         domains: setting?.domains ?? '',
     });
     const { data, errors, setData } = form;
+    // A secret is only for the provider it was entered for...
+    const keepsSecret = Boolean(setting?.has_secret) && data.issuer === setting?.issuer;
     const isAnother =
         setting && (data.issuer !== setting.issuer || data.client_id !== setting.client_id);
 
@@ -201,12 +203,9 @@ function ProviderForm({ setting, withoutPassword, confirm }: ProviderFormProps) 
                 )}
             </Field>
             <SecretField
-                label={setting?.has_secret ? 'New client secret' : 'Client secret (if it has one)'}
-                hint={
-                    setting?.has_secret
-                        ? 'Leave it empty to keep the one that’s saved.'
-                        : 'You can’t see it again.'
-                }
+                label={keepsSecret ? 'Client secret' : 'Client secret (if it has one)'}
+                hint="You can’t see it again."
+                saved={keepsSecret}
                 value={data.client_secret}
                 error={errors.client_secret}
                 required={false}

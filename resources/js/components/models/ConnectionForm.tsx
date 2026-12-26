@@ -1,6 +1,7 @@
 import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
+import { SecretField } from '@/components/connections/SecretFields';
 import Field from '@/components/Field';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -23,6 +24,7 @@ export default function ConnectionForm({ provider, connection, onClose }: Props)
         key: '',
     });
     const moved = custom && connection && data.address.trim() !== connection.address;
+    const keepsKey = Boolean(connection?.has_key) && !moved;
 
     function submit(event: FormEvent) {
         event.preventDefault();
@@ -63,25 +65,21 @@ export default function ConnectionForm({ provider, connection, onClose }: Props)
                     )}
                 </Field>
             )}
-            <Field
-                label={custom ? 'API key (if it needs one)' : 'API key'}
-                hint={keyHint(connection, Boolean(moved))}
+            <SecretField
+                label={custom && !keepsKey ? 'API key (if it needs one)' : 'API key'}
+                hint={
+                    connection?.has_key && moved
+                        ? 'A saved key only works with its own address. Enter one for the new address.'
+                        : 'Stored encrypted. You can replace it, but not see it again.'
+                }
+                saved={keepsKey}
+                value={data.key}
                 error={errors.key}
-            >
-                {(control) => (
-                    <Input
-                        {...control}
-                        type="password"
-                        value={data.key}
-                        autoComplete="off"
-                        spellCheck={false}
-                        placeholder={placeholder}
-                        maxLength={500}
-                        required={!custom}
-                        onChange={(event) => setData('key', event.target.value)}
-                    />
-                )}
-            </Field>
+                placeholder={placeholder}
+                maxLength={500}
+                required={!custom}
+                onChange={(key) => setData('key', key)}
+            />
             {keyPage && (
                 <p className="text-body-sm text-muted-foreground">
                     Get a key from{' '}
@@ -106,16 +104,4 @@ export default function ConnectionForm({ provider, connection, onClose }: Props)
             </div>
         </form>
     );
-}
-
-function keyHint(connection: Connection | undefined, moved: boolean): string {
-    if (moved) {
-        return 'A saved key only works with its own address. Enter one for the new address.';
-    }
-
-    if (connection?.provider === 'compatible') {
-        return 'Leave this empty to keep what you have.';
-    }
-
-    return 'Stored encrypted. You can replace it, but not see it again.';
 }
