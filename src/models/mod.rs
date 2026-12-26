@@ -44,6 +44,7 @@ pub mod telegram;
 pub mod timer;
 pub mod upload;
 pub mod usage_record;
+mod usage_report;
 pub mod user;
 pub mod voice_choice;
 pub mod words;
@@ -103,6 +104,7 @@ pub use telegram::{TelegramAccount, TelegramBot, TelegramBotPolicy, TelegramCard
 pub use timer::{MAX_TIMERS, Timer, Timers, Whens};
 pub use upload::{SharedFile, Upload};
 pub use usage_record::{Purpose, UsageRecord};
+pub use usage_report::UsageReport;
 pub use user::{InstallPolicy, User};
 pub use voice_choice::{Listens, Speaks, VoiceChoice};
 pub use words::Words;
