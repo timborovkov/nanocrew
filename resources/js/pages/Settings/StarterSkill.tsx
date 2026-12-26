@@ -2,7 +2,7 @@ import { Head, useForm } from '@inertiajs/react';
 
 import NanoChoice from '@/components/connections/NanoChoice';
 import Problem from '@/components/Problem';
-import BackToSkills from '@/components/skills/BackToSkills';
+import BackTo from '@/components/settings/BackTo';
 import SkillText from '@/components/skills/SkillText';
 import { Button } from '@/components/ui/button';
 import type { Access } from '@/lib/connections';
@@ -29,7 +29,7 @@ export default function StarterSkill({ contents, fingerprint }: Props) {
     return (
         <div className="space-y-6">
             <Head title={contents.name} />
-            <BackToSkills />
+            <BackTo href="/settings/skills" label="Skills" />
             <div className="space-y-1">
                 <h2 className="text-heading3 font-medium">{contents.name}</h2>
                 <p className="text-body text-muted-foreground">

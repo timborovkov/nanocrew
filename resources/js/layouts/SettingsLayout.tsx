@@ -20,13 +20,11 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
     const isStart = isSettingsStart(shown);
     const isLoading = !!visiting?.slow && isSettings(path);
     const page = pageAt(shown);
+    const parent = page?.isInside ? page : { href: '/settings', label: 'All settings' };
 
     return (
         <div className="flex h-full flex-col">
-            <PageHeader
-                back={isStart ? undefined : { href: '/settings', label: 'All settings' }}
-                backBelow={isStart ? 'md' : 'lg'}
-            >
+            <PageHeader back={isStart ? undefined : parent} backBelow={isStart ? 'md' : 'lg'}>
                 {/* Beside the list, the page has its title below, so this only says where they are... */}
                 <p className={cn('text-heading3 font-medium', !isStart && 'max-lg:hidden')}>
                     Settings

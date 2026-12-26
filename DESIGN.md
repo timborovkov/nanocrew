@@ -193,7 +193,7 @@ The sidebar is for chats, so they begin right under the search. All other places
 
 The settings are one list, where every page is in sight with an icon. Its groups say who or what something is for: you, your nanos, what they can use, the space or the whole install. A group has at least two pages, because a title above a single one says the same thing twice. Something new goes on a page that's there, as a `Setting`. Only what fits in none gets a page. From 1024 px the list is beside the page, and below that it's a page of its own.
 
-A settings page has its title once, an `Intro`, and a `Setting` for each thing. Where there's room, what a `Setting` is about is on the left and its controls on the right. It goes by the width of the page, not the screen (`@3xl/settings`), because the sidebar takes some of that.
+A settings page has its title once, an `Intro`, and a `Setting` for each thing. Where there's room, what a `Setting` is about is on the left and its controls on the right. It goes by the width of the page, not the screen (`@3xl/settings`), because the sidebar takes some of that. A page inside another, such as one skill, begins with `BackTo`, which hides where the bar at the top leads back already.
 
 A wide panel (`SidePanel` with `wide`) is for something to read or work on, like an artifact or a file from the chat, and takes 55 % of the room beside the sidebar. Its bar has the title and one line under it, a few buttons, and a menu with the rest. On a phone the title comes first, so all but the menu and the way out goes in there.
 

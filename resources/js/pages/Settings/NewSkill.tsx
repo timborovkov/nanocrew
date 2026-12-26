@@ -2,7 +2,7 @@ import { Head, Link, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import NanoChoice from '@/components/connections/NanoChoice';
-import BackToSkills from '@/components/skills/BackToSkills';
+import BackTo from '@/components/settings/BackTo';
 import SkillFields from '@/components/skills/SkillFields';
 import { Button } from '@/components/ui/button';
 import type { Access } from '@/lib/connections';
@@ -34,7 +34,7 @@ export default function NewSkill() {
     return (
         <form autoComplete="off" onSubmit={submit} className="space-y-4">
             <Head title="New skill" />
-            <BackToSkills />
+            <BackTo href="/settings/skills" label="Skills" />
             <h2 className="text-heading3 font-medium">New skill</h2>
             <SkillFields contents={data} errors={errors} onChange={change} />
             <fieldset className="space-y-2">
