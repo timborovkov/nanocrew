@@ -64,6 +64,7 @@ function page(full = 844) {
     };
     const view = Object.assign(new EventTarget(), {
         innerWidth: 390,
+        scrollY: 0,
         scrollTo: (x: number, y: number) => void scrolled.push([x, y]),
     });
     const doc = Object.assign(new EventTarget(), {
@@ -87,6 +88,7 @@ function page(full = 844) {
         root,
         part,
         list,
+        view,
         doc,
         stop,
         get healed() {
@@ -155,6 +157,77 @@ describe('a keyboard on the page', () => {
         p.seen.dispatchEvent(new Event('scroll'));
 
         expect(p.scrolled).toEqual([[0, 0]]);
+    });
+
+    test('takes back every slide that comes after the keyboard opened', () => {
+        const p = page();
+
+        p.open(508);
+        p.scrolled.length = 0;
+
+        for (const offset of [120, 336]) {
+            p.seen.offsetTop = offset;
+            p.seen.dispatchEvent(new Event('scroll'));
+        }
+
+        expect(p.scrolled).toEqual([
+            [0, 0],
+            [0, 0],
+        ]);
+    });
+
+    test('takes back a slide of the whole page, which the visual viewport says nothing about', () => {
+        const p = page();
+
+        p.open(508);
+        p.scrolled.length = 0;
+        p.view.scrollY = 336;
+        p.view.dispatchEvent(new Event('scroll'));
+
+        expect(p.scrolled).toEqual([[0, 0]]);
+    });
+
+    test('looks again once the page rests, and leaves it alone when it is in place', async () => {
+        const p = page();
+
+        p.open(508);
+        p.seen.offsetTop = 336;
+        p.seen.dispatchEvent(new Event('scroll'));
+        p.scrolled.length = 0;
+        // The first try was ignored, because a finger was still on the page...
+        await Bun.sleep(200);
+
+        expect(p.scrolled).toEqual([[0, 0]]);
+
+        p.seen.offsetTop = 0;
+        p.seen.dispatchEvent(new Event('scroll'));
+        await Bun.sleep(200);
+
+        expect(p.scrolled).toHaveLength(1);
+    });
+
+    test('lets someone who zoomed in move around, and stops when the page is left', async () => {
+        const p = page();
+
+        p.scrolled.length = 0;
+        p.seen.scale = 2;
+        p.seen.height = 422;
+        p.seen.offsetTop = 200;
+        p.seen.dispatchEvent(new Event('scroll'));
+        await Bun.sleep(200);
+
+        expect(p.scrolled).toEqual([]);
+
+        p.seen.scale = 1;
+        p.seen.height = 844;
+        p.seen.dispatchEvent(new Event('scroll'));
+        p.stop();
+        p.scrolled.length = 0;
+        p.seen.dispatchEvent(new Event('scroll'));
+        p.view.dispatchEvent(new Event('scroll'));
+        await Bun.sleep(200);
+
+        expect(p.scrolled).toEqual([]);
     });
 
     test('asks the browser to measure the page again when it stayed small', async () => {

@@ -218,16 +218,30 @@ async function findTaker() {
 
 /** The server doesn't send one about a chat that's in front of someone. */
 async function show(data) {
-    const { title, body, tag, url } = data.json();
+    const { title, body, tag, url, waiting: count } = data.json();
 
-    await self.registration.showNotification(title, {
-        body,
-        tag,
-        renotify: true,
-        icon: '/icons/192.png',
-        badge: '/icons/badge.png',
-        data: url,
-    });
+    await Promise.all([
+        self.registration.showNotification(title, {
+            body,
+            tag,
+            renotify: true,
+            icon: '/icons/192.png',
+            badge: '/icons/badge.png',
+            data: url,
+        }),
+        badge(count).catch(() => undefined),
+    ]);
+}
+
+/** How many approvals wait, on the app's icon. An older server doesn't say. */
+async function badge(count) {
+    const { navigator } = self;
+
+    if (count > 0) {
+        await navigator?.setAppBadge?.(count);
+    } else if (count === 0) {
+        await navigator?.clearAppBadge?.();
+    }
 }
 
 async function ownPages() {

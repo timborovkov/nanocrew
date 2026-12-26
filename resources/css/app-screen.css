@@ -27,3 +27,48 @@
 @utility app-cover {
     @apply absolute inset-0 z-20 bg-background pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) lg:static lg:shrink-0 lg:border-l lg:p-0;
 }
+
+/*
+ * On a computer, someone can hide the system's bar on top of the installed app, and only its buttons stay
+ * (`display_override` in the manifest). The page's sheet starts right below them, so the ground beside them
+ * is the app's own. The system draws them over everything, so whatever else reaches the top keeps clear of
+ * them with `--safe-top`, like of a notch.
+ */
+@media (display-mode: window-controls-overlay) {
+    :root {
+        --title-bar: env(titlebar-area-height, 0px);
+        --safe-top: var(--title-bar);
+    }
+
+    /* The window moves with it, on every page. Nothing pressed can be part of that. */
+    body::before {
+        content: '';
+        position: fixed;
+        inset: 0 0 auto;
+        height: var(--title-bar);
+        pointer-events: none;
+        app-region: drag;
+    }
+
+    :is(a, button, input, textarea, select, summary, label),
+    :is([role='button'], [role='menu'], [role='listbox'], [role='dialog'], [role='alertdialog']) {
+        app-region: no-drag;
+    }
+
+    /* What's below a notice is clear of them already. */
+    [role='status']:not(:empty) + .app-body {
+        --title-bar: 0px;
+    }
+
+    @media (width >= 48rem) {
+        /* Only a Mac has them on this side... */
+        .sidebar {
+            --safe-top: min(100 * env(titlebar-area-x, 0px), var(--title-bar));
+        }
+
+        .sidebar + .app-page {
+            --safe-top: 0px;
+            margin-top: max(var(--title-bar), 0.5rem);
+        }
+    }
+}
