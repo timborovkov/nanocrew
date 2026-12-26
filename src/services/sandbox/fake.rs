@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -65,7 +65,7 @@ pub struct Fake {
     typed: Arc<Mutex<Option<Vec<u8>>>>,
     screen_dropped: Arc<Notify>,
     desktop: Mutex<Desktop>,
-    desktop_open: AtomicBool,
+    desktops_open: Mutex<HashSet<super::Desk>>,
     done_on_desktop: Mutex<Vec<super::Action>>,
     tailnet: Mutex<Option<String>>,
 }
@@ -219,7 +219,7 @@ impl Fake {
 
     fn set_running(&self, running: bool) {
         // Either way, nothing is open on it...
-        self.desktop_open.store(false, Ordering::Relaxed);
+        lock(&self.desktops_open).clear();
         self.running.store(running, Ordering::Relaxed);
     }
 
@@ -461,8 +461,12 @@ impl Fake {
         *lock(&self.desktop)
     }
 
-    pub fn open_desktop(&self) {
-        self.desktop_open.store(true, Ordering::Relaxed);
+    pub fn close_desktop(&self, desk: super::Desk) {
+        lock(&self.desktops_open).remove(&desk);
+    }
+
+    pub fn open_desktop(&self, desk: super::Desk) {
+        lock(&self.desktops_open).insert(desk);
     }
 
     pub fn use_desktop(&self, action: &super::Action) {
@@ -474,8 +478,8 @@ impl Fake {
         lock(&self.done_on_desktop).clone()
     }
 
-    pub fn is_desktop_open(&self) -> bool {
-        self.desktop_open.load(Ordering::Relaxed)
+    pub fn is_desktop_open(&self, desk: super::Desk) -> bool {
+        lock(&self.desktops_open).contains(&desk)
     }
 
     pub fn typed(&self) -> Vec<u8> {

@@ -10,12 +10,12 @@ use laravel::{task, url};
 use tokio::sync::oneshot;
 use tokio::time::{Instant, interval, sleep, sleep_until, timeout};
 
-use crate::actions::{approvals, devices, places, routine_runs, spaces, waiting};
+use crate::actions::{approvals, devices, places, routine_runs, spaces, subagents, waiting};
 use crate::models::{Nano, NanoPolicy, User};
 use crate::services::controls::Controls;
 use crate::services::feed::Feed;
 use crate::services::runner::{Runner, Worker};
-use crate::services::sandbox::{Desktop, FromPage, Sandbox, ScreenOf};
+use crate::services::sandbox::{Desk, Desktop, FromPage, Sandbox, ScreenOf};
 
 /// How long someone can watch in one go. A remote machine can't sleep meanwhile.
 const WATCH_FOR: Duration = Duration::from_mins(10);
@@ -55,6 +55,15 @@ pub struct Purpose {
     /// Whether they were told that programs on the computer can see what they do, and still want to.
     #[default]
     pub exposed: bool,
+    /// The subagent whose desktop it is, if it isn't the nano's. Nobody but the subagent uses that one.
+    #[default]
+    pub subagent: Option<u64>,
+}
+
+impl Purpose {
+    fn desk(&self) -> Desk {
+        self.subagent.map_or(Desk::Nano, Desk::Subagent)
+    }
 }
 
 /// Connect a page to a screen of a nano's computer. While someone uses it, the nano waits.
@@ -74,6 +83,17 @@ pub async fn show(
 
     if !is_from_here(&headers) {
         return Err(laravel::abort(403));
+    }
+
+    if let Some(id) = purpose.subagent {
+        subagents::watched(id, &nano, &user).await?;
+
+        if purpose.control || purpose.screen != ScreenOf::Desktop {
+            return Err(laravel::abort_with(
+                422,
+                "You can only watch what a subagent does on its desktop.",
+            ));
+        }
     }
 
     let Ok(upgrade) = upgrade else {
@@ -162,7 +182,7 @@ pub async fn attend(
         }
 
         // Only using it opens it...
-        if purpose.screen == ScreenOf::Desktop && !sandbox.is_desktop_open(&nano.sandbox).await? {
+        if purpose.screen == ScreenOf::Desktop && !sandbox.is_desktop_open(&nano.sandbox, purpose.desk()).await? {
             return Ok(NOT_OPEN);
         }
 
@@ -279,7 +299,7 @@ async fn relay(socket: &mut WebSocket, nano: &Nano, sandbox: &Sandbox, purpose: 
     let mut moves = sandbox.moves();
     let mut screen = match purpose.screen {
         ScreenOf::Browser => sandbox.screen(&nano.sandbox, control).await?,
-        ScreenOf::Desktop => sandbox.desktop_screen(&nano.sandbox, control).await?,
+        ScreenOf::Desktop => sandbox.desktop_screen(&nano.sandbox, purpose.desk(), control).await?,
     };
     let input = screen.input();
     let mut until = Instant::now() + if control { IDLE_FOR } else { WATCH_FOR };

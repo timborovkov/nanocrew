@@ -40,7 +40,7 @@ pub enum DesktopAction {
 pub async fn see_desktop(agent: &NanoAgent, call: ToolContext, sandbox: Inject<Sandbox>) -> laravel::Result<Value> {
     agent.check(&call, "see_desktop", json!({})).await?;
 
-    let sight = sandbox.see_desktop(&agent.nano.sandbox).await;
+    let sight = sandbox.see_desktop(&agent.nano.sandbox, agent.desk()?).await;
 
     show(agent, &sandbox, sight).await
 }
@@ -117,7 +117,7 @@ pub async fn use_desktop(
     let (screenshot, view) = seen(agent, Of::Desktop, picture).await?;
     let looked_like = allowed.then_some(screenshot.image.as_slice());
     let sight = sandbox
-        .use_desktop(&agent.nano.sandbox, &view, &action, looked_like)
+        .use_desktop((&agent.nano.sandbox, agent.desk()?), &view, &action, looked_like)
         .await;
 
     show(agent, &sandbox, sight).await

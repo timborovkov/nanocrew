@@ -333,7 +333,7 @@ async fn only_the_nanos_someone_chose_hear_of_a_login(_app: Application) -> lara
     let agent = || NanoAgent::new(nano.clone(), Gate::new(&user), Browser::Ready);
     assert!(!has_tool(agent()));
     assert!(has_tool(agent().with_logins(true)));
-    assert!(!has_tool(agent().with_logins(true).as_subagent(true)));
+    assert!(!has_tool(agent().with_logins(true).as_subagent(Some(1))));
     assert!(!has_tool(agent().with_logins(true).looking_back(true)));
 
     Ok(())

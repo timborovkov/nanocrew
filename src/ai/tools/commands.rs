@@ -40,14 +40,10 @@ pub(crate) async fn run_command(
 ) -> laravel::Result<Value> {
     agent.check(&call, "run_command", json!({})).await?;
 
-    let on_desktop = on_desktop == Some(true);
-
-    if on_desktop && agent.is_subagent {
-        return Err(laravel::abort_with(
-            422,
-            "Subagents have no desktop, so nothing ran. Leave out on_desktop.",
-        ));
-    }
+    let on_desktop = match on_desktop {
+        Some(true) => Some(agent.desk()?),
+        _ => None,
+    };
 
     let wait = wait.map(Duration::from_secs);
     let token = github_token(agent).await?;
