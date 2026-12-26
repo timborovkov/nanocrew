@@ -1,0 +1,41 @@
+use laravel::model::model;
+use laravel::time::Timestamp;
+
+/// Something a nano gave Claude Code to do, on its owner's coding computer. It can be told more afterwards.
+#[model]
+pub struct CodingSession {
+    pub id: u64,
+    /// Who the nano works for. See `Person`.
+    pub user_id: u64,
+    /// None once it's deleted.
+    pub nano_id: Option<u64>,
+    /// None once it's deleted.
+    pub coding_workplace_id: Option<u64>,
+    /// The run in which the nano hears how it went. None before that.
+    pub run_id: Option<u64>,
+    /// The run that sent Claude Code off. Until `command` is there, only that one can say it began.
+    pub begun_by: Option<u64>,
+    /// The workplace's name.
+    pub workplace: String,
+    /// What it has a copy of, also when the workplace is another one by now.
+    pub repository: String,
+    /// What the nano calls it.
+    pub what: String,
+    /// Claude Code's own ID for it.
+    pub session: String,
+    /// The request it's part of. See `Run`.
+    pub chain: String,
+    /// The run of its owner's last message before Claude Code was sent off, or 0.
+    pub asked_in: u64,
+    /// How often Claude Code was sent off here since that message.
+    pub turns: u32,
+    /// Everything it does this time carries this on the computer, so all of it can be ended.
+    pub mark: u64,
+    /// What the computer calls it. Only while it works, and empty until the computer has begun.
+    pub command: Option<String>,
+    /// How it went, for the nano.
+    pub outcome: Option<String>,
+    pub began_at: Timestamp,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}

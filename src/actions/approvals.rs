@@ -16,15 +16,15 @@ use crate::actions::skills::{self, Contents, read_name};
 use crate::actions::transcripts::{self, Transcript};
 use crate::actions::waiting::{self, Elsewhere, Moved};
 use crate::actions::{
-    connections, delegation, keychain, list_changes, managing, nano_choices, pages, people, spaces, tailnets,
-    unread_tools, uploads, web_pages, web_search,
+    coding_sessions, connections, delegation, keychain, list_changes, managing, nano_choices, pages, people, spaces,
+    tailnets, unread_tools, uploads, web_pages, web_search, workplaces,
 };
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
 use crate::ai::{ChosenModel, RunFailure};
 use crate::models::{
-    ApprovalMode, ApprovalRule, ChatId, Effect, Entry, Finding, ListChange, McpTool, Memory, Nano, NanoChange, Person,
-    Review, Reviewed, RuleKind, Run, SkillBefore, ToolRule, Trigger, User, YesToList,
+    ApprovalMode, ApprovalRule, AskedWorkplace, ChatId, Effect, Entry, Finding, ListChange, McpTool, Memory, Nano,
+    NanoChange, Person, Review, Reviewed, RuleKind, Run, SkillBefore, ToolRule, Trigger, User, YesToList,
 };
 use crate::services::approvals::{
     Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, UsableLogin, Verdict, Versions, is_connected,
@@ -471,6 +471,11 @@ async fn standing(nano: &Nano, person: Person, run_id: Option<u64>) -> laravel::
                 (login.id, usable)
             })
             .collect(),
+        workplaces: workplaces::usable(&nano, person)
+            .await?
+            .into_iter()
+            .map(|workplace| (workplace.name, workplace.asks))
+            .collect(),
     })
 }
 
@@ -668,6 +673,9 @@ const CHANGED_MEANWHILE: &str =
 const ANOTHER_PAGE: &str = "The browser isn't on the same page as when you asked, or that page changed, so this \
                             wasn't done. Read the page again before you ask again.";
 
+const ANOTHER_WORKPLACE: &str =
+    "That workplace changed or is gone since you asked, so Claude Code didn't start. Ask again if it still fits.";
+
 const ASK_AGAIN: &str = "Your owner wants to be asked about this. Try it again.";
 
 const NOBODY_TO_ASK: &str =
@@ -770,6 +778,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
             skill,
             list,
             nano: other,
+            workplace: None,
         });
     }
 
@@ -781,6 +790,10 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
     }
 
     if reviewed.iter().any(needs_owner) {
+        for item in reviewed.iter_mut().filter(|item| codes(&item.tool)) {
+            item.workplace = coding_sessions::shown_on_card(nano, run.into(), &item.arguments).await?;
+        }
+
         if reviewed.iter().any(|item| Declared::uses_page(&item.tool)) {
             let page = open_page(nano, gate).await;
 
@@ -1105,6 +1118,8 @@ pub async fn resolve(
             .is_some_and(|(then, now)| then.is_still(&now, browser_moved))
     };
 
+    let workplaces = workplaces_of(nano, gate.person(), pending).await?;
+
     Ok(pending.iter().fold(Decisions::new(), |decisions, call| {
         let decision = match answer(&standing, approved, reviewed, call, offers(&call.tool)) {
             Decision::Approve if !approved => Decision::reject(format!(
@@ -1112,6 +1127,15 @@ pub async fn resolve(
             )),
             Decision::Approve if Declared::uses_page(&call.tool) && !is_same_page(call) => {
                 Decision::reject(ANOTHER_PAGE)
+            }
+            Decision::Approve
+                if codes(&call.tool) && {
+                    let item = reviewed.and_then(|reviewed| reviewed.iter().find(|item| item.call == call.id));
+
+                    !is_same_workplace(&workplaces, item, call)
+                } =>
+            {
+                Decision::reject(ANOTHER_WORKPLACE)
             }
             Decision::Approve => {
                 let item = reviewed.and_then(|reviewed| reviewed.iter().find(|item| item.call == call.id));
@@ -1129,6 +1153,34 @@ pub async fn resolve(
 
         decisions.with(&call.id, decision)
     }))
+}
+
+fn codes(tool: &str) -> bool {
+    matches!(Declared::of(tool).reach, Reach::Codes(_))
+}
+
+/// Where each call would have Claude Code work now, by the call.
+async fn workplaces_of(
+    nano: &Nano,
+    person: Person,
+    pending: &[PendingApproval],
+) -> laravel::Result<HashMap<String, AskedWorkplace>> {
+    let mut workplaces = HashMap::new();
+
+    for call in pending.iter().filter(|call| codes(&call.tool)) {
+        if let Some(workplace) = coding_sessions::shown_on_card(nano, person, &call.arguments).await? {
+            workplaces.insert(call.id.clone(), workplace);
+        }
+    }
+
+    Ok(workplaces)
+}
+
+/// Whether a card still says where Claude Code would work.
+fn is_same_workplace(now: &HashMap<String, AskedWorkplace>, shown: Option<&Reviewed>, call: &PendingApproval) -> bool {
+    let shown = shown.and_then(|shown| shown.workplace.as_ref());
+
+    shown.is_some_and(|shown| now.get(&call.id) == Some(shown))
 }
 
 /// Whether commands can't get to the browser. If that can't be told, they may.
@@ -1233,6 +1285,8 @@ pub struct Question {
     pub nano: Option<NanoChange>,
     /// The login it signs in with.
     pub login: Option<AskedLogin>,
+    /// Where it has Claude Code work.
+    pub workplace: Option<AskedWorkplace>,
     /// Whether it can't run any more, even with a yes, because its server's tool changed or went away.
     pub outdated: bool,
     /// Whether it uses a service for another nano that can't use it itself.
@@ -1281,6 +1335,7 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
             asks: login.asks,
         })
     };
+    let workplaces = workplaces_of(nano, run.into(), &pending).await?;
     let changed = |call: &PendingApproval| {
         let changes = matches!(call.tool.as_str(), "change_page" | "change_artifact");
 
@@ -1321,10 +1376,14 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
                 .map(|service| format!("If Nanocrew can't read the page itself, {service} gets this address."));
 
             let login = login_of(&call);
+            let workplace = item.and_then(|item| item.workplace.clone());
 
             Some(Question {
-                outdated: is_connected(&call.tool) && now.is_none() || call.tool == "sign_in" && login.is_none(),
+                outdated: is_connected(&call.tool) && now.is_none()
+                    || call.tool == "sign_in" && login.is_none()
+                    || codes(&call.tool) && !is_same_workplace(&workplaces, item, &call),
                 login,
+                workplace,
                 lent: lent.is_some(),
                 request: now.as_ref().and_then(|tool| tool.request(&call.arguments)),
                 reason: match (reason, sent_on) {
@@ -1575,6 +1634,7 @@ mod tests {
             skill: None,
             list: None,
             nano: None,
+            workplace: None,
         }];
 
         for (mode, approves) in [
@@ -1594,6 +1654,7 @@ mod tests {
                 yes_to_lists: Vec::new(),
                 offline: false,
                 logins: HashMap::new(),
+                workplaces: HashMap::new(),
             };
             let decision = answer(&standing, true, Some(&reviewed), &call, true);
 

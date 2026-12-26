@@ -283,6 +283,8 @@ export interface Question {
     nano?: NanoChange | null;
     /** The login it signs in with. */
     login?: { site: string; username: string } | null;
+    /** Where it has Claude Code work. */
+    workplace?: { repository: string; branch: string | null; session: string | null } | null;
     /** Whether it can't go ahead, whatever the answer is, because its tool changed or is gone. */
     outdated: boolean;
     /** Whether it uses a service for another nano that can't use it itself. */
@@ -789,10 +791,12 @@ export interface Chat {
     commands: AwaitedCommand[];
 }
 
-/** A command on its computer that a nano ended its turn for. */
+/** A command on its computer that a nano ended its turn for, or something Claude Code does for it. */
 export interface AwaitedCommand {
-    id: number;
+    key: string;
     what: string;
+    /** Where Claude Code works on it. */
+    workplace: string | null;
 }
 
 export interface Group {

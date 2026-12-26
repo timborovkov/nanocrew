@@ -149,7 +149,9 @@ impl Fake {
         } else {
             CommandOutput {
                 exit_code: (!self.was_stopped.load(Ordering::Relaxed)).then_some(0),
-                output: "half of it\nall of it\n".to_owned(),
+                output: lock(&self.printed)
+                    .clone()
+                    .unwrap_or_else(|| "half of it\nall of it\n".to_owned()),
                 truncated: false,
                 running: None,
             }

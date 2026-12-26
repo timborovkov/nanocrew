@@ -47,6 +47,8 @@ pub enum Reach {
     HandsOver,
     /// It types a login of its owner on the site in this argument. The login itself says whether they're asked.
     SignsIn(&'static str),
+    /// It has Claude Code work in the workplace in this argument. The workplace itself says whether they're asked.
+    Codes(&'static str),
     /// It speaks to someone in its owner's name, who can't unhear it. So they say yes to each time.
     SpeaksFor,
     /// Nobody said, so its owner decides every time.
@@ -62,7 +64,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 87] = [
+const TOOLS: [&str; 90] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -150,6 +152,9 @@ const TOOLS: [&str; 87] = [
     "place_call",
     "read_mail",
     "answer_mail",
+    "start_coding",
+    "continue_coding",
+    "stop_coding",
 ];
 
 #[derive(Serialize)]
@@ -239,6 +244,9 @@ impl Declared {
             "leave_meeting" => Self::LOOKS,
             "read_mail" => Self::READS,
             "place_call" | "answer_mail" => Self::new(Reach::SpeaksFor, false),
+            // What Claude Code says comes later, with a run of its own...
+            "start_coding" | "continue_coding" => Self::new(Reach::Codes("workplace"), false),
+            "stop_coding" => Self::LOOKS,
             // It repeats what any other tool returned...
             "read_result" => Self::READS,
             // They only see to what had its yes...
@@ -336,6 +344,7 @@ impl Declared {
             | Reach::Manages
             | Reach::HandsOver
             | Reach::SignsIn(_)
+            | Reach::Codes(_)
             | Reach::SpeaksFor
             | Reach::Unknown => None,
         }
@@ -527,6 +536,8 @@ pub struct Standing {
     pub offline: bool,
     /// The logins it may use, by their ID.
     pub logins: HashMap<u64, UsableLogin>,
+    /// Whether its owner wants a say each time, for each workplace it may use, by name.
+    pub workplaces: HashMap<String, bool>,
 }
 
 /// What the rules need to know of a login someone saved for a nano.
@@ -605,6 +616,13 @@ impl Standing {
             },
             _ => None,
         };
+        let asks_for_workplace = match declared.reach {
+            Reach::Codes(argument) => match arguments[argument].as_str().and_then(|name| self.workplaces.get(name)) {
+                Some(asks) => *asks,
+                None => return Verdict::Refuse(OTHER_WORKPLACE.into()),
+            },
+            _ => false,
+        };
         let site = site.flatten();
 
         match (declared.reach, self.mode) {
@@ -624,6 +642,7 @@ impl Standing {
             }
             // Its owner chose that for this login, which says more than how often they're asked in general...
             _ if login.is_some_and(|login| login.asks) => Verdict::Ask,
+            _ if asks_for_workplace => Verdict::Ask,
             (_, ApprovalMode::Never) => Verdict::Allow,
             (Reach::SignsIn(_), _) if site.as_ref().is_some_and(|site| self.asks(site) && !self.allows(site)) => {
                 Verdict::Ask
@@ -635,6 +654,10 @@ impl Standing {
             (Reach::Visits(_), _) if site.as_ref().is_some_and(|site| self.asks(site)) => Verdict::Ask,
             _ if self.has_for(tool, Effect::Ask) => Verdict::Ask,
             (Reach::Looks | Reach::Remembers, _) => Verdict::Allow,
+            // They chose not to be asked, but not for what a stranger may have made up...
+            (Reach::Codes(_), _) if !self.outside => Verdict::Allow,
+            (Reach::Codes(_), ApprovalMode::Auto) => Verdict::Review,
+            (Reach::Codes(_), ApprovalMode::Ask) => Verdict::Ask,
             // Only the owner's own words are behind it...
             (Reach::Keeps, _) if !self.outside && !self.changes_many(tool, arguments) => Verdict::Allow,
             (Reach::Keeps, _) if self.is_covered(tool, arguments) => Verdict::Allow,
@@ -734,7 +757,7 @@ impl Standing {
             "upload_file" => &["click", "read_file"],
             "sign_in" => &["type_text", "click"],
             "search_files" => &["read_file"],
-            "use_desktop" => &["run_command"],
+            "use_desktop" | "start_coding" | "continue_coding" => &["run_command"],
             _ => &[],
         };
 
@@ -796,6 +819,9 @@ fn is_shared_page(address: &str) -> bool {
 const OTHER_LOGIN: &str =
     "You have no login with that number for this site. See list_logins, and only use one on its own site.";
 
+const OTHER_WORKPLACE: &str =
+    "You have no workplace with that name. Use one from your instructions, exactly as it's written there.";
+
 const OWN_APP: &str = "This is Nanocrew itself, which only your owner uses. Don't try to reach it another way. Ask them \
                        in the chat for what you need.";
 
@@ -831,6 +857,7 @@ mod tests {
             yes_to_lists: Vec::new(),
             offline: false,
             logins: HashMap::new(),
+            workplaces: HashMap::new(),
         }
     }
 
@@ -1262,6 +1289,38 @@ mod tests {
             let allowed = vec![rule(RuleKind::Site, "example.com", Effect::Allow)];
             let decided = with(true, allowed).decide("sign_in", &sign_in(4, "https://example.com"));
             assert_eq!(decided, Verdict::Ask);
+        }
+    }
+
+    #[test]
+    fn a_workplace_says_itself_whether_it_asks() {
+        for mode in MODES {
+            for tool in ["start_coding", "continue_coding"] {
+                let decide = |asks, outside, rules, name| {
+                    let standing = Standing {
+                        workplaces: HashMap::from([("Shop".to_owned(), asks)]),
+                        ..standing(mode, outside, rules)
+                    };
+
+                    standing.decide(tool, &json!({ "workplace": name, "task": "Fix it" }))
+                };
+                let with_outside = match mode {
+                    ApprovalMode::Never => Verdict::Allow,
+                    ApprovalMode::Auto => Verdict::Review,
+                    ApprovalMode::Ask => Verdict::Ask,
+                };
+
+                assert_eq!(decide(true, false, Vec::new(), "Shop"), Verdict::Ask, "{mode:?}");
+                assert_eq!(decide(false, false, Vec::new(), "Shop"), Verdict::Allow, "{mode:?}");
+                assert_eq!(decide(false, true, Vec::new(), "Shop"), with_outside, "{mode:?}");
+                assert!(matches!(decide(false, false, Vec::new(), "shop"), Verdict::Refuse(_)));
+
+                // Claude Code can run anything there...
+                let blocked = vec![rule(RuleKind::Tool, "run_command", Effect::Block)];
+                assert!(matches!(decide(false, false, blocked, "Shop"), Verdict::Refuse(_)));
+                let allowed = vec![rule(RuleKind::Tool, "run_command", Effect::Allow)];
+                assert_eq!(decide(true, false, allowed, "Shop"), Verdict::Ask, "{mode:?}");
+            }
         }
     }
 
