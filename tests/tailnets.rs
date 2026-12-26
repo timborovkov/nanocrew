@@ -10,7 +10,7 @@ use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
-const KEY: &str = "tskey-auth-kFGiAS7CNTRL-2h4adyK7";
+const KEY: &str = "tskey-auth-example";
 
 async fn connect(app: &Application, user: &User, nano: &Nano, key: &str) -> TestResponse {
     app.put(format!("/nanos/{}/tailnet", nano.id))
@@ -70,7 +70,7 @@ async fn a_key_that_is_no_good_changes_nothing(app: Application) -> laravel::Res
 
     for (key, reason) in [
         // One for Tailscale's API could change the whole network...
-        ("tskey-api-kFGiAS7CNTRL-2h4adyK7", "not an auth key"),
+        ("tskey-api-example", "not an auth key"),
         ("tskey-auth-two words", "not an auth key"),
         ("tskey-auth-used", "Make a new one"),
         ("tskey-auth-untagged", "has no tag"),
