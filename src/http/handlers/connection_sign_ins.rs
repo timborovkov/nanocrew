@@ -124,6 +124,7 @@ pub async fn show(
                 header_name: None,
                 secret: Some(secret),
                 nano_ids,
+                on_computers: false,
             };
             let added = connections::add(&user, &Login::of(&session), new, opened.as_ref().map_err(Clone::clone)).await;
 

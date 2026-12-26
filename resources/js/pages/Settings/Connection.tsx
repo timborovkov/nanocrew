@@ -2,6 +2,7 @@ import { Head, Link, router, useForm } from '@inertiajs/react';
 import { ArrowLeftIcon } from 'lucide-react';
 import type { FormEvent } from 'react';
 
+import GitAccess from '@/components/connections/GitAccess';
 import ServerAccess from '@/components/connections/ServerAccess';
 import ServerTools from '@/components/connections/ServerTools';
 import SignInAgain from '@/components/connections/SignInAgain';
@@ -47,6 +48,7 @@ export default function Connection({ server, tools, ...signIn }: Props) {
                 {server.kind === 'api' && <Described address={server.description_address} />}
                 <Actions server={server} signIn={signIn} />
             </section>
+            {server.on_computers !== null && <GitAccess server={server} />}
             <ServerAccess server={server} />
             <ServerTools serverId={server.id} tools={tools} />
         </div>

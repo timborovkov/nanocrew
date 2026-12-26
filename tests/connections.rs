@@ -11,7 +11,7 @@ use app::actions::routine_runs::{self, Cause};
 use app::actions::routines::{self, Author, Saved};
 use app::actions::transcripts::Transcript;
 use app::actions::webhooks::Sent;
-use app::actions::{approvals, chats, connections, groups, runs, tool_places, unread_tools};
+use app::actions::{approvals, chats, connections, github_access, groups, runs, tool_places, unread_tools};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
     ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, Nano, NanoChoice, OnBehalf, Person, Review,
@@ -3965,4 +3965,120 @@ fn calls_tool(name: &str, input: &Value) -> client::FakeResponse {
     client::response()
         .header("content-type", "text/event-stream")
         .body(body)
+}
+
+const GITHUB: &str = "https://api.githubcopilot.com/mcp/";
+
+/// A connection to GitHub with a token, as someone saved it.
+async fn github_of(user: &User, on_computers: bool) -> laravel::Result<McpServer> {
+    let secret = laravel::crypt::encrypt_string(TOKEN)?;
+
+    McpServer::factory()
+        .for_(McpServer::user, user)
+        .state(move |server, _| {
+            server
+                .name("GitHub")
+                .slug("github")
+                .address(GITHUB)
+                .sign_in(SignIn::Token)
+                .encrypted_secret(Some(secret.clone()))
+                .on_computers(on_computers)
+                // So nobody asks GitHub itself...
+                .checked_at(Some(laravel::now().timestamp()))
+        })
+        .create()
+        .await
+}
+
+#[laravel::test(app = at_home)]
+async fn a_token_for_github_signs_in_commands_once_its_owner_says_so(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = on(ApprovalMode::Never).await?;
+    let server = github_of(&user, false).await?;
+    let page = format!("/settings/connections/{}", server.id);
+    let run = async || {
+        let command = json!({ "command": format!("echo {TOKEN}") });
+        let _fake = NanoAgent::fake().script([Reply::call("run_command", command), Reply::text("Done.")]);
+
+        send(&app, &user, &nano).await
+    };
+
+    run().await?;
+
+    app.patch(&page)
+        .acting_as(&User::factory().create().await?)
+        .json(json!({ "on_computers": true }))
+        .await
+        .assert_not_found();
+    app.patch(&page)
+        .acting_as(&user)
+        .json(json!({ "on_computers": true }))
+        .await
+        .assert_redirect();
+    run().await?;
+    // Nobody reads it in the chat...
+    let said = chat(&nano).await?["entries"][4]["output"].to_string();
+    assert!(
+        said.contains("ran: echo [the token for GitHub]") && !said.contains(TOKEN),
+        "{said}"
+    );
+
+    app.patch(&page)
+        .acting_as(&user)
+        .json(json!({ "all_nanos": false, "nano_ids": [] }))
+        .await
+        .assert_redirect();
+    run().await?;
+
+    assert_eq!(sandbox.github_tokens(), [None, Some(TOKEN.to_owned()), None]);
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn only_a_github_token_of_the_person_it_works_for_reaches_a_computer(_app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, false).await?;
+    let token = async |person: &User| github_access::token_for(&nano, person.into(), None).await;
+    let server = github_of(&user, true).await?;
+
+    assert_eq!(token(&user).await?.as_deref(), Some(TOKEN));
+    assert_eq!(token(&User::factory().create().await?).await?, None);
+
+    // Another service's token would go to the wrong place...
+    McpServer::query()
+        .filter(McpServer::id.eq(server.id))
+        .update()
+        .address("https://mcp.render.com/mcp")
+        .await?;
+    assert_eq!(token(&user).await?, None);
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_nano_without_the_github_token_cannot_borrow_it_from_another(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, asker) = on(ApprovalMode::Never).await?;
+    let pusher = crew_of(&user, false).await?;
+    let server = github_of(&user, true).await?;
+
+    for (may_use, token) in [(vec![pusher.id], None), (vec![pusher.id, asker.id], Some(TOKEN))] {
+        connections::share(&server, &login(), false, &may_use).await?;
+        let ask = json!({ "id": pusher.id, "request": "Push it" });
+        let _fake = NanoAgent::fake()
+            .script([Reply::call("ask_nano", ask), Reply::text("Asked.")])
+            .script([
+                Reply::call("run_command", json!({ "command": "git push" })),
+                Reply::text("Pushed."),
+            ])
+            .reply("Done.");
+        send(&app, &user, &asker).await?;
+        settle(&pusher).await?;
+        settle(&asker).await?;
+
+        assert_eq!(sandbox.github_tokens().last(), Some(&token.map(str::to_owned)));
+    }
+
+    Ok(())
 }
