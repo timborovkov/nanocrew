@@ -203,9 +203,9 @@ mod tests {
         assert_eq!(start_of(b"\xEF\xBB\xBF# Hi"), Some(("# Hi".to_owned(), false)));
         assert_eq!(start_of(b""), Some((String::new(), false)));
         assert_eq!(start_of(b"PK\x03\x04\0\0"), None);
-        assert_eq!(start_of(b"caf\xE9"), None);
+        assert_eq!(start_of(b"a \xE9"), None);
         // Cut off in the middle of a character, but not by us...
-        assert_eq!(start_of(b"caf\xC3"), None);
+        assert_eq!(start_of(b"a \xC3"), None);
     }
 
     #[test]
