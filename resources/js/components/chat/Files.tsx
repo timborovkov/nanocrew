@@ -12,12 +12,25 @@ interface Props {
     own?: boolean;
 }
 
-/** The files that came with a message. Each opens beside the chat. */
+/** The files that came with a message, with pictures below the rest. Each opens beside the chat. */
 export default function Files({ files, own = false }: Props) {
+    const isPicture = ({ image, href }: SentFile) => image && Boolean(href);
+    const others = files.filter((file) => !isPicture(file));
+    const pictures = files.filter(isPicture);
+
+    return (
+        <div className="flex max-w-full flex-col gap-2">
+            {others.length > 0 && <Row label="Files" files={others} own={own} />}
+            {pictures.length > 0 && <Row label="Pictures" files={pictures} own={own} />}
+        </div>
+    );
+}
+
+function Row({ label, files, own }: { label: string; files: SentFile[]; own: boolean }) {
     return (
         <ul
-            aria-label="Files"
-            className={cn('flex max-w-full flex-wrap items-end gap-1', own && 'justify-end')}
+            aria-label={label}
+            className={cn('flex max-w-full flex-wrap gap-2', own && 'justify-end')}
         >
             {files.map((file) => (
                 <li key={file.id} className="max-w-full">
