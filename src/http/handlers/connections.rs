@@ -57,8 +57,6 @@ pub struct EditConnection {
 pub struct Wanted {
     /// What to look for in the public list of servers.
     pub search: Option<String>,
-    /// What to look for among Composio's apps. The most used ones if it's empty.
-    pub managed: Option<String>,
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>, Query(wanted): Query<Wanted>) -> laravel::Result<Page> {
@@ -75,11 +73,8 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(wanted): Quer
                 None => None,
             }),
             composio => managed_apps::card(&user).await?,
-            // Asks Composio, so only when somebody searches there...
-            managed => inertia::optional(async move || match wanted.managed {
-                Some(words) => managed_apps::search(user_id, &words).await.map(Some),
-                None => Ok(None),
-            }),
+            // Asks Composio, so only when somebody looks at its apps...
+            managed => inertia::optional(async move || managed_apps::library(user_id).await),
             nanos => spaces::choices(&user).await?,
             redirectAddress => sign_ins::redirect_address(),
             registrars => registered_apps::registrar_cards(&user).await?,

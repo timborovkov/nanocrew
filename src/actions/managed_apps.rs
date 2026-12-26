@@ -39,7 +39,7 @@ pub struct Card {
 
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Search {
+pub enum Library {
     Apps { apps: Vec<ManagedApp> },
     Problem { problem: String },
 }
@@ -194,17 +194,17 @@ pub async fn turn_off() -> laravel::Result<()> {
     Ok(())
 }
 
-pub async fn search(user_id: u64, words: &str) -> laravel::Result<Search> {
+/// Everything to connect with it. All of it comes at once, so what someone looks for there stays here.
+pub async fn library(user_id: u64) -> laravel::Result<Library> {
     let Some(key) = key_for(user_id).await? else {
-        return Ok(Search::Problem {
+        return Ok(Library::Problem {
             problem: OFF.to_owned(),
         });
     };
-    let words: String = words.trim().chars().take(100).collect();
 
-    Ok(match laravel::resolve::<Composio>().await?.apps(&key, &words).await {
-        Ok(apps) => Search::Apps { apps },
-        Err(trouble) => Search::Problem {
+    Ok(match laravel::resolve::<Composio>().await?.apps(&key).await {
+        Ok(apps) => Library::Apps { apps },
+        Err(trouble) => Library::Problem {
             problem: trouble.explain(),
         },
     })

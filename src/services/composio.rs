@@ -5,6 +5,7 @@
 //! Each connection is somebody of its own there, with a random name, so Composio can't tell whose it is or
 //! which ones belong together.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -23,12 +24,15 @@ const DOMAIN: &str = "composio.dev";
 pub const KEY_HEADER: &str = "x-api-key";
 
 const TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_ANSWER_BYTES: usize = 4 * 1024 * 1024;
+const MAX_ANSWER_BYTES: usize = 16 * 1024 * 1024;
 const MAX_ABOUT_CHARS: usize = 200;
 
-/// How many apps one search shows, and how many it looks through, as some can't be connected.
-const SHOWN: usize = 24;
-const LOOKED_THROUGH: usize = 100;
+/// How many of its apps come at a time, which is the most it gives, and how often to ask for more.
+const PER_PAGE: usize = 1000;
+const MAX_PAGES: usize = 5;
+/// How many categories of an app count, and how long their names can be.
+const MAX_CATEGORIES: usize = 5;
+const MAX_NAME_CHARS: usize = 60;
 
 /// It can take a moment after someone comes back until the sign-in counts.
 const LOOKS: usize = 4;
@@ -50,6 +54,7 @@ pub struct ManagedApp {
     pub name: String,
     pub about: String,
     pub tools: u64,
+    pub categories: Vec<String>,
 }
 
 /// Who a connection is at Composio. The key is needed to do anything with it.
@@ -111,22 +116,43 @@ impl Composio {
         }
     }
 
-    /// The apps that go by this, or the most used ones without any words.
-    pub async fn apps(&self, key: &str, words: &str) -> Result<Vec<ManagedApp>, Trouble> {
-        let mut place = Url::parse(&self.to("/toolkits")).map_err(|_| unreadable())?;
-        place
-            .query_pairs_mut()
-            .append_pair("sort_by", "usage")
-            .append_pair("limit", &LOOKED_THROUGH.to_string());
+    /// All apps that someone can just sign in to, the most used ones first.
+    pub async fn apps(&self, key: &str) -> Result<Vec<ManagedApp>, Trouble> {
+        let mut apps = Vec::new();
+        let mut known = HashSet::new();
+        let mut cursor: Option<String> = None;
 
-        if !words.is_empty() {
-            place.query_pairs_mut().append_pair("search", words);
+        for _ in 0..MAX_PAGES {
+            let mut place = Url::parse(&self.to("/toolkits")).map_err(|_| unreadable())?;
+            place
+                .query_pairs_mut()
+                .append_pair("sort_by", "usage")
+                .append_pair("limit", &PER_PAGE.to_string());
+
+            if let Some(cursor) = &cursor {
+                place.query_pairs_mut().append_pair("cursor", cursor);
+            }
+
+            let answer = self.ask(key, client::get(place)).await?;
+            let found = answer["items"].as_array().ok_or_else(unreadable)?;
+            // One can move to the next page while they're read...
+            apps.extend(
+                found
+                    .iter()
+                    .filter_map(managed)
+                    .filter(|app| known.insert(app.id.clone())),
+            );
+            cursor = answer["next_cursor"]
+                .as_str()
+                .filter(|next| !next.is_empty())
+                .map(str::to_owned);
+
+            if cursor.is_none() {
+                break;
+            }
         }
 
-        let answer = self.ask(key, client::get(place)).await?;
-        let found = answer["items"].as_array().ok_or_else(unreadable)?;
-
-        Ok(found.iter().filter_map(managed).take(SHOWN).collect())
+        Ok(apps)
     }
 
     /// Make somebody new who can only use one app, and return where its tools are.
@@ -279,13 +305,24 @@ fn managed(app: &Value) -> Option<ManagedApp> {
 
     let id = id(&app["slug"])?;
     let about = app["meta"]["description"].as_str().unwrap_or_default();
+    let categories = app["meta"]["categories"].as_array().into_iter().flatten();
 
     Some(ManagedApp {
-        name: app["name"].as_str().unwrap_or(&id).chars().take(60).collect(),
+        name: app["name"]
+            .as_str()
+            .unwrap_or(&id)
+            .chars()
+            .take(MAX_NAME_CHARS)
+            .collect(),
         about: about.chars().take(MAX_ABOUT_CHARS).collect(),
         tools: app["meta"]["tools_count"]
             .as_f64()
             .map_or(0, |count| count.max(0.0) as u64),
+        categories: categories
+            .filter_map(|category| category["name"].as_str())
+            .take(MAX_CATEGORIES)
+            .map(|name| name.chars().take(MAX_NAME_CHARS).collect())
+            .collect(),
         id,
     })
 }

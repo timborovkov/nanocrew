@@ -35,7 +35,7 @@ export default function AppButton({ app, connected, setUp, onPick }: Props) {
                         )
                     )}
                 </span>
-                <span className="block text-body-sm text-muted-foreground">{app.about}</span>
+                <span className="line-clamp-3 text-body-sm text-muted-foreground">{app.about}</span>
                 {connected && (
                     <span className="mt-1 flex items-center gap-1 text-body-sm font-medium">
                         <PlusIcon className="size-4" />
