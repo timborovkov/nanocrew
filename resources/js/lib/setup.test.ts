@@ -74,6 +74,7 @@ test('trying a model says what it takes', () => {
         name: 'gpt',
         server: null,
         server_is_closed: false,
+        effort: null,
     };
     const plan = { id: 1, provider: 'chat_gpt' } as Connection;
 

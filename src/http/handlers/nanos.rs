@@ -12,7 +12,7 @@ use crate::actions::devices::Login;
 use crate::actions::nanos::{Edit, Profile};
 use crate::actions::{self, page_lists, pages, spaces};
 use crate::models::{
-    self, ApprovalMode, COLOR, FromOthers, Nano, NanoPolicy, Notify, PICTURES, PagePolicy, PageRevision, User,
+    self, ApprovalMode, COLOR, Effort, FromOthers, Nano, NanoPolicy, Notify, PICTURES, PagePolicy, PageRevision, User,
 };
 use crate::services::feed::Feed;
 use crate::services::sandbox::Sandbox;
@@ -58,6 +58,8 @@ pub struct EditNano {
     /// Only for whoever sends it. Null follows their account.
     pub approval_mode: Sometimes<Option<ApprovalMode>>,
     pub notify: Sometimes<Notify>,
+    /// How much it thinks for whoever sends it. Null follows their account.
+    pub effort: Sometimes<Option<Effort>>,
     /// Whether it can make other nanos and change them.
     pub manages: Sometimes<bool>,
     /// What happens to mail from people who haven't linked their address.
@@ -332,6 +334,10 @@ pub async fn update(
 
             if let Some(notify) = input.notify.present() {
                 actions::nano_choices::set_notify(&nano, &user, *notify).await?;
+            }
+
+            if let Some(effort) = input.effort.present() {
+                actions::nano_choices::set_effort(&nano, &user, *effort).await?;
             }
 
             if let Some(mode) = input.mail.present() {

@@ -1,4 +1,4 @@
-import type { ModelGroup, Nano, SharedProps } from '@/lib/types';
+import type { Effort, ModelGroup, Nano, SharedProps } from '@/lib/types';
 
 /** How many models to show for each connection. Searching finds the rest. */
 const SHOWN = 50;
@@ -96,4 +96,19 @@ function isModelId(text: string): boolean {
 /** Whether there's any model to think with: the nano's own, someone's main one, or the server's. */
 export function hasModel(mainModel: SharedProps['mainModel'], nano?: Nano): boolean {
     return Boolean(mainModel?.name ?? nano?.model_name);
+}
+
+export const EFFORTS: readonly { value: Effort; label: string }[] = [
+    { value: 'low', label: 'Low' },
+    { value: 'medium', label: 'Medium' },
+    { value: 'high', label: 'High' },
+];
+
+export const MODELS_CHOICE = 'The model’s own default';
+
+/** What a nano without its own effort goes by. */
+export function effortOfAll(mainModel: SharedProps['mainModel']): string {
+    const chosen = EFFORTS.find(({ value }) => value === mainModel?.effort);
+
+    return `Same as my account (${chosen?.label ?? MODELS_CHOICE})`;
 }

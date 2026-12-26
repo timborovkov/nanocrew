@@ -80,7 +80,7 @@ export default function ProfilePanel({ nano }: { nano: Nano }) {
             </div>
             <Approvals nano={nano} />
             <Notifications nano={nano} />
-            <NanoModel nano={nano} />
+            <NanoModel nano={nano} onEffort={(effort) => saveChoice(nano, { effort })} />
             <SwitchField
                 label="Can manage other nanos"
                 hint="It can make, change, stop and archive nanos in this space, and asks you first as it does for anything else. Approvals and connections stay yours alone."

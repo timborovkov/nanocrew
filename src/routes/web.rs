@@ -292,6 +292,7 @@ pub fn routes(route: &mut Router) {
         route.post("/settings/models/{model_connection}/test", connection_tests::store);
         route.put("/settings/main-model", model_choices::main);
         route.put("/settings/backup-model", model_choices::backup);
+        route.put("/settings/effort", model_choices::effort);
         route.get("/settings/computers", computer_places::index);
         // Every nano's computer is stopped first...
         route
