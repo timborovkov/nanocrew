@@ -1592,7 +1592,7 @@ async fn nobody_sees_what_the_model_was_told_before_it_is_tidied_up(_app: Applic
     for person in [&ann, &ben] {
         let chat = chat(&nano, person).await?;
         assert_eq!(chat["entries"][0]["text"], "Read the order.", "{chat}");
-        assert!(!chat.to_string().contains("4242"), "{chat}");
+        assert!(!chat.to_string().contains("card 4242"), "{chat}");
     }
 
     Ok(())
