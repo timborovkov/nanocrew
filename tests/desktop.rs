@@ -1,7 +1,7 @@
 //! Runs the computer with a desktop, so these need Docker and its image:
 //!
 //! ```sh
-//! docker build --target desktop --tag nanocrew-desktop docker/computer
+//! docker build --tag nanocrew-desktop docker/computer
 //! cargo test --test desktop -- --ignored
 //! ```
 
@@ -18,6 +18,14 @@ fn sandbox() -> (Sandbox, String) {
         sandbox_of(&image, "2g"),
         format!("nanocrew-test-{}", laravel::str::uuid7()),
     )
+}
+
+/// The image as it is before the desktop goes on top, which is quick to make from its layers.
+fn without_a_desktop() -> String {
+    let built = docker(&["build", "--quiet", "--target", "computer", "docker/computer"]);
+    assert!(built.starts_with("sha256:"), "{built}");
+
+    built.trim().to_owned()
 }
 
 fn sandbox_of(image: &str, memory: &str) -> Sandbox {
@@ -756,7 +764,7 @@ async fn the_browser_can_start_no_more_than_without_a_desktop() -> laravel::Resu
 
         found.lines().map(ToOwned::to_owned).collect::<BTreeSet<String>>()
     };
-    let plain = programs("nanocrew-computer", "browser");
+    let plain = programs(&without_a_desktop(), "browser");
     let browsers = programs(&image, "browser");
     let nanos = programs(&image, "nano");
 
@@ -925,7 +933,7 @@ async fn only_an_image_with_a_desktop_has_one() -> laravel::Result<()> {
 
     for (image, memory, expected) in [
         ("debian:trixie-slim", "2g", Desktop::Missing),
-        ("nanocrew-computer", "2g", Desktop::Missing),
+        (&without_a_desktop(), "2g", Desktop::Missing),
         ("nanocrew-test-no-such-image", "2g", Desktop::Missing),
         (&image, "1g", Desktop::Small),
         (&image, "2g", Desktop::Ready),

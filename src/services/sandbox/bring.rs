@@ -431,7 +431,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs Docker"]
     async fn files_belong_to_whoever_commands_run_as() -> laravel::Result<()> {
-        let (before, apart) = (docker(), docker_with("nanocrew-computer"));
+        let (before, apart) = (docker(), docker_with("nanocrew-desktop"));
         let names = [(); 3].map(|()| format!("nanocrew-test-{}", laravel::str::uuid7()));
         let [root, nano, last] = &names;
         start(&before, root).await?;
