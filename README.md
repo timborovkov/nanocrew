@@ -34,7 +34,7 @@ Each teammate is a **nano**. You give it a job, and write to it as you would to 
 They also:
 
 - run commands, and make files such as spreadsheets and slides
-- remember what they learn, and follow steps you wrote down for them
+- remember what matters, and learn from what you correct, by writing down for themselves how to do it next time
 - work by themselves, on a schedule or when another app calls
 - write documents and code, and make drawings, which open beside the chat
 - keep lists you work in, such as a small CRM or an expense tracker

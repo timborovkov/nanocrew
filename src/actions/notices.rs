@@ -27,6 +27,12 @@ const FAILED: &str = "A nano couldn’t finish.";
 /// A run waits for its owner. Call it in the transaction that makes it wait.
 pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
     let run = Run::find_or_fail(run_id).await?;
+
+    // Nobody waits for it, so the card in the chat has to do...
+    if run.trigger == Trigger::Learning {
+        return Ok(());
+    }
+
     let account = reachable(&run).await?;
 
     // They're told in both, because a link to the app is all they get there...
@@ -128,6 +134,10 @@ pub async fn ended(
     error: Option<&str>,
     news: Option<News>,
 ) -> laravel::Result<()> {
+    if run.trigger == Trigger::Learning {
+        return Ok(());
+    }
+
     let account = reachable(run).await?;
 
     if answer_writers(run, nano, account.as_ref(), status, error).await? {

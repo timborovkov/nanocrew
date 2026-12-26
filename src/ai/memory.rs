@@ -15,6 +15,8 @@ const SHOWN_CHARS: usize = 4_000;
 
 const MAX_MATCHES: usize = 10;
 
+pub const KNOWN: &str = "You already had this one.";
+
 /// What the system prompt says about memory. The memory itself never goes there, because anyone
 /// whose words a nano has read may have shaped it.
 pub const GUIDE: &str = "\
@@ -88,10 +90,12 @@ pub async fn remember(
     agent.check(&call, "remember", json!({})).await?;
 
     let nano = &agent.nano;
-    let keeper = (!shared.unwrap_or(false)).then_some(nano.id);
+    let shared = shared.unwrap_or(false);
+    agent.keeps_to_itself(shared)?;
+    let keeper = (!shared).then_some(nano.id);
 
     match memories::save(nano.space_id, keeper, author(agent), written(&fact)?).await? {
-        Saved::Known => Ok("You already had this one.".to_owned()),
+        Saved::Known => Ok(KNOWN.to_owned()),
         saved => outcome(saved, "Remembered."),
     }
 }
@@ -110,6 +114,7 @@ pub async fn correct_memory(
     agent.check(&call, "correct_memory", json!({})).await?;
 
     let memory = find(&agent.nano, id).await?;
+    agent.keeps_to_itself(memory.nano_id.is_none())?;
     let seen = agent.shown.get(id)?;
     let saved = memories::correct(&memory, author(agent), Some(&seen), written(&fact)?).await?;
 

@@ -814,6 +814,8 @@ async fn a_reply_that_breaks_off_does_not_answer_a_joined_message(app: Applicati
     let (_http, _) = answer_with(vec![
         events(&calls_ls()),
         events(&breaks_off("Well")),
+        // It's asked again, and that's no use either...
+        refuses("no"),
         events(&says("Hi!")),
     ]);
 
@@ -823,7 +825,11 @@ async fn a_reply_that_breaks_off_does_not_answer_a_joined_message(app: Applicati
     settle(&nano).await?;
 
     assert_eq!(statuses(&nano).await?, [RunStatus::Failed, RunStatus::Completed]);
-    assert_eq!(said(&nano).await?, ["Look around", "Well", "And say hi", "Hi!"]);
+    let went_on = "The connection to its model broke off, so it went on from there.";
+    assert_eq!(
+        said(&nano).await?,
+        ["Look around", "Well", went_on, "And say hi", "Hi!"]
+    );
 
     Ok(())
 }

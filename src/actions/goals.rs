@@ -131,6 +131,7 @@ fn is_theirs(run: &Run) -> bool {
                 | Trigger::Meeting
                 | Trigger::Call
                 | Trigger::Command
+                | Trigger::Learning
         )
 }
 

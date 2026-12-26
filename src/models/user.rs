@@ -34,11 +34,17 @@ pub struct User {
     /// Without either there's none, and the owner is asked.
     pub approval_connection_id: Option<u64>,
     pub approval_model_name: Option<String>,
+    /// The model their nanos go on with when theirs doesn't answer.
+    pub backup_connection_id: Option<u64>,
+    pub backup_model_name: Option<String>,
     /// The space they opened last.
     pub space_id: Option<u64>,
     /// Whether notifications leave out who it's about and what it says. Anyone can read a locked screen.
     #[default]
     pub private_notifications: bool,
+    /// Whether their nanos look back at quiet chats and learn from them. See `actions::learning`.
+    #[default]
+    pub nanos_learn: bool,
     /// How much their nanos may spend in a month, in dollars.
     pub spending_limit: Option<f64>,
     /// When they last heard that they reached it.

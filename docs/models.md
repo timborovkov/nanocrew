@@ -6,6 +6,20 @@ While you're setting up, **Try it** asks the model one short question, so you kn
 
 Everyone connects their own. A key is only used for the work of the person it belongs to.
 
+## When a model doesn't answer
+
+If a provider is busy or can't be reached, a nano tries again up to three times. Each time it waits a bit longer, and nothing it did before is lost or done twice.
+
+You can also pick a backup model in Settings, under Models. When yours still doesn't answer, has no credit left or turns the key down, your nanos finish what they're doing with the backup. The next task starts with your usual model again. There's no backup until you pick one, because its provider reads the work too and may cost you money.
+
+## How much a model can read
+
+Each model can only read so much at once. Nanocrew knows how much from the [public list](configure.md) or from your own model server, and learns it when a provider says that something was too long. Without any of that, it goes by 128,000 tokens. It never uses more than 400,000, because everything is read, and paid for, again in each step.
+
+When a task gets long, a nano first shortens what its tools returned a while ago. If that isn't enough, it sums up the older part and goes on from there. What people wrote stays word for word. Nothing is deleted from the chat.
+
+A model on your own server is often loaded with less room than it was made for. Give it at least 32,000 tokens, or nanos with many tools have little left to work with.
+
 ## A ChatGPT plan
 
 With a Go, Plus, Pro or Business plan you don't need a key. Choose ChatGPT plan among the providers and sign in. This uses OpenAI's [sign-in for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source), which is a preview.

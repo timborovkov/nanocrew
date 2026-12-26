@@ -86,6 +86,20 @@ pub async fn approval_model(user: &User) -> laravel::Result<MainModel> {
     })
 }
 
+/// What someone's nanos go on with when their model doesn't answer.
+#[derive(Serialize)]
+pub struct BackupModel {
+    connection_id: u64,
+    name: String,
+}
+
+pub fn backup_model(user: &User) -> Option<BackupModel> {
+    Some(BackupModel {
+        connection_id: user.backup_connection_id?,
+        name: user.backup_model_name.clone()?,
+    })
+}
+
 impl MainModel {
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
@@ -322,6 +336,13 @@ async fn forget(connection: ModelConnection) -> laravel::Result<()> {
             .update()
             .approval_connection_id(None::<u64>)
             .approval_model_name(None::<String>)
+            .await?;
+
+        User::query()
+            .filter(User::backup_connection_id.eq(connection.id))
+            .update()
+            .backup_connection_id(None::<u64>)
+            .backup_model_name(None::<String>)
             .await?;
 
         NanoChoice::query()

@@ -34,6 +34,8 @@ use crate::services::sandbox::{OpenPage, PageMark, Sandbox, UNTRUSTED};
 
 /// How many of the owner's earlier messages the checking model reads, and how old they may be.
 const EARLIER_MESSAGES: usize = 3;
+/// The same when it looks back at all of the chat.
+const LOOKED_BACK_AT: usize = 20;
 const EARLIER_FOR: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// What a run knows about asking, kept up to date before every step and shared by its agents.
@@ -353,6 +355,15 @@ impl Gate {
         }
 
         Ok(())
+    }
+
+    /// It read what these runs said, which may repeat what tools say that nobody looked at.
+    pub async fn heard_from(&self, runs: &[u64]) -> laravel::Result<()> {
+        let Some(run_id) = self.run_id.filter(|_| !runs.is_empty()) else {
+            return Ok(());
+        };
+
+        unread_tools::carry_over(&Run::find_or_fail(run_id).await?, runs).await
     }
 
     /// Nothing before the rules are known.
@@ -944,7 +955,12 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
     }
 
     let earlier = earlier.into_iter().filter(|other| other.created_at >= since);
-    words.earlier = earlier.take(EARLIER_MESSAGES).map(|run| run.prompt).collect();
+    let most = if run.trigger == Trigger::Learning {
+        LOOKED_BACK_AT
+    } else {
+        EARLIER_MESSAGES
+    };
+    words.earlier = earlier.take(most).map(|run| run.prompt).collect();
     words.earlier.reverse();
 
     Ok(words)

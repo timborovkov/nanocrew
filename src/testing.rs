@@ -37,6 +37,7 @@ pub fn configure_without_database() -> ApplicationBuilder {
         ("MAIL_MAILER", "log"),
         ("MODEL_LIST_URL", "off"),
         ("DO_NOT_TRACK", ""),
+        ("MODEL_RETRY_PAUSE", "0"),
         ("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
         ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", ""),
         ("OTEL_SDK_DISABLED", "true"),

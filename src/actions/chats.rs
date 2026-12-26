@@ -161,6 +161,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
                     | Trigger::Call
                     | Trigger::Command
                     | Trigger::Inbox
+                    | Trigger::Learning
             )
         })
         .filter(|run| !run.prompt_saved && !read.contains(&run.id))

@@ -66,6 +66,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             skills => skills::cards(&user).await?,
             nanos => spaces::choices(&user).await?,
             starters => starter_skills::offers(user.id).await?,
+            nanosLearn => user.nanos_learn,
         },
     ))
 }

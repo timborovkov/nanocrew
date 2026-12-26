@@ -95,6 +95,21 @@ It also makes the two pictures in `public/icons/` that Android and Chrome show w
 
 Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust), and its docs for the version we use come with the source of the `laravel-rust` crate.
 
+## See how well a model does
+
+`tests/evals.rs` puts a model in situations a nano gets into: finding what was said long ago, remembering the right things, asking before it acts, picking one of many tools, and saying nothing when there's nothing to report. A case is judged by what happened, such as which tools ran, what's in memory and what other services got.
+
+`cargo test --test evals` checks the cases themselves, without a model and for free. Each has to pass a good run and fail a bad one. Asking a real model costs money, so that needs a model and a budget in dollars:
+
+```sh
+TEST_PROVIDER=anthropic TEST_MODEL=… TEST_KEY=… TEST_BUDGET=2 \
+    cargo test --test evals -- --ignored --nocapture
+```
+
+- `TEST_CASES=recall,needs-no-tool` runs only those, by what they're about or by name.
+- `TEST_TIMES=3` runs each three times, because a model doesn't always do the same.
+- `TEST_PROVIDER` and `TEST_ADDRESS` are as below.
+
 ## Usage reports
 
 The server that takes [usage reports](telemetry.md) is in [`telemetry/`](../telemetry/README.md), which also says where it runs. From source, Nanocrew sends none while `APP_ENV` is `local`.

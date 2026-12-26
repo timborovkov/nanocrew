@@ -61,7 +61,7 @@ pub struct Run {
     /// more reports are coming, or nobody asked for this run of a routine.
     #[default]
     pub may_pass: bool,
-    /// It was a routine's, and there was nothing to report.
+    /// It was a routine's and there was nothing to report, or the nano looked back and learned nothing.
     #[default]
     pub quiet: bool,
     /// The other nano's request this works on.
@@ -254,6 +254,8 @@ pub enum Trigger {
     Call,
     /// A command it ended its turn for is over. See `AwaitedCommand`.
     Command,
+    /// The chat went quiet, and the nano looks back at what it can learn. See `actions::learning`.
+    Learning,
 }
 
 impl Trigger {
@@ -283,7 +285,8 @@ impl Trigger {
             | Self::Goal
             | Self::Meeting
             | Self::Call
-            | Self::Command => false,
+            | Self::Command
+            | Self::Learning => false,
         }
     }
 
@@ -301,7 +304,8 @@ impl Trigger {
             | Self::Routine
             | Self::Subagent
             | Self::Report
-            | Self::Goal => false,
+            | Self::Goal
+            | Self::Learning => false,
         }
     }
 }

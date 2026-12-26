@@ -9,8 +9,9 @@ use app::actions::{
 };
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ApprovalRule, CallSetting, ChatId, Effect, FromOthers, MailInbox, MeetingService, MeetingSetting,
-    Memory, ModelConnection, Nano, PageKind, Person, Provider, Routine, RuleKind, Run, RunStatus, Trigger, User, When,
+    ApprovalMode, ApprovalRule, CallSetting, ChatId, Effect, FromOthers, MailInbox, McpServer, McpTool, MeetingService,
+    MeetingSetting, Memory, ModelConnection, Nano, PageKind, Person, Provider, Routine, RuleKind, Run, RunStatus,
+    Trigger, User, When,
 };
 use app::services::approvals::{Declared, Reach, tools};
 use app::services::runner::Runner;
@@ -425,6 +426,32 @@ async fn an_unchecked_memory_is_marked_until_the_owner_vouches_for_it(app: Appli
         assert_eq!(marks(memories::own(&nano).await?), [false, true]);
         app.patch(&url).acting_as(&user).json(edit).await.assert_redirect();
         assert_eq!(marks(memories::own(&nano).await?), [false, false]);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_a_folder_with_something_in_it_brings_in_outside_content(app: Application) -> laravel::Result<()> {
+    for (has_files, status) in [(false, RunStatus::Completed), (true, RunStatus::Waiting)] {
+        let sandbox = app.swap(Sandbox::fake());
+        let (_, nano) = nano(ApprovalMode::Ask).await?;
+        let _fake = ai::fake()
+            .script::<NanoAgent>([
+                Reply::call("list_files", json!({ "folder": "" })),
+                remember("Likes oats."),
+                Reply::text("Done."),
+            ])
+            .prevent_stray_prompts();
+
+        if has_files {
+            sandbox.write_file(&nano.sandbox, "pay-bob.txt", b"a").await?;
+        }
+
+        say(&nano, "I like oats").await?;
+
+        assert_eq!(approvals::has_outside_content(&nano).await?, has_files);
+        assert_eq!(latest_run(&nano).await?.status, status);
     }
 
     Ok(())
@@ -1378,7 +1405,9 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "remember" => json!({ "fact": "Likes oats." }),
             "correct_memory" => json!({ "id": 1, "fact": "Likes oats." }),
             "forget_memory" => json!({ "id": 1 }),
-            "recall_memory" => json!({ "query": "oats" }),
+            "recall_memory" | "find_tools" => json!({ "query": "oats" }),
+            "search_chat" => json!({ "words": "oats" }),
+            "read_chat" | "read_result" => json!({ "id": 1 }),
             "create_routine" => json!({ "name": "Tea", "instruction": "Say tea.", "when": { "kind": "manual" } }),
             "change_routine" => json!({ "id": 1, "current_name": "Tea", "active": false }),
             "delete_routine" => json!({ "id": 1, "name": "Tea" }),
@@ -1468,6 +1497,23 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
                 shared: true,
             })
             .await?;
+        }
+
+        // It's only there when there's a lot to find...
+        if tool == "find_tools" {
+            let server = McpServer::factory()
+                .for_(McpServer::user, &user)
+                .state(|server, _| server.checked_at(Some(laravel::now().timestamp())))
+                .create()
+                .await?;
+
+            for at in 0..21 {
+                McpTool::factory()
+                    .for_(McpTool::mcp_server, &server)
+                    .state(move |tool, _| tool.name(format!("tea_{at}")))
+                    .create()
+                    .await?;
+            }
         }
 
         if keeps_at {
