@@ -12,7 +12,7 @@ export default function Dock({ path }: { path: string }) {
     const tasks = `/spaces/${space.id}/tasks`;
 
     return (
-        <ul className="grid shrink-0 grid-cols-4 gap-1 border-t p-2">
+        <ul className="app-dock grid shrink-0 grid-cols-4 gap-1 border-t p-2">
             <li>
                 <Link
                     href={tasks}
