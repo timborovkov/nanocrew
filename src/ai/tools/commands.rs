@@ -7,9 +7,9 @@ use laravel::container::Inject;
 use laravel::task;
 use serde_json::{Value, json};
 
-use crate::actions::{awaited_commands, steering};
+use crate::actions::{awaited_commands, github_access, steering};
 use crate::ai::NanoAgent;
-use crate::services::sandbox::Sandbox;
+use crate::services::sandbox::{CommandOutput, Sandbox};
 
 /// How long one look at a command may wait for it to end.
 const DEFAULT_WAIT: u64 = 60;
@@ -37,11 +37,29 @@ pub(crate) async fn run_command(
     agent.check(&call, "run_command", json!({})).await?;
 
     let wait = wait.map(Duration::from_secs);
+    let token = github_token(agent).await?;
     let result = sandbox
-        .run_for(&agent.nano.sandbox, &command, agent.gate.run_id(), wait)
+        .run_signed_in(
+            &agent.nano.sandbox,
+            &command,
+            agent.gate.run_id(),
+            wait,
+            token.as_deref(),
+        )
         .await;
 
-    Ok(json!(agent.used(result)?))
+    Ok(json!(hide(agent.used(result)?, token.as_deref())))
+}
+
+async fn github_token(agent: &NanoAgent) -> laravel::Result<Option<String>> {
+    github_access::token_for(&agent.nano, agent.gate.person(), agent.gate.run_id()).await
+}
+
+fn hide(said: CommandOutput, token: Option<&str>) -> CommandOutput {
+    CommandOutput {
+        output: github_access::without_token(&said.output, token),
+        ..said
+    }
 }
 
 /// See how far a command is that went on in the background. Returns once it's over, with its exit code and the
@@ -77,7 +95,7 @@ pub(crate) async fn check_command(
         () = someone_writes(agent) => sandbox.wait_for_command(computer, &command, Duration::ZERO).await,
     };
 
-    let seen = agent.used(result)?;
+    let seen = hide(agent.used(result)?, github_token(agent).await?.as_deref());
 
     if seen.running.is_none() {
         awaited_commands::heard(&agent.nano, &command).await?;
@@ -122,6 +140,7 @@ pub(crate) async fn stop_command(
     agent.check(&call, "stop_command", json!({})).await?;
 
     let seen = agent.used(sandbox.stop_command(&agent.nano.sandbox, &command).await)?;
+    let seen = hide(seen, github_token(agent).await?.as_deref());
     awaited_commands::heard(&agent.nano, &command).await?;
 
     Ok(json!(seen))

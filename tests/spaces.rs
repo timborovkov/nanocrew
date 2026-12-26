@@ -5,8 +5,8 @@ use app::actions::nanos::open_conversation;
 use app::actions::{chats, group_chats, groups, members, memories, spaces};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, GithubEvent, Group, Memory, Nano, NanoChoice, Notify, Outcome, Pin, Role, Routine, Run, RunStatus,
-    Space, SpaceMember, Subagent, User,
+    ApprovalMode, ChatId, GithubEvent, Group, Memory, Nano, NanoChoice, Notify, Outcome, Pin, Role, Routine, Run,
+    RunStatus, Space, SpaceMember, Subagent, User,
 };
 use app::services::feed::{Feed, FeedEvent};
 use app::services::runner::Runner;
@@ -760,9 +760,9 @@ async fn a_pin_is_only_for_whoever_set_it(app: Application) -> laravel::Result<(
         .acting_as(&ben)
         .await
         .assert_inertia()
-        .equals("groups.0.pinned", pins[0].id)
+        .equals("groups.0.pinned", pins[0].position)
         .equals("crew.0.pinned", Value::Null)
-        .equals("crew.1.pinned", pins[1].id);
+        .equals("crew.1.pinned", pins[1].position);
     app.get(format!("/groups/{}", group.id))
         .acting_as(&ann)
         .await
@@ -800,6 +800,67 @@ async fn a_pin_is_only_for_whoever_set_it(app: Application) -> laravel::Result<(
         .await
         .assert_redirect();
     assert_eq!(Pin::query().pluck(Pin::user_id).await?, [ann.id]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn people_put_their_pins_in_order(app: Application) -> laravel::Result<()> {
+    let ann = User::factory().create().await?;
+    let ben = User::factory().create().await?;
+    let nano = Nano::factory().of(&ann).create().await?;
+    let other = Nano::factory().of(&ann).create().await?;
+    join(&ben, nano.space_id).await?;
+    let group = groups::start(nano.space_id, &ann, "Shop", &[nano.id, other.id])
+        .await?
+        .expect("a group");
+    let [first, second, shop] = [
+        format!("/nanos/{}/pin", nano.id),
+        format!("/nanos/{}/pin", other.id),
+        format!("/groups/{}/pin", group.id),
+    ];
+    let order = async |user: &User| {
+        Pin::query()
+            .filter(Pin::user_id.eq(user.id))
+            .order_by(Pin::position.asc())
+            .get()
+            .await
+            .map(|pins| pins.iter().filter_map(Pin::chat).collect::<Vec<_>>())
+    };
+    let place = async |path: &str, after: Value| {
+        app.put(format!("{path}/place"))
+            .acting_as(&ann)
+            .json(after)
+            .await
+            .assert_redirect();
+    };
+    let [nano_chat, other_chat, group_chat] = [ChatId::Nano(nano.id), ChatId::Nano(other.id), ChatId::Group(group.id)];
+
+    for user in [&ann, &ben] {
+        for path in [&first, &second, &shop] {
+            app.post(path).acting_as(user).await.assert_redirect();
+        }
+    }
+
+    place(&shop, json!({})).await;
+    assert_eq!(order(&ann).await?, [group_chat, nano_chat, other_chat]);
+
+    place(&first, json!({ "after_nano": other.id })).await;
+    assert_eq!(order(&ann).await?, [group_chat, other_chat, nano_chat]);
+
+    place(&first, json!({ "after_group": group.id })).await;
+    assert_eq!(order(&ann).await?, [group_chat, nano_chat, other_chat]);
+
+    // What was unpinned meanwhile moves nothing, and doesn't come back...
+    app.delete(&shop).acting_as(&ann).await.assert_redirect();
+    place(&second, json!({ "after_group": group.id })).await;
+    place(&shop, json!({})).await;
+    assert_eq!(order(&ann).await?, [nano_chat, other_chat]);
+
+    // A new one goes last, and nobody else's list changed...
+    app.post(&shop).acting_as(&ann).await.assert_redirect();
+    assert_eq!(order(&ann).await?, [nano_chat, other_chat, group_chat]);
+    assert_eq!(order(&ben).await?, [nano_chat, other_chat, group_chat]);
 
     Ok(())
 }

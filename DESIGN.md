@@ -181,7 +181,7 @@ From 768 px the sidebar folds away, with the button in its top corner. While it'
 
 In the sidebar, Approvals has a number once something waits, in plain text, because a count isn't something to press. On that page, each card is just as its chat shows it, under the nano's face and name.
 
-What someone pinned is on top, with a little space below it instead of a title. The pin is under the time of its row. From six chats on there's a search, because a field above three rows would only be in the way.
+What someone pinned is on top, with a little space below it instead of a title. The pin is under the time of its row. With several, dragging a row moves it, with a finger after a long press, and so does the menu that its pin opens. From six chats on there's a search, because a field above three rows would only be in the way.
 
 The sidebar's bottom is one row with whoever is logged in, and a menu with their settings and the way out. What's left to set up is a card above it. Places to go to are at the top, never down there.
 

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { behind, filesOf, gapAt, moved, neighbour, queueStatus } from '@/lib/queue';
+import { filesOf, moved, queueStatus } from '@/lib/queue';
 import type { Queue, QueuedMessage } from '@/lib/types';
 
 const queued = (id: number, ...files: string[]): QueuedMessage => ({
@@ -33,29 +33,6 @@ test('names one file and counts more', () => {
     expect(filesOf(queued(1))).toBeUndefined();
     expect(filesOf(queued(1, 'a.txt'))).toBe('a.txt');
     expect(filesOf(queued(1, 'a.txt', 'b.txt'))).toBe('2 files');
-});
-
-test('a message moves one place, unless it’s at the end already', () => {
-    expect(neighbour(three, 5, 'up')).toBeUndefined();
-    expect(neighbour(three, 6, 'up')).toBeNull();
-    expect(neighbour(three, 7, 'up')).toBe(5);
-    expect(neighbour(three, 5, 'down')).toBe(6);
-    expect(neighbour(three, 7, 'down')).toBeUndefined();
-});
-
-test('a dropped message lands between the rows around it', () => {
-    const ids = [5, 6, 7];
-
-    expect(gapAt([10, 30, 50], 5)).toBe(0);
-    expect(gapAt([10, 30, 50], 35)).toBe(2);
-    expect(behind(ids, 7, 0)).toBeNull();
-    expect(behind(ids, 7, 1)).toBe(5);
-    expect(behind(ids, 5, 3)).toBe(7);
-    // Where it was...
-    expect(behind(ids, 6, 1)).toBeUndefined();
-    expect(behind(ids, 6, 2)).toBeUndefined();
-    // It went while it was dragged...
-    expect(behind(ids, 9, 0)).toBeUndefined();
 });
 
 test('moving one keeps the others in order', () => {

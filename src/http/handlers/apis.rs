@@ -115,6 +115,7 @@ pub async fn store(
         header_name: way_in.header_name,
         secret: way_in.secret,
         nano_ids: input.nano_ids,
+        on_computers: false,
     };
     let server = connections::add(&user, &Login::of(&session), new, Ok(&opened)).await?;
 

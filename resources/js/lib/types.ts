@@ -23,6 +23,8 @@ export interface SharedProps {
     timezone: string | null;
     /** Whether they may change what counts for everyone, like where computers run. */
     runsInstall: boolean;
+    /** Set until whoever runs the install has put away the notice about usage reports. */
+    telemetryNotice?: { was_shown: boolean } | null;
     /** What keeps all their nanos from working. */
     onHold?: 'paused' | 'spent' | null;
     /** What's left to set up. Missing on a page that's the same for everyone. */
@@ -816,6 +818,8 @@ export interface Server {
     problem: string | null;
     all_nanos: boolean;
     nano_ids: number[];
+    /** Whether its token also signs in git and gh on their computers. Null where it can't. */
+    on_computers: boolean | null;
     /** How many tools nanos may use. */
     tools: number;
     to_review: number;

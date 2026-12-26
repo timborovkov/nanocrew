@@ -8,6 +8,7 @@
         "noEmit": true,
         "isolatedModules": true,
         "esModuleInterop": true,
+        "resolveJsonModule": true,
         "skipLibCheck": true,
         "forceConsistentCasingInFileNames": true,
         "types": ["vite/client", "bun"],
@@ -21,6 +22,7 @@
         "resources/js/**/*.tsx",
         "resources/brand/*.ts",
         "docs/images/make/*.ts",
+        "telemetry/src/*.ts",
         "vite.config.ts"
     ]
 }

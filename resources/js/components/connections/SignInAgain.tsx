@@ -151,7 +151,11 @@ function ReplaceSecret({ server }: { server: Server }) {
             <SecretField
                 label={token ? 'Token' : (server.header_name ?? 'Value')}
                 saved
-                hint="Stored encrypted and only sent to this server."
+                hint={
+                    server.on_computers
+                        ? 'Stored encrypted. It’s sent to this server, and to your nanos’ computers for git and gh.'
+                        : 'Stored encrypted and only sent to this server.'
+                }
                 value={data.secret}
                 error={errors.secret ?? errors.address}
                 onChange={(value) => setData('secret', value)}

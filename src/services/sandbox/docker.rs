@@ -112,9 +112,21 @@ exit "$failed""#;
 /// ending that lets go of `docker exec`. `dd` passes on what it reads right away, where `head` waits for more, and
 /// some can't count bytes. Without room for the file, the output comes as it is.
 ///
+/// With `$5`, the first line of its input is a token for GitHub, which `git` and `gh` get from the environment.
+/// It's never an argument, because everyone on the machine can read those, nor in a file.
+///
 /// Only the newest outputs stay. One with its `in` is still being written, unless whatever read it was stopped,
 /// so that one gets a day, or as long as its command goes on.
 const RUN_COMMAND: &str = r#"[ -z "$3" ] || [ ! -e "$3" ] || exit 137
+if [ -n "$5" ]; then
+    IFS= read -r GH_TOKEN
+    exec </dev/null
+    # The empty one is so that nothing else answers first, such as an older sign-in...
+    export GH_TOKEN GIT_CONFIG_COUNT=2
+    export GIT_CONFIG_KEY_0=credential.https://github.com.helper GIT_CONFIG_VALUE_0=
+    export GIT_CONFIG_KEY_1=credential.https://github.com.helper
+    export GIT_CONFIG_VALUE_1='!f() { [ "$1" != get ] || printf "username=x-access-token\npassword=%s\n" "$GH_TOKEN"; }; f'
+fi
 start=4096
 end=11264
 most=10485760
@@ -1207,6 +1219,7 @@ impl Docker {
         command: &str,
         run_id: Option<u64>,
         wait: Option<Duration>,
+        github: Option<&str>,
     ) -> laravel::Result<CommandOutput> {
         let limit = wait.unwrap_or(Duration::from_secs(self.config.command_timeout));
         let script = with_umask(RUN_COMMAND);
@@ -1217,9 +1230,14 @@ impl Docker {
         let (mark, over) = run_id.map(|id| (run_mark(id), over_file(id))).unwrap_or_default();
         let marked: &[&str] = if mark.is_empty() { &[] } else { &["--env", &mark] };
         let command = [name, "sh", "-c", &script, "sh", &seconds, command, &over, &id];
-        let arguments = [&["exec"], marked, &command].concat();
+        let (reads, signed_in): (&[&str], &[&str]) = match github {
+            Some(_) => (&["--interactive"], &["github"]),
+            None => (&[], &[]),
+        };
+        let arguments = [&["exec"], reads, marked, &command, signed_in].concat();
+        let input = github.map(|token| Input::Whole(Box::pin(Cursor::new(format!("{token}\n").into_bytes()))));
         let process = self
-            .start(name, &arguments, None, Some(limit), Some(MAX_OUTPUT_BYTES))
+            .start(name, &arguments, input, Some(limit), Some(MAX_OUTPUT_BYTES))
             .await?;
 
         // The script may not get to its end, such as when there's no room for its file...

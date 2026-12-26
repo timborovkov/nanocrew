@@ -56,6 +56,8 @@ If a nano uses the desktop, its model's provider gets a picture of all of it eac
 
 - A tool such as [the GitHub CLI](computers.md#github-gitlab-and-other-tools) keeps its access in a file on the nano's computer. Unlike the browser's sign-ins, everything the nano runs can read that file, including code from a repository it cloned.
 - So a nano can do whatever that access allows. The GitHub CLI's usual sign-in covers all your repositories, private ones too. If that's too much, make the nano a GitHub account of its own and invite it only to the repositories it should work in.
+- [A token you connected for GitHub](connections.md#github) isn't saved on the computer, if you let git and gh use it. Each command that works for you gets it while it runs, and nobody else's does. But everything the nano runs is the same user there. So whatever runs at the same time can read it, also a program that code from a repository, or someone else in a shared space, left behind. In a space with people you don't trust with it, leave this off, or limit the token to a few repositories.
+- Nanocrew takes that token out of what a command prints. That's against accidents: a nano could still write it down in another form.
 - On Ask you see each command first, and on Auto a model checks it. On Never ask, nothing looks at a push.
 - Everyone in the space can use the account through the nano.
 - To end the access, revoke it at the service. On GitHub, that's in Settings, under Applications. Resetting the computer only deletes the nano's copy.
@@ -102,6 +104,11 @@ Slides, games and other HTML from a nano run in a frame of their own, in the app
 - [Who gets your voice](voice.md#where-your-voice-goes) when you dictate, and [who gets the text](voice.md#where-the-text-goes) when an answer is read aloud.
 - [Who hears a meeting](meetings.md#who-hears-it) that a nano joins. What people say there reaches it marked as untrusted, like web pages.
 - [Who hears a phone call](calls.md#who-hears-it) that a nano makes. It asks before each one, and only numbers that whoever installed Nanocrew allowed can be called.
+
+## What Nanocrew reports
+
+- [A usage report](telemetry.md#the-usage-report) goes to the people who make Nanocrew once a day, with counts and no names, content or addresses. `TELEMETRY=off` ends that.
+- If whoever runs the install set up [AI traces](telemetry.md#ai-traces), a service of theirs gets everything people and nanos write. Settings, General, Privacy says so to everyone.
 
 ## Keys and sign-ins
 
