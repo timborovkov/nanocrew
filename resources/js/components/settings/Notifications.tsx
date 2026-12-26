@@ -122,7 +122,12 @@ function Privacy({ isPrivate }: { isPrivate: boolean }) {
             router.put(
                 '/settings/notifications',
                 { private: !shown },
-                { ...inBackground, ...ifOffline(setError), onFinish: done },
+                {
+                    ...inBackground,
+                    ...ifOffline(setError),
+                    optimistic: () => ({ privateNotifications: !shown }),
+                    onFinish: done,
+                },
             ),
         );
     }

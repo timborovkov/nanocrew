@@ -78,6 +78,7 @@ function Telegram({ telegramBot: bot, telegramAccount, managesBot, webhookPossib
         >
             {bot && telegramAccount && (
                 <LinkedAccount
+                    prop="telegramAccount"
                     where="in Telegram"
                     url="/settings/messaging/account"
                     address={`https://t.me/${bot.username}`}
@@ -114,6 +115,7 @@ function Slack({ slackApp: app, slackAccount, managesBot }: Props) {
         >
             {app && slackAccount && (
                 <LinkedAccount
+                    prop="slackAccount"
                     where="in Slack"
                     url="/settings/messaging/apps/slack/account"
                     address={app.address}
@@ -153,6 +155,7 @@ function Whatsapp({ whatsappApp: app, whatsappAccount, managesBot }: Props) {
         >
             {app && whatsappAccount && (
                 <LinkedAccount
+                    prop="whatsappAccount"
                     where="in WhatsApp"
                     url="/settings/messaging/apps/whatsapp/account"
                     address={app.address}
@@ -192,6 +195,7 @@ function Teams({ teamsApp: app, teamsAccount, managesBot }: Props) {
         >
             {app && teamsAccount && (
                 <LinkedAccount
+                    prop="teamsAccount"
                     where="in Teams"
                     url="/settings/messaging/apps/teams/account"
                     address={app.address}
@@ -231,6 +235,7 @@ function Lark({ larkApp: app, larkAccount, managesBot }: Props) {
         >
             {app && larkAccount && (
                 <LinkedAccount
+                    prop="larkAccount"
                     where="in Lark"
                     url="/settings/messaging/apps/lark/account"
                     address={app.address}
@@ -270,6 +275,7 @@ function Sms({ smsApp: app, smsAccount, managesBot }: Props) {
         >
             {app && smsAccount && (
                 <LinkedAccount
+                    prop="smsAccount"
                     where="by SMS"
                     url="/settings/messaging/apps/sms/account"
                     address={app.address}

@@ -93,6 +93,7 @@ function LinkedPhone({ phone, onChange }: { phone: Phone; onChange: () => void }
                 {
                     ...inBackground,
                     ...ifOffline(setError),
+                    optimistic: () => ({ phone: { ...phone, nano_id } }),
                     onError: (errors) => setError(errors.nano_id),
                     onFinish: done,
                 },

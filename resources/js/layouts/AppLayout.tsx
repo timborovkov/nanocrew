@@ -5,6 +5,8 @@ import type { ReactNode } from 'react';
 import AppNotice from '@/components/AppNotice';
 import Loading from '@/components/Loading';
 import Sidebar from '@/components/Sidebar';
+import Toasts from '@/components/Toasts';
+import { useAppScreen } from '@/lib/app-screen';
 import { tint } from '@/lib/colors';
 import { useNoStrayDrops } from '@/lib/drops';
 import { useFeed } from '@/lib/feed';
@@ -27,6 +29,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     const path = visiting?.path ?? here;
     const isHome = (visiting?.slow ? path : here) === '/';
     const nano = [...props.crew, ...props.archived].find(({ id }) => path === `/nanos/${id}`);
+    const group = props.groups.find(({ id }) => path === `/groups/${id}`);
     // The settings keep their own tabs...
     const isWithinSettings = isSettings(path) && isSettings(here);
 
@@ -37,6 +40,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     useBar(nano?.color);
     useNoStrayDrops();
     useDetectedTimezone();
+    useAppScreen();
     useKeyboard();
     useKeptFocus(isCovered);
 
@@ -56,7 +60,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                 />
                 <main
                     className={cn(
-                        'relative min-w-0 flex-1 bg-background pr-(--safe-right) pb-(--safe-bottom) max-md:pl-(--safe-left)',
+                        'app-page relative min-w-0 flex-1 bg-background pr-(--safe-right) pb-(--safe-bottom) max-md:pl-(--safe-left)',
                         // A sheet of its own, on the ground the sidebar is on...
                         'md:my-2 md:mr-2 md:overflow-hidden md:rounded-2xl md:border',
                         isHome && 'hidden md:block',
@@ -68,11 +72,12 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                     </div>
                     {isCovered && (
                         <div className="absolute inset-0 z-30">
-                            <Loading path={path} nano={nano} />
+                            <Loading path={path} nano={nano} group={group} />
                         </div>
                     )}
                 </main>
             </div>
+            <Toasts />
         </div>
     );
 }
