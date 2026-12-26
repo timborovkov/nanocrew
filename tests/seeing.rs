@@ -1,33 +1,18 @@
 //! What a nano's model gets to see of the pages in its browser.
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::{nano_choices, runs};
 use app::ai::RunFailure;
 use app::models::{ModelConnection, Nano, Provider, Run, RunStatus, Screenshot, Trigger, User};
-use app::services::runner::Runner;
 use app::services::sandbox::{Action, Button, Desktop, Sandbox};
+use app::testing::settle;
 use laravel::http::client::{self, Request};
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
 const PICTURE_COMES: &str = "This is an automatic message";
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..3000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
-}
 
 /// Reads the list of models, which most tests do without.
 fn with_list() -> Application {

@@ -14,9 +14,8 @@ use app::models::{
     SpaceMember, Trigger, User,
 };
 use app::services::feed::{Feed, FeedEvent};
-use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{join, owner, space_of};
+use app::testing::{join, owner, settle, space_of};
 use laravel::ai::{self, Agent, AiFake, Reply};
 use laravel::http::client::Attachment;
 use laravel::model::{create, update};
@@ -61,21 +60,6 @@ async fn call_all(nano: &Nano, calls: Vec<(&str, Value)>) -> laravel::Result<Val
 
 async fn call(nano: &Nano, tool: &str, arguments: Value) -> laravel::Result<Value> {
     call_all(nano, vec![(tool, arguments)]).await
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    // Far longer than it takes, because the machine may be busy...
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 async fn saw_outside(nano: &Nano) -> laravel::Result<bool> {

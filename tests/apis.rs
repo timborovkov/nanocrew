@@ -9,8 +9,7 @@ use app::models::{
     FieldKind, McpServer, McpTool, Nano, Review, Run, RunStatus, SearchService, SearchSetting, ServerKind, Space,
     SpaceMember, ToolRule, Trigger, User,
 };
-use app::services::runner::Runner;
-use app::testing::{join, owner, space_of};
+use app::testing::{join, owner, settle, space_of};
 use futures_util::future::join_all;
 use laravel::ai::{Agent, Reply};
 use laravel::db;
@@ -1131,16 +1130,6 @@ async fn leave(person: &User, nano: &Nano, by: &User) -> laravel::Result<()> {
         .first_or_fail()
         .await?;
     assert!(members::remove(&membership, by).await?);
-
-    Ok(())
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    while runner.is_active(nano.id) {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
 
     Ok(())
 }

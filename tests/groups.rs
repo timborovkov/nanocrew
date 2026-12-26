@@ -914,7 +914,7 @@ async fn a_nano_whose_browser_is_in_use_starts_nothing_in_a_group(app: Applicati
         .expect("a group");
     assert_eq!(groups::members(&other).await?.len(), 2);
     app.tick("recover-runs").await?;
-    settle_one(&crew.pip).await?;
+    app::testing::settle(&crew.pip).await?;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(fake.recorded().len(), 1);
     assert_eq!(crew.said().await?, ["Owner: Hello everyone", "Pip: Hi, says Pip."]);
@@ -925,20 +925,6 @@ async fn a_nano_whose_browser_is_in_use_starts_nothing_in_a_group(app: Applicati
     assert_eq!(crew.said().await?.last().expect("a message"), "Scout: Hi, says Scout.");
 
     Ok(())
-}
-
-async fn settle_one(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..6000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 #[laravel::test]

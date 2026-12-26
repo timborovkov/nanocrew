@@ -19,9 +19,8 @@ use app::models::{
 };
 use app::services::feed::{Audience, Feed, FeedEvent};
 use app::services::mcp::{Failure, MAX_TOOLS};
-use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{login, owner, space_of};
+use app::testing::{login, owner, settle, space_of};
 use laravel::ai::{self, Agent, Reply};
 use laravel::db;
 use laravel::http::client;
@@ -86,20 +85,6 @@ async fn crew_of(user: &User, trusted: bool) -> laravel::Result<Nano> {
     open_conversation(&nano).await?;
 
     Ok(nano)
-}
-
-async fn settle(nano: &Nano) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..3000 {
-        if !runner.is_active(nano.id) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    panic!("the nano never finished");
 }
 
 async fn send(app: &Application, user: &User, nano: &Nano) -> laravel::Result<()> {

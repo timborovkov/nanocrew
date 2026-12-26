@@ -12,9 +12,8 @@ use app::models::{
     Run, RunStatus, Trigger, User,
 };
 
-use app::services::runner::Runner;
 use app::services::sandbox::{Browser, Sandbox};
-use app::testing::{join, owner, space_of};
+use app::testing::{join, owner, settle_all, space_of};
 use laravel::ai::{self, Agent, Reply};
 use laravel::model::update;
 use laravel::testing::prelude::*;
@@ -51,37 +50,17 @@ async fn team(mode: ApprovalMode) -> laravel::Result<(User, Nano, Nano)> {
     Ok((user, mira, otto))
 }
 
-async fn settle() -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for _ in 0..12000 {
-        let busy = Run::query()
-            .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running]))
-            .exists()
-            .await?;
-        let nanos = Nano::query().get().await?;
-
-        if !busy && !nanos.iter().any(|nano| runner.is_active(nano.id)) {
-            return Ok(());
-        }
-
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-
-    panic!("the nanos never finished");
-}
-
 async fn say(nano: &Nano, message: &str) -> laravel::Result<()> {
     runs::enqueue(nano, owner(nano).await?, Trigger::Message, message).await?;
 
-    settle().await
+    settle_all().await
 }
 
 /// The same, with something from outside in the message.
 async fn say_with_outside(nano: &Nano, message: &str) -> laravel::Result<()> {
     runs::enqueue_carrying(nano, owner(nano).await?, Trigger::Message, message, true).await?;
 
-    settle().await
+    settle_all().await
 }
 
 async fn chat(nano: &Nano) -> laravel::Result<Value> {
@@ -129,7 +108,7 @@ async fn answer(app: &Application, user: &User, nano: &Nano, card: &Value, appro
         .await
         .assert_redirect();
 
-    settle().await
+    settle_all().await
 }
 
 fn makes(name: &str) -> Reply {
@@ -266,7 +245,7 @@ async fn content_from_outside_makes_it_ask_in_every_mode(_app: Application) -> l
                     .is_some_and(|reason| reason.contains("from outside"))
             );
             runs::stop(&mira, owner(&mira).await?).await?;
-            settle().await?;
+            settle_all().await?;
         }
 
         assert_eq!(fresh(&otto).await?.job, otto.job);
@@ -434,7 +413,7 @@ async fn a_mail_makes_no_nano_without_its_owner(app: Application) -> laravel::Re
     let _fake = NanoAgent::fake().script([makes("Ada"), Reply::text("Done.")]);
 
     runs::enqueue(&mira, &user, Trigger::Mail, "Get a researcher").await?;
-    settle().await?;
+    settle_all().await?;
     assert_eq!(latest(&mira).await?.status, RunStatus::Waiting);
     answer(&app, &user, &mira, &chat(&mira).await?["cards"][0], true).await?;
 
@@ -507,7 +486,7 @@ async fn two_managers_never_write_over_each_other(_app: Application) -> laravel:
 
     runs::enqueue(&mira, &user, Trigger::Message, "Go").await?;
     runs::enqueue(&nora, &user, Trigger::Message, "Go").await?;
-    settle().await?;
+    settle_all().await?;
 
     let results = async |nano: &Nano| -> laravel::Result<Vec<bool>> {
         let chat = chat(nano).await?;
@@ -715,7 +694,7 @@ async fn telling_a_nano_brings_nothing_back(app: Application) -> laravel::Result
     assert_eq!(there["teamwork"]["waiting_for"], json!([]));
 
     sandbox.finish_command();
-    settle().await?;
+    settle_all().await?;
     fake.assert_prompted_times(2);
     let exchange = Exchange::query().first_or_fail().await?;
     assert_eq!((exchange.status, exchange.answer), (ExchangeStatus::Answered, None));
