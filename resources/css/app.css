@@ -77,7 +77,13 @@
     }
 
     body {
-        @apply bg-background text-body text-foreground antialiased;
+        /* A name or an address can be one long word, and nothing may be pushed off a phone's screen by it... */
+        @apply bg-background text-body wrap-break-word text-foreground antialiased;
+    }
+
+    /* Browsers make one at least as wide as the longest word in it... */
+    fieldset {
+        min-width: 0;
     }
 
     ::selection {

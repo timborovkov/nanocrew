@@ -181,7 +181,7 @@ function RecordDialog({ open, view, spot, onClose }: RecordDialogProps) {
         <Dialog open={open !== undefined} onOpenChange={onClose}>
             <DialogContent>
                 <DialogHeader>
-                    <DialogTitle className="break-words">{title}</DialogTitle>
+                    <DialogTitle>{title}</DialogTitle>
                 </DialogHeader>
                 <RecordForm
                     spot={spot}

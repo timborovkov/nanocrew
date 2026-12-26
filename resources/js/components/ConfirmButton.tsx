@@ -58,7 +58,7 @@ export default function ConfirmButton({
             {/* Not a link in the text... */}
             <AlertDialogContent initialFocus={cancel}>
                 <AlertDialogHeader>
-                    <AlertDialogTitle className="break-words">{title}</AlertDialogTitle>
+                    <AlertDialogTitle>{title}</AlertDialogTitle>
                     <AlertDialogDescription>{children}</AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
