@@ -18,6 +18,7 @@ mod hands;
 mod places;
 mod pointing;
 mod railway;
+mod recording;
 mod registry;
 mod remote;
 mod screen;
@@ -51,6 +52,7 @@ pub use from_page::FromPage;
 pub use hands::{Action, Button, Chord, DESKTOP};
 pub use places::{Build, Key};
 pub use pointing::{Gesture, Keys, Sight, Spot, View};
+pub use recording::Clip;
 pub use screen::{Screen, ScreenInput, ScreenOf};
 pub use signing_in::{Secret, SecretFilling};
 pub use starting::Stage;
@@ -98,6 +100,8 @@ pub struct Sandbox {
     blocked: Mutex<HashMap<String, Vec<String>>>,
     /// The computers whose browsers have downloads for us.
     downloaded: Mutex<HashSet<String>>,
+    /// What nanos record of their screens.
+    recordings: Mutex<HashMap<String, recording::Recording>>,
 }
 
 /// How computers work in one place.
@@ -392,6 +396,7 @@ impl Sandbox {
             edits: Mutex::default(),
             blocked: Mutex::default(),
             downloaded: Mutex::default(),
+            recordings: Mutex::default(),
         }
     }
 
@@ -903,6 +908,11 @@ impl Sandbox {
     /// Leave something in the fake browser's folder for downloads.
     pub fn add_download(&self, name: &str, bytes: &[u8]) {
         self.with_fake(|fake| fake.add_download(name, bytes));
+    }
+
+    /// Which screen of a fake computer is being recorded.
+    pub fn recorded_screen(&self) -> Option<ScreenOf> {
+        self.with_fake(Fake::recording).flatten()
     }
 
     /// The token for GitHub that each command on a fake computer got.

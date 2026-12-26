@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 use app::actions::nanos::open_conversation;
 use app::actions::{nano_choices, runs};
 use app::ai::RunFailure;
-use app::models::{ModelConnection, Nano, Provider, Run, RunStatus, Screenshot, Trigger, User};
-use app::services::sandbox::{Action, Button, Desktop, Sandbox};
+use app::models::{ModelConnection, Nano, Provider, Recording, Run, RunStatus, Screenshot, Trigger, User};
+use app::services::sandbox::{Action, Button, Desktop, Sandbox, ScreenOf};
 use app::testing::settle;
 use laravel::http::client::{self, Request};
 use laravel::testing::prelude::*;
@@ -268,6 +268,27 @@ async fn it_uses_its_desktop_by_what_it_sees(app: Application) -> laravel::Resul
         last.contains("isn't your last picture of the page") && last.contains("Say how far"),
         "{last}"
     );
+
+    Ok(())
+}
+
+#[laravel::test(app = with_list)]
+async fn a_model_that_sees_can_record_its_desktop(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(Provider::Anthropic, "claude-sees").await?;
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    sandbox.add_desktop(Desktop::Ready);
+    let (_http, asked) = model(|number, _| match number {
+        1 => calls(1, "record_screen", &json!({ "action": "start_desktop" })),
+        2 => calls(2, "record_screen", &json!({ "action": "stop" })),
+        _ => says("Done."),
+    });
+
+    runs::enqueue(&nano, &user, Trigger::Message, "Show me").await?;
+    settle(&nano).await?;
+
+    assert_eq!(Recording::query().first_or_fail().await?.screen, ScreenOf::Desktop);
+    // The model gets no picture of it...
+    assert_eq!(asked.lock().expect("lock").iter().map(pictures).sum::<usize>(), 0);
 
     Ok(())
 }

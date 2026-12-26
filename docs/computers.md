@@ -58,6 +58,19 @@ If a nano's model can look at pictures, it sees pages as you do. Then it can als
 
 Commands can't get to this browser. A script that needs one, with Playwright or `agent-browser` for example, has to start its own, which isn't signed in to anything.
 
+## Videos
+
+Ask a nano to show you on video that something works, such as a website it built, or to record a demo or short clips for a guide. It records its browser, or its [desktop](#a-desktop) for native apps, while it goes through it. The video is then in the chat, to play or download as an MP4. It's 1280 by 800 pixels and has no sound, and pauses in which the nano thinks are cut out.
+
+- A recording is five minutes long at most, and up to 23 MB. The newest 20 of each nano are kept, until you reset its computer.
+- It ends when you take control, when the nano signs in with a [saved login](keychain.md), and when the nano is done or waits for you. So nothing you or it type then is on a video.
+- Otherwise everything on that screen is on it, for everyone in the space.
+- To record its desktop, its model has to be able to look at pictures.
+
+This needs an image from December 2026 or later. With an older one, the nano says so. [Get a newer one](#keep-the-image-up-to-date).
+
+A video among a nano's files plays in its Computer panel too, up to 25 MB as MP4 or WebM.
+
 ## GitHub, GitLab and other tools
 
 With [a browser and internet access](#a-web-browser), a nano can work in your repositories. Git and the GitHub CLI are there, and it can install others, such as GitLab's.

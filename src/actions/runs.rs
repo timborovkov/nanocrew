@@ -887,6 +887,15 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
         () = progress.stopped() => None,
     };
 
+    // It may wait for hours now, or be over...
+    if let Err(error) = laravel::resolve::<Sandbox>()
+        .await?
+        .end_recording_of(&nano.sandbox, run.id)
+        .await
+    {
+        laravel::report(error);
+    }
+
     let worked = u64::try_from(started.elapsed().as_millis())?;
     Run::query()
         .filter(Run::id.eq(run.id))

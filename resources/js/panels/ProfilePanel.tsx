@@ -554,6 +554,7 @@ function DeleteNano({
                     <AlertDialogTitle>Delete {nano.name}?</AlertDialogTitle>
                     <AlertDialogDescription>
                         This deletes its chat, its pages, its computer’s files and its screenshots
+                        and videos
                         {isShared && ', for everyone in the space'}. You can’t undo it.
                     </AlertDialogDescription>
                 </AlertDialogHeader>

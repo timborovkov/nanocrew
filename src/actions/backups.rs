@@ -1515,6 +1515,11 @@ impl Contents {
                 .uploads
                 .extend(names(database, "SELECT path FROM shared_files WHERE path <> ''").await?);
         }
+        if has("recordings") {
+            contents
+                .uploads
+                .extend(names(database, "SELECT path FROM recordings").await?);
+        }
         if has("queued_messages") {
             let paths = "SELECT json_extract(file.value, '$.path') FROM queued_messages, json_each(files) AS file";
             contents.uploads.extend(names(database, paths).await?);

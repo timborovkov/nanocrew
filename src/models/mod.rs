@@ -29,6 +29,7 @@ mod phone_call;
 pub mod pin;
 pub mod push_subscription;
 pub mod queued_message;
+pub mod recording;
 mod registered_app;
 pub mod reply;
 pub mod routine;
@@ -86,6 +87,7 @@ pub use phone_call::{CallLink, CallSetting, CallStatus, PhoneCall, PhoneCallPoli
 pub use pin::Pin;
 pub use push_subscription::{PushKey, PushMessage, PushSubscription, PushSubscriptionPolicy};
 pub use queued_message::{Pause, QueuedMessage, QueuedMessagePolicy};
+pub use recording::Recording;
 pub use registered_app::{RegisteredApp, RegisteredAppPolicy};
 pub use reply::Reply;
 pub use routine::{OnBehalf, Routine, RoutinePolicy};

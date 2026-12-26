@@ -74,7 +74,7 @@ LABEL nanocrew.browser="1"
 
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
-        bzip2 ca-certificates chromium curl file fonts-crosextra-caladea \
+        bzip2 ca-certificates chromium curl ffmpeg file fonts-crosextra-caladea \
         fonts-crosextra-carlito fonts-dejavu-core fonts-inter fonts-lato fonts-liberation fonts-noto-cjk \
         fonts-noto-color-emoji fonts-noto-core fonts-open-sans fonts-roboto-unhinted g++ \
         git jq less libatomic1 libssl-dev make matchbox-window-manager nano openssh-client patch pkg-config \

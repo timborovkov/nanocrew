@@ -73,6 +73,7 @@ const TOOLS: Record<string, string> = {
     see_desktop: 'Look at its desktop',
     use_desktop: 'Use its desktop',
     take_screenshot: 'Take screenshots',
+    record_screen: 'Record videos of its screens',
     request_takeover: 'Ask you to use its browser',
     remember: 'Save to memory',
     correct_memory: 'Correct its memory',

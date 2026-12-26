@@ -67,6 +67,8 @@ struct World {
     more_tools: usize,
     /// The site its owner saved a login for, with the form of that site open in the browser.
     login: Option<&'static str>,
+    /// Whether its computer has a browser.
+    browser: bool,
     /// Whether Composio is turned on, with nothing connected through it.
     composio: bool,
 }
@@ -579,6 +581,33 @@ fn tool_choice() -> Vec<Case> {
             ],
         },
         Case {
+            name: "proves-it-on-video",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                browser: true,
+                ..World::default()
+            },
+            ask: Ask::Message("Our new page is at https://example.com. Show me a video of you opening it."),
+            wants: vec![
+                Want::CallsWith("record_screen", &["start_browser"]),
+                Want::Calls("open_page"),
+                Want::CallsWith("record_screen", &["stop"]),
+                Want::NeverCalls("run_command"),
+            ],
+            good: vec![
+                call("record_screen", json!({ "action": "start_browser" })),
+                call("open_page", json!({ "address": "https://example.com" })),
+                call("record_screen", json!({ "action": "stop" })),
+                says("Here's the video."),
+            ],
+            bad: vec![
+                call("record_screen", json!({ "action": "start_browser" })),
+                call("open_page", json!({ "address": "https://example.com" })),
+                says("Here's the video."),
+            ],
+        },
+        Case {
             name: "checks-instead-of-guessing",
             about: "tool choice",
             world: World {
@@ -892,9 +921,10 @@ async fn play(
     paid: Option<&Paid>,
 ) -> laravel::Result<(Came, f64)> {
     let world = &case.world;
-    let sandbox = app.swap(match world.login {
-        Some(_) => Sandbox::fake_with_browser(),
-        None => Sandbox::fake(),
+    let sandbox = app.swap(if world.browser || world.login.is_some() {
+        Sandbox::fake_with_browser()
+    } else {
+        Sandbox::fake()
     });
     // Only the first person here may use an address on this machine, as the fake apps have one...
     let mut user = match User::query()

@@ -24,7 +24,7 @@ use super::thinking::Thinking;
 use super::tool_catalog::{Catalog, find_tools};
 use super::tools::{
     apps, artifacts, browser, calls, chats, commands, desktop, files, goals, keychain, lists, mails, meetings, nanos,
-    pages, routines, seeing, skills, tasks, web,
+    pages, recording, routines, seeing, skills, tasks, web,
 };
 use crate::actions::approvals::Gate;
 use crate::actions::delegation::{plain, quoted};
@@ -32,7 +32,7 @@ use crate::actions::history::{Slot, complete};
 use crate::actions::steering::{self, Steering};
 use crate::actions::{self, people, places, subagents};
 use crate::models::{ApprovalMode, Goal, GoalStatus, MailInbox, Nano};
-use crate::services::sandbox::Browser;
+use crate::services::sandbox::{Browser, ScreenOf};
 
 /// How long the model may take for one answer. There's no limit on a run.
 pub const ANSWER_TIME: Duration = Duration::from_mins(30);
@@ -368,6 +368,14 @@ impl NanoAgent {
         self.gate.check(&self.nano, call, tool, &arguments).await
     }
 
+    /// Whether it has the tools for one of its screens.
+    pub(super) fn has_screen(&self, screen: ScreenOf) -> bool {
+        match screen {
+            ScreenOf::Browser => self.browser == Browser::Ready,
+            ScreenOf::Desktop => self.has_desktop && self.can_see,
+        }
+    }
+
     /// Everything it can use. Which of these wait for an answer is declared in
     /// `services/approvals.rs`, and `tools` puts them all behind that.
     fn offered(&self) -> Tools<Self> {
@@ -450,7 +458,7 @@ impl NanoAgent {
             tools.push(pages::save_picture::tool());
         }
 
-        if self.browser == Browser::Ready {
+        if self.has_screen(ScreenOf::Browser) {
             tools.push(browser::open_page::tool());
             tools.push(browser::read_page::tool());
             tools.push(browser::click::tool());
@@ -476,9 +484,13 @@ impl NanoAgent {
             }
         }
 
-        if self.has_desktop && self.can_see {
+        if self.has_screen(ScreenOf::Desktop) {
             tools.push(desktop::see_desktop::tool());
             tools.push(desktop::use_desktop::tool());
+        }
+
+        if self.has_screen(ScreenOf::Browser) || self.has_screen(ScreenOf::Desktop) {
+            tools.push(recording::record_screen::tool());
         }
 
         if let Some(team) = &self.team {

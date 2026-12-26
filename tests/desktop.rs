@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use app::config::services::SandboxConfig;
-use app::services::sandbox::{Act, Action, Button, Chord, Desktop, Sandbox, Screen, Sight, Target};
+use app::services::sandbox::{Act, Action, Button, Chord, Desktop, Sandbox, Screen, ScreenOf, Sight, Target};
 
 fn sandbox() -> (Sandbox, String) {
     let image = std::env::var("TEST_DESKTOP_IMAGE").unwrap_or_else(|_| "nanocrew-desktop".to_owned());
@@ -283,6 +283,31 @@ fn keep(name: &str, sight: &Sight) {
 
 fn chords(keys: &[&str]) -> Action {
     Action::Press(keys.iter().map(|key| Chord::parse(key).expect("a key")).collect())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the image with a desktop"]
+async fn a_desktop_is_recorded_from_the_start() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox();
+
+    // It opens for that, and nobody else has to have looked at it...
+    let worked: laravel::Result<_> = async {
+        sandbox.start(&name).await?;
+        sandbox.start_recording(&name, ScreenOf::Desktop, None).await?;
+        sandbox.see_desktop(&name).await?;
+        let clip = sandbox.stop_recording(&name, None).await?;
+        // Without one, there's nothing to end.
+        sandbox.end_recording(&name, ScreenOf::Desktop).await?;
+
+        Ok(clip)
+    }
+    .await;
+    sandbox.destroy(&name).await?;
+    let clip = worked?;
+
+    assert!(!clip.ended_early && clip.video.len() > 1000);
+
+    Ok(())
 }
 
 #[tokio::test]

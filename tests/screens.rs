@@ -307,6 +307,7 @@ async fn taking_control_marks_what_waits_and_starts_its_time_again(app: Applicat
     })
     .await?;
     let mut waited = Vec::new();
+    sandbox.start_recording(&nano.sandbox, ScreenOf::Desktop, None).await?;
 
     for control in [false, true] {
         let (mut socket, _page) = connection(control).await;
@@ -322,6 +323,8 @@ async fn taking_control_marks_what_waits_and_starts_its_time_again(app: Applicat
         let run = Run::find_or_fail(run.id).await?;
         assert_eq!(run.browser_taken, control);
         waited.push(run.waiting_since > Some(asked));
+        // What someone types is on no video, on either screen...
+        assert_eq!(sandbox.recorded_screen().is_none(), control);
     }
 
     assert_eq!(waited, [false, true]);

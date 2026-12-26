@@ -68,6 +68,7 @@ pub struct Fake {
     desktop_open: AtomicBool,
     done_on_desktop: Mutex<Vec<super::Action>>,
     tailnet: Mutex<Option<String>>,
+    recording: Mutex<Option<super::ScreenOf>>,
 }
 
 impl Fake {
@@ -575,6 +576,25 @@ impl Fake {
 
     pub fn lent(&self) -> Vec<(String, Vec<u8>)> {
         lock(&self.lent).clone()
+    }
+
+    pub fn record(&self, screen: Option<super::ScreenOf>) {
+        *lock(&self.recording) = screen;
+    }
+
+    pub fn recording(&self) -> Option<super::ScreenOf> {
+        *lock(&self.recording)
+    }
+
+    /// Ends it, and answers like the script does.
+    pub fn recorded(&self) -> Vec<u8> {
+        let going = if lock(&self.recording).take().is_some() {
+            "on"
+        } else {
+            "over"
+        };
+
+        [going.as_bytes(), b" 41.5\n\0\0\0\x18ftypisom\0\0\x02\0isomiso2 a video"].concat()
     }
 
     pub fn page(&self) -> Page {

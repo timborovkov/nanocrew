@@ -389,6 +389,14 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - When agent-browser is updated, run the tests in `tests/sandbox.rs` again.
 - An image without the label `nanocrew.apart` has none of that: commands there can read and move the browser, also while its owner was asked to use it. It keeps its sign-ins in `{name}-browser`, and `screens::show` lets nobody take control there before they were told (`EXPOSED`).
 
+### Videos of a screen
+
+- `record_screen` is the one tool for both screens. Its answer says which one it records and with which tools, and stays short.
+- Nothing that someone types with control, and nothing `sign_in` types, may be on a video. So both call `Sandbox::end_recording` first and stop if that fails. It asks the computer, never only `recordings`, which a restart empties.
+- A recording belongs to one run and ends when that run stops working, also when it waits (`end_recording_of`).
+- It runs as the screen's own user, and `record.py` closes the video by itself once `.recording/stop` is there. A signal to ffmpeg breaks it.
+- Videos are in `recordings`, with their files beside the uploads. They're for everyone in the space, like the live screen, and no model gets one.
+
 ### The keychain
 
 - A `SavedLogin` is one person's, never the space's. `keychain::usable` is the one place that says which ones a nano can use, and only for the person it works for.
