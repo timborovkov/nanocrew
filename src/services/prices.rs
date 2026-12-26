@@ -1,5 +1,5 @@
-//! What models cost, how much they can read and whether they can see pictures, from the public list at <https://models.dev>. Asking for
-//! it sends nothing about anyone.
+//! What models cost, how much they can read, whether they can see pictures and how much they can be told to think,
+//! from the public list at <https://models.dev>. Asking for it sends nothing about anyone.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -11,10 +11,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::ai::room::Limits;
 use crate::config::services::ModelList;
-use crate::models::{Provider, UsageRecord};
+use crate::models::{Effort, Provider, UsageRecord};
 
 const SOON: Duration = Duration::from_secs(3);
-const SAVED: &str = "model-prices-sight-and-limits";
+const SAVED: &str = "model-prices-sight-limits-and-effort";
 const FAILED: &str = "model-prices-failed";
 const SLOW: &str = "model-prices-slow";
 const PER: f64 = 1_000_000.0;
@@ -26,6 +26,8 @@ pub struct Prices {
     /// Whether each one takes pictures.
     sees: HashMap<String, HashMap<String, bool>>,
     limits: HashMap<String, HashMap<String, Limits>>,
+    /// How much each one can be told to think, for those that can.
+    efforts: HashMap<String, HashMap<String, Vec<Effort>>>,
 }
 
 /// As the list has them. What a model can read may be less than all but its answer.
@@ -81,6 +83,8 @@ struct ListedPrice {
     modalities: serde_json::Value,
     #[serde(default)]
     limit: serde_json::Value,
+    #[serde(default)]
+    reasoning_options: serde_json::Value,
 }
 
 /// The list if it's there already, for whoever can't wait for it.
@@ -161,6 +165,13 @@ async fn fetch() -> laravel::Result<Prices> {
             .filter_map(|(id, model)| Some((id.clone(), limits(&model.limit)?)));
         prices.limits.insert(name.to_owned(), limits.collect());
 
+        let efforts = provider
+            .models
+            .iter()
+            .map(|(id, model)| (id.clone(), efforts(&model.reasoning_options)))
+            .filter(|(_, efforts)| !efforts.is_empty());
+        prices.efforts.insert(name.to_owned(), efforts.collect());
+
         let costs = provider
             .models
             .into_iter()
@@ -170,6 +181,18 @@ async fn fetch() -> laravel::Result<Prices> {
     }
 
     Ok(prices)
+}
+
+/// The ones we know. Models can have more, such as `max`.
+fn efforts(listed: &serde_json::Value) -> Vec<Effort> {
+    let options = listed.as_array().into_iter().flatten();
+
+    options
+        .filter(|option| option["type"] == "effort")
+        .filter_map(|option| option["values"].as_array())
+        .flatten()
+        .filter_map(|value| Effort::deserialize(value).ok())
+        .collect()
 }
 
 fn limits(listed: &serde_json::Value) -> Option<Limits> {
@@ -243,6 +266,17 @@ impl Prices {
             .into_iter()
             .find_map(|name| models.get(name))
             .copied()
+    }
+
+    /// How much a model can be told to think. Empty if it can't, or if the list doesn't say.
+    pub fn efforts(&self, provider: Provider, model: &str) -> Vec<Effort> {
+        let models = listed_as(provider).and_then(|provider| self.efforts.get(provider));
+
+        [model, plain_name(model)]
+            .into_iter()
+            .find_map(|name| models?.get(name))
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// What an answer costs, in dollars.
