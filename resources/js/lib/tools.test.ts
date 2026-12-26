@@ -87,6 +87,7 @@ describe('describeTool', () => {
         const title = (tool: string) => describeTool({ ...use(tool, {}), private: true }).title;
 
         expect(title('request_takeover')).toBe('Ask for help in its browser');
+        expect(title('request_login')).toBe('Ask for a login');
         expect(title('run_command')).toBe('Run command');
     });
 

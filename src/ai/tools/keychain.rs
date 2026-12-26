@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use super::browser::{FormButton, browser, untrusted};
 use crate::actions::keychain;
 use crate::ai::NanoAgent;
+use crate::models::Run;
 use crate::services::sandbox::{Sandbox, Secret, SecretFilling};
 
 /// Which part of a login goes in a field.
@@ -47,6 +48,44 @@ pub async fn list_logins(agent: &NanoAgent, call: ToolContext) -> laravel::Resul
         .collect();
 
     Ok(json!({ "logins": listed }))
+}
+
+/// Ask your owner for a login for a site, if you have none there or it stopped working. They get a form in the chat, and
+/// can use it right away without setting anything up. What they enter goes to their keychain, and you never see the
+/// password. First open the page where the password goes. Then sign in with sign_in. For a captcha, a code, or a
+/// site without passwords, use request_takeover. Never ask for a password in the chat.
+#[ai::tool(sequential)]
+pub async fn request_login(
+    agent: &NanoAgent,
+    call: ToolContext,
+    /// The site the password is typed on: the start of that page's address, such as https://accounts.example.com.
+    #[validate(min_length = 1, max_length = 2000)]
+    site: String,
+) -> laravel::Result<Value> {
+    agent.check(&call, "request_login", json!({ "site": site })).await?;
+
+    let run = match agent.gate.run_id() {
+        Some(id) => Run::find(id).await?,
+        None => None,
+    };
+    let given = run.and_then(|run| run.given_login);
+    let logins = keychain::usable(&agent.nano, agent.gate.person()).await?;
+    let login = logins
+        .into_iter()
+        .find(|login| Some(login.id) == given && Some(&login.site) == keychain::read_site(&site).as_ref());
+
+    Ok(match login {
+        Some(login) => json!({
+            "login": login.id,
+            "site": login.site,
+            "username": login.username,
+            "note": "Your owner gave you this login. Read the page again and use sign_in, which needs no other yes now.",
+        }),
+        None => json!({
+            "note": "Your owner is done, and gave you no login. They may have signed in themselves, so read the page to \
+                     see where it is now.",
+        }),
+    })
 }
 
 /// Sign in on the open page with a login your owner saved, then read the page again. It types what you name and sends

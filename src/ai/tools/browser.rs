@@ -162,7 +162,7 @@ pub struct FormButton {
 
 /// Fill in several fields of the open page in one go, and press a button at the end if you say which. Much faster
 /// than one by one. It stops at the first field that doesn't work and never presses the button then. Use
-/// upload_file for files, sign_in for a login your owner saved if you have it, and leave other passwords and cards to
+/// upload_file for files, sign_in for a login your owner saved if you have it, or request_login to get one. Leave other secrets and cards to
 /// your owner, with request_takeover.
 #[ai::tool(sequential)]
 pub async fn fill_form(
@@ -271,8 +271,8 @@ pub async fn take_screenshot(agent: &NanoAgent, call: ToolContext, sandbox: Inje
     }))
 }
 
-/// Ask your owner to use your browser themselves, for something only they can do: signing in, a CAPTCHA,
-/// or a code from their phone. Open the right page first. They see it, do their part and hand it back.
+/// Ask your owner to use your browser themselves, for something only they can do: a CAPTCHA, a code
+/// from their phone, or signing in another way than with a password. For a password, use request_login. Open the right page first. They see it, do their part and hand it back.
 /// Never ask for a password or a code in the chat.
 #[ai::tool(sequential)]
 pub async fn request_takeover(

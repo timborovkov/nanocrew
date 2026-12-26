@@ -1,4 +1,4 @@
-import { wantsTakeover } from '@/lib/screen';
+import { needsHands } from '@/lib/screen';
 import type { Line } from '@/lib/activity';
 import { subagentStatus } from '@/lib/subagents';
 import type { Card, Chat, Draft, Entry, Said, ToolUse } from '@/lib/types';
@@ -165,7 +165,7 @@ export function ownCards(cards: Card[]): Card[] {
 
 /** What a chat needs its owner for. */
 export function cardStatus(cards: Card[]): string {
-    return cards.every(({ questions }) => wantsTakeover(questions)) ? 'Needs you' : 'Needs your OK';
+    return cards.every(({ questions }) => needsHands(questions)) ? 'Needs you' : 'Needs your OK';
 }
 
 /** The same for a nano's own chat, without a reply that may turn out to be nothing. */

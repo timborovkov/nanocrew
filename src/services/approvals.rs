@@ -6,6 +6,7 @@ use laravel::http::client::reqwest::Url;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::actions::keychain::read_site;
 use crate::actions::page_links;
 use crate::models::{ApprovalMode, Effect, Review, RuleKind, ToolRule, YesToList};
 use crate::services::api::Operation;
@@ -45,6 +46,8 @@ pub enum Reach {
     Manages,
     /// It hands the screen to the owner, so only they can say when it's done.
     HandsOver,
+    /// It asks the owner for a login for the site in this argument, which only they can give.
+    WantsLogin(&'static str),
     /// It types a login of its owner on the site in this argument. The login itself says whether they're asked.
     SignsIn(&'static str),
     /// It speaks to someone in its owner's name, who can't unhear it. So they say yes to each time.
@@ -62,7 +65,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 87] = [
+const TOOLS: [&str; 88] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -85,6 +88,7 @@ const TOOLS: [&str; 87] = [
     "upload_file",
     "list_logins",
     "sign_in",
+    "request_login",
     "use_tab",
     "list_files",
     "read_file",
@@ -259,6 +263,7 @@ impl Declared {
             // Which logins there are. What's secret never gets to a nano...
             "list_logins" => Self::LOOKS,
             "sign_in" => Self::new(Reach::SignsIn("site"), true),
+            "request_login" => Self::new(Reach::WantsLogin("site"), false),
             "request_takeover" => Self::new(Reach::HandsOver, false),
             "remember" | "correct_memory" => Self::new(Reach::Remembers, false),
             "forget_memory" => Self::new(Reach::Lasts(Lasting::Memory), false),
@@ -280,7 +285,7 @@ impl Declared {
 
     /// The tools that can leave the browser on another page, or change the one it's on. The owner
     /// can too, when they take over. So can `RUN_COMMANDS`, but only where those get to the browser.
-    pub const MOVE_THE_BROWSER: [&'static str; 13] = [
+    pub const MOVE_THE_BROWSER: [&'static str; 14] = [
         "open_page",
         "click",
         "type_text",
@@ -293,10 +298,17 @@ impl Declared {
         "upload_file",
         "sign_in",
         "use_tab",
+        // They may sign in there themselves instead...
+        "request_login",
         "request_takeover",
     ];
     /// The tools that run commands, or did in chats from before there were subagents.
     pub const RUN_COMMANDS: [&'static str; 3] = ["run_command", "use_desktop", "split_off"];
+
+    /// Whether the owner has something to do for a call, so there's more to it than a yes.
+    pub fn needs_their_hands(tool: &str) -> bool {
+        matches!(Self::of(tool).reach, Reach::HandsOver | Reach::WantsLogin(_))
+    }
 
     /// Whether a call uses something on the page that's open, so it means nothing on another one.
     pub fn uses_page(tool: &str) -> bool {
@@ -317,7 +329,9 @@ impl Declared {
     /// The site a call goes to, if it goes to one.
     pub fn site(self, arguments: &Value) -> Option<Site> {
         match self.reach {
-            Reach::Visits(argument) | Reach::SignsIn(argument) => arguments[argument].as_str().and_then(Site::of),
+            Reach::Visits(argument) | Reach::SignsIn(argument) | Reach::WantsLogin(argument) => {
+                arguments[argument].as_str().and_then(Site::of)
+            }
             _ => None,
         }
     }
@@ -335,6 +349,7 @@ impl Declared {
             | Reach::Lasts(_)
             | Reach::Manages
             | Reach::HandsOver
+            | Reach::WantsLogin(_)
             | Reach::SignsIn(_)
             | Reach::SpeaksFor
             | Reach::Unknown => None,
@@ -496,8 +511,11 @@ pub struct Rule {
     pub effect: Effect,
 }
 
-const IN_THEIR_HANDS: &str = "Someone was asked to use your browser, so its page stays as it is until they answer. Do what \
-    you can without it, or say that you're waiting.";
+const IN_THEIR_HANDS: &str = "Someone was asked to use your browser, or for a login there, so its page stays as it is until \
+    they answer. Do what you can without it, or say that you're waiting.";
+
+const NO_SIGN_INS: &str = "Your owner blocked signing in with saved logins, so there's no use in asking for one. If they have \
+    to sign in, use request_takeover.";
 
 const HELD_BACK: &str = "Your computer has no internet access and your owner chose Never ask, so nobody would see which \
     addresses you go to. That's why you can't read pages. If you need to, tell your owner that they can choose another \
@@ -517,7 +535,7 @@ pub struct Standing {
     pub connected: HashMap<String, Connected>,
     /// Where its owner opens Nanocrew.
     pub own_sites: HashSet<Site>,
-    /// Whether its owner was asked to use its browser and hasn't answered.
+    /// Whether its owner was asked to use its browser, or for a login there, and hasn't answered.
     pub awaits_takeover: bool,
     /// How many records everything that works on the same request has changed or deleted.
     pub changed: u64,
@@ -553,7 +571,9 @@ impl Standing {
     pub fn decide(&self, tool: &str, arguments: &Value) -> Verdict {
         let declared = Declared::of(tool);
         let site = match declared.reach {
-            Reach::Visits(argument) | Reach::SignsIn(argument) => Some(arguments[argument].as_str().and_then(Site::of)),
+            Reach::Visits(argument) | Reach::SignsIn(argument) | Reach::WantsLogin(argument) => {
+                Some(arguments[argument].as_str().and_then(Site::of))
+            }
             _ => None,
         };
         // Anyone may read a shared page, wherever it is...
@@ -598,6 +618,19 @@ impl Standing {
             return Verdict::Refuse(IN_THEIR_HANDS.into());
         }
 
+        if let Reach::WantsLogin(argument) = declared.reach {
+            // Nothing could be typed there anyway...
+            if self.has(RuleKind::Tool, "sign_in", Effect::Block) {
+                return Verdict::Refuse(NO_SIGN_INS.into());
+            }
+
+            if !matches!(site, Some(Some(_))) || arguments[argument].as_str().and_then(read_site).is_none() {
+                return Verdict::Refuse(
+                    "That isn't the start of a full web address, such as https://example.com.".into(),
+                );
+            }
+        }
+
         let login = match declared.reach {
             Reach::SignsIn(argument) => match self.login_for(&arguments["login"], &arguments[argument]) {
                 Some(login) => Some(login),
@@ -608,7 +641,7 @@ impl Standing {
         let site = site.flatten();
 
         match (declared.reach, self.mode) {
-            (Reach::Unknown | Reach::HandsOver | Reach::SpeaksFor, _) => Verdict::Ask,
+            (Reach::Unknown | Reach::HandsOver | Reach::WantsLogin(_) | Reach::SpeaksFor, _) => Verdict::Ask,
             // The mark would end with this run, and the other nano would trust what was planted...
             (Reach::Manages, _) if self.outside => Verdict::Ask,
             // Nobody has looked at what it does now, so nothing its owner said before covers it...
@@ -1209,6 +1242,41 @@ mod tests {
             waits.decide("open_page", &open("https://example.com")),
             Verdict::Refuse(_)
         ));
+    }
+
+    #[test]
+    fn only_the_owner_can_give_a_login_and_only_for_a_site_that_makes_sense() {
+        let wanted = |site: &str| json!({ "site": site });
+
+        for mode in MODES {
+            let decided = standing(mode, false, Vec::new());
+            assert_eq!(
+                decided.decide("request_login", &wanted("https://example.com")),
+                Verdict::Ask
+            );
+
+            for site in ["example.com", "", "file:///etc/passwd", "https://ada:tea@example.com"] {
+                let decided = decided.decide("request_login", &wanted(site));
+                assert!(matches!(decided, Verdict::Refuse(_)), "{site}");
+            }
+
+            for (kind, value) in [
+                (RuleKind::Tool, "request_login"),
+                (RuleKind::Tool, "sign_in"),
+                (RuleKind::Site, "example.com"),
+            ] {
+                let decided = standing(mode, false, vec![rule(kind, value, Effect::Block)]);
+                let decided = decided.decide("request_login", &wanted("https://example.com"));
+                assert!(matches!(decided, Verdict::Refuse(_)), "{value}");
+            }
+
+            let ours = Standing {
+                own_sites: HashSet::from([Site::of("https://crew.example").expect("a site")]),
+                ..standing(mode, false, Vec::new())
+            };
+            let decided = ours.decide("request_login", &wanted("https://crew.example"));
+            assert!(matches!(decided, Verdict::Refuse(_)));
+        }
     }
 
     #[test]
