@@ -1212,7 +1212,7 @@ impl Docker {
     }
 
     /// Run a nano's command. One that's part of a run goes on in the background when it takes longer than
-    /// `wait`. Any other is ended then.
+    /// `wait`. Any other is ended then. `options` go to `docker exec`.
     pub async fn execute(
         &self,
         name: &str,
@@ -1220,6 +1220,7 @@ impl Docker {
         run_id: Option<u64>,
         wait: Option<Duration>,
         github: Option<&str>,
+        options: &[&str],
     ) -> laravel::Result<CommandOutput> {
         let limit = wait.unwrap_or(Duration::from_secs(self.config.command_timeout));
         let script = with_umask(RUN_COMMAND);
@@ -1234,7 +1235,7 @@ impl Docker {
             Some(_) => (&["--interactive"], &["github"]),
             None => (&[], &[]),
         };
-        let arguments = [&["exec"], reads, marked, &command, signed_in].concat();
+        let arguments = [&["exec"], reads, marked, options, &command, signed_in].concat();
         let input = github.map(|token| Input::Whole(Box::pin(Cursor::new(format!("{token}\n").into_bytes()))));
         let process = self
             .start(name, &arguments, input, Some(limit), Some(MAX_OUTPUT_BYTES))

@@ -26,6 +26,13 @@ const asked = (tool: string, reason: string | null = null): Question => ({
 describe('question', () => {
     test('names what is asked, and how many', () => {
         expect(question([asked('run_command')])).toBe('Run this command?');
+
+        const shown = {
+            ...asked('run_command'),
+            arguments: { command: 'npm start', on_desktop: true },
+        };
+        expect(question([shown])).toBe('Run this command on its desktop?');
+        expect(question([shown, asked('run_command')])).toBe('Run these 2 commands?');
         expect(question([asked('open_page')])).toBe('Open this page?');
         expect(question([asked('made_up')])).toBe('Allow this?');
         expect(question([asked('remember')])).toBe('Allow this change to memory?');

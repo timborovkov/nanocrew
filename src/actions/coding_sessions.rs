@@ -18,7 +18,7 @@ use crate::models::{
 };
 use crate::services::feed::Feed;
 use crate::services::runner::Runner;
-use crate::services::sandbox::{CommandOutput, Halt, Sandbox, quote};
+use crate::services::sandbox::{CommandOutput, Halt, Sandbox, With, quote};
 
 const LONGEST: Duration = Duration::from_hours(6);
 /// How many may work at once for one person.
@@ -399,12 +399,15 @@ async fn begin(
     let command = work(workplace, &session, is_new, task);
     // Anything that takes no time went wrong...
     let begun = sandbox
-        .run_signed_in(
+        .run_with(
             &computer.sandbox,
             &command,
             Some(session.mark),
             Some(Duration::from_secs(2)),
-            token.as_deref(),
+            With {
+                github: token.as_deref(),
+                ..With::default()
+            },
         )
         .await;
 
