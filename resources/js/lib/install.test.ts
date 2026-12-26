@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 
-import { isOnlyHere, mayHavePasskeys, wayFor } from '@/lib/install';
+import { fakeBrowser } from '@/lib/browser.fake';
+import { isInstalled, isOnlyHere, mayHavePasskeys, wayFor } from '@/lib/install';
 import type { Way } from '@/lib/install';
 
 const IPHONE =
@@ -110,5 +111,18 @@ test('the pictures in the manifest are as Chrome wants them', async () => {
         expect(`${width}x${height}`).toBe(sizes);
         expect(Math.min(width, height)).toBeGreaterThanOrEqual(320);
         expect(Math.max(width, height) / Math.min(width, height)).toBeLessThanOrEqual(2.3);
+    }
+});
+
+test('the app is installed in a window of its own, with or without the bar of the system', () => {
+    for (const [media, installed] of [
+        [['standalone'], true],
+        [['window-controls-overlay'], true],
+        [[], false],
+    ] as const) {
+        const browser = fakeBrowser({ media: [...media] });
+
+        expect(isInstalled()).toBe(installed);
+        browser.close();
     }
 });
