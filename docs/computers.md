@@ -133,7 +133,7 @@ Resetting a computer, in its panel, deletes all of it.
 
 ## If you have an older image
 
-`nanocrew-desktop` replaces the images `nanocrew-computer` and `nanocrew-browser`, which are no longer updated. If `SANDBOX_IMAGE` names one of those, take it out of `.env`.
+`nanocrew-desktop` replaces the images `nanocrew-computer` and `nanocrew-browser`, which can no longer be downloaded. If `SANDBOX_IMAGE` names one of those, take it out of `.env`.
 
 An image from before commands and browser were kept apart lets programs on the computer see and use the browser, also while you type. Nanocrew tells you so before you take control. To move, [use the published image](#keep-the-image-up-to-date) without a digest, or build yours again.
 
