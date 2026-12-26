@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import type { RefObject } from 'react';
 
 import Composer from '@/components/chat/Composer';
+import FilePanel from '@/components/chat/FilePanel';
 import MessageQueue from '@/components/chat/MessageQueue';
 import GroupConversation from '@/components/groups/GroupConversation';
 import GroupHeader from '@/components/groups/GroupHeader';
@@ -15,8 +16,15 @@ import { goesTo, isBusy } from '@/lib/groups';
 import { answerWith, useMessage, useOpenChat } from '@/lib/message';
 import type { Answered } from '@/lib/replies';
 import { useWatching } from '@/lib/watching';
-import { useSubagent } from '@/lib/subagent-panel';
-import type { Group, GroupChat, OpenedSubagent, Service, SharedProps } from '@/lib/types';
+import { useBeside } from '@/lib/use-beside';
+import type {
+    Group,
+    GroupChat,
+    OpenedFile,
+    OpenedSubagent,
+    Service,
+    SharedProps,
+} from '@/lib/types';
 
 interface Props {
     group: Group;
@@ -24,17 +32,20 @@ interface Props {
     services: Service[];
     /** The one that's open beside the chat. */
     subagent: OpenedSubagent | null;
+    /** The file that's open there. */
+    openedFile: OpenedFile | null;
 }
 
-export default function Show({ group, groupChat: chat, services, subagent }: Props) {
+export default function Show(props: Props) {
+    const { group, groupChat: chat, services, subagent, openedFile } = props;
     const [settingsOpen, setSettingsOpen] = useState(false);
     useWatching(`/groups/${group.id}`);
-    const closeSubagent = useSubagent(subagent);
+    const closeBeside = useBeside(Boolean(subagent ?? openedFile));
     const nano = chat.members.find(({ id }) => id === subagent?.nano_id);
-    const showsSettings = settingsOpen && !subagent;
+    const showsSettings = settingsOpen && !subagent && !openedFile;
 
     function toggleSettings() {
-        closeSubagent();
+        closeBeside();
         setSettingsOpen(!showsSettings);
     }
 
@@ -55,7 +66,15 @@ export default function Show({ group, groupChat: chat, services, subagent }: Pro
                     subagent={subagent}
                     nano={nano}
                     services={services}
-                    onClose={closeSubagent}
+                    onClose={closeBeside}
+                />
+            )}
+            {openedFile?.href && (
+                <FilePanel
+                    key={openedFile.href}
+                    file={openedFile}
+                    href={openedFile.href}
+                    onClose={closeBeside}
                 />
             )}
             {showsSettings && (

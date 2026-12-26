@@ -57,21 +57,6 @@ function aboutThem(use: ToolUse, subagents: Subagent[]): Subagent[] {
     }
 }
 
-/** The address of the chat that's open, with this one beside it. Without one, only the chat. */
-export function subagentAddress(url: string, id?: number): string {
-    const chat = url.split(/[?#]/)[0] ?? '';
-
-    return id === undefined ? chat : `${chat}?subagent=${id}`;
-}
-
-/** Only the panel's part of the page loads, and the chat stays where it is. It takes the place of an artifact. */
-export const BESIDE = {
-    only: ['subagent', 'artifact', 'views'],
-    async: true,
-    preserveScroll: true,
-    preserveState: true,
-};
-
 /** What it was told and did, without the task it began with, which the panel shows by itself. */
 export function stepsOf(entries: Entry[], task: string): Entry[] {
     const [first, ...others] = entries;
