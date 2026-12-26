@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { hasMany, listCrew, nameOf, withPin } from '@/lib/crew';
+import { hasMany, listCrew, nameOf, placeBehind, withPin, withPlace } from '@/lib/crew';
 import type { Crew } from '@/lib/crew';
 import type { Archived, ListedGroup, Member } from '@/lib/types';
 
@@ -43,7 +43,7 @@ const home: Crew = {
 };
 const names = (query: string, crew: Crew = home) => listCrew(crew, query).chats.map(nameOf);
 
-test('what is pinned comes first, in the order it was pinned', () => {
+test('what is pinned comes first, in its order', () => {
     expect(names('')).toEqual(['Gift box', 'Zoë', 'Scout', 'Ledger', 'Taxes']);
     expect(listCrew(home, ' ').archived).toEqual([old]);
 });
@@ -74,6 +74,28 @@ test('a new pin goes behind the others, and only for that chat', () => {
 
     const without = { ...home, ...withPin(pinned, first, false) };
     expect(names('', without)).toEqual(names(''));
+});
+
+test('a pin moves behind another one or first, and nothing else does', () => {
+    const [group, nano, unpinned] = listCrew(home, '').chats.map(({ path }) => path);
+
+    if (!group || !nano || !unpinned) {
+        throw new Error('There are too few chats.');
+    }
+
+    const move = (path: string, after: string | null) =>
+        names('', { ...home, ...withPlace(home, path, after) });
+
+    expect(move(nano, null)).toEqual(['Zoë', 'Gift box', 'Scout', 'Ledger', 'Taxes']);
+    expect(move(group, nano)).toEqual(['Zoë', 'Gift box', 'Scout', 'Ledger', 'Taxes']);
+    expect(move(unpinned, null)).toEqual(names(''));
+    expect(move(group, unpinned)).toEqual(names(''));
+});
+
+test('the server hears what a pin goes behind', () => {
+    expect(placeBehind('/nanos/3')).toEqual({ after_nano: 3 });
+    expect(placeBehind('/groups/3')).toEqual({ after_group: 3 });
+    expect(placeBehind(null)).toEqual({});
 });
 
 test('a few chats need no search, and archived ones count', () => {

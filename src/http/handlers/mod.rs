@@ -65,6 +65,7 @@ pub mod passkeys;
 pub mod passwords;
 pub mod pauses;
 pub mod phone_calls;
+pub mod pin_places;
 pub mod pins;
 pub mod place_computers;
 pub mod place_files;
