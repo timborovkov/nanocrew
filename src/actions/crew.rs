@@ -135,6 +135,7 @@ pub async fn load(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
                 WHERE messages.conversation_id = nanos.conversation_id
                     AND json_extract(messages.meta, '$.quiet') IS NULL
                     AND messages.role IN ('user', 'assistant')
+                    AND NOT (messages.role = 'user' AND json_extract(messages.meta, '$.trigger') IS 'learning')
                     AND TRIM(messages.content, ' .*_`~#>' || char(10)) NOT IN ('', 'NO_RESPONSE')
                 ORDER BY messages.id DESC LIMIT 1
             ) FROM nanos WHERE nanos.space_id = {space_id}

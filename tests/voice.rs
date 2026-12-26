@@ -500,7 +500,8 @@ async fn openrouter_says_which_models_can_listen(_app: Application) -> laravel::
         groups[0].models,
         [ListedModel {
             id: "openai/gpt-transcribe".to_owned(),
-            name: "GPT Transcribe".to_owned()
+            name: "GPT Transcribe".to_owned(),
+            ..ListedModel::default()
         }]
     );
 

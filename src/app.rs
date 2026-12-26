@@ -13,7 +13,7 @@ use crate::actions::devices;
 use crate::actions::mail;
 use crate::actions::telegram::{inbox, outbox};
 use crate::actions::{
-    awaited_commands, backup_schedules, bringing, github_deliveries, goals, lists, meetings, members, nanos,
+    awaited_commands, backup_schedules, bringing, github_deliveries, goals, learning, lists, meetings, members, nanos,
     phone_calls, places, push, routine_runs, spending, subagents, tasks, uploads, usage,
 };
 use crate::config::services::{Proxies, RailwayConfig, TrustedProxies};
@@ -69,6 +69,10 @@ pub fn configure() -> ApplicationBuilder {
                 .every(15.seconds(), routine_runs::start_due)
                 .name("start-due-routines")
                 .immediately()
+                .when(|host| host.is_server());
+            ticks
+                .every(1.minute(), learning::look_back_due)
+                .name("look-back-at-chats")
                 .when(|host| host.is_server());
             ticks
                 .every(15.seconds(), goals::go_on_due)

@@ -322,6 +322,7 @@ const LIVE_PROPS = [
     'lists',
     'skills',
     'starters',
+    'nanosLearn',
     'telegramBot',
     'telegramAccount',
     'mailbox',

@@ -22,15 +22,16 @@ use crate::actions::routine_runs;
 use crate::actions::spaces;
 use crate::actions::steering::{self, Steering};
 use crate::actions::transcripts::{Draft, Transcript};
+use crate::actions::tries::{Next, Tries, With};
 use crate::actions::waiting::{self, Step};
 use crate::actions::{
-    awaited_commands, call_settings, computers, connections, delegation, goals, groups, meeting_settings,
+    awaited_commands, call_settings, computers, connections, delegation, goals, groups, learning, meeting_settings,
     message_queue, people, subagents, tailnets, unread_tools, uploads, web_search,
 };
 use crate::ai::memory::Shown;
 use crate::ai::nano_agent::ANSWER_TIME;
-use crate::ai::page_pictures::PagePictures;
 use crate::ai::repeats::Repeats;
+use crate::ai::room::TooLong;
 use crate::ai::summary::Summarizer;
 use crate::ai::thinking::Thinking;
 use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure, Team};
@@ -44,9 +45,22 @@ const DRAFT_INTERVAL: Duration = Duration::from_millis(60);
 
 const INTERRUPTED: &str = "The server restarted while you were working. Check what you had finished, then carry on.";
 
+/// What a nano hears when its answer ended in the middle, because the connection to its model did.
+const BROKE_OFF: &str = "Your last answer broke off before you were finished, and only its beginning arrived. Carry on \
+    from there. If it was a message to someone, write all of it again.";
+
 /// What a nano hears once its model turned the pictures of pages down.
 const NO_PICTURES: &str = "Your model can't take the pictures of the pages you just read. Carry on with their text, \
     and say so if something you need is only in a picture.";
+
+/// What people read in the chat instead of a note that has a nano go on.
+pub fn why_it_went_on(note: &str) -> &'static str {
+    match note {
+        BROKE_OFF => "The connection to its model broke off, so it went on from there.",
+        NO_PICTURES => "Its model can’t take pictures of these pages, so it went on with their text.",
+        _ => "The server restarted, so it picked up where it left off.",
+    }
+}
 
 /// What a nano hears when a routine's question has waited too long.
 const NOBODY_ANSWERED: &str = "Nobody answered within 30 minutes, so this wasn't done. Don't ask again now. Say in \
@@ -67,12 +81,16 @@ const CUT_OFF_AT_LIMIT: &str = "Its answer was cut off before it was finished. W
 const BLOCKED_TO_THE_LIMIT: &str = "Most of what it tried wasn't allowed, so it got stuck. Your rules are in Settings, under Approvals. Write “go on” to let it carry on.";
 
 /// What a run did and thought since it started or its owner last answered.
-struct SoFar {
+pub struct SoFar {
     thinking: Thinking,
     repeats: Repeats,
     /// When the model was last asked.
     asked: Option<Instant>,
     steps: usize,
+    /// How many of them the model got to the end of.
+    pub(super) finished: usize,
+    /// Whether the last answer broke off, and what there is of it was saved.
+    broke_off: bool,
     calls: usize,
     refused: usize,
     began: Instant,
@@ -510,11 +528,13 @@ pub async fn unfinished(nano_ids: Vec<u64>) -> laravel::Result<Vec<Run>> {
         .await
 }
 
-/// The nano's latest run in one conversation, leaving out messages that joined an earlier one.
+/// The nano's latest run in one conversation, leaving out messages that joined an earlier one, and when it only
+/// looked back.
 pub async fn latest(nano: &Nano, chat: ChatId) -> laravel::Result<Option<Run>> {
     let runs = Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::status.ne(RunStatus::Steered))
+        .filter(Run::trigger.ne(Trigger::Learning))
         // One that waited for an answer may have ended after newer ones...
         .order_by(Run::updated_at.desc())
         .order_by(Run::id.desc());
@@ -583,7 +603,7 @@ pub async fn record_stop(nano: &Nano, person: Person, spared: Option<&str>) -> l
                 RunStatus::Waiting => asks_for_owner(run),
                 _ => matches!(
                     run.trigger,
-                    Trigger::Answer | Trigger::Report | Trigger::Goal | Trigger::Command
+                    Trigger::Answer | Trigger::Report | Trigger::Goal | Trigger::Command | Trigger::Learning
                 ),
             })
             .map(|run| run.chain);
@@ -702,6 +722,11 @@ pub async fn recover(mut run: Run, retry: bool) -> laravel::Result<()> {
         .await;
     }
 
+    // Nobody waits for it, and the next look back covers the same...
+    if run.trigger == Trigger::Learning && run.waiting_since.is_none() {
+        return finish(&run, &nano, RunStatus::Stopped, Ending::default()).await;
+    }
+
     if retry {
         return update!(run {
             status: RunStatus::Queued
@@ -799,6 +824,8 @@ async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> 
             routine_runs::settle_down(run, nano).await?;
         }
 
+        learning::settle_down(run, nano).await?;
+
         let (news, next) = goals::run_ended(run, nano, status, &ending).await?;
         aftermath.add(next);
 
@@ -840,6 +867,9 @@ pub async fn interrupt_commands(sandbox: &str, run_ids: &[u64], is_alone: bool, 
 
 /// Get a nano going on what's in its queue. Not in a transaction, because it can't see that yet.
 pub async fn start(nano: &Nano) -> laravel::Result<()> {
+    // In a task of its own, because ending a run goes deep, and so may whatever called this...
+    task::spawn(learning::make_way(nano.clone())).await??;
+
     let runner = laravel::resolve::<Runner>().await?;
 
     laravel::resolve::<Feed>().await?.changed(nano);
@@ -920,7 +950,11 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
             finish(&run, &nano, RunStatus::Failed, ending).await?;
         }
         None => {
-            progress.end_commands().await;
+            // It runs none, and what the nano left going there isn't its own...
+            if run.trigger != Trigger::Learning {
+                progress.end_commands().await;
+            }
+
             finish(&run, &nano, RunStatus::Stopped, Ending::default()).await?;
         }
     }
@@ -954,17 +988,19 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         return Ok(Outcome::Finished(String::new()));
     }
 
-    // Chosen once, so changing a model or key never disturbs a run that already started...
-    let model = Arc::new(ChosenModel::of(&nano, &*run).await?);
+    // Chosen once, so changing a model or key never disturbs a run that already started. Only when it doesn't
+    // answer, the run goes on with the one its person picked for that...
+    let mut tries = Tries::default();
+    let model = tries.first_model(&nano, run).await?;
     let browser = laravel::resolve::<Sandbox>().await?.browser().await;
     let (approved, reviewed) = (run.approved, run.review.take());
     let (shown, thinking, gate) = (Shown::default(), Thinking::default(), Gate::of(run));
     let has_desktop = !is_subagents && computers::has_desktop(&nano).await?;
-    let can_see = (has_desktop || browser == Browser::Ready) && !is_subagents && model.can_see().await?;
+    let has_screen = (has_desktop || browser == Browser::Ready) && !is_subagents;
     let sandbox = laravel::resolve::<Sandbox>().await?;
     let on_tailnet = tailnets::is_connected(&nano, &sandbox).await?;
     let repeats = Repeats::default();
-    let summarizer = Arc::new(Summarizer::new(Arc::clone(&model), nano.clone(), run.id));
+    let summarizer = Arc::new(Summarizer::new(Arc::clone(&model), nano.clone(), run.id).await?);
     let gate = if is_subagents { gate.apart() } else { gate };
 
     // An answer counts once. If this stops partway, asking again beats running something twice...
@@ -989,7 +1025,12 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
 
     let asked_about = reviewed.iter().flat_map(|items| items.iter());
     let asked_about = asked_about.filter_map(|item| Some((item.tool.clone(), item.version.clone()?)));
-    let connections = Connections::of(&nano, &gate, &asked_about.collect()).await?;
+    let learns = run.trigger == Trigger::Learning;
+    let connections = if learns {
+        Connections::default()
+    } else {
+        Connections::of(&nano, &gate, &asked_about.collect()).await?
+    };
 
     // Nothing for a subagent, whose work isn't about a message there...
     groups::hear(run, &nano).await?;
@@ -999,7 +1040,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let working_for = working_for(&nano, run, &transcript).await?;
 
     let earlier = history::Slot::default();
-    let pictures = PagePictures::for_model(Arc::clone(&model));
+    let mut with = With::new(model, has_screen).await?;
     let team = Team::of(&nano, run).await?;
     let goal = goals::begins(run).await?;
     let in_routine = routine_runs::is_behind(run).await?;
@@ -1010,14 +1051,14 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         Some(inbox) => Some((inbox.clone(), others::address(&inbox, &nano).await?)),
         None => None,
     };
-    let agent = || {
+    let agent = |with: &With| {
         NanoAgent::new(nano.clone(), gate.clone(), browser)
             .connected_to(connections.clone())
-            .cached_by(model.caching())
+            .cached_by(with.model.caching())
             .taking_in(steering(run, progress))
-            .seeing(pictures.clone())
+            .seeing(with.pictures.clone())
             .continuing(shown.clone(), thinking.clone(), repeats.clone())
-            .that_sees(can_see)
+            .that_sees(with.can_see)
             .with_desktop(has_desktop)
             .on_tailnet(on_tailnet)
             .summed_up_by(Arc::clone(&summarizer))
@@ -1026,14 +1067,15 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .working_for(working_for.clone())
             .as_subagent(is_subagents)
             .keeping_at(goal.clone())
+            .looking_back(learns)
             .searching(can_search)
             .joining_meetings(joins_meetings)
             .calling_people(calls_people)
             .getting_mail(mail.clone())
     };
-    let tools = agent().tools();
-    let begin = || {
-        agent()
+    let tools = agent(&with).tools();
+    let begin = |with: &With| {
+        agent(with)
             .for_user((PARTICIPANT, nano.id))
             .resume(nano.conversation_id.clone())
     };
@@ -1064,14 +1106,14 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             approvals::resolve(&nano, approved, reviewed, &pending, &gate, moved, offers).await?
         };
 
-        begin().approvals(decisions).meta(meta(run, run.trigger))
+        begin(&with).approvals(decisions).meta(meta(run, run.trigger))
     } else {
         transcript.settle_interrupted_calls(&nano).await?;
 
         if run.prompt_saved || deliveries::recognise(&nano, run).await? {
-            begin().prompt(INTERRUPTED).meta(meta(run, Trigger::Recovery))
+            begin(&with).prompt(INTERRUPTED).meta(meta(run, Trigger::Recovery))
         } else {
-            on_heap(|| deliver(begin(), run, &nano, progress, true)).await?
+            on_heap(|| deliver(begin(&with), run, &nano, progress, true)).await?
         }
     };
 
@@ -1080,6 +1122,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         repeats: repeats.clone(),
         asked: None,
         steps: 0,
+        finished: 0,
+        broke_off: false,
         calls: 0,
         refused: 0,
         began: Instant::now(),
@@ -1100,10 +1144,10 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         prompt = prompt.max_conversation_messages(latest);
 
         match follow(
-            model.apply(prompt, &nano, Purpose::Work),
+            with.model.apply(prompt, &nano, Purpose::Work),
             run,
             &nano,
-            &model,
+            &with.model,
             &gate,
             progress,
             &mut so_far,
@@ -1112,25 +1156,32 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         {
             // Whatever went wrong on the last turn, the work before it is there to go on from...
             Err(error) if repeats.is_over() => {
-                laravel::report(model.explain(error));
+                laravel::report(with.model.explain(error));
 
                 return Ok(so_far.reached_limit(String::new(), Some(NO_ANSWER_AT_LIMIT)));
             }
+            // It goes on from what's saved, with less of it...
+            Err(error) if tries.may_shorten(&error, &so_far) => {
+                laravel::report(with.model.explain(error));
+                summarizer.was_too_long(tries.too_long).await?;
+                prompt = again(agent(&with), run, &nano, &mut so_far).await?;
+                continue;
+            }
             // They were only ever in the request, so the run goes on from what it has...
-            Err(error) if RunFailure::may_be_its_contents(&error) && pictures.give_up() => {
+            Err(error) if RunFailure::may_be_its_contents(&error) && with.pictures.give_up() => {
                 if RunFailure::may_be_an_image(&error) {
-                    model.cannot_see().await?;
+                    with.model.cannot_see().await?;
                 }
 
                 laravel::report(error);
                 Transcript::load(&nano).await?.settle_interrupted_calls(&nano).await?;
-                prompt = begin().prompt(NO_PICTURES).meta(meta(run, Trigger::Recovery));
+                prompt = begin(&with).prompt(NO_PICTURES).meta(meta(run, Trigger::Recovery));
                 continue;
             }
             // Read from the provider's own error, before that's turned into words for the owner...
             Err(error) if RunFailure::may_be_an_image(&error) && computers::has_shown(&nano, run.id).await? => {
                 laravel::report(error);
-                model.cannot_see().await?;
+                with.model.cannot_see().await?;
 
                 return Err(RunFailure::cannot_see().into());
             }
@@ -1144,7 +1195,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
 
                 laravel::report(error);
                 deliveries::take_back(&nano, run).await?;
-                prompt = deliver(begin(), run, &nano, progress, false).await?;
+                prompt = deliver(begin(&with), run, &nano, progress, false).await?;
                 continue;
             }
             Err(error) if so_far.asked.is_some_and(|asked| asked.elapsed() >= ANSWER_TIME) => {
@@ -1152,7 +1203,33 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
 
                 return Err(RunFailure::out_of_time().into());
             }
-            Err(error) => return Err(model.explain(error)),
+            Err(error) => {
+                let wait = RunFailure::asked_to_wait(&error);
+                let error = match TooLong::read(&error) {
+                    Some(_) => RunFailure::too_long().into(),
+                    None => with.model.explain(error),
+                };
+
+                // Nobody waits for a run that's stopped meanwhile, because all of this ends then...
+                match tries.after(&error, wait, &so_far) {
+                    Next::Again(pause) => {
+                        laravel::report(error);
+                        tokio::time::sleep(pause).await;
+                    }
+                    Next::Backup => {
+                        let Some(backup) = tries.backup(&with.model, run).await? else {
+                            return Err(error);
+                        };
+                        laravel::report(error);
+                        summarizer.go_on_with(Arc::clone(&backup)).await?;
+                        with = With::new(backup, has_screen).await?;
+                    }
+                    Next::GiveUp => return Err(error),
+                }
+
+                prompt = again(agent(&with), run, &nano, &mut so_far).await?;
+                continue;
+            }
             Ok(Outcome::NeedsApproval) => {}
             Ok(outcome) => return Ok(outcome),
         }
@@ -1177,8 +1254,29 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             }
         };
 
-        prompt = begin().approvals(decisions).meta(meta(run, run.trigger));
+        prompt = begin(&with).approvals(decisions).meta(meta(run, run.trigger));
     }
+}
+
+/// Have a nano go on from what's saved, after its model didn't answer. Nobody says anything, unless its last
+/// answer broke off.
+async fn again(
+    agent: NanoAgent,
+    run: &Run,
+    nano: &Nano,
+    so_far: &mut SoFar,
+) -> laravel::Result<PendingPrompt<NanoAgent>> {
+    Transcript::load(nano).await?.settle_interrupted_calls(nano).await?;
+
+    let agent = agent
+        .with_messages(Vec::new())
+        .conversation(Some(nano.conversation_id.clone()), (PARTICIPANT, nano.id));
+
+    Ok(if std::mem::take(&mut so_far.broke_off) {
+        agent.prompt(BROKE_OFF).meta(meta(run, Trigger::Recovery))
+    } else {
+        agent.meta(meta(run, run.trigger))
+    })
 }
 
 /// The name of a run's person, if a nano has to tell them apart from others.
@@ -1296,7 +1394,7 @@ async fn follow(
                 so_far.refused += usize::from(result.denied);
 
                 // The nano keeps seeing what a routine's run came to, long after its calls are gone...
-                if run.trigger == Trigger::Routine && !result.denied && Declared::of(&result.name).brings_outside {
+                if run.trigger == Trigger::Routine && Declared::showed_outside(&result) {
                     gate.saw_outside().await?;
                 }
 
@@ -1309,6 +1407,7 @@ async fn follow(
 
                 if let Err(failure) = model.check_finished(&step) {
                     deliveries::mark_cut_short(nano).await?;
+                    so_far.broke_off = true;
 
                     if so_far.repeats.is_over() && !step.text.trim().is_empty() {
                         laravel::report(failure);
@@ -1318,6 +1417,8 @@ async fn follow(
 
                     return Err(failure.into());
                 }
+
+                so_far.finished += 1;
             }
             Event::Finished(response) => {
                 let is_over = so_far.repeats.is_over();

@@ -1178,3 +1178,39 @@ async fn stop_ends_the_turns_that_nanos_gave_each_other(app: Application) -> lar
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_nano_only_searches_the_chat_it_is_in(app: Application) -> laravel::Result<()> {
+    let crew = crew().await?;
+    let search = [
+        Reply::call("search_chat", json!({ "words": "code" })),
+        Reply::text("Here."),
+    ];
+    let fake = NanoAgent::fake()
+        .script([Reply::text("Noted.")])
+        .script([Reply::text("Noted.")])
+        .script(search.clone())
+        .script(search);
+    crew.say(&app, "@Pip the code for the group is 4711", &[]).await;
+    crew.settle().await?;
+    runs::enqueue(&crew.pip, &crew.user, Trigger::Message, "My own code is 1234").await?;
+    crew.settle().await?;
+
+    crew.say(&app, "@Pip look up what I said", &[]).await;
+    crew.settle().await?;
+    runs::enqueue(&crew.pip, &crew.user, Trigger::Message, "Look up what I said").await?;
+    crew.settle().await?;
+
+    drop(fake);
+
+    let found: Vec<(String,)> =
+        db::query!("SELECT payload FROM agent_conversation_messages WHERE role = 'tool' ORDER BY id")
+            .select_as()
+            .await?;
+    let found: Vec<_> = found.iter().map(|(found,)| found.as_str()).collect();
+    assert_eq!(found.len(), 2);
+    assert!(found[0].contains("4711") && !found[0].contains("1234"), "{}", found[0]);
+    assert!(found[1].contains("1234") && !found[1].contains("4711"), "{}", found[1]);
+
+    Ok(())
+}

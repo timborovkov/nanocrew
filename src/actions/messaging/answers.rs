@@ -54,7 +54,7 @@ pub async fn last_words(nano: &Nano, run_id: u64) -> laravel::Result<Option<Stri
 }
 
 /// What a run's tools returned after a message.
-async fn returned(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<Vec<ToolResult>> {
+pub async fn returned(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<Vec<ToolResult>> {
     let conversation_id = nano.conversation_id.as_str();
     let steps: Vec<Step> = db::query!(
         "SELECT payload FROM agent_conversation_messages

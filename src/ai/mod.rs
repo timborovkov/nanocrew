@@ -8,14 +8,17 @@ pub mod nano_agent;
 pub mod page_pictures;
 pub mod pictures;
 pub mod repeats;
+pub mod results;
 pub mod reviewer;
+pub mod room;
 pub(crate) mod skills;
 pub mod summary;
 pub mod team;
 pub(crate) mod thinking;
+pub mod tool_catalog;
 pub mod tools;
 
-pub use chosen_model::{ChosenModel, RunFailure};
+pub use chosen_model::{ChosenModel, Remedy, RunFailure};
 pub use connections::Connections;
 pub use nano_agent::NanoAgent;
 pub use repeats::SAME_STEPS;

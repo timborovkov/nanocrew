@@ -934,6 +934,11 @@ impl Sandbox {
         self.with_fake(Fake::finish_command);
     }
 
+    /// Have every command of the fake print this.
+    pub fn answer_commands(&self, printed: &str) {
+        self.with_fake(|fake| fake.answer_commands(printed));
+    }
+
     /// Whether a fake's commands take so long that they go on in the background.
     pub fn go_on(&self, goes_on: bool) {
         self.with_fake(|fake| fake.go_on(goes_on));
