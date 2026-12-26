@@ -14,7 +14,9 @@ Each nano has a computer: a Docker container of its own, with a folder called `/
 - **For files:** libraries for Excel, Word, PowerPoint and PDF files, and for charts, and fonts for most languages, emoji and slides
 - **For you and nanos:** the text editor `nano`, ripgrep, jq and SQLite
 
-Each computer may use up to 2 GB of memory. None of it is set aside, so an idle one takes next to nothing. Building larger projects can take more, like `SANDBOX_MEMORY=4g`.
+Each computer may use up to 4 GB of memory. None of it is set aside, so an idle one takes next to nothing. If builds or type checks are "killed", they ran out: set more, like `SANDBOX_MEMORY=6g`, and restart Nanocrew. Each nano gets it with its next command, once nothing is under way on its computer. Its files stay, but programs it left running stop.
+
+No computer gets more than the machine it's on has. On a server with 4 GB or less, set less than the server has, like `SANDBOX_MEMORY=2g`, or one nano can use it all up. [At a provider](places.md), each computer has a machine of its own, and the provider says how large it is.
 
 Docker doesn't work on a nano's computer, because it needs rights that nobody has there.
 

@@ -44,7 +44,10 @@ export default function AppsStep(props: WelcomeProps) {
                 <ul aria-label="Connected" className="mb-6 space-y-3">
                     {servers.map((server) => (
                         <li key={server.id} className="flex items-center gap-3">
-                            <AppLogo app={appOf(server, apps)?.id} name={server.name} />
+                            <AppLogo
+                                app={appOf(server, apps)?.id ?? server.managed_app}
+                                name={server.name}
+                            />
                             <span className="min-w-0 flex-1 truncate text-body font-medium">
                                 {server.name}
                             </span>
