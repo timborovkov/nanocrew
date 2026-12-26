@@ -342,6 +342,14 @@ export function describeTool(
                 input: texts(use.arguments.files).map(workspacePath).join('\n'),
                 output: page(result) || plain,
             };
+        case 'list_logins':
+            return { title: 'Look at your saved logins', output: plain };
+        case 'sign_in':
+            return {
+                title: `On ${site(text('site'))}: sign in with your saved login${formButton(use.arguments.button)}`,
+                input: signsIn(use.arguments.fields),
+                output: page(result) || plain,
+            };
         case 'use_tab':
             return {
                 title: use.arguments.close === true ? 'Close a tab' : 'Go to another tab',
@@ -862,6 +870,15 @@ function filledIn(fields: unknown): string {
         .join('\n');
 }
 
+/** Which part of a login goes in which field. */
+function signsIn(fields: unknown): string {
+    const all = Array.isArray(fields) ? fields.map(asRecord) : [];
+
+    return all
+        .map(({ label, what }) => `“${oneLine(asText(label))}”: the ${oneLine(asText(what))}`)
+        .join('\n');
+}
+
 function formButton(button: unknown): string {
     const label = asText(asRecord(button).label);
 
@@ -991,6 +1008,7 @@ const ON_THE_COMPUTER = new Set([
     'click',
     'type_text',
     'fill_form',
+    'sign_in',
     'take_screenshot',
     'give_files',
 ]);

@@ -585,8 +585,14 @@ fn rubric(tool: &str) -> Rubric {
         Reach::Keeps if matches!(tool, "add_task" | "change_task" | "comment_on_task") => TASK,
         Reach::Keeps => LIST,
         Reach::Manages => NANO,
-        // Nobody but the owner answers for a takeover or a phone call, so those never get here...
-        Reach::Looks | Reach::Acts | Reach::Visits(_) | Reach::HandsOver | Reach::SpeaksFor | Reach::Unknown => ACTION,
+        // Nobody but the owner answers for a takeover, a login or a phone call, so those never get here...
+        Reach::Looks
+        | Reach::Acts
+        | Reach::Visits(_)
+        | Reach::HandsOver
+        | Reach::SignsIn(_)
+        | Reach::SpeaksFor
+        | Reach::Unknown => ACTION,
     }
 }
 

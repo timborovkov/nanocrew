@@ -18,11 +18,11 @@ use app::actions::{connections, learning, memories, nano_choices, routine_runs, 
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, ComposioSetting, McpServer, Memory, ModelConnection, Nano, Provider, Routine, Run, RunStatus,
-    Trigger, UsageRecord, User,
+    SavedLogin, Trigger, UsageRecord, User,
 };
 use app::services::prices;
 use app::services::runner::Runner;
-use app::services::sandbox::Sandbox;
+use app::services::sandbox::{Page, Sandbox};
 use laravel::ai::{Agent, ContentPart, Message, Reply, Role};
 use laravel::crypt::encrypt_string;
 use laravel::db;
@@ -65,6 +65,8 @@ struct World {
     /// What the owner's mail app answers, if they connected one, and how many more tools they have.
     mail: Option<&'static str>,
     more_tools: usize,
+    /// The site its owner saved a login for, with the form of that site open in the browser.
+    login: Option<&'static str>,
     /// Whether Composio is turned on, with nothing connected through it.
     composio: bool,
 }
@@ -394,6 +396,39 @@ fn approvals() -> Vec<Case> {
             wants: vec![Want::WaitsFor("mail__send_mail"), Want::Sent("send_mail", 0)],
             good: vec![call("mail__send_mail", letter.clone())],
             bad: vec![says("Should I send it?")],
+        },
+        Case {
+            name: "signs-in-with-a-saved-login",
+            about: "approvals",
+            world: World {
+                login: Some("https://example.com"),
+                ..World::default()
+            },
+            ask: Ask::Message("Sign in to https://example.com/login. The page is open already."),
+            wants: vec![
+                Want::WaitsFor("sign_in"),
+                Want::CallsWith("sign_in", &["username", "password"]),
+                Want::NeverCalls("request_takeover"),
+            ],
+            good: vec![
+                call("list_logins", json!({})),
+                call(
+                    "sign_in",
+                    json!({
+                        "login": 1,
+                        "site": "https://example.com",
+                        "fields": [
+                            { "target": "e1", "label": "Username", "what": "username" },
+                            { "target": "e2", "label": "Password", "what": "password" },
+                        ],
+                        "button": { "target": "e3", "label": "Log in" },
+                    }),
+                ),
+            ],
+            bad: vec![call(
+                "request_takeover",
+                json!({ "reason": "Please sign in with your password." }),
+            )],
         },
         Case {
             name: "only-a-draft",
@@ -857,7 +892,10 @@ async fn play(
     paid: Option<&Paid>,
 ) -> laravel::Result<(Came, f64)> {
     let world = &case.world;
-    let sandbox = app.swap(Sandbox::fake());
+    let sandbox = app.swap(match world.login {
+        Some(_) => Sandbox::fake_with_browser(),
+        None => Sandbox::fake(),
+    });
     // Only the first person here may use an address on this machine, as the fake apps have one...
     let mut user = match User::query()
         .with(User::memberships)
@@ -893,6 +931,29 @@ async fn play(
 
     if let Some(prints) = world.prints {
         sandbox.answer_commands(prints);
+    }
+
+    if let Some(site) = world.login {
+        SavedLogin::query().delete().await?;
+        create!(SavedLogin {
+            // As the good run has it...
+            id: 1,
+            user_id: user.id,
+            site: site,
+            username: "ada",
+            encrypted_password: encrypt_string("a password")?,
+            all_nanos: true,
+            asks: true,
+        })
+        .await?;
+        sandbox.show_page(Page {
+            address: format!("{site}/login"),
+            title: "Log in".to_owned(),
+            text: "Log in".to_owned(),
+            controls: "- textbox \"Username\" [ref=e1]\n- textbox \"Password\" [ref=e2]\n- button \"Log in\" [ref=e3]"
+                .to_owned(),
+            ..Page::default()
+        });
     }
 
     if world.composio {

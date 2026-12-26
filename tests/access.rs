@@ -10,9 +10,9 @@ use app::models::{
     ApprovalRule, Block, CallStatus, Can, ChatAccount, ChatApp, ChatKind, Effect, FieldKind, Goal, GroupMessage,
     IncomingMail, MailAccount, McpServer, Meeting, MeetingService, MeetingStatus, Memory, ModelConnection, Nano,
     NanoPicture, Page, PagePicture, PageRevision, Passkey, Pause, PhoneCall, Platform, Provider, PushSubscription,
-    QueuedMessage, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, Screenshot, SharedFile, Skill,
-    SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus, TelegramAccount,
-    Trigger, Upload, User, WaitingMail,
+    QueuedMessage, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, SavedLogin, Screenshot, SharedFile,
+    Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus,
+    TelegramAccount, Trigger, Upload, User, WaitingMail,
 };
 use app::services::calls::talk::Line;
 use app::services::sandbox::Sandbox;
@@ -180,6 +180,10 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /settings/appearance", SignedIn),
     ("GET /settings/memory", SignedIn),
     ("GET /settings/space", SignedIn),
+    ("GET /settings/keychain", SignedIn),
+    ("POST /settings/keychain", SignedIn),
+    ("PUT /settings/keychain/{saved_login}", Theirs),
+    ("DELETE /settings/keychain/{saved_login}", Theirs),
     ("GET /settings/skills", SignedIn),
     ("POST /settings/skills", SignedIn),
     ("GET /settings/skills/new", SignedIn),
@@ -630,6 +634,15 @@ impl World {
             })
             .create()
             .await?;
+        let saved_login = create!(SavedLogin {
+            user_id: holder.id,
+            site: "https://private-site.test",
+            username: "Private username",
+            encrypted_password: laravel::crypt::encrypt_string("Private password")?,
+            all_nanos: true,
+            asks: true,
+        })
+        .await?;
         let rule = create!(ApprovalRule {
             user_id: holder.id,
             kind: RuleKind::Tool,
@@ -763,6 +776,7 @@ impl World {
                 ("{model_connection}", connection.id),
                 ("{mcp_server}", server.id),
                 ("{skill}", skill.id),
+                ("{saved_login}", saved_login.id),
                 ("{approval_rule}", rule.id),
                 ("{registered_app}", registered.id),
                 ("{push_subscription}", device.id),
@@ -981,6 +995,8 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
                 "private-mail@",
                 "Private words",
                 "private client",
+                "Private username",
+                "private-site.test",
                 "sk-ant",
                 "\"1234\"",
             ] {
@@ -994,6 +1010,7 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
         ("GET /settings/connections", "Private notes"),
         ("GET /settings/connections", "private client"),
         ("GET /settings/skills/{skill}", "Private steps"),
+        ("GET /settings/keychain", "Private username"),
         ("GET /settings/models", "\"1234\""),
         ("GET /settings/general", "Private laptop"),
         ("GET /settings/login", "Private key ring"),
