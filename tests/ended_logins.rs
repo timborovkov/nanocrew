@@ -879,7 +879,7 @@ async fn no_key_or_link_is_made_for_someone_who_is_logged_out_meanwhile() -> lar
             (
                 "PUT",
                 "/settings/messaging/bot".to_owned(),
-                json!({ "token": "123456:AAEhBP0av28fcTx-kAL_0123456789abcde", "webhook": false }),
+                json!({ "token": "123456:not_a_real-token-only-for-tests", "webhook": false }),
             ),
             (
                 "POST",
