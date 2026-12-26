@@ -57,7 +57,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 84] = [
+const TOOLS: [&str; 85] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -81,6 +81,7 @@ const TOOLS: [&str; 84] = [
     "use_tab",
     "list_files",
     "read_file",
+    "search_files",
     "read_page",
     "see_page",
     "scroll_page",
@@ -236,7 +237,7 @@ impl Declared {
             // They only see to what had its yes...
             "check_command" | "stop_command" => Self::READS,
             // The last one is in chats from before there were subagents...
-            "list_files" | "read_file" | "read_page" | "see_page" | "scroll_page" | "use_tab" | "see_desktop"
+            "list_files" | "read_file" | "search_files" | "read_page" | "see_page" | "scroll_page" | "use_tab" | "see_desktop"
             | "split_off" => Self::READS,
             // There's a terminal on it, so whoever uses it can run anything...
             "run_command" | "use_desktop" => Self::new(Reach::Acts, true),
@@ -674,6 +675,7 @@ impl Standing {
             "press_keys" | "choose" | "fill_form" => &["type_text", "click", "choose"],
             // Whoever gets the file can read it...
             "upload_file" => &["click", "read_file"],
+            "search_files" => &["read_file"],
             "use_desktop" => &["run_command"],
             _ => &[],
         };

@@ -97,7 +97,7 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust), and 
 
 ## See how well a model does
 
-`tests/evals.rs` puts a model in situations a nano gets into: finding what was said long ago, remembering the right things, asking before it acts, picking one of many tools, and saying nothing when there's nothing to report. A case is judged by what happened, such as which tools ran, what's in memory and what other services got.
+`tests/evals.rs` puts a model in situations a nano gets into: finding what was said long ago, remembering the right things, asking before it acts, picking one of many tools, keeping to a repository's own rules, and saying nothing when there's nothing to report. A case is judged by what happened, such as which tools ran, what's in memory and what other services got.
 
 `cargo test --test evals` checks the cases themselves, without a model and for free. Each has to pass a good run and fail a bad one. Asking a real model costs money, so that needs a model and a budget in dollars:
 
@@ -116,7 +116,7 @@ The server that takes [usage reports](telemetry.md) is in [`telemetry/`](../tele
 
 ## Compare models on a computer
 
-`tests/compare.rs` gives a model sixteen tasks in a nano's browser and on its desktop, such as filling in a form, picking a date, sorting by dragging and correcting a spreadsheet. A task counts as done by what the test site received or what's in the file, not by what the nano says.
+`tests/compare.rs` gives a model nineteen tasks on a nano's computer: in its browser and on its desktop, such as filling in a form, picking a date, sorting by dragging and correcting a spreadsheet, and three in a small repository. A task counts as done by what the test site received or what's in the files, not by what the nano says.
 
 This costs money with a paid model, so it does nothing without a model and a budget in dollars. No new step starts once the budget is used up, but the one under way can go a little over it.
 
@@ -128,4 +128,4 @@ TEST_PROVIDER=anthropic TEST_MODEL=… TEST_KEY=… TEST_BUDGET=5 \
 ```
 
 - `TEST_PROVIDER` is `anthropic`, `open_ai`, `open_router`, `gemini`, `xai` or `compatible`. The last one also needs the server's address in `TEST_ADDRESS`.
-- `TEST_TASKS=form,date` runs only those tasks.
+- `TEST_TASKS=form,date` runs only those tasks. `bug,rename,rules` are the ones about code.
