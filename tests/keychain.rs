@@ -346,7 +346,7 @@ async fn only_the_nanos_someone_chose_hear_of_a_login(_app: Application) -> lara
             .any(|tool| tool.name() == "request_login")
     };
     assert!(can_ask(agent()));
-    assert!(!can_ask(agent().as_subagent(true)));
+    assert!(!can_ask(agent().as_subagent(Some(1))));
     assert!(!can_ask(agent().looking_back(true)));
 
     Ok(())

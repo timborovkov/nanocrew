@@ -13,7 +13,7 @@ use serde::Serialize;
 use crate::actions::approvals::Gate;
 use crate::actions::delegation::{self, Aftermath};
 use crate::actions::runs::{self, Ending, Place};
-use crate::actions::{message_queue, replies, spaces, spending, subagents, unread_tools};
+use crate::actions::{coding_sessions, message_queue, replies, spaces, spending, subagents, unread_tools};
 use crate::ai::NanoAgent;
 use crate::models::{ChatId, Goal, GoalStatus, Nano, Person, Run, RunStatus, Trigger};
 
@@ -540,6 +540,7 @@ async fn is_busy(goal: &Goal, nano: &Nano) -> laravel::Result<bool> {
 
     Ok(subagents::has_any_at_work(nano, person).await?
         || !delegation::open_for(nano, None, person).await?.is_empty()
+        || coding_sessions::has_any(nano, person).await?
         || message_queue::has_next(ChatId::Nano(nano.id), person).await?)
 }
 

@@ -54,6 +54,8 @@ If a nano uses the desktop, its model's provider gets a picture of all of it eac
 
 [The desktop](computers.md#a-desktop) isn't kept from what a nano runs, as its browser is. Never type a password there.
 
+[A terminal](computers.md#a-terminal) isn't kept from it either. What someone types there runs at once, without a card, and no rule for the nano counts for it. Everyone in the space can open one, as they can have the nano run commands. So whoever may use a nano can read everything in its computer's home folder, such as the sign-ins of its tools.
+
 ## Tools that are signed in
 
 - A tool such as [the GitHub CLI](computers.md#github-gitlab-and-other-tools) keeps its access in a file on the nano's computer. Unlike the browser's sign-ins, everything the nano runs can read that file, including code from a repository it cloned.
@@ -63,6 +65,13 @@ If a nano uses the desktop, its model's provider gets a picture of all of it eac
 - On Ask you see each command first, and on Auto a model checks it. On Never ask, nothing looks at a push.
 - Everyone in the space can use the account through the nano.
 - To end the access, revoke it at the service. On GitHub, that's in Settings, under Applications. Resetting the computer only deletes the nano's copy.
+
+## Coding agents
+
+- [Claude Code](coding.md) runs on a computer of its own for each person, so nanos and others in a shared space never reach its sign-in. Whatever code runs there can.
+- It does everything there without asking, with the GitHub token of a nano that sends it, if you let git and gh use that. So what's in a repository, such as an issue or a dependency, could have it do something you didn't ask for. Limit the token to the repositories it should work in, and protect your main branch.
+- A workplace asks you before each task unless you turn that off. What Claude Code says at the end counts as something from outside, so what the nano does next is checked like after reading a web page.
+- To end the sign-in, use `claude auth logout` there, or end the session in your account at Anthropic. Deleting the computer only deletes its copy.
 
 ## Your own machines
 

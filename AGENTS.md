@@ -390,6 +390,33 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - When agent-browser is updated, run the tests in `tests/sandbox.rs` again.
 - An image without the label `nanocrew.apart` has none of that: commands there can read and move the browser, also while its owner was asked to use it. It keeps its sign-ins in `{name}-browser`, and `screens::show` lets nobody take control there before they were told (`EXPOSED`).
 
+### The terminal
+
+- A terminal is `http/handlers/terminals.rs`, over `services/sandbox/terminal.rs`. Everyone in the nano's space may open one, by the same checks as for the live screen, and it ends when they leave or are logged out.
+- It's for people. Never give a nano one, or let what's said there reach a model: `Standing::decide` doesn't see it.
+- `Sandbox::terminal` takes a computer's name and maybe a command. That command comes from us, never from a request, and can be seen by all that runs there, so it holds no secret. Neither does the shell's environment, so no token goes in.
+- Never save or log what's typed or shown. What's typed counts as seen by whatever the nano runs, so the page says never to type a password.
+- It doesn't hold the nano back, and has no `NANOCREW_RUN`, so stopping a run leaves it alone. Whatever stops the whole computer ends it.
+- Only typing keeps one open. What a program says doesn't, or it would keep a machine on that costs money.
+
+### The coding computer
+
+- Coding agents such as Claude Code run on a `CodingComputer`, one for each person, never on a nano's. `actions::coding` has all of it, and `coding::computer_of` only ever takes the person it's for.
+- No nano gets a shell or a file there, or its name: the sign-in is in its home folder, where every command could read it.
+- People sign in with the agent's own program, in a terminal. Never take a password, code or token for one ourselves, never read its files, and never save or log what that terminal shows. We only ask the program whether it's signed in.
+- Its terminal is always for whoever asks (`coding_terminals`), so its address has no ID. It says whether to sign in, and never which command.
+- It's a computer without a nano. Whatever goes through all computers has to know that, such as `remove_leftover_computers`, `places::left_in` and `backups`.
+- A restored database only keeps those this install already has. A copy would otherwise get into the original's, with the sign-in on it.
+- A computer in another place starts empty, so a switch sets `signed_in` back.
+- A nano only hands work over with `start_coding` and `continue_coding`, by the name of a `CodingWorkplace`. `workplaces::usable` is the one place that says which ones it can use, and only for the person it works for. The repository and branch come from the workplace, never from the nano.
+- Whether that asks is up to the workplace (`Reach::Codes`), in every mode, and no rule allows it for all.
+- What runs there is the fixed script in `actions::coding_sessions`, with everything else as quoted arguments. Claude Code gets no MCP servers and none of its account's apps.
+- What Claude Code said is outside content, and a session belongs to its person and nano. Whatever ends a nano's work ends its sessions too (`coding_sessions::stopped` and `stopped_all`).
+- What a card shows of a workplace is what a yes is for (`Reviewed::workplace`), and a session keeps the repository it began with.
+- Everything one turn does there carries the session's `mark`, and `halt` ends all of that, also what was only about to begin. So use that, never only the command.
+- `MAX_PER_MESSAGE` counts since the owner's last message, not for a chain, because each turn of a goal has a chain of its own. Otherwise a nano and Claude Code could keep each other going for good.
+- How a session went is only for its person. `coding_sessions::without` keeps it from others' models.
+
 ### The keychain
 
 - A `SavedLogin` is one person's, never the space's. `keychain::usable` is the one place that says which ones a nano can use, and only for the person it works for.

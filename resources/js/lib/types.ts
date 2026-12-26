@@ -197,7 +197,7 @@ export interface PlaceCard {
     computers: number;
     /** How many nanos' files from here were brought over, unless nanos use these computers now. */
     files: FilesProgress | null;
-    /** How many of those belong to other people's nanos. */
+    /** How many of those belong to other people. */
     others: number;
 }
 
@@ -283,6 +283,8 @@ export interface Question {
     nano?: NanoChange | null;
     /** The login it signs in with. When it asks for one, only its site. */
     login?: { site: string; username: string } | null;
+    /** Where it has Claude Code work. */
+    workplace?: { repository: string; branch: string | null; session: string | null } | null;
     /** Its owner's other logins for the site it wants one for. */
     other_logins?: OtherLogin[];
     /** Whether it can't go ahead, whatever the answer is, because its tool changed or is gone. */
@@ -798,10 +800,12 @@ export interface Chat {
     commands: AwaitedCommand[];
 }
 
-/** A command on its computer that a nano ended its turn for. */
+/** A command on its computer that a nano ended its turn for, or something Claude Code does for it. */
 export interface AwaitedCommand {
-    id: number;
+    key: string;
     what: string;
+    /** Where Claude Code works on it. */
+    workplace: string | null;
 }
 
 export interface Group {

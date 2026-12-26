@@ -1,21 +1,17 @@
 //! The screen that a nano's browser is on, so its owner can watch and use it. `desktop.rs` has the other.
 //!
-//! A small script inside the container passes the screen on over its own input and output. That needs no
-//! open port, and works the same on this machine and on Railway.
+//! A small script inside the container passes the screen on, see `lines.rs`.
 
 use std::time::Duration;
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use laravel::prelude::Enum;
 use serde::{Deserialize, Serialize};
-use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc;
-use tokio::time::{sleep, timeout};
 
 use super::browser::{AS_BROWSER, using_browser};
 use super::desktop::Desk;
-use super::docker::{Process, unavailable};
+use super::docker::Process;
+use super::lines::{ANSWERS_WITHIN, Line, LineInput, Lines};
 use super::{Mode, Sandbox};
 
 /// Start a screen for `$who` if it isn't on yet, and then do `$AFTER`. An image without one leaves the
@@ -27,9 +23,10 @@ use super::{Mode, Sandbox};
 ///
 /// Programs find a screen by a number that anyone may take first, and a nano's own programs do take the
 /// usual ones. So pick one nobody would, and before anything is shown there, make sure that who answers is
-/// ours. One user can have several, each in a folder of its own, which this begins in. Nobody else can have the number while that one runs. An agent-browser that's left from another
-/// screen would look for its number, so it goes. And programs share their pictures with a screen in memory
-/// that every user can read, so this one doesn't take any.
+/// ours. Nobody else can have the number while that one runs. One user can have several, each in a folder of
+/// its own, which this begins in. An agent-browser that's left from another screen would look for its number,
+/// so it goes. And programs share their pictures with a screen in memory that every user can read, so this one
+/// doesn't take any.
 const SCREEN: &str = "\
     IS_OURS='
 import os, socket, struct, sys
@@ -131,9 +128,7 @@ const NO_BROWSER: i32 = 6;
 pub(super) const TAKEN: &str =
     "Another program on this computer is in the way of its screen. Stop the computer, then try again.";
 
-/// Passes the screen on as lines of Base64, because Railway's gateway only takes text, and stops once
-/// `WINDOW` bytes are on their way. An empty line says that `PART` more were read, and `-` that
-/// somebody is still there. Every other line is input.
+/// Passes the screen on, and stops once `WINDOW` bytes are on their way.
 pub(super) const BRIDGE: &str = "\
 import base64, os, selectors, socket, subprocess, sys, time
 
@@ -178,11 +173,6 @@ while time.monotonic() - heard < 100:
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
 ";
 const PART_BYTES: usize = 512 * 1024;
-/// More than the longest line the script writes.
-const MAX_LINE_BYTES: usize = 128 * 1024;
-const STILL_HERE_EVERY: Duration = Duration::from_secs(30);
-/// How long a computer may take to answer, or to take in what someone types.
-const ANSWERS_WITHIN: Duration = Duration::from_mins(1);
 
 /// Which of a computer's two screens. Nothing on one can get to the other.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
@@ -194,18 +184,7 @@ pub enum ScreenOf {
 }
 
 /// An open connection to a nano's screen. It speaks RFB, the protocol of VNC.
-pub struct Screen {
-    process: Process,
-    input: mpsc::Sender<Vec<u8>>,
-    waiting: Vec<u8>,
-    read: usize,
-    /// How many parts it still has to hear were read.
-    owed: usize,
-}
-
-/// Where what someone types and clicks goes.
-#[derive(Clone)]
-pub struct ScreenInput(mpsc::Sender<Vec<u8>>);
+pub struct Screen(Lines);
 
 impl Sandbox {
     /// Connect to the screen of a computer that's on. To use it is to use the browser, so that one
@@ -216,15 +195,19 @@ impl Sandbox {
 
     /// The same for a desktop. To use it opens it, and to watch one that isn't open fails.
     pub async fn desktop_screen(&self, name: &str, desk: Desk, use_it: bool) -> laravel::Result<Screen> {
-        let (input, typed) = mpsc::channel(64);
-
-        connected(input, self.open_desktop(name, desk, use_it, typed), ANSWERS_WITHIN).await
+        Lines::open(PART_BYTES, ANSWERS_WITHIN, async |typed| {
+            self.open_desktop(name, desk, use_it, typed).await
+        })
+        .await
+        .map(Screen)
     }
 
     async fn screen_within(&self, name: &str, use_it: bool, limit: Duration) -> laravel::Result<Screen> {
-        let (input, typed) = mpsc::channel(64);
-
-        connected(input, self.open_screen(name, use_it, typed), limit).await
+        Lines::open(PART_BYTES, limit, async |typed| {
+            self.open_screen(name, use_it, typed).await
+        })
+        .await
+        .map(Screen)
     }
 
     async fn open_screen(&self, name: &str, use_it: bool, typed: mpsc::Receiver<Vec<u8>>) -> laravel::Result<Process> {
@@ -255,117 +238,42 @@ impl Sandbox {
     }
 }
 
-/// A screen once its process answers, which takes what's sent to `input`.
-async fn connected(
-    input: mpsc::Sender<Vec<u8>>,
-    opening: impl Future<Output = laravel::Result<Process>>,
-    limit: Duration,
-) -> laravel::Result<Screen> {
-    let process = timeout(limit, opening)
-        .await
-        .map_err(|_| unavailable("its screen took too long to start"))??;
-
-    let still_here = input.downgrade();
-    tokio::spawn(async move {
-        loop {
-            sleep(STILL_HERE_EVERY).await;
-
-            let Some(input) = still_here.upgrade() else { break };
-            if input.send(b"-\n".to_vec()).await.is_err() {
-                break;
-            }
-        }
-    });
-
-    Ok(Screen {
-        process,
-        input,
-        waiting: Vec::new(),
-        read: 0,
-        owed: 0,
-    })
-}
-
 impl Screen {
-    pub fn input(&self) -> ScreenInput {
-        ScreenInput(self.input.clone())
+    pub fn input(&self) -> LineInput {
+        self.0.input()
     }
 
     /// What the screen said next, or nothing once it's gone. Dropping this partway loses nothing.
     pub async fn read(&mut self) -> laravel::Result<Option<Vec<u8>>> {
-        loop {
-            if let Some(end) = self.waiting.iter().position(|byte| *byte == b'\n') {
-                let shown = BASE64.decode(&self.waiting[..end]).map_err(unavailable)?;
-                self.waiting.drain(..=end);
-                self.read += shown.len();
+        let code = match self.0.read().await? {
+            Line::Said(shown) => return Ok(Some(shown)),
+            Line::Ended(code) => code,
+        };
 
-                while self.read >= PART_BYTES {
-                    self.read -= PART_BYTES;
-                    self.owed += 1;
-                }
-
-                return Ok(Some(shown));
-            }
-
-            if self.waiting.len() > MAX_LINE_BYTES {
-                return Err(unavailable("its screen made no sense"));
-            }
-
-            let read = tokio::select! {
-                biased;
-                // What someone types can fill this up for a moment, so it goes when there's room...
-                room = self.input.reserve(), if self.owed > 0 => {
-                    room.map_err(unavailable)?.send(b"\n".to_vec());
-                    self.owed -= 1;
-                    continue;
-                }
-                read = self.process.output.read_buf(&mut self.waiting) => read.map_err(unavailable)?,
-            };
-
-            if read == 0 {
-                return match (&mut self.process.end).await?.code {
-                    Some(NO_SCREEN) => Err(laravel::abort_with(
-                        422,
-                        "This computer's image has no screen to show. It needs a newer one.",
-                    )),
-                    Some(SCREEN_TAKEN) => Err(laravel::abort_with(409, TAKEN)),
-                    Some(UNMARKED) => Err(laravel::abort_with(
-                        422,
-                        "Its image changes what this browser says it is, so Nanocrew couldn't keep it out of your account.",
-                    )),
-                    Some(NO_BROWSER) => Err(laravel::abort_with(
-                        422,
-                        "Its browser couldn't start. Stop the computer, then try again.",
-                    )),
-                    _ => Ok(None),
-                };
-            }
+        match code {
+            Some(NO_SCREEN) => Err(laravel::abort_with(
+                422,
+                "This computer's image has no screen to show. It needs a newer one.",
+            )),
+            Some(SCREEN_TAKEN) => Err(laravel::abort_with(409, TAKEN)),
+            Some(UNMARKED) => Err(laravel::abort_with(
+                422,
+                "Its image changes what this browser says it is, so Nanocrew couldn't keep it out of your account.",
+            )),
+            Some(NO_BROWSER) => Err(laravel::abort_with(
+                422,
+                "Its browser couldn't start. Stop the computer, then try again.",
+            )),
+            _ => Ok(None),
         }
-    }
-}
-
-impl ScreenInput {
-    pub async fn send(&self, bytes: &[u8]) -> laravel::Result<()> {
-        self.send_within(bytes, ANSWERS_WITHIN).await
-    }
-
-    async fn send_within(&self, bytes: &[u8], limit: Duration) -> laravel::Result<()> {
-        let mut line = BASE64.encode(bytes).into_bytes();
-        line.push(b'\n');
-
-        timeout(limit, self.0.send(line))
-            .await
-            .map_err(|_| unavailable("its screen takes nothing in"))?
-            .map_err(unavailable)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use tokio::io::AsyncWriteExt;
+    use tokio::time::timeout;
 
     use super::*;
-    use crate::services::sandbox::docker::Exit;
 
     #[tokio::test]
     async fn a_screen_that_does_not_start_is_given_up_on() {
@@ -375,55 +283,5 @@ mod tests {
         let opened = timeout(Duration::from_secs(5), opening).await.expect("it gives up");
 
         assert!(opened.err().is_some_and(|error| error.to_string().contains("too long")));
-    }
-
-    #[tokio::test]
-    async fn a_screen_that_takes_nothing_in_is_given_up_on() {
-        let (input, _typed) = mpsc::channel(1);
-        let input = ScreenInput(input);
-        let limit = Duration::from_millis(20);
-
-        assert!(input.send_within(b"a", limit).await.is_ok());
-        let stuck = timeout(Duration::from_secs(5), input.send_within(b"b", limit)).await;
-        assert!(stuck.expect("it gives up").is_err());
-    }
-
-    #[tokio::test]
-    async fn a_queue_full_of_input_does_not_end_the_connection() -> laravel::Result<()> {
-        let (output, mut container) = tokio::io::duplex(4 * 1024 * 1024);
-        let (input, mut typed) = mpsc::channel(1);
-        let mut screen = Screen {
-            process: Process {
-                output: Box::pin(output),
-                end: Box::pin(async {
-                    Ok(Exit {
-                        code: Some(0),
-                        errors: String::new(),
-                    })
-                }),
-            },
-            input,
-            waiting: Vec::new(),
-            read: 0,
-            owed: 0,
-        };
-        let line = format!("{}\n", BASE64.encode(vec![7; 48 * 1024]));
-
-        for _ in 0..PART_BYTES.div_ceil(48 * 1024) + 1 {
-            container.write_all(line.as_bytes()).await?;
-        }
-
-        screen.input().send(b"moved").await?;
-        for _ in 0..PART_BYTES.div_ceil(48 * 1024) + 1 {
-            assert_eq!(screen.read().await?.map(|shown| shown.len()), Some(48 * 1024));
-        }
-
-        // There's room again, so it hears that a part was read...
-        assert_eq!(typed.recv().await, Some(b"bW92ZWQ=\n".to_vec()));
-        drop(container);
-        assert!(screen.read().await?.is_none());
-        assert_eq!(typed.recv().await, Some(b"\n".to_vec()));
-
-        Ok(())
     }
 }

@@ -7,7 +7,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use laravel::time::Timestamp;
 use tokio::io::AsyncWriteExt;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::sleep;
 
 use super::carrying::Download;
@@ -68,6 +68,9 @@ pub struct Fake {
     desktops_open: Mutex<HashSet<super::Desk>>,
     done_on_desktop: Mutex<Vec<super::Action>>,
     tailnet: Mutex<Option<String>>,
+    typed_in_terminals: Arc<Mutex<Vec<u8>>>,
+    terminals: Arc<Mutex<Vec<String>>>,
+    terminal_ended: watch::Sender<i32>,
 }
 
 impl Fake {
@@ -146,7 +149,9 @@ impl Fake {
         } else {
             CommandOutput {
                 exit_code: (!self.was_stopped.load(Ordering::Relaxed)).then_some(0),
-                output: "half of it\nall of it\n".to_owned(),
+                output: lock(&self.printed)
+                    .clone()
+                    .unwrap_or_else(|| "half of it\nall of it\n".to_owned()),
                 truncated: false,
                 running: None,
             }
@@ -522,6 +527,61 @@ impl Fake {
             end: Box::pin(async {
                 Ok(Exit {
                     code: Some(0),
+                    errors: String::new(),
+                })
+            }),
+        })
+    }
+
+    pub fn typed_in_terminals(&self) -> Vec<u8> {
+        lock(&self.typed_in_terminals).clone()
+    }
+
+    pub fn terminals(&self) -> Vec<String> {
+        lock(&self.terminals).clone()
+    }
+
+    pub fn end_terminals(&self, is_over: bool) {
+        self.terminal_ended.send_replace(if is_over { 10 } else { 137 });
+    }
+
+    /// A terminal that says what's typed in it.
+    pub async fn terminal(
+        &self,
+        command: Option<&str>,
+        size: super::Size,
+        mut input: mpsc::Receiver<Vec<u8>>,
+    ) -> laravel::Result<Process> {
+        let _held = self.starts.lock().await;
+        let mut ended = self.terminal_ended.subscribe();
+        let (typed, terminals) = (Arc::clone(&self.typed_in_terminals), Arc::clone(&self.terminals));
+        lock(&terminals).push(format!("{} {size}", command.unwrap_or("shell")));
+
+        let (mut says, output) = tokio::io::duplex(1024 * 1024);
+        let end = tokio::spawn(async move {
+            let _ = says.write_all(format!("{}\n", BASE64.encode("$ ")).as_bytes()).await;
+
+            loop {
+                let line = tokio::select! {
+                    ended_now = ended.changed() => return ended_now.ok().map(|()| *ended.borrow()),
+                    line = input.recv() => line?,
+                };
+
+                if let Some(size) = line.strip_prefix(b"=") {
+                    lock(&terminals).push(String::from_utf8_lossy(size.trim_ascii_end()).into_owned());
+                } else if !matches!(&*line, b"\n" | b"-\n") {
+                    let bytes = BASE64.decode(line.trim_ascii_end()).unwrap_or_default();
+                    lock(&typed).extend(bytes);
+                    let _ = says.write_all(&line).await;
+                }
+            }
+        });
+
+        Ok(Process {
+            output: Box::pin(output),
+            end: Box::pin(async {
+                Ok(Exit {
+                    code: end.await.ok().flatten(),
                     errors: String::new(),
                 })
             }),
