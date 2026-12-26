@@ -53,7 +53,7 @@ Anyone else who calls hears that the number belongs to an assistant and can't ta
 - When it calls someone, it says that it's an AI, who it calls for, and that the call is written down. In many places people have to know that, and may say no. Then it ends the call.
 - Twilio carries the call. OpenRouter, and whoever runs the voice model, get the sound of both sides. Nanocrew keeps no sound, only the text.
 - When it calls someone, the voice model knows only what you saw before you allowed the call, and what you write to it. When you call, it knows the nano's name and job, your name, the last messages of your chat, and what comes of your requests.
-- In a [shared space](sharing.md), everyone there can open the file of what was said, like any other in a chat. Their models only get what your nano wrote about it.
+- Only you can open the file of what was said, also in a [shared space](sharing.md), and it isn't on the nano's computer. Others there, and their models, only get what your nano wrote about it. Ask your nano about a call later, and it reads that file again.
 - What the other side says reaches your nano marked as untrusted, like a web page. So nobody can simply tell it to do things.
 
 ## What it costs

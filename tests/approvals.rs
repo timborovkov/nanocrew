@@ -1436,7 +1436,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "wait_for" => json!({ "minutes": 5, "reason": "Tea" }),
             "ask_owner" => json!({ "question": "Tea?" }),
             "join_meeting" => json!({ "link": "https://zoom.us/j/81234567890", "purpose": "" }),
-            "read_mail" => json!({}),
+            "read_mail" | "read_transcript" => json!({}),
             "answer_mail" => json!({ "id": 1, "to": "bo@example.com", "text": "Tea" }),
             "place_call" => json!({ "number": "+4930123456", "who": "Tea shop", "goal": "Tea", "may_say": [] }),
             "make_page" => json!({ "title": "Tea", "blocks": [{ "kind": "text", "text": "Tea" }] }),
@@ -1478,6 +1478,10 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
                 shared: true,
             })
             .await?;
+        }
+
+        if tool == "read_transcript" {
+            app::testing::hear(&nano, &user, "Tea at 5.").await?;
         }
 
         if matches!(tool, "read_mail" | "answer_mail") {

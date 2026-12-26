@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, history, meetings, runs};
+use app::actions::{approvals, chats, history, meetings, runs};
 use app::ai::NanoAgent;
 use app::models::{Meeting, MeetingService, MeetingSetting, MeetingStatus, Nano, Run, Trigger, Upload, User};
 use app::services::sandbox::Sandbox;
@@ -620,6 +620,45 @@ async fn nanos_leave_when_their_person_pauses_them(app: Application) -> laravel:
     .scalar()
     .await?;
     assert!(saved.is_some_and(|saved| saved.contains("Bo brings the cake.")));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_reads_again_what_it_heard_only_for_its_person(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+    let other = User::factory().create().await?;
+    app::testing::join(&other, nano.space_id).await?;
+    let long = format!("Ada: Hello.{}Bo: The end.", " ".repeat(30_000));
+    app::testing::hear(&nano, &user, &long).await?;
+    let file = Upload::query().first_or_fail().await?;
+    let read = |from: usize| Reply::call("read_transcript", json!({ "id": file.id, "from": from }));
+    let ai = NanoAgent::fake()
+        .script([Reply::call("read_transcript", json!({})), read(0), read(30_000)])
+        .reply("Bo had the last word.");
+
+    say(&nano, &user, "Who had the last word?").await?;
+
+    let shown = chat(&nano, &user).await?.to_string();
+    assert!(shown.contains("Meeting 2026-05-04") && shown.contains("Ada: Hello.") && shown.contains("Bo: The end."));
+    assert!(approvals::chat_outside_since(&nano).await?.is_some());
+    drop(ai);
+
+    // Others see that it looked, and their own work finds nothing, not even the tool...
+    assert!(!chat(&nano, &other).await?.to_string().contains("Bo: The end."));
+    let _ai = NanoAgent::fake().script([read(0)]).reply("I can't.");
+    say(&nano, &other, "What did Bo say?").await?;
+    assert!(!chat(&nano, &other).await?.to_string().contains("Ada: Hello."));
+
+    // Nor can they open it beside the chat...
+    for (who, opens) in [(&user, true), (&other, false)] {
+        let page = app
+            .get(format!("/nanos/{}?upload={}", nano.id, file.id))
+            .acting_as(who)
+            .await;
+        assert_eq!(page.text().contains("Bo: The end."), opens);
+    }
 
     Ok(())
 }

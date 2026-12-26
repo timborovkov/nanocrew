@@ -138,7 +138,7 @@ impl Row {
                             groups::told_before(name, writer_id, &self.content, text)
                         }
                         // What was said there is only for its person, so others get what the page shows them...
-                        Some(Trigger::Meeting | Trigger::Call) => people::quoted(name, writer_id, &self.content),
+                        Some(trigger) if trigger.is_private() => people::quoted(name, writer_id, &self.content),
                         _ => people::quoted(name, writer_id, &skills::without(&self.content, text)),
                     };
                 }

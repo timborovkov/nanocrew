@@ -508,6 +508,13 @@ export function describeTool(
                 input: [text('link'), text('purpose')].filter(Boolean).join('\n\n'),
                 output: result.meeting === undefined ? plain : 'On its way.',
             };
+        case 'read_transcript':
+            return {
+                title: use.arguments.id
+                    ? `Read ${reveal(asText(result.name)) || 'what was said'}`
+                    : 'Look for what was said',
+                output: use.arguments.id ? asText(result.text) || plain : plain,
+            };
         case 'read_mail':
             return {
                 title: use.arguments.id

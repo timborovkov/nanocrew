@@ -302,6 +302,7 @@ pub fn name(question: &Question) -> String {
         "make_group" => "Make a group",
         "change_group" => "Change a group",
         "post_to_group" => "Write to a group",
+        "read_transcript" => "Read what was said in a meeting or on a call",
         "read_mail" => "Read mail from others",
         "answer_mail" => "Answer a mail",
         "place_call" => "Call someone on the phone",

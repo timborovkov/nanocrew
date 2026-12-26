@@ -88,10 +88,9 @@ async fn upload(user: &User, id: u64) -> laravel::Result<Option<(Sent, Stored)>>
         return Ok(None);
     };
 
-    Ok(user
-        .can(NanoPolicy::manage, &nano)
-        .await?
-        .then(|| ((&upload).into(), (&upload).into())))
+    let is_theirs = user.can(NanoPolicy::manage, &nano).await? && uploads::is_for(&upload, user.into()).await?;
+
+    Ok(is_theirs.then(|| ((&upload).into(), (&upload).into())))
 }
 
 async fn shared(user: &User, id: u64) -> laravel::Result<Option<(Sent, Stored)>> {

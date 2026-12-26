@@ -640,7 +640,7 @@ async fn calls_are_set_up_in_settings(app: Application) -> laravel::Result<()> {
 
 #[laravel::test(app = app)]
 async fn only_its_person_and_their_model_read_a_call(app: Application) -> laravel::Result<()> {
-    let _sandbox = app.swap(Sandbox::fake());
+    let sandbox = app.swap(Sandbox::fake());
     let (user, nano) = nano().await?;
     let other = User::factory().create().await?;
     join(&other, nano.space_id).await?;
@@ -664,6 +664,20 @@ async fn only_its_person_and_their_model_read_a_call(app: Application) -> larave
         assert!(!theirs.contains(private), "{private}: {theirs}");
     }
     settle(&nano).await?;
+
+    // Nor can they open the file, and it's not where everyone can look...
+    let file = Upload::query().first_or_fail().await?;
+    let address = format!("/nanos/{}/uploads/{}", nano.id, file.id);
+    app.get(&address).acting_as(&other).await.assert_status(404);
+    app.get(&address).acting_as(&user).await.assert_status(200);
+    assert!(!chat(&nano, &other).await?.to_string().contains(&file.name));
+    assert!(chat(&nano, &user).await?.to_string().contains(&file.name));
+    assert!(
+        sandbox
+            .read_file(&nano.sandbox, &file.workspace_path(), 1000)
+            .await
+            .is_err()
+    );
 
     // Their own model still knows...
     let run = runs::enqueue(&nano, &user, Trigger::Message, "And?").await?;

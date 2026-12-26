@@ -267,6 +267,14 @@ impl Trigger {
     /// What someone wrote in a nano's own chat, from wherever that was.
     pub const WRITTEN: [Self; 3] = [Self::Message, Self::Mail, Self::Sms];
 
+    /// What others only get to know the end of. What was said there is just for the run's person, and so is
+    /// the file it's in.
+    pub const PRIVATE: [Self; 2] = [Self::Meeting, Self::Call];
+
+    pub fn is_private(self) -> bool {
+        Self::PRIVATE.contains(&self)
+    }
+
     /// Whether it came some way that doesn't prove who wrote it as well as signing in here does.
     pub const fn is_unproven(self) -> bool {
         matches!(self, Self::Mail | Self::Inbox | Self::Sms)
