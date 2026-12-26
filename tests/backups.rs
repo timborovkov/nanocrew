@@ -650,6 +650,45 @@ async fn computers_nanos_keep_stay_written_down() -> laravel::Result<()> {
     Ok(())
 }
 
+/// The name of one could be another install's, and then whoever restored would get the sign-in on it.
+#[tokio::test]
+async fn only_an_install_that_has_a_coding_computer_keeps_it() -> laravel::Result<()> {
+    let install = Install::new().await?;
+    let nano = fill(&install).await?;
+    install
+        .change(
+            "INSERT INTO coding_computers (user_id, sandbox, signed_in)
+             SELECT id, 'nanocrew-019b0000-0000-7000-8000-000000000001', 1 FROM users LIMIT 1",
+        )
+        .await?;
+    install
+        .change("INSERT INTO computers (sandbox, place) SELECT sandbox, 'local' FROM coding_computers")
+        .await?;
+    install.write_down(&[(&nano.sandbox, "local")]).await?;
+    install
+        .app
+        .command("backup --without-workspaces")
+        .await
+        .assert_successful();
+    let backup = install.only_backup().to_string_lossy().into_owned();
+    let copy = Install::new().await?;
+
+    for (install, options, kept) in [
+        (&install, vec!["--replace", "--without-workspaces"], 1),
+        (&copy, vec!["--without-workspaces"], 0),
+    ] {
+        install
+            .app
+            .command_args([vec!["restore", &backup], options].concat())
+            .await
+            .assert_successful();
+        let left = db::query!(install.database().await?, "SELECT COUNT(*) FROM coding_computers");
+        assert_eq!(left.scalar::<i64>().await?, Some(kept));
+    }
+
+    Ok(())
+}
+
 #[tokio::test]
 async fn files_are_only_packed_where_nanos_have_them() -> laravel::Result<()> {
     let install = Install::new().await?;

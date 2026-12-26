@@ -510,7 +510,7 @@ impl Sandbox {
         let lifecycle = lifecycle.lock().await;
 
         if lifecycle.retired {
-            return Err(laravel::abort_with(410, "This nano was deleted."));
+            return Err(laravel::abort_with(410, "This computer was deleted."));
         }
 
         let moves = *self.moves.borrow();

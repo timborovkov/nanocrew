@@ -880,7 +880,7 @@ async fn the_owner_hears_when_computers_belong_to_others(app: Application) -> la
     let _http = railway("two");
     let refused = save_key(&app, &owner, "another-token-1234").await;
     refused.assert_invalid(&["account"]);
-    assert!(refused.text().contains("1 of them belongs to someone else's nano"));
+    assert!(refused.text().contains("1 of them belongs to someone else"));
 
     Ok(())
 }
