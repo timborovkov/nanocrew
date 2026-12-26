@@ -1437,6 +1437,118 @@ async fn only_the_owner_gets_files_and_never_as_a_page(app: Application) -> lara
 }
 
 #[laravel::test]
+async fn an_html_file_says_when_its_libraries_are_off(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = hire(&user, space_of(&user), called("Pip")).await?;
+    let _disk = storage::fake("local")?;
+    app.swap(Sandbox::fake());
+    let _fake = NanoAgent::fake().reply("Got it.").prevent_stray_prompts();
+    let chart = r#"<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>"#;
+
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .attach("files[]", Attachment::from_data(chart, "chart.html"))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+    let upload = Upload::query().first_or_fail().await?;
+
+    for loads in [true, false] {
+        app.put("/settings/artifacts")
+            .acting_as(&user)
+            .json(json!({ "loads_libraries": loads }))
+            .await
+            .assert_redirect();
+        app.get(format!("/nanos/{}?upload={}", nano.id, upload.id))
+            .acting_as(&user)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("openedFile.kind", json!("html"))
+            .equals("openedFile.misses_libraries", json!(!loads));
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_file_opens_beside_the_chat(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = hire(&user, space_of(&user), called("Pip")).await?;
+    let stranger = User::factory().create().await?;
+    let _disk = storage::fake("local")?;
+    app.swap(Sandbox::fake());
+    let _fake = NanoAgent::fake().reply("Got them.").prevent_stray_prompts();
+    let long = "a line of a log\n".repeat(20_000);
+
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .attach("files[]", Attachment::from_data("# The plan", "plan.md"))
+        .attach("files[]", Attachment::from_data(long, "long.html"))
+        .attach("files[]", Attachment::from_data("PK\u{3}\u{4}\0\0", "book.xlsx"))
+        .attach("files[]", Attachment::fake_image("cat.png", 4, 4))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+
+    let uploads = Upload::query().order_by(Upload::id.asc()).get().await?;
+    let mut opened = Vec::new();
+
+    for upload in &uploads {
+        let page = app
+            .get(format!("/nanos/{}?upload={}", nano.id, upload.id))
+            .acting_as(&user)
+            .await
+            .assert_ok()
+            .assert_inertia();
+        opened.push(serde_json::to_value(page.page())?["props"]["openedFile"].clone());
+    }
+
+    assert_eq!(
+        opened[0],
+        json!({
+            "id": uploads[0].id,
+            "name": "plan.md",
+            "size": 10,
+            "image": false,
+            "href": format!("/nanos/{}/uploads/{}", nano.id, uploads[0].id),
+            "kind": "document",
+            "text": "# The plan",
+            "is_cut": false,
+            "misses_libraries": false,
+        })
+    );
+    // Half of a page is only read, and never runs...
+    assert_eq!(
+        (&opened[1]["kind"], &opened[1]["is_cut"]),
+        (&json!("text"), &json!(true))
+    );
+    assert_eq!(opened[1]["text"].as_str().map(str::len), Some(256 * 1024));
+    assert_eq!((&opened[2]["kind"], &opened[2]["text"]), (&json!("other"), &json!("")));
+    assert_eq!((&opened[3]["kind"], &opened[3]["text"]), (&json!("image"), &json!("")));
+
+    // Someone else's chat still shows, without it...
+    let theirs = hire(&stranger, space_of(&stranger), called("Dot")).await?;
+    app.get(format!("/nanos/{}?upload={}", theirs.id, uploads[0].id))
+        .acting_as(&stranger)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("openedFile", json!(null));
+
+    // ...and so does this one, once the file is gone.
+    storage::disk("local")?.delete(&uploads[0].path).await?;
+    app.get(format!("/nanos/{}?upload={}", nano.id, uploads[0].id))
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("openedFile", json!(null));
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn files_start_the_computer_of_a_nano_that_may_work(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano().await?;
     let _disk = storage::fake("local")?;

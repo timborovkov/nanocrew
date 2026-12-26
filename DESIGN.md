@@ -191,7 +191,7 @@ The sidebar's bottom is one row with whoever is logged in, and a menu with their
 
 The settings' groups say who something counts for: you, your nanos, the space or the whole install. Something new goes on a page that's there, or beside one as a section, which is chosen above the column. Only what fits in none gets a tab.
 
-A wide panel (`SidePanel` with `wide`) is for something to read or work on, like an artifact, and takes 55 % of the room beside the sidebar. Its bar has the title and one line under it, a few buttons, and a menu with the rest. On a phone the title comes first, so all but the menu and the way out goes in there.
+A wide panel (`SidePanel` with `wide`) is for something to read or work on, like an artifact or a file from the chat, and takes 55 % of the room beside the sidebar. Its bar has the title and one line under it, a few buttons, and a menu with the rest. On a phone the title comes first, so all but the menu and the way out goes in there.
 
 The app also runs in a window of its own, up to the edges of a phone. What reaches an edge uses `app-bar`, `app-cover` or the `--safe-*` values, which keep clear of a notch and the bar at the bottom. What fills the screen uses `--visible`, which leaves out the keyboard. A line about the app itself goes in `AppNotice`, above everything, and never covers a page.
 

@@ -4,13 +4,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, nano_choices, runs};
-use app::models::{ModelConnection, Nano, Run, RunStatus, Trigger, User};
+use app::actions::{chats, nano_choices, runs, uploads};
+use app::models::{ModelConnection, Nano, Run, RunStatus, Trigger, Upload, User};
 use app::services::pdf;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::owner;
 use laravel::http::client::{self, Request};
+use laravel::model::create;
+use laravel::storage;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
@@ -335,6 +337,51 @@ async fn a_broken_pdf_is_refused(app: Application) -> laravel::Result<()> {
 
     let output = outputs(&nano).await?[0].to_string();
     assert!(output.contains("can't be read here"), "{output}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_pdf_from_a_chat_opens_as_its_text(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let nano = nano(&app).await?;
+    let user = User::query().first_or_fail().await?;
+    let run = create!(Run {
+        nano_id: nano.id,
+        user_id: user.id,
+        trigger: Trigger::Message,
+        status: RunStatus::Completed,
+        prompt: "Here",
+        prompt_saved: true,
+        attempts: 1,
+    })
+    .await?;
+
+    for (file, kind, words) in [
+        (
+            pdf_of(&["Oats keep.", "Rye keeps."]),
+            "pdf",
+            &["Oats keep.", "Rye keeps."][..],
+        ),
+        // There's nothing to read in one that was scanned...
+        (pdf_of(&["", ""]), "other", &[]),
+        (b"%PDF-1.4 and no more".to_vec(), "other", &[]),
+    ] {
+        let kept = uploads::keep_bytes(&nano, "keep.pdf", file).await?;
+        uploads::attach(&nano, &run, &[kept]).await?;
+        let upload = Upload::query().order_by(Upload::id.desc()).first_or_fail().await?;
+        let page = app
+            .get(format!("/nanos/{}?upload={}", nano.id, upload.id))
+            .acting_as(&user)
+            .await
+            .assert_ok()
+            .assert_inertia();
+        let page = serde_json::to_value(page.page())?;
+        assert_eq!(page["props"]["openedFile"]["kind"], kind);
+        let text = page["props"]["openedFile"]["text"].as_str().expect("text");
+
+        assert!(words.iter().all(|word| text.contains(word)), "{text}");
+    }
 
     Ok(())
 }

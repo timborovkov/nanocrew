@@ -1,16 +1,16 @@
-import { CheckIcon, CodeXmlIcon, CopyIcon, DownloadIcon, PinIcon, Share2Icon } from 'lucide-react';
+import { CodeXmlIcon, DownloadIcon, PinIcon, Share2Icon } from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
 import VersionsMenu from '@/components/artifacts/VersionsMenu';
 import CopyButton from '@/components/chat/CopyButton';
+import CopyItem from '@/components/chat/CopyItem';
 import PageMenu from '@/components/pages/PageMenu';
 import { ShareButton, ShareDialog } from '@/components/pages/ShareButton';
 import { Button } from '@/components/ui/button';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { download, fileName, hasPreview, KINDS, withPictures } from '@/lib/artifacts';
 import type { Opened } from '@/lib/artifacts';
-import { copyText } from '@/lib/clipboard';
 import { reveal } from '@/lib/reveal';
 
 /** On a phone, and beside a chat on a small laptop, there's no room for every button... */
@@ -76,7 +76,7 @@ export default function ArtifactBar(props: Props) {
             <PageMenu page={page} mayManage={mayManage} onError={onError}>
                 {source !== null && (
                     <>
-                        <CopyItem read={whole} />
+                        <CopyItem read={whole} className={WITHOUT_ROOM} />
                         <DropdownMenuItem
                             onClick={() =>
                                 download(fileName(page.title, page.kind, page.language), whole())
@@ -119,24 +119,5 @@ export default function ArtifactBar(props: Props) {
                 </>
             )}
         </>
-    );
-}
-
-/** Stays open for a moment, to say whether it worked. */
-function CopyItem({ read }: { read: () => string }) {
-    const [result, setResult] = useState<'copied' | 'failed'>();
-
-    async function copy() {
-        setResult((await copyText(read())) ? 'copied' : 'failed');
-        setTimeout(() => setResult(undefined), 1500);
-    }
-
-    return (
-        <DropdownMenuItem closeOnClick={false} className={WITHOUT_ROOM} onClick={() => void copy()}>
-            {result === 'copied' ? <CheckIcon /> : <CopyIcon />}
-            <span role="status">
-                {result === 'copied' ? 'Copied' : result === 'failed' ? 'Couldn’t copy' : 'Copy'}
-            </span>
-        </DropdownMenuItem>
     );
 }
