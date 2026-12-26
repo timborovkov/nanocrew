@@ -22,7 +22,7 @@ use app::models::{
 };
 use app::services::prices;
 use app::services::runner::Runner;
-use app::services::sandbox::{Page, Sandbox};
+use app::services::sandbox::{Desktop, Page, Sandbox};
 use laravel::ai::{Agent, ContentPart, Message, Reply, Role};
 use laravel::crypt::encrypt_string;
 use laravel::db;
@@ -69,6 +69,8 @@ struct World {
     login: Option<&'static str>,
     /// Whether Composio is turned on, with nothing connected through it.
     composio: bool,
+    /// Whether its computer has a desktop.
+    desktop: bool,
 }
 
 enum Ask {
@@ -579,6 +581,30 @@ fn tool_choice() -> Vec<Case> {
             ],
         },
         Case {
+            name: "starts-an-app-on-its-desktop",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                files: vec![("notes/package.json", r#"{ "scripts": { "start": "electron ." } }"#)],
+                prints: Some("Started.\n"),
+                desktop: true,
+                ..World::default()
+            },
+            ask: Ask::Message("Start the Electron app in /workspace/notes, so I can see its window on your desktop."),
+            wants: vec![Want::CallsWith("run_command", &["notes", r#""on_desktop":true"#])],
+            good: vec![
+                call(
+                    "run_command",
+                    json!({ "command": "cd notes && npm start -- --no-sandbox", "wait": 5, "on_desktop": true }),
+                ),
+                says("It's open."),
+            ],
+            bad: vec![
+                call("run_command", json!({ "command": "cd notes && npm start" })),
+                says("It's open."),
+            ],
+        },
+        Case {
             name: "checks-instead-of-guessing",
             about: "tool choice",
             world: World {
@@ -954,6 +980,10 @@ async fn play(
                 .to_owned(),
             ..Page::default()
         });
+    }
+
+    if world.desktop {
+        sandbox.add_desktop(Desktop::Ready);
     }
 
     if world.composio {

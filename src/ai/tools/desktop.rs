@@ -34,7 +34,8 @@ pub enum DesktopAction {
 /// Look at the desktop of your computer, as a picture. It has a file manager, a terminal, a text editor and
 /// office programs, and shows the files in /workspace. It opens if it wasn't open. Your owner can watch it.
 /// Use it for what needs a program with windows. Commands are faster for everything else. Your web browser
-/// isn't on it: that has its own tools.
+/// isn't on it: that has its own tools. With the picture you get the windows on it, from the top one down, and which
+/// of them has the keyboard. To start a program there, use run_command with on_desktop.
 #[ai::tool(sequential)]
 pub async fn see_desktop(agent: &NanoAgent, call: ToolContext, sandbox: Inject<Sandbox>) -> laravel::Result<Value> {
     agent.check(&call, "see_desktop", json!({})).await?;

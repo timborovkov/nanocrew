@@ -13,7 +13,7 @@ use app::models::{ApprovalMode, Effect, Nano, RuleKind, User};
 use app::services::approvals::{Rule, Standing};
 use app::services::sandbox::{
     Act, BROWSER_MARK, Filling, Gesture, Halt, Keys, Kind, NotJoined, Page, PageMark, Sandbox, Screen, Secret,
-    SecretFilling, Spot, Target,
+    SecretFilling, Spot, Target, With,
 };
 use laravel::stream::{StreamExt, TryStreamExt};
 use laravel::testing::prelude::*;
@@ -2990,7 +2990,16 @@ async fn a_token_for_github_signs_in_git_for_one_command() -> laravel::Result<()
 
     for run_id in [Some(1), None] {
         let signed_in = sandbox
-            .run_signed_in(&name, ask, run_id, None, Some("ghp_test"))
+            .run_with(
+                &name,
+                ask,
+                run_id,
+                None,
+                With {
+                    github: Some("ghp_test"),
+                    ..With::default()
+                },
+            )
             .await?
             .output;
         assert!(

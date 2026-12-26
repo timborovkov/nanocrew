@@ -70,6 +70,36 @@ impl Desktop {
     }
 }
 
+impl Mode {
+    /// Opens the desktop of a computer that's on, for a command. Returns which screen it's on, for `on_display`.
+    pub(super) async fn open_desktop_for(&self, name: &str) -> laravel::Result<String> {
+        let desktop = match self {
+            Self::Docker(docker) => {
+                let has_one = docker.has_desktop(name, true).await?;
+
+                Desktop::of(has_one, &docker.config.memory)
+            }
+            Self::Fake(fake) => fake.desktop(),
+        };
+
+        if desktop != Desktop::Ready {
+            return Err(laravel::abort_with(
+                422,
+                "Your computer has no desktop, so nothing ran. Leave out on_desktop.",
+            ));
+        }
+
+        match self {
+            Self::Docker(docker) => put_up_desktop(docker, name).await,
+            Self::Fake(fake) => {
+                fake.open_desktop();
+
+                Ok("DISPLAY=:100".to_owned())
+            }
+        }
+    }
+}
+
 impl Sandbox {
     /// Whether a computer has a desktop. If it isn't on, that's only what's known without asking it.
     pub async fn desktop(&self, name: &str, is_on: bool) -> laravel::Result<Desktop> {
@@ -172,9 +202,20 @@ pub(super) async fn put_up_desktop(docker: &Docker, name: &str) -> laravel::Resu
     Ok(display)
 }
 
-/// What a program of the nano's needs to be on the desktop.
-pub(super) fn on_display(display: &str) -> [&str; 4] {
-    ["--env", display, "--env", SECRET]
+/// What a program of the nano's needs to be on the desktop, as `docker/computer/desktop/start.sh` has it for the
+/// ones that are always there.
+pub(super) fn on_display(display: &str) -> Vec<&str> {
+    [
+        display,
+        SECRET,
+        "XDG_CURRENT_DESKTOP=XFCE",
+        "XDG_RUNTIME_DIR=/home/nano/.desktop",
+        "DBUS_SESSION_BUS_ADDRESS=unix:path=/home/nano/.desktop/bus",
+        "BROWSER=/usr/local/lib/nanocrew/link",
+    ]
+    .into_iter()
+    .flat_map(|setting| ["--env", setting])
+    .collect()
 }
 
 /// Whether a limit as Docker takes it, like `2g`, leaves room for a desktop. What makes no sense here is for

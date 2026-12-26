@@ -230,6 +230,8 @@ A nano uses it too, with `use_desktop`, if its model can see. Here it's the othe
 
 - Chromium hands every link and file it doesn't open itself to `xdg-open`. If that opened LibreOffice, a stranger's document would be open next to the nano's sign-ins.
 - The screen has a user, a size and settings of its own. Otherwise a program on it could end it, make it huge or pass it on.
+- A command only gets this screen when the nano says so (`on_desktop` in `run_command`). Otherwise a program that opens a window, or takes the mouse by mistake, would do that in front of whoever uses the desktop. Any command could find the screen by itself, so this isn't a wall, and it needs no yes of its own. A rule against the desktop counts for it too.
+- With each picture, a nano gets the windows as text (`windows.py`): their titles, where they are and which has the keyboard. Programs choose what's in a title and can keep the screen from answering, so it's as much from outside as the picture, and the picture comes without it if need be.
 - A program can still end the connections to it, and chooses the pointer's shape and size. So the page connects again by itself, and the pointer is drawn into the picture.
 
 ## What leaves an install about itself

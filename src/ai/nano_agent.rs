@@ -165,7 +165,7 @@ pub struct NanoAgent {
     /// The run it's on, and who it can work with.
     pub(crate) team: Option<Team>,
     /// Whether it's a subagent, which knows only its task and has no chat or memory.
-    is_subagent: bool,
+    pub(super) is_subagent: bool,
     /// Whether it checks someone's work, which a subagent does then.
     is_checker: bool,
     /// What it keeps at for whoever it works for. See `actions::goals`.

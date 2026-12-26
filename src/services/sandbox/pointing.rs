@@ -35,6 +35,22 @@ pub struct Sight {
     pub view: View,
     /// What a pop-up asked. It's always turned down.
     pub dismissed: Option<String>,
+    /// The windows on a desktop, from the top one down, if it said which.
+    pub windows: Option<Vec<Window>>,
+}
+
+/// A window on the desktop, as its program describes it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Window {
+    pub title: String,
+    /// Where its top left corner is on the picture. It can be beyond the edge.
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    /// Whether it gets what's typed.
+    pub has_keyboard: bool,
+    pub minimized: bool,
 }
 
 /// What a picture shows, to tell whether a point on it is still the same place.
@@ -161,6 +177,7 @@ impl Sandbox {
                         height,
                     },
                     dismissed,
+                    windows: None,
                 });
             }
         }
@@ -454,6 +471,7 @@ pub(super) fn blank(address: &str) -> Sight {
             height: 60,
         },
         dismissed: None,
+        windows: None,
     }
 }
 

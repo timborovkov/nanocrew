@@ -87,6 +87,8 @@ function seen(picture: unknown, ...points: unknown[][]): Seen | undefined {
         : undefined;
 }
 
+const ITS_WINDOWS = 'Its windows open on the desktop.';
+
 const ON_THE_DESKTOP: Record<string, string> = {
     click: 'click',
     double_click: 'double-click',
@@ -179,6 +181,7 @@ export function describeTool(
             return {
                 title: text('command') || use.tool,
                 command: true,
+                input: use.arguments.on_desktop === true ? ITS_WINDOWS : undefined,
                 ...ofCommand(result, plain),
             };
         case 'check_command':
