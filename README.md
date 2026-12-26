@@ -123,4 +123,4 @@ Nanocrew is written in Rust with [Laravel for Rust](https://github.com/laravel/r
 
 ## License
 
-[Apache 2.0](LICENSE). Code from other projects is listed in [NOTICE](NOTICE).
+[MIT](LICENSE). Code from other projects is listed in [NOTICE](NOTICE).

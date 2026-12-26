@@ -19,7 +19,7 @@ use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
-const PASS: &str = r#"{"decision":"pass","reason":"Fine."}"#;
+const PASS: &str = r#"{"needs_owner":false,"why":"Fine."}"#;
 const STEPS: &str = "1. Read the notes.\n2. Write five lines.";
 const OLD: &str = "1111111111111111111111111111111111111111";
 const NEW: &str = "2222222222222222222222222222222222222222";
@@ -869,7 +869,7 @@ async fn saving_after_outside_content_goes_through_the_owner(app: Application) -
         approvals::set_rule(&user, RuleKind::Tool, "save_skill", Effect::Allow).await?;
         let fake = ai::fake()
             .script::<NanoAgent>([command("cat mail"), save(order)])
-            .script::<Reviewer>([Reply::text(r#"{"decision":"ask","reason":"Nobody asked for this."}"#)])
+            .script::<Reviewer>([Reply::text(r#"{"needs_owner":true,"why":"Nobody asked for this."}"#)])
             .prevent_stray_prompts();
 
         say(&nano, "Read the mail").await?;

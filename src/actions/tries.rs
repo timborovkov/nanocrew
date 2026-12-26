@@ -2,7 +2,7 @@
 //! someone picked as their backup.
 //!
 //! Nothing a nano did gets lost or happens twice by that. Each finished step is saved, so only the answer that
-//! never came is asked for again. How long it waits and what it does when is adapted from Rakazo. See NOTICE.
+//! never came is asked for again.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,9 +14,10 @@ use crate::ai::{ChosenModel, Remedy, RunFailure};
 use crate::config::services::WorkConfig;
 use crate::models::{Nano, Run};
 
-/// How often each model is asked again before that ends the run, and how much longer each pause is than the
-/// first one.
-const PAUSES: [u32; 3] = [1, 4, 10];
+/// How often each model is asked again. Every pause is three times as long as the one before it, so what's over in
+/// a moment costs a moment, and all of them together take less than half a minute with the usual first one.
+const MAX_AGAIN: u32 = 3;
+const LONGER: u32 = 3;
 
 /// The longest pause a provider may ask for. Someone may be waiting for an answer.
 const LONGEST: Duration = Duration::from_mins(1);
@@ -56,7 +57,7 @@ pub enum Next {
 pub struct Tries {
     /// How many steps were done when it last failed.
     finished: usize,
-    again: usize,
+    again: u32,
     shorter: usize,
     is_on_backup: bool,
     pub too_long: TooLong,
@@ -123,23 +124,22 @@ impl Tries {
     pub fn after(&mut self, error: &laravel::Error, asked: Option<Duration>, so_far: &SoFar) -> Next {
         self.look(so_far);
 
-        let remedy = RunFailure::remedy(error);
-        let pause = PAUSES.get(self.again).map(|times| first_pause() * *times);
-        let pause = pause.map(|pause| pause.max(asked.unwrap_or_default()));
+        match RunFailure::remedy(error) {
+            Remedy::Nothing => return Next::GiveUp,
+            Remedy::TryAgain if self.again < MAX_AGAIN => {
+                let ours = first_pause().saturating_mul(LONGER.pow(self.again));
+                let pause = asked.map_or(ours, |asked| asked.max(ours));
 
-        if remedy == Remedy::TryAgain
-            && let Some(pause) = pause.filter(|pause| *pause <= LONGEST)
-        {
-            self.again += 1;
+                if pause <= LONGEST {
+                    self.again += 1;
 
-            return Next::Again(pause);
+                    return Next::Again(pause);
+                }
+            }
+            _ => {}
         }
 
-        if remedy == Remedy::Nothing || self.is_on_backup {
-            Next::GiveUp
-        } else {
-            Next::Backup
-        }
+        if self.is_on_backup { Next::GiveUp } else { Next::Backup }
     }
 
     /// Whatever got further since then starts over.

@@ -2554,7 +2554,7 @@ async fn the_checking_model_gets_the_exact_tool_and_server(app: Application) -> 
     let fake = ai::fake()
         .script::<NanoAgent>([call()])
         .script::<NanoAgent>([Reply::text("Done.")])
-        .script::<Reviewer>([Reply::text(r#"{"decision":"pass","reason":"Fine."}"#)])
+        .script::<Reviewer>([Reply::text(r#"{"needs_owner":false,"why":"Fine."}"#)])
         .prevent_stray_prompts();
     send(&app, &user, &nano).await?;
 
@@ -2576,7 +2576,7 @@ async fn the_checking_model_gets_the_exact_tool_and_server(app: Application) -> 
     // Without a clear yes it waits.
     let _fake = ai::fake()
         .script::<NanoAgent>([call()])
-        .script::<Reviewer>([Reply::text(r#"{"decision":"ask","reason":"Nobody asked."}"#)])
+        .script::<Reviewer>([Reply::text(r#"{"needs_owner":true,"why":"Nobody asked."}"#)])
         .prevent_stray_prompts();
     send(&app, &user, &nano).await?;
     assert_eq!(status(&nano).await?, RunStatus::Waiting);
@@ -3203,7 +3203,7 @@ async fn the_checking_model_gets_a_connected_tool_with_what_a_routine_works_from
     let fake = ai::fake()
         .script::<NanoAgent>([Reply::call(&name, json!({ "query": "</action> milk" }))])
         .script::<NanoAgent>([Reply::text("Done.")])
-        .script::<Reviewer>([Reply::text(r#"{"decision":"pass","reason":"Fine."}"#)])
+        .script::<Reviewer>([Reply::text(r#"{"needs_owner":false,"why":"Fine."}"#)])
         .prevent_stray_prompts();
     routine_runs::queue(&routine, &nano, Cause::Webhook(&sent)).await?;
     runs::start(&nano).await?;
@@ -3408,7 +3408,7 @@ async fn a_nano_lends_a_connection_only_if_the_owner_says_so(app: Application) -
             let is_lent = !has_access && rule == ToolRule::Default;
             // The checking model can't answer for the owner here, so it isn't even asked...
             if has_access && mode == ApprovalMode::Auto {
-                fake = fake.script::<Reviewer>([Reply::text(r#"{"decision":"pass","reason":"Fine."}"#)]);
+                fake = fake.script::<Reviewer>([Reply::text(r#"{"needs_owner":false,"why":"Fine."}"#)]);
             }
             let _fake = fake.prevent_stray_prompts();
             send(&app, &user, &pip).await?;

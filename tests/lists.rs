@@ -1188,7 +1188,7 @@ async fn on_auto_the_checking_model_hears_how_many_records_it_is(app: Applicatio
         |records: &[Record]| Reply::call("delete_records", json!({ "list": list.id, "records": ids(records) }));
     let fake = ai::fake()
         .script::<NanoAgent>([delete(&records[..50]), delete(&records[50..60])])
-        .script::<Reviewer>([Reply::text("{\"decision\":\"ask\",\"reason\":\"That is a lot.\"}")])
+        .script::<Reviewer>([Reply::text("{\"needs_owner\":true,\"why\":\"That is a lot.\"}")])
         .script::<NanoAgent>([Reply::text("OK.")]);
 
     runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Tidy up a little").await?;
@@ -1790,7 +1790,7 @@ async fn the_question_says_which_records_it_is_about(app: Application) -> larave
         |records: &[Record]| Reply::call("delete_records", json!({ "list": list.id, "records": ids(records) }));
     let fake = ai::fake()
         .script::<NanoAgent>([delete(&records[..5]), delete(&records[5..55])])
-        .script::<Reviewer>([Reply::text("{\"decision\":\"ask\",\"reason\":\"A lot.\"}")])
+        .script::<Reviewer>([Reply::text("{\"needs_owner\":true,\"why\":\"A lot.\"}")])
         .script::<NanoAgent>([Reply::text("OK.")]);
     runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Go").await?;
     settle(&nano).await?;
@@ -2155,7 +2155,7 @@ async fn change_on_auto(user: &User, list: &List, records: &[Record], values: Ve
     let save = |records: Value| Reply::call("save_records", json!({ "list": list.id, "records": records }));
     let fake = ai::fake()
         .script::<NanoAgent>([save(changed(&records[..5])), save(json!(wanted))])
-        .script::<Reviewer>([Reply::text("{\"decision\":\"ask\",\"reason\":\"Odd.\"}")]);
+        .script::<Reviewer>([Reply::text("{\"needs_owner\":true,\"why\":\"Odd.\"}")]);
 
     runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Tidy up").await?;
     settle(&nano).await?;

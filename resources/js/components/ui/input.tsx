@@ -15,27 +15,30 @@ function Input({ type, ...props }: Props) {
     return type === 'password' ? <SecretInput {...props} /> : <PlainInput type={type} {...props} />;
 }
 
-/** Hides what's typed, with a button to check it. Adapted from Rakazo, and changed. See NOTICE. */
+/** A field that shows dots, until someone presses the eye at its end to read what's in it. */
 function SecretInput({ className, disabled, ...props }: Props) {
-    const [shown, setShown] = useState(false);
+    const [isReadable, setIsReadable] = useState(false);
+    const Eye = isReadable ? EyeOffIcon : EyeIcon;
 
     return (
-        <div className="relative">
+        // Both are in the same cell, with the button on top at the end...
+        <div className="grid items-center *:col-start-1 *:row-start-1">
             <PlainInput
-                type={shown ? 'text' : 'password'}
+                {...props}
+                type={isReadable ? 'text' : 'password'}
                 disabled={disabled}
                 className={cn('pr-9 pointer-coarse:pr-11', className)}
-                {...props}
             />
             <Button
                 variant="ghost"
                 size="icon-sm"
                 disabled={disabled}
-                aria-label={shown ? 'Hide what you typed' : 'Show what you typed'}
-                className="absolute inset-y-0 right-0.5 my-auto text-muted-foreground"
-                onClick={() => setShown(!shown)}
+                aria-label="Show what you typed"
+                aria-pressed={isReadable}
+                className="mr-0.5 justify-self-end text-muted-foreground"
+                onClick={() => setIsReadable((was) => !was)}
             >
-                {shown ? <EyeOffIcon /> : <EyeIcon />}
+                <Eye />
             </Button>
         </div>
     );
