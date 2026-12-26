@@ -1044,7 +1044,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let team = Team::of(&nano, run).await?;
     let goal = goals::begins(run).await?;
     let in_routine = routine_runs::is_behind(run).await?;
-    let has_logins = !keychain::usable(&nano, (&*run).into()).await?.is_empty();
+    let logins = on_heap(|| keychain::usable(&nano, (&*run).into())).await?;
     let can_search = web_search::is_on_for((&*run).into()).await?;
     let joins_meetings = meeting_settings::for_person((&*run).into()).await?.is_some();
     let calls_people = call_settings::for_person((&*run).into()).await?.is_some();
@@ -1069,7 +1069,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .as_subagent(is_subagents)
             .keeping_at(goal.clone())
             .looking_back(learns)
-            .with_logins(has_logins)
+            .with_logins(!logins.is_empty())
             .searching(can_search)
             .joining_meetings(joins_meetings)
             .calling_people(calls_people)
@@ -1315,7 +1315,7 @@ async fn deliver(
 
     deliveries::forget_older_images(nano).await?;
 
-    let mut delivery = Delivery::prepare(nano, run).await?;
+    let mut delivery = on_heap(|| Delivery::prepare(nano, run)).await?;
 
     if !with_images {
         delivery.drop_images();
