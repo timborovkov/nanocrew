@@ -1,34 +1,39 @@
 import type { RefObject } from 'react';
 import { flushSync } from 'react-dom';
 
-import type { MessageForm } from '@/lib/message';
+import { useWords, writeIn } from '@/lib/message';
 import { canFill, shownSuggestion, suggestionsFor } from '@/lib/suggestions';
 import { cn } from '@/lib/utils';
+import { useVoiceChat } from '@/lib/voice-chat';
 
 interface Props {
     role: string;
-    message: MessageForm;
+    /** The chat's address, such as `/nanos/1`. */
+    chat: string;
     box: RefObject<HTMLTextAreaElement | null>;
 }
 
 /** First messages for a new nano. Picking one only writes it, so it can be changed before it's sent. */
-export default function Suggestions({ role, message, box }: Props) {
+export default function Suggestions({ role, chat, box }: Props) {
+    const words = useWords(chat);
+    const talk = useVoiceChat(chat);
     const suggestions = suggestionsFor(role);
 
     function fill(text: string) {
-        flushSync(() => message.write(text, text.length));
+        flushSync(() => writeIn(chat, text, text.length));
         box.current?.focus();
         box.current?.setSelectionRange(text.length, text.length);
+    }
+
+    if (talk) {
+        return null;
     }
 
     return (
         <ul
             aria-label="Ideas for a first message"
             // They keep their room while someone writes, so nothing jumps...
-            className={cn(
-                'mt-3 w-full space-y-2',
-                !canFill(message.text, suggestions) && 'invisible',
-            )}
+            className={cn('mt-3 w-full space-y-2', !canFill(words, suggestions) && 'invisible')}
         >
             {suggestions.map((text) => (
                 <li key={text}>

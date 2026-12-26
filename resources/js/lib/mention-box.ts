@@ -83,9 +83,11 @@ export function useMention(
         },
         close: () => setCursor(null),
         onSelect: ({ currentTarget }: SyntheticEvent<HTMLTextAreaElement>) => {
-            const { selectionStart, selectionEnd } = currentTarget;
+            const { selectionStart, selectionEnd, value } = currentTarget;
+            // Without an `@` it doesn't matter where it is, and each key would draw the box twice...
+            const mayMention = selectionStart === selectionEnd && value.includes('@');
 
-            setCursor(selectionStart === selectionEnd ? selectionStart : null);
+            setCursor(mayMention ? selectionStart : null);
             setMarked(0);
         },
     };
