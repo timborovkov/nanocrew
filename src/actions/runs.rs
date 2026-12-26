@@ -25,8 +25,8 @@ use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::tries::{Next, Tries, With};
 use crate::actions::waiting::{self, Step};
 use crate::actions::{
-    awaited_commands, call_settings, computers, connections, delegation, goals, groups, learning, meeting_settings,
-    message_queue, people, subagents, tailnets, unread_tools, uploads, web_search,
+    awaited_commands, call_settings, computers, connections, delegation, goals, groups, keychain, learning,
+    meeting_settings, message_queue, people, subagents, tailnets, unread_tools, uploads, web_search,
 };
 use crate::ai::memory::Shown;
 use crate::ai::nano_agent::ANSWER_TIME;
@@ -1042,6 +1042,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let mut with = With::new(model, has_screen).await?;
     let team = Team::of(&nano, run).await?;
     let in_routine = routine_runs::is_behind(run).await?;
+    let logins = on_heap(|| keychain::usable(&nano, (&*run).into())).await?;
     let can_search = web_search::is_on_for((&*run).into()).await?;
     let joins_meetings = meeting_settings::for_person((&*run).into()).await?.is_some();
     let calls_people = call_settings::for_person((&*run).into()).await?.is_some();
@@ -1066,6 +1067,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .as_subagent(is_subagents)
             .keeping_at(goal.clone())
             .looking_back(learns)
+            .with_logins(!logins.is_empty())
             .searching(can_search)
             .joining_meetings(joins_meetings)
             .calling_people(calls_people)
@@ -1215,7 +1217,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
                         tokio::time::sleep(pause).await;
                     }
                     Next::Backup => {
-                        let Some(backup) = tries.backup(&with.model, run).await? else {
+                        let Some(backup) = tries.backup(&with.model, &nano, run).await? else {
                             return Err(error);
                         };
                         laravel::report(error);
@@ -1311,7 +1313,7 @@ async fn deliver(
 
     deliveries::forget_older_images(nano).await?;
 
-    let mut delivery = Delivery::prepare(nano, run).await?;
+    let mut delivery = on_heap(|| Delivery::prepare(nano, run)).await?;
 
     if !with_images {
         delivery.drop_images();

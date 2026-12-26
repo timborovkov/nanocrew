@@ -32,6 +32,7 @@ mod registered_app;
 pub mod reply;
 pub mod routine;
 pub mod run;
+mod saved_login;
 pub mod schedule;
 pub mod screenshot;
 pub mod search_setting;
@@ -75,7 +76,7 @@ pub use memory::{Memory, MemoryPolicy};
 pub use message_request::MessageRequest;
 pub use model_connection::{ListedModel, ModelConnection, ModelConnectionPolicy, Provider};
 pub use nano::{COLOR, Nano, NanoPicture, NanoPolicy, Notify, PICTURES};
-pub use nano_choice::NanoChoice;
+pub use nano_choice::{Effort, NanoChoice};
 pub use page::{Page, PageKind, PagePicture, PagePolicy, PageRevision};
 pub use passkey::{Passkey, PasskeyPolicy};
 pub use person::Person;
@@ -90,6 +91,7 @@ pub use run::{
     ChatId, Entry, Finding, ListChange, NanoChange, NanoPart, PartName, Reviewed, Run, RunStatus, SkillBefore, Trigger,
     YesToList,
 };
+pub use saved_login::{SavedLogin, SavedLoginPolicy};
 pub use schedule::{BadSchedule, Kind, MIN_MINUTES, Schedule, When};
 pub use screenshot::Screenshot;
 pub use search_setting::{SearchService, SearchSetting};

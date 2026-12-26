@@ -54,6 +54,7 @@ To move from your own build to releases, take `COMPOSE_FILE` and `COMPOSE_PATH_S
 ## After 0.1.0
 
 - **Memory of their computers.** Without `SANDBOX_MEMORY`, each may now use up to 4 GB instead of 2 GB. Files stay, but programs a nano left running stop once. On a server with 4 GB or less, set `SANDBOX_MEMORY=2g` before you update.
+- **What nanos remember.** They now save to memory without asking, also after reading something from outside. To be asked as before, [add a rule](security.md#when-nanos-ask-you).
 
 ## If you built it before 0.1.0
 

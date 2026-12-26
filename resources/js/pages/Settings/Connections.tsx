@@ -2,15 +2,15 @@ import { Head, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
 import AppList from '@/components/connections/AppList';
+import ComposioCard from '@/components/connections/ComposioCard';
 import ManagedApps from '@/components/connections/ManagedApps';
 import ManagedForm from '@/components/connections/ManagedForm';
 import RegisteredApps from '@/components/connections/RegisteredApps';
 import ServerForm from '@/components/connections/ServerForm';
 import ServerRow from '@/components/connections/ServerRow';
 import Problem from '@/components/Problem';
-import { useManagedSearch } from '@/lib/use-managed-search';
 import { askedOfComposio, managedOf } from '@/lib/composio';
-import type { Composio, ManagedFound, ManagedPick } from '@/lib/composio';
+import type { Composio, ManagedLibrary, ManagedPick } from '@/lib/composio';
 import { appOf, askedFor, firstChoice } from '@/lib/connections';
 import type { App, Found, Preset } from '@/lib/connections';
 import { registrarOf } from '@/lib/registrars';
@@ -25,8 +25,8 @@ interface Props {
     /** What a search in the public list found, once there was one. */
     found?: Found;
     composio: Composio;
-    /** What Composio has, once there was a search. */
-    managed?: ManagedFound;
+    /** What Composio has, once someone opened its apps. */
+    managed?: ManagedLibrary;
     redirectAddress: string;
     registrars: Registrar[];
     registeredApps: RegisteredApp[];
@@ -38,9 +38,8 @@ export default function Connections(props: Props) {
     const { flash, url } = usePage<SharedProps>();
     const [adding, setAdding] = useState<Preset | null>(() => askedFor(apps, url));
     const [managed, setManaged] = useState<ManagedPick | null>(null);
-    const [asked] = useState(() => askedOfComposio(apps, url));
-    const [atComposio, setAtComposio] = useState(asked !== null);
-    const search = useManagedSearch(composio.on ? asked : null);
+    /** What to look for at Composio, or nothing while its apps aren't open. */
+    const [atComposio, setAtComposio] = useState(() => askedOfComposio(apps, url));
     // Kept, because the page reads its props again soon after it opens, and these are gone then...
     const [{ problem, nano_ids: picked }] = useState(flash);
     const access = firstChoice(nanos, url, picked);
@@ -49,14 +48,6 @@ export default function Connections(props: Props) {
     function close() {
         setAdding(null);
         setManaged(null);
-    }
-
-    function openComposio(words: string) {
-        setAtComposio(true);
-
-        if (composio.on) {
-            search.look(words);
-        }
     }
 
     return (
@@ -89,17 +80,18 @@ export default function Connections(props: Props) {
                     onManaged={sameThere && (() => setManaged(sameThere))}
                     onClose={close}
                 />
-            ) : atComposio ? (
+            ) : atComposio !== null ? (
                 <ManagedApps
                     composio={composio}
                     connected={props.servers.filter((server) => server.sign_in === 'managed')}
-                    found={props.managed}
-                    search={search}
+                    library={props.managed}
+                    search={atComposio}
+                    onSearch={setAtComposio}
                     onPick={setManaged}
-                    onClose={() => setAtComposio(false)}
+                    onClose={() => setAtComposio(null)}
                 />
             ) : (
-                <Overview {...props} onPick={setAdding} onComposio={openComposio} />
+                <Overview {...props} onPick={setAdding} onComposio={setAtComposio} />
             )}
         </section>
     );
@@ -113,25 +105,34 @@ interface OverviewProps extends Props {
 
 /** What's connected, and what could be. */
 function Overview({ onPick, onComposio, ...props }: OverviewProps) {
-    const { servers, apps, registrars, registeredApps } = props;
+    const { servers, apps, registrars, registeredApps, composio } = props;
+    const { runsInstall } = usePage<SharedProps>().props;
+    // While it's off, only whoever can turn it on sees it...
+    const hasComposio = composio.on || runsInstall;
 
     return (
         <>
+            {hasComposio && <ComposioCard on={composio.on} onOpen={() => onComposio('')} />}
             {servers.length > 0 && (
-                <ul className="mb-10 space-y-3">
-                    {servers.map((server) => (
-                        <ServerRow key={server.id} server={server} app={appOf(server, apps)} />
-                    ))}
-                </ul>
+                <section aria-labelledby="connected" className="mb-10">
+                    <h3 id="connected" className="mb-3 text-body-lg font-medium">
+                        Your connected apps
+                    </h3>
+                    <ul className="space-y-3">
+                        {servers.map((server) => (
+                            <ServerRow key={server.id} server={server} app={appOf(server, apps)} />
+                        ))}
+                    </ul>
+                </section>
             )}
             <AppList
                 apps={apps}
                 servers={servers}
                 registrars={registrars}
-                composio={props.composio}
                 found={props.found}
+                besideComposio={hasComposio}
                 onPick={onPick}
-                onComposio={onComposio}
+                onComposio={composio.on ? onComposio : undefined}
             />
             {registeredApps.length > 0 && (
                 <RegisteredApps apps={registeredApps} isAlone={props.isAlone} />

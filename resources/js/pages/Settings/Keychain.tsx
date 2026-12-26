@@ -1,0 +1,118 @@
+import { Head, router } from '@inertiajs/react';
+import { PlusIcon } from 'lucide-react';
+import { useState } from 'react';
+
+import ConfirmButton from '@/components/ConfirmButton';
+import LoginDialog from '@/components/keychain/LoginDialog';
+import Problem from '@/components/Problem';
+import { Button } from '@/components/ui/button';
+import { siteName, whoMayUse } from '@/lib/keychain';
+import type { SavedLogin } from '@/lib/keychain';
+import { ifOffline } from '@/lib/saves';
+import type { Pickable } from '@/lib/types';
+
+interface Props {
+    logins: SavedLogin[];
+    nanos: Pickable[];
+}
+
+export default function Keychain({ logins, nanos }: Props) {
+    const [open, setOpen] = useState<SavedLogin | 'new'>();
+    const [problem, setProblem] = useState<string>();
+
+    return (
+        <section aria-labelledby="keychain">
+            <Head title="Keychain" />
+            <h2 id="keychain" className="mb-1 text-heading3 font-medium">
+                Keychain
+            </h2>
+            <p className="mb-2 text-body text-muted-foreground">
+                Logins for websites, so your nanos can sign in with their browser. A nano sees the
+                site and the username, and never the password. For a CAPTCHA, or a code from your
+                phone, it asks you to use its browser.
+            </p>
+            <p className="mb-4 text-body text-muted-foreground">
+                Once a nano is signed in, it stays signed in. In a shared space, everyone who uses
+                the nano can then have it do things in that account.
+            </p>
+            <Problem text={problem} className="mb-4" />
+            {logins.length > 0 && (
+                <ul className="mb-4 divide-y overflow-hidden rounded-xl border">
+                    {logins.map((login) => (
+                        <LoginRow
+                            key={login.id}
+                            login={login}
+                            nanos={nanos}
+                            onChange={() => setOpen(login)}
+                            onProblem={setProblem}
+                        />
+                    ))}
+                </ul>
+            )}
+            <Button onClick={() => setOpen('new')}>
+                <PlusIcon /> New login
+            </Button>
+            {open && (
+                <LoginDialog
+                    login={open === 'new' ? undefined : open}
+                    onClose={() => setOpen(undefined)}
+                />
+            )}
+        </section>
+    );
+}
+
+interface RowProps {
+    login: SavedLogin;
+    nanos: Pickable[];
+    onChange: () => void;
+    onProblem: (problem: string | undefined) => void;
+}
+
+function LoginRow({ login, nanos, onChange, onProblem }: RowProps) {
+    const name = siteName(login.site);
+
+    function remove() {
+        onProblem(undefined);
+        router.delete(`/settings/keychain/${login.id}`, {
+            preserveScroll: true,
+            ...ifOffline(onProblem),
+        });
+    }
+
+    return (
+        <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+            <div className="min-w-48 flex-1">
+                <p className="text-body font-medium wrap-anywhere">{name}</p>
+                <p className="text-body-sm wrap-anywhere">
+                    {[login.username, login.has_code_key && 'with codes']
+                        .filter(Boolean)
+                        .join(', ')}
+                </p>
+                <p className="text-body-sm wrap-anywhere text-muted-foreground">
+                    {whoMayUse(login, nanos)}
+                </p>
+            </div>
+            <div className="flex gap-2">
+                <Button
+                    variant="outline"
+                    size="sm"
+                    aria-label={`Change the login for ${name}`}
+                    onClick={onChange}
+                >
+                    Change
+                </Button>
+                <ConfirmButton
+                    label="Delete"
+                    size="sm"
+                    title={`Delete the login for ${name}?`}
+                    action="Delete"
+                    onConfirm={remove}
+                >
+                    Nanos can’t sign in with it any more. Where one is signed in already, it stays
+                    signed in until you sign it out in its browser.
+                </ConfirmButton>
+            </div>
+        </li>
+    );
+}

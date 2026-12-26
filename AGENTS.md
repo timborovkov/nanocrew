@@ -32,7 +32,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Only an invite lets someone into a space, through `invites::claim`, in one transaction with the membership.
 - An invite's token is in the part of the link after the `#`, and only its hash is saved. Never put it in a path, a prop, a session or a log.
 - `members::remove` is the one way out of a space, and ends what the person had running there.
-- What costs money or opens an account stays with one person, never the space: connections, keys, sign-ins, usage, rules and modes. Routines are one person's too.
+- What costs money or opens an account stays with one person, never the space: connections, keys, sign-ins, saved logins, usage, rules and modes. Routines are one person's too.
 - The model in `.env` is only for whoever set the server up, unless `SHARE_SERVER_MODEL` is on. Ask `chosen_model::server_model_for`.
 - What counts for the whole install, like where computers run, is behind `InstallPolicy::manage`. Nothing else decides who runs the install.
 - Every login is a `Device`. `know_device` writes it down after the handler that logged someone in, whichever way, and ends a session whose device is gone. A login from before there were devices gets one with its next request. The cookie that names a device logs nobody in.
@@ -41,7 +41,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Only someone who shows who they are pushes out another device when there are too many (`Came`), never a browser that was remembered.
 - Whatever keeps a connection open for someone ends with `devices::until_logged_out`.
 - Sessions are never kept in cookies alone (`config::session`), because a late answer would bring one back after logging out.
-- A request can go on for long after `know_device` let it in, and its sender may be logged out meanwhile. So whatever lets someone or something in, such as an invite, a shared page, a key, a connection or a code for Telegram, says what nanos may do without asking, answers a card, or steers nanos from then on, takes the request's `devices::Login` and saves in `Login::transaction`, which looks again under the lock that logging out takes. Joining a space, hiring a nano, its profile, memories, skills, routines and which nano answers in Telegram all steer them.
+- A request can go on for long after `know_device` let it in, and its sender may be logged out meanwhile. So whatever lets someone or something in, such as an invite, a shared page, a key, a login for a website, a connection or a code for Telegram, says what nanos may do without asking, answers a card, or steers nanos from then on, takes the request's `devices::Login` and saves in `Login::transaction`, which looks again under the lock that logging out takes. Joining a space, hiring a nano, its profile, memories, skills, routines and which nano answers in Telegram all steer them.
 - `watch_body` covers everything else until all of a body is there. The few milliseconds after that are fine for the rest: a message, starting a routine once, lists, pages, and whatever only ends or deletes something. What tells pages about a change waits for the transaction with `db::after_commit`. A handler that waits for another server after that saves in `Login::transaction`. Only what can't be undone and isn't one save, like switching places, calls `Login::ensure` right before it instead. A sign-in somewhere else only ends in the login that began it (`Login::device_id`).
 - Whatever changes how someone logs in takes a `Confirmation` and saves in its `transaction`, which checks it and the `Login` once more. That goes by a cookie only the browser that confirmed gets, never by the session alone, because whoever copied its cookies before is in the same one. It counts for one `Purpose`, and downloading a backup is another.
 - Never keep in a session what someone may do because they showed who they are.
@@ -139,8 +139,8 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 
 ### Content from outside
 
-- A tool whose results may hold a stranger's words sets `brings_outside`, and a trigger whose message may has it in `Trigger::brings_outside`. Ask `Declared::showed_outside` about a result: only an empty folder holds nobody's words. After that, anything lasting (`Reach::Lasts`) needs a check, and no rule skips it. No nano can change its own instructions. Those of another count as managing (`Reach::Manages`), see below.
-- On Never ask, saves run unchecked, but the memory is marked `unchecked` until the owner keeps or edits it. Showing a marked one to a nano brings in outside content too (`Gate::saw_outside`).
+- A tool whose results may hold a stranger's words sets `brings_outside`, and a trigger whose message may has it in `Trigger::brings_outside`. Ask `Declared::showed_outside` about a result: only an empty folder holds nobody's words. After that, anything lasting (`Reach::Lasts`) needs a check, and no rule skips it. Only what a nano writes to its memory (`Reach::Remembers`) goes ahead. No nano can change its own instructions. Those of another count as managing (`Reach::Manages`), see below.
+- A nano saves and corrects memories without asking, in every mode, unless its owner set a rule. One it wrote with outside content in sight is marked `unchecked` until the owner keeps or edits it, unless they said yes to exactly that call. Forgetting one leaves nothing to mark, so that's `Reach::Lasts`. On Never ask, all of that runs unchecked. Showing a marked one to a nano brings in outside content too (`Gate::saw_outside`).
 - The mark follows a nano's words to other nanos. Take it with `Mark::of` when one says something to another, save it with the words, and `marks::give` it to the run that reads them. For anything else that passes words on, there's `runs::enqueue_carrying`.
 - The mark always follows within one chain. Beyond that, a chat hands on everything it can still see: what it read itself, always, and what it only heard, for 30 days (`REPEATS_FOR`) from when the words were first read. Every copy keeps that first time (`outside_at`, and `told_at` for tools), and a repeat never renews it, or two nanos would keep each other marked forever.
 - A subagent gets the mark with its task, and gives its own back with its result.
@@ -149,7 +149,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - A nano can still see a routine's run after that. So such a run marks everything it read, and it counts for as long as the nano sees it. So does a run that could see one, and a routine's run that could see outside content in the chat. But that mark (`repeats_outside`) isn't passed on to a routine's next run, or it would never end.
 - Known limit: a nano, or a routine in run after run, can repeat outside content each time. Once the original is out of sight, the repeats count as clean. Between nanos they do 30 days after it was first read.
 - What counts as a hidden character is written down twice, in `services/hidden.rs` and `resources/js/lib/reveal.ts`. Change both, and add the case to `tests/fixtures/hidden-characters.json`.
-- A message can answer several earlier ones, or parts of them (`models::Reply`), each with its own words, in a nano's chat and in a group. All of that goes through `actions::replies`. `read` checks that each message is in that chat and holds the words that were picked (`Original::holds`), so nobody quotes what wasn't said. `holds` in `lib/replies.ts` does the same, and both are tested with `tests/fixtures/picked-words.json`.
+- A message can answer several earlier ones, or parts of them (`models::Reply`), each with its own words, in a nano's chat and in a group. All of that goes through `actions::replies`. `read` checks that each message is in that chat and holds the words that were picked as one piece (`Original::holds`), so nobody quotes what wasn't said. For a nano's message that goes by what the page shows of its Markdown (`services::shown`). `holds` in `lib/replies.ts` and `lib/shown.ts` do the same, and both sides are tested with `tests/fixtures/picked-words.json`. Whatever else the page puts between a nano's words can't be selected (`select-none`), or a quote across it would be refused.
 - Only what someone typed goes in a run's `prompt`, a `GroupMessage`'s `text` or a `Goal`'s, so only that can pick a skill or counts as the owner's words. `framed` gives what it answers to the model as data. The outside mark comes along, also when the original is long out of sight: `runs::enqueue_reply` carries it in a nano's chat, `groups::hear` in a group, and `goals::hear` for as long as a nano keeps at something.
 - A message in a group that names nobody goes to the nanos it answers. `goesTo` in `lib/groups.ts` says the same before it's sent.
 - An import from another app (`actions::imports`) is a stranger's file. `services::imports` reads it without following any of it, and takes out hidden characters first and then what looks like a key, so a new field goes through `Cleaner::clean` as well. Say what kind of thing was left out and where, never what it was.
@@ -260,6 +260,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 
 - A provider key never leaves the server. Props get `ConnectionCard`, and errors go through `ChosenModel::explain`, which drops the provider's own words.
 - Ask a model only through `ChosenModel::apply`, which writes down what it took in `usage_records` for the run's person. A run never waits for prices, which come later, in the `price-usage` tick. A record keeps its price, and outlives its nano. Use on a ChatGPT plan is never added to what someone spent.
+- How much a model thinks is its person's choice (`Effort`), and only `ChosenModel::apply` tells it. Checks and summaries take low effort. A model only gets a level that the public list names for it, because others refuse the whole request, and Claude's thinking is never turned on or off with it.
 - Trying out a model (`welcome::test_model`) is for no nano, and goes through `ChosenModel::apply` like any other request.
 - What someone may spend, and whether they paused their nanos, is checked by `spending::before_asking` right before every request to a model: in `Meter::middleware`, `voice::hear` and `readings::read`. A new way to ask one calls it too. Both are one person's, and only hold back work for them.
 - A limit only holds back a provider that costs money (`prices::is_paid`), and a pause holds back everything. What starts by itself asks `spending::hold_on` first, as `routine_runs::queue` and `goals::go_on_due` do, so it doesn't fail each time.
@@ -386,6 +387,16 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Only one script at a time uses the browser (`TAKE_TURNS`), and whatever it starts lets go of that lock. The screen takes a number at random, because a nano's own programs take the first ones.
 - When agent-browser is updated, run the tests in `tests/sandbox.rs` again.
 - An image without the label `nanocrew.apart` has none of that: commands there can read and move the browser, also while its owner was asked to use it. It keeps its sign-ins in `{name}-browser`, and `screens::show` lets nobody take control there before they were told (`EXPOSED`).
+
+### The keychain
+
+- A `SavedLogin` is one person's, never the space's. `keychain::usable` is the one place that says which ones a nano can use, and only for the person it works for.
+- What's secret in one never reaches a nano, a prop, a log or an error. It only leaves through `keychain::open`, for `Sandbox::sign_in`, whose errors are always our own words (`why_not`).
+- It's only typed on its exact origin, in a field that hides it, in a form that stays there. `type_secret.js` checks that and types in one go, and the browser is asked to forget it in the same script on the computer, or a run that's stopped could leave it there.
+- Nothing is typed where commands can reach the browser (`keeps_browser_apart`).
+- Whether `sign_in` asks is up to the login (`SavedLogin::asks`), in every mode. The checking model never says yes to it, and no rule allows it for all logins.
+- Another site needs the password again and drops the key for codes, or a copied session could have a nano type them on a site of its own.
+- Nanos never solve or get around a CAPTCHA. That's what `request_takeover` is for.
 
 ### The desktop
 

@@ -4,7 +4,7 @@ use laravel::model::{Faker, HasMany, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 
-use super::{ApprovalMode, Role, Space, SpaceMember};
+use super::{ApprovalMode, Effort, Role, Space, SpaceMember};
 
 #[model]
 #[derive(Authenticatable)]
@@ -25,6 +25,8 @@ pub struct User {
     /// Their main model, which nanos use unless they have one of their own.
     pub model_connection_id: Option<u64>,
     pub model_name: Option<String>,
+    /// How much their nanos think, unless a nano says otherwise. Empty leaves it to the model.
+    pub effort: Option<Effort>,
     /// Where their day starts. It's the browser's until they choose one.
     pub timezone: Option<String>,
     /// When their nanos ask first, unless a nano says otherwise.

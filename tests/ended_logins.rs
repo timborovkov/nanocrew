@@ -22,8 +22,8 @@ use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, ApprovalRule, CallSetting, Device, Effect, IncomingMail, MailAccount, MailCode, Mailbox, McpServer,
     McpTool, ModelConnection, Nano, NanoChoice, NanoPicture, Pause, Provider, PushSubscription, QueuedMessage, Routine,
-    RuleKind, Run, RunStatus, SignIn, Skill, Space, SpaceMember, TelegramAccount, TelegramBot, TelegramCode, ToolRule,
-    Trigger, User, WaitingMail,
+    RuleKind, Run, RunStatus, SavedLogin, SignIn, Skill, Space, SpaceMember, TelegramAccount, TelegramBot,
+    TelegramCode, ToolRule, Trigger, User, WaitingMail,
 };
 use app::services::imports::{File, Source};
 use app::services::mail::room::Mailroom;
@@ -627,6 +627,16 @@ async fn nothing_that_lasts_is_saved_for_someone_who_is_logged_out_meanwhile() -
         let starter = "plan-check";
         let steps = starter_skills::find(starter).expect("a starter").fingerprint();
 
+        let saved_login = create!(SavedLogin {
+            user_id: user.id,
+            site: "https://example.com",
+            username: "",
+            encrypted_password: encrypt_string("a")?,
+            all_nanos: false,
+            asks: true,
+        })
+        .await?;
+
         let all = [
             (
                 "POST",
@@ -703,9 +713,28 @@ async fn nothing_that_lasts_is_saved_for_someone_who_is_logged_out_meanwhile() -
                 "/settings/messaging/account".to_owned(),
                 json!({ "nano_id": nano.id }),
             ),
+            (
+                "POST",
+                "/settings/keychain".to_owned(),
+                json!({ "site": "new.example", "password": "a", "all_nanos": true, "nano_ids": [], "asks": false }),
+            ),
+            (
+                "PUT",
+                format!("/settings/keychain/{}", saved_login.id),
+                json!({
+                    "site": "example.com",
+                    "without_codes": false,
+                    "all_nanos": true,
+                    "nano_ids": [],
+                    "asks": false,
+                }),
+            ),
         ];
 
         nobody_logged_out(app, &user, &all).await?;
+        assert_eq!(SavedLogin::query().count().await?, 1);
+        assert!(SavedLogin::find_or_fail(saved_login.id).await?.asks);
+
         someone_here(app, &user, &all).await
     })
     .await

@@ -153,6 +153,7 @@ function HeldMessage({ text, isMarkdown, onReply, reading, children }: Props) {
                     {onReply && (
                         <ReplyToSelected
                             text={text}
+                            isMarkdown={isMarkdown}
                             onReply={(part) => {
                                 movesOn.current = true;
                                 setIsSelecting(false);

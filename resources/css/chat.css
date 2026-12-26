@@ -247,6 +247,11 @@
 
 /* What a nano wrote, already turned into HTML. */
 @layer components {
+    /* The numbers of footnotes and the heading above them, which are no words of whoever wrote it... */
+    .markdown :is(sup, #footnote-label) {
+        user-select: none;
+    }
+
     .markdown {
         @apply space-y-2 wrap-anywhere;
 

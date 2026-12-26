@@ -18,9 +18,11 @@ You choose the mode in Settings, under Approvals. There you can also always allo
 - **Auto:** a model decides, and it can be wrong. It asks you when it isn't sure, fails or takes too long.
 - **Never ask:** nothing asks you first, except where this page says so. What you blocked stays blocked.
 
-What's read once can come back later. So once a nano has read something from outside, such as a web page or a file, what it saves to memory, and the routines and skills it writes, are checked first.
+What's read once can come back later. So once a nano has read something from outside, such as a web page or a file, the routines and skills it writes are checked first, and so is anything it deletes from its memory.
 
-On Never ask, they aren't. A page could then plant something for later chats and, through shared memory and skills, for your other nanos. Such memories are marked on the Memory page, such routines in their panel, and such skills in Settings, until you keep, edit or delete them.
+What it saves to memory isn't, in any mode, so a page could plant something there, and shared memory reaches all your nanos. Such memories are marked on the Memory page until you keep, edit or delete them. Every chat that sees a marked one counts as having read something from outside, so nanos ask more often there. To be asked before each save, add a rule for **Save to memory** and **Correct its memory** in Settings, under Approvals.
+
+On Never ask, routines and skills aren't checked either. A page could then plant something for later chats and, through shared skills, for your other nanos. Such routines are marked in their panel, and such skills in Settings, until you keep, edit or delete them.
 
 **Nanos that manage others** can make, change, stop and archive nanos in their own space. That goes by the same mode, with two exceptions: once a nano has read something from outside, you're always asked, also on Never ask, and "Always allow" doesn't cover it.
 
@@ -42,7 +44,7 @@ On Never ask, they aren't. A page could then plant something for later chats and
 - If its model can look at pictures, that model's provider gets a picture of the page each time the nano looks, clicks at a point or scrolls. The picture shows whatever is on the page then, also when you're signed in there.
 - Whatever the browser downloads, whether the nano or you did it, ends up in the nano's files. Everyone in the space can open those. On Ask you see which files it wants to upload, and to which site, before it does.
 - Its commands can't use the browser, because they run as another user, unless [the image is an older one](computers.md#if-you-have-an-older-image).
-- Whatever you type on a page, its nano may be able to read.
+- Whatever you type on a page, its nano may be able to read. That's different for [logins in your keychain](keychain.md#what-a-nano-gets-to-know).
 - Never sign in to Nanocrew itself in a nano's browser, because the nano could act as you. Nanocrew refuses that browser, but with an older image a command can interfere with it, so there that isn't a guarantee.
 - **Known limit:** a page can lay an invisible frame from another site over its own button, so a click you approve on one site could land on the other.
 - Sites can see that it's a nano's browser, and some may turn it away.
@@ -76,7 +78,7 @@ If a nano uses the desktop, its model's provider gets a picture of all of it eac
 
 - A skill from GitHub is a stranger's text that your nanos will follow, so read it and its files before you add it. It stays at the commit you saw until you update it. Its scripts run as ordinary commands, with the same questions as any other, but on Never ask nothing stops them.
 - Connected services can read what a nano sends them. What they send back is written by others, and marked as untrusted, like web pages.
-- What tools say about themselves is written by others too, so read it on the connection's page. A tool that's new or that changed asks you again, whatever you allowed before. Until you've looked at it as it is now, a nano that has it also asks before it saves to memory or writes a routine or skill on Ask, and the checking model looks at that on Auto.
+- What tools say about themselves is written by others too, so read it on the connection's page. A tool that's new or that changed asks you again, whatever you allowed before. Until you've looked at it as it is now, a nano that has it also asks before it writes a routine or skill on Ask, and the checking model looks at that on Auto. What it saves to memory is marked.
 - A nano that can't use a service can ask one that can. You're asked then, in every mode, unless the tool is set to Always allow. So Always allow also counts when other nanos ask through that one.
 - Connections only go to addresses on the internet, unless you set [`CONNECTIONS_ON_OWN_NETWORK`](configure.md#every-setting).
 - Signing in to a service sends you back to `APP_URL`, so set that to the address you open Nanocrew at.
@@ -112,7 +114,7 @@ Slides, games and other HTML from a nano run in a frame of their own, in the app
 
 ## Keys and sign-ins
 
-- Saved API keys and sign-ins are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again and turn on notifications again, and the owner has to enter the key for the place computers run.
+- Saved API keys, sign-ins and logins for websites are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again and turn on notifications again, and the owner has to enter the key for the place computers run.
 - A [backup](backups.md) holds that key and everything else, so guard it like a password.
 - Changing your password, adding or removing a passkey and logging out everywhere else ask for your password or a passkey again.
 - If a passkey seems to have a copy, that login is refused, and the list in Settings, under Login, warns you.

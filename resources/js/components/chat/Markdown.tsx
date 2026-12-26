@@ -119,7 +119,7 @@ function ImageOnRequest({ src, alt = '' }: ComponentProps<'img'>) {
         <Button
             variant="outline"
             size="sm"
-            className="max-w-full align-middle"
+            className="max-w-full align-middle select-none"
             onClick={(event) => {
                 // An image can be inside a link...
                 event.preventDefault();
@@ -148,7 +148,7 @@ function Code({ node }: ExtraProps) {
             </pre>
             <div className="absolute top-0.5 right-0.5 flex items-center rounded-md bg-(--code-ground,var(--background)) transition-opacity focus-within:opacity-100 pointer-coarse:top-0 pointer-coarse:right-0 pointer-fine:opacity-0 pointer-fine:group-hover/code:opacity-100">
                 {text && language && (
-                    <span className="max-w-32 truncate ps-2 text-label text-muted-foreground">
+                    <span className="max-w-32 truncate ps-2 text-label text-muted-foreground select-none">
                         {language}
                     </span>
                 )}

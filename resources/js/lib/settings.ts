@@ -48,6 +48,7 @@ const GROUPS: Group[] = [
                 label: 'Apps',
                 sections: [
                     { href: '/settings/connections', label: 'Apps' },
+                    { href: '/settings/keychain', label: 'Keychain' },
                     { href: '/settings/search', label: 'Web search' },
                     { href: '/settings/meetings', label: 'Meetings' },
                     { href: '/settings/calls', label: 'Calls' },

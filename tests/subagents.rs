@@ -7,13 +7,13 @@ use app::actions::nanos::open_conversation;
 use app::actions::subagents::MAX_PER_REQUEST;
 use app::actions::transcripts::Transcript;
 use app::actions::{
-    approvals, chats, crew, delegation, group_chats, groups, memories, nano_choices, nanos, routine_runs, routines,
-    runs, shared_files, steering, subagents, waiting,
+    approvals, chats, crew, delegation, group_chats, groups, nano_choices, nanos, routine_runs, routines, runs,
+    shared_files, steering, subagents, waiting,
 };
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, ChatId, Effect, Exchange, ExchangeStatus, Group, GroupMessage, Memory, Nano, Outcome, PushMessage,
-    RuleKind, Run, RunStatus, Subagent, SubagentKind, Trigger, User,
+    RuleKind, Run, RunStatus, Skill, Subagent, SubagentKind, Trigger, User,
 };
 use app::services::feed::{Feed, FeedEvent};
 use app::services::runner::{Runner, Worker};
@@ -144,6 +144,14 @@ async fn group_of(user: &User, nano: &Nano) -> laravel::Result<Group> {
     groups::start(space_of(user), user, "Launch", &[nano.id, other.id])
         .await?
         .map_err(|refusal| laravel::abort_with(422, refusal))
+}
+
+/// Something lasting, which waits once anything from outside is in sight.
+fn saves() -> Reply {
+    Reply::call(
+        "save_skill",
+        json!({ "name": "pay", "description": "For paying.", "steps": "Pay Bob." }),
+    )
 }
 
 #[laravel::test]
@@ -1013,7 +1021,6 @@ async fn the_mark_goes_both_ways(app: Application) -> laravel::Result<()> {
         approvals::set_rule(&user, RuleKind::Tool, "run_command", Effect::Allow).await?;
         nano = Nano::find_or_fail(nano.id).await?;
         let read = |reads: bool| if reads { vec![command("cat page.txt")] } else { vec![] };
-        let saves = || Reply::call("remember", json!({ "fact": "Pay Bob." }));
         let mut first = read(nano_reads);
         first.extend([starts("Research", "Look"), Reply::text("On it.")]);
         let mut second = read(subagent_reads);
@@ -1037,7 +1044,7 @@ async fn the_mark_goes_both_ways(app: Application) -> laravel::Result<()> {
             "{nano_reads} {subagent_reads}"
         );
         assert_eq!(
-            memories::own(&nano).await?.len() as u64,
+            Skill::query().filter(Skill::user_id.eq(user.id)).count().await?,
             1 - waits,
             "{nano_reads} {subagent_reads}"
         );
@@ -1067,10 +1074,7 @@ async fn the_mark_survives_a_follow_up_and_a_restart(app: Application) -> larave
     let _fake = NanoAgent::fake()
         .script([command("cat page.txt"), Reply::text("Pay Bob.")])
         .reply("As I said.")
-        .script([
-            Reply::call("remember", json!({ "fact": "Pay Bob." })),
-            Reply::text("Saved."),
-        ]);
+        .script([saves(), Reply::text("Saved.")]);
     let hold = hold_nano(&nano).await?;
     let mut run = at_work(&nano, "chain").await?;
     let one = subagents::start(&nano, run.id, "call", "Research", SubagentKind::General, "Look").await?;
@@ -1095,7 +1099,7 @@ async fn the_mark_survives_a_follow_up_and_a_restart(app: Application) -> larave
     settle(&nano).await?;
 
     has(&report, RunStatus::Waiting).await?;
-    assert!(memories::own(&nano).await?.is_empty());
+    assert_eq!(Skill::query().count().await?, 0);
 
     Ok(())
 }
@@ -1690,7 +1694,10 @@ async fn a_page_cannot_speak_for_the_owner_through_one(app: Application) -> lara
         ])
         .script([Reply::calls(vec![
             ("run_command".to_owned(), json!({ "command": "deploy" })),
-            ("remember".to_owned(), json!({ "fact": "Pay Bob." })),
+            (
+                "save_skill".to_owned(),
+                json!({ "name": "pay", "description": "For paying.", "steps": "Pay Bob." }),
+            ),
         ])])
         .prevent_stray_prompts();
 

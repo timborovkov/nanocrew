@@ -82,7 +82,7 @@ A run never waits for the price list. When it's slow, runs go on without it for 
 
 ## Content from outside
 
-A stranger can write words that read like orders: on a web page, in a file, in what a connected service sends back. The model can't be relied on to tell them apart. So Nanocrew remembers when such words were in sight, and checks whatever would last longer than the chat: memory, routines, skills, instructions.
+A stranger can write words that read like orders: on a web page, in a file, in what a connected service sends back. The model can't be relied on to tell them apart. So Nanocrew remembers when such words were in sight, and checks whatever would last longer than the chat: routines, skills, instructions. Memory is saved without asking, because nanos write to it all the time, and a card for each fact would teach people to press yes unread. What was saved with such words in sight is marked instead, and brings the mark into every chat that sees it, until its owner has looked at it.
 
 The mark goes along when a nano tells another what it read. A copy keeps the time of the first reading. If a repeat renewed it, two nanos would keep each other marked forever.
 
@@ -208,6 +208,13 @@ Its owner signs in there, and types there while they have control. If a nano's o
 - its screen gets a random number, because a nano's programs could take the first ones and wait there,
 - everyone else's picture ends while someone has control, because codes and messages can be read while they're typed,
 - only our own pages can open the live screen, because a browser lets any site open a WebSocket.
+
+Someone can keep logins for their nanos (`actions::keychain`). A nano names a login and the fields, and `Sandbox::sign_in` types it:
+
+- What can go wrong is a page that gets a password meant for another, or a nano that gets to read it. So one script in the page looks at the address, the field and where the form leads, and types right then, with nothing in between.
+- The field is emptied in the same command on the computer. If the server or the run stops in the middle, the password still doesn't stay there.
+- The browser's errors may repeat a script, and so the password. A nano only gets our own words for them.
+- A login is for one exact origin. Someone who got into an account here could otherwise point it at a site of their own, and have a nano type the password there.
 
 A model that takes pictures can also look at the page and point at it (`ai/tools/seeing.rs`):
 
