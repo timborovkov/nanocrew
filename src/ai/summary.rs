@@ -319,7 +319,7 @@ impl Summarizer {
         let text = response.text.trim();
 
         if text.is_empty() || response.finish_reason == FinishReason::ContentFilter {
-            return Err(RunFailure::no_summary().into());
+            return Err(RunFailure::no_summary(response.finish_reason).into());
         }
 
         Ok(shorter(text, MAX_SUMMARY))

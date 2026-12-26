@@ -3,7 +3,8 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use laravel::ai::ProviderTarget;
 use laravel::config::ai::{Anthropic, Gemini, OpenAi, OpenAiCompatible, Xai};
-use laravel::http::client::{self, ConnectionError, PendingRequest};
+use laravel::http::client::{self, Client, ConnectionError, PendingRequest};
+use laravel::time::ToSpan;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -305,6 +306,24 @@ impl Access {
             None => Refusal::address("Nanocrew couldn't reach that address."),
         }
     }
+}
+
+tokio::task_local! {
+    static ASKING_A_MODEL: ();
+}
+
+/// Ask a model, which may take minutes. The framework only sets a limit for all of a request, so without this
+/// the HTTP client would give up after its usual 30 seconds.
+pub async fn patiently<T>(asking: impl Future<Output = T>) -> T {
+    ASKING_A_MODEL.scope((), asking).await
+}
+
+/// Have a client wait longer for what's asked [`patiently`].
+pub fn patient(client: Client) -> Client {
+    client.before_sending(|request| match ASKING_A_MODEL.try_with(|()| ()) {
+        Ok(()) => request.timeout(5.minutes()),
+        Err(_) => request,
+    })
 }
 
 /// What a run says when its provider can't be reached.

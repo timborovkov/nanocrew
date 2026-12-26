@@ -3,7 +3,7 @@ use std::fmt;
 use std::time::Duration;
 
 use laravel::ai::{
-    Agent, InsufficientCredits, Overloaded, PendingPrompt, ProviderError, ProviderOptions, RateLimited,
+    Agent, FinishReason, InsufficientCredits, Overloaded, PendingPrompt, ProviderError, ProviderOptions, RateLimited,
     ReasoningEffort, Step,
 };
 use laravel::cache;
@@ -681,10 +681,17 @@ impl RunFailure {
         )
     }
 
-    pub fn no_summary() -> Self {
+    pub fn no_summary(finish: FinishReason) -> Self {
+        let why = match finish {
+            FinishReason::Length => "it ran out of room",
+            FinishReason::ToolCalls => "it called a tool",
+            FinishReason::ContentFilter => "a filter stopped it",
+            _ => "it said nothing",
+        };
+
         Self::new(
             "This conversation got too long for the model, and it couldn’t sum it up. Try another model.",
-            "the model gave no summary",
+            format!("the model gave no summary, because {why}"),
         )
         .only_here()
     }
@@ -741,6 +748,16 @@ impl RunFailure {
         }
 
         if let Some(error) = connection_error(error) {
+            if error.is_timeout() {
+                return Some(
+                    Self::new(
+                        "The model's provider took too long to answer. Try again in a minute.",
+                        "the provider took too long to answer",
+                    )
+                    .that_may_be_brief(),
+                );
+            }
+
             return Some(
                 Self::new(providers::unreachable(error), "couldn't connect to the provider").that_may_be_brief(),
             );
