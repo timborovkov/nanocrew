@@ -1,10 +1,11 @@
-import { Head, usePage } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
 import { PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import ChatGptSignIn from '@/components/models/ChatGptSignIn';
 import ConnectionForm from '@/components/models/ConnectionForm';
 import ConnectionRow from '@/components/models/ConnectionRow';
+import EffortField from '@/components/models/EffortField';
 import ModelPicker from '@/components/models/ModelPicker';
 import { Button } from '@/components/ui/button';
 import {
@@ -15,8 +16,10 @@ import {
 } from '@/components/ui/dropdown-menu';
 import Limits from '@/components/usage/Limits';
 import type { LimitsProps } from '@/components/usage/Limits';
+import { MODELS_CHOICE } from '@/lib/models';
 import { PROVIDER_IDS, PROVIDERS } from '@/lib/providers';
-import type { Connection, Provider, SharedProps } from '@/lib/types';
+import { inBackground, inTurn } from '@/lib/saves';
+import type { Connection, Effort, Provider, SharedProps } from '@/lib/types';
 
 interface Props extends LimitsProps {
     connections: Connection[];
@@ -62,6 +65,14 @@ export default function Models({
                     model={mainModel?.connection_id ? mainModel.name : null}
                     fallback={server ? `This server’s default (${server})` : 'None'}
                 />
+                <div className="mt-4">
+                    <EffortField
+                        effort={mainModel?.effort ?? null}
+                        fallback={MODELS_CHOICE}
+                        hint="More effort is more careful, but slower, and uses more tokens. It changes nothing for models that can’t be told."
+                        onChange={saveEffort}
+                    />
+                </div>
             </section>
             {connections.length > 0 && (
                 <section aria-labelledby="backup-model">
@@ -114,6 +125,12 @@ export default function Models({
             </section>
             <Limits plans={plans} keys={keys} allowances={allowances} />
         </div>
+    );
+}
+
+function saveEffort(effort: Effort | null) {
+    inTurn((done) =>
+        router.put('/settings/effort', { effort }, { ...inBackground, onFinish: done }),
     );
 }
 

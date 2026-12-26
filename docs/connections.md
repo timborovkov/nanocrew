@@ -4,6 +4,28 @@ In Settings, under Apps, pick an app and sign in. Your nanos can then use it. Ch
 
 Your sign-in is yours. Nobody else can use it or see it, also not in a shared space. But everyone in the space reads what a nano writes there from what it found.
 
+## Composio, for most apps
+
+This is optional, and off until whoever runs the server turns it on. [Composio](https://composio.dev) is a company that has sign-ins for hundreds of apps, so nobody has to register one. It's the quickest way to connect most of them, so it's on top of the page. With it, Google, Slack, HubSpot and Asana also only take a click and a sign-in.
+
+1. In Settings, under Apps, press **Browse apps**.
+2. Pick an app. You can search, or look through one category. All of Composio's list comes at once, so what you search for stays on your server.
+3. Sign in with your account for that app. After that, your nanos can use it.
+
+It's not private like the rest. Composio is in between:
+
+- It keeps the sign-in to the app. Nanocrew never gets it.
+- It sees everything your nanos send to the app and get from it, and may keep that for up to a year.
+- It learns the address of your server. Nanocrew doesn't tell it who you are, but the app's sign-in may.
+
+To turn it on, make an account there and open [your project's API keys](https://dashboard.composio.dev/~/project/settings/api-keys). If you land on Composio Connect, switch to Platform and open Settings, then API Keys. Copy the key that starts with `ak_`. The one under Connect starts with `ck_`, is only for your own apps and doesn't work here. Then, in Nanocrew's Settings, under Apps, press **Set up Composio** and enter it. The project's key is stored encrypted and never shown again. Choose there whether others on the server may use it too. They sign in with their own accounts, and what they use counts towards your plan at Composio.
+
+Your nanos know whether it's on. If a task needs an app, or you ask for one through Composio, you get a card in the chat. While it's on, the card leads to Composio, and for an app that Nanocrew can also connect itself, it has a second button for that. An app that's connected both ways is used directly.
+
+The apps you connected at Composio itself, or in another program, don't show up in Nanocrew. Each connection here has a sign-in of its own, so connect the app here once.
+
+If you remove a connection, or turn all of it off, Nanocrew tells Composio to end the sign-in at the app and forget it.
+
 ## Several accounts of one app
 
 You can connect the same app more than once, such as Sentry for work and for yourself. Pick it again under Apps, where it says “Add another account”. Each has a sign-in of its own and its own choice of nanos. Give each a name that tells them apart: your nanos go by it too.
@@ -36,31 +58,6 @@ Google only sends people back to a domain with https, or to `localhost`.
 ### Slack
 
 The app works for people in the workspace you make it in. An admin may have to approve it.
-
-## Many apps at once
-
-At the top of the list are services where one connection reaches many others. The company behind each is in between, and sees what your nanos send and get.
-
-- **[Composio](#composio)** has sign-ins for hundreds of apps.
-- **Treg and Monid** have search, company data and more from many services. You pay for each use, so they ask you every time until you set a tool to “Always allow”.
-
-### Composio
-
-This is optional, and off until whoever runs the server turns it on. [Composio](https://composio.dev) is a company that has sign-ins for hundreds of apps, so nobody has to register one. With it, Google, Slack, HubSpot and Asana also only take a click and a sign-in.
-
-It's not private like the rest. Composio is in between:
-
-- It keeps the sign-in to the app. Nanocrew never gets it.
-- It sees everything your nanos send to the app and get from it, and may keep that for up to a year.
-- It learns the address of your server. Nanocrew doesn't tell it who you are, but the app's sign-in may.
-
-To turn it on, make an account there and open [your project's API keys](https://dashboard.composio.dev/~/project/settings/api-keys). If you land on Composio Connect, switch to Platform and open Settings, then API Keys. Copy the key that starts with `ak_`. The one under Connect starts with `ck_`, is only for your own apps and doesn't work here. Then, in Nanocrew's Settings, under Apps, pick Composio and enter it. The project's key is stored encrypted and never shown again. Choose there whether others on the server may use it too. They sign in with their own accounts, and what they use counts towards your plan at Composio.
-
-Your nanos know whether it's on. If a task needs an app, or you ask for one through Composio, you get a card in the chat. While it's on, the card leads to Composio, and for an app that Nanocrew can also connect itself, it has a second button for that. An app that's connected both ways is used directly.
-
-The apps you connected at Composio itself, or in another program, don't show up in Nanocrew. Each connection here has a sign-in of its own, so connect the app here once.
-
-If you remove a connection, or turn all of it off, Nanocrew tells Composio to end the sign-in at the app and forget it.
 
 ## Something with a token
 
@@ -96,11 +93,15 @@ You sign in to Treg with your account. If you'd rather use an API key of your te
 
 With Railway, Render or DigitalOcean connected, a nano can start servers you pay for, and change or delete what's live. So their tools ask you every time, in every mode, until you set one to “Always allow”. Only Railway's tools that just look go by your usual rules.
 
+## Data from many services
+
+Treg and Monid have search, company data and more from many services. The company behind each is in between, and sees what your nanos send and get. You pay for each use, so they ask you every time until you set a tool to “Always allow”.
+
 ## Services that aren't in the list
 
 Under “Can’t find your app?”, below the list, are the other ways:
 
-- **Search Composio**, if it's turned on.
+- **Search [Composio](#composio-for-most-apps)**, if it's turned on.
 - **Search the public list of MCP servers.** Anyone can add to it, and Nanocrew hasn't checked what's in it. What you search for goes to registry.modelcontextprotocol.io.
 - **Enter the address of an MCP server**, also one you run yourself.
 - **Add an API** that has an OpenAPI description.

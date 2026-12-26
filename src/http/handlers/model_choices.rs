@@ -6,7 +6,7 @@ use laravel::validation::invalid;
 use crate::actions::nano_choices;
 use crate::ai::chosen_model::server_model_for;
 use crate::http::handlers::{approval_settings, model_connections, nanos};
-use crate::models::{ModelConnection, ModelConnectionPolicy, Nano, NanoPolicy, User};
+use crate::models::{Effort, ModelConnection, ModelConnectionPolicy, Nano, NanoPolicy, User};
 use crate::services::feed::Feed;
 use crate::services::providers::is_model_id;
 
@@ -33,6 +33,23 @@ pub async fn main(
     .await?;
 
     Ok(model_connections::back(&headers))
+}
+
+/// How much someone's nanos think, or nothing to leave it to the model.
+#[laravel::input]
+#[validate(authenticated)]
+pub struct EffortChoice {
+    pub effort: Option<Effort>,
+}
+
+/// Set how much someone's nanos think when a nano doesn't say otherwise.
+pub async fn effort(
+    Authenticated(mut user): Authenticated<User>,
+    Valid(input): Valid<EffortChoice>,
+) -> laravel::Result<Redirect> {
+    update!(user { effort: input.effort }).await?;
+
+    Ok(redirect!(model_connections::index))
 }
 
 /// Set the model someone's nanos go on with when theirs doesn't answer.

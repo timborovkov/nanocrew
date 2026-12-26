@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { hasModel, sections } from '@/lib/models';
+import { effortOfAll, hasModel, sections } from '@/lib/models';
 import type { ModelGroup } from '@/lib/types';
 
 const group = (id: number, ...models: string[]): ModelGroup => ({
@@ -48,7 +48,13 @@ describe('sections', () => {
 });
 
 test('a nano with its own model needs no main one', () => {
-    const none = { connection_id: null, name: null, server: null, server_is_closed: false };
+    const none = {
+        connection_id: null,
+        name: null,
+        server: null,
+        server_is_closed: false,
+        effort: null,
+    };
     const nano = {
         id: 1,
         name: 'Pip',
@@ -67,6 +73,7 @@ test('a nano with its own model needs no main one', () => {
         notify: 'everything' as const,
         model_connection_id: 1,
         model_name: 'm',
+        effort: null,
         voice: null,
         voice_model: null,
         reads_aloud: false,
@@ -75,4 +82,17 @@ test('a nano with its own model needs no main one', () => {
 
     expect(hasModel(none)).toBe(false);
     expect(hasModel(none, nano)).toBe(true);
+});
+
+test('a nano says how much it thinks without an effort of its own', () => {
+    const main = {
+        connection_id: 1,
+        name: 'm',
+        server: null,
+        server_is_closed: false,
+        effort: null,
+    };
+
+    expect(effortOfAll(main)).toBe('Same as my account (The model’s own default)');
+    expect(effortOfAll({ ...main, effort: 'high' })).toBe('Same as my account (High)');
 });

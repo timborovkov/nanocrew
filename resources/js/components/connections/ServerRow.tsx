@@ -8,7 +8,7 @@ import type { Server } from '@/lib/types';
 
 /** Something that's connected, in a list. It leads to its own page. */
 export default function ServerRow({ server, app }: { server: Server; app?: App }) {
-    const { id, name, host, tools, problem, to_review } = server;
+    const { id, name, host, tools, problem, sign_in, to_review } = server;
 
     return (
         <li>
@@ -20,7 +20,7 @@ export default function ServerRow({ server, app }: { server: Server; app?: App }
                 <span className="min-w-0 flex-1">
                     <span className="block truncate text-body font-medium">{name}</span>
                     <span className="block truncate text-body-sm text-muted-foreground">
-                        {host}, {toolCount(tools)}
+                        {sign_in === 'managed' ? 'Through Composio' : host}, {toolCount(tools)}
                     </span>
                     {problem && (
                         <span className="block text-body-sm text-destructive">{problem}</span>

@@ -74,7 +74,7 @@ impl Tries {
             return Err(error);
         }
 
-        let Some(backup) = ChosenModel::backup_for(run).await? else {
+        let Some(backup) = ChosenModel::backup_for(nano, run).await? else {
             return Err(error);
         };
         laravel::report(error);
@@ -84,12 +84,17 @@ impl Tries {
     }
 
     /// The backup of the run's person, if it's not what didn't answer.
-    pub async fn backup(&mut self, now: &ChosenModel, run: &Run) -> laravel::Result<Option<Arc<ChosenModel>>> {
+    pub async fn backup(
+        &mut self,
+        now: &ChosenModel,
+        nano: &Nano,
+        run: &Run,
+    ) -> laravel::Result<Option<Arc<ChosenModel>>> {
         self.is_on_backup = true;
         (self.again, self.shorter) = (0, 0);
 
         // One that can't be used either doesn't matter, because what went wrong first says more...
-        let backup = match ChosenModel::backup_for(run).await {
+        let backup = match ChosenModel::backup_for(nano, run).await {
             Ok(backup) => backup,
             Err(error) => {
                 laravel::report(error);

@@ -1,7 +1,18 @@
 use laravel::model::model;
+use laravel::prelude::*;
 use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
 
 use super::{ApprovalMode, Notify};
+
+/// How much a model thinks before it answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Effort {
+    Low,
+    Medium,
+    High,
+}
 
 /// What one person chose for one nano. It only counts when the nano works for them.
 #[model]
@@ -14,6 +25,8 @@ pub struct NanoChoice {
     /// The model it thinks with, or their main model if this is empty.
     pub model_connection_id: Option<u64>,
     pub model_name: Option<String>,
+    /// How much it thinks, or what they chose for all of their nanos if this is empty.
+    pub effort: Option<Effort>,
     /// What they want to hear about it, or everything if this is empty.
     pub notify: Option<Notify>,
     /// The voice it's read with, and the model that has it, or `device`. Any other model reads it with the

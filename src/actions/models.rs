@@ -5,7 +5,7 @@ use serde::Serialize;
 use super::chatgpt;
 use crate::actions::devices::Login;
 use crate::ai::chosen_model::{self, access};
-use crate::models::{ListedModel, ModelConnection, NanoChoice, Provider, User, VoiceChoice};
+use crate::models::{Effort, ListedModel, ModelConnection, NanoChoice, Provider, User, VoiceChoice};
 use crate::services::addresses::Address;
 use crate::services::providers::{Access, Connected, Refusal};
 
@@ -42,6 +42,8 @@ pub struct MainModel {
     server: Option<String>,
     /// Whether there's one in `.env` that only others may use.
     server_is_closed: bool,
+    /// How much their nanos think with it, or with one of their own.
+    effort: Option<Effort>,
 }
 
 /// Someone's pick from the list, or an ID they typed.
@@ -60,12 +62,14 @@ pub async fn main_model(user: &User) -> laravel::Result<MainModel> {
             name: Some(name),
             server,
             server_is_closed,
+            effort: user.effort,
         },
         None => MainModel {
             connection_id: None,
             name: server.clone(),
             server,
             server_is_closed,
+            effort: user.effort,
         },
     })
 }
@@ -83,6 +87,7 @@ pub async fn approval_model(user: &User) -> laravel::Result<MainModel> {
         name,
         server_is_closed: is_closed(server.as_ref()),
         server,
+        effort: None,
     })
 }
 
