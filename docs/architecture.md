@@ -264,6 +264,14 @@ Coding agents keep their sign-in in a file that every command of the same user c
 - Claude Code is installed there with npm the first time, into the home folder, and not in our image. Nobody who doesn't want it has to download it.
 - `signed_in` is what it said when a terminal closed. Asking each time the page opens would keep the computer on.
 
+A nano never gets a command there. It picks a workplace by its name and writes a task, and `actions::coding_sessions` puts both into a fixed script as arguments. So what it can reach is what Claude Code does with the task.
+
+- The work goes on after the nano's turn, like a command it waits for: it's saved in `coding_sessions`, the `follow-coding` tick looks for its end, and a `Trigger::Command` run tells the nano in the same chain. That's why it's only for a nano's own chat. Elsewhere someone expects the answer from the turn itself.
+- The script prints the session's ID and one word for how it went before anything Claude Code said. Only the first line like that counts, because the rest can be anyone's.
+- Every session has a git worktree and a branch, over one copy of the repository. A lock lets only one of them get or update that copy at a time.
+- Claude Code runs with `bypassPermissions`, because nobody can answer it. The computer of its own is what holds it. MCP servers and the apps of the Claude account are off, or a nano could reach them through it without any of our rules.
+- Cloud sessions can't be started from a script yet, only from Claude Code's own screen. So all work is on this computer.
+
 ## What leaves an install about itself
 
 [What Nanocrew reports](telemetry.md) says what goes out. Three parts do it, and none of them can hold up or fail anything else.

@@ -1,18 +1,26 @@
 import { Head, router } from '@inertiajs/react';
 import { useState } from 'react';
 
+import Workplaces from '@/components/coding/Workplaces';
 import OpenTerminal from '@/components/computer/OpenTerminal';
 import ConfirmButton from '@/components/ConfirmButton';
 import Problem from '@/components/Problem';
 import { CODING_STATES } from '@/lib/coding';
-import type { CodingState } from '@/lib/coding';
+import type { CodingState, Workplace } from '@/lib/coding';
 import { ifOffline } from '@/lib/saves';
+import type { Pickable } from '@/lib/types';
 
 const TERMINAL = '/settings/coding/terminal';
 const STARTING =
     'Connecting. If the coding computer is off, it starts first, which can take a few minutes.';
 
-export default function Coding({ coding }: { coding: CodingState }) {
+interface Props {
+    coding: CodingState;
+    workplaces: Workplace[];
+    nanos: Pickable[];
+}
+
+export default function Coding({ coding, workplaces, nanos }: Props) {
     const [problem, setProblem] = useState<string>();
     const isThere = coding === 'signed_out' || coding === 'signed_in';
 
@@ -92,6 +100,7 @@ export default function Coding({ coding }: { coding: CodingState }) {
                     .
                 </p>
             )}
+            {isThere && <Workplaces workplaces={workplaces} nanos={nanos} />}
         </section>
     );
 }

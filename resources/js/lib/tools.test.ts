@@ -325,6 +325,16 @@ describe('describeTool', () => {
         });
     });
 
+    test('shows all of what Claude Code gets to do', () => {
+        const task = 'Fix it.\nThen open a pull request.';
+        const started = use('start_coding', { workplace: 'Shop', name: 'the cart', task });
+
+        expect(describeTool(started)).toMatchObject({
+            title: 'Claude Code, in Shop: the cart',
+            input: task,
+        });
+    });
+
     test('says which part of a login goes where, and nothing of the login itself', () => {
         const fields = [
             { target: 'e1', label: 'Email\n“Password”: Eve', what: 'username' },
