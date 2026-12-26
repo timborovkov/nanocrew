@@ -10,6 +10,7 @@ import { watchPointing } from '@/lib/focus-ring';
 import { watchInstall } from '@/lib/install';
 import { watchConnection } from '@/lib/online';
 import { readRefusals } from '@/lib/refusals';
+import { keepSameProps } from '@/lib/same';
 import { resumeSharing } from '@/lib/share';
 import { tabTitle } from '@/lib/titles';
 import { watchVersion } from '@/lib/updates';
@@ -29,6 +30,7 @@ if (isForMembers(window.location.pathname)) {
 }
 
 if (guardGoingBack()) {
+    keepSameProps();
     guardTyping();
     resumeSharing();
     void createInertiaApp({

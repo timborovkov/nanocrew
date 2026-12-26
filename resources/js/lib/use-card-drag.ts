@@ -58,6 +58,7 @@ export function useCardDrag(onDrop: (task: TaskCard, status: TaskStatus) => void
         const [dx, dy] = [event.clientX - left, event.clientY - top];
         let at = { x: event.clientX, y: event.clientY };
         let over: TaskStatus | undefined;
+        let frame: number | undefined;
         let scrolling: ReturnType<typeof setInterval> | undefined;
 
         const look = () => {
@@ -68,7 +69,7 @@ export function useCardDrag(onDrop: (task: TaskCard, status: TaskStatus) => void
                 // Whole on the screen, and below a name it would hide...
                 const x = Math.max(MARGIN, Math.min(at.x - dx, innerWidth - width - MARGIN));
                 const y = isFolded ? at.y + BELOW : at.y - dy;
-                hand.current.style.transform = `translate(${x}px, ${y}px)`;
+                hand.current.style.transform = `translate3d(${x}px, ${y}px, 0)`;
             }
 
             // Between two columns it's still over the last one...
@@ -83,6 +84,15 @@ export function useCardDrag(onDrop: (task: TaskCard, status: TaskStatus) => void
                     : now,
             );
         };
+        // A pointer says more often where it is than anything is drawn...
+        const lookSoon = () => {
+            if (frame === undefined) {
+                frame = requestAnimationFrame(() => {
+                    frame = undefined;
+                    look();
+                });
+            }
+        };
         const stop = followPointer(event.nativeEvent, card, {
             onStart: () => {
                 letGo.current = stop;
@@ -95,10 +105,16 @@ export function useCardDrag(onDrop: (task: TaskCard, status: TaskStatus) => void
             },
             onMove: (x, y) => {
                 at = { x, y };
-                look();
+                lookSoon();
             },
             onEnd: (isDropped) => {
                 clearInterval(scrolling);
+
+                if (frame !== undefined) {
+                    cancelAnimationFrame(frame);
+                    look();
+                }
+
                 letGo.current = undefined;
                 setHeld(undefined);
 

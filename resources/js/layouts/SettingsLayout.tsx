@@ -2,7 +2,7 @@ import { Link, usePage } from '@inertiajs/react';
 import { ChevronRightIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 
-import { LoadingRows } from '@/components/Loading';
+import { LateSpinner } from '@/components/Loading';
 import PageHeader from '@/components/PageHeader';
 import { segment, segments } from '@/components/ui/segment-variants';
 import { isSettings, isSettingsStart, sectionsAt, settingsFor, tabAt } from '@/lib/settings';
@@ -67,7 +67,7 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
                 >
                     <div className="max-w-xl">
                         <Sections path={path} />
-                        {isLoading ? <LoadingRows /> : null}
+                        {isLoading ? <LateSpinner className="py-16" /> : null}
                         <div hidden={isLoading}>{children}</div>
                     </div>
                 </div>

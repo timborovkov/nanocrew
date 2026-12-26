@@ -27,6 +27,7 @@ import { dayHeadings } from '@/lib/days';
 import { LoadEarlier, useReach } from '@/lib/earlier';
 import type { Outgoing } from '@/lib/drafts';
 import { useDraft } from '@/lib/feed';
+import { useGradually } from '@/lib/gradually';
 import { useReadingAloud } from '@/lib/listening';
 import { useLines } from '@/lib/lines';
 import { placesOf } from '@/lib/subagents';
@@ -62,6 +63,7 @@ export default function Conversation(props: Props) {
     const places = placesOf(entries, subagents);
     const headings = dayHeadings([...entries.filter(({ key }) => key !== arriving), outgoing]);
     const first = firstOfWriter(lines, queued, headings);
+    const shown = useGradually(lines);
     const turns = startsOfTurns(lines);
     const lastTurn = [...turns].at(-1);
     const own = ownCards(cards);
@@ -71,7 +73,8 @@ export default function Conversation(props: Props) {
         place,
         onJump: jump,
         onReply:
-            onReply && ((...message: Parameters<typeof answered>) => onReply(answered(...message))),
+            onReply &&
+            ((...[message, part]: Parameters<typeof answered>) => onReply(answered(message, part))),
     };
 
     if (entries.length === 0 && chat.queued.length === 0 && !outgoing && !error) {
@@ -92,7 +95,7 @@ export default function Conversation(props: Props) {
                 faces
                 notice={passed && <CardLink card={passed} count={own.length} scroller={scroller} />}
             >
-                {lines.map((line) => (
+                {shown.map((line) => (
                     <Fragment key={line.key}>
                         {line.kind === 'said' && <DayHeading text={headings.get(line.key)} />}
                         {turns.has(line.key) && (
