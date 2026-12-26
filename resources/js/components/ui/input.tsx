@@ -15,7 +15,7 @@ function Input({ type, ...props }: Props) {
     return type === 'password' ? <SecretInput {...props} /> : <PlainInput type={type} {...props} />;
 }
 
-/** Hides what's typed, with a button to check it. */
+/** Hides what's typed, with a button to check it. Adapted from Rakazo, and changed. See NOTICE. */
 function SecretInput({ className, disabled, ...props }: Props) {
     const [shown, setShown] = useState(false);
 

@@ -1,3 +1,7 @@
+//! Checks what a nano is about to do on Auto, before it does it.
+//!
+//! The rules it goes by are adapted from Rakazo, and changed. See NOTICE.
+
 use std::time::Duration;
 
 use laravel::ai::{self, Agent, FinishReason, Response};
