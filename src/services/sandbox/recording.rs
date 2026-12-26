@@ -115,7 +115,8 @@ impl Sandbox {
             }
         };
 
-        if started.is_err() {
+        // It may record all the same, if only the answer got lost. Then it's ended with its run, if not now...
+        if started.is_err() && self.end_recording(name, screen).await.is_ok() {
             lock(&self.recordings).remove(name);
         }
 
