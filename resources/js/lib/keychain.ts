@@ -38,8 +38,11 @@ export function siteOf(typed: string): string | undefined {
     return /^https?:$/.test(protocol) ? origin : undefined;
 }
 
-/** Which nanos may use a login, and whether they ask first. */
-export function whoMayUse(login: SavedLogin, nanos: Pickable[]): string {
+/** Which nanos may use a login or a workplace, and whether they ask first. */
+export function whoMayUse(
+    login: Pick<SavedLogin, 'all_nanos' | 'nano_ids' | 'asks'>,
+    nanos: Pickable[],
+): string {
     const chosen = new Set(login.nano_ids);
     const names = nanos.filter(({ id }) => chosen.has(id)).map(({ name }) => name);
     const asks = login.asks ? 'you say yes each time' : 'without asking';
