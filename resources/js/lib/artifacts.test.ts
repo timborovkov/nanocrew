@@ -1,6 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 
-import { asImage, besideChat, fileName, fullScreen, kindsIn } from '@/lib/artifacts';
+import { asImage, besideChat, fileName, fullScreen, kindsIn, withPictures } from '@/lib/artifacts';
+
+test('a source gets its pictures, and nothing else changes', () => {
+    const key = 'a1'.repeat(16);
+    const source = `<img src="picture:${key}"><p>picture:${key}b picture:${'b'.repeat(32)} picture:x</p>`;
+
+    expect(withPictures(source, { [key]: 'data:image/png;base64,$&' })).toBe(
+        source.replace(`"picture:${key}"`, () => '"data:image/png;base64,$&"'),
+    );
+});
 
 describe('the name of a file', () => {
     test('ends in what it is', () => {
