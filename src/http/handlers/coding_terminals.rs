@@ -76,11 +76,17 @@ pub async fn attend(
     }
 
     let computer = coding::computer_for(user, login).await?;
+    let _on = sandbox.keep_on(&computer.sandbox).await?;
+
+    // An older image loses the sign-in with every new container...
+    if !sandbox.keeps_browser_apart(&computer.sandbox).await? {
+        return Err(laravel::abort_with(422, "Coding agents need a newer computer image."));
+    }
+
     let command = opening.sign_in.then_some(coding::SIGN_IN);
     let size = Size::new(opening.columns, opening.rows);
 
     let used = async {
-        let _on = sandbox.keep_on(&computer.sandbox).await?;
         let terminal = sandbox.terminal(&computer.sandbox, command, size).await?;
 
         relay(socket, sandbox, &computer.sandbox, terminal).await

@@ -51,6 +51,7 @@ Not in the file:
 - Your `.env`. Keep a copy of it too.
 - Anything a nano installed outside `/workspace`.
 - What nanos' browsers and tools are signed in to. A nano that gets a new computer from a restore has to sign in again.
+- Files on [the computer for Claude Code](coding.md), and its sign-in. After a restore on another machine, sign in again.
 - Nanos' own files, if their computers are in another place, like [on Railway](#on-railway).
 
 A file that a nano is writing during the backup may be half written in it. If that matters, wait until your nanos are done.

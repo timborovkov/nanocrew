@@ -578,7 +578,11 @@ pub async fn choose(
     }
 
     while_nanos_rest(owner, sandbox, runner, feed, async || {
-        switch(before, place, sandbox).await.map(Ok)
+        switch(before, place, sandbox).await?;
+        // They start empty there...
+        CodingComputer::query().update().signed_in(false).await?;
+
+        Ok(Ok(()))
     })
     .await
 }

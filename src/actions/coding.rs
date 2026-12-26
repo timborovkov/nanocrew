@@ -1,6 +1,7 @@
 //! The computer that someone's coding agents run on. They sign in there once, in a terminal, with the program's
 //! own sign-in. Nanocrew never sees it, and only asks the program whether it's signed in.
 
+use laravel::db;
 use laravel::model::{create, update};
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +47,15 @@ pub async fn computer_for(user: &User, login: &Login) -> laravel::Result<CodingC
             if let Some(computer) = computer_of(user).await? {
                 return Ok(computer);
             }
+
+            let feed = laravel::resolve::<Feed>().await?;
+            let owner = user.clone();
+            db::after_commit(async move || {
+                feed.person_changed(&owner);
+
+                Ok(())
+            })
+            .await?;
 
             create!(CodingComputer {
                 user_id: user.id,

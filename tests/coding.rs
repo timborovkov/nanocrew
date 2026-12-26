@@ -2,8 +2,11 @@ use std::time::Duration;
 
 use app::actions::coding::{self, State};
 use app::actions::nanos::remove_leftover_computers;
+use app::actions::places;
 use app::http::handlers::coding_terminals::{Opening, attend};
-use app::models::{CodingComputer, Computer, User};
+use app::models::{CodingComputer, Computer, Place, User};
+use app::services::feed::Feed;
+use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use laravel::testing::prelude::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -135,6 +138,29 @@ async fn a_coding_computer_stays_until_its_owner_deletes_it(app: Application) ->
         [&others.sandbox]
     );
     assert!(CodingComputer::find(others.id).await?.is_some());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_new_place_means_signing_in_again(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, _) = set_up(&sandbox).await?;
+    sandbox.answer_commands(r#"{ "loggedIn": true }"#);
+    coding::look_at_sign_in(&user, &sandbox).await?;
+    assert_eq!(coding::state(&user, &sandbox).await?, State::SignedIn);
+
+    let switched = places::choose(
+        Place::Railway,
+        &user,
+        &sandbox,
+        &*laravel::resolve::<Runner>().await?,
+        &*laravel::resolve::<Feed>().await?,
+    )
+    .await?;
+
+    assert!(switched.is_ok());
+    assert_eq!(coding::state(&user, &sandbox).await?, State::SignedOut);
 
     Ok(())
 }
