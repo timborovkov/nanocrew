@@ -64,6 +64,7 @@ export default function WhatsappSetup({ app }: { app: ChatApp | null }) {
                 />
                 <SecretField
                     label="Access token"
+                    saved={app !== null}
                     hint="A system user’s token. The temporary one stops working after a day."
                     value={data.access_token}
                     error={errors.access_token}
@@ -71,6 +72,7 @@ export default function WhatsappSetup({ app }: { app: ChatApp | null }) {
                 />
                 <SecretField
                     label="App secret"
+                    saved={app !== null}
                     hint="In the app at Meta, under App settings, Basic. You can’t see either of them again."
                     value={data.app_secret}
                     error={errors.app_secret ?? offline}

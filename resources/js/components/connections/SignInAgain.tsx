@@ -149,7 +149,8 @@ function ReplaceSecret({ server }: { server: Server }) {
     return (
         <form onSubmit={submit} className="w-full space-y-4 rounded-xl border p-4">
             <SecretField
-                label={token ? 'New token' : `New ${server.header_name ?? 'value'}`}
+                label={token ? 'Token' : (server.header_name ?? 'Value')}
+                saved
                 hint="Stored encrypted and only sent to this server."
                 value={data.secret}
                 error={errors.secret ?? errors.address}

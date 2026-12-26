@@ -7,12 +7,14 @@ interface Props {
     clientSecret: string;
     errors: { client_id?: string; client_secret?: string };
     hint?: string;
+    /** Whether there's a secret already. */
+    saved?: boolean;
     onChange: (field: 'client_id' | 'client_secret', value: string) => void;
 }
 
 /** What someone copies from the company they registered an app with. */
 export default function RegisteredFields(props: Props) {
-    const { clientId, clientSecret, errors, hint, onChange } = props;
+    const { clientId, clientSecret, errors, hint, saved, onChange } = props;
 
     return (
         <>
@@ -32,6 +34,7 @@ export default function RegisteredFields(props: Props) {
             <SecretField
                 label="Client secret"
                 hint="Stored encrypted, and never shown again."
+                saved={saved}
                 value={clientSecret}
                 error={errors.client_secret}
                 onChange={(value) => onChange('client_secret', value)}

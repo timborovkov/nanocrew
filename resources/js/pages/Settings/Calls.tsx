@@ -227,8 +227,8 @@ function AccountFields({
                 )}
             </Field>
             <SecretField
-                label={keepsToken ? 'New Twilio auth token' : 'Twilio auth token'}
-                hint={keepsToken ? 'Leave it empty to keep the one that’s saved.' : undefined}
+                label="Twilio auth token"
+                saved={keepsToken}
                 value={values.token}
                 error={errors.token}
                 required={!keepsToken}
