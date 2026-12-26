@@ -29,7 +29,7 @@
         }
 
         /* A mouse finds a nano's buttons in the space below its words, which has to be as high as they are. */
-        > :is([data-from='nano'], [data-from='peer']):has(.chat-actions)
+        > :is([data-from='nano'], [data-from='peer'])[data-actions]
             + :is([data-from='nano'], [data-from='tool'], [data-from='card']) {
             @apply pointer-fine:mt-7;
         }
@@ -113,7 +113,7 @@
 
     /* A mouse finds them beside the message it's on. What's read aloud can always be stopped. */
     .chat-actions-hidden {
-        @apply transition-opacity pointer-fine:opacity-0;
+        @apply pointer-fine:opacity-0;
 
         .chat-message:hover &,
         .chat-message:focus-within &,
@@ -134,12 +134,12 @@
             @apply top-full -left-1.5 z-10 rounded-lg bg-background;
         }
 
-        [data-from='nano']:has([data-reading]) & {
+        [data-from='nano'] &:has([data-reading]) {
             @apply static mt-1 -ml-1.5 w-fit;
         }
 
         /* What's said about the message goes below them. */
-        [data-from='nano']:has(.chat-below) & {
+        [data-from='nano']:has(> .chat-below) & {
             @apply pointer-fine:static pointer-fine:-ml-1.5 pointer-fine:w-fit;
         }
     }
@@ -241,6 +241,8 @@
 
     /* Where a message is written, or why it can't be. */
     .chat-box {
+        anchor-name: --chat-box;
+
         @apply rounded-4xl border bg-popover p-2.5 shadow-box transition-colors focus-within:border-input;
     }
 }

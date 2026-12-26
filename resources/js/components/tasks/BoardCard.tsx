@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { PointerEvent, ReactNode } from 'react';
 
 import { Face, PrioritySign } from '@/components/tasks/signs';
@@ -19,7 +20,7 @@ interface Props {
     onGrab: (event: PointerEvent<HTMLElement>, task: TaskCard) => void;
 }
 
-export default function BoardCard({ task, actions, isHeld, onGrab }: Props) {
+export default memo(function BoardCard({ task, actions, isHeld, onGrab }: Props) {
     return (
         <li className={cn('group/card relative', isHeld && 'opacity-35')}>
             <button
@@ -42,7 +43,7 @@ export default function BoardCard({ task, actions, isHeld, onGrab }: Props) {
             />
         </li>
     );
-}
+});
 
 /** What a card says, wherever it is. */
 export function CardFace({ task }: { task: TaskCard }) {
