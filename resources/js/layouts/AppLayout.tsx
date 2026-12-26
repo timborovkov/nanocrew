@@ -7,6 +7,7 @@ import Loading from '@/components/Loading';
 import Sidebar from '@/components/Sidebar';
 import Toasts from '@/components/Toasts';
 import { useAppScreen } from '@/lib/app-screen';
+import { useBadge } from '@/lib/badge';
 import { tint } from '@/lib/colors';
 import { useNoStrayDrops } from '@/lib/drops';
 import { useFeed } from '@/lib/feed';
@@ -41,6 +42,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     useNoStrayDrops();
     useDetectedTimezone();
     useAppScreen();
+    useBadge();
     useKeyboard();
     useKeptFocus(isCovered);
 

@@ -75,6 +75,8 @@ export function isIPhone(agent: string, touches: number): boolean {
 export function isInstalled(): boolean {
     return (
         matchMedia('(display-mode: standalone)').matches ||
+        // On a computer, without the system's bar on top...
+        matchMedia('(display-mode: window-controls-overlay)').matches ||
         // How an iPhone has always said it...
         (navigator as { standalone?: boolean }).standalone === true
     );
