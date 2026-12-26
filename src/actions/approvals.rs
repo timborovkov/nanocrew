@@ -490,23 +490,39 @@ async fn connected_tools(
     // Most nanos have none...
     if let Some(run) = run
         && !connected.is_empty()
-        && let Some(on_behalf) = delegation::on_behalf(run).await?
+        && let Some(Lent { to, own }) = lent(run, person).await?
     {
-        let first = match on_behalf.nano_id {
-            Some(id) => Nano::find(id).await?,
-            None => None,
-        };
-        let own = match first {
-            Some(first) => connections::usable_servers(&first, person).await?,
-            None => HashSet::new(),
-        };
-
         for tool in connected.values_mut().filter(|tool| !own.contains(&tool.server_id)) {
-            tool.lent_to = Some(on_behalf.name.clone());
+            tool.lent_to = Some(to.clone());
         }
     }
 
     Ok(connected)
+}
+
+/// Whoever asked for a run's work first, and the connections they may use themselves.
+pub struct Lent {
+    to: String,
+    pub own: HashSet<u64>,
+}
+
+pub async fn lent(run: &Run, person: Person) -> laravel::Result<Option<Lent>> {
+    let Some(on_behalf) = delegation::on_behalf(run).await? else {
+        return Ok(None);
+    };
+    let first = match on_behalf.nano_id {
+        Some(id) => Nano::find(id).await?,
+        None => None,
+    };
+    let own = match first {
+        Some(first) => connections::usable_servers(&first, person).await?,
+        None => HashSet::new(),
+    };
+
+    Ok(Some(Lent {
+        to: on_behalf.name,
+        own,
+    }))
 }
 
 /// Whether a stranger may have written anything the model is about to read. What someone else who
