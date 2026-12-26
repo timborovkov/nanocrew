@@ -1,9 +1,11 @@
 import DrawingImage from '@/components/artifacts/DrawingImage';
 import HtmlFrame from '@/components/artifacts/HtmlFrame';
+import MissingLibraries from '@/components/artifacts/MissingLibraries';
 import SourceText from '@/components/artifacts/SourceText';
 import PageArticle from '@/components/pages/PageArticle';
 import PageHeading from '@/components/pages/PageHeading';
 import PageText from '@/components/pages/PageText';
+import { withPictures } from '@/lib/artifacts';
 import type { Kind, Shown } from '@/lib/artifacts';
 import type { PageLists } from '@/lib/records';
 
@@ -64,7 +66,17 @@ export default function ArtifactView(props: Props) {
 
     if (kind === 'html') {
         // Another version starts afresh. It has a title of its own...
-        return <HtmlFrame key={text} id={pictures} source={text} title={title} />;
+        return (
+            <div className="flex h-full min-h-0 flex-1 flex-col">
+                {shown.misses_libraries && <MissingLibraries alone={alone} />}
+                <HtmlFrame
+                    key={text}
+                    id={pictures}
+                    source={withPictures(text, shown.inlined)}
+                    title={title}
+                />
+            </div>
+        );
     }
 
     if (kind === 'drawing') {

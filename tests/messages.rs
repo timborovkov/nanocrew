@@ -1437,6 +1437,41 @@ async fn only_the_owner_gets_files_and_never_as_a_page(app: Application) -> lara
 }
 
 #[laravel::test]
+async fn an_html_file_says_when_its_libraries_are_off(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = hire(&user, space_of(&user), called("Pip")).await?;
+    let _disk = storage::fake("local")?;
+    app.swap(Sandbox::fake());
+    let _fake = NanoAgent::fake().reply("Got it.").prevent_stray_prompts();
+    let chart = r#"<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>"#;
+
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .attach("files[]", Attachment::from_data(chart, "chart.html"))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+    let upload = Upload::query().first_or_fail().await?;
+
+    for loads in [true, false] {
+        app.put("/settings/artifacts")
+            .acting_as(&user)
+            .json(json!({ "loads_libraries": loads }))
+            .await
+            .assert_redirect();
+        app.get(format!("/nanos/{}?upload={}", nano.id, upload.id))
+            .acting_as(&user)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("openedFile.kind", json!("html"))
+            .equals("openedFile.misses_libraries", json!(!loads));
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_file_opens_beside_the_chat(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let nano = hire(&user, space_of(&user), called("Pip")).await?;
@@ -1480,6 +1515,7 @@ async fn a_file_opens_beside_the_chat(app: Application) -> laravel::Result<()> {
             "kind": "document",
             "text": "# The plan",
             "is_cut": false,
+            "misses_libraries": false,
         })
     );
     // Half of a page is only read, and never runs...

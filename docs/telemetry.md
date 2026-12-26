@@ -10,6 +10,8 @@ Three things can leave your install so that someone sees how Nanocrew does. Only
 
 Everyone on an install sees under Settings, General, Privacy which of them are on and where they go. Whoever runs it sees the usage report itself there too.
 
+The same page says whether [HTML that nanos make](security.md#html-that-nanos-make) may load libraries and fonts from other sites, and has the switch for that.
+
 ## The usage report
 
 It says which models and apps people use, how much, and what goes wrong, so we know what to work on. To turn it off, put this in `.env` and [start Nanocrew again](configure.md):

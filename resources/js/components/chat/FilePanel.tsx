@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import DrawingImage from '@/components/artifacts/DrawingImage';
 import HtmlFrame from '@/components/artifacts/HtmlFrame';
+import MissingLibraries from '@/components/artifacts/MissingLibraries';
 import SourceText from '@/components/artifacts/SourceText';
 import CopyItem from '@/components/chat/CopyItem';
 import PageText from '@/components/pages/PageText';
@@ -82,6 +83,7 @@ export default function FilePanel({ file, href, onClose }: Props) {
         >
             <div className="flex h-full flex-col">
                 <Missing file={file} />
+                {file.misses_libraries && !asCode && <MissingLibraries />}
                 <div
                     // What it's made of starts at the top...
                     key={String(asCode)}

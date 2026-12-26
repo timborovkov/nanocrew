@@ -6,8 +6,8 @@ use laravel::auth::Authorizable;
 use laravel::task;
 use serde::Serialize;
 
-use crate::actions::drawings;
 use crate::actions::uploads::{self, Sent, Stored};
+use crate::actions::{drawings, libraries};
 use crate::models::{Group, GroupMessage, GroupPolicy, Nano, NanoPolicy, SharedFile, Upload, User};
 use crate::services::pdf;
 
@@ -30,6 +30,8 @@ pub struct OpenedFile {
     text: String,
     /// Whether that's only the start of it.
     is_cut: bool,
+    /// Whether it's HTML that uses a library or a font this install doesn't load.
+    misses_libraries: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -119,6 +121,7 @@ async fn read(file: Sent, stored: &Stored) -> laravel::Result<OpenedFile> {
         kind,
         text: String::new(),
         is_cut: false,
+        misses_libraries: false,
     };
 
     if file.image {
@@ -158,11 +161,14 @@ async fn read(file: Sent, stored: &Stored) -> laravel::Result<OpenedFile> {
         kind => kind,
     };
 
+    let misses_libraries = kind == Kind::Html && libraries::are_missing_in(&text).await?;
+
     Ok(OpenedFile {
         file,
         kind,
         text,
         is_cut,
+        misses_libraries,
     })
 }
 

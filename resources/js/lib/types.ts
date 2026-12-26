@@ -489,6 +489,8 @@ export interface OpenedFile extends SentFile {
     text: string;
     /** Whether that's only the start of it. */
     is_cut: boolean;
+    /** Whether it's HTML that uses a library or a font this install doesn't load. */
+    misses_libraries: boolean;
 }
 
 /** A message that was answered, as it shows above the answer. */

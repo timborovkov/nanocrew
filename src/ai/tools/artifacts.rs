@@ -4,21 +4,28 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::pages::{find_own, saved};
-use crate::actions::pages;
 use crate::actions::sources::{self, Replacement, Rewrite};
+use crate::actions::{libraries, pages};
 use crate::ai::NanoAgent;
 use crate::models::PageKind;
+use crate::services::sandbox::Sandbox;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum, ai::Schema)]
 #[serde(rename_all = "snake_case")]
 pub enum ArtifactKind {
     /// A web page that your owner sees and uses right beside the chat, as one whole HTML file. Take this for
     /// everything visual or interactive: slides or a presentation, an infographic, a landing page, a
-    /// mock-up, a game, a calculator, and whenever they ask for HTML. Scripts and styles run, but nothing
-    /// loads from another site, so no libraries, web fonts or pictures by address: write it all in the
-    /// file, and draw with CSS, SVG or a canvas. It can't send anything, download a file or remember
-    /// something for the next time, and localStorage and cookies throw an error. Links to other sites are
-    /// fine. Make it work on a phone and beside a chat, about 600 px wide.
+    /// mock-up, a game, a calculator, and whenever they ask for HTML. Scripts and styles run. Write them in
+    /// the file, and draw with CSS, SVG or a canvas where that's enough. Libraries load by their full https
+    /// address from cdnjs.cloudflare.com, cdn.jsdelivr.net/npm/, unpkg.com, cdn.tailwindcss.com,
+    /// code.jquery.com and cdn.plot.ly, and fonts from fonts.googleapis.com. Name an exact version.
+    /// For a photo or another picture, put it in your workspace first, with save_picture if it's on the web
+    /// and you have that. Then write its whole path where its address goes, as in
+    /// <img src="/workspace/pictures/a.png">, and it's saved with the artifact. Never write a picture out as
+    /// base64. That's for PNG, JPEG, GIF and WebP, up to 24 pictures and 4 MB together, and an animation
+    /// becomes its first frame. No other picture by address loads. It can't get or send data, download a
+    /// file or remember something for the next time, and localStorage and cookies throw an error. Links to
+    /// other sites are fine. Make it work on a phone and beside a chat, about 600 px wide.
     Html,
     /// Something to read, in Markdown: a letter, a plan, an article. It's only text, so not for slides or
     /// anything that should look a certain way.
@@ -51,13 +58,14 @@ pub struct SourceEdit {
 pub async fn make_artifact(
     agent: &NanoAgent,
     call: ToolContext,
+    sandbox: Inject<Sandbox>,
     /// What it is, in a few words.
     #[validate(min_length = 1, max_length = 120)]
     title: String,
     kind: ArtifactKind,
     /// What code is written in, such as python. Leave it out for anything else.
     language: Option<String>,
-    /// All of it, up to 200 KB.
+    /// All of it, up to 200 KB without the pictures it names.
     #[validate(min_length = 1)]
     source: String,
 ) -> laravel::Result<Value> {
@@ -65,19 +73,31 @@ pub async fn make_artifact(
 
     let outside = agent.gate.has_outside();
     let kind = kind_of(kind, language.as_deref());
-    let note = note(kind, &source);
-    let made = pages::make_source(&agent.nano, kind, language.as_deref(), &title, source, outside).await;
+    let note = note(kind, &source, libraries::may_load().await?);
+    let made = pages::make_source(
+        &agent.nano,
+        &sandbox,
+        kind,
+        language.as_deref(),
+        &title,
+        source,
+        outside,
+    )
+    .await;
     let page = agent.used(made)?;
 
     Ok(with_note(saved(&page), note))
 }
 
 /// Change HTML, a document, code or a drawing of yours. Look at it first with look_at_page. The last
-/// versions are kept, up to 50 of them or 5 MB, so your owner can go back.
+/// versions are kept, up to 50 of them or 5 MB, so your owner can go back. A picture that's saved with HTML
+/// is picture: and a key in its source. Leave that as it is to keep the picture, or write the path of another.
 #[ai::tool(sequential)]
+#[expect(clippy::too_many_arguments, reason = "the model fills in each one")]
 pub async fn change_artifact(
     agent: &NanoAgent,
     call: ToolContext,
+    sandbox: Inject<Sandbox>,
     /// Its id.
     id: u64,
     /// The revision you saw. If it has changed since, nothing is saved.
@@ -105,12 +125,25 @@ pub async fn change_artifact(
         (Some(edits), None) => Rewrite::Edits(edits.into_iter().map(Replacement::from).collect()),
     };
 
+    let loads_libraries = libraries::may_load().await?;
     let note = match &rewrite {
-        Rewrite::Whole(source) => note(page.kind, source),
-        Rewrite::Same | Rewrite::Edits(_) => None,
+        Rewrite::Whole(source) => note(page.kind, source, loads_libraries),
+        Rewrite::Edits(edits) => edits
+            .iter()
+            .find_map(|edit| note(page.kind, &edit.replace, loads_libraries)),
+        Rewrite::Same => None,
     };
     let outside = agent.gate.has_outside();
-    let changed = pages::change_source(&page, revision, title.as_deref(), rewrite, outside).await;
+    let changed = pages::change_source(
+        &agent.nano,
+        &sandbox,
+        &page,
+        revision,
+        title.as_deref(),
+        rewrite,
+        outside,
+    )
+    .await;
     let page = agent.used(changed)?;
 
     Ok(with_note(saved(&page), note))
@@ -127,10 +160,28 @@ fn kind_of(kind: ArtifactKind, language: Option<&str>) -> PageKind {
 }
 
 /// What its nano wouldn't notice otherwise, because it doesn't see what its owner sees.
-fn note(kind: PageKind, source: &str) -> Option<&'static str> {
-    (kind == PageKind::Html && sources::needs_other_sites(source)).then_some(
-        "It has a script or a stylesheet from another site, which doesn't load. If anything depends on it, write \
-         that into the source with change_artifact.",
+fn note(kind: PageKind, source: &str, loads_libraries: bool) -> Option<&'static str> {
+    if kind != PageKind::Html {
+        return None;
+    }
+
+    if !loads_libraries && sources::uses_libraries(source) {
+        return Some(
+            "It has a library or a font from another site. This install loads none, so that part is missing. Write \
+             what it needs into the source, with change_artifact.",
+        );
+    }
+
+    if sources::needs_other_sites(source) {
+        return Some(
+            "It has a script or a stylesheet from another site that doesn't load. If anything depends on it, load \
+             that from https://cdnjs.cloudflare.com or write it into the source, with change_artifact.",
+        );
+    }
+
+    sources::needs_workspace(source).then_some(
+        "It names a file in /workspace/ that doesn't load. Only PNG, JPEG, GIF and WebP pictures do, each by its \
+         whole path alone in quotes or in url(). Write anything else into the source with change_artifact.",
     )
 }
 

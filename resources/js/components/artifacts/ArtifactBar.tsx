@@ -9,7 +9,7 @@ import PageMenu from '@/components/pages/PageMenu';
 import { ShareButton, ShareDialog } from '@/components/pages/ShareButton';
 import { Button } from '@/components/ui/button';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
-import { download, fileName, hasPreview, KINDS } from '@/lib/artifacts';
+import { download, fileName, hasPreview, KINDS, withPictures } from '@/lib/artifacts';
 import type { Opened } from '@/lib/artifacts';
 import { reveal } from '@/lib/reveal';
 
@@ -40,6 +40,7 @@ export default function ArtifactBar(props: Props) {
     const { page, shown, versions, mayManage } = artifact;
     const [sharing, setSharing] = useState(false);
     const { source } = shown;
+    const whole = () => withPictures(source ?? '', shown.inlined);
 
     return (
         <>
@@ -71,16 +72,14 @@ export default function ArtifactBar(props: Props) {
                 </Button>
             )}
             {props.children}
-            {source !== null && (
-                <CopyButton label="Copy" read={() => source} className={WITH_ROOM} />
-            )}
+            {source !== null && <CopyButton label="Copy" read={whole} className={WITH_ROOM} />}
             <PageMenu page={page} mayManage={mayManage} onError={onError}>
                 {source !== null && (
                     <>
-                        <CopyItem read={() => source} className={WITHOUT_ROOM} />
+                        <CopyItem read={whole} className={WITHOUT_ROOM} />
                         <DropdownMenuItem
                             onClick={() =>
-                                download(fileName(page.title, page.kind, page.language), source)
+                                download(fileName(page.title, page.kind, page.language), whole())
                             }
                         >
                             <DownloadIcon /> Download
