@@ -1,31 +1,36 @@
-import { Link, usePage } from '@inertiajs/react';
+import { usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
 import AppButton from '@/components/connections/AppButton';
-import PublicList from '@/components/connections/PublicList';
-import { Button } from '@/components/ui/button';
-import { buttonVariants } from '@/components/ui/button-variants';
+import OtherWays from '@/components/connections/OtherWays';
 import { Input } from '@/components/ui/input';
-import { newApi } from '@/lib/apis';
-import { CUSTOM, appsFor, isConnected, presetOf } from '@/lib/connections';
+import { COMPOSIO } from '@/lib/composio';
+import type { Composio } from '@/lib/composio';
+import { appsFor, isConnected, presetOf } from '@/lib/connections';
 import type { App, Found, Preset } from '@/lib/connections';
 import { setUpOf } from '@/lib/registrars';
 import type { Registrar } from '@/lib/registrars';
-import type { Server } from '@/lib/types';
+import type { Server, SharedProps } from '@/lib/types';
 
 interface Props {
     apps: App[];
     servers: Server[];
     registrars: Registrar[];
+    composio: Composio;
     found?: Found;
     onPick: (preset: Preset) => void;
+    /** Opens Composio's apps, with what to look for there. */
+    onComposio: (words: string) => void;
 }
 
 /** The services someone can connect, to pick one from. */
-export default function AppList({ apps, servers, registrars, found, onPick }: Props) {
-    const { url } = usePage();
+export default function AppList({ apps, servers, registrars, composio, ...props }: Props) {
+    const { found, onPick, onComposio } = props;
+    const { runsInstall } = usePage<SharedProps>().props;
     const [search, setSearch] = useState('');
-    const groups = appsFor(apps, search, registrars);
+    // While it's off, only whoever can turn it on sees it...
+    const all = composio.on || runsInstall ? [COMPOSIO, ...apps] : apps;
+    const groups = appsFor(all, search, registrars);
 
     return (
         <section aria-labelledby="apps">
@@ -45,35 +50,37 @@ export default function AppList({ apps, servers, registrars, found, onPick }: Pr
             </p>
             {groups.map(([category, group]) => (
                 <section key={category} aria-label={category} className="mb-6">
-                    <h4 className="mb-2 text-body-sm text-muted-foreground">{category}</h4>
+                    <h4 className="mb-2 text-body-sm text-muted-foreground">
+                        {category}
+                        {category === COMPOSIO.category &&
+                            '. The company behind each is in between, and sees what your nanos send and get.'}
+                    </h4>
                     <ul className="grid gap-2 sm:grid-cols-2">
                         {group.map((app) => (
                             <li key={app.id}>
                                 <AppButton
                                     app={app}
                                     connected={isConnected(app, servers)}
-                                    setUp={setUpOf(app, registrars)}
-                                    onPick={() => onPick(presetOf(app))}
+                                    setUp={
+                                        app === COMPOSIO && !composio.on
+                                            ? 'One-time set-up'
+                                            : setUpOf(app, registrars)
+                                    }
+                                    onPick={() =>
+                                        app === COMPOSIO ? onComposio('') : onPick(presetOf(app))
+                                    }
                                 />
                             </li>
                         ))}
                     </ul>
                 </section>
             ))}
-            <PublicList search={search} found={found} onPick={onPick} />
-            <h4 className="mt-8 mb-1 text-body font-medium">Not in the list?</h4>
-            <p className="mb-3 text-body-sm text-muted-foreground">
-                Any service with an MCP server works, also one you run yourself. So does an API that
-                comes with an OpenAPI description.
-            </p>
-            <div className="flex flex-wrap gap-2">
-                <Button variant="outline" onClick={() => onPick(CUSTOM)}>
-                    Enter an address
-                </Button>
-                <Link href={newApi(url)} className={buttonVariants({ variant: 'outline' })}>
-                    Add an API
-                </Link>
-            </div>
+            <OtherWays
+                search={search}
+                found={found}
+                onPick={onPick}
+                onComposio={composio.on ? () => onComposio(search) : undefined}
+            />
         </section>
     );
 }

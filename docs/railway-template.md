@@ -6,15 +6,15 @@ What the "Deploy on Railway" template contains. Railway keeps the template itsel
 
 One service, named `Nanocrew`:
 
-| Setting             | Value                                     |
-| ------------------- | ----------------------------------------- |
-| Source              | `https://github.com/timborovkov/nanocrew` |
-| Volume              | mounted at `/app/storage`                 |
-| Public networking   | HTTP, with a generated domain             |
-| Health check path   | `/up`                                     |
-| Replicas            | 1                                         |
-| Serverless/sleeping | off, because nanos work in the background |
-| Start command       | none, because the `Dockerfile` has it     |
+| Setting             | Value                                      |
+| ------------------- | ------------------------------------------ |
+| Source              | `https://github.com/timborovkov/nanocrew`  |
+| Volume              | mounted at `/app/storage`                  |
+| Public networking   | HTTP on port 8080, with a generated domain |
+| Health check path   | `/up`                                      |
+| Replicas            | 1                                          |
+| Serverless/sleeping | off, because nanos work in the background  |
+| Start command       | none, because the `Dockerfile` has it      |
 
 Its variables:
 
@@ -29,10 +29,10 @@ Its variables:
 
 ## The button
 
-Publishing gives the template a code. Put it in place of `CODE` here, and add the button to [the README](../README.md#on-railway) and [the Railway guide](railway.md):
+The template's code is `nanocrew`. The button is in [the README](../README.md#on-railway) and [the Railway guide](railway.md):
 
 ```markdown
-[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/template/CODE)
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/template/nanocrew)
 ```
 
 Don't link to a deploy of the repository without the template. That has no volume, so every deploy starts from nothing, and no `SIGN_UP_CODE`.

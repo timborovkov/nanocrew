@@ -7,6 +7,8 @@ extend-ignore-re = ["[A-Za-z0-9_-]{80,}"]
 cose = "cose"
 # How Twilio's IDs for phone numbers begin...
 pn = "pn"
+# An app...
+canva = "canva"
 
 [files]
 extend-exclude = [
