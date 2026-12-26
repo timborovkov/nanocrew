@@ -158,6 +158,8 @@ pub struct NanoAgent {
     workplaces: Vec<CodingWorkplace>,
     /// Whether it can go to meetings for whoever it works for.
     joins_meetings: bool,
+    /// Whether there's something it heard for this person in a meeting or on the phone.
+    has_heard: bool,
     /// Whether it can phone someone for whoever it works for.
     calls_people: bool,
     /// Where it reads what others mail to it, for whoever it works for, and its address while they can.
@@ -203,6 +205,7 @@ impl NanoAgent {
             has_logins: false,
             workplaces: Vec::new(),
             joins_meetings: false,
+            has_heard: false,
             calls_people: false,
             mail: None,
             team: None,
@@ -247,6 +250,10 @@ impl NanoAgent {
 
     pub fn joining_meetings(self, joins_meetings: bool) -> Self {
         Self { joins_meetings, ..self }
+    }
+
+    pub fn having_heard(self, has_heard: bool) -> Self {
+        Self { has_heard, ..self }
     }
 
     pub fn calling_people(self, calls_people: bool) -> Self {
@@ -442,6 +449,10 @@ impl NanoAgent {
         if self.joins_meetings {
             tools.push(meetings::join_meeting::tool());
             tools.push(meetings::leave_meeting::tool());
+        }
+
+        if self.has_heard {
+            tools.push(meetings::read_transcript::tool());
         }
 
         if self.calls_people {

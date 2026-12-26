@@ -52,12 +52,21 @@ interface Share {
 }
 
 /** `public/sw.js`, in a browser with these windows. */
-function start(pages: ReturnType<typeof page>[] = []) {
+function start(pages: ReturnType<typeof page>[] = [], navigator?: object) {
+    const icon: number[] = [];
+    const notified: string[] = [];
     const listeners = new Map<string, (event: unknown) => void>();
     const opened: string[] = [];
     const calls: string[] = [];
     const scope = {
         location: { origin: ORIGIN },
+        navigator: navigator ?? {
+            setAppBadge: (count: number) => Promise.resolve(icon.push(count)),
+            clearAppBadge: () => Promise.resolve(icon.push(0)),
+        },
+        registration: {
+            showNotification: (title: string) => Promise.resolve(notified.push(title)),
+        },
         skipWaiting: () => Promise.resolve(calls.push('skipWaiting')),
         addEventListener: (name: string, listener: (event: unknown) => void) =>
             listeners.set(name, listener),
@@ -84,6 +93,8 @@ function start(pages: ReturnType<typeof page>[] = []) {
     };
 
     return {
+        icon,
+        notified,
         opened,
         calls,
         fire,
@@ -140,6 +151,30 @@ test('whoever only has a link to a page gets no worker', () => {
     expect(isForMembers('/p/abc')).toBe(false);
     expect(isForMembers('/pages/1')).toBe(true);
     expect(isForMembers('/')).toBe(true);
+});
+
+describe('a notification', () => {
+    const push = (data: object) => ({ data: { json: () => ({ title: 'Ada', ...data }) } });
+
+    test('puts what waits on the icon, and takes it away', async () => {
+        const { fire, icon, notified } = start();
+
+        await fire('push', push({ waiting: 2 }));
+        await fire('push', push({ waiting: 0 }));
+        // One from before an update says nothing about it...
+        await fire('push', push({}));
+
+        expect(icon).toEqual([2, 0]);
+        expect(notified).toHaveLength(3);
+    });
+
+    test('shows without an icon that can have a number', async () => {
+        const { fire, notified } = start([], {});
+
+        await fire('push', push({ waiting: 2 }));
+
+        expect(notified).toEqual(['Ada']);
+    });
 });
 
 describe('loading a page', () => {

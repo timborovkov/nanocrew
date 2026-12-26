@@ -166,7 +166,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
         })
         .filter(|run| !run.prompt_saved && !read.contains(&run.id))
         .collect();
-    let mut files = files_of(&read, &unread).await?;
+    let mut files = files_of(viewer, &read, &unread).await?;
     let (runs, mut quotes, prompts) = runs_of(nano, viewer, &transcript, &unread).await?;
 
     let mut run_ids = transcript.every_run();
@@ -262,7 +262,7 @@ pub async fn around(nano: &Nano, viewer: impl Into<Person>, key: &str) -> larave
     let Some(part) = Transcript::load(nano).await?.around(nano, row).await? else {
         return Ok(None);
     };
-    let files = files_of(&part.transcript.run_ids(), &[]).await?;
+    let files = files_of(viewer, &part.transcript.run_ids(), &[]).await?;
     let (runs, quotes, prompts) = runs_of(nano, viewer, &part.transcript, &[]).await?;
     let writers = people::writers(&part.transcript.every_run()).await?;
 
@@ -396,11 +396,11 @@ pub async fn asked(nano: &Nano, run: &Run) -> laravel::Result<Option<Asked>> {
 }
 
 /// The files each message came with, by run.
-async fn files_of(read: &[u64], unread: &[Run]) -> laravel::Result<HashMap<u64, Vec<Sent>>> {
+async fn files_of(viewer: Person, read: &[u64], unread: &[Run]) -> laravel::Result<HashMap<u64, Vec<Sent>>> {
     let run_ids = read.iter().copied().chain(unread.iter().map(|run| run.id));
     let mut files: HashMap<u64, Vec<Sent>> = HashMap::new();
 
-    for upload in uploads::of_runs(run_ids.collect()).await? {
+    for upload in uploads::seen_by(viewer, run_ids.collect()).await? {
         files.entry(upload.run_id).or_default().push(Sent::from(&upload));
     }
 
