@@ -79,6 +79,7 @@ It shows where something came from, or that someone is at work. `resources/css/m
 - **What's new moves in, what was there stands still.** A sent message rises from the box it was written in, a reply grows from its nano's side. Both take 240 ms with `--spring`, which goes a little too far and settles. A chat that was just opened doesn't move.
 - **Things glide between places.** The ground under the chosen row in the sidebar moves to the next one, and a panel slides in from its side, with `--glide`, in 200 to 220 ms.
 - **A nano at work is alive.** Its face breathes and looks around, or its pattern keeps changing, and the step it's on shimmers. It stops when the work does.
+- **What keeps moving costs nothing.** It only changes `translate`, `scale`, `rotate` or `opacity`, and inside a drawing `transform` with a `will-change`. Browsers move those by themselves. Anything else, like a background, is painted again with every frame, and then typing stutters for as long as a nano works.
 - **Buttons give a little** when they're pressed, and a logo tilts under the pointer.
 - **Never wait for a movement.** Everything can be used while it moves. Menus and dialogs take 75 to 150 ms, colours 100 ms, and nothing takes more than 240 ms. Only what goes on while a nano works is slower.
 - With `prefers-reduced-motion`, nothing moves. `app.css` sees to that for all of CSS. What JavaScript moves has to ask for itself.
@@ -180,7 +181,7 @@ From 768 px the sidebar folds away, with the button in its top corner. While it'
 
 In the sidebar, Approvals has a number once something waits, in plain text, because a count isn't something to press. On that page, each card is just as its chat shows it, under the nano's face and name.
 
-What someone pinned is on top, with a little space below it instead of a title. The pin is under the time of its row. From six chats on there's a search, because a field above three rows would only be in the way.
+What someone pinned is on top, with a little space below it instead of a title. The pin is under the time of its row. With several, dragging a row moves it, with a finger after a long press, and so does the menu that its pin opens. From six chats on there's a search, because a field above three rows would only be in the way.
 
 The sidebar's bottom is one row with whoever is logged in, and a menu with their settings and the way out. What's left to set up is a card above it. Places to go to are at the top, never down there.
 

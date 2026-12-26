@@ -52,7 +52,7 @@ pub struct Listed {
     preview: String,
     at: Option<Timestamp>,
     /// Where it is among what they pinned, if they did.
-    pinned: Option<u64>,
+    pinned: Option<u32>,
 }
 
 #[derive(Serialize)]
