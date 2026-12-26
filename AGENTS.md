@@ -425,7 +425,6 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - `src/services/` — The Docker sandbox and the places it can be, the runner, the feed, model providers, MCP servers, APIs, and mail.
 - `src/config/` — Application configuration structs.
 - `src/console/` — Console commands.
-- `src/events/` & `src/listeners/` — Application events and listeners.
 - `database/migrations/` — Database migrations.
 - `resources/js/pages/` — Inertia React page components.
 - `resources/brand/` — The logo, and the script that makes every icon file from it. Never edit those by hand: change the drawing and run `bun run brand`.
@@ -434,7 +433,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 
 ## Commands
 
-- Run tests: `cargo test` (filter by name, e.g. `cargo test posts`)
+- Run tests: `cargo test` (filter by name, e.g. `cargo test nanos`)
 - Run app commands: `laravel <command>` (e.g. `laravel route:list`, `laravel list`, `laravel migrate`), or `cargo run -- <command>` if the `laravel` CLI is not installed
 - Try a model as a nano, which costs money: [docs/development.md](docs/development.md#see-how-well-a-model-does). A new behaviour of nanos gets a case in `tests/evals.rs`, with a good and a bad run
 - Lint Rust: `cargo clippy --all-targets`

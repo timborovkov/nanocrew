@@ -15,6 +15,7 @@ import { orSay } from '@/lib/saves';
 import { noPassword, people } from '@/lib/sso';
 import { useConfirm } from '@/lib/use-confirm';
 import { withConfirm } from '@/lib/with-confirm';
+import type { Confirm } from '@/lib/with-confirm';
 
 const URL = '/settings/sso';
 
@@ -53,8 +54,6 @@ interface Props {
     /** Where whoever looks at this can use a passkey of theirs. */
     passkeyOrigin: string | null;
 }
-
-type Confirm = (then: () => void) => void;
 
 export default function Sso({ setting, callbackAddress, ...props }: Props) {
     const { confirm, dialog } = useConfirm();
@@ -323,13 +322,14 @@ function Accounts({ name, accounts, confirm }: AccountsProps) {
 
     function disconnect(id: number) {
         setFailure(undefined);
-        router.delete(`${URL}/accounts/${id}`, {
-            preserveScroll: true,
-            preserveState: true,
-            ...orSay(setFailure),
-            onError: (errors) =>
-                errors.confirm ? confirm(() => disconnect(id)) : setFailure(errors.account),
-        });
+        withConfirm(confirm, (ask) =>
+            router.delete(`${URL}/accounts/${id}`, {
+                preserveScroll: true,
+                preserveState: true,
+                ...orSay(setFailure),
+                onError: (errors) => (errors.confirm ? ask() : setFailure(errors.account)),
+            }),
+        );
     }
 
     return (

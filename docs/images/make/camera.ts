@@ -1,6 +1,6 @@
 import type Person from './person';
 
-export type Theme = 'light' | 'dark';
+type Theme = 'light' | 'dark';
 
 interface View {
     width: number;
@@ -167,7 +167,13 @@ export default class Camera {
 
 /** Round the corners and draw a thin edge, because a page may have the same colour. */
 async function framed(png: string, theme: Theme, ground: string, margin: number): Promise<Buffer> {
-    using view = new Bun.WebView({ backend: 'chrome' });
+    using view = new Bun.WebView({
+        backend: {
+            type: 'chrome',
+            path: process.env.BUN_CHROME_PATH,
+            argv: process.getuid?.() === 0 ? ['--no-sandbox'] : [],
+        },
+    });
     const line = theme === 'light' ? 'rgb(0 0 0 / 0.14)' : 'rgb(255 255 255 / 0.2)';
 
     await view.navigate('about:blank');

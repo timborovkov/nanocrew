@@ -150,6 +150,24 @@ pub fn not_added(purpose: Option<&Purpose>) -> Redirect {
     welcome::back(from_welcome, Step::Apps, redirect!(index))
 }
 
+/// Flash what went wrong and the nanos picked before sending someone back to try again.
+pub fn not_added_with_problem(problem: impl Into<String>, purpose: Option<Purpose>) -> laravel::Result<Response> {
+    inertia::flash("problem", problem.into())?;
+
+    let page = not_added(purpose.as_ref());
+
+    // So a second try starts with the same choice...
+    if let Some(Purpose::Add {
+        nano_ids: Some(nano_ids),
+        ..
+    }) = purpose
+    {
+        inertia::flash("nano_ids", nano_ids)?;
+    }
+
+    Ok(page.into_response())
+}
+
 #[laravel::query]
 pub struct LookedAt {
     /// The tool whose text is on screen.

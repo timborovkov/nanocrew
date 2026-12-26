@@ -58,7 +58,7 @@ const MAX_FAILED_STARTS: u32 = 3;
 /// How long it may take until a machine shows up that E2B didn't confirm.
 const SHOWS_UP_WITHIN: Duration = Duration::from_secs(10);
 /// A build that has been going for longer than this doesn't get anywhere.
-pub const BUILD_LIMIT: Duration = Duration::from_mins(30);
+const BUILD_LIMIT: Duration = Duration::from_mins(30);
 
 /// E2B says something at least this often while a command is quiet.
 const PING_SECONDS: u64 = 50;

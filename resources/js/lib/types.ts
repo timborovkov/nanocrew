@@ -144,7 +144,7 @@ export interface BackupsCard {
     files_at: string | null;
 }
 
-export interface BackupSchedule {
+interface BackupSchedule {
     enabled: boolean;
     /** From 1 for Monday to 7 for Sunday. */
     days: number[];
@@ -197,7 +197,7 @@ export interface PlaceCard {
     others: number;
 }
 
-export interface FilesProgress {
+interface FilesProgress {
     waiting: number;
     moving: number;
     done: number;
@@ -304,7 +304,7 @@ export interface ListChange {
     list: number;
 }
 
-export interface MemoryEntry {
+interface MemoryEntry {
     id: number;
     text: string;
     shared: boolean;
@@ -340,7 +340,7 @@ export interface Member extends Look {
     status: Status;
     preview: string;
     at: string | null;
-    /// Where it is among what someone pinned, or null if they didn’t.
+    /** Where it is among what someone pinned, or null if they didn’t. */
     pinned: number | null;
 }
 
@@ -357,7 +357,7 @@ export interface ListedGroup {
     status: Status;
     preview: string;
     at: string | null;
-    /// Where it is among what someone pinned, or null if they didn’t.
+    /** Where it is among what someone pinned, or null if they didn’t. */
     pinned: number | null;
 }
 
@@ -367,7 +367,7 @@ export type Archived = Face;
 /** Ignored, kept for it to read, or it gets to work on it too. */
 export type FromOthers = 'ignored' | 'kept' | 'wakes';
 
-export interface NanoMail {
+interface NanoMail {
     address: string;
     mode: FromOthers;
     /** Who else has it on. */
@@ -527,7 +527,7 @@ export interface ToolUse {
     offered?: { name: string; person: string };
 }
 
-export interface ToolOutput {
+interface ToolOutput {
     kind: string;
     value: unknown;
 }
@@ -823,7 +823,7 @@ export interface Server {
 
 export type ToolRule = 'default' | 'allow' | 'ask' | 'block';
 
-export type Review = 'seen' | 'new' | 'changed';
+type Review = 'seen' | 'new' | 'changed';
 
 /** A tool of a connected server. */
 export interface ServerTool {
@@ -867,7 +867,7 @@ export interface Service {
     to_review: Record<string, Review>;
 }
 
-export type FileKind = 'folder' | 'file' | 'other';
+type FileKind = 'folder' | 'file' | 'other';
 
 export interface FileEntry {
     name: string;
@@ -1132,7 +1132,7 @@ export interface Figures {
     characters: number;
 }
 
-export type UsageRange = 'week' | 'month' | 'this_month' | 'all';
+type UsageRange = 'week' | 'month' | 'this_month' | 'all';
 
 export interface UsageChoice {
     value: string;

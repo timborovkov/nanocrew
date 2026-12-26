@@ -32,7 +32,7 @@ import {
 import { Input } from '@/components/ui/input';
 import SetupList from '@/components/welcome/SetupList';
 import { hasMany, listCrew, nameOf, pinnedOf, withPin } from '@/lib/crew';
-import type { Listed } from '@/lib/crew';
+import type { Crew, Listed } from '@/lib/crew';
 import { useSidebarFolded } from '@/lib/folding';
 import { inBackground, inTurn, orSay } from '@/lib/saves';
 import { shortTime } from '@/lib/time';
@@ -218,7 +218,12 @@ function PinButton({ chat, onProblem }: { chat: Listed; onProblem: (problem?: st
                 ...inBackground,
                 method: isPinned ? 'delete' : 'post',
                 only: ['crew', 'groups'],
-                optimistic: (props) => withPin(props as unknown as SharedProps, chat, !isPinned),
+                optimistic: ({ crew, groups }) =>
+                    withPin(
+                        { crew: crew as Crew['crew'], groups: groups as Crew['groups'] },
+                        chat,
+                        !isPinned,
+                    ),
                 ...orSay(onProblem),
                 onFinish: done,
             }),

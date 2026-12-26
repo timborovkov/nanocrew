@@ -1,4 +1,3 @@
-use laravel::auth::{Access, policy};
 use laravel::db::Json;
 use laravel::model::{BelongsTo, model};
 use laravel::time::Timestamp;
@@ -32,19 +31,6 @@ pub struct TelegramBot {
     pub ask_after: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
-}
-
-pub struct TelegramBotPolicy;
-
-#[policy]
-impl TelegramBotPolicy {
-    pub async fn manage(user: &User) -> laravel::Result<Access> {
-        Ok(if User::runs_install(user.id).await? {
-            Access::allow()
-        } else {
-            Access::deny_as_not_found()
-        })
-    }
 }
 
 /// Someone's own Telegram account, which counts as them.

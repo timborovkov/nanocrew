@@ -163,7 +163,7 @@ function DueInput({ due, label, isLate, onPick }: DueInputProps) {
         <div
             className={cn(
                 QUIET,
-                'group/due relative flex h-8 items-center gap-1.5 border px-2.5 text-body focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 pointer-coarse:min-h-10',
+                'group/due relative flex h-8 items-center gap-1.5 border px-2.5 text-body focus-within:border-ring has-focus-visible:ring-3 has-focus-visible:ring-ring/50 pointer-coarse:min-h-10',
             )}
         >
             <CalendarIcon

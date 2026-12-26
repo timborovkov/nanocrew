@@ -654,7 +654,7 @@ async fn ask_for_more(server_id: u64, scope: &str) -> laravel::Result<()> {
 
 /// Save the tools a server has now. New ones and ones that changed ask first, until their owner
 /// has looked at them.
-pub async fn keep_tools(server_id: u64, offered: &[Offered]) -> laravel::Result<()> {
+async fn keep_tools(server_id: u64, offered: &[Offered]) -> laravel::Result<()> {
     let changed_for = db::transaction(async |_tx| {
         let Some(server) = McpServer::find(server_id).await? else {
             return Ok(None);

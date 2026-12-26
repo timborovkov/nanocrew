@@ -34,7 +34,7 @@ const LOOKED_THROUGH: usize = 100;
 const LOOKS: usize = 4;
 const LOOK_AGAIN_AFTER: Duration = Duration::from_secs(1);
 
-pub const BAD_KEY: &str = "Composio doesn’t take that key. Copy a project’s API key there again.";
+const BAD_KEY: &str = "Composio doesn’t take that key. Copy a project’s API key there again.";
 
 pub struct Composio {
     address: String,

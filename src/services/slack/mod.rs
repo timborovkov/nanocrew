@@ -6,7 +6,6 @@ use std::time::Duration;
 use laravel::http::client::reqwest::Url;
 use laravel::http::client::reqwest::redirect::Policy;
 use laravel::http::client::{self, PendingRequest, Response};
-use laravel::stream::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -179,22 +178,7 @@ impl Api {
             return Err(Refusal::NotAllowed);
         }
 
-        if !response.successful() {
-            return Err(Refusal::Down);
-        }
-
-        let mut chunks = std::pin::pin!(response.chunks());
-        let mut bytes = Vec::new();
-
-        while let Some(chunk) = chunks.next().await {
-            bytes.extend_from_slice(&chunk.map_err(|_| Refusal::Down)?);
-
-            if bytes.len() > most {
-                return Ok(None);
-            }
-        }
-
-        Ok(Some(bytes))
+        crate::services::chat_apps::read_chunks(response, most).await
     }
 
     async fn post(&self, method: &str, body: &Value) -> Result<Value, Refusal> {

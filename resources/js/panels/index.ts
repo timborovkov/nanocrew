@@ -10,7 +10,7 @@ import RoutinesPanel from '@/panels/RoutinesPanel';
 import type { PANEL_IDS } from '@/lib/commands';
 import type { Nano } from '@/lib/types';
 
-export interface Panel {
+interface Panel {
     /** Also the name of its command. */
     id: (typeof PANEL_IDS)[number];
     label: string;

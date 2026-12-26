@@ -213,11 +213,7 @@ pub fn configure() -> ApplicationBuilder {
                 .when(|host| host.is_server());
         })
         .with_routing(|routing, _| {
-            routing
-                .web(routes::web::routes)
-                .api(routes::api::routes)
-                .channels(routes::channels::routes)
-                .health("/up");
+            routing.web(routes::web::routes).api(routes::api::routes).health("/up");
         })
         .with_middleware(|middleware, config| {
             let TrustedProxies(proxies) = &config.section::<Proxies>().trusted;

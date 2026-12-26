@@ -330,7 +330,6 @@ const ROUTES: &[(&str, Who)] = &[
     ("DELETE /settings/connections/{mcp_server}", Theirs),
     ("POST /api/webhooks/{webhook}", Anyone),
     ("POST /api/github/{github}", Anyone),
-    ("GET /api/version", Anyone),
     ("GET /oauth/client.json", Anyone),
     ("GET /auth/callback", Anyone),
     ("GET /settings/connections/callback", SignedIn),
@@ -339,7 +338,6 @@ const ROUTES: &[(&str, Who)] = &[
     // The framework's own...
     ("GET /_workflow/resume", Anyone),
     ("POST /_workflow/resume", Anyone),
-    ("POST /broadcasting/auth", Anyone),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]

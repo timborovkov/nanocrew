@@ -1,7 +1,7 @@
 import type { SharedProps } from '@/lib/types';
 import { money } from '@/lib/usage';
 
-export const MOST = 1_000_000;
+const MOST = 1_000_000;
 
 export const UNCLEAR = 'Type an amount in dollars, such as 20.';
 

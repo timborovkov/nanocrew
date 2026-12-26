@@ -41,7 +41,7 @@ const MAX_NAME: usize = 60;
 const MAX_ROLE: usize = 80;
 /// For one line about what's left to do, which can have names from the files in it.
 const MAX_LINE: usize = 500;
-pub const MAX_JOB: usize = 20_000;
+const MAX_JOB: usize = 20_000;
 /// The same as on the page where people write one themselves.
 const MAX_MEMORY: usize = 1_000;
 const MAX_ROUTINE_NAME: usize = 80;

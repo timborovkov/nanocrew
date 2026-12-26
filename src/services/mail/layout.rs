@@ -19,9 +19,9 @@ use super::message::{MAX_READ, READ_HTML_FOR};
 use super::{quoted, text_versions};
 use crate::services::page_text;
 
-pub(super) const TYPE: &str = "Content-Type";
-pub(super) const ENCODING: &str = "Content-Transfer-Encoding";
-pub(super) const DISPOSITION: &str = "Content-Disposition";
+const TYPE: &str = "Content-Type";
+const ENCODING: &str = "Content-Transfer-Encoding";
+const DISPOSITION: &str = "Content-Disposition";
 
 /// How many lines that could stand between parts are looked at in plain text.
 const MAX_DASHED: usize = 1_000;

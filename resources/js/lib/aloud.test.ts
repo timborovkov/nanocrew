@@ -191,11 +191,11 @@ async function hearOut() {
 test('new answers are read one after the other', async () => {
     [FIRST, SECOND, THIRD].forEach(readByItself);
 
-    for (const { key } of [FIRST, SECOND, THIRD]) {
+    await [FIRST, SECOND, THIRD].reduce(async (chain, { key }) => {
+        await chain;
         expect(currentReading()?.key).toBe(key);
-        // oxlint-disable-next-line no-await-in-loop
         await hearOut();
-    }
+    }, Promise.resolve());
 
     expect(currentReading()).toBeUndefined();
 });
@@ -210,20 +210,18 @@ test('nothing follows once they stop it, leave or it fails', async () => {
         },
     ];
 
-    for (const end of endings) {
+    await endings.reduce(async (chain, end) => {
+        await chain;
         readByItself(FIRST);
         readByItself(SECOND);
-        // oxlint-disable-next-line no-await-in-loop
         await settle();
         end();
-        // oxlint-disable-next-line no-await-in-loop
         await settle();
         readByItself(THIRD);
         expect(currentReading()?.key).toBe('3-0');
-        // oxlint-disable-next-line no-await-in-loop
         await hearOut();
         expect(currentReading()).toBeUndefined();
-    }
+    }, Promise.resolve());
 });
 
 test('nothing is read while the microphone listens', async () => {
@@ -301,16 +299,18 @@ test('a sound that fails says why', async () => {
 });
 
 test('what a broken server says is not shown', async () => {
-    for (const [status, body] of [
+    const cases = [
         [500, 'panicked at src/main.rs'],
         [409, '<html>'],
-    ] as const) {
+    ] as const;
+
+    await cases.reduce(async (chain, [status, body]) => {
+        await chain;
         answers.post = refusal(status, body);
         readAloud(FIRST, TOLD);
-        // oxlint-disable-next-line no-await-in-loop
         await settle();
         expect(currentReading()?.problem).toBe('Reading it aloud didn’t work. Try again.');
-    }
+    }, Promise.resolve());
 });
 
 test('a sample of a voice says itself who gets the text', async () => {

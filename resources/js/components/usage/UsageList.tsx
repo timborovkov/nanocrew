@@ -6,7 +6,7 @@ import type { Figures } from '@/lib/types';
 import { amount, count, input, worth } from '@/lib/usage';
 import type { Measure } from '@/lib/usage';
 
-export interface UsageRow {
+interface UsageRow {
     key: string | number;
     name: string;
     detail: string;

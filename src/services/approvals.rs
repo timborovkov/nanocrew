@@ -53,7 +53,6 @@ pub enum Lasting {
     Memory,
     Routine,
     Skill,
-    Instructions,
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
@@ -186,7 +185,7 @@ impl Declared {
     const READS: Self = Self::new(Reach::Looks, true);
 
     /// A tool on someone else's server: it may do anything, and return anything.
-    pub const EXTERNAL: Self = Self::new(Reach::Acts, true);
+    const EXTERNAL: Self = Self::new(Reach::Acts, true);
 
     const fn new(reach: Reach, brings_outside: bool) -> Self {
         Self { reach, brings_outside }
@@ -592,7 +591,7 @@ impl Standing {
             (Reach::Manages, ApprovalMode::Auto) => Verdict::Review,
             (Reach::Manages, _) => Verdict::Ask,
             // These are what planted text aims for, so no rule skips the check...
-            (Reach::Lasts(kind), mode) => lasting(kind, self.outside, mode),
+            (Reach::Lasts(_), mode) => lasting(self.outside, mode),
             _ if rule == Some(ToolRule::Allow) => Verdict::Allow,
             // Another server could get the same name one day, so only a connected tool's own rule allows it...
             (Reach::Acts | Reach::Keeps | Reach::Visits(_) | Reach::Searches(_), _)
@@ -714,13 +713,11 @@ impl Standing {
     }
 }
 
-fn lasting(kind: Lasting, outside: bool, mode: ApprovalMode) -> Verdict {
-    match (kind, outside, mode) {
-        (_, _, ApprovalMode::Never) => Verdict::Allow,
-        // The rest of a nano's work follows from these, so only its owner answers for them...
-        (Lasting::Instructions, _, _) | (_, true, ApprovalMode::Ask) => Verdict::Ask,
-        (Lasting::Memory | Lasting::Routine | Lasting::Skill, true, ApprovalMode::Auto) => Verdict::Review,
-        (Lasting::Memory | Lasting::Routine | Lasting::Skill, false, _) => Verdict::Allow,
+fn lasting(outside: bool, mode: ApprovalMode) -> Verdict {
+    match (outside, mode) {
+        (_, ApprovalMode::Never) | (false, _) => Verdict::Allow,
+        (true, ApprovalMode::Ask) => Verdict::Ask,
+        (true, ApprovalMode::Auto) => Verdict::Review,
     }
 }
 
@@ -737,7 +734,7 @@ fn is_shared_page(address: &str) -> bool {
     })
 }
 
-pub const OWN_APP: &str = "This is Nanocrew itself, which only your owner uses. Don't try to reach it another way. Ask them \
+const OWN_APP: &str = "This is Nanocrew itself, which only your owner uses. Don't try to reach it another way. Ask them \
                        in the chat for what you need.";
 
 fn blocked(site: &Site) -> String {
@@ -1443,22 +1440,12 @@ mod tests {
     fn everything_that_lasts_has_its_own_door() {
         use ApprovalMode::{Ask, Auto, Never};
 
-        for (kind, outside, verdicts) in [
-            (Lasting::Memory, false, [Verdict::Allow, Verdict::Allow]),
-            (Lasting::Memory, true, [Verdict::Ask, Verdict::Review]),
-            (Lasting::Routine, false, [Verdict::Allow, Verdict::Allow]),
-            (Lasting::Routine, true, [Verdict::Ask, Verdict::Review]),
-            (Lasting::Skill, false, [Verdict::Allow, Verdict::Allow]),
-            (Lasting::Skill, true, [Verdict::Ask, Verdict::Review]),
-            (Lasting::Instructions, false, [Verdict::Ask, Verdict::Ask]),
-            (Lasting::Instructions, true, [Verdict::Ask, Verdict::Ask]),
+        for (outside, verdicts) in [
+            (false, [Verdict::Allow, Verdict::Allow]),
+            (true, [Verdict::Ask, Verdict::Review]),
         ] {
-            assert_eq!(
-                [Ask, Auto].map(|mode| lasting(kind, outside, mode)),
-                verdicts,
-                "{kind:?} {outside}"
-            );
-            assert_eq!(lasting(kind, outside, Never), Verdict::Allow);
+            assert_eq!([Ask, Auto].map(|mode| lasting(outside, mode)), verdicts, "{outside}");
+            assert_eq!(lasting(outside, Never), Verdict::Allow);
         }
     }
 

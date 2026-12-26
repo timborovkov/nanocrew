@@ -122,11 +122,13 @@ export function recognise(events: Listening<string> & { onSpeaking?: () => void 
     };
 }
 
+interface SpeechWindow extends Window {
+    SpeechRecognition?: new () => Recogniser;
+    webkitSpeechRecognition?: new () => Recogniser;
+}
+
 function newRecogniser(): Recogniser {
-    const { SpeechRecognition, webkitSpeechRecognition } = window as unknown as Record<
-        string,
-        new () => Recogniser
-    >;
+    const { SpeechRecognition, webkitSpeechRecognition } = window as SpeechWindow;
     const Kind = SpeechRecognition ?? webkitSpeechRecognition;
 
     if (!Kind) {

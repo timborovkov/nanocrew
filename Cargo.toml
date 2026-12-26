@@ -18,19 +18,20 @@ aws-lc-rs = { version = "=1.20.0", default-features = false, features = ["aws-lc
 # Only for WebSockets, which the framework has no routes for. Keep it at the version the framework uses.
 axum = { version = "0.8", default-features = false, features = ["ws"] }
 base64 = "=0.23.1"
+ciborium = { version = "=0.2.2", default-features = false }
 cronexpr = "=2.0.0"
 # Reads pages in old encodings.
 encoding_rs = "0.8"
-# Unpacks .zip files. Keep it at the version the framework uses.
+# Unpacks .zip, .tar.gz and gzipped pages.
 flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
 futures-util = { version = "0.3", default-features = false }
+# Draws the pages of a PDF.
+hayro = "=0.10.0"
 # Looks up the keys that domains sign their mail with. The standard library only finds addresses.
 hickory-resolver = { version = "=0.26.4", default-features = false, features = [
     "system-config",
     "tokio",
 ] }
-# Draws the pages of a PDF.
-hayro = "=0.10.0"
 hmac = "=0.13.0"
 # Takes a web page apart, to keep only its text.
 html5gum = { version = "=0.9.2", default-features = false }
@@ -43,10 +44,7 @@ image = { version = "=0.25.10", default-features = false, features = [
 ] }
 # Recognises files by their contents. Keep it at the version laravel-rust uses.
 infer = { version = "=0.19.0", default-features = false }
-jsonwebtoken = { version = "=12.0.0", default-features = false, features = [
-    "aws_lc_rs",
-    "use_pem",
-] }
+jsonwebtoken = { version = "=12.0.0", default-features = false, features = ["aws_lc_rs"] }
 laravel-rust = { version = "0.5", features = ["ai", "database-sqlite"] }
 # Puts a mail together. The framework uses it too, but only for its own mails.
 mail-builder = { version = "=2.0.2", default-features = false }
@@ -82,15 +80,15 @@ thiserror = "2"
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 # Encrypts what goes to and from a mail server. Keep it at the version hyper uses.
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
-# Speaks the protocol of Slack's open line. Keep it at the version axum uses.
+# Speaks WebSockets for Slack, Lark and realtime voice. Keep it at the version axum uses.
 tokio-tungstenite = { version = "=0.29.0", default-features = false, features = ["handshake"] }
 # Compresses what browsers load. Keep it at the version the framework uses.
 tower-http = { version = "0.7", default-features = false, features = ["compression-gzip"] }
 tracing = "0.1"
 url = "=2.5.9"
-ciborium = { version = "=0.2.2", default-features = false }
 
 [dev-dependencies]
+jsonwebtoken = { version = "=12.0.0", default-features = false, features = ["use_pem"] }
 # Lets a test skip the waiting.
 tokio = { version = "1", features = ["test-util"] }
 

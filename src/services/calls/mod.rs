@@ -46,12 +46,7 @@ pub struct Outgoing<'a> {
 impl Api {
     /// Whether its number is in the account and can call people. If not, why.
     pub async fn can_call(&self) -> Result<Result<(), &'static str>, Refusal> {
-        let found = self
-            .get("IncomingPhoneNumbers.json", &[("PhoneNumber", self.number())])
-            .await?;
-        let number = found["incoming_phone_numbers"]
-            .as_array()
-            .and_then(|numbers| numbers.iter().find(|number| number["phone_number"] == self.number()));
+        let number = self.entry().await?;
 
         Ok(match number {
             None => Err("That number isn’t in this Twilio account."),
@@ -111,8 +106,7 @@ impl Api {
 }
 
 fn is_call(sid: &str) -> bool {
-    sid.strip_prefix("CA")
-        .is_some_and(|rest| rest.len() == 32 && rest.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    crate::services::twilio::is_sid(sid, "CA")
 }
 
 /// It becomes part of an address that gets the token, so only a real one will do.
