@@ -9,16 +9,16 @@ import ToolBlock from '@/components/chat/ToolBlock';
 import WaitingCard from '@/components/chat/WaitingCard';
 import type { Line } from '@/lib/activity';
 import { wantsTakeover } from '@/lib/screen';
-import type { Places } from '@/lib/subagents';
 import { approvalNote, exchangeIn } from '@/lib/teamwork';
-import type { Exchange, Service } from '@/lib/types';
+import type { Exchange, Service, Subagent } from '@/lib/types';
 
 interface Props extends Actions {
     line: Line;
     /** The group it's in, where the nano isn't the only one. */
     group?: string;
     exchanges: Exchange[];
-    subagents: Places;
+    /** The subagents that have their line here. Only these, or each line would be drawn again with every word. */
+    started?: Subagent[];
     services: Service[];
     startingComputer: boolean;
     onOpen: (key: string) => void;
@@ -32,7 +32,7 @@ export default function ChatLine({
     nano,
     group,
     exchanges,
-    subagents,
+    started,
     services,
     startingComputer,
     onOpen,
@@ -63,7 +63,6 @@ export default function ChatLine({
             return <HiddenRuns {...line.entry} />;
         case 'used': {
             const part = exchangeIn({ ...line.use, kind: 'used' }, exchanges);
-            const started = subagents.at.get(line.use.key);
 
             if (part) {
                 return <ExchangeEntry name={line.key} part={part} />;
