@@ -15,6 +15,7 @@ mod fake;
 mod files;
 mod from_page;
 mod hands;
+mod lines;
 mod places;
 mod pointing;
 mod railway;
@@ -25,6 +26,7 @@ mod screen;
 mod signing_in;
 mod starting;
 mod tailnet;
+mod terminal;
 mod workspaces;
 
 use std::collections::{HashMap, HashSet};
@@ -50,13 +52,15 @@ pub use docker::UNAVAILABLE;
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES, plain_path};
 pub use from_page::FromPage;
 pub use hands::{Action, Button, Chord, DESKTOP};
+pub use lines::LineInput;
 pub use places::{Build, Key};
 pub use pointing::{Gesture, Keys, Sight, Spot, View};
 pub use recording::Clip;
-pub use screen::{Screen, ScreenInput, ScreenOf};
+pub use screen::{Screen, ScreenOf};
 pub use signing_in::{Secret, SecretFilling};
 pub use starting::Stage;
 pub use tailnet::{Joined, NotJoined, Tailnet};
+pub use terminal::{Said, Size, Terminal, TerminalInput};
 pub use workspaces::{NotPacked, Unavailable, Unread, Workspaces};
 
 use crate::config::services::SandboxConfig;
@@ -966,6 +970,21 @@ impl Sandbox {
     /// Every byte that was sent to the fake's screen.
     pub fn typed(&self) -> Vec<u8> {
         self.with_fake(Fake::typed).unwrap_or_default()
+    }
+
+    /// What was typed in terminals on a fake computer.
+    pub fn typed_in_terminals(&self) -> Vec<u8> {
+        self.with_fake(Fake::typed_in_terminals).unwrap_or_default()
+    }
+
+    /// The command and the sizes of each terminal on a fake computer, in the order they came.
+    pub fn terminals(&self) -> Vec<String> {
+        self.with_fake(Fake::terminals).unwrap_or_default()
+    }
+
+    /// End the fake's terminals, because their program is over or because nobody knows any more.
+    pub fn end_terminals(&self, is_over: bool) {
+        self.with_fake(|fake| fake.end_terminals(is_over));
     }
 
     /// Let one command of a sandbox made with `fake_that_never_finishes` finish after all.

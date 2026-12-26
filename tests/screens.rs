@@ -1,26 +1,30 @@
+#[path = "support/socket.rs"]
+mod socket;
+
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::{approvals, computers, members, nano_choices, runs};
 use app::ai::NanoAgent;
-use app::http::handlers::screens::{Purpose, Viewer, attend, limited};
+use app::http::handlers::screens::{Purpose, Viewer, attend};
 use app::models::{
     ApprovalMode, Effect, Nano, Place, RuleKind, Run, RunStatus, Screenshot, SpaceMember, Subagent, Trigger, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::{Desktop, Sandbox, ScreenOf};
 use app::testing::{join, space_of};
-use axum::Router;
-use axum::extract::ws::{WebSocket, WebSocketUpgrade};
-use axum::routing::any;
 use laravel::ai::{Agent, Reply};
 use laravel::model::create;
 use laravel::task;
 use laravel::testing::prelude::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
+
+use socket::{BINARY, connection, framed};
+
+const CLOSE: u8 = 8;
 
 /// Someone whose login isn't on any device.
 fn by(user: &User) -> Viewer<'_> {
@@ -90,40 +94,6 @@ fn desktop(control: bool) -> Purpose {
         screen: ScreenOf::Desktop,
         ..purpose(control)
     }
-}
-
-/// Our end of a real WebSocket, and the page's.
-async fn connection(control: bool) -> (WebSocket, TcpStream) {
-    let (opened, mut sockets) = tokio::sync::mpsc::channel(1);
-    let router = Router::new().route(
-        "/",
-        any(async move |upgrade: WebSocketUpgrade| {
-            limited(upgrade, control).on_upgrade(async move |socket| {
-                let _ = opened.send(socket).await;
-            })
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
-    let mut page = TcpStream::connect(listener.local_addr().expect("an address"))
-        .await
-        .expect("a connection");
-    tokio::spawn(async move { axum::serve(listener, router).await });
-
-    page.write_all(
-        b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
-        Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
-    )
-    .await
-    .expect("a request");
-    let mut answer = Vec::new();
-
-    while !answer.ends_with(b"\r\n\r\n") {
-        answer.push(page.read_u8().await.expect("an answer"));
-    }
-
-    assert!(answer.starts_with(b"HTTP/1.1 101"));
-
-    (sockets.recv().await.expect("a socket"), page)
 }
 
 /// Wait until a page gets something new of the screen.
@@ -332,15 +302,6 @@ async fn taking_control_marks_what_waits_and_starts_its_time_again(app: Applicat
     Ok(())
 }
 
-/// A message from a browser. The mask that each one needs is zeros here, which changes nothing.
-fn framed(kind: u8, bytes: &[u8]) -> Vec<u8> {
-    let [high, low] = u16::try_from(bytes.len()).expect("not too long").to_be_bytes();
-
-    [&[0x80 | kind, 0x80 | 126, high, low, 0, 0, 0, 0], bytes].concat()
-}
-
-const BINARY: u8 = 2;
-const CLOSE: u8 = 8;
 const START: &[u8] = b"RFB 003.008\n\x01\x01";
 const KEY: &[u8] = &[4, 1, 0, 0, 0, 0, 0, 97];
 const CLICK: &[u8] = &[5, 1, 0, 1, 0, 1];

@@ -12,8 +12,8 @@ use app::config::services::SandboxConfig;
 use app::models::{ApprovalMode, Effect, Nano, RuleKind, User};
 use app::services::approvals::{Rule, Standing};
 use app::services::sandbox::{
-    Act, BROWSER_MARK, Filling, Gesture, Halt, Keys, Kind, NotJoined, Page, PageMark, Sandbox, Screen, ScreenOf,
-    Secret, SecretFilling, Spot, Target,
+    Act, BROWSER_MARK, Filling, Gesture, Halt, Keys, Kind, NotJoined, Page, PageMark, Said, Sandbox, Screen, ScreenOf,
+    Secret, SecretFilling, Size, Spot, Target, Terminal,
 };
 use laravel::stream::{StreamExt, TryStreamExt};
 use laravel::testing::prelude::*;
@@ -3180,6 +3180,84 @@ async fn a_token_for_github_signs_in_git_for_one_command() -> laravel::Result<()
     let after = sandbox.run_for(&name, ask, Some(1), None).await?.output;
     sandbox.destroy(&name).await?;
     assert!(!after.contains("ghp_test"), "{after}");
+
+    Ok(())
+}
+
+/// Everything a terminal says until this is part of it.
+async fn until_it_says(terminal: &mut Terminal, wanted: &str) -> laravel::Result<String> {
+    let mut said = String::new();
+
+    while !said.contains(wanted) {
+        match terminal.read().await? {
+            Said::Output(output) => said.push_str(&String::from_utf8_lossy(&output)),
+            ended => panic!("{ended:?} after {said:?}"),
+        }
+    }
+
+    Ok(said)
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_person_can_use_a_terminal() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config(&computer_image(), "512m", 20));
+    let name = new_name();
+    // A file that would take the place of a part of Python...
+    sandbox
+        .run(&name, "echo 'raise SystemExit(\"planted\")' >base64.py")
+        .await?;
+
+    let mut terminal = sandbox.terminal(&name, None, Size::new(100, 30)).await?;
+    let input = terminal.input();
+    input
+        .send(b"echo $(id -un) $(pwd) $(umask) $(stty size) $((1 + 1))done\r")
+        .await?;
+    let about = until_it_says(&mut terminal, "2done").await?;
+    input.resize(Size::new(80, 24)).await?;
+    input.send(b"echo $(stty size) $((1 + 2))done\r").await?;
+    let resized = until_it_says(&mut terminal, "3done").await?;
+
+    // It can be stopped, however much it says...
+    input.send(b"yes\r").await?;
+    until_it_says(&mut terminal, "y\r\ny\r\n").await?;
+    input.send(b"\x03").await?;
+    input.send(b"echo $((2 + 2))done\r").await?;
+    until_it_says(&mut terminal, "4done").await?;
+
+    // Another run that's stopped leaves it alone...
+    sandbox.interrupt_run(&name, 7, Halt::ForGood).await?;
+    input.send(b"(sleep 991 &) ; sleep 992 & echo $((2 + 3))done\r").await?;
+    until_it_says(&mut terminal, "5done").await?;
+    let sleeping = "pgrep -c -f '^sleep 99' || true";
+    let before = sandbox.run(&name, sleeping).await?;
+    drop(terminal);
+    drop(input);
+    let mut after = String::new();
+    for _ in 0..20 {
+        laravel::task::sleep(Duration::from_millis(500)).await;
+        after = sandbox.run(&name, sleeping).await?.output;
+
+        if after.trim() == "0" {
+            break;
+        }
+    }
+
+    let mut program = sandbox
+        .terminal(&name, Some("echo mine; exit 4"), Size::new(80, 24))
+        .await?;
+    let said = until_it_says(&mut program, "mine").await?;
+    let mut ended = program.read().await?;
+    while let Said::Output(_) = ended {
+        ended = program.read().await?;
+    }
+    sandbox.destroy(&name).await?;
+
+    assert!(about.contains("nano /workspace 0022 30 100 2done"), "{about:?}");
+    assert!(resized.contains("24 80 3done"), "{resized:?}");
+    assert_eq!((before.output.trim(), after.trim()), ("2", "0"));
+    assert!(said.contains("mine"));
+    assert_eq!(ended, Said::Ended);
 
     Ok(())
 }
