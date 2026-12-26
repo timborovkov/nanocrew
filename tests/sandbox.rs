@@ -2846,3 +2846,32 @@ async fn a_nano_cannot_get_at_what_signs_in_to_tailscale() -> laravel::Result<()
 
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn a_token_for_github_signs_in_git_for_one_command() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config(&computer_image(), "256m", 20));
+    let name = new_name();
+    let ask = "printf 'protocol=https\\nhost=github.com\\n\\n' | GIT_TERMINAL_PROMPT=0 git credential fill; \
+               printf 'protocol=https\\nhost=example.com\\n\\n' | GIT_TERMINAL_PROMPT=0 git credential fill; \
+               gh auth token; cat; cat /proc/[0-9]*/cmdline | grep -ac 'ghp_[t]est'";
+
+    for run_id in [Some(1), None] {
+        let signed_in = sandbox
+            .run_signed_in(&name, ask, run_id, None, Some("ghp_test"))
+            .await?
+            .output;
+        assert!(
+            signed_in.contains("username=x-access-token\npassword=ghp_test\n"),
+            "{signed_in}"
+        );
+        assert_eq!(signed_in.matches("password=").count(), 1, "{signed_in}");
+        assert!(signed_in.ends_with("ghp_test\n0\n"), "{signed_in}");
+    }
+
+    let after = sandbox.run_for(&name, ask, Some(1), None).await?.output;
+    sandbox.destroy(&name).await?;
+    assert!(!after.contains("ghp_test"), "{after}");
+
+    Ok(())
+}

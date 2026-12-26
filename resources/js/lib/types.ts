@@ -814,6 +814,8 @@ export interface Server {
     problem: string | null;
     all_nanos: boolean;
     nano_ids: number[];
+    /** Whether its token also signs in git and gh on their computers. Null where it can't. */
+    on_computers: boolean | null;
     /** How many tools nanos may use. */
     tools: number;
     to_review: number;
