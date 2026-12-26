@@ -22,10 +22,6 @@ const [big, small] = mark?.split(/(?<=z)(?=M)/) ?? [];
 const versions: Record<string, [mark: (transform?: string) => string, word: string]> = {
     '': [(transform) => lit(INK, transform), INK],
     '-on-dark': [(transform) => lit(PAPER, transform), PAPER],
-    // Yellow on yellow would be gone, so there the light is white...
-    '-on-yellow': [(transform) => lit(INK, transform, '#fff'), INK],
-    '-ink': [(transform) => path(mark, INK, transform), INK],
-    '-paper': [(transform) => path(mark, PAPER, transform), PAPER],
     '-black': [(transform) => path(mark, '#000', transform), '#000'],
     '-white': [(transform) => path(mark, '#fff', transform), '#fff'],
 };
@@ -42,10 +38,9 @@ await Promise.all(
     ]),
 );
 
-// The name has no light in it, so it needs no version without.
 await Promise.all(
-    ['', '-on-dark', '-black', '-white'].map((suffix) =>
-        save(`wordmark${suffix}`, '0 -2 617 104', path(word, versions[suffix]?.[1] ?? INK)),
+    Object.entries(versions).map(([suffix, [, wordColor]]) =>
+        save(`wordmark${suffix}`, '0 -2 617 104', path(word, wordColor)),
     ),
 );
 
@@ -103,8 +98,8 @@ await Bun.write(
  * The mark with the light on: the big n in a colour, and the small one in front of the light. The light
  * goes on a little under the big n, or a thin line would show between them at odd sizes.
  */
-function lit(color: string, transform?: string, shine = LIGHT): string {
-    const drawing = path(light, shine) + path(big, color) + path(small, INK);
+function lit(color: string, transform?: string): string {
+    const drawing = path(light, LIGHT) + path(big, color) + path(small, INK);
 
     return transform ? `<g transform="${transform}">${drawing}</g>` : drawing;
 }
