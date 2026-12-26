@@ -12,11 +12,11 @@ use crate::http::handlers::{
     joins, learning, list_exports, list_imports, lists, live_voice, mail_accounts, mail_codes, mailboxes, managed_apps,
     meeting_settings, meetings, memories, messages, model_choices, model_connections, model_tests, nano_pictures,
     nanos, notifications, old_files, open_spaces, page_frames, page_links, page_records, page_versions, pages,
-    passkey_logins, passkeys, passwords, pauses, phone_calls, pins, place_computers, place_files, place_keys,
-    place_tests, push_subscriptions, queued_messages, queued_places, queues, readings, registered_apps, registrations,
-    restored_records, restored_tasks, routine_github, routine_owners, routine_runs, routine_webhooks, routines,
-    screens, screenshots, search_settings, sent_messages, sessions, settings, setups, shared_memories, shares,
-    skill_imports, skill_settings, skill_updates, skill_vouches, skills, space_invites, space_members, spaces,
+    passkey_logins, passkeys, passwords, pauses, phone_calls, pin_places, pins, place_computers, place_files,
+    place_keys, place_tests, push_subscriptions, queued_messages, queued_places, queues, readings, registered_apps,
+    registrations, restored_records, restored_tasks, routine_github, routine_owners, routine_runs, routine_webhooks,
+    routines, screens, screenshots, search_settings, sent_messages, sessions, settings, setups, shared_memories,
+    shares, skill_imports, skill_settings, skill_updates, skill_vouches, skills, space_invites, space_members, spaces,
     spending_limits, sso_accounts, sso_confirmations, sso_logins, sso_settings, starter_skills, stops, subagent_stops,
     tailnets, task_comments, task_moves, tasks, telegram_accounts, telegram_bots, telegram_codes, timezones, uploads,
     usage, voice_settings, vouches, waiting_mails, watches, welcome,
@@ -157,6 +157,7 @@ pub fn routes(route: &mut Router) {
         route.delete("/nanos/{nano}/archive", archives::destroy);
         route.post("/nanos/{nano}/pin", pins::nano);
         route.delete("/nanos/{nano}/pin", pins::unpin_nano);
+        route.put("/nanos/{nano}/pin/place", pin_places::nano);
         route.post("/nanos/{nano}/memories", memories::store);
         route.patch("/memories/{memory}", memories::update);
         route.delete("/memories/{memory}", memories::destroy);
@@ -185,6 +186,7 @@ pub fn routes(route: &mut Router) {
         route.post("/groups/{group}/stop", group_stops::store);
         route.post("/groups/{group}/pin", pins::group);
         route.delete("/groups/{group}/pin", pins::unpin_group);
+        route.put("/groups/{group}/pin/place", pin_places::group);
 
         route.post("/nanos/{nano}/routines", routines::store);
         route.patch("/routines/{routine}", routines::update);

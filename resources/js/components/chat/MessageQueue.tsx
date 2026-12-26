@@ -7,15 +7,10 @@ import { Button } from '@/components/ui/button';
 import { changeDraft } from '@/lib/drafts';
 import { endEdit, readEdits, startEdit, subscribe, writeEdit } from '@/lib/queue-edits';
 import type { Edit } from '@/lib/queue-edits';
-import { queueStatus, resumeQueue } from '@/lib/queue';
-import { useQueueDrag } from '@/lib/use-queue-drag';
+import { moveQueued, queueStatus, resumeQueue } from '@/lib/queue';
+import { useListDrag } from '@/lib/use-list-drag';
 import type { Queue } from '@/lib/types';
 import { cn } from '@/lib/utils';
-
-/** Where a dragged message would land. */
-const LINE_ABOVE =
-    'before:absolute before:inset-x-0 before:top-0 before:h-0.5 before:bg-foreground';
-const LINE_BELOW = 'after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-foreground';
 
 interface Props {
     /** The chat's address, such as `/nanos/1`. */
@@ -37,7 +32,9 @@ export default function MessageQueue({ chat, who, queue, onLeave }: Props) {
     // About the list as it was, so it goes with the next change...
     const [problem, setProblem] = useState<{ text: string; ids: string }>();
     const say = (text: string | undefined) => setProblem(text ? { text, ids } : undefined);
-    const { list, drag, grab } = useQueueDrag(say);
+    const { list, dragged, grab, lineAt } = useListDrag<HTMLOListElement>((id, after) =>
+        moveQueued(Number(id), after === null ? null : Number(after), say),
+    );
     // Its turn can come while it's being changed, and then the change must not get lost...
     const gone = edits.filter(({ message }) => !messages.some(({ id }) => id === message.id));
     const shown = problem?.ids === ids ? problem.text : undefined;
@@ -128,13 +125,7 @@ export default function MessageQueue({ chat, who, queue, onLeave }: Props) {
                                 <li
                                     key={message.id}
                                     data-id={message.id}
-                                    className={cn(
-                                        'relative',
-                                        drag?.gap === index && LINE_ABOVE,
-                                        drag?.gap === messages.length &&
-                                            index === messages.length - 1 &&
-                                            LINE_BELOW,
-                                    )}
+                                    className={cn('relative', lineAt(index, messages.length))}
                                 >
                                     {edit ? (
                                         editor(edit, false)
@@ -142,8 +133,8 @@ export default function MessageQueue({ chat, who, queue, onLeave }: Props) {
                                         <QueuedLine
                                             message={message}
                                             messages={messages}
-                                            isDragged={message.id === drag?.id}
-                                            onGrab={grab}
+                                            isDragged={String(message.id) === dragged}
+                                            onGrab={(event) => grab(event, String(message.id))}
                                             onEdit={() => {
                                                 setOpened(message.id);
                                                 startEdit(chat, message);
