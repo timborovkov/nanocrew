@@ -1546,6 +1546,9 @@ async fn a_backup_from_before_an_update_keeps_what_telegram_waits_for() -> larav
                 .without_foreign_key_constraints(async |tx| {
                     tx.query(include_str!("fixtures/before-message-requests.sql"))
                         .unprepared()
+                        .await?;
+                    tx.query("UPDATE runs SET reply_to = '116-0' WHERE id = 3")
+                        .update()
                         .await
                 })
                 .await
@@ -1586,6 +1589,19 @@ async fn a_backup_from_before_an_update_keeps_what_telegram_waits_for() -> larav
                 (6, 0, false)
             ]
         );
+
+        // A message could only answer one other back then, and still does...
+        let replies = db::query!(
+            install.database().await?,
+            "SELECT replies FROM runs WHERE id < 4 ORDER BY id"
+        )
+        .select()
+        .await?;
+        let replies = replies
+            .iter()
+            .map(|row| row.try_get(0))
+            .collect::<Result<Vec<String>, _>>()?;
+        assert_eq!(replies, ["[]", "[]", r#"[{"key":"116-0","part":null,"at":0}]"#]);
     }
 
     Ok(())

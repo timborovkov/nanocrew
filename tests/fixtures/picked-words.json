@@ -1,0 +1,18 @@
+[
+    {
+        "text": "- **Ramp v2.1**: two [new rows](https://a.test/x), in `data/`.",
+        "part": "Ramp v2.1: two new rows, in data/",
+        "holds": true
+    },
+    {
+        "text": "| Plan | Price |\n| --- | --- |\n| Pro | $20 |",
+        "part": "Price\nPro\t$20",
+        "holds": true
+    },
+    { "text": "1. Push it\n2. Open the PR?", "part": "Open the PR?", "holds": true },
+    { "text": "Zażółć 東京 snake\\_case", "part": "żółć 東京 snake_case", "holds": true },
+    { "text": "Red or blue?", "part": "blue or red", "holds": false },
+    { "text": "Red or blue?", "part": "Red or green?", "holds": false },
+    { "text": "Red or blue?", "part": "?", "holds": false },
+    { "text": "", "part": "Red", "holds": false }
+]

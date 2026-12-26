@@ -1,16 +1,11 @@
 import { choose, pick, release, shrink } from '@/lib/files';
 import type { Picked } from '@/lib/files';
-import type { Mention } from '@/lib/mentions';
-import type { Answered } from '@/lib/replies';
+import { inOne } from '@/lib/replies';
+import type { Answered, Words } from '@/lib/replies';
 import { forgetEdits } from '@/lib/queue-edits';
 
-interface Written {
-    text: string;
+interface Written extends Words {
     picks: Picked[];
-    /** The nanos picked from the list of mentions. */
-    mentions: Mention[];
-    /** The message it answers. */
-    answers?: Answered;
     /** Whether the nano keeps at it until it's done. */
     keepsAt?: boolean;
 }
@@ -40,7 +35,7 @@ export interface MessageDraft extends Written {
 export const FILES_GONE =
     'The page was loaded again, so the files you picked are gone. Add them again.';
 
-const EMPTY: MessageDraft = { text: '', picks: [], mentions: [], preparing: 0 };
+const EMPTY: MessageDraft = { text: '', picks: [], mentions: [], replies: [], preparing: 0 };
 
 const PREFIX = 'draft-';
 
@@ -113,8 +108,8 @@ export function shrinkAll(files: File[]): Promise<File[]> {
 
 /** Move the draft out of the way of the next one while it's being sent. */
 export function startSending(chat: string, shown?: Pick<Outgoing, 'after'>): Written {
-    const { text, picks, mentions, answers, keepsAt } = readDraft(chat);
-    const sending = { text, picks, mentions, answers, keepsAt };
+    const { text, picks, mentions, replies, keepsAt } = readDraft(chat);
+    const sending = { text, picks, mentions, replies, keepsAt };
 
     changeDraft(chat, () => ({
         sending,
@@ -131,7 +126,7 @@ export function startSending(chat: string, shown?: Pick<Outgoing, 'after'>): Wri
         text: '',
         picks: [],
         mentions: [],
-        answers: undefined,
+        replies: [],
         keepsAt: undefined,
         problem: undefined,
     }));
@@ -156,7 +151,7 @@ export function land(chat: string, sent: Written): void {
 /** Put a message that didn't arrive back, before anything written since. */
 export function returnSending(chat: string, problem: string): void {
     changeDraft(chat, (draft) => ({
-        ...inOne(draft),
+        ...withSending(draft),
         sending: undefined,
         outgoing: undefined,
         picks: [...(draft.sending?.picks ?? []), ...draft.picks],
@@ -165,23 +160,17 @@ export function returnSending(chat: string, problem: string): void {
 }
 
 /** The words that are on their way, with those written since after them. */
-function inOne({
+function withSending({
     sending,
     text,
     mentions,
-    answers,
+    replies,
     keepsAt,
 }: MessageDraft): Omit<Written, 'picks'> {
-    const joined = [sending?.text, text].filter(Boolean).join('\n');
-    const moved = joined.length - text.length;
+    const { text: first, mentions: picked, replies: earlier } = sending ?? EMPTY;
 
     return {
-        text: joined,
-        mentions: [
-            ...(sending?.mentions ?? []),
-            ...mentions.map((mention) => ({ ...mention, at: mention.at + moved })),
-        ],
-        answers: answers ?? sending?.answers,
+        ...inOne({ text: first, mentions: picked, replies: earlier }, { text, mentions, replies }),
         keepsAt: keepsAt ?? sending?.keepsAt,
     };
 }
@@ -194,10 +183,10 @@ function nameOf(chat: string): string {
 function remember(chat: string, draft: MessageDraft): void {
     // A message on its way may not get there before the page is gone...
     const files = draft.picks.length + (draft.sending?.picks.length ?? 0);
-    const kept = { ...inOne(draft), ...(files > 0 && { files }) };
+    const kept = { ...withSending(draft), ...(files > 0 && { files }) };
 
     try {
-        if (kept.text || kept.answers || files > 0) {
+        if (kept.text || kept.replies.length > 0 || files > 0) {
             sessionStorage.setItem(nameOf(chat), JSON.stringify(kept));
         } else {
             sessionStorage.removeItem(nameOf(chat));
@@ -210,14 +199,18 @@ function remember(chat: string, draft: MessageDraft): void {
 function restored(chat: string): MessageDraft {
     try {
         const kept = JSON.parse(sessionStorage.getItem(nameOf(chat)) ?? '{}') as Partial<
-            Written & { files: number }
+            Written & {
+                files: number;
+                /** The only one a message could answer, in what an older version kept. */
+                answers: Answered;
+            }
         >;
 
         return {
             ...EMPTY,
             text: kept.text ?? '',
             mentions: kept.mentions ?? [],
-            answers: kept.answers,
+            replies: kept.replies ?? (kept.answers ? [kept.answers] : []),
             keepsAt: kept.keepsAt,
             ...(kept.files && { problem: FILES_GONE }),
         };

@@ -12,7 +12,7 @@ const said = (key: string, at?: Date): Entry => ({
     text: key,
     trigger: 'message',
     files: [],
-    reply_to: null,
+    replies: [],
     ...(at && { at: at.toISOString() }),
 });
 

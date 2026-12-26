@@ -37,7 +37,7 @@ const said = (trigger: 'request' | 'answer' | 'message', by: 'user' | 'assistant
     trigger,
     exchange_id: trigger === 'message' ? null : 5,
     files: [],
-    reply_to: null,
+    replies: [],
 });
 
 test('each side of an exchange names the other nano', () => {

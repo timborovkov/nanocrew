@@ -4,6 +4,7 @@ use laravel::ai::{ContentPart, PendingStep, Role};
 
 use super::NanoAgent;
 use crate::actions::approvals::Gate;
+use crate::actions::runs::on_heap;
 use crate::actions::skills::{self, MAX_DESCRIPTION, Ready};
 use crate::actions::{groups, mentions};
 use crate::models::{Nano, Run, Skill};
@@ -99,7 +100,7 @@ pub async fn picked(nano: &Nano, run: &Run) -> laravel::Result<Option<String>> {
     }
 
     // A message is still worth answering when the files can't be put on its computer...
-    let (steps, files) = match skills::unpack(nano, &skill).await {
+    let (steps, files) = match on_heap(|| skills::unpack(nano, &skill)).await {
         Ok(ready) => (ready.contents.steps.clone(), files(&ready)),
         Err(error) => {
             laravel::report(error);

@@ -7,6 +7,7 @@ use app::models::{Goal, GoalStatus, ModelConnection, Nano, PushMessage, Run, Run
 use app::services::sandbox::Sandbox;
 use app::testing::{join, settle};
 use laravel::ai::{Agent, Reply};
+use laravel::db;
 use laravel::http::client;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -298,7 +299,11 @@ async fn a_stop_pauses_it_while_it_works(app: Application) -> laravel::Result<()
         .script([work(), Reply::text("Done.")])
         .prevent_stray_prompts();
 
-    runs::enqueue_goal(&nano, &user, TEXT, &[]).await?;
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .json(json!({ "message": TEXT, "keep_at_it": true }))
+        .await
+        .assert_redirect();
     runs::stop(&nano, &user).await?;
     settle(&nano).await?;
 
@@ -382,6 +387,56 @@ async fn it_ends_with_its_person_and_its_nano(app: Application) -> laravel::Resu
     go_on(&nano).await?;
     assert_eq!(latest().await?.status, GoalStatus::Paused);
     assert!(triggers(&nano).await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn it_still_knows_what_it_was_asked_about(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    app.swap(Sandbox::fake());
+    let _model = NanoAgent::fake()
+        .reply("I can move the shop or the blog.")
+        .script([wait(60), Reply::text("Later.")])
+        .script([wait(60), Reply::text("Later still.")])
+        .prevent_stray_prompts();
+
+    runs::enqueue(&nano, &user, Trigger::Message, "What can you do?").await?;
+    settle(&nano).await?;
+    let chat = serde_json::to_value(chats::load(&nano, &user).await?)?;
+    let offer = chat["entries"][1]["key"].clone();
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .json(json!({
+            "message": "Do that",
+            "keep_at_it": true,
+            "replies": [{ "to": offer, "part": "the blog" }],
+        }))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+
+    // What they wrote is all that counts as their words...
+    let goal = latest().await?;
+    assert_eq!(goal.text, "Do that");
+    let chat = serde_json::to_value(chats::load(&nano, &user).await?)?;
+    assert_eq!(chat["entries"][2]["replies"][0]["original"]["text"], "the blog");
+
+    let quoted = goals::quoted(&goal, &nano).await?.expect("the offer");
+    assert!(quoted.contains("I can move the shop or the blog."), "{quoted}");
+    assert!(quoted.contains("\"picked\":\"the blog\""), "{quoted}");
+
+    // ...and what they answered may be a stranger's, also for the runs long after.
+    let first = Run::find_or_fail(goal.asked_in.expect("a run")).await?;
+    db::table("runs")
+        .filter(db::col("id").lt(first.id))
+        .update(db::values! { outside: true })
+        .await?;
+    app.travel(61.minutes());
+    go_on(&nano).await?;
+    let latest = Run::query().order_by(Run::id.desc()).first_or_fail().await?;
+    assert_eq!(latest.trigger, Trigger::Goal);
+    assert!(latest.outside);
 
     Ok(())
 }
