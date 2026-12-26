@@ -14,7 +14,7 @@ use crate::models::{
     ChatId, Group, GroupMessage, Nano, Notify, Person, Routine, Run, RunStatus, TelegramAccount, Trigger, User,
 };
 use crate::services::telegram::format::Rich;
-use crate::services::watchers::Watchers;
+use crate::services::watchers::{Looking, Watchers};
 
 /// From how long on work counts as a long task.
 const LONG: SignedDuration = SignedDuration::from_mins(1);
@@ -42,7 +42,10 @@ pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
         return Ok(());
     }
 
-    if notify(&run, nano).await? == Notify::Nothing || is_open(&run, run.chat()).await? {
+    if notify(&run, nano).await? == Notify::Nothing
+        || is_open(&run, run.chat()).await?
+        || is_open(&run, Looking::Approvals).await?
+    {
         return Ok(());
     }
 
@@ -65,13 +68,14 @@ pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
     };
 
     let title = title(&name_in(nano, run.group_id).await?, "needs your answer", is_private);
-    let address = messaging::chat_address(run.chat());
+    let address = messaging::approval_address(&run);
     chat_apps::replies::notify((&run).into(), Some(nano), &title, &body, &address, &told).await?;
 
-    push::queue(
+    push::queue_with_path(
         &run,
         nano,
         run.chat(),
+        &messaging::approval_path(&run),
         &push::Notice {
             title,
             body,
@@ -562,9 +566,9 @@ async fn notify(run: &Run, nano: &Nano) -> laravel::Result<Notify> {
     Ok(nano_choices::of(nano, run).await?.notify)
 }
 
-/// Whether this person has a chat open.
-async fn is_open(person: impl Into<Person>, chat: ChatId) -> laravel::Result<bool> {
-    Ok(laravel::resolve::<Watchers>().await?.is_watched(person, chat))
+/// Whether this person has a chat, or everything that waits for them, open.
+async fn is_open(person: impl Into<Person>, page: impl Into<Looking>) -> laravel::Result<bool> {
+    Ok(laravel::resolve::<Watchers>().await?.is_watched(person, page))
 }
 
 async fn reports_to_telegram(run: &Run) -> laravel::Result<bool> {

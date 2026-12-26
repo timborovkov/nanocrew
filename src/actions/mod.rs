@@ -1,5 +1,6 @@
 pub mod apis;
 pub mod app_offers;
+pub mod approval_queue;
 pub mod approvals;
 pub mod awaited_commands;
 pub mod backup_schedules;

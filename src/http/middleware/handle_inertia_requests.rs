@@ -2,7 +2,7 @@ use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
 
 use crate::actions::spaces::{self, SpaceCard};
-use crate::actions::{crew, groups, models, push, spending, telemetry, voice, welcome};
+use crate::actions::{approval_queue, crew, groups, models, push, spending, telemetry, voice, welcome};
 use crate::models::{Group, Nano, User};
 use crate::services::own_sites;
 
@@ -38,6 +38,11 @@ impl inertia::Middleware for HandleInertiaRequests {
                 crew::archived(space.id).await?,
             ),
             _ => (Vec::new(), Vec::new(), Vec::new()),
+        };
+
+        let to_approve = match &user {
+            Some(user) => approval_queue::count(user).await?,
+            None => 0,
         };
 
         let main_model = match &user {
@@ -80,6 +85,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             crew => crew,
             groups => groups,
             archived => archived,
+            toApprove => to_approve,
             mainModel => main_model,
             voice => voice,
             timezone => timezone,

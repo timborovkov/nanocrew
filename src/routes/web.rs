@@ -5,14 +5,14 @@ use laravel::session::StartSession;
 
 use crate::actions::{managed_apps as managed, sign_ins, sso};
 use crate::http::handlers::{
-    apis, approval_rules, approval_settings, approvals, archives, backup_downloads, backups, call_settings,
-    chat_accounts, chat_apps, chatgpt_sign_ins, computer_places, computers, confirmations, connection_checks,
-    connection_sign_ins, connection_tests, connection_tools, connections, devices, dictations, feed, files, goals,
-    group_files, group_messages, group_stops, groups, images, imports, incoming_calls, invited_accounts, invites,
-    joins, learning, list_exports, list_imports, lists, live_voice, mail_accounts, mail_codes, mailboxes, managed_apps,
-    meeting_settings, meetings, memories, messages, model_choices, model_connections, model_tests, nano_pictures,
-    nanos, notifications, old_files, open_spaces, page_frames, page_links, page_records, page_versions, pages,
-    passkey_logins, passkeys, passwords, pauses, phone_calls, pins, place_computers, place_files, place_keys,
+    apis, approval_queue, approval_rules, approval_settings, approvals, archives, backup_downloads, backups,
+    call_settings, chat_accounts, chat_apps, chatgpt_sign_ins, computer_places, computers, confirmations,
+    connection_checks, connection_sign_ins, connection_tests, connection_tools, connections, devices, dictations, feed,
+    files, goals, group_files, group_messages, group_stops, groups, images, imports, incoming_calls, invited_accounts,
+    invites, joins, learning, list_exports, list_imports, lists, live_voice, mail_accounts, mail_codes, mailboxes,
+    managed_apps, meeting_settings, meetings, memories, messages, model_choices, model_connections, model_tests,
+    nano_pictures, nanos, notifications, old_files, open_spaces, page_frames, page_links, page_records, page_versions,
+    pages, passkey_logins, passkeys, passwords, pauses, phone_calls, pins, place_computers, place_files, place_keys,
     place_tests, privacy_notices, privacy_settings, push_subscriptions, queued_messages, queued_places, queues,
     readings, registered_apps, registrations, restored_records, restored_tasks, routine_github, routine_owners,
     routine_runs, routine_webhooks, routines, screens, screenshots, search_settings, sent_messages, sessions, settings,
@@ -100,6 +100,7 @@ pub fn routes(route: &mut Router) {
             .post("/nanos/{nano}/messages", messages::store)
             .middleware(LimitUploads::megabytes(messages::MAX_REQUEST_MEGABYTES));
         route.get("/nanos/{nano}/uploads/{upload}", uploads::show);
+        route.get("/approvals", approval_queue::index);
         route.post("/nanos/{nano}/approvals", approvals::store);
         route.post("/nanos/{nano}/stop", stops::store);
         route.post("/subagents/{subagent}/stop", subagent_stops::store);
@@ -467,6 +468,7 @@ pub fn routes(route: &mut Router) {
     route.get("/feed", feed::show);
     route.get("/nanos/{nano}/watch", watches::nano);
     route.get("/groups/{group}/watch", watches::group);
+    route.get("/approvals/watch", watches::approvals);
 
     route.fallback(async || laravel::abort(404));
 }
