@@ -16,6 +16,7 @@ import {
     ShieldIcon,
     SlidersHorizontalIcon,
     SparklesIcon,
+    SquareTerminalIcon,
     UsersIcon,
     VideoIcon,
 } from 'lucide-react';
@@ -60,6 +61,7 @@ const GROUPS: Group[] = [
         pages: [
             { href: '/settings/connections', label: 'Apps', Icon: LayoutGridIcon },
             { href: '/settings/keychain', label: 'Keychain', Icon: KeyRoundIcon },
+            { href: '/settings/coding', label: 'Coding', Icon: SquareTerminalIcon },
             { href: '/settings/search', label: 'Web search', Icon: GlobeIcon },
             { href: '/settings/meetings', label: 'Meetings', Icon: VideoIcon },
             { href: '/settings/calls', label: 'Calls', Icon: PhoneIcon },
