@@ -53,7 +53,7 @@ pub use from_page::FromPage;
 pub use hands::{Action, Button, Chord, DESKTOP};
 pub use lines::LineInput;
 pub use places::{Build, Key};
-pub use pointing::{Gesture, Keys, Sight, Spot, View};
+pub use pointing::{Gesture, Keys, Sight, Spot, View, Window};
 pub use remote::quote;
 pub use screen::{Screen, ScreenOf};
 pub use signing_in::{Secret, SecretFilling};
@@ -103,6 +103,15 @@ pub struct Sandbox {
     blocked: Mutex<HashMap<String, Vec<String>>>,
     /// The computers whose browsers have downloads for us.
     downloaded: Mutex<HashSet<String>>,
+}
+
+/// What a command gets besides itself.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct With<'a> {
+    /// A token that signs `git` and `gh` in to GitHub.
+    pub github: Option<&'a str>,
+    /// Whether its windows show on the desktop, which opens for that.
+    pub on_desktop: bool,
 }
 
 /// How computers work in one place.
@@ -276,9 +285,10 @@ impl Mode {
         run_id: Option<u64>,
         wait: Option<Duration>,
         github: Option<&str>,
+        options: &[&str],
     ) -> laravel::Result<CommandOutput> {
         match self {
-            Self::Docker(docker) => docker.execute(name, command, run_id, wait, github).await,
+            Self::Docker(docker) => docker.execute(name, command, run_id, wait, github, options).await,
             Self::Fake(fake) => fake.run(command, github).await,
         }
     }
@@ -413,22 +423,27 @@ impl Sandbox {
         run_id: Option<u64>,
         wait: Option<Duration>,
     ) -> laravel::Result<CommandOutput> {
-        self.run_signed_in(name, command, run_id, wait, None).await
+        self.run_with(name, command, run_id, wait, With::default()).await
     }
 
-    /// `run_for`, with a token that signs `git` and `gh` in to GitHub for this command alone.
-    pub async fn run_signed_in(
+    /// `run_for`, with more that's for this command alone.
+    pub async fn run_with(
         &self,
         name: &str,
         command: &str,
         run_id: Option<u64>,
         wait: Option<Duration>,
-        github: Option<&str>,
+        with: With<'_>,
     ) -> laravel::Result<CommandOutput> {
         // Before it starts, so whoever turns the computer on for something else knows...
         let running = Running::start(&self.running, name);
         let mode = self.turn_on(name).await?;
-        let mut done = mode.run(name, command, run_id, wait, github).await?;
+        let display = match with.on_desktop {
+            true => Some(mode.open_desktop_for(name).await?),
+            false => None,
+        };
+        let options = display.as_deref().map(desktop::on_display).unwrap_or_default();
+        let mut done = mode.run(name, command, run_id, wait, with.github, &options).await?;
 
         // Otherwise it looks as if the command had failed by itself...
         if done.exit_code != Some(0) && running.was_cut_off() {
@@ -810,7 +825,7 @@ impl Sandbox {
 
         let trial = async {
             self.start_recorded(&mode, place, &name, None, None).await?;
-            mode.run(&name, "echo ready", None, None, None).await
+            mode.run(&name, "echo ready", None, None, None, &[]).await
         };
         let tried = match timeout(TRIAL_LIMIT, trial).await {
             Ok(Ok(output)) if output.exit_code == Some(0) => Ok(()),
