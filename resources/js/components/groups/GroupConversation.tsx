@@ -92,7 +92,7 @@ export default function GroupConversation({ group, chat, services, scroller, out
                     nano={{ id: id ?? 0, name: name ?? '' }}
                     group={group.name}
                     exchanges={teamwork.exchanges}
-                    subagents={places}
+                    started={line.kind === 'used' ? places.at.get(line.use.key) : undefined}
                     services={services}
                     startingComputer={member?.starting_computer ?? false}
                     onOpen={keep}
