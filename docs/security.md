@@ -14,7 +14,7 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 
 You choose the mode in Settings, under Approvals. There you can also always allow, always ask about or block a tool or a site.
 
-- **Ask:** nanos ask before they run a command, change a file or use the web.
+- **Ask:** nanos ask before they run a command, change a file or open a web page. They ask about a web search [only when the words look private](web-search.md).
 - **Auto:** a model decides, and it can be wrong. It asks you when it isn't sure, fails or takes too long.
 - **Never ask:** nothing asks you first, except where this page says so. What you blocked stays blocked.
 

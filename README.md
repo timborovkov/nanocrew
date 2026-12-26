@@ -89,7 +89,11 @@ Nanocrew controls Docker, which amounts to root on the machine, so run it only w
 
 ### On Railway
 
-No server to look after, and each nano gets a virtual machine of its own, which costs nothing while it sleeps. You need Railway's Hobby or Pro plan. [Set it up on Railway](docs/railway.md).
+No server to look after, and each nano gets a virtual machine of its own, which costs nothing while it sleeps. You need Railway's Hobby or Pro plan.
+
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/template/nanocrew)
+
+[The Railway guide](docs/railway.md) says what to do after that.
 
 ### On a server of your own
 
