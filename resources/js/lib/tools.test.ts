@@ -268,6 +268,8 @@ describe('describeTool', () => {
     test('shows how a command ended', () => {
         const ended = { exit_code: 2, output: 'oops\n', truncated: false };
 
+        const shown = { command: 'npm start', on_desktop: true };
+        expect(describeTool(use('run_command', shown, ended)).input).toContain('desktop');
         expect(describeTool(use('run_command', { command: 'ls' }, ended))).toMatchObject({
             title: 'ls',
             command: true,

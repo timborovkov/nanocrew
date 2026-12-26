@@ -38,7 +38,23 @@ const LET_IN: &str =
 const SECRET: &str = "XAUTHORITY=/home/screen/secret";
 
 /// Starts the programs that make up the desktop. See `docker/computer/desktop/start.sh`.
-const FILL: &str = "exec /usr/local/lib/nanocrew/desktop";
+const FILL: &str = "/usr/local/lib/nanocrew/desktop";
+/// Waits until windows are looked after. One that opens before that never gets the keyboard by itself.
+const UNTIL_MANAGED: &str = "exec python3 -I -c '
+import ctypes, time
+x = ctypes.CDLL(\"libX11.so.6\")
+x.XOpenDisplay.restype, x.XDefaultRootWindow.restype = ctypes.c_void_p, ctypes.c_ulong
+display = ctypes.c_void_p(x.XOpenDisplay(None))
+root, count = ctypes.c_ulong(x.XDefaultRootWindow(display)), ctypes.c_int()
+x.XListProperties.restype = ctypes.POINTER(ctypes.c_ulong)
+x.XInternAtom.restype = ctypes.c_ulong
+managed = x.XInternAtom(display, b\"_NET_SUPPORTING_WM_CHECK\", 0)
+for _ in range(100):
+    names = x.XListProperties(display, root, ctypes.byref(count))
+    if names and managed in names[:count.value]:
+        break
+    time.sleep(0.1)
+'";
 
 const IS_OPEN: &str = "pgrep -x -u screen Xtigervnc >/dev/null && [ -S .screen/socket ]";
 
@@ -66,6 +82,36 @@ impl Desktop {
             true if is_enough(memory) => Self::Ready,
             true => Self::Small,
             false => Self::Missing,
+        }
+    }
+}
+
+impl Mode {
+    /// Opens the desktop of a computer that's on, for a command. Returns which screen it's on, for `on_display`.
+    pub(super) async fn open_desktop_for(&self, name: &str) -> laravel::Result<String> {
+        let desktop = match self {
+            Self::Docker(docker) => {
+                let has_one = docker.has_desktop(name, true).await?;
+
+                Desktop::of(has_one, &docker.config.memory)
+            }
+            Self::Fake(fake) => fake.desktop(),
+        };
+
+        if desktop != Desktop::Ready {
+            return Err(laravel::abort_with(
+                422,
+                "Your computer has no desktop, so nothing ran. Leave out on_desktop.",
+            ));
+        }
+
+        match self {
+            Self::Docker(docker) => put_up_desktop(docker, name).await,
+            Self::Fake(fake) => {
+                fake.open_desktop();
+
+                Ok("DISPLAY=:100".to_owned())
+            }
         }
     }
 }
@@ -159,7 +205,7 @@ pub(super) async fn put_up_desktop(docker: &Docker, name: &str) -> laravel::Resu
             name,
             &on_display(&display),
             TIME_LIMIT,
-            (FILL, &[]),
+            (&format!("{FILL}\n{UNTIL_MANAGED}"), &[]),
             &[],
             MAX_ANSWER_BYTES,
         )
@@ -172,9 +218,20 @@ pub(super) async fn put_up_desktop(docker: &Docker, name: &str) -> laravel::Resu
     Ok(display)
 }
 
-/// What a program of the nano's needs to be on the desktop.
-pub(super) fn on_display(display: &str) -> [&str; 4] {
-    ["--env", display, "--env", SECRET]
+/// What a program of the nano's needs to be on the desktop, as `docker/computer/desktop/start.sh` has it for the
+/// ones that are always there.
+pub(super) fn on_display(display: &str) -> Vec<&str> {
+    [
+        display,
+        SECRET,
+        "XDG_CURRENT_DESKTOP=XFCE",
+        "XDG_RUNTIME_DIR=/home/nano/.desktop",
+        "DBUS_SESSION_BUS_ADDRESS=unix:path=/home/nano/.desktop/bus",
+        "BROWSER=/usr/local/lib/nanocrew/link",
+    ]
+    .into_iter()
+    .flat_map(|setting| ["--env", setting])
+    .collect()
 }
 
 /// Whether a limit as Docker takes it, like `2g`, leaves room for a desktop. What makes no sense here is for

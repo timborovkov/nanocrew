@@ -112,7 +112,7 @@ If Connect says that the image is too old, download or build it again.
 
 ## A desktop
 
-The desktop is for you and the nano: its files, a terminal, a text editor, and LibreOffice for documents, tables and slides. If its model can look at pictures, the nano clicks, types and opens files there by itself, and you can watch.
+The desktop is for you and the nano: its files, a terminal, a text editor, and LibreOffice for documents, tables and slides. If its model can look at pictures, the nano clicks, types and opens files there by itself, and you can watch. It can also start an app it works on there, such as one built with Electron, and try it out.
 
 Computers with less than 1.5 GB of memory have no desktop. At a provider, its button shows up once the computer has been started.
 
