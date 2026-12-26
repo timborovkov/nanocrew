@@ -28,7 +28,7 @@ pub struct SandboxConfig {
     pub network: String,
 
     /// The most memory a computer may use. None of it is set aside. A desktop needs 1.5 GB.
-    #[env("SANDBOX_MEMORY", default = "2g")]
+    #[env("SANDBOX_MEMORY", default = "4g")]
     pub memory: String,
 
     #[env("SANDBOX_CPUS", default = "1")]
