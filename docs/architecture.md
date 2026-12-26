@@ -82,7 +82,7 @@ A run never waits for the price list. When it's slow, runs go on without it for 
 
 ## Content from outside
 
-A stranger can write words that read like orders: on a web page, in a file, in what a connected service sends back. The model can't be relied on to tell them apart. So Nanocrew remembers when such words were in sight, and checks whatever would last longer than the chat: memory, routines, skills, instructions.
+A stranger can write words that read like orders: on a web page, in a file, in what a connected service sends back. The model can't be relied on to tell them apart. So Nanocrew remembers when such words were in sight, and checks whatever would last longer than the chat: routines, skills, instructions. Memory is saved without asking, because nanos write to it all the time, and a card for each fact would teach people to press yes unread. What was saved with such words in sight is marked instead, and brings the mark into every chat that sees it, until its owner has looked at it.
 
 The mark goes along when a nano tells another what it read. A copy keeps the time of the first reading. If a repeat renewed it, two nanos would keep each other marked forever.
 
