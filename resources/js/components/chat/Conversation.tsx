@@ -109,7 +109,7 @@ export default function Conversation(props: Props) {
                             line={line}
                             first={first.has(line.key)}
                             exchanges={teamwork.exchanges}
-                            subagents={places}
+                            started={line.kind === 'used' ? places.at.get(line.use.key) : undefined}
                             services={services}
                             startingComputer={chat.starting_computer}
                             onOpen={keep}

@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/react';
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 
 import {
     addFiles,
@@ -47,14 +47,11 @@ export interface MessageForm {
     keepsAt: boolean;
     /** What's being sent right now, in a few words. */
     sending?: string;
-    /** The message that was just sent, until the chat has it. */
-    outgoing?: Outgoing;
     /** Why files were left out, or why the last send failed. */
     problem?: string;
     /** Whether there is nothing to send yet. */
     isEmpty: boolean;
     canSend: boolean;
-    /** `cursor` is where the change ended. A mention picked just now comes with it. */
     write: (text: string, cursor: number, mention?: Mention) => void;
     add: (files: File[]) => void;
     remove: (pick: Picked) => void;
@@ -72,9 +69,56 @@ export interface MessageForm {
 /** How long a sent message takes to get to its place in the chat. The same as in motion.css. */
 const FLIGHT = 240;
 
+/** The chats on screen, by their address. */
+const open = new Set<string>();
+
 /**
- * `chat` is the address of the chat it goes to, such as `/nanos/1`, and `newest` the key of what they
- * wrote there last. `onSent` is called as soon as the message shows.
+ * For the page a chat is on: keeps the message being written there for as long as it's open, and gives back
+ * the one that was just sent. Nothing else of it, or the whole chat would be drawn again with every key.
+ */
+export function useOpenChat(chat: string): Outgoing | undefined {
+    const read = () => readDraft(chat).outgoing;
+
+    useEffect(() => {
+        open.add(chat);
+
+        // What someone shared with this chat may only get here after the page was loaded again...
+        const stop = watchShares(() => fill(chat, () => open.has(chat)));
+
+        return () => {
+            stop();
+            open.delete(chat);
+            leave(chat);
+        };
+    }, [chat]);
+
+    return useSyncExternalStore(subscribe, read, read);
+}
+
+/** The words of the message being written. */
+export function useWords(chat: string): string {
+    const read = () => readDraft(chat).text;
+
+    return useSyncExternalStore(subscribe, read, read);
+}
+
+/** Change its words. `cursor` is where the change ended. A mention picked just now comes with it. */
+export function writeIn(chat: string, text: string, cursor: number, mention?: Mention): void {
+    changeDraft(chat, (draft) => ({
+        text,
+        mentions: keepMentions(draft.mentions, draft.text, text, cursor, mention),
+    }));
+}
+
+export function addTo(chat: string, files: File[]): void {
+    changeDraft(chat, () => ({ problem: undefined }));
+    void addFiles(chat, shrinkAll(files), () => open.has(chat) || isSharing());
+}
+
+/**
+ * The whole form, which is another one with every key. So only the message box uses it, and never what the
+ * chat itself is in. `chat` is the address of the chat it goes to, such as `/nanos/1`, and `newest` the key
+ * of what they wrote there last. `onSent` is called as soon as the message shows.
  */
 export function useMessage(
     chat: string,
@@ -83,27 +127,7 @@ export function useMessage(
 ): MessageForm {
     const read = () => readDraft(chat);
     const draft = useSyncExternalStore(subscribe, read, read);
-    const isOpen = useRef(false);
-
-    useEffect(() => {
-        isOpen.current = true;
-
-        // What someone shared with this chat may only get here after the page was loaded again...
-        const stop = watchShares(() => fill(chat, () => isOpen.current));
-
-        return () => {
-            stop();
-            isOpen.current = false;
-            leave(chat);
-        };
-    }, [chat]);
-
     const canSend = isReady(draft);
-
-    function add(files: File[]) {
-        changeDraft(chat, () => ({ problem: undefined }));
-        void addFiles(chat, shrinkAll(files), () => isOpen.current || isSharing());
-    }
 
     function remove(removed: Picked) {
         release(removed);
@@ -144,16 +168,11 @@ export function useMessage(
         keepsAt: draft.keepsAt ?? false,
         sending:
             draft.sending && (wholeText(draft.sending) || fileCount(draft.sending.picks.length)),
-        outgoing: draft.outgoing,
         problem: draft.problem,
         isEmpty: isBlank(draft),
         canSend,
-        write: (text, cursor, mention) =>
-            changeDraft(chat, (draft) => ({
-                text,
-                mentions: keepMentions(draft.mentions, draft.text, text, cursor, mention),
-            })),
-        add,
+        write: (text, cursor, mention) => writeIn(chat, text, cursor, mention),
+        add: (files) => addTo(chat, files),
         remove,
         rewrite: (reply, text, cursor) =>
             changeDraft(chat, (draft) => rewrite(draft, reply, text, cursor)),
@@ -166,10 +185,7 @@ export function useMessage(
     };
 }
 
-/**
- * Have the message being written answer another one from here on. Apart from the form, which is another
- * one with every key, so a chat that only needs this isn't drawn again while someone types.
- */
+/** Have the message being written answer another one from here on. */
 export function answerWith(chat: string, answers: Answered): void {
     changeDraft(chat, (draft) =>
         draft.replies.length < MAX_REPLIES

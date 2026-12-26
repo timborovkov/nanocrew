@@ -79,6 +79,7 @@ It shows where something came from, or that someone is at work. `resources/css/m
 - **What's new moves in, what was there stands still.** A sent message rises from the box it was written in, a reply grows from its nano's side. Both take 240 ms with `--spring`, which goes a little too far and settles. A chat that was just opened doesn't move.
 - **Things glide between places.** The ground under the chosen row in the sidebar moves to the next one, and a panel slides in from its side, with `--glide`, in 200 to 220 ms.
 - **A nano at work is alive.** Its face breathes and looks around, or its pattern keeps changing, and the step it's on shimmers. It stops when the work does.
+- **What keeps moving costs nothing.** It only changes `translate`, `scale`, `rotate` or `opacity`, and inside a drawing `transform` with a `will-change`. Browsers move those by themselves. Anything else, like a background, is painted again with every frame, and then typing stutters for as long as a nano works.
 - **Buttons give a little** when they're pressed, and a logo tilts under the pointer.
 - **Never wait for a movement.** Everything can be used while it moves. Menus and dialogs take 75 to 150 ms, colours 100 ms, and nothing takes more than 240 ms. Only what goes on while a nano works is slower.
 - With `prefers-reduced-motion`, nothing moves. `app.css` sees to that for all of CSS. What JavaScript moves has to ask for itself.
