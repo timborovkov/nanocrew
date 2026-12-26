@@ -76,7 +76,7 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
                     ))}
                     {chat.commands.map((command) => (
                         <CommandCard
-                            key={command.id}
+                            key={command.key}
                             command={command}
                             chat={`/nanos/${nano.id}`}
                         />
