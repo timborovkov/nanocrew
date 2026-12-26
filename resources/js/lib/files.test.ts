@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { choose, fileSize, fit, isAnimatedPng } from '@/lib/files';
+import { choose, fileSize, fit, hasLongLines, isAnimatedPng } from '@/lib/files';
 
 const file = (name: string, bytes = 1) => new File([new Uint8Array(bytes)], name);
 
@@ -43,4 +43,10 @@ test('fit keeps the shape and never draws nothing', () => {
     expect(fit({ width: 1600, height: 900 })).toEqual({ width: 1600, height: 900 });
     expect(fit({ width: 3000, height: 4000 })).toEqual({ width: 1200, height: 1600 });
     expect(fit({ width: 40_000, height: 2 })).toEqual({ width: 1600, height: 1 });
+});
+
+test('only code and tables have long lines', () => {
+    const names = ['notes.txt', 'plan.MD', 'LICENSE', 'main.rs', 'data.csv', 'Dockerfile'];
+
+    expect(names.filter(hasLongLines)).toEqual(['main.rs', 'data.csv', 'Dockerfile']);
 });

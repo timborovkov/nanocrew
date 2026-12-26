@@ -4,7 +4,6 @@ import {
     hasOwnAtWork,
     placesOf,
     stepsOf,
-    subagentAddress,
     subagentStatus,
     whyWithoutSteps,
     workedFor,
@@ -112,11 +111,6 @@ test('it says why there are no steps', () => {
     // Nobody ever saw those...
     expect(whyWithoutSteps({ gone: 'never_saved', is_own: true })).not.toContain('deleted');
     expect(whyWithoutSteps({ gone: 'never_saved', is_own: false })).not.toContain('Only');
-});
-
-test('its address is the one of the chat it is in', () => {
-    expect(subagentAddress('/nanos/1?subagent=2#x', 3)).toBe('/nanos/1?subagent=3');
-    expect(subagentAddress('/groups/1?subagent=2')).toBe('/groups/1');
 });
 
 test('the task is not repeated among the steps', () => {

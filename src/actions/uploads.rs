@@ -58,6 +58,19 @@ impl From<&Upload> for Sent {
     }
 }
 
+impl Sent {
+    /// One that a nano gave to this group.
+    pub fn in_group(file: &SharedFile, group_id: u64) -> Self {
+        Self {
+            id: file.id,
+            name: file.name.clone(),
+            size: file.size,
+            image: file.is_image(),
+            href: (!file.path.is_empty()).then(|| format!("/groups/{group_id}/files/{}", file.id)),
+        }
+    }
+}
+
 /// A file on disk that came with a message, or was given to a group.
 pub struct Stored {
     pub name: String,

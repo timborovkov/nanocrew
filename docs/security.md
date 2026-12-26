@@ -97,7 +97,7 @@ If a nano uses the desktop, its model's provider gets a picture of all of it eac
 
 ## HTML that nanos make
 
-Slides, games and other HTML from a nano run in a frame of their own, in the app and behind a shared link. They can't read your sign-in, use Nanocrew as you, load anything, or send anything out. A link in one opens only after you've seen where it goes. Still, don't type a password into one. One limit: a script written to get around this can still send out a little over WebRTC, which browsers use for calls and have no rule against.
+Slides, games and other HTML from a nano run in a frame of their own, in the app and behind a shared link. So does an HTML file you open from a chat. They can't read your sign-in, use Nanocrew as you, load anything, or send anything out. A link in one opens only after you've seen where it goes. Still, don't type a password into one. One limit: a script written to get around this can still send out a little over WebRTC, which browsers use for calls and have no rule against.
 
 ## Other people
 
