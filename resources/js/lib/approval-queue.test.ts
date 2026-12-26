@@ -66,7 +66,13 @@ test('goes on with the card that takes the place of one that’s gone', () => {
 });
 
 describe('a click on a card that just moved', () => {
-    test('only something that went away above moves one', () => {
+    test('one that comes back above, or goes to the end, moves the others', () => {
+        expect(hasMoved([2, 3], [1, 2, 3])).toBe(true);
+        expect(hasMoved([1, 2, 3], [2, 3, 1])).toBe(true);
+        expect(hasMoved([1, 3], [1, 2, 3])).toBe(true);
+    });
+
+    test('so does one that goes away above, and nothing below', () => {
         expect(hasMoved([1, 2, 3], [2, 3])).toBe(true);
         expect(hasMoved([1, 2, 3], [1, 3])).toBe(true);
         expect(hasMoved([1, 2, 3], [1, 2])).toBe(false);

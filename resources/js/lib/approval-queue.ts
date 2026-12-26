@@ -63,14 +63,14 @@ export function nextTo(approvals: Approval[], messageId: number): number | undef
 }
 
 /**
- * Whether a card may now be where another one was: something before it went away. What's new is always
- * at the end, so it moves nothing.
+ * Whether a card that was already shown is in another place now: one above it went away or came back, or it
+ * went to the end itself. What's new at the end moves nothing.
  */
 export function hasMoved(before: number[], now: number[]): boolean {
-    const left = new Set(now);
-    const last = before.findLastIndex((id) => left.has(id));
+    const known = new Set(before);
+    const last = now.findLastIndex((id) => known.has(id));
 
-    return before.slice(0, last + 1).some((id) => !left.has(id));
+    return now.slice(0, last + 1).some((id, index) => id !== before[index]);
 }
 
 /**
