@@ -385,6 +385,26 @@ impl Fake {
         })
     }
 
+    pub fn search(&self, folder: &str, pattern: &str) -> Option<String> {
+        let pattern = regex::Regex::new(pattern).ok().filter(|_| self.is_running())?;
+        let mut found = String::new();
+
+        for (path, bytes) in lock(&self.files).iter() {
+            let inside = match folder {
+                "" => Some(path.as_str()),
+                _ => path.strip_prefix(folder).and_then(|rest| rest.strip_prefix('/')),
+            };
+
+            for (line, number) in String::from_utf8_lossy(bytes).lines().zip(1..) {
+                if let Some(inside) = inside.filter(|_| pattern.is_match(line)) {
+                    found.push_str(&format!("./{inside}:{number}:{line}\n"));
+                }
+            }
+        }
+
+        Some(found)
+    }
+
     pub fn read(&self, path: &str) -> Option<Vec<u8>> {
         self.is_running()
             .then(|| lock(&self.files).get(path).cloned())
