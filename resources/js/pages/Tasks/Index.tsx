@@ -1,6 +1,6 @@
 import { Head, router, usePage } from '@inertiajs/react';
 import { EllipsisIcon, PlusIcon, SquareKanbanIcon, TableIcon, Trash2Icon } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import PageHeader from '@/components/PageHeader';
 import Problem from '@/components/Problem';
@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { useTaskProps } from '@/lib/feed';
 import { useNewTasks } from '@/lib/new-tasks';
+import type { NewTask } from '@/lib/new-tasks';
 import {
     addressOf,
     doersOf,
@@ -79,6 +80,8 @@ export default function Index({ task, entries, deleted, people, asked, ...rest }
     const look = readLook(url);
     const [column, setColumn] = useState<TaskStatus>('todo');
     const [done, setDone] = useState<Done>();
+    // It's only taken back if nothing else was said since...
+    const unsay = (id: number, next?: Done) => setDone((now) => (now?.id === id ? next : now));
     const [cleared, setCleared] = useState(0);
     const [adding, setAdding] = useState<TaskStatus>();
     const saves = useTaskSaves({ tasks: shownIn(rest.board, task), open: task, moved: rest.moved });
@@ -115,37 +118,63 @@ export default function Index({ task, entries, deleted, people, asked, ...rest }
         );
     };
     const remove = (one: TaskCard) => {
-        const next = neighbourOf(one.id);
+        const said: Done = {
+            id: nextId(),
+            before: 'Deleted “',
+            title: one.title,
+            after: '”.',
+            offer: { kind: 'restore', id: one.id, status: statusIn(board.columns, one) },
+        };
 
+        focusOn(neighbourOf(one.id));
         setRemoved(one.id);
-        saves.remove(one, () => {
-            setDone({
-                before: 'Deleted “',
-                title: one.title,
-                after: '”.',
-                offer: { kind: 'restore', id: one.id },
-            });
-
-            if (readLook(window.location.href).task === one.number) {
-                show({ task: undefined }, true);
-            }
-
-            focusOn(next);
+        setDone(said);
+        saves.remove(one, {
+            onSaved: () => {
+                if (readLook(window.location.href).task === one.number) {
+                    show({ task: undefined }, true);
+                }
+            },
+            onFailed: () => {
+                setRemoved(undefined);
+                unsay(said.id);
+            },
         });
     };
     const move = (one: TaskCard, to: TaskStatus) => {
-        const from = statusIn(board.columns, one);
-
-        saves.change(one, { status: to }, (moved) => {
-            setDone({
-                before: 'Moved “',
+        let saved: TaskMove | undefined;
+        const said: Done = {
+            id: nextId(),
+            before: 'Moved “',
+            title: one.title,
+            after: '” to ',
+            to,
+            offer: {
+                kind: 'back',
                 title: one.title,
-                after: '” to ',
-                to,
-                offer: moved && { kind: 'back', title: one.title, move: moved, from },
-            });
-            focusOn(one.id);
-        });
+                task: one.id,
+                saved: () => saved,
+                from: statusIn(board.columns, one),
+            },
+        };
+
+        setDone(said);
+        focusOn(one.id);
+        saves.change(
+            one,
+            { status: to },
+            {
+                onSaved: (moved) => {
+                    saved = moved;
+
+                    // Someone else had put it there already, so there's nothing to undo...
+                    if (!moved) {
+                        unsay(said.id, { ...said, offer: undefined });
+                    }
+                },
+                onFailed: () => unsay(said.id),
+            },
+        );
     };
     const showAll = () => show({ find: '', who: '' }, true, () => setCleared((times) => times + 1));
     const showMore = () => show({ most: look.most + MORE }, true);
@@ -157,25 +186,28 @@ export default function Index({ task, entries, deleted, people, asked, ...rest }
         } else if (offer.kind === 'more') {
             showMore();
         } else if (offer.kind === 'restore') {
-            saves.restore(offer.id, () => {
-                setRemoved(undefined);
-                focusOn(offer.id);
-            });
+            saves.restore(
+                offer.id,
+                () => {
+                    setRemoved(undefined);
+                    focusOn(offer.id);
+                },
+                offer.status,
+            );
         } else {
-            saves.takeBack(offer.move, offer.from, () => {
-                setDone({ before: 'Moved “', title: offer.title, after: '” back.' });
-                focusOn(offer.move.task_id);
-            });
+            saves.takeBack(offer.task, offer.saved, offer.from);
+            setDone({ id: nextId(), before: 'Moved “', title: offer.title, after: '” back.' });
+            focusOn(offer.task);
         }
     };
     const added = useNewTasks(space.id, userId ?? 0, (title, now) =>
         setDone(sayAdded(title, now, readLook(window.location.href))),
     );
-    const actions: TaskActions = {
+    const actions = useSteadyActions({
         onOpen: ({ number }) => show({ task: number }),
         onMove: move,
         onDelete: remove,
-    };
+    });
     const isFiltered = look.find !== '' || look.who !== '';
 
     return (
@@ -203,7 +235,12 @@ export default function Index({ task, entries, deleted, people, asked, ...rest }
                         tasks={deleted}
                         onRestore={(one) =>
                             saves.restore(one.id, () =>
-                                setDone({ before: '“', title: one.title, after: '” is back.' }),
+                                setDone({
+                                    id: nextId(),
+                                    before: '“',
+                                    title: one.title,
+                                    after: '” is back.',
+                                }),
                             )
                         }
                     />
@@ -214,6 +251,7 @@ export default function Index({ task, entries, deleted, people, asked, ...rest }
                     look={look}
                     chosen={column}
                     adding={adding}
+                    coming={added.coming}
                     actions={actions}
                     onChoose={setColumn}
                     onAdding={setAdding}
@@ -260,6 +298,31 @@ export default function Index({ task, entries, deleted, people, asked, ...rest }
             )}
         </div>
     );
+}
+
+let lastId = 0;
+
+function nextId(): number {
+    lastId += 1;
+
+    return lastId;
+}
+
+/** The same functions each time, so a card is only drawn again when something on it changed. */
+function useSteadyActions(actions: TaskActions): TaskActions {
+    const latest = useRef(actions);
+
+    useEffect(() => {
+        latest.current = actions;
+    });
+
+    const [steady] = useState<TaskActions>(() => ({
+        onOpen: (task) => latest.current.onOpen(task),
+        onMove: (task, status) => latest.current.onMove(task, status),
+        onDelete: (task) => latest.current.onDelete(task),
+    }));
+
+    return steady;
 }
 
 /** The task that's open. It stays when someone else deletes it, with whatever was typed there. */
@@ -313,18 +376,21 @@ function sayAdded(title: string, board: TaskBoard, look: Look): Done {
     const line = title.replace(/\s+/g, ' ');
     const isShown = board.columns.some(({ tasks }) => tasks.some((task) => task.title === line));
 
+    const id = nextId();
+
     if (isShown) {
-        return { before: 'Added “', title, after: '”.' };
+        return { id, before: 'Added “', title, after: '”.' };
     }
 
     return look.find || look.who
         ? {
+              id,
               before: 'Added “',
               title,
               after: '”, which doesn’t match.',
               offer: { kind: 'all' },
           }
-        : { before: 'Added “', title, after: '” further down.', offer: { kind: 'more' } };
+        : { id, before: 'Added “', title, after: '” further down.', offer: { kind: 'more' } };
 }
 
 interface TasksProps {
@@ -332,6 +398,7 @@ interface TasksProps {
     look: Look;
     chosen: TaskStatus;
     adding: TaskStatus | undefined;
+    coming: readonly NewTask[];
     actions: TaskActions;
     onChoose: (status: TaskStatus) => void;
     onAdding: (status: TaskStatus | undefined) => void;

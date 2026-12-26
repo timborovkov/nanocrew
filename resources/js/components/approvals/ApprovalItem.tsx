@@ -1,13 +1,11 @@
 import { Link } from '@inertiajs/react';
 
-import ApprovalCard from '@/components/chat/ApprovalCard';
-import TakeoverCard from '@/components/chat/TakeoverCard';
+import AnswerCard from '@/components/chat/AnswerCard';
 import ToolBlock from '@/components/chat/ToolBlock';
 import Face from '@/components/Face';
 import { linesOf } from '@/lib/activity';
 import { approvalId, chatOf, placeOf } from '@/lib/approval-queue';
 import type { Approval } from '@/lib/approval-queue';
-import { wantsTakeover } from '@/lib/screen';
 import { approvalNote } from '@/lib/teamwork';
 import { shortTime } from '@/lib/time';
 import type { Service } from '@/lib/types';
@@ -70,17 +68,7 @@ export default function ApprovalItem({ approval, services }: Props) {
                         onOpen={() => undefined}
                     />
                 ))}
-                {wantsTakeover(card.questions) ? (
-                    <TakeoverCard nano={nano} card={card} note={note} />
-                ) : (
-                    <ApprovalCard
-                        nano={nano}
-                        card={card}
-                        held={held}
-                        services={services}
-                        note={note}
-                    />
-                )}
+                <AnswerCard nano={nano} card={card} held={held} services={services} note={note} />
             </div>
         </li>
     );

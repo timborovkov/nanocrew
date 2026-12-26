@@ -8,6 +8,8 @@ import NewCard from '@/components/tasks/NewCard';
 import { StatusSign } from '@/components/tasks/signs';
 import type { TaskActions } from '@/components/tasks/TaskMenu';
 import { Button } from '@/components/ui/button';
+import type { NewTask } from '@/lib/new-tasks';
+import { reveal } from '@/lib/reveal';
 import { isOpen, landingPlace, LATEST, STATUSES, statusIn } from '@/lib/tasks';
 import type { TaskCard, TaskColumn, TaskStatus } from '@/lib/tasks';
 import { useCardDrag } from '@/lib/use-card-drag';
@@ -20,6 +22,8 @@ interface Props {
     chosen: TaskStatus;
     /** The one with an empty card at its end. */
     adding: TaskStatus | undefined;
+    /** What was just added and isn't saved yet. */
+    coming: readonly NewTask[];
     actions: TaskActions;
     onChoose: (status: TaskStatus) => void;
     onAdding: (status: TaskStatus | undefined) => void;
@@ -43,7 +47,8 @@ export default function TaskColumns({ columns, chosen, adding, onChoose, ...rest
         <div
             className={cn(
                 '@container flex min-h-0 flex-1 flex-col',
-                held && 'cursor-grabbing select-none **:cursor-grabbing [&_li]:pointer-events-none',
+                // Whatever every part of every card has to take over makes picking one up slow...
+                held && 'cursor-grabbing [&_li]:pointer-events-none',
             )}
         >
             <div role="group" aria-label="Column" className="flex gap-1 px-3 pt-3 @3xl:hidden">
@@ -195,7 +200,7 @@ function Column({ column, isChosen, isFolded, onUnfold, ...rest }: ColumnProps) 
 
 type CardsProps = Omit<ColumnProps, 'isChosen' | 'isFolded' | 'onUnfold'>;
 
-function Cards({ column, held, isOver, isAdding, onGrab, ...rest }: CardsProps) {
+function Cards({ column, held, isOver, isAdding, coming, onGrab, ...rest }: CardsProps) {
     const { status, count, tasks } = column;
     const [isWhole, setWhole] = useState(() => isOpen(status));
     const shown = isWhole ? tasks : tasks.slice(0, LATEST);
@@ -218,6 +223,20 @@ function Cards({ column, held, isOver, isAdding, onGrab, ...rest }: CardsProps) 
         <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-4 @3xl:px-1">
             <ul className="space-y-2">{cards}</ul>
             <div className={cn(cards.length > 0 && 'mt-2')}>
+                {coming
+                    .filter((task) => task.status === status)
+                    .map(({ key, title }) => (
+                        <p
+                            key={key}
+                            dir="auto"
+                            className={cn(
+                                SURFACE,
+                                'mb-2 line-clamp-2 p-3 wrap-anywhere text-muted-foreground',
+                            )}
+                        >
+                            {reveal(title)}
+                        </p>
+                    ))}
                 {isAdding && (
                     <NewCard
                         status={status}

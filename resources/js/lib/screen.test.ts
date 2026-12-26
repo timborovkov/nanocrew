@@ -6,6 +6,8 @@ import {
     fitsClipboard,
     pauseAfter,
     screenAddress,
+    needsHands,
+    wantsLogin,
     wantsTakeover,
 } from '@/lib/screen';
 import type { Question } from '@/lib/types';
@@ -78,4 +80,13 @@ test('only a step that asks for nothing else is a request to take over', () => {
     expect(wantsTakeover([asks('request_takeover')])).toBe(true);
     expect(wantsTakeover([asks('request_takeover'), asks('run_command')])).toBe(false);
     expect(wantsTakeover([])).toBe(false);
+});
+
+test('a login is asked for in a form only when nothing else waits with it', () => {
+    expect(wantsLogin([asks('request_login')])).toBe(true);
+    expect(wantsLogin([asks('request_login'), asks('request_login')])).toBe(false);
+    expect(wantsLogin([asks('request_login'), asks('run_command')])).toBe(false);
+    expect(needsHands([asks('request_login'), asks('request_takeover')])).toBe(true);
+    expect(needsHands([asks('request_login'), asks('run_command')])).toBe(false);
+    expect(needsHands([])).toBe(false);
 });

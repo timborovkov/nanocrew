@@ -1,10 +1,25 @@
 # Let your nanos sign in to websites
 
-Save a login in Settings, under Apps > Keychain, and a nano can sign in with its browser by itself. It never sees the password.
+A nano can sign in with its browser by itself, with a login you save for it. It never sees the password.
 
 Its computer needs [a web browser](computers.md#a-web-browser).
 
-## Save a login
+## Just ask it
+
+Tell a nano to do something on a site. When it needs a login it doesn't have, a card with a form shows in the chat. Enter your username and password there, and the nano signs in and goes on.
+
+- What you enter goes to your keychain, for that nano alone, and never into the chat. Check the site on the card first: it's the only place the login is ever typed.
+- Do you have a login for that site already, which this nano may not use yet? The card offers that one too.
+- The nano signs in without asking once more this time. After that, it's up to **Ask me each time** on the card.
+- **Sign in myself** opens its browser instead, and saves nothing.
+- If a password changed, the nano can ask for a new one. With the same username, it replaces the old one.
+- From Telegram and other chat apps, a link takes you to the card. Never send a password there.
+
+A site that also wants codes from an authenticator app needs a key for them. Add that in Settings, as below.
+
+## Save a login beforehand
+
+In Settings, under Apps > Keychain. That's good for a routine, which may need the login while you're away.
 
 - **Site** is the page you type the password on. Some services have an address of their own for that, such as `accounts.example.com`. The login works there and nowhere else, not even on a site under it.
 - **Key for codes** is for sites with a second step. It's the key a site shows when you set up an authenticator app, as text or as an `otpauth://` address, and not one of the codes. With it, a nano can enter the codes too. Then both steps are in one place, so leave it out for accounts where that matters to you.

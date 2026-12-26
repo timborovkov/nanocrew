@@ -226,6 +226,19 @@ describe('a card that is moved', () => {
 
         expect(later.columns.map(({ tasks }) => tasks.map(({ id }) => id))).toEqual([[7], [8, 4]]);
         expect(statusOf(card(8), waiting)).toBe('done');
+
+        const gone = withMoves(board, [{ id: 7, status: null }]);
+
+        expect(gone.columns[0]?.count).toBe((board.columns[0]?.count ?? 0) - 1);
+        expect(gone.columns.flatMap(({ tasks }) => tasks.map(({ id }) => id))).not.toContain(7);
+        expect(gone.total).toBe(board.total - 1);
+        // They took it back before it was gone...
+        expect(
+            withMoves(board, [
+                { id: 7, status: null },
+                { id: 7, status: 'todo' },
+            ]),
+        ).toBe(board);
         expect(statusOf(card(7, { status: 'done' }), waiting)).toBe('todo');
         expect(statusOf(card(9), waiting)).toBe('todo');
     });

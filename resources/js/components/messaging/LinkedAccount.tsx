@@ -5,10 +5,12 @@ import ConfirmButton from '@/components/ConfirmButton';
 import NanoSelect from '@/components/messaging/NanoSelect';
 import type { Account } from '@/components/messaging/types';
 import SwitchField from '@/components/SwitchField';
-import { ifOffline, inBackground, inTurn } from '@/lib/saves';
+import { ifOffline, inBackground, inTurn, orSay } from '@/lib/saves';
 import type { SharedProps } from '@/lib/types';
 
 interface Props {
+    /** The page's prop that has the account. */
+    prop: string;
     /** Where the account is, such as “in Slack”. */
     where: string;
     /** Where their choices are saved. */
@@ -19,7 +21,7 @@ interface Props {
     account: Account;
 }
 
-export default function LinkedAccount({ where, url, address, bot, account }: Props) {
+export default function LinkedAccount({ prop, where, url, address, bot, account }: Props) {
     const { crew } = usePage<SharedProps>().props;
     const [error, setError] = useState<string>();
 
@@ -28,7 +30,8 @@ export default function LinkedAccount({ where, url, address, bot, account }: Pro
         inTurn((done) =>
             router.patch(url, choice, {
                 ...inBackground,
-                ...ifOffline(setError),
+                ...orSay(setError),
+                optimistic: () => ({ [prop]: { ...account, ...choice } }),
                 onError: (errors) => setError(errors.nano_id),
                 onFinish: done,
             }),

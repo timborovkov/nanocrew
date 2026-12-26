@@ -47,6 +47,23 @@ export function wantsTakeover(asked: Question[]): boolean {
     return asked.length > 0 && asked.every(isTakeover);
 }
 
+/** Whether all it wants is a login, so the card has a form for that. */
+export function wantsLogin(asked: Question[]): boolean {
+    return asked.length === 1 && asked.every(isLoginRequest);
+}
+
+/** Whether there's something to do for its owner, rather than something to allow. */
+export function needsHands(asked: Question[]): boolean {
+    return (
+        asked.length > 0 &&
+        asked.every((question) => isTakeover(question) || isLoginRequest(question))
+    );
+}
+
+export function isLoginRequest({ tool }: Pick<Question, 'tool'>): boolean {
+    return tool === 'request_login';
+}
+
 export function isTakeover({ tool }: Pick<Question, 'tool'>): boolean {
     return tool === 'request_takeover';
 }

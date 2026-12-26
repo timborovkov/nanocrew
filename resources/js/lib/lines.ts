@@ -28,13 +28,15 @@ export function useLines(entries: Entry[], parts: Parts): Lines {
         lines: linesOf(entries, { ...parts, folds, opened, kept }),
         keep: (key) => setKept((keys) => new Set([...keys, key])),
         toggle: (runId, isOpen) => {
-            const others = [...opened].filter((id) => id !== runId);
+            setOpened((ids) => {
+                const others = [...ids].filter((id) => id !== runId);
 
-            setOpened(new Set(isOpen ? others : [...others, runId]));
+                return new Set(isOpen ? others : [...others, runId]);
+            });
 
             // Folding it puts away what someone looked into as well...
             if (isOpen) {
-                setKept(new Set([...kept].filter((key) => !key.startsWith(`${runId}/`))));
+                setKept((keys) => new Set([...keys].filter((key) => !key.startsWith(`${runId}/`))));
             }
         },
     };
