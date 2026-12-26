@@ -1,6 +1,7 @@
 //! What the board of a space shows of its tasks.
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
 
 use laravel::db;
 use laravel::stream::TryStreamExt;
@@ -224,6 +225,56 @@ pub async fn load(space_id: u64, viewer: Viewer, look: &Look) -> laravel::Result
     })
 }
 
+/// The tasks in one column, or all that are open, for a nano. In the order of the board.
+pub async fn pick(space_id: u64, look: &Look, status: Option<TaskStatus>) -> laravel::Result<Vec<Task>> {
+    let columns = TaskStatus::ALL
+        .into_iter()
+        .filter(|column| status.map_or(column.is_open(), |status| *column == status));
+    let mut tasks = Task::query()
+        .filter(Task::space_id.eq(space_id))
+        .filter(Task::deleted_at.is_null())
+        .filter(Task::status.is_in(columns));
+
+    tasks = match look.who {
+        Some(Who::Doer(Doer::Person(id))) => tasks.filter(Task::doer_id.eq(id)),
+        Some(Who::Doer(Doer::Nano(id))) => tasks.filter(Task::doer_nano_id.eq(id)),
+        Some(Who::Nobody) => tasks
+            .filter(Task::doer_id.is_null())
+            .filter(Task::doer_nano_id.is_null())
+            .filter(Task::doer_name.is_null()),
+        None => tasks,
+    };
+
+    let mut tasks = tasks.get().await?;
+
+    if !look.find.trim().is_empty() {
+        let ids: HashSet<u64> = matching(space_id, look.find.trim()).await?.into_iter().collect();
+        tasks.retain(|task| ids.contains(&task.id));
+    }
+
+    let place = |status: TaskStatus| TaskStatus::ALL.iter().position(|column| *column == status);
+    tasks.sort_by_key(|task| {
+        let finished = (!task.status.is_open()).then_some(Reverse(task.moved_at));
+        let urgency = match task.priority {
+            TaskPriority::Urgent => 0,
+            TaskPriority::High => 1,
+            TaskPriority::Normal => 2,
+            TaskPriority::Low => 3,
+        };
+
+        (
+            place(task.status),
+            finished,
+            urgency,
+            task.due_on.is_none(),
+            task.due_on,
+            task.id,
+        )
+    });
+
+    Ok(tasks)
+}
+
 /// The tasks that have every word of a search in their title or description, or this number. SQLite only
 /// knows upper and lower case of plain letters, so this looks at each of them itself.
 async fn matching(space_id: u64, find: &str) -> laravel::Result<Vec<u64>> {
@@ -367,7 +418,8 @@ pub async fn detail(space_id: u64, viewer: Viewer, number: u32) -> laravel::Resu
     }))
 }
 
-async fn find(space_id: u64, number: u32) -> laravel::Result<Option<Task>> {
+/// The task with this number, unless it was deleted.
+pub async fn find(space_id: u64, number: u32) -> laravel::Result<Option<Task>> {
     Task::query()
         .filter(Task::space_id.eq(space_id))
         .filter(Task::number.eq(number))
@@ -470,8 +522,8 @@ pub async fn last_move(space_id: u64, person: Person) -> laravel::Result<Option<
 /// Someone who can be named to do a task.
 #[derive(Debug, Serialize, db::FromRow)]
 pub struct Someone {
-    id: u64,
-    name: String,
+    pub id: u64,
+    pub name: String,
 }
 
 /// Everyone in a space, the longest there first.

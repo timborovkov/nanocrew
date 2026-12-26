@@ -457,6 +457,23 @@ describe('describeTool', () => {
         expect(saved.input).toContain('X1');
     });
 
+    test('says which task it adds, moves or writes about', () => {
+        const added = describeTool(use('add_task', { title: 'Order\u202E', doer: 'nano-3' }));
+        expect(added.title).toBe('Add a task: Order⟨U+202E⟩');
+        expect(added.input).toContain('nano-3');
+
+        const task = { task: 3, current_title: 'Order\u202E', version: 2 };
+        const moved = describeTool(use('change_task', { ...task, status: 'review', note: 'Sent' }));
+        expect(moved.title).toBe('Move task 3 “Order⟨U+202E⟩” to Review');
+        expect(moved.input).toContain('Sent');
+        expect(describeTool(use('change_task', { ...task, priority: 'high' })).title).toBe(
+            'Change task 3 “Order⟨U+202E⟩”',
+        );
+        expect(describeTool(use('comment_on_task', { ...task, text: 'Hi' })).title).toBe(
+            'Comment on task 3 “Order⟨U+202E⟩”',
+        );
+    });
+
     test('says in words what a call would do to a list, while it waits', () => {
         const list = {
             title: 'Delete 2 records from “Tea\u202E”',
@@ -563,6 +580,11 @@ describe('describeTool', () => {
             'make_list',
             'read_records',
             'save_records',
+            'list_tasks',
+            'look_at_task',
+            'add_task',
+            'change_task',
+            'comment_on_task',
             'web_search',
             'fetch_page',
             'mystery',

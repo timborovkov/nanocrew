@@ -115,6 +115,11 @@ const TOOLS: Record<string, string> = {
     read_records: 'Read lists',
     save_records: 'Add to lists and change what’s in them',
     delete_records: 'Delete from lists',
+    list_tasks: 'Look at the board of tasks',
+    look_at_task: 'Read tasks',
+    add_task: 'Add tasks to the board',
+    change_task: 'Change and move tasks',
+    comment_on_task: 'Comment on tasks',
     use_skill: 'Load skills',
     save_skill: 'Save skills',
     change_skill: 'Change skills',
@@ -202,6 +207,10 @@ export function ruleScope({ kind, value, effect }: RuleTarget & Pick<Rule, 'effe
         case 'save_records':
         case 'delete_records':
             return 'Every nano can do this in any list of its space without asking, however many records it changes and even after reading something from outside.';
+        case 'add_task':
+        case 'change_task':
+        case 'comment_on_task':
+            return 'Every nano can do this with any task on the board of its space without asking, even after reading something from outside.';
         case 'web_search':
             return 'Every nano can search for anything without asking, also when the words look private.';
         default:
@@ -295,6 +304,9 @@ const QUESTIONS: Record<string, string> = {
     change_list: 'Change this list?',
     save_records: 'Save this to a list?',
     delete_records: 'Delete this from a list?',
+    add_task: 'Add this task?',
+    change_task: 'Change this task?',
+    comment_on_task: 'Write this comment?',
     save_skill: 'Save this skill?',
     change_skill: 'Change this skill?',
     create_nano: 'Make this nano?',

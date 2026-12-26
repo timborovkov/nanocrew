@@ -797,6 +797,9 @@ fn why_now(standing: &Standing, call: &PendingApproval) -> Option<String> {
 
     (is_many && !standing.outside).then(|| match standing.changed {
         0 => "It would change many records at once.".to_owned(),
+        changed if call.tool == "change_task" => {
+            format!("It already changed {changed} things for this, and the old description would be gone.")
+        }
         changed => format!("It already changed or deleted {changed} records for this."),
     })
 }

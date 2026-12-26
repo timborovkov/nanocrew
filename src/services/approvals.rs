@@ -27,9 +27,9 @@ pub enum Reach {
     Acts,
     /// It reaches the web address in this argument.
     Visits(&'static str),
-    /// It changes a list. Everyone sees what's in one, a deleted record comes back, and each record says
-    /// itself whether a stranger may have shaped it, so nothing passes for the owner's words later. Many
-    /// changes at once are another matter, see `CHANGED_FREELY`.
+    /// It changes a list or the board of tasks. Everyone sees what's in there, a deleted record comes back,
+    /// and each record or task says itself whether a stranger may have shaped it, so nothing passes for the
+    /// owner's words later. Many changes at once are another matter, see `CHANGED_FREELY`.
     Keeps,
     /// It looks something up with the words in this argument, which leave for a search service.
     Searches(&'static str),
@@ -56,7 +56,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 79] = [
+const TOOLS: [&str; 84] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -124,6 +124,11 @@ const TOOLS: [&str; 79] = [
     "read_records",
     "save_records",
     "delete_records",
+    "list_tasks",
+    "look_at_task",
+    "add_task",
+    "change_task",
+    "comment_on_task",
     "use_skill",
     "save_skill",
     "change_skill",
@@ -149,13 +154,15 @@ pub struct ListedTool {
 /// What a changed one said before is gone for good.
 const CHANGED_FREELY: u64 = 50;
 
-/// How many records that are there already a call would change or delete.
+/// How many records that are there already a call would change or delete. A task counts if its description is
+/// replaced, because the old one is gone then too.
 pub fn records_changed(tool: &str, arguments: &Value) -> u64 {
     let records = arguments["records"].as_array().map_or(&[][..], Vec::as_slice);
 
     match tool {
         "delete_records" => records.len() as u64,
         "save_records" => records.iter().filter(|record| !record["id"].is_null()).count() as u64,
+        "change_task" => u64::from(!arguments["description"].is_null()),
         _ => 0,
     }
 }
@@ -209,6 +216,9 @@ impl Declared {
             // The ones that show records tell the gate too, for each record...
             "list_lists" | "read_records" => Self::LOOKS,
             "make_list" | "change_list" | "save_records" | "delete_records" => Self::new(Reach::Keeps, false),
+            // The same goes for tasks, and a change of one starts nothing...
+            "list_tasks" | "look_at_task" => Self::LOOKS,
+            "add_task" | "change_task" | "comment_on_task" => Self::new(Reach::Keeps, false),
             // It only shows its owner a card, about an app from our own list...
             "offer_app" => Self::LOOKS,
             // Subagents only get tools that need no yes, and what shows their words hands on their mark...
@@ -598,7 +608,8 @@ impl Standing {
     /// With it, only for deleting: nobody would see what a stranger had written over the other records, and
     /// an old value can't come back.
     pub fn yes_can_cover(&self, tool: &str, arguments: &Value, outside: bool) -> bool {
-        records_changed(tool, arguments) > 0
+        matches!(tool, "save_records" | "delete_records")
+            && records_changed(tool, arguments) > 0
             && (!outside || tool == "delete_records")
             && self.mode != ApprovalMode::Never
             && !self.has(RuleKind::Tool, tool, Effect::Ask)
