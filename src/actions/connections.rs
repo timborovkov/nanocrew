@@ -45,6 +45,8 @@ pub struct ServerCard {
     tools: usize,
     /// How many tools are new or changed.
     to_review: usize,
+    /// What Composio calls the app, if it goes through there.
+    managed_app: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -89,8 +91,8 @@ pub struct Label {
     id: u64,
     slug: String,
     name: String,
-    /// The app from our list that it is, if it is one.
-    app: Option<&'static str>,
+    /// The app from our list that it is, or what Composio calls it if it goes through there.
+    pub app: Option<String>,
     needs_sign_in: bool,
     /// The tools its owner hasn't looked at since they appeared or changed, as models call them.
     to_review: HashMap<String, Review>,
@@ -133,6 +135,7 @@ pub async fn card(server: McpServer) -> laravel::Result<ServerCard> {
             .iter()
             .filter(|tool| tool.is_usable() && tool.review() != Review::Seen)
             .count(),
+        managed_app: managed_apps::app_of(&server),
         id: server.id,
         kind: server.kind,
         description_address: server.description_address,
@@ -265,7 +268,9 @@ pub async fn labels(person: impl Into<Person>) -> laravel::Result<Vec<Label>> {
                 .map(|tool| (schemas::model_name(&server.slug, &tool.name), tool.review()))
                 .collect(),
             id: server.id,
-            app: apps::at(&server.address).map(|app| app.id),
+            app: apps::at(&server.address)
+                .map(|app| app.id.to_owned())
+                .or_else(|| managed_apps::app_of(&server)),
             slug: server.slug,
             name: server.name,
             needs_sign_in: server.needs_sign_in,
