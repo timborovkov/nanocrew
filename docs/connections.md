@@ -4,6 +4,12 @@ In Settings, under Apps, pick an app and sign in. Your nanos can then use it. Ch
 
 Your sign-in is yours. Nobody else can use it or see it, also not in a shared space. But everyone in the space reads what a nano writes there from what it found.
 
+## Several accounts of one app
+
+You can connect the same app more than once, such as Sentry for work and for yourself. Pick it again under Apps, where it says “Add another account”. Each has a sign-in of its own and its own choice of nanos. Give each a name that tells them apart: your nanos go by it too.
+
+If the app signs you in to the same account again, sign out on its page first, and then connect it.
+
 ## A one-time set-up
 
 Google Calendar, Gmail, Google Drive, Slack, HubSpot and Asana only let in apps that someone registered with them. So Nanocrew needs an app of your own there. You register it once, and then it's a click and a sign-in like everywhere else. One app at Google works for Calendar, Gmail and Drive.

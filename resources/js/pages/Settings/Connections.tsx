@@ -72,7 +72,12 @@ export default function Connections(props: Props) {
             </p>
             {typeof problem === 'string' && <Problem text={problem} className="mb-4" />}
             {managed ? (
-                <ManagedForm pick={managed} access={access} onClose={close} />
+                <ManagedForm
+                    pick={managed}
+                    access={access}
+                    servers={props.servers}
+                    onClose={close}
+                />
             ) : adding ? (
                 <ServerForm
                     preset={adding}
@@ -80,6 +85,7 @@ export default function Connections(props: Props) {
                     isAlone={isAlone}
                     redirectAddress={props.redirectAddress}
                     access={access}
+                    servers={props.servers}
                     onManaged={sameThere && (() => setManaged(sameThere))}
                     onClose={close}
                 />

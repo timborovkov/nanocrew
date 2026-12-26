@@ -67,7 +67,8 @@ pub async fn offer_app(
                 ),
             }),
             Standing::Ready { name, slug } => json!({
-                "note": format!("{name} is connected already. Its tools start with {slug}__."),
+                "note": format!("{name} is connected already. Its tools start with {slug}__. If your owner wants another \
+                                 account of it, they can add one in Settings, under Apps."),
             }),
         },
     )
