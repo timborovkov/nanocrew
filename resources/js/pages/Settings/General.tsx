@@ -1,13 +1,13 @@
 import { Head } from '@inertiajs/react';
-import { useId } from 'react';
 import { MonitorIcon, MoonIcon, SunIcon } from 'lucide-react';
 
+import Intro from '@/components/settings/Intro';
+import Setting from '@/components/settings/Setting';
 import InstallGuide from '@/components/install/InstallGuide';
 import Notifications from '@/components/settings/Notifications';
 import type { NotificationsProps } from '@/components/settings/Notifications';
 import Timezone from '@/components/settings/Timezone';
-import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
+import SwitchField from '@/components/SwitchField';
 import { useFolding } from '@/lib/folding';
 import { INSTALLED } from '@/lib/install';
 import { reportLink } from '@/lib/report';
@@ -28,30 +28,24 @@ export default function General({ version, ...notifications }: Props) {
     const [theme, setTheme] = useTheme();
 
     return (
-        <div className="space-y-8">
+        <>
             <Head title="General" />
+            <Intro>How Nanocrew looks, and how it reaches you.</Intro>
             <Theme theme={theme} onChange={setTheme} />
             <Folding />
             <Timezone />
             <Notifications {...notifications} />
-            <section aria-labelledby="install">
-                <h2 id="install" className="mb-1 text-heading3 font-medium">
-                    Install the app
-                </h2>
-                <p className="mb-4 text-body text-muted-foreground">{INSTALLED}</p>
+            <Setting id="install" title="Install the app" about={INSTALLED}>
                 <InstallGuide />
-            </section>
+            </Setting>
             <Report version={version} />
-        </div>
+        </>
     );
 }
 
 function Report({ version }: { version: string }) {
     return (
-        <section aria-labelledby="report">
-            <h2 id="report" className="mb-1 text-heading3 font-medium">
-                Something’s wrong?
-            </h2>
+        <Setting id="report" title="Something’s wrong?">
             <p className="text-body text-muted-foreground">
                 <a
                     href={reportLink(version)}
@@ -63,33 +57,22 @@ function Report({ version }: { version: string }) {
                 </a>{' '}
                 on GitHub, where everyone can read it. This is Nanocrew {version}.
             </p>
-        </section>
+        </Setting>
     );
 }
 
 function Folding() {
-    const id = useId();
     const [folds, setFolds] = useFolding();
 
     return (
-        <section>
-            <h2 className="mb-3 text-heading3 font-medium">Chats</h2>
-            <div className="flex items-start justify-between gap-4">
-                <div className="space-y-1">
-                    <Label htmlFor={id}>Fold what a nano did</Label>
-                    <p id={`${id}-more`} className="text-body text-muted-foreground">
-                        Shows one line for all its steps. What failed or needs you always shows.
-                        Saved in this browser.
-                    </p>
-                </div>
-                <Switch
-                    id={id}
-                    aria-describedby={`${id}-more`}
-                    checked={folds}
-                    onCheckedChange={setFolds}
-                />
-            </div>
-        </section>
+        <Setting id="chats" title="Chats" about="Saved in this browser.">
+            <SwitchField
+                label="Fold what a nano did"
+                hint="Shows one line for all its steps. What failed or needs you always shows."
+                checked={folds}
+                onChange={setFolds}
+            />
+        </Setting>
     );
 }
 
@@ -100,10 +83,8 @@ interface ThemeProps {
 
 function Theme({ theme, onChange }: ThemeProps) {
     return (
-        <fieldset>
-            <legend className="mb-1 text-heading3 font-medium">Theme</legend>
-            <p className="mb-4 text-body text-muted-foreground">Saved in this browser.</p>
-            <div className="grid grid-cols-3 gap-3">
+        <Setting id="theme" title="Theme" about="Saved in this browser.">
+            <div role="radiogroup" aria-labelledby="theme" className="grid grid-cols-3 gap-3">
                 {THEMES.map((option) => {
                     const { label, Icon } = LOOKS[option];
 
@@ -125,6 +106,6 @@ function Theme({ theme, onChange }: ThemeProps) {
                     );
                 })}
             </div>
-        </fieldset>
+        </Setting>
     );
 }

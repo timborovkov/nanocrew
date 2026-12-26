@@ -1,6 +1,8 @@
 import { useState } from 'react';
 
 import AppButton from '@/components/connections/AppButton';
+import { appGrid } from '@/components/connections/app-grid';
+import ComposioCard from '@/components/connections/ComposioCard';
 import OtherWays from '@/components/connections/OtherWays';
 import { Input } from '@/components/ui/input';
 import { appsFor, isConnected, presetOf } from '@/lib/connections';
@@ -14,11 +16,9 @@ interface Props {
     servers: Server[];
     registrars: Registrar[];
     found?: Found;
-    /** Whether Composio's card is above, so it has to be clear what these are. */
-    besideComposio: boolean;
     onPick: (preset: Preset) => void;
-    /** Opens Composio's apps with what to look for there, if this person can use them. */
-    onComposio?: (words: string) => void;
+    /** For whoever can use Composio or turn it on. It opens with what to look for there. */
+    composio?: { on: boolean; onOpen: (words: string) => void };
 }
 
 /** What the category is called whose apps reach many services. */
@@ -26,39 +26,44 @@ const ROUTERS = 'Data from many services';
 
 /** The services someone can connect, to pick one from. */
 export default function AppList({ apps, servers, registrars, ...props }: Props) {
-    const { found, besideComposio, onPick, onComposio } = props;
+    const { found, onPick, composio } = props;
     const [search, setSearch] = useState('');
     const groups = appsFor(apps, search, registrars);
 
     return (
         <section aria-labelledby="apps">
-            <h3 id="apps" className="text-body-lg font-medium">
-                {besideComposio ? 'Or connect an app directly' : 'Add an app'}
-            </h3>
-            <p className="mb-3 text-body-sm text-muted-foreground">
-                {besideComposio
-                    ? 'Without Composio in between. There are fewer of these, and some need a set-up first.'
-                    : 'Pick one and sign in. Some need a set-up first.'}
-            </p>
-            <Input
-                type="search"
-                aria-label="Search apps"
-                placeholder="Search apps"
-                value={search}
-                className="mb-6"
-                onChange={(event) => setSearch(event.target.value)}
-            />
+            <div className="mb-4 flex flex-col gap-3 @2xl/settings:flex-row @2xl/settings:items-end @2xl/settings:justify-between">
+                <div>
+                    <h2 id="apps" className="text-heading3 font-medium">
+                        Add an app
+                    </h2>
+                    <p className="text-body-sm text-muted-foreground">
+                        Pick one and sign in. Some need a set-up first.
+                    </p>
+                </div>
+                <Input
+                    type="search"
+                    aria-label="Search apps"
+                    placeholder="Search apps"
+                    value={search}
+                    className="@2xl/settings:w-72"
+                    onChange={(event) => setSearch(event.target.value)}
+                />
+            </div>
+            {composio && <ComposioCard on={composio.on} onOpen={() => composio.onOpen(search)} />}
             <p role="status" className="text-body text-muted-foreground not-empty:mb-6">
                 {groups.length === 0 && 'No app here goes by that.'}
             </p>
             {groups.map(([category, group]) => (
-                <section key={category} aria-label={category} className="mb-6">
-                    <h4 className="mb-2 text-body-sm text-muted-foreground">
-                        {category}
-                        {category === ROUTERS &&
-                            '. The company behind each is in between, and sees what your nanos send and get.'}
-                    </h4>
-                    <ul className="grid gap-2 sm:grid-cols-2">
+                <section key={category} aria-label={category} className="mb-8">
+                    <h3 className="mb-2 text-body font-medium">{category}</h3>
+                    {category === ROUTERS && (
+                        <p className="-mt-1.5 mb-2 text-body-sm text-muted-foreground">
+                            The company behind each is in between, and sees what your nanos send and
+                            get.
+                        </p>
+                    )}
+                    <ul className={appGrid}>
                         {group.map((app) => (
                             <li key={app.id}>
                                 <AppButton
@@ -76,7 +81,7 @@ export default function AppList({ apps, servers, registrars, ...props }: Props) 
                 search={search}
                 found={found}
                 onPick={onPick}
-                onComposio={onComposio && (() => onComposio(search))}
+                onComposio={composio?.on ? () => composio.onOpen(search) : undefined}
             />
         </section>
     );

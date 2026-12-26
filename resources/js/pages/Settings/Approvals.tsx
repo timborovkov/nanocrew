@@ -3,6 +3,8 @@ import { Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
+import Intro from '@/components/settings/Intro';
+import Setting from '@/components/settings/Setting';
 import Choice from '@/components/Choice';
 import Field from '@/components/Field';
 import ModelPicker from '@/components/models/ModelPicker';
@@ -43,16 +45,15 @@ export default function Approvals({
     approvalTools,
 }: Props) {
     return (
-        <div className="space-y-8">
+        <>
             <Head title="Approvals" />
+            <Intro>What nanos may do by themselves, and what they ask you first.</Intro>
             <ModeChoice mode={accountApprovalMode} />
-            <section aria-labelledby="checking-model">
-                <h2 id="checking-model" className="mb-1 text-heading3 font-medium">
-                    Checking model
-                </h2>
-                <p className="mb-2 text-body text-muted-foreground">
-                    Checks actions on Auto, so you aren’t asked about each. Without one, you are.
-                </p>
+            <Setting
+                id="checking-model"
+                title="Checking model"
+                about="Checks actions on Auto, so you aren’t asked about each. Without one, you are."
+            >
                 <details className="mb-4 text-body-sm text-muted-foreground">
                     <summary className="w-fit cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
                         What’s sent to it, also if it’s from another provider
@@ -75,19 +76,21 @@ export default function Approvals({
                     fallback="None"
                     server={approvalModel.server}
                 />
-            </section>
-            <section aria-labelledby="rules">
-                <h2 id="rules" className="mb-1 text-heading3 font-medium">
-                    Rules
-                </h2>
-                <p className="mb-4 text-body text-muted-foreground">
-                    These count for all your nanos. A block wins in every mode. Tools of connected
-                    services have their rules in{' '}
-                    <Link href="/settings/connections" className="text-link hover:underline">
-                        Apps
-                    </Link>
-                    .
-                </p>
+            </Setting>
+            <Setting
+                id="rules"
+                title="Rules"
+                about={
+                    <>
+                        These count for all your nanos. A block wins in every mode. Tools of
+                        connected services have their rules in{' '}
+                        <Link href="/settings/connections" className="text-link hover:underline">
+                            Apps
+                        </Link>
+                        .
+                    </>
+                }
+            >
                 {approvalRules.length > 0 && (
                     <ul className="mb-4 space-y-3">
                         {approvalRules.map((rule) => (
@@ -108,8 +111,8 @@ export default function Approvals({
                             ),
                     )}
                 />
-            </section>
-        </div>
+            </Setting>
+        </>
     );
 }
 
@@ -138,12 +141,12 @@ function ModeChoice({ mode }: { mode: ApprovalMode }) {
     }
 
     return (
-        <fieldset>
-            <legend className="mb-1 text-heading3 font-medium">When nanos ask</legend>
-            <p className="mb-4 text-body text-muted-foreground">
-                A nano can have its own choice, in its profile.
-            </p>
-            <div className="space-y-2">
+        <Setting
+            id="mode"
+            title="When nanos ask"
+            about="A nano can have its own choice, in its profile."
+        >
+            <div role="radiogroup" aria-labelledby="mode" className="space-y-2">
                 {MODE_IDS.map((option) => (
                     <label
                         key={option}
@@ -165,7 +168,7 @@ function ModeChoice({ mode }: { mode: ApprovalMode }) {
                     </label>
                 ))}
             </div>
-        </fieldset>
+        </Setting>
     );
 }
 

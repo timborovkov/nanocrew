@@ -354,9 +354,9 @@ async fn write_down(
     let choice = saved(user.id).await?;
     let Some(listener) = model_for(Part::Listen, user, choice.as_ref()).await? else {
         let reason = if choice.as_ref().and_then(|choice| gone(Part::Listen, choice)).is_some() {
-            "The model you picked for dictation is gone. Pick another one in Settings, under Models > Voice."
+            "The model you picked for dictation is gone. Pick another one in Settings, under Voice."
         } else {
-            "Nothing you connected can listen. Choose something in Settings, under Models > Voice."
+            "Nothing you connected can listen. Choose something in Settings, under Voice."
         };
 
         return Ok(Err(Unheard::NotSetUp(reason.to_owned())));

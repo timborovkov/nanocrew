@@ -5,20 +5,17 @@ import {
     ArrowUpIcon,
     BotIcon,
     ChevronRightIcon,
-    CircleCheckBigIcon,
     ImportIcon,
     PinIcon,
     PinOffIcon,
-    PlugIcon,
     PlusIcon,
     SearchIcon,
-    SquareKanbanIcon,
     UsersIcon,
 } from 'lucide-react';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent, ReactNode, RefObject } from 'react';
 
-import AccountMenu from '@/components/AccountMenu';
+import Dock from '@/components/Dock';
 import Face from '@/components/Face';
 import GroupFace from '@/components/groups/GroupFace';
 import { Mark } from '@/components/Logo';
@@ -47,9 +44,6 @@ import { cn } from '@/lib/utils';
 
 const iconLink = cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'text-muted-foreground');
 
-const place =
-    'flex items-center gap-2 rounded-lg px-3 py-2 text-body outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-sidebar-accent max-md:px-2 pointer-coarse:min-h-10';
-
 interface Props {
     /** Where someone is, or already on their way to. */
     path: string;
@@ -59,7 +53,6 @@ interface Props {
 export default function Sidebar({ path, className }: Props) {
     const { props } = usePage<SharedProps>();
     const isFolded = useSidebarFolded();
-    const nanoId = path.match(/^\/nanos\/(\d+)$/)?.[1];
 
     return (
         <nav
@@ -101,40 +94,10 @@ export default function Sidebar({ path, className }: Props) {
                 {/* On a phone it's the title, beside the logo... */}
                 <SpaceMenu />
             </header>
-            {/* Side by side on a phone, so the list begins higher up... */}
-            <div className="mx-2 mb-1 shrink-0 max-md:mx-3 max-md:flex max-md:flex-wrap max-md:justify-between">
-                <Link
-                    href={`/spaces/${props.space.id}/tasks`}
-                    aria-current={path === `/spaces/${props.space.id}/tasks` ? 'page' : undefined}
-                    className={place}
-                >
-                    <SquareKanbanIcon className="size-4 text-muted-foreground" /> Tasks
-                </Link>
-                <Link
-                    href="/approvals"
-                    aria-current={path === '/approvals' ? 'page' : undefined}
-                    className={place}
-                >
-                    <CircleCheckBigIcon className="size-4 text-muted-foreground" /> Approvals
-                    {props.toApprove > 0 && (
-                        <span className="ml-auto font-medium tabular-nums">
-                            {props.toApprove}
-                            <span className="sr-only"> waiting for you</span>
-                        </span>
-                    )}
-                </Link>
-                <Link
-                    // From a nano's own page, what they connect starts out as only for that one...
-                    href={`/settings/connections${nanoId ? `?nano=${nanoId}` : ''}`}
-                    className={place}
-                >
-                    <PlugIcon className="size-4 text-muted-foreground" /> Connect apps
-                </Link>
-            </div>
             {/* A search is only for the space it was typed in... */}
             <Chats key={props.space.id} path={path} />
             <SetupList />
-            <AccountMenu />
+            <Dock path={path} />
         </nav>
     );
 }

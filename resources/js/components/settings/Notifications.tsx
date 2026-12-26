@@ -1,6 +1,7 @@
 import { Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 
+import Setting from '@/components/settings/Setting';
 import SwitchField from '@/components/SwitchField';
 import { Button } from '@/components/ui/button';
 import { unsubscribe } from '@/lib/push';
@@ -58,19 +59,21 @@ function Devices({ pushKey, pushDevices, thisDevice }: NotificationsProps) {
     }
 
     return (
-        <section aria-labelledby="notifications">
-            <h2 id="notifications" className="mb-1 text-heading3 font-medium">
-                Notifications
-            </h2>
-            <p className="mb-4 text-body text-muted-foreground">
-                Hear when a nano needs an answer, finishes something that took a minute or more, or
-                a routine reports. Each nano’s profile says how much you hear from it. For Telegram,
-                look in{' '}
-                <Link href="/settings/messaging" className="text-link hover:underline">
-                    Messaging
-                </Link>
-                .
-            </p>
+        <Setting
+            id="notifications"
+            title="Notifications"
+            about={
+                <>
+                    Hear when a nano needs an answer, finishes something that took a minute or more,
+                    or a routine reports. Each nano’s profile says how much you hear from it. For
+                    Telegram, look in{' '}
+                    <Link href="/settings/messaging" className="text-link hover:underline">
+                        Messaging
+                    </Link>
+                    .
+                </>
+            }
+        >
             {pushDevices.length > 0 && (
                 <ul className="mb-4 divide-y rounded-xl border">
                     {pushDevices.map(({ id, device }) => (
@@ -106,7 +109,7 @@ function Devices({ pushKey, pushDevices, thisDevice }: NotificationsProps) {
                     {error}
                 </p>
             )}
-        </section>
+        </Setting>
     );
 }
 
@@ -125,10 +128,7 @@ function Privacy({ isPrivate }: { isPrivate: boolean }) {
     }
 
     return (
-        <section aria-labelledby="privacy">
-            <h2 id="privacy" className="mb-3 text-heading3 font-medium">
-                On a locked screen
-            </h2>
+        <Setting id="privacy" title="On a locked screen">
             <SwitchField
                 label="Show names and messages"
                 hint="Off, a notification only says that a nano needs you or is done. On, anyone who sees your screen can read who it is and what it says. This also counts for notifications in your chat apps and email."
@@ -136,6 +136,6 @@ function Privacy({ isPrivate }: { isPrivate: boolean }) {
                 checked={!isPrivate}
                 onChange={save}
             />
-        </section>
+        </Setting>
     );
 }

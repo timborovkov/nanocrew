@@ -1,6 +1,7 @@
 import { router, useHttp, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
+import Setting from '@/components/settings/Setting';
 import CopyButton from '@/components/chat/CopyButton';
 import ConfirmButton from '@/components/ConfirmButton';
 import Field from '@/components/Field';
@@ -26,16 +27,17 @@ export default function CallNano({ number, phone }: { number: string; phone: Pho
     const [isChanging, setIsChanging] = useState(false);
 
     return (
-        <section aria-labelledby="call-nano" className="mb-8 space-y-4">
-            <div>
-                <h2 id="call-nano" className="mb-1 text-heading3 font-medium">
-                    Call your nano
-                </h2>
-                <p className="text-body text-muted-foreground">
+        <Setting
+            id="call-nano"
+            title="Call your nano"
+            about={
+                <>
                     Call <PhoneLink number={number} /> from your phone, type in your code, and talk.
                     What you ask for lands in the chat, and the answer is spoken.
-                </p>
-            </div>
+                </>
+            }
+            className="space-y-4"
+        >
             {code && phone && <Code code={code} />}
             {phone && !isChanging ? (
                 <LinkedPhone phone={phone} onChange={() => setIsChanging(true)} />
@@ -54,7 +56,7 @@ export default function CallNano({ number, phone }: { number: string; phone: Pho
                 the voice. You pay OpenRouter by the minute. Whatever your nano does because of a
                 call is always checked, because phone lines aren’t safe.
             </p>
-        </section>
+        </Setting>
     );
 }
 

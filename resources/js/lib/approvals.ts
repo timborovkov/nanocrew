@@ -230,7 +230,7 @@ export function offered(offer: Offer, services: Service[]): { name: string; scop
 
         return {
             name: `sign in on ${name}`,
-            scope: `Every nano that may use this login signs in on ${name} without asking. You can undo this in Settings, under Apps > Keychain.`,
+            scope: `Every nano that may use this login signs in on ${name} without asking. You can undo this in Settings, under Keychain.`,
         };
     }
 
