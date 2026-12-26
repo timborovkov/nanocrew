@@ -85,6 +85,7 @@ const ICONS: Record<string, LucideIcon> = {
     upload_file: GlobeIcon,
     list_logins: KeyRoundIcon,
     sign_in: KeyRoundIcon,
+    request_login: KeyRoundIcon,
     use_tab: GlobeIcon,
     take_screenshot: CameraIcon,
     request_takeover: HandIcon,

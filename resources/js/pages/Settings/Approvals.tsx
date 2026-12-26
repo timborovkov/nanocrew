@@ -17,6 +17,7 @@ import {
 } from '@/components/ui/select';
 import { MODE_IDS, MODES, ruleName, ruleScope, ruleSite, toolName } from '@/lib/approvals';
 import { inBackground, inTurn } from '@/lib/saves';
+import { orToast } from '@/lib/toasts';
 import type { ApprovalMode, MainModel, Rule } from '@/lib/types';
 
 const RULES_URL = '/settings/approval-rules';
@@ -128,6 +129,7 @@ function ModeChoice({ mode }: { mode: ApprovalMode }) {
                 { mode: next },
                 {
                     ...inBackground,
+                    ...orToast,
                     onFinish: () => {
                         setPicked(null);
                         done();
@@ -185,7 +187,20 @@ function RuleRow({ rule, canAllow }: { rule: Rule; canAllow: boolean }) {
                 canAllow={canAllow}
                 onChange={(effect) =>
                     inTurn((done) =>
-                        router.patch(url, { effect }, { ...inBackground, onFinish: done }),
+                        router.patch(
+                            url,
+                            { effect },
+                            {
+                                ...inBackground,
+                                ...orToast,
+                                optimistic: (props) => ({
+                                    approvalRules: (props.approvalRules as Rule[]).map((one) =>
+                                        one.id === rule.id ? { ...one, effect } : one,
+                                    ),
+                                }),
+                                onFinish: done,
+                            },
+                        ),
                     )
                 }
             />
@@ -193,7 +208,20 @@ function RuleRow({ rule, canAllow }: { rule: Rule; canAllow: boolean }) {
                 variant="destructive-ghost"
                 size="icon"
                 aria-label={`Remove the rule for ${name}`}
-                onClick={() => router.delete(url, inBackground)}
+                onClick={() =>
+                    inTurn((done) =>
+                        router.delete(url, {
+                            ...inBackground,
+                            ...orToast,
+                            optimistic: (props) => ({
+                                approvalRules: (props.approvalRules as Rule[]).filter(
+                                    ({ id }) => id !== rule.id,
+                                ),
+                            }),
+                            onFinish: done,
+                        }),
+                    )
+                }
             >
                 <Trash2Icon />
             </Button>

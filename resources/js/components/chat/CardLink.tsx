@@ -4,7 +4,7 @@ import type { RefObject } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { cardId, jumpTo } from '@/lib/jump';
-import { wantsTakeover } from '@/lib/screen';
+import { wantsLogin, wantsTakeover } from '@/lib/screen';
 import type { Card } from '@/lib/types';
 
 interface Props {
@@ -23,7 +23,9 @@ export default function CardLink({ card, count, scroller }: Props) {
             ? `${count} things wait for you`
             : wantsTakeover(card.questions)
               ? 'It needs you in its browser'
-              : 'Something waits for your OK';
+              : wantsLogin(card.questions)
+                ? 'It needs a login from you'
+                : 'Something waits for your OK';
     const [isAway, setIsAway] = useState(false);
 
     useEffect(() => {

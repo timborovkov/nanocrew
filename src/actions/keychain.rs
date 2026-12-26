@@ -4,7 +4,7 @@
 use laravel::crypt::{decrypt_string, encrypt_string};
 use laravel::db;
 use laravel::http::client::reqwest::Url;
-use laravel::model::create;
+use laravel::model::{create, update};
 use serde::Serialize;
 
 use crate::actions::devices::Login;
@@ -62,12 +62,7 @@ pub struct Secrets {
 }
 
 pub async fn cards(person: impl Into<Person>) -> laravel::Result<Vec<LoginCard>> {
-    let logins = SavedLogin::query()
-        .with(SavedLogin::nanos)
-        .filter(SavedLogin::user_id.eq(person.into().id()))
-        .order_by(SavedLogin::id.asc())
-        .get()
-        .await?;
+    let logins = of(person.into()).await?;
 
     Ok(logins
         .into_iter()
@@ -118,12 +113,7 @@ pub async fn add(
 
     session
         .transaction(async || {
-            if SavedLogin::query()
-                .filter(SavedLogin::user_id.eq(user_id))
-                .count()
-                .await?
-                >= MAX_LOGINS
-            {
+            if is_full(user_id).await? {
                 return Ok(Err(BadLogin::TooMany));
             }
 
@@ -143,6 +133,84 @@ pub async fn add(
             Ok(Ok(()))
         })
         .await
+}
+
+async fn is_full(user_id: u64) -> laravel::Result<bool> {
+    let saved = SavedLogin::query().filter(SavedLogin::user_id.eq(user_id));
+
+    Ok(saved.count().await? >= MAX_LOGINS)
+}
+
+/// What someone gives a nano that asked for a login.
+pub enum Given<'a> {
+    /// One they have already.
+    Saved(u64),
+    New {
+        username: &'a str,
+        password: &'a str,
+        asks: bool,
+    },
+}
+
+/// Let one nano use a login for a site, and return which one it is. A new password for a username that's saved
+/// already replaces the old one. Do it in the transaction that answers the nano.
+pub async fn give(
+    nano: &Nano,
+    person: Person,
+    site: &str,
+    given: &Given<'_>,
+) -> laravel::Result<Result<u64, BadLogin>> {
+    let Some(site) = read_site(site) else {
+        return Ok(Err(BadLogin::Site));
+    };
+    let at_site = SavedLogin::query()
+        .filter(SavedLogin::user_id.eq(person.id()))
+        .filter(SavedLogin::site.eq(site.as_str()));
+    let login = match *given {
+        Given::Saved(id) => match at_site.filter(SavedLogin::id.eq(id)).first().await? {
+            Some(login) => login,
+            None => return Err(laravel::abort_with(409, "That login isn’t there any more.")),
+        },
+        Given::New {
+            username,
+            password,
+            asks,
+        } => {
+            let password = encrypt_string(password)?;
+
+            match at_site.filter(SavedLogin::username.eq(username)).first().await? {
+                Some(mut login) => {
+                    update!(login {
+                        encrypted_password: password,
+                        asks: asks,
+                    })
+                    .await?;
+
+                    login
+                }
+                None if is_full(person.id()).await? => return Ok(Err(BadLogin::TooMany)),
+                None => {
+                    create!(SavedLogin {
+                        user_id: person.id(),
+                        site: site.as_str(),
+                        username: username,
+                        encrypted_password: password,
+                        all_nanos: false,
+                        asks: asks,
+                    })
+                    .await?
+                }
+            }
+        }
+    };
+
+    if !login.all_nanos {
+        login.nanos().attach_missing([nano.id]).await?;
+    }
+
+    tell(person.id()).await?;
+
+    Ok(Ok(login.id))
 }
 
 /// Change what's in a login. For another site it needs its password again, and the key for codes goes: whoever
@@ -218,14 +286,19 @@ pub async fn always_allow(person: Person, id: u64) -> laravel::Result<()> {
     tell(person.id()).await
 }
 
-/// The logins a nano may use when it works for this person. Nobody's run ever gets someone else's.
-pub async fn usable(nano: &Nano, person: Person) -> laravel::Result<Vec<SavedLogin>> {
-    let logins = SavedLogin::query()
+/// Everything someone keeps here.
+pub async fn of(person: Person) -> laravel::Result<Vec<SavedLogin>> {
+    SavedLogin::query()
         .with(SavedLogin::nanos)
         .filter(SavedLogin::user_id.eq(person.id()))
         .order_by(SavedLogin::id.asc())
         .get()
-        .await?;
+        .await
+}
+
+/// The logins a nano may use when it works for this person. Nobody's run ever gets someone else's.
+pub async fn usable(nano: &Nano, person: Person) -> laravel::Result<Vec<SavedLogin>> {
+    let logins = of(person).await?;
 
     Ok(logins
         .into_iter()

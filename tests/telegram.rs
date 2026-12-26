@@ -2605,6 +2605,28 @@ async fn a_nano_that_needs_its_owner_says_where_to_go(app: Application) -> larav
     Ok(())
 }
 
+#[laravel::test]
+async fn a_login_is_only_ever_entered_in_the_app(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    app.swap(Sandbox::fake_with_browser());
+    let _model = NanoAgent::fake()
+        .script([Reply::call("request_login", json!({ "site": "https://example.com" }))])
+        .prevent_stray_prompts();
+    let (_, nano) = install(true).await?;
+    link(&nano, ADA).await?;
+
+    hear(&app, &nano, telegram.text(ADA, "Get my statement")).await?;
+    let card = telegram.last_text();
+    assert!(
+        card.contains("https://example.com") && card.contains("never here") && card.contains("/approvals?card="),
+        "{card}"
+    );
+    let names: Vec<_> = telegram.buttons().into_iter().map(|(name, _)| name).collect();
+    assert_eq!(names, ["Skip"]);
+
+    Ok(())
+}
+
 fn asks(nano: &Nano, request: &str) -> Reply {
     Reply::call("ask_nano", json!({ "id": nano.id, "request": request }))
 }

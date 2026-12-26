@@ -26,6 +26,7 @@ pub mod dictations;
 pub mod feed;
 pub mod files;
 pub mod github_deliveries;
+pub mod given_logins;
 pub mod goals;
 pub mod group_files;
 pub mod group_messages;

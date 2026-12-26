@@ -281,12 +281,19 @@ export interface Question {
     list?: ListChange | null;
     /** What it would do to another nano. */
     nano?: NanoChange | null;
-    /** The login it signs in with. */
+    /** The login it signs in with. When it asks for one, only its site. */
     login?: { site: string; username: string } | null;
+    /** Its owner's other logins for the site it wants one for. */
+    other_logins?: OtherLogin[];
     /** Whether it can't go ahead, whatever the answer is, because its tool changed or is gone. */
     outdated: boolean;
     /** Whether it uses a service for another nano that can't use it itself. */
     lent: boolean;
+}
+
+export interface OtherLogin {
+    id: number;
+    username: string;
 }
 
 /** What a call would do to another nano. A nano wrote what comes after, and maybe what's there now. */

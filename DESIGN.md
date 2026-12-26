@@ -80,15 +80,23 @@ It shows where something came from, or that someone is at work. `resources/css/m
 - **Things glide between places.** The ground under the chosen row in the sidebar moves to the next one, and a panel slides in from its side, with `--glide`, in 200 to 220 ms.
 - **A nano at work is alive.** Its face breathes and looks around, or its pattern keeps changing, and the step it's on shimmers. It stops when the work does.
 - **What keeps moving costs nothing.** It only changes `translate`, `scale`, `rotate` or `opacity`, and inside a drawing `transform` with a `will-change`. Browsers move those by themselves. Anything else, like a background, is painted again with every frame, and then typing stutters for as long as a nano works.
+- **Little is drawn again.** A key in the message box, a card in the hand or an update from the server only draws what changed. Nothing that changes often is an attribute of `html` or in a `:has()` on it, because then the browser works out the look of the whole page again.
 - **Buttons give a little** when they're pressed, and a logo tilts under the pointer.
 - **Never wait for a movement.** Everything can be used while it moves. Menus and dialogs take 75 to 150 ms, colours 100 ms, and nothing takes more than 240 ms. Only what goes on while a nano works is slower.
 - With `prefers-reduced-motion`, nothing moves. `app.css` sees to that for all of CSS. What JavaScript moves has to ask for itself.
 
 ### While something loads
 
-- A page that takes longer than 150 ms shows its shape: `Loading`, from the address someone goes to. A quicker one just appears, because a flash of grey is worse than nothing.
+- A page that takes longer than 250 ms makes room for the next one with `Loading`: the bar with the face and name of whoever it is, and the frame of the message box. A quicker one just appears, because a flash of grey is worse than nothing.
+- Never draw messages or rows that may not come. The real ones have other sizes, so everything would jump. What isn't known stays empty, and a small spinner shows after another 350 ms (`LateSpinner`).
+- A `Skeleton` is only for something whose size is known. It stands still and also comes late, because what blinks makes any wait feel longer.
 - The sidebar and the colours change at once, also before that. `useVisiting` says where someone is going.
 - The bar at the top is only for what someone changes or starts, and for pages without such a shape.
+
+### Nothing waits for the server
+
+- What someone changes shows at once, with `optimistic` on its visit, and goes back if the save fails. Then `Problem` says so beside it, or `orToast` where there's no place for that.
+- Only what can't be undone asks first. Everything else happens, and a message at the bottom offers Undo for ten seconds, or as long as the pointer is on it. There's only ever one, and it never says what people can see anyway.
 
 ## Icons and faces
 
@@ -104,25 +112,26 @@ It shows where something came from, or that someone is at work. `resources/css/m
 
 Look here before you make one. Controls are in `components/ui/`, the others beside it.
 
-| You need                            | Use                                                                                                              |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| The main thing to do                | `Button`, once on a screen                                                                                       |
-| Something else to do                | `Button` with `variant="outline"` or `secondary`, or `ghost` in a bar or a row                                   |
-| To delete something in a row        | `destructive-ghost`, which is quiet until pointed at                                                             |
-| A question before something happens | `ConfirmButton`. Its text says what will happen or be lost. Only what can't be undone is red                     |
-| A field                             | `Field` round `Input`, `Textarea` or `Choice`. It ties the label, hint and error together                        |
-| A key or password that's kept       | `SecretField`. With `saved`, it says that there is one, because nobody gets to see it again                      |
-| One of a few                        | `Choice`. With two that are on and off, `SwitchField`, which also says what it does                              |
-| A few ways to look at something     | `Segments`, all in sight. The sections of a tab in the settings look the same                                    |
-| Several of a few                    | `Checkbox`                                                                                                       |
-| More things to do with one item     | `DropdownMenu` on a button with three dots                                                                       |
-| Something short to fill in          | `Dialog`                                                                                                         |
-| Something to look at beside a chat  | `SidePanel`. It covers the screen below 1024 px                                                                  |
-| What went wrong                     | `Problem`, next to what caused it. It's read out at once                                                         |
-| A state in a word or two            | `Badge`                                                                                                          |
-| Something to copy                   | `CopyLine`                                                                                                       |
-| To show that it's loading           | `Loading` for a page, `Skeleton` where the shape is known, `Spinner` in a button, `Progress` if you know how far |
-| A screen's bar                      | `PageHeader`, 56 px high, with the way back on a phone                                                           |
+| You need                            | Use                                                                                                             |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| The main thing to do                | `Button`, once on a screen                                                                                      |
+| Something else to do                | `Button` with `variant="outline"` or `secondary`, or `ghost` in a bar or a row                                  |
+| To delete something in a row        | `destructive-ghost`, which is quiet until pointed at                                                            |
+| A question before something happens | `ConfirmButton`. Its text says what will happen or be lost. Only what can't be undone is red                    |
+| A field                             | `Field` round `Input`, `Textarea` or `Choice`. It ties the label, hint and error together                       |
+| A key or password that's kept       | `SecretField`. With `saved`, it says that there is one, because nobody gets to see it again                     |
+| One of a few                        | `Choice`. With two that are on and off, `SwitchField`, which also says what it does                             |
+| A few ways to look at something     | `Segments`, all in sight. The sections of a tab in the settings look the same                                   |
+| Several of a few                    | `Checkbox`                                                                                                      |
+| More things to do with one item     | `DropdownMenu` on a button with three dots                                                                      |
+| Something short to fill in          | `Dialog`                                                                                                        |
+| Something to look at beside a chat  | `SidePanel`. It covers the screen below 1024 px                                                                 |
+| What went wrong                     | `Problem`, next to what caused it. It's read out at once                                                        |
+| A state in a word or two            | `Badge`                                                                                                         |
+| Something to copy                   | `CopyLine`                                                                                                      |
+| To show that it's loading           | `Loading` for a page, `Skeleton` where the size is known, `Spinner` in a button, `Progress` if you know how far |
+| What just happened, out of sight    | `say` in `lib/toasts.ts`, for one line at the bottom, with Undo if there is one                                 |
+| A screen's bar                      | `PageHeader`, 56 px high, with the way back on a phone                                                          |
 
 ### A chat
 

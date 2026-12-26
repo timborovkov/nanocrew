@@ -1,4 +1,4 @@
-import { wantsTakeover } from '@/lib/screen';
+import { needsHands } from '@/lib/screen';
 import type { Card, Look } from '@/lib/types';
 
 /** One card, wherever a nano asks it, with what its chat would say around it. */
@@ -83,7 +83,7 @@ export function isTooSoon(event: { detail: number; timeStamp: number }, movedAt:
 
 /** What to call a card when saying that it's still there. */
 export function nameOfCard({ nano, card }: Approval): string {
-    return wantsTakeover(card.questions)
+    return needsHands(card.questions)
         ? `What ${nano.name} needs you for`
         : `Your answer to ${nano.name}`;
 }
