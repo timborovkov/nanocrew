@@ -54,3 +54,10 @@ export function managedOf(app?: { id: string; name: string }): ManagedPick | und
 
     return id ? { id, name: app.name } : undefined;
 }
+
+/** What to look for at Composio if a link leads there, such as the one in a chat. Empty for any app. */
+export function askedOfComposio(apps: App[], url: string): string | null {
+    const id = new URLSearchParams(url.split('?')[1]).get('composio');
+
+    return id === null ? null : (apps.find((app) => app.id === id)?.name ?? '');
+}

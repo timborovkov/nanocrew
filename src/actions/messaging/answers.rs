@@ -2,11 +2,10 @@ use laravel::ai::{ContentPart, Message, ToolResult};
 use laravel::db;
 use laravel::model::update;
 
-use crate::actions::app_offers::offered_app;
+use crate::actions::app_offers::{Offer, offered};
 use crate::actions::transcripts::{self, page_in};
 use crate::actions::{delegation, groups};
 use crate::models::{ChatId, IncomingMail, MessageRequest, Nano, Page, Run, RunStatus};
-use crate::services::apps::App;
 
 /// Something the nano said, exactly as it is. Whoever shows it spells out hidden characters
 /// (`hidden::reveal`).
@@ -84,7 +83,7 @@ pub struct Made {
     /// The pages it made or changed.
     pub pages: Vec<Page>,
     /// The apps it offered to connect.
-    pub apps: Vec<&'static App>,
+    pub apps: Vec<Offer>,
 }
 
 impl Made {
@@ -107,14 +106,14 @@ pub async fn made(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<Made>
         .order_by(Page::id.asc())
         .get()
         .await?;
-    let mut apps: Vec<&App> = Vec::new();
+    let mut apps: Vec<Offer> = Vec::new();
 
-    let offered = results
+    let offers = results
         .iter()
-        .filter_map(|result| offered_app(&result.name, &result.output));
+        .filter_map(|result| offered(&result.name, &result.output));
 
-    for app in offered {
-        if !apps.iter().any(|other| other.id == app.id) {
+    for app in offers {
+        if !apps.iter().any(|other| other.name() == app.name()) {
             apps.push(app);
         }
     }
