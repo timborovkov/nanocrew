@@ -7,10 +7,11 @@ Each release has a heading with its version, and what's below it goes into the r
 The first release. Nanocrew gives you AI teammates, called nanos, on a computer or server of your own.
 
 - **Nanos** have a job, a memory and a computer of their own, with tools for code and documents, a browser and a desktop. You can watch them work, and take over.
-- **They ask first.** By default a nano waits for your OK before it runs a command, changes a file or uses the web. You decide what it may do by itself.
+- **They ask first.** By default a nano waits for your OK before it runs a command, changes a file or opens a web page. It asks about a web search only when the words look private. You decide what it may do by itself.
 - **They work together,** in group chats, by asking each other, as a team that one of them leads, and with subagents.
 - **They work by themselves,** on a schedule, when another app calls, or at something big until it's done.
 - **They make things:** pages with charts, documents, slides, small apps, and lists you work in together.
+- **They talk.** Speak with a nano, let it make phone calls for you, or have it join a meeting and write it up.
 - **Your model.** Anthropic, OpenAI, OpenRouter, Gemini, xAI, a ChatGPT plan, or one of your own with Ollama.
 - **Your apps.** Google Calendar, Slack, GitHub, Notion and others, any MCP server, and APIs with an OpenAPI description.
 - **Where you are.** In the browser, as an app on your phone, and in Telegram, Slack, WhatsApp, Microsoft Teams, Lark, by SMS and by email.

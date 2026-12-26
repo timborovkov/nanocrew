@@ -10,6 +10,9 @@ use crate::models::SignIn;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Category {
+    /// One connection that reaches many services.
+    #[serde(rename = "Many apps at once")]
+    Routers,
     #[serde(rename = "Calendar and mail")]
     Calendar,
     #[serde(rename = "Files and notes")]
@@ -144,6 +147,43 @@ impl App {
 }
 
 pub static APPS: &[App] = &[
+    App::new(
+        "treg",
+        "Treg",
+        Category::Routers,
+        "Search, SEO, social and company data from many services. You pay for each use.",
+        "https://treg.to/mcp/",
+    )
+    .costs_except(&[
+        "balance",
+        "call_result",
+        "catalog_get",
+        "catalog_search",
+        "my_tools",
+        "resources_list",
+        "task_status",
+    ])
+    .also(&["web search", "scrape", "enrichment", "ads"]),
+    App::new(
+        "monid",
+        "Monid",
+        Category::Routers,
+        "Search, company data, calls, texts and more from many services. You pay for each use.",
+        "https://mcp.monid.ai/v1",
+    )
+    // The ones its own guide for agents calls free, and that change nothing...
+    .costs_except(&[
+        "monid_balance",
+        "monid_discover",
+        "monid_get_run",
+        "monid_inspect",
+        "monid_list_resource_events",
+        "monid_list_resources",
+        "monid_list_runs",
+        "monid_list_workspaces",
+    ])
+    .costs_at(&["api.monid.ai"])
+    .also(&["web search", "scrape", "enrichment", "phone calls", "sms"]),
     App::new(
         "google-calendar",
         "Google Calendar",
@@ -477,43 +517,6 @@ pub static APPS: &[App] = &[
     )
     .open()
     .also(&["web search", "scrape", "internet"]),
-    App::new(
-        "treg",
-        "Treg",
-        Category::Knowledge,
-        "Search, SEO, social and company data from many services. You pay for each use.",
-        "https://treg.to/mcp/",
-    )
-    .costs_except(&[
-        "balance",
-        "call_result",
-        "catalog_get",
-        "catalog_search",
-        "my_tools",
-        "resources_list",
-        "task_status",
-    ])
-    .also(&["web search", "scrape", "enrichment", "ads"]),
-    App::new(
-        "monid",
-        "Monid",
-        Category::Knowledge,
-        "Search, company data, calls, texts and more from many services. You pay for each use.",
-        "https://mcp.monid.ai/v1",
-    )
-    // The ones its own guide for agents calls free, and that change nothing...
-    .costs_except(&[
-        "monid_balance",
-        "monid_discover",
-        "monid_get_run",
-        "monid_inspect",
-        "monid_list_resource_events",
-        "monid_list_resources",
-        "monid_list_runs",
-        "monid_list_workspaces",
-    ])
-    .costs_at(&["api.monid.ai"])
-    .also(&["web search", "scrape", "enrichment", "phone calls", "sms"]),
     App::new(
         "context7",
         "Context7",

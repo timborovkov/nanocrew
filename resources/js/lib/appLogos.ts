@@ -1,6 +1,6 @@
 /**
- * The apps whose logo is in `public/apps/`, by their ID in `src/services/apps.rs`. They come from Simple
- * Icons. An app without one there gets its first letter.
+ * The apps whose logo is in `public/apps/`, by their ID in `src/services/apps.rs`. An app without one
+ * gets its first letter.
  */
 const LOGOS = new Set([
     'google-calendar',
@@ -36,9 +36,86 @@ const LOGOS = new Set([
     'grafana',
     'wix',
     'hugging-face',
+    'slack',
+    'attio',
+    'granola',
+    'firecrawl',
+    'context7',
+    'microsoft-learn',
+    'composio',
+    'treg',
+    'monid',
+    'deepwiki',
 ]);
+
+/** More that people connect through Composio, by what that calls them. */
+const AT_COMPOSIO = new Set([
+    'basecamp',
+    'bitbucket',
+    'box',
+    'canva',
+    'confluence',
+    'contentful',
+    'discord',
+    'dropbox',
+    'eventbrite',
+    'excel',
+    'facebook',
+    'figma',
+    'gong',
+    'google_analytics',
+    'google_maps',
+    'google_search_console',
+    'googleads',
+    'googlebigquery',
+    'googledocs',
+    'googlemeet',
+    'googlephotos',
+    'googlesheets',
+    'googleslides',
+    'googletasks',
+    'gumroad',
+    'instagram',
+    'jira',
+    'linkedin',
+    'mailchimp',
+    'microsoft_teams',
+    'monday',
+    'one_drive',
+    'outlook',
+    'pagerduty',
+    'pipedrive',
+    'quickbooks',
+    'reddit',
+    'salesforce',
+    'share_point',
+    'shopify',
+    'spotify',
+    'strava',
+    'ticktick',
+    'tiktok',
+    'trello',
+    'twitter',
+    'typeform',
+    'webflow',
+    'xero',
+    'youtube',
+    'zendesk',
+    'zoho',
+    'zoom',
+]);
+
+/** What Composio calls the ones from our list, where that's something else. */
+const SAME: Record<string, string> = {
+    googlecalendar: 'google-calendar',
+    googledrive: 'google-drive',
+    cal: 'cal-com',
+    hugging_face: 'hugging-face',
+};
 
 /** The address of an app's logo, if there is one. */
 export function logoOf(app: string | null | undefined): string | undefined {
-    return app && LOGOS.has(app) ? `/apps/${app}.svg` : undefined;
+    const id = app && (SAME[app] ?? app);
+
+    return id && (LOGOS.has(id) || AT_COMPOSIO.has(id)) ? `/apps/${id}.svg` : undefined;
 }

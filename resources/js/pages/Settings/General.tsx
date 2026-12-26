@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useFolding } from '@/lib/folding';
 import { INSTALLED } from '@/lib/install';
+import { reportLink } from '@/lib/report';
 import { THEMES, useTheme } from '@/lib/theme';
 import type { Theme as ThemeName } from '@/lib/theme';
 
@@ -19,7 +20,11 @@ const LOOKS = {
     dark: { label: 'Dark', Icon: MoonIcon },
 };
 
-export default function General(props: NotificationsProps) {
+interface Props extends NotificationsProps {
+    version: string;
+}
+
+export default function General({ version, ...notifications }: Props) {
     const [theme, setTheme] = useTheme();
 
     return (
@@ -28,7 +33,7 @@ export default function General(props: NotificationsProps) {
             <Theme theme={theme} onChange={setTheme} />
             <Folding />
             <Timezone />
-            <Notifications {...props} />
+            <Notifications {...notifications} />
             <section aria-labelledby="install">
                 <h2 id="install" className="mb-1 text-heading3 font-medium">
                     Install the app
@@ -36,7 +41,29 @@ export default function General(props: NotificationsProps) {
                 <p className="mb-4 text-body text-muted-foreground">{INSTALLED}</p>
                 <InstallGuide />
             </section>
+            <Report version={version} />
         </div>
+    );
+}
+
+function Report({ version }: { version: string }) {
+    return (
+        <section aria-labelledby="report">
+            <h2 id="report" className="mb-1 text-heading3 font-medium">
+                Something’s wrong?
+            </h2>
+            <p className="text-body text-muted-foreground">
+                <a
+                    href={reportLink(version)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-medium text-link hover:underline"
+                >
+                    Report a problem
+                </a>{' '}
+                on GitHub, where everyone can read it. This is Nanocrew {version}.
+            </p>
+        </section>
     );
 }
 
