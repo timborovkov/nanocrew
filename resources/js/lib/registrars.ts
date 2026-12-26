@@ -29,7 +29,7 @@ export function registrarOf(app: App | undefined, registrars: Registrar[]): Regi
 
 /** What someone has to do before they can connect an app, if a click isn't enough. */
 export function setUpOf(app: App, registrars: Registrar[]): string | null {
-    if (app.token_page) {
+    if (app.sign_in === 'token') {
         return 'Needs a token';
     }
 

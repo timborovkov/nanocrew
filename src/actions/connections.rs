@@ -406,7 +406,11 @@ pub async fn connect(
 
             Ok(Err(Failure::Address(advise(reason, is_owner, trusted))))
         }
-        opened => Ok(opened),
+        Ok(session) => Ok(match apps::at(&address.url).and_then(|app| app.key_check) {
+            Some(tool) => session.with_key_checked(tool).await,
+            None => Ok(session),
+        }),
+        failed => Ok(failed),
     }
 }
 

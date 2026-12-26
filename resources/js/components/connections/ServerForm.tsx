@@ -106,15 +106,8 @@ function Connect({ preset, registrar, redirectAddress, access, onClose }: Props)
                     redirectAddress={redirectAddress}
                 />
             ) : (
-                <WayInFields
-                    signIn={form.data.sign_in}
-                    header_name={form.data.header_name}
-                    secret={form.data.secret}
-                    errors={form.errors}
-                    onChange={(field, value) => form.setData(field, value)}
-                />
+                <WithSecret form={form} app={app} />
             )}
-            {app?.token_page && <TokenPage page={app.token_page} />}
             {app?.read_only && (
                 <Label className="items-start gap-3 text-body font-normal">
                     <Checkbox checked={onlyRead} onCheckedChange={setOnlyRead} />
@@ -252,9 +245,15 @@ interface OwnPageProps {
 }
 
 function OwnPage({ form, app, registrar, redirectAddress }: OwnPageProps) {
-    const { data, setData, errors } = form;
+    const { data, setData, errors, clearErrors } = form;
     const [ownApp, setOwnApp] = useState(false);
     const page = registrar ?? app;
+
+    function leaveOwnApp() {
+        setOwnApp(false);
+        clearErrors('client_id', 'client_secret');
+        setData((fields) => ({ ...fields, client_id: '', client_secret: '' }));
+    }
 
     return (
         <>
@@ -265,28 +264,79 @@ function OwnPage({ form, app, registrar, redirectAddress }: OwnPageProps) {
             {registrar ? (
                 <Problem text={errors.client_id} />
             ) : ownApp || errors.client_id ? (
-                <ClientFields
-                    redirectAddress={redirectAddress}
-                    clientId={data.client_id}
-                    clientSecret={data.client_secret}
-                    error={errors.client_id}
-                    secretError={errors.client_secret}
-                    onClientId={(value) => setData('client_id', value)}
-                    onClientSecret={(value) => setData('client_secret', value)}
-                />
+                <>
+                    <ClientFields
+                        redirectAddress={redirectAddress}
+                        clientId={data.client_id}
+                        clientSecret={data.client_secret}
+                        error={errors.client_id}
+                        secretError={errors.client_secret}
+                        onClientId={(value) => setData('client_id', value)}
+                        onClientSecret={(value) => setData('client_secret', value)}
+                    />
+                    <Button type="button" variant="outline" size="sm" onClick={leaveOwnApp}>
+                        Sign in without my own app
+                    </Button>
+                </>
             ) : (
-                <Button type="button" variant="outline" size="sm" onClick={() => setOwnApp(true)}>
-                    Use my own app
+                <div className="flex flex-wrap gap-2">
+                    {app?.token_page && (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setData('sign_in', 'token')}
+                        >
+                            Use an API key instead
+                        </Button>
+                    )}
+                    <Button type="button" variant="ghost" size="sm" onClick={() => setOwnApp(true)}>
+                        Use my own app
+                    </Button>
+                </div>
+            )}
+        </>
+    );
+}
+
+function WithSecret({ form, app }: { form: ServerFormState; app?: App }) {
+    const { data, setData, errors } = form;
+    // An app that people sign in to, where they chose to enter a key...
+    const instead = app?.sign_in === 'oauth';
+
+    return (
+        <>
+            <WayInFields
+                signIn={data.sign_in}
+                tokenLabel={instead ? 'API key' : undefined}
+                header_name={data.header_name}
+                secret={data.secret}
+                errors={errors}
+                onChange={(field, value) => setData(field, value)}
+            />
+            {app?.token_page && (
+                <TokenPage page={app.token_page} name={instead ? 'an API key' : 'a token'} />
+            )}
+            {instead && (
+                <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                        setData((fields) => ({ ...fields, sign_in: 'oauth', secret: '' }))
+                    }
+                >
+                    Sign in instead
                 </Button>
             )}
         </>
     );
 }
 
-function TokenPage({ page }: { page: string }) {
+function TokenPage({ page, name }: { page: string; name: string }) {
     return (
         <p className="text-body-sm text-muted-foreground">
-            Get a token from{' '}
+            Get {name} from{' '}
             <a
                 href={page}
                 target="_blank"

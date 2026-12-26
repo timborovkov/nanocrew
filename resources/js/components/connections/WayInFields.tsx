@@ -10,12 +10,21 @@ interface Values {
 
 interface Props extends Values {
     signIn: ServerSignIn;
+    /** What this server calls its token. */
+    tokenLabel?: string;
     errors: Partial<Record<keyof Values, string>>;
     onChange: (field: keyof Values, value: string) => void;
 }
 
 /** The token or header, for a server that wants one. */
-export default function WayInFields({ signIn, header_name, secret, errors, onChange }: Props) {
+export default function WayInFields({
+    signIn,
+    tokenLabel = 'Token',
+    header_name,
+    secret,
+    errors,
+    onChange,
+}: Props) {
     if (signIn === 'none') {
         return null;
     }
@@ -41,7 +50,7 @@ export default function WayInFields({ signIn, header_name, secret, errors, onCha
                 </Field>
             )}
             <SecretField
-                label={header ? 'Header value' : 'Token'}
+                label={header ? 'Header value' : tokenLabel}
                 hint="Stored encrypted and only sent to this server. You can replace it, but not see it again."
                 value={secret}
                 error={errors.secret}

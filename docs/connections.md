@@ -56,6 +56,8 @@ If you remove a connection, or turn all of it off, Nanocrew tells Composio to en
 
 GitHub and Render need a token. The page links to where you make one. Give it access to only what your nanos need.
 
+You sign in to Treg with your account. If you'd rather use an API key of your team there, choose “Use an API key instead”. Nanocrew checks it by asking for your balance, which is free.
+
 ## Hosting
 
 With Railway, Render or DigitalOcean connected, a nano can start servers you pay for, and change or delete what's live. So their tools ask you every time, in every mode, until you set one to “Always allow”. Only Railway's tools that just look go by your usual rules.
