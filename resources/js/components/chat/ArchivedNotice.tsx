@@ -1,6 +1,5 @@
-import { router } from '@inertiajs/react';
-
 import { Button } from '@/components/ui/button';
+import { restore } from '@/lib/archive';
 import type { Nano } from '@/lib/types';
 
 /** Takes the message box's place while a nano is set aside. */
@@ -11,15 +10,7 @@ export default function ArchivedNotice({ nano }: { nano: Nano }) {
                 <p className="text-body text-muted-foreground">
                     {nano.name} is archived. Restore it to send messages.
                 </p>
-                <Button
-                    variant="secondary"
-                    onClick={() =>
-                        router.delete(`/nanos/${nano.id}/archive`, {
-                            preserveScroll: true,
-                            preserveState: true,
-                        })
-                    }
-                >
+                <Button variant="secondary" onClick={() => restore(nano)}>
                     Restore
                 </Button>
             </div>

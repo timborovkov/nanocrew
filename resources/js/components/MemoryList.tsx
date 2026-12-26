@@ -22,6 +22,7 @@ import { listMemories } from '@/lib/memory';
 import { reveal } from '@/lib/reveal';
 import { inBackground } from '@/lib/saves';
 import { shortTime } from '@/lib/time';
+import { orToast } from '@/lib/toasts';
 import type { Memory, SharedProps } from '@/lib/types';
 
 const MAX_CHARS = 1000;
@@ -263,7 +264,17 @@ function DeleteMemory({ memory }: { memory: Memory }) {
                     <AlertDialogCancel>Cancel</AlertDialogCancel>
                     <AlertDialogAction
                         variant="destructive"
-                        onClick={() => router.delete(`/memories/${memory.id}`, inBackground)}
+                        onClick={() =>
+                            router.delete(`/memories/${memory.id}`, {
+                                ...inBackground,
+                                ...orToast,
+                                optimistic: (props) => ({
+                                    memories: (props.memories as Memory[]).filter(
+                                        ({ id }) => id !== memory.id,
+                                    ),
+                                }),
+                            })
+                        }
                     >
                         Delete
                     </AlertDialogAction>
