@@ -4,7 +4,7 @@ mod support;
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, connections};
+use app::actions::{chats, connections, managed_apps};
 use app::ai::NanoAgent;
 use app::models::{ComposioSetting, McpServer, Nano, SignIn, User};
 use app::services::composio::Composio;
@@ -460,11 +460,12 @@ async fn a_nano_knows_whether_an_app_can_go_through_it(app: Application) -> lara
     let nano = Nano::factory().of(&user).create().await?;
     open_conversation(&nano).await?;
     let broker = Broker::open(&app).await;
-    let sentry = json!({ "app": "Sentry", "through_composio": true });
+    let sentry = json!({ "app": "Sentry" });
     let secret = json!({ "app": "my secret 1234" });
 
     let off = offer(&app, &user, &nano, sentry.clone()).await?;
-    assert!(off["value"]["app"].is_null());
+    assert_eq!(off["value"]["address"], "https://mcp.sentry.dev/mcp");
+    assert!(off["value"]["through"].is_null());
     assert!(off.to_string().contains("isn't turned on"), "{off}");
     let unknown = offer(&app, &user, &nano, secret.clone()).await?;
     assert!(unknown.to_string().contains("isn't turned on"), "{unknown}");
@@ -472,14 +473,11 @@ async fn a_nano_knows_whether_an_app_can_go_through_it(app: Application) -> lara
     turn_on(&app, &user, false).await;
     let asked_before = broker.0.seen().len();
 
-    // Its own address comes first, unless its owner wants the other way...
-    let direct = offer(&app, &user, &nano, json!({ "app": "Sentry" })).await?;
-    assert_eq!(direct["value"]["address"], "https://mcp.sentry.dev/mcp");
-    assert!(direct.to_string().contains("through_composio"), "{direct}");
+    // Once it's on, the card goes through it, and its owner can still leave it out...
     let through = offer(&app, &user, &nano, sentry).await?;
     assert_eq!(through["value"]["app"], "sentry");
     assert_eq!(through["value"]["through"], "composio");
-    assert!(through["value"]["address"].is_null());
+    assert_eq!(through["value"]["address"], "https://mcp.sentry.dev/mcp");
 
     // Nothing a nano wrote gets on the card, or to Composio before someone looks for it there...
     let other = offer(&app, &user, &nano, secret).await?;
@@ -499,15 +497,32 @@ async fn an_app_that_goes_through_it_is_not_offered_again(app: Application) -> l
     turn_on(&app, &user, false).await;
     connect(&app, &user, &broker).await?;
 
-    for asked in [
-        json!({ "app": "Gmail" }),
-        json!({ "app": "gmail", "through_composio": true }),
-    ] {
-        let answer = offer(&app, &user, &nano, asked).await?;
+    let answer = offer(&app, &user, &nano, json!({ "app": "Gmail" })).await?;
+    assert!(answer["value"]["app"].is_null());
+    assert!(answer.to_string().contains("is connected already"), "{answer}");
 
-        assert!(answer["value"]["app"].is_null());
-        assert!(answer.to_string().contains("is connected already"), "{answer}");
-    }
+    // One that's connected directly too is used that way, though it came later...
+    let managed = McpServer::query().first_or_fail().await?;
+    let direct = McpServer::factory()
+        .for_(McpServer::user, &user)
+        .state(|server, _| {
+            server
+                .name("Gmail itself")
+                .slug("gmail_itself")
+                .address("https://gmailmcp.googleapis.com/mcp/v1")
+                .checked_at(Some(laravel::now().timestamp()))
+        })
+        .create()
+        .await?;
+    let answer = offer(&app, &user, &nano, json!({ "app": "Gmail" })).await?;
+    assert!(answer.to_string().contains("gmail_itself__"), "{answer}");
+
+    let twice: Vec<_> = managed_apps::connected_twice(&[&managed, &direct])
+        .into_iter()
+        .map(|(first, second)| (first.id, second.id))
+        .collect();
+    assert_eq!(twice, [(direct.id, managed.id)]);
+    assert!(managed_apps::connected_twice(&[&managed]).is_empty());
 
     Ok(())
 }

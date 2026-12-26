@@ -58,7 +58,14 @@ impl Offer {
 
         match self {
             Self::Direct(app) => card["address"] = json!(app.address),
-            Self::Composio(_) => card["through"] = json!(COMPOSIO),
+            Self::Composio(app) => {
+                card["through"] = json!(COMPOSIO);
+
+                // So its owner can still choose to leave out Composio...
+                if let Some(app) = app {
+                    card["address"] = json!(app.address);
+                }
+            }
         }
 
         card
@@ -81,12 +88,13 @@ pub fn offered(tool: &str, output: &ToolOutput) -> Option<Offer> {
 }
 
 /// The best of their connections to an app, since someone can have two accounts there. One through Composio
-/// counts too. An app that isn't in our list goes by what Composio calls it.
+/// counts too, and one without it goes first. An app that isn't in our list goes by what Composio calls it.
 pub async fn standing(nano: &Nano, person: Person, name: &str) -> laravel::Result<Standing> {
     let mut best = Standing::NotConnected;
 
     for server in connections::servers(person).await? {
-        let is_it = match apps::at(&server.address) {
+        let direct = apps::at(&server.address);
+        let is_it = match direct {
             Some(app) => app.id == name,
             None => managed_apps::app_of(&server).is_some_and(|slug| apps::is_same(&slug, name)),
         };
@@ -99,12 +107,19 @@ pub async fn standing(nano: &Nano, person: Person, name: &str) -> laravel::Resul
 
         match (is_for_it, server.needs_sign_in) {
             (true, false) => {
-                return Ok(Standing::Ready {
+                let ready = Standing::Ready {
                     name: server.name,
                     slug: server.slug,
-                });
+                };
+
+                if direct.is_some() {
+                    return Ok(ready);
+                }
+                if !matches!(best, Standing::Ready { .. }) {
+                    best = ready;
+                }
             }
-            (true, true) => best = Standing::NeedsSignIn(server.name),
+            (true, true) if !matches!(best, Standing::Ready { .. }) => best = Standing::NeedsSignIn(server.name),
             (false, _) if best == Standing::NotConnected => best = Standing::NotForThisNano(server.name),
             _ => {}
         }

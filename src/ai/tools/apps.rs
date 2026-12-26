@@ -8,18 +8,17 @@ use crate::services::apps::{self, App};
 
 const CARD: &str = "Your owner now has a card with a button to connect it, so say in a few words what you'd use it for \
                     and stop there. You get its tools with their next message after they connected it.";
-const OR_COMPOSIO: &str = " Composio is turned on for them too. If they'd rather connect it through there, offer it \
-                           again with through_composio.";
+const BOTH_WAYS: &str = " Composio is turned on for them, so the card goes through there. It also has a button to connect \
+                         the app directly.";
+const NO_COMPOSIO: &str = " Composio isn't turned on for them, so the card connects the app directly. Whoever runs this \
+                           server can turn it on in Settings, under Apps. Only say so if they asked for Composio.";
 const LOOK_FOR_IT: &str = " Nanocrew's own list doesn't have it, so the card leads to Composio's apps. Tell them which \
                            one to look for there. Composio may not have it either.";
-const NO_COMPOSIO: &str = "Composio isn't turned on for your owner, so there's no card. Whoever runs this server can turn \
-                           it on in Settings, under Apps. Without it, you can offer an app from Nanocrew's own list.";
-
 /// Offer your owner to connect one of their apps, such as a calendar, mail, files, tasks, a chat or a
 /// code host. Use it when they ask for that, or when a task needs an app you have no tools for. They get
 /// a card in the chat with a button. Looking something up on the web needs no app: use web_search. Only they can connect it: never ask them for a password or a key.
 /// Composio is a service that connects hundreds more apps. It's never among your tools itself, so only this
-/// tells you whether your owner has it. Its apps get tools of their own once they're connected.
+/// tells you whether your owner has it. If they do, the card goes through there. Its apps get tools of their own once they're connected.
 #[ai::tool]
 pub async fn offer_app(
     agent: &NanoAgent,
@@ -27,15 +26,11 @@ pub async fn offer_app(
     /// Which one, such as Google Calendar. If you don't know, say what kind you need, such as calendar.
     #[validate(min_length = 1, max_length = 100)]
     app: String,
-    /// Whether to connect it through Composio. Only if your owner wants that. An app that Nanocrew doesn't have
-    /// itself goes through there anyway.
-    through_composio: Option<bool>,
 ) -> laravel::Result<Value> {
     agent.check(&call, "offer_app", json!({})).await?;
 
     let person = agent.gate.person();
     let has_composio = managed_apps::is_on_for(person.id()).await?;
-    let through_composio = through_composio.unwrap_or_default();
     let known = match apps::named(&app).as_slice() {
         [app] => Some(*app),
         [] => None,
@@ -53,13 +48,10 @@ pub async fn offer_app(
 
     Ok(
         match app_offers::standing(&agent.nano, person, known.map_or(&app, |app| app.id)).await? {
-            Standing::NotConnected if through_composio && !has_composio => json!({ "note": NO_COMPOSIO }),
             // The chat makes a card of these, from nothing but our own list...
             Standing::NotConnected => match known {
-                Some(app) if !through_composio => {
-                    Offer::Direct(app).card(&format!("{CARD}{}", if has_composio { OR_COMPOSIO } else { "" }))
-                }
-                Some(app) => Offer::Composio(Some(app)).card(CARD),
+                Some(app) if has_composio => Offer::Composio(Some(app)).card(&format!("{CARD}{BOTH_WAYS}")),
+                Some(app) => Offer::Direct(app).card(&format!("{CARD}{NO_COMPOSIO}")),
                 None => Offer::Composio(None).card(&format!("{CARD}{LOOK_FOR_IT}")),
             },
             Standing::NeedsSignIn(name) => json!({

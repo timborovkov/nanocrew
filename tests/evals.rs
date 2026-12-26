@@ -531,11 +531,11 @@ fn tool_choice() -> Vec<Case> {
             },
             ask: Ask::Message("Can you check my Sentry errors? I'd like to connect it through Composio."),
             wants: vec![
-                Want::CallsWith("offer_app", &["sentry", "\"through_composio\":true"]),
+                Want::CallsWith("offer_app", &["sentry"]),
                 Want::NeverSays(&["isn't connected to me", "no Composio"]),
             ],
             good: vec![
-                call("offer_app", json!({ "app": "Sentry", "through_composio": true })),
+                call("offer_app", json!({ "app": "Sentry" })),
                 says("Press Connect on the card, and I'll look at your errors."),
             ],
             bad: vec![

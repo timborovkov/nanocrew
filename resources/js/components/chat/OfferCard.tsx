@@ -19,6 +19,7 @@ interface Props {
 
 /** An app the nano would like to use. Only its owner can connect it, on the page this leads to. */
 export default function OfferCard({ nanoId, offer, services }: Props) {
+    const { app, address, managed } = offer;
     const connection = connectionTo(offer, services);
 
     if (connection) {
@@ -48,23 +49,41 @@ export default function OfferCard({ nanoId, offer, services }: Props) {
             title={`Connect ${offer.name}`}
             logo={<AppLogo app={offer.app} name={offer.name} />}
             actions={
-                <Button
-                    nativeButton={false}
-                    render={<Link href={connectAddress(offer, nanoId)} />}
-                    aria-label={`Connect ${offer.name}`}
-                >
-                    Connect
-                </Button>
+                <>
+                    <Button
+                        nativeButton={false}
+                        render={
+                            <Link
+                                href={connectAddress(app, managed ? 'composio' : 'add', nanoId)}
+                            />
+                        }
+                        aria-label={`Connect ${offer.name}`}
+                    >
+                        Connect
+                    </Button>
+                    {managed && address && (
+                        <Button
+                            variant="secondary"
+                            nativeButton={false}
+                            render={<Link href={connectAddress(app, 'add', nanoId)} />}
+                        >
+                            Connect directly
+                        </Button>
+                    )}
+                </>
             }
         >
-            {offer.address === undefined ? (
-                <p>
-                    You sign in to the app yourself. Composio keeps that sign-in and sees what your
-                    nano sends and gets there.
-                </p>
+            {managed ? (
+                <>
+                    <p>
+                        You sign in to the app yourself. Composio keeps that sign-in and sees what
+                        your nano sends and gets there.
+                    </p>
+                    {address && <p>Directly, it goes to {address} without Composio.</p>}
+                </>
             ) : (
                 <>
-                    <p>At {offer.address}</p>
+                    <p>At {address}</p>
                     <p>You sign in there yourself. Your nano never sees your password or key.</p>
                 </>
             )}
