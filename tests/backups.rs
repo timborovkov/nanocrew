@@ -1012,7 +1012,8 @@ impl FakeDocker {
                 "DATABASE_URL",
                 "sqlite://storage/app/database.sqlite?mode=rwc&journal_mode=wal&busy_timeout=5000",
             )
-            .env("RAILWAY_SANDBOX_TOKEN", "");
+            .env("RAILWAY_SANDBOX_TOKEN", "")
+            .env("SANDBOX_IMAGE", "registry.test/computer");
 
         command
     }
