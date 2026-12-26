@@ -328,12 +328,6 @@ impl Gate {
         self.read(|standing| standing.outside).unwrap_or(true)
     }
 
-    /// Whether what the nano saves now may be a stranger's words that nobody looks at.
-    pub fn saves_unchecked(&self) -> bool {
-        self.read(|standing| standing.outside && standing.mode == ApprovalMode::Never)
-            .unwrap_or(true)
-    }
-
     /// The nano was shown something from outside that its conversation won't say, so it's written
     /// down on the run.
     pub async fn saw_outside(&self) -> laravel::Result<()> {
@@ -1006,7 +1000,10 @@ async fn origin(run: &Run) -> laravel::Result<Vec<Run>> {
 
 /// The memory entry a call would change, as the nano last saw it.
 async fn entry(shown: &Shown, call: &PendingApproval) -> laravel::Result<Option<Entry>> {
-    if Declared::of(&call.tool).reach != Reach::Lasts(Lasting::Memory) {
+    if !matches!(
+        Declared::of(&call.tool).reach,
+        Reach::Remembers | Reach::Lasts(Lasting::Memory)
+    ) {
         return Ok(None);
     }
 

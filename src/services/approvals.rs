@@ -32,6 +32,10 @@ pub enum Reach {
     /// and each record or task says itself whether a stranger may have shaped it, so nothing passes for the
     /// owner's words later. Many changes at once are another matter, see `CHANGED_FREELY`.
     Keeps,
+    /// It writes to the nano's memory. An entry says itself whether a stranger may have shaped it, and marks
+    /// every chat that sees it until its owner looked at it, so nobody has to be asked first. Forgetting
+    /// one leaves nothing to mark, so that's `Lasts`.
+    Remembers,
     /// It looks something up with the words in this argument, which leave for a search service.
     Searches(&'static str),
     /// What it saves is still there in later chats.
@@ -249,7 +253,8 @@ impl Declared {
                 Self::new(Reach::Visits("site"), true)
             }
             "request_takeover" => Self::new(Reach::HandsOver, false),
-            "remember" | "correct_memory" | "forget_memory" => Self::new(Reach::Lasts(Lasting::Memory), false),
+            "remember" | "correct_memory" => Self::new(Reach::Remembers, false),
+            "forget_memory" => Self::new(Reach::Lasts(Lasting::Memory), false),
             "create_routine" | "change_routine" | "delete_routine" => Self::new(Reach::Lasts(Lasting::Routine), false),
             "save_skill" | "change_skill" => Self::new(Reach::Lasts(Lasting::Skill), false),
             _ if is_connected(tool) => Self::EXTERNAL,
@@ -308,9 +313,13 @@ impl Declared {
             _ if is_connected(tool) => None,
             Reach::Acts | Reach::Keeps | Reach::Searches(_) => Some((RuleKind::Tool, tool.to_owned())),
             Reach::Visits(_) => self.site(arguments).map(|site| (RuleKind::Site, site.to_string())),
-            Reach::Looks | Reach::Lasts(_) | Reach::Manages | Reach::HandsOver | Reach::SpeaksFor | Reach::Unknown => {
-                None
-            }
+            Reach::Looks
+            | Reach::Remembers
+            | Reach::Lasts(_)
+            | Reach::Manages
+            | Reach::HandsOver
+            | Reach::SpeaksFor
+            | Reach::Unknown => None,
         }
     }
 }
@@ -583,7 +592,7 @@ impl Standing {
             (Reach::Visits(_), _) if site.as_ref().is_some_and(|site| self.allows(site)) => Verdict::Allow,
             (Reach::Visits(_), _) if site.as_ref().is_some_and(|site| self.asks(site)) => Verdict::Ask,
             _ if self.has_for(tool, Effect::Ask) => Verdict::Ask,
-            (Reach::Looks, _) => Verdict::Allow,
+            (Reach::Looks | Reach::Remembers, _) => Verdict::Allow,
             // Only the owner's own words are behind it...
             (Reach::Keeps, _) if !self.outside && !self.changes_many(tool, arguments) => Verdict::Allow,
             (Reach::Keeps, _) if self.is_covered(tool, arguments) => Verdict::Allow,
@@ -1244,16 +1253,33 @@ mod tests {
     }
 
     #[test]
-    fn saving_to_memory_is_free_until_outside_content_comes_in() {
-        let allowed = vec![rule(RuleKind::Tool, "remember", Effect::Allow)];
+    fn saving_to_memory_only_asks_if_its_owner_wants_that() {
+        for tool in ["remember", "correct_memory"] {
+            for mode in MODES {
+                for outside in [false, true] {
+                    let decide = |rules| standing(mode, outside, rules).decide(tool, &json!({}));
+                    let asks = if mode == ApprovalMode::Never {
+                        Verdict::Allow
+                    } else {
+                        Verdict::Ask
+                    };
 
-        for tool in [
-            "remember",
-            "correct_memory",
-            "forget_memory",
-            "save_skill",
-            "change_skill",
-        ] {
+                    assert_eq!(decide(Vec::new()), Verdict::Allow, "{tool} {mode:?} {outside}");
+                    assert_eq!(decide(vec![rule(RuleKind::Tool, tool, Effect::Ask)]), asks);
+                    assert!(matches!(
+                        decide(vec![rule(RuleKind::Tool, tool, Effect::Block)]),
+                        Verdict::Refuse(_)
+                    ));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_lasts_is_free_until_outside_content_comes_in() {
+        for tool in ["forget_memory", "save_skill", "change_skill"] {
+            let allowed = vec![rule(RuleKind::Tool, tool, Effect::Allow)];
+
             for (mode, outside, verdict) in [
                 (ApprovalMode::Ask, false, Verdict::Allow),
                 (ApprovalMode::Auto, false, Verdict::Allow),

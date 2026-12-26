@@ -60,7 +60,7 @@ export default function Approvals({
                     <ul className="mt-2 list-disc space-y-1 pl-5">
                         <li>What you wrote.</li>
                         <li>
-                            The action, and any memory entry it changes. The nano may have put
+                            The action, and any memory entry it deletes. The nano may have put
                             things it read in the action.
                         </li>
                         <li>The nano’s name, role and instructions.</li>
