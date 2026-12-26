@@ -13,12 +13,6 @@ use serde_json::Value;
 use crate::services::chat_apps::{Attached, Incoming, Me, Refusal};
 
 const ADDRESS: &str = "https://api.twilio.com/2010-04-01/Accounts";
-
-/// Whether `sid` is a real Twilio ID with the given two-letter prefix.
-pub fn is_sid(sid: &str, prefix: &str) -> bool {
-    sid.strip_prefix(prefix)
-        .is_some_and(|rest| rest.len() == 32 && rest.bytes().all(|byte| byte.is_ascii_hexdigit()))
-}
 const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// What a page of messages holds, and how many pages to look back through.
@@ -37,6 +31,12 @@ pub struct Keys {
     pub number: String,
     /// When it was set up, in seconds. What came before isn't for us.
     pub since: i64,
+}
+
+/// Whether `sid` is a real Twilio ID with the given two-letter prefix.
+pub fn is_sid(sid: &str, prefix: &str) -> bool {
+    sid.strip_prefix(prefix)
+        .is_some_and(|rest| rest.len() == 32 && rest.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 impl Keys {

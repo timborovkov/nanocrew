@@ -22,7 +22,7 @@ ciborium = { version = "=0.2.2", default-features = false }
 cronexpr = "=2.0.0"
 # Reads pages in old encodings.
 encoding_rs = "0.8"
-# Unpacks .zip, .tar.gz and gzipped pages.
+# Unpacks .zip and .tar.gz files, and gzipped pages. Keep it at the version the framework uses.
 flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
 futures-util = { version = "0.3", default-features = false }
 # Draws the pages of a PDF.

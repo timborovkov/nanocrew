@@ -144,7 +144,7 @@ pub fn added(server: &McpServer, from_welcome: bool) -> Redirect {
 }
 
 /// Where a sign-in ends that didn't work out.
-pub fn not_added(purpose: Option<&Purpose>) -> Redirect {
+fn not_added(purpose: Option<&Purpose>) -> Redirect {
     let from_welcome = matches!(purpose, Some(Purpose::Add { from_welcome: true, .. }));
 
     welcome::back(from_welcome, Step::Apps, redirect!(index))
