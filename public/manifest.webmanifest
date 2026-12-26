@@ -14,6 +14,10 @@
         { "src": "/icons/512.png", "sizes": "512x512", "type": "image/png" },
         { "src": "/icons/maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
     ],
+    "shortcuts": [
+        { "name": "Approvals", "url": "/approvals" },
+        { "name": "New nano", "url": "/nanos/new" }
+    ],
     "categories": ["productivity"],
     "screenshots": [
         {

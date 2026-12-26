@@ -353,14 +353,28 @@ function Glider({ list, path }: { list: RefObject<HTMLUListElement | null>; path
 
     function place() {
         const row = list.current?.querySelector('[aria-current=page]')?.closest('li');
-        const style = ground.current?.style;
+        const glider = ground.current;
 
-        if (row && style) {
-            style.translate = `0 ${row.offsetTop}px`;
-            style.height = `${row.offsetHeight}px`;
+        if (!glider) {
+            return;
         }
 
-        style?.setProperty('opacity', row ? '1' : '0');
+        if (row) {
+            const wasHidden = glider.style.opacity !== '1';
+
+            // It only glides from one row to another, and is there at once when the app opens...
+            glider.style.transition = wasHidden ? 'none' : '';
+            glider.style.translate = `0 ${row.offsetTop}px`;
+            glider.style.height = `${row.offsetHeight}px`;
+            glider.style.opacity = '1';
+
+            if (wasHidden) {
+                void glider.offsetHeight;
+                glider.style.transition = '';
+            }
+        } else {
+            glider.style.opacity = '0';
+        }
     }
 
     // On every render, because a new nano or a longer name can move the rows too...

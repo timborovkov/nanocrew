@@ -104,6 +104,46 @@
         min-width: 0;
     }
 
+    /* A second tap is one more press, not a way to zoom in. */
+    a,
+    button,
+    label,
+    summary,
+    input,
+    [role='button'],
+    [role^='menuitem'],
+    [role='option'] {
+        touch-action: manipulation;
+    }
+
+    /* Names of places are to press, not text to select or an address to drag away. */
+    nav {
+        user-select: none;
+
+        a {
+            -webkit-touch-callout: none;
+            -webkit-user-drag: none;
+        }
+
+        input {
+            user-select: text;
+        }
+    }
+
+    /* A finger has no pointer to show what it's on, so whatever it presses answers at once. */
+    @media (hover: none) {
+        :is(a, button, summary, [role^='menuitem'], [role='option']):active {
+            opacity: 0.6;
+        }
+    }
+
+    /* In a window of its own there are no links to other places, only parts of the app. */
+    @media (display-mode: standalone) {
+        nav a {
+            cursor: default;
+        }
+    }
+
     ::selection {
         @apply bg-primary/25;
     }

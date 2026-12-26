@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
 
+import { holdStill } from '@/lib/still';
+
 /** Less than this is a bar of the browser that comes and goes, not a keyboard. */
 const LEAST = 100;
 
@@ -58,6 +60,7 @@ export function watchKeyboard(
     let last = -1;
     let leaving: ReturnType<typeof setTimeout> | undefined;
     let resting: ReturnType<typeof setTimeout> | undefined;
+    let letGo: (() => void) | undefined;
 
     /** Whether the page is at the size it has without a keyboard. Someone who zoomed in sees less on purpose. */
     const whole = () => Math.abs((seen?.scale ?? 1) - 1) < 0.01;
@@ -83,6 +86,7 @@ export function watchKeyboard(
             // The keyboard covers the bar at the bottom of the screen too...
             root.style.setProperty('--safe-bottom', '0px');
             raised = true;
+            letGo ??= holdStill(page);
 
             if (opened) {
                 page.activeElement?.scrollIntoView({ block: 'nearest' });
@@ -95,6 +99,8 @@ export function watchKeyboard(
         }
 
         root.style.removeProperty('--safe-bottom');
+        letGo?.();
+        letGo = undefined;
 
         if (view.innerWidth !== wide) {
             // Turned sideways, so the page is small for a reason of its own...
@@ -185,6 +191,7 @@ export function watchKeyboard(
     return () => {
         clearTimeout(leaving);
         clearTimeout(resting);
+        letGo?.();
         seen?.removeEventListener('resize', follow);
         seen?.removeEventListener('scroll', slide);
         view.removeEventListener('scroll', slide);
