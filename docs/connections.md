@@ -60,6 +60,28 @@ If you remove a connection, or turn all of it off, Nanocrew tells Composio to en
 
 GitHub and Render need a token. The page links to where you make one. Give it access to only what your nanos need.
 
+### GitHub
+
+Make a [fine-grained token](https://github.com/settings/personal-access-tokens/new). Under **Repository access**, pick the repositories your nanos work in. Then add these repository permissions:
+
+| Permission    | Access         | What for                                              |
+| ------------- | -------------- | ----------------------------------------------------- |
+| Contents      | Read and write | Clone, commit and push                                |
+| Pull requests | Read and write | Open and answer them                                  |
+| Issues        | Read and write | Open and answer them                                  |
+| Actions       | Read-only      | See why a check failed                                |
+| Workflows     | Read and write | Only if nanos may change files in `.github/workflows` |
+
+GitHub adds Metadata by itself. Leave out the rest, above all Administration and Secrets. A nano that lacks a permission tells you which one, and you can change the token at GitHub without entering it here again.
+
+A token is for the repositories of one account or organization, and an organization may have to approve it first. When it expires, enter a new one with **Replace token**.
+
+**To let nanos push without signing in one by one,** turn on **Sign in git and gh with this token** on GitHub's page in Settings, under Apps. Then it works on the computer of every nano that may use the connection, also after a reset. It's off until you do. A nano's computer needs [internet access](computers.md#internet-access) for it. With more than one connection to GitHub, git uses the first one that has this on.
+
+- Commands go by your [approval mode](using.md), not by the rules for GitHub's tools. “Only read” doesn't limit them either. Only the token's permissions do.
+- A nano that works for another one only gets it if that one may use the connection too.
+- Read [what else can use it](security.md#tools-that-are-signed-in).
+
 ## Hosting
 
 With Railway, Render or DigitalOcean connected, a nano can start servers you pay for, and change or delete what's live. So their tools ask you every time, in every mode, until you set one to “Always allow”. Only Railway's tools that just look go by your usual rules.

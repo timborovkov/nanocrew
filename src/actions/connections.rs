@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::actions::devices::Login;
 use crate::actions::{
-    apis, connection_names, managed_apps, registered_apps, sign_ins, spaces, tool_places, unread_tools,
+    apis, connection_names, github_access, managed_apps, registered_apps, sign_ins, spaces, tool_places, unread_tools,
 };
 use crate::config::services::Connections as Settings;
 use crate::models::{McpServer, McpTool, Nano, Person, Review, ServerKind, SignIn, ToolRule, User};
@@ -41,6 +41,8 @@ pub struct ServerCard {
     problem: Option<String>,
     all_nanos: bool,
     nano_ids: Vec<u64>,
+    /// Whether its token also signs in `git` and `gh`. Nothing, if it can't.
+    on_computers: Option<bool>,
     /// How many tools nanos may use.
     tools: usize,
     /// How many tools are new or changed.
@@ -111,6 +113,8 @@ pub struct NewServer {
     pub secret: Option<String>,
     /// The nanos that may use it. All of them, also later ones, if there's no list.
     pub nano_ids: Option<Vec<u64>>,
+    /// Whether to also sign in `git` and `gh` with it, where that's possible.
+    pub on_computers: bool,
 }
 
 pub async fn cards(person: impl Into<Person>) -> laravel::Result<Vec<ServerCard>> {
@@ -135,6 +139,7 @@ pub async fn card(server: McpServer) -> laravel::Result<ServerCard> {
             .iter()
             .filter(|tool| tool.is_usable() && tool.review() != Review::Seen)
             .count(),
+        on_computers: github_access::is_possible(&server).then_some(server.on_computers),
         managed_app: managed_apps::app_of(&server),
         id: server.id,
         kind: server.kind,
@@ -437,6 +442,7 @@ pub async fn add(
                 header_name: new.header_name,
                 encrypted_secret: secret,
                 all_nanos: new.nano_ids.is_none(),
+                on_computers: new.on_computers,
                 needs_sign_in: false,
                 version: new_version(),
             })
@@ -777,6 +783,21 @@ pub async fn share(server: &McpServer, login: &Login, all_nanos: bool, nano_ids:
                 .all_nanos(all_nanos)
                 .await?;
             server.nanos().sync(&nano_ids).await
+        })
+        .await?;
+
+    tell(server).await
+}
+
+/// Choose whether a server's token also signs in `git` and `gh` on the computers of its nanos.
+pub async fn use_on_computers(server: &McpServer, login: &Login, on_computers: bool) -> laravel::Result<()> {
+    login
+        .transaction(async || {
+            McpServer::query()
+                .filter(McpServer::id.eq(server.id))
+                .update()
+                .on_computers(on_computers)
+                .await
         })
         .await?;
 

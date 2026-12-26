@@ -10,12 +10,16 @@ interface Values {
 
 interface Props extends Values {
     signIn: ServerSignIn;
+    /** Whether `git` and `gh` on the computers of nanos get it too. */
+    onComputers?: boolean;
     errors: Partial<Record<keyof Values, string>>;
     onChange: (field: keyof Values, value: string) => void;
 }
 
 /** The token or header, for a server that wants one. */
-export default function WayInFields({ signIn, header_name, secret, errors, onChange }: Props) {
+export default function WayInFields(props: Props) {
+    const { signIn, onComputers, header_name, secret, errors, onChange } = props;
+
     if (signIn === 'none') {
         return null;
     }
@@ -42,7 +46,9 @@ export default function WayInFields({ signIn, header_name, secret, errors, onCha
             )}
             <SecretField
                 label={header ? 'Header value' : 'Token'}
-                hint="Stored encrypted and only sent to this server. You can replace it, but not see it again."
+                hint={`Stored encrypted and only sent to ${
+                    onComputers ? 'this server and your nanos’ computers' : 'this server'
+                }. You can replace it, but not see it again.`}
                 value={secret}
                 error={errors.secret}
                 onChange={(value) => onChange('secret', value)}

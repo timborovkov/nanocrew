@@ -110,6 +110,10 @@ TEST_PROVIDER=anthropic TEST_MODEL=… TEST_KEY=… TEST_BUDGET=2 \
 - `TEST_TIMES=3` runs each three times, because a model doesn't always do the same.
 - `TEST_PROVIDER` and `TEST_ADDRESS` are as below.
 
+## Usage reports
+
+The server that takes [usage reports](telemetry.md) is in [`telemetry/`](../telemetry/README.md), which also says where it runs. From source, Nanocrew sends none while `APP_ENV` is `local`.
+
 ## Compare models on a computer
 
 `tests/compare.rs` gives a model nineteen tasks on a nano's computer: in its browser and on its desktop, such as filling in a form, picking a date, sorting by dragging and correcting a spreadsheet, and three in a small repository. A task counts as done by what the test site received or what's in the files, not by what the nano says.

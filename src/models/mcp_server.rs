@@ -30,6 +30,8 @@ pub struct McpServer {
     pub scope: Option<String>,
     /// Whether every nano may use it, rather than the ones in `nanos`.
     pub all_nanos: bool,
+    /// Whether its token also signs in `git` and `gh` on the computers of those nanos. See `github_access`.
+    pub on_computers: bool,
     pub needs_sign_in: bool,
     /// Why it couldn't be used the last time, in words for its owner.
     pub problem: Option<String>,
@@ -100,6 +102,7 @@ impl McpServerFactory {
             address: "https://notes.example.com/mcp",
             sign_in: SignIn::None,
             all_nanos: true,
+            on_computers: false,
             needs_sign_in: false,
             version: laravel::str::uuid7().to_string(),
         })

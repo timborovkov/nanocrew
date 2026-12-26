@@ -18,6 +18,7 @@ use tokio::task::JoinHandle;
 use crate::actions::{spaces, spending};
 use crate::ai::{RunFailure, chosen_model};
 use crate::models::{ModelConnection, Nano, Person, Provider, Purpose, UsageRecord, User};
+use crate::services::ai_traces::Trace;
 use crate::services::feed::Feed;
 use crate::services::prices::{self, Prices};
 use crate::services::providers::Allowance;
@@ -44,11 +45,13 @@ pub struct Meter {
 
 impl Meter {
     /// Ask only while its person's limits allow it, and write down every answer. That happens before its tools
-    /// run, so stopping a nano halfway through a command doesn't lose what it already used.
-    pub fn middleware(self) -> BoxedMiddleware {
+    /// run, so stopping a nano halfway through a command doesn't lose what it already used. The trace is for
+    /// whoever set up a service for them.
+    pub fn middleware(self, trace: Option<Trace>) -> BoxedMiddleware {
         middleware_fn(move |step, next| {
             let meter = self.clone();
             let asked = step.model.clone();
+            let trace = trace.clone();
 
             async move {
                 let provider = match meter.connection {
@@ -60,8 +63,24 @@ impl Meter {
                     return Err(RunFailure::held(&hold).into());
                 }
 
-                Ok(next.run(step).await?.on_complete(move |response| {
+                let traced = trace.map(|trace| trace.ask(&step));
+                let answer = match next.run(step).await {
+                    Ok(answer) => answer,
+                    Err(error) => {
+                        if let Some(traced) = traced {
+                            traced.failed(&error);
+                        }
+
+                        return Err(error);
+                    }
+                };
+
+                Ok(answer.on_complete(move |response| {
                     write_down(meter.record(asked, response));
+
+                    if let Some(traced) = traced {
+                        traced.answered(response);
+                    }
                 }))
             }
         })
