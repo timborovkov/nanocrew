@@ -12,6 +12,7 @@ use serde_json::json;
 use crate::actions::approvals::{self, Sight};
 use crate::actions::{groups, people, previews, uploads};
 use crate::models::{GroupMessage, Nano, Person, Reply, Run, Trigger};
+use crate::services::shown;
 
 /// How much of the originals goes along to the model, of all that one message answers together.
 const MAX_QUOTED_CHARS: usize = 8_000;
@@ -304,6 +305,21 @@ fn in_one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Letters and digits, with one space for whatever is between them.
+fn only_words(text: &str) -> String {
+    let mut words = String::with_capacity(text.len());
+
+    for character in text.chars() {
+        if character.is_alphanumeric() {
+            words.push(character);
+        } else if !words.ends_with(' ') {
+            words.push(' ');
+        }
+    }
+
+    words
+}
+
 impl Original {
     fn is_forwarded(&self) -> bool {
         self.run.as_ref().is_some_and(|run| run.forwarded)
@@ -337,22 +353,16 @@ impl Original {
         }
     }
 
-    /// Whether these words are in it, in this order, so nobody quotes what wasn't said. What's picked on a
-    /// page has none of the marks or addresses between them. `holds` in `lib/replies.ts` does the same.
+    /// Whether these words are in it as one piece, so nobody quotes what wasn't said. What's picked on a page
+    /// has none of the marks or addresses between them, and only a nano's messages are drawn there. `holds` in
+    /// `lib/replies.ts` does the same.
     pub fn holds(&self, part: &str) -> bool {
-        let mut rest = self.text.as_str();
-        let mut words = part
-            .split(|char: char| !char.is_alphanumeric())
-            .filter(|word| !word.is_empty())
-            .peekable();
+        let part = only_words(part);
+        let part = part.trim();
 
-        words.peek().is_some()
-            && words.all(|word| {
-                let after = rest.split_once(word).map(|(_, after)| after);
-                rest = after.unwrap_or_default();
-
-                after.is_some()
-            })
+        !part.is_empty()
+            && (only_words(&self.text).contains(part)
+                || self.by == Role::Assistant && only_words(&shown::text(&self.text)).contains(part))
     }
 
     /// Who wrote it, from where a nano sits.
@@ -895,6 +905,9 @@ mod tests {
         struct Case {
             text: String,
             part: String,
+            /// Whether a person wrote it, so the page shows it as written.
+            #[serde(default)]
+            typed: bool,
             holds: bool,
         }
 
@@ -902,7 +915,16 @@ mod tests {
             serde_json::from_str(include_str!("../../tests/fixtures/picked-words.json")).expect("the cases are valid");
 
         for case in cases {
-            assert_eq!(original(&case.text).holds(&case.part), case.holds, "{}", case.part);
+            let mut original = original(&case.text);
+            original.by = if case.typed { Role::User } else { Role::Assistant };
+
+            assert_eq!(
+                original.holds(&case.part),
+                case.holds,
+                "{:?} in {:?}",
+                case.part,
+                case.text
+            );
         }
     }
 }

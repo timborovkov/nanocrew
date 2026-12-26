@@ -14,7 +14,7 @@ test('a link that says another address shows where it goes', () => {
     const link = draw('[**https://bank**.example](https://evil.example/login)');
 
     expect(link).toContain(
-        '</a><span class="text-label text-muted-foreground"> (evil.example)</span>',
+        '</a><span class="text-label text-muted-foreground select-none"> (evil.example)</span>',
     );
     expect(draw('[the bank](https://evil.example/login)')).not.toContain('<span');
 });

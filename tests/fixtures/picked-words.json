@@ -9,10 +9,182 @@
         "part": "Price\nPro\t$20",
         "holds": true
     },
-    { "text": "1. Push it\n2. Open the PR?", "part": "Open the PR?", "holds": true },
-    { "text": "Zażółć 東京 snake\\_case", "part": "żółć 東京 snake_case", "holds": true },
-    { "text": "Red or blue?", "part": "blue or red", "holds": false },
-    { "text": "Red or blue?", "part": "Red or green?", "holds": false },
-    { "text": "Red or blue?", "part": "?", "holds": false },
-    { "text": "", "part": "Red", "holds": false }
+    {
+        "text": "1. Push it\n2. Open the PR?",
+        "part": "Open the PR?",
+        "holds": true
+    },
+    {
+        "text": "Zażółć 東京 snake\\_case",
+        "part": "żółć 東京 snake_case",
+        "holds": true
+    },
+    {
+        "text": "Red or blue?",
+        "part": "blue or red",
+        "holds": false
+    },
+    {
+        "text": "Red or blue?",
+        "part": "Red or green?",
+        "holds": false
+    },
+    {
+        "text": "Red or blue?",
+        "part": "?",
+        "holds": false
+    },
+    {
+        "text": "",
+        "part": "Red",
+        "holds": false
+    },
+    {
+        "text": "I will not do it.",
+        "part": "I will do it",
+        "holds": false
+    },
+    {
+        "text": "I will not do it.",
+        "part": "I will do it",
+        "typed": true,
+        "holds": false
+    },
+    {
+        "text": "I will not do it.",
+        "part": "will not do",
+        "typed": true,
+        "holds": true
+    },
+    {
+        "text": "I will **not** do it.",
+        "part": "I will do it",
+        "holds": false
+    },
+    {
+        "text": "I will **not** do it.",
+        "part": "will not do",
+        "holds": true
+    },
+    {
+        "text": "It costs 1.5 dollars",
+        "part": "costs 15",
+        "holds": false
+    },
+    {
+        "text": "nowhere",
+        "part": "now here",
+        "holds": false
+    },
+    {
+        "text": "**un**believable",
+        "part": "unbelievable",
+        "holds": true
+    },
+    {
+        "text": "Do it [if](https://a.test/not) you like",
+        "part": "Do it if you like",
+        "holds": true
+    },
+    {
+        "text": "Do it [if](https://a.test/not) you like",
+        "part": "Do it if you like",
+        "typed": true,
+        "holds": false
+    },
+    {
+        "text": "Yes, [do][a] it.\n\n[a]: https://a.test 'not'\n\nThen stop.",
+        "part": "Yes, do it.\n\nThen stop.",
+        "holds": true
+    },
+    {
+        "text": "See <https://a.test/x> or www.a.test now",
+        "part": "See https://a.test/x or www.a.test now",
+        "holds": true
+    },
+    {
+        "text": "1. Push it\n2. Do **not** open it\n   - Yet\n3. Wait",
+        "part": "Push it\nDo not open it\nYet\nWait",
+        "holds": true
+    },
+    {
+        "text": "1. Push it\n2. Do not open it\n3. Wait",
+        "part": "Push it\nWait",
+        "holds": false
+    },
+    {
+        "text": "- [x] Lint\n- [ ] Tests",
+        "part": "Lint\nTests",
+        "holds": true
+    },
+    {
+        "text": "Run this:\n\n```sh\nnpm test\n```\n\nThen push.",
+        "part": "Run this:\nnpm test\nThen push.",
+        "holds": true
+    },
+    {
+        "text": "Run this:\n\n```sh\nnpm test\n```\n\nThen push.",
+        "part": "Run this:\nThen push.",
+        "holds": false
+    },
+    {
+        "text": "| Plan | Price |\n| --- | --- |\n| Pro | $20 | gone |\n| Team | $50 |",
+        "part": "Pro\t$20\nTeam\t$50",
+        "holds": true
+    },
+    {
+        "text": "| Plan | Price |\n| --- | --- |\n| Pro | $20 |\n| Team | $50 |",
+        "part": "Pro\t$50",
+        "holds": false
+    },
+    {
+        "text": "One.\n\n## Two\n\n> Three\nfour\n\n---\n\nFive",
+        "part": "One.\n\nTwo\nThree\nfour\nFive",
+        "holds": true
+    },
+    {
+        "text": "One.\n\nTwo.\n\nThree.",
+        "part": "One.\n\nThree.",
+        "holds": false
+    },
+    {
+        "text": "Caf&eacute; &amp; bar",
+        "part": "Café & bar",
+        "holds": true
+    },
+    {
+        "text": "Use <b>not</b> here",
+        "part": "Use here",
+        "holds": false
+    },
+    {
+        "text": "Use <b>not</b> here",
+        "part": "Use <b>not</b> here",
+        "holds": true
+    },
+    {
+        "text": "First[^a] and last.\n\n[^a]: A note.\n\nThe end.",
+        "part": "First and last.\nThe end.\nA note.",
+        "holds": true
+    },
+    {
+        "text": "Look ![a cat](https://a.test/c.png) here",
+        "part": "Look here",
+        "holds": true
+    },
+    {
+        "text": "Look ![a cat](cat.png) here",
+        "part": "Look a cat here",
+        "holds": true
+    },
+    {
+        "text": "Look ![a cat](cat.png) here",
+        "part": "Look here",
+        "holds": false
+    },
+    {
+        "text": "~~Yes~~ No",
+        "part": "Yes No",
+        "holds": true
+    }
 ]
