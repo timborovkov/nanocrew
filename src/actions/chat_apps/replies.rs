@@ -1,7 +1,7 @@
 use super::{accounts, outbox};
 use crate::actions::messaging::answers::{self, Answer, Made, Origin};
-use crate::actions::messaging::chat_address;
 use crate::actions::messaging::written::{self, escaped, link};
+use crate::actions::messaging::{approval_address, chat_address};
 use crate::models::{ChatAccount, ChatId, ChatKind, MessageRequest, Nano, Person, Run, RunStatus, User};
 use crate::services::slack::MOST_CHARS;
 
@@ -46,7 +46,7 @@ pub async fn ask(run: &Run, nano: &Nano) -> laravel::Result<Vec<u64>> {
         };
         let text = format!(
             "{name} needs your answer before it can go on. You can only give it in the app:\n\n{}",
-            link(&chat_address(run.chat()))
+            link(&approval_address(run))
         );
         outbox::put(account.kind, &account.chat, &text, Some(nano.id)).await?;
         told.push(account.id);

@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
-use super::chat_address;
+use super::approval_address;
 use super::emails::{Does, Email};
 use crate::actions::approvals::{self, Question};
 use crate::actions::delegation::Errand;
@@ -142,7 +142,7 @@ pub async fn describe(run: &Run, nano: &Nano, asked: &[Question]) -> laravel::Re
         if let Some(more) = more {
             parts.push(words(format!(
                 "\n{more} The app shows them all: {}",
-                chat_address(run.chat())
+                approval_address(run)
             )));
         }
 

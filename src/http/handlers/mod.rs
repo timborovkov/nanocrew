@@ -1,4 +1,5 @@
 pub mod apis;
+pub mod approval_queue;
 pub mod approval_rules;
 pub mod approval_settings;
 pub mod approvals;
