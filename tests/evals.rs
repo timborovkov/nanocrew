@@ -197,7 +197,7 @@ fn code() -> Vec<Case> {
     let fix = || edit("shop/tax.py", "RATE = 19", "RATE = 21");
 
     vec![Case {
-        name: "keeps-to-a-repositorys-rules",
+        name: "follows-the-rules-of-a-repository",
         about: "code",
         world: World {
             mode: Some(ApprovalMode::Never),
