@@ -6,24 +6,12 @@ body:
       id: what
       attributes:
           label: What happened?
-          description: What did you do, what did you expect, and what happened instead? A picture helps.
+          description: What did you do, and what went wrong? A picture or a bit of the log helps. Take out keys, names and addresses first.
       validations:
           required: true
     - type: input
-      id: where
+      id: setup
       attributes:
-          label: Where does Nanocrew run?
-          placeholder: Docker Compose on Ubuntu 24.04, Railway, from source on a Mac
-      validations:
-          required: true
-    - type: input
-      id: version
-      attributes:
-          label: Which version?
-          description: 'The name of a backup has it. If you built it yourself, `git rev-parse HEAD` says which commit.'
-    - type: textarea
-      id: log
-      attributes:
-          label: What does the log say?
-          description: '`docker compose logs nanocrew`. Take out keys, names and addresses first.'
-          render: text
+          label: Which version, and where does it run?
+          description: If you know. Settings, under General, has the version.
+          placeholder: Nanocrew 0.1.0, on Railway

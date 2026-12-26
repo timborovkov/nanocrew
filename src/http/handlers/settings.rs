@@ -10,7 +10,7 @@ pub async fn index(user: Authenticated<User>, request: Request) -> laravel::Resu
     general(user, request).await
 }
 
-/// How Nanocrew looks, the time, and notifications. The look is kept in the browser, and the timezone is a
+/// How Nanocrew looks, the time, notifications, and where to report a problem. The look is kept in the browser, and the timezone is a
 /// shared prop, because every page can show a time.
 pub async fn general(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
     // First, because making a new one drops the browsers that knew the old...
@@ -25,6 +25,7 @@ pub async fn general(Authenticated(user): Authenticated<User>, request: Request)
             pushDevices => devices,
             thisDevice => current,
             privateNotifications => user.private_notifications,
+            version => env!("CARGO_PKG_VERSION"),
         },
     ))
 }
