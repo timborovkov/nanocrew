@@ -1,13 +1,13 @@
 use laravel::model::create;
 use serde_json::{Value, json};
 
+use crate::actions::app_offers::Offer;
 use crate::actions::messaging::answers::{self, Made, Origin, Said};
 use crate::actions::messaging::{chat_address, connect_address, page_address};
 use crate::actions::pages::in_one_line;
 use crate::models::{
     ChatId, MessageRequest, Nano, Page, Run, RunStatus, TelegramAccount, TelegramCard, TelegramOutgoing,
 };
-use crate::services::apps::App;
 use crate::services::hidden::reveal;
 use crate::services::telegram::format::Rich;
 
@@ -73,14 +73,14 @@ pub async fn send_cards(account: &TelegramAccount, nano: &Nano, made: &Made) -> 
 }
 
 /// Say where to connect the apps it offered.
-async fn send_offers(account: &TelegramAccount, nano: &Nano, apps: &[&App]) -> laravel::Result<()> {
+async fn send_offers(account: &TelegramAccount, nano: &Nano, apps: &[Offer]) -> laravel::Result<()> {
     if apps.is_empty() {
         return Ok(());
     }
 
     let lines: Vec<_> = apps
         .iter()
-        .map(|app| format!("Connect {}:\n{}", app.name, connect_address(app, nano)))
+        .map(|app| format!("Connect {}:\n{}", app.name(), connect_address(*app, nano)))
         .collect();
     let text = Rich::plain(&lines.join("\n\n"));
 

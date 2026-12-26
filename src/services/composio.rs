@@ -34,7 +34,10 @@ const LOOKED_THROUGH: usize = 100;
 const LOOKS: usize = 4;
 const LOOK_AGAIN_AFTER: Duration = Duration::from_secs(1);
 
-const BAD_KEY: &str = "Composio doesn’t take that key. Copy a project’s API key there again.";
+pub const BAD_KEY: &str = "Composio doesn’t take that key. Copy a project’s API key there again.";
+const PERSONAL_KEY: &str = "That’s your key for Composio Connect. Nanocrew needs your project’s API key, which starts with “ak_”. The link above leads to it.";
+/// What a personal key starts with. Composio only takes those for its own MCP server.
+const PERSONAL: &str = "ck_";
 
 pub struct Composio {
     address: String,
@@ -102,7 +105,10 @@ impl Composio {
     }
 
     pub async fn check(&self, key: &str) -> Result<(), Trouble> {
-        self.ask(key, client::get(self.to("/toolkits?limit=1"))).await.map(drop)
+        match self.ask(key, client::get(self.to("/toolkits?limit=1"))).await {
+            Err(Trouble::BadKey) if key.starts_with(PERSONAL) => Err(Trouble::Other(PERSONAL_KEY.to_owned())),
+            answer => answer.map(drop),
+        }
     }
 
     /// The apps that go by this, or the most used ones without any words.

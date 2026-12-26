@@ -53,7 +53,7 @@ pub fn answer(answer: &Answer, nano: &Nano, chat: &str, max_chars: usize) -> Str
             .made
             .apps
             .iter()
-            .map(|app| format!("Connect {}:\n{}", app.name, link(&connect_address(app, nano)))),
+            .map(|app| format!("Connect {}:\n{}", app.name(), link(&connect_address(*app, nano)))),
     );
     parts.extend(answer.error.as_deref().map(escaped));
 
