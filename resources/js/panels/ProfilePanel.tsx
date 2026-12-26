@@ -39,20 +39,28 @@ import {
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { MODE_IDS, MODES } from '@/lib/approvals';
+import { archive, restore } from '@/lib/archive';
 import { afterSave, isChanged, isStale, type } from '@/lib/edit';
 import type { Edit } from '@/lib/edit';
 import { shrink } from '@/lib/files';
 import { reveal } from '@/lib/reveal';
 import { inBackground, inTurn } from '@/lib/saves';
+import { orToast } from '@/lib/toasts';
 import type { ApprovalMode, Look, Nano, Notify, SharedProps } from '@/lib/types';
 import { cn } from '@/lib/utils';
-
-const stay = { preserveScroll: true, preserveState: true };
 
 const profileUrl = ({ id }: Nano) => `/nanos/${id}`;
 
 function saveChoice(nano: Nano, choice: Partial<Omit<Nano, 'mail'>>) {
-    inTurn((done) => router.patch(profileUrl(nano), choice, { ...inBackground, onFinish: done }));
+    inTurn((done) =>
+        router.patch(profileUrl(nano), choice, {
+            ...inBackground,
+            ...orToast,
+            // It may have changed while this waited...
+            optimistic: ({ nano: now }) => ({ nano: { ...(now as Nano), ...choice } }),
+            onFinish: done,
+        }),
+    );
 }
 
 /** Everything here saves by itself: a choice at once, a text when they leave it. */
@@ -444,8 +452,7 @@ function MoreActions({ nano }: { nano: Nano }) {
     const { mayDelete } = usePage<{ mayDelete: boolean }>().props;
     const [deleting, setDeleting] = useState(false);
     const idle = useWhenIdle(nano);
-    const { working, refused, setRefused, whenIdle } = idle;
-    const archive = `/nanos/${nano.id}/archive`;
+    const { working, refused, setRefused } = idle;
 
     return (
         <>
@@ -458,14 +465,17 @@ function MoreActions({ nano }: { nano: Nano }) {
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-40">
                         {nano.archived_at ? (
-                            <DropdownMenuItem onClick={() => router.delete(archive, stay)}>
+                            <DropdownMenuItem onClick={() => restore(nano)}>
                                 <ArchiveRestoreIcon />
                                 Restore
                             </DropdownMenuItem>
                         ) : (
                             <DropdownMenuItem
                                 disabled={working}
-                                onClick={() => router.post(archive, {}, { ...stay, ...whenIdle })}
+                                onClick={() => {
+                                    setRefused(false);
+                                    archive(nano, () => setRefused(true));
+                                }}
                             >
                                 <ArchiveIcon />
                                 Archive

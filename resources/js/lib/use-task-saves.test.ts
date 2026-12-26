@@ -178,7 +178,8 @@ test('a move shows while it waits, and until it was answered', async () => {
 test('only a move of their own can be undone', async () => {
     const saves = saving();
     const moves: (TaskMove | undefined)[] = [];
-    const change = () => saves.change(card, { status: 'doing' }, (move) => moves.push(move));
+    const change = () =>
+        saves.change(card, { status: 'doing' }, { onSaved: (move) => moves.push(move) });
 
     show({}, { id: 1, task_id: 7 });
     change();
@@ -196,9 +197,54 @@ test('only a move of their own can be undone', async () => {
     expect(moves).toEqual([{ id: 2, task_id: 7 }, undefined, undefined]);
 
     // It's back at once, and only the server knows if that was still the last one...
-    saves.takeBack({ id: 2, task_id: 7 }, 'todo');
+    saves.takeBack(7, () => ({ id: 2, task_id: 7 }), 'todo');
     expect(waiting).toEqual([{ id: 7, status: 'todo' }]);
     await Bun.sleep(1);
     expect(sent[3]?.url).toBe('/moves/2');
     await finish(3);
+});
+
+test('a move can be undone before it was saved, unless there was none in the end', async () => {
+    const saves = saving();
+    let saved: TaskMove | undefined;
+
+    const move = () => {
+        saves.change(card, { status: 'doing' }, { onSaved: (moved) => (saved = moved) });
+        saves.takeBack(7, () => saved, 'todo');
+    };
+
+    move();
+    expect(waiting.map(({ status }) => status)).toEqual(['doing', 'todo']);
+    await Bun.sleep(1);
+    await answer(0, { id: 5, task_id: 7 });
+    expect(sent[1]?.url).toBe('/moves/5');
+    await finish(1);
+
+    // Someone else had put it there, so it stays...
+    show({}, { id: 5, task_id: 7 });
+    move();
+    await Bun.sleep(1);
+    await answer(2, { id: 5, task_id: 7 });
+    expect(sent).toHaveLength(3);
+    expect(waiting).toEqual([]);
+});
+
+test('a task is gone while it is being deleted, and back if that failed', async () => {
+    const saves = saving();
+    const told: string[] = [];
+    const tell = {
+        onSaved: () => void told.push('saved'),
+        onFailed: () => void told.push('failed'),
+    };
+
+    saves.remove(card, tell);
+    expect(waiting).toEqual([{ id: 7, status: null }]);
+    await Bun.sleep(1);
+    await finish(0);
+    expect(waiting).toEqual([]);
+
+    saves.remove(card, tell);
+    await Bun.sleep(1);
+    await answer(1);
+    expect(told).toEqual(['failed', 'saved']);
 });

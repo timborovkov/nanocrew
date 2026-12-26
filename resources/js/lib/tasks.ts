@@ -67,7 +67,8 @@ export interface TaskMove {
 export interface WaitingMove {
     /** The task's. */
     id: number;
-    status: TaskStatus;
+    /** Null once it's to be deleted. */
+    status: TaskStatus | null;
 }
 
 export interface DeletedTask {
@@ -301,7 +302,36 @@ export function statusOf({ id, status }: TaskCard, moves: readonly WaitingMove[]
 
 /** The board as it will be once these moves are saved. */
 export function withMoves(board: TaskBoard, moves: readonly WaitingMove[]): TaskBoard {
-    return moves.reduce((next, { id, status }) => moveTask(next, id, status), board);
+    return moves.reduce((next, { id, status }, index) => {
+        if (status !== null) {
+            return moveTask(next, id, status);
+        }
+
+        // Someone may have taken that back already...
+        return moves.some((move, later) => later > index && move.id === id)
+            ? next
+            : withoutTask(next, id);
+    }, board);
+}
+
+function withoutTask(board: TaskBoard, id: number): TaskBoard {
+    return {
+        ...board,
+        total: board.total - Number(board.columns.some((column) => hasTask(column, id))),
+        columns: board.columns.map((column) =>
+            hasTask(column, id)
+                ? {
+                      ...column,
+                      count: column.count - 1,
+                      tasks: column.tasks.filter((task) => task.id !== id),
+                  }
+                : column,
+        ),
+    };
+}
+
+function hasTask({ tasks }: TaskColumn, id: number): boolean {
+    return tasks.some((task) => task.id === id);
 }
 
 interface Named {

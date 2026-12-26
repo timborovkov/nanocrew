@@ -10,6 +10,7 @@ import DayHeading from '@/components/chat/DayHeading';
 import SignInCard from '@/components/chat/SignInCard';
 import Speaker from '@/components/chat/Speaker';
 import { JustSent } from '@/components/chat/Bubble';
+import type { Actions } from '@/components/chat/Bubble';
 import Timeline from '@/components/chat/Timeline';
 import SubagentLine from '@/components/chat/SubagentLine';
 import WaitingNote from '@/components/chat/WaitingNote';
@@ -22,6 +23,7 @@ import { dayHeadings } from '@/lib/days';
 import type { Outgoing } from '@/lib/drafts';
 import { useGroupDrafts } from '@/lib/feed';
 import { cardsOf, currentLines, nanosOf, sentTo, thinking } from '@/lib/groups';
+import { useGradually } from '@/lib/gradually';
 import { useListening } from '@/lib/listening';
 import { jumpTo, messageId } from '@/lib/jump';
 import { useLines } from '@/lib/lines';
@@ -56,6 +58,7 @@ export default function GroupConversation(props: Props) {
     const { lines: all, keep, toggle } = useLines(entries, { cards, runs });
     const arriving = landing(outgoing, newestOwn(chat.lines));
     const lines = all.filter(({ key }) => key !== arriving);
+    const shown = useGradually(lines);
     const speakers = nanosOf(lines, entries, members);
     const sent = new Map(entries.map((entry) => [entry.key, entry]));
     const places = placesOf(entries, subagents);
@@ -74,6 +77,12 @@ export default function GroupConversation(props: Props) {
             </ChatStart>
         );
     }
+
+    const reply: Actions['onReply'] = (message, part, { id, name }) =>
+        onReply({
+            ...answered(message, part),
+            ...(name && { writer: name, nano: id || undefined }),
+        });
 
     function show(line: Line, before: Line | undefined) {
         const id = speakers.get(line.key);
@@ -98,15 +107,7 @@ export default function GroupConversation(props: Props) {
                     line={line}
                     first={first.has(line.key)}
                     place={member && isGroups ? place : undefined}
-                    onReply={
-                        isGroups
-                            ? (message, part) =>
-                                  onReply({
-                                      ...answered(message, part),
-                                      ...(name && { writer: name, nano: id }),
-                                  })
-                            : undefined
-                    }
+                    onReply={isGroups ? reply : undefined}
                     // Older ones aren't on the page...
                     onJump={quotes.every(({ key }) => sent.has(key)) ? jump : undefined}
                     nano={{ id: id ?? 0, name: name ?? '' }}
@@ -132,8 +133,8 @@ export default function GroupConversation(props: Props) {
             faces
             notice={passed && <CardLink card={passed} count={own.length} scroller={scroller} />}
         >
-            {lines.map((line, index) => (
-                <Fragment key={line.key}>{show(line, lines[index - 1])}</Fragment>
+            {shown.map((line, index) => (
+                <Fragment key={line.key}>{show(line, shown[index - 1])}</Fragment>
             ))}
             {outgoing && <JustSent outgoing={outgoing} day={headings.get(outgoing.key)} />}
             {thinking(members, entries).map((member) => (

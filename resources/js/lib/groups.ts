@@ -28,6 +28,11 @@ export function currentLines(
                 continue;
             }
 
+            // Its line is there already, and a new one like it would only be drawn again...
+            if (saved.some((line) => line === entry)) {
+                continue;
+            }
+
             const key = known.has(entry.key) ? entry.key : `${member.id}-${entry.key}`;
 
             lines.set(key, {

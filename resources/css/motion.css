@@ -142,10 +142,18 @@
 
             &[data-folded] {
                 margin-left: -17.5rem;
-                visibility: hidden;
+                /* Unlike `visibility`, which every row of the list would inherit and be styled again for... */
+                content-visibility: hidden;
                 transition:
                     margin 220ms var(--glide),
-                    visibility 0s 220ms;
+                    content-visibility 220ms allow-discrete;
+
+                @supports not (content-visibility: hidden) {
+                    visibility: hidden;
+                    transition:
+                        margin 220ms var(--glide),
+                        visibility 0s 220ms;
+                }
             }
         }
     }
@@ -168,6 +176,39 @@
         }
     }
 
+    /* What just happened, in a line at the bottom of the page, or above the box where messages are written. */
+    .toast-place {
+        @apply pointer-events-none fixed right-0 left-0 z-40 flex justify-center px-4;
+
+        --bottom: calc(var(--safe-bottom) + var(--keyboard, 0px));
+        bottom: calc(1rem + var(--bottom));
+
+        @supports (bottom: anchor(--chat-box top, 0px)) {
+            right: anchor(--chat-box right, anchor(--page right, 0px));
+            bottom: calc(1rem + anchor(--chat-box top, var(--bottom)));
+            left: anchor(--chat-box left, anchor(--page left, 0px));
+        }
+    }
+
+    .app-page {
+        anchor-name: --page;
+    }
+
+    .toast {
+        @apply pointer-events-auto max-w-full;
+
+        transition:
+            opacity 120ms ease-out,
+            translate 200ms var(--glide),
+            scale 200ms var(--glide);
+
+        @starting-style {
+            opacity: 0;
+            translate: 0 1rem;
+            scale: 0.96;
+        }
+    }
+
     .app-logo {
         transition:
             rotate 200ms var(--spring),
@@ -177,6 +218,17 @@
             rotate: -6deg;
             scale: 1.08;
         }
+    }
+}
+
+/* For what says that something loads. A quick answer comes before it, so nothing flashes. */
+@utility late {
+    animation: fade-late 160ms ease-out 350ms backwards;
+}
+
+@keyframes fade-late {
+    from {
+        opacity: 0;
     }
 }
 
