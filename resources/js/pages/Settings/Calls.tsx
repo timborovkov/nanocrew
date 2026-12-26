@@ -123,28 +123,52 @@ function CallForm({ current, models }: Pick<Props, 'current' | 'models'>) {
     }
 
     return (
-        <form onSubmit={save} className="space-y-4">
-            <AccountFields
-                values={data}
-                errors={errors}
-                keepsToken={current !== null && data.account === current.account}
-                onChange={(changed) => setData({ ...data, ...changed })}
-            />
-            <Field label="Voice" error={errors.model}>
-                {(control) => (
-                    <Choice
-                        {...control}
-                        value={data.model}
-                        options={models.map(({ id, name }) => ({ value: id, label: name }))}
-                        onChange={(model) => setData('model', model)}
-                    />
-                )}
-            </Field>
-            <LimitFields
-                values={data}
-                errors={errors}
-                onChange={(changed) => setData({ ...data, ...changed })}
-            />
+        <form onSubmit={save} className="space-y-8">
+            <section aria-labelledby="twilio" className="space-y-4">
+                <div>
+                    <h3 id="twilio" className="mb-1 text-body-lg font-medium">
+                        Your Twilio account
+                    </h3>
+                    <p className="text-body text-muted-foreground">
+                        Twilio is the phone company that carries the calls. The next three are in{' '}
+                        <a
+                            href="https://console.twilio.com"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-medium text-link hover:underline"
+                        >
+                            Twilio’s console
+                        </a>
+                        .
+                    </p>
+                </div>
+                <AccountFields
+                    values={data}
+                    errors={errors}
+                    keepsToken={current !== null && data.account === current.account}
+                    onChange={(changed) => setData({ ...data, ...changed })}
+                />
+            </section>
+            <section aria-labelledby="limits" className="space-y-4">
+                <h3 id="limits" className="text-body-lg font-medium">
+                    Voice and limits
+                </h3>
+                <Field label="Voice" error={errors.model}>
+                    {(control) => (
+                        <Choice
+                            {...control}
+                            value={data.model}
+                            options={models.map(({ id, name }) => ({ value: id, label: name }))}
+                            onChange={(model) => setData('model', model)}
+                        />
+                    )}
+                </Field>
+                <LimitFields
+                    values={data}
+                    errors={errors}
+                    onChange={(changed) => setData({ ...data, ...changed })}
+                />
+            </section>
             <div className="flex items-center gap-3">
                 <Button type="submit" disabled={processing}>
                     {current ? 'Save' : 'Turn on'}
@@ -189,11 +213,7 @@ function AccountFields({
 }: FieldsProps & { keepsToken: boolean }) {
     return (
         <>
-            <Field
-                label="Account SID"
-                hint="It starts with AC. You find it in Twilio’s console, next to the auth token."
-                error={errors.account}
-            >
+            <Field label="Twilio account SID" hint="It starts with AC." error={errors.account}>
                 {(control) => (
                     <Input
                         {...control}
@@ -207,7 +227,7 @@ function AccountFields({
                 )}
             </Field>
             <SecretField
-                label={keepsToken ? 'New auth token' : 'Auth token'}
+                label={keepsToken ? 'New Twilio auth token' : 'Twilio auth token'}
                 hint={keepsToken ? 'Leave it empty to keep the one that’s saved.' : undefined}
                 value={values.token}
                 error={errors.token}
@@ -215,8 +235,8 @@ function AccountFields({
                 onChange={(token) => onChange({ token })}
             />
             <Field
-                label="Number"
-                hint="One of yours at Twilio that can make calls. It’s what people see."
+                label="Twilio phone number"
+                hint="It has to be able to make calls. It’s what people see."
                 error={errors.number}
             >
                 {(control) => (
