@@ -16,23 +16,26 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
     const visiting = useVisiting();
     const path = visiting?.path ?? url;
     // What's chosen changes at once, but a phone only goes there once there's something to show...
-    const shown = visiting?.slow ? path : url;
+    // Whoever leaves the settings still sees this page until then.
+    const shown = visiting?.slow && isSettings(path) ? path : url;
     const isStart = isSettingsStart(shown);
-    const isLoading = !!visiting?.slow && isSettings(path);
+    const isLoading = shown !== url;
     const page = pageAt(shown);
+    // Only a page of the list has its title below, and on a narrow start page that's hidden with the rest...
+    const Title = isStart || page?.isInside ? 'h1' : 'p';
     const parent = page?.isInside ? page : { href: '/settings', label: 'All settings' };
 
     return (
         <div className="flex h-full flex-col">
             <PageHeader back={isStart ? undefined : parent} backBelow={isStart ? 'md' : 'lg'}>
                 {/* Beside the list, the page has its title below, so this only says where they are... */}
-                <p className={cn('text-heading3 font-medium', !isStart && 'max-lg:hidden')}>
+                <Title className={cn('text-heading3 font-medium', !isStart && 'max-lg:hidden')}>
                     Settings
-                </p>
+                </Title>
                 {!isStart && (
-                    <p className="min-w-0 truncate text-heading3 font-medium lg:hidden">
+                    <Title className="min-w-0 truncate text-heading3 font-medium lg:hidden">
                         {page?.label}
-                    </p>
+                    </Title>
                 )}
             </PageHeader>
             <div className="flex min-h-0 flex-1">

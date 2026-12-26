@@ -50,7 +50,10 @@ export default function AppList({ apps, servers, registrars, ...props }: Props) 
                     onChange={(event) => setSearch(event.target.value)}
                 />
             </div>
-            {composio && <ComposioCard on={composio.on} onOpen={() => composio.onOpen(search)} />}
+            {/* What someone looks for shows right under their words... */}
+            {composio && !search.trim() && (
+                <ComposioCard on={composio.on} onOpen={() => composio.onOpen('')} />
+            )}
             <p role="status" className="text-body text-muted-foreground not-empty:mb-6">
                 {groups.length === 0 && 'No app here goes by that.'}
             </p>
