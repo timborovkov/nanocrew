@@ -11,7 +11,7 @@ use app::ai::{NanoAgent, Reviewer};
 use app::models::{
     ApprovalMode, ApprovalRule, CallSetting, ChatId, Effect, FromOthers, MailInbox, McpServer, McpTool, MeetingService,
     MeetingSetting, Memory, ModelConnection, Nano, PageKind, Person, Provider, Routine, RuleKind, Run, RunStatus,
-    Trigger, User, When,
+    SavedLogin, Trigger, User, When,
 };
 use app::services::approvals::{Declared, Reach, tools};
 use app::services::sandbox::{Browser, Desktop, Sandbox};
@@ -1377,6 +1377,12 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "open_page" => json!({ "address": site }),
             "click" => json!({ "site": site, "target": "e1", "label": "More" }),
             "type_text" => json!({ "site": site, "target": "e1", "label": "More", "text": "a", "submit": false }),
+            "list_logins" => json!({}),
+            "sign_in" => json!({
+                "login": 1,
+                "site": site,
+                "fields": [{ "target": "e1", "label": "More", "what": "password" }],
+            }),
             "read_page" | "take_screenshot" | "see_page" | "see_desktop" => json!({}),
             "use_desktop" => json!({ "picture": 1, "action": "click", "x": 1, "y": 1, "what": "More" }),
             "click_at" => json!({ "site": site, "picture": 1, "x": 1, "y": 1, "what": "More" }),
@@ -1466,6 +1472,20 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
                 nano_id: nano.id,
                 user_id: nano.creator_id,
                 mode: FromOthers::Kept,
+            })
+            .await?;
+        }
+
+        if matches!(tool, "list_logins" | "sign_in") {
+            SavedLogin::query().delete().await?;
+            create!(SavedLogin {
+                id: 1,
+                user_id: user.id,
+                site: "https://example.com",
+                username: "ada",
+                encrypted_password: laravel::crypt::encrypt_string("tea")?,
+                all_nanos: true,
+                asks: false,
             })
             .await?;
         }

@@ -41,6 +41,8 @@ pub enum Reach {
     Manages,
     /// It hands the screen to the owner, so only they can say when it's done.
     HandsOver,
+    /// It types a login of its owner on the site in this argument. The login itself says whether they're asked.
+    SignsIn(&'static str),
     /// It speaks to someone in its owner's name, who can't unhear it. So they say yes to each time.
     SpeaksFor,
     /// Nobody said, so its owner decides every time.
@@ -56,7 +58,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 85] = [
+const TOOLS: [&str; 87] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -77,6 +79,8 @@ const TOOLS: [&str; 85] = [
     "choose",
     "fill_form",
     "upload_file",
+    "list_logins",
+    "sign_in",
     "use_tab",
     "list_files",
     "read_file",
@@ -248,6 +252,9 @@ impl Declared {
             "click" | "type_text" | "click_at" | "drag_at" | "press_keys" | "choose" | "fill_form" | "upload_file" => {
                 Self::new(Reach::Visits("site"), true)
             }
+            // Which logins there are. What's secret never gets to a nano...
+            "list_logins" => Self::LOOKS,
+            "sign_in" => Self::new(Reach::SignsIn("site"), true),
             "request_takeover" => Self::new(Reach::HandsOver, false),
             "remember" | "correct_memory" | "forget_memory" => Self::new(Reach::Lasts(Lasting::Memory), false),
             "create_routine" | "change_routine" | "delete_routine" => Self::new(Reach::Lasts(Lasting::Routine), false),
@@ -268,7 +275,7 @@ impl Declared {
 
     /// The tools that can leave the browser on another page, or change the one it's on. The owner
     /// can too, when they take over. So can `RUN_COMMANDS`, but only where those get to the browser.
-    pub const MOVE_THE_BROWSER: [&'static str; 12] = [
+    pub const MOVE_THE_BROWSER: [&'static str; 13] = [
         "open_page",
         "click",
         "type_text",
@@ -279,6 +286,7 @@ impl Declared {
         "choose",
         "fill_form",
         "upload_file",
+        "sign_in",
         "use_tab",
         "request_takeover",
     ];
@@ -289,14 +297,22 @@ impl Declared {
     pub fn uses_page(tool: &str) -> bool {
         matches!(
             tool,
-            "click" | "type_text" | "click_at" | "drag_at" | "press_keys" | "choose" | "fill_form" | "upload_file"
+            "click"
+                | "type_text"
+                | "click_at"
+                | "drag_at"
+                | "press_keys"
+                | "choose"
+                | "fill_form"
+                | "upload_file"
+                | "sign_in"
         )
     }
 
     /// The site a call goes to, if it goes to one.
     pub fn site(self, arguments: &Value) -> Option<Site> {
         match self.reach {
-            Reach::Visits(argument) => arguments[argument].as_str().and_then(Site::of),
+            Reach::Visits(argument) | Reach::SignsIn(argument) => arguments[argument].as_str().and_then(Site::of),
             _ => None,
         }
     }
@@ -308,9 +324,14 @@ impl Declared {
             _ if is_connected(tool) => None,
             Reach::Acts | Reach::Keeps | Reach::Searches(_) => Some((RuleKind::Tool, tool.to_owned())),
             Reach::Visits(_) => self.site(arguments).map(|site| (RuleKind::Site, site.to_string())),
-            Reach::Looks | Reach::Lasts(_) | Reach::Manages | Reach::HandsOver | Reach::SpeaksFor | Reach::Unknown => {
-                None
-            }
+            // A login keeps its own...
+            Reach::Looks
+            | Reach::Lasts(_)
+            | Reach::Manages
+            | Reach::HandsOver
+            | Reach::SignsIn(_)
+            | Reach::SpeaksFor
+            | Reach::Unknown => None,
         }
     }
 }
@@ -498,6 +519,16 @@ pub struct Standing {
     pub yes_to_lists: Vec<YesToList>,
     /// Whether its computer has no network, so only what Nanocrew does for it can carry anything out.
     pub offline: bool,
+    /// The logins it may use, by their ID.
+    pub logins: HashMap<u64, UsableLogin>,
+}
+
+/// What the rules need to know of a login someone saved for a nano.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UsableLogin {
+    pub site: String,
+    /// Whether its owner wants a say each time.
+    pub asks: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -516,7 +547,7 @@ impl Standing {
     pub fn decide(&self, tool: &str, arguments: &Value) -> Verdict {
         let declared = Declared::of(tool);
         let site = match declared.reach {
-            Reach::Visits(argument) => Some(arguments[argument].as_str().and_then(Site::of)),
+            Reach::Visits(argument) | Reach::SignsIn(argument) => Some(arguments[argument].as_str().and_then(Site::of)),
             _ => None,
         };
         // Anyone may read a shared page, wherever it is...
@@ -561,6 +592,13 @@ impl Standing {
             return Verdict::Refuse(IN_THEIR_HANDS.into());
         }
 
+        let login = match declared.reach {
+            Reach::SignsIn(argument) => match self.login_for(&arguments["login"], &arguments[argument]) {
+                Some(login) => Some(login),
+                None => return Verdict::Refuse(OTHER_LOGIN.into()),
+            },
+            _ => None,
+        };
         let site = site.flatten();
 
         match (declared.reach, self.mode) {
@@ -578,7 +616,14 @@ impl Standing {
             {
                 Verdict::Ask
             }
+            // Its owner chose that for this login, which says more than how often they're asked in general...
+            _ if login.is_some_and(|login| login.asks) => Verdict::Ask,
             (_, ApprovalMode::Never) => Verdict::Allow,
+            (Reach::SignsIn(_), _) if site.as_ref().is_some_and(|site| self.asks(site) && !self.allows(site)) => {
+                Verdict::Ask
+            }
+            (Reach::SignsIn(_), _) if self.has(RuleKind::Tool, tool, Effect::Ask) => Verdict::Ask,
+            (Reach::SignsIn(_), _) => Verdict::Allow,
             // A rule for the site says more than one for the tool...
             (Reach::Visits(_), _) if site.as_ref().is_some_and(|site| self.allows(site)) => Verdict::Allow,
             (Reach::Visits(_), _) if site.as_ref().is_some_and(|site| self.asks(site)) => Verdict::Ask,
@@ -605,6 +650,13 @@ impl Standing {
             (Reach::Acts | Reach::Keeps | Reach::Visits(_) | Reach::Searches(_), ApprovalMode::Auto) => Verdict::Review,
             (Reach::Acts | Reach::Keeps | Reach::Visits(_) | Reach::Searches(_), ApprovalMode::Ask) => Verdict::Ask,
         }
+    }
+
+    /// A login that may be used there. It only ever goes to its own site.
+    fn login_for(&self, login: &Value, site: &Value) -> Option<&UsableLogin> {
+        let origin = Url::parse(site.as_str()?).ok()?.origin().ascii_serialization();
+
+        self.logins.get(&login.as_u64()?).filter(|login| login.site == origin)
     }
 
     /// Whether a call would bring the records that a request changed or deleted above `CHANGED_FREELY`.
@@ -674,6 +726,7 @@ impl Standing {
             "press_keys" | "choose" | "fill_form" => &["type_text", "click", "choose"],
             // Whoever gets the file can read it...
             "upload_file" => &["click", "read_file"],
+            "sign_in" => &["type_text", "click"],
             "search_files" => &["read_file"],
             "use_desktop" => &["run_command"],
             _ => &[],
@@ -734,6 +787,9 @@ fn is_shared_page(address: &str) -> bool {
     })
 }
 
+const OTHER_LOGIN: &str =
+    "You have no login with that number for this site. See list_logins, and only use one on its own site.";
+
 const OWN_APP: &str = "This is Nanocrew itself, which only your owner uses. Don't try to reach it another way. Ask them \
                        in the chat for what you need.";
 
@@ -768,6 +824,7 @@ mod tests {
             changed: 0,
             yes_to_lists: Vec::new(),
             offline: false,
+            logins: HashMap::new(),
         }
     }
 
@@ -1146,6 +1203,60 @@ mod tests {
             waits.decide("open_page", &open("https://example.com")),
             Verdict::Refuse(_)
         ));
+    }
+
+    #[test]
+    fn a_login_only_goes_to_its_own_site_and_says_itself_whether_it_asks() {
+        let sign_in = |login: u64, site: &str| json!({ "login": login, "site": site });
+
+        for mode in MODES {
+            let logins = |asks| {
+                HashMap::from([(
+                    4,
+                    UsableLogin {
+                        site: "https://example.com".to_owned(),
+                        asks,
+                    },
+                )])
+            };
+            let with = |asks, rules| Standing {
+                logins: logins(asks),
+                ..standing(mode, true, rules)
+            };
+
+            for (asks, verdict) in [(true, Verdict::Ask), (false, Verdict::Allow)] {
+                let decided = with(asks, Vec::new()).decide("sign_in", &sign_in(4, "https://example.com/login"));
+                assert_eq!(decided, verdict, "{mode:?}");
+
+                for (login, site) in [
+                    (5, "https://example.com"),
+                    (4, "https://login.example.com"),
+                    (4, "http://example.com"),
+                    (4, "https://example.com:8443"),
+                    (4, "https://example.com.evil.test"),
+                    (4, "https://example.com@evil.test"),
+                    (4, "example.com"),
+                ] {
+                    let decided = with(asks, Vec::new()).decide("sign_in", &sign_in(login, site));
+                    assert!(matches!(decided, Verdict::Refuse(_)), "{mode:?} {login} {site}");
+                }
+            }
+
+            // No to typing is no to this too, and so is a blocked site...
+            for rule in [
+                rule(RuleKind::Tool, "sign_in", Effect::Block),
+                rule(RuleKind::Tool, "type_text", Effect::Block),
+                rule(RuleKind::Site, "example.com", Effect::Block),
+            ] {
+                let decided = with(false, vec![rule]).decide("sign_in", &sign_in(4, "https://example.com"));
+                assert!(matches!(decided, Verdict::Refuse(_)), "{mode:?}");
+            }
+
+            // A general yes doesn't cover a login...
+            let allowed = vec![rule(RuleKind::Site, "example.com", Effect::Allow)];
+            let decided = with(true, allowed).decide("sign_in", &sign_in(4, "https://example.com"));
+            assert_eq!(decided, Verdict::Ask);
+        }
     }
 
     #[test]

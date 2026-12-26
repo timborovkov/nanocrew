@@ -17,6 +17,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { alsoHeld, covered, offered, question, reasons } from '@/lib/approvals';
 import { cardId } from '@/lib/jump';
+import { loginName } from '@/lib/keychain';
 import { isTakeover } from '@/lib/screen';
 import { serviceCall, toolNames } from '@/lib/tools';
 import type { Card, Nano, Question, Service } from '@/lib/types';
@@ -94,6 +95,14 @@ export default function ApprovalCard({ nano, card, held, services, note }: Props
                         </p>
                     ),
             )}
+            {asked.map(
+                ({ id, login }) =>
+                    login && (
+                        <p key={id} className="wrap-anywhere text-foreground">
+                            {loginName(login)}
+                        </p>
+                    ),
+            )}
             {note && <p>{note}</p>}
             {reasons(asked).map((reason) => (
                 <p key={reason}>{reason}</p>
@@ -106,6 +115,9 @@ export default function ApprovalCard({ nano, card, held, services, note }: Props
                     {toolNames(lost, uses)} changed or went away since {nano.name} asked, so it
                     won’t be used. {nothingLeft && `${nano.name} can ask again.`}
                 </p>
+            )}
+            {asked.some(({ tool, outdated }) => tool === 'sign_in' && outdated) && (
+                <p>This login is gone, or {nano.name} may not use it any more.</p>
             )}
             {unseen.length > 0 && <Unseen unseen={unseen} uses={uses} />}
             {asked.some(isTakeover) && <Takeover nano={nano} />}

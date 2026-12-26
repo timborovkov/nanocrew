@@ -48,7 +48,7 @@ With internet access, a nano that was tricked by something it read could send ou
 
 It's installed already, and works once the computers have [internet access](#internet-access) and at least 1 GB of memory each.
 
-While the browser is open, you can watch it live in a nano's Computer panel. Take control to use it yourself, and hand it back when you're done. The nano waits meanwhile. It can also ask you to step in, for example to sign in or to solve a CAPTCHA. Its model doesn't see your part, but it does see what's on the page afterwards.
+While the browser is open, you can watch it live in a nano's Computer panel. Take control to use it yourself, and hand it back when you're done. The nano waits meanwhile. It can also ask you to step in, for example to sign in or to solve a CAPTCHA. If you [save a login for it](keychain.md), it can sign in by itself. Its model doesn't see your part, but it does see what's on the page afterwards.
 
 A nano can fill in a whole form in one step, choose from lists, work in several tabs and upload files from `/workspace`. What the browser downloads goes to `Downloads` among the nano's files, up to 25 MB each. That includes what you download there while you have control.
 

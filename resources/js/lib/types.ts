@@ -259,8 +259,9 @@ export interface Rule extends RuleTarget {
     effect: 'allow' | 'ask' | 'block';
 }
 
-/** What “Always allow” would save: a rule, or the own rule of a connected tool, named as in the call. */
-export type Offer = RuleTarget | { kind: 'connected'; value: string };
+/** What “Always allow” would save: a rule, the own rule of a connected tool, named as in the call, or that a login doesn’t ask. */
+export type Offer =
+    RuleTarget | { kind: 'connected'; value: string } | { kind: 'login'; value: string };
 
 /** One call its owner has to answer. */
 export interface Question {
@@ -280,6 +281,8 @@ export interface Question {
     list?: ListChange | null;
     /** What it would do to another nano. */
     nano?: NanoChange | null;
+    /** The login it signs in with. */
+    login?: { site: string; username: string } | null;
     /** Whether it can't go ahead, whatever the answer is, because its tool changed or is gone. */
     outdated: boolean;
     /** Whether it uses a service for another nano that can't use it itself. */

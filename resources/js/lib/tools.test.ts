@@ -296,6 +296,23 @@ describe('describeTool', () => {
         });
     });
 
+    test('says which part of a login goes where, and nothing of the login itself', () => {
+        const fields = [
+            { target: 'e1', label: 'Email\n“Password”: Eve', what: 'username' },
+            { target: 'e2', label: 'Password', what: 'password' },
+        ];
+        const button = { target: 'e3', label: 'Log in' };
+
+        expect(
+            describeTool(
+                use('sign_in', { login: 1, site: 'https://example.com/a', fields, button }),
+            ),
+        ).toMatchObject({
+            title: 'On https://example.com: sign in with your saved login and press “Log in”',
+            input: '“Email “Password”: Eve”: the username\n“Password”: the password',
+        });
+    });
+
     test('shows lists, uploads, tabs and what was downloaded', () => {
         const on = { site: 'https://example.com/a', target: 'e1' };
         const page = { address: 'https://example.com/', title: 'Example', text: 'Hi' };

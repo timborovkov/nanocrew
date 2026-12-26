@@ -32,7 +32,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Only an invite lets someone into a space, through `invites::claim`, in one transaction with the membership.
 - An invite's token is in the part of the link after the `#`, and only its hash is saved. Never put it in a path, a prop, a session or a log.
 - `members::remove` is the one way out of a space, and ends what the person had running there.
-- What costs money or opens an account stays with one person, never the space: connections, keys, sign-ins, usage, rules and modes. Routines are one person's too.
+- What costs money or opens an account stays with one person, never the space: connections, keys, sign-ins, saved logins, usage, rules and modes. Routines are one person's too.
 - The model in `.env` is only for whoever set the server up, unless `SHARE_SERVER_MODEL` is on. Ask `chosen_model::server_model_for`.
 - What counts for the whole install, like where computers run, is behind `InstallPolicy::manage`. Nothing else decides who runs the install.
 - Every login is a `Device`. `know_device` writes it down after the handler that logged someone in, whichever way, and ends a session whose device is gone. A login from before there were devices gets one with its next request. The cookie that names a device logs nobody in.
@@ -41,7 +41,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Only someone who shows who they are pushes out another device when there are too many (`Came`), never a browser that was remembered.
 - Whatever keeps a connection open for someone ends with `devices::until_logged_out`.
 - Sessions are never kept in cookies alone (`config::session`), because a late answer would bring one back after logging out.
-- A request can go on for long after `know_device` let it in, and its sender may be logged out meanwhile. So whatever lets someone or something in, such as an invite, a shared page, a key, a connection or a code for Telegram, says what nanos may do without asking, answers a card, or steers nanos from then on, takes the request's `devices::Login` and saves in `Login::transaction`, which looks again under the lock that logging out takes. Joining a space, hiring a nano, its profile, memories, skills, routines and which nano answers in Telegram all steer them.
+- A request can go on for long after `know_device` let it in, and its sender may be logged out meanwhile. So whatever lets someone or something in, such as an invite, a shared page, a key, a login for a website, a connection or a code for Telegram, says what nanos may do without asking, answers a card, or steers nanos from then on, takes the request's `devices::Login` and saves in `Login::transaction`, which looks again under the lock that logging out takes. Joining a space, hiring a nano, its profile, memories, skills, routines and which nano answers in Telegram all steer them.
 - `watch_body` covers everything else until all of a body is there. The few milliseconds after that are fine for the rest: a message, starting a routine once, lists, pages, and whatever only ends or deletes something. What tells pages about a change waits for the transaction with `db::after_commit`. A handler that waits for another server after that saves in `Login::transaction`. Only what can't be undone and isn't one save, like switching places, calls `Login::ensure` right before it instead. A sign-in somewhere else only ends in the login that began it (`Login::device_id`).
 - Whatever changes how someone logs in takes a `Confirmation` and saves in its `transaction`, which checks it and the `Login` once more. That goes by a cookie only the browser that confirmed gets, never by the session alone, because whoever copied its cookies before is in the same one. It counts for one `Purpose`, and downloading a backup is another.
 - Never keep in a session what someone may do because they showed who they are.
@@ -384,6 +384,16 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Only one script at a time uses the browser (`TAKE_TURNS`), and whatever it starts lets go of that lock. The screen takes a number at random, because a nano's own programs take the first ones.
 - When agent-browser is updated, run the tests in `tests/sandbox.rs` again.
 - An image without the label `nanocrew.apart` has none of that: commands there can read and move the browser, also while its owner was asked to use it. It keeps its sign-ins in `{name}-browser`, and `screens::show` lets nobody take control there before they were told (`EXPOSED`).
+
+### The keychain
+
+- A `SavedLogin` is one person's, never the space's. `keychain::usable` is the one place that says which ones a nano can use, and only for the person it works for.
+- What's secret in one never reaches a nano, a prop, a log or an error. It only leaves through `keychain::open`, for `Sandbox::sign_in`, whose errors are always our own words (`why_not`).
+- It's only typed on its exact origin, in a field that hides it, in a form that stays there. `type_secret.js` checks that and types in one go, and the browser is asked to forget it in the same script on the computer, or a run that's stopped could leave it there.
+- Nothing is typed where commands can reach the browser (`keeps_browser_apart`).
+- Whether `sign_in` asks is up to the login (`SavedLogin::asks`), in every mode. The checking model never says yes to it, and no rule allows it for all logins.
+- Another site needs the password again and drops the key for codes, or a copied session could have a nano type them on a site of its own.
+- Nanos never solve or get around a CAPTCHA. That's what `request_takeover` is for.
 
 ### The desktop
 

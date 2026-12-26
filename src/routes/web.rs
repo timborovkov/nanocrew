@@ -15,10 +15,10 @@ use crate::http::handlers::{
     pages, passkey_logins, passkeys, passwords, pauses, phone_calls, pin_places, pins, place_computers, place_files,
     place_keys, place_tests, privacy_notices, privacy_settings, push_subscriptions, queued_messages, queued_places,
     queues, readings, registered_apps, registrations, restored_records, restored_tasks, routine_github, routine_owners,
-    routine_runs, routine_webhooks, routines, screens, screenshots, search_settings, sent_messages, sessions, settings,
-    setups, shared_memories, shares, skill_imports, skill_settings, skill_updates, skill_vouches, skills,
-    space_invites, space_members, spaces, spending_limits, sso_accounts, sso_confirmations, sso_logins, sso_settings,
-    starter_skills, stops, subagent_stops, tailnets, task_comments, task_moves, tasks, telegram_accounts,
+    routine_runs, routine_webhooks, routines, saved_logins, screens, screenshots, search_settings, sent_messages,
+    sessions, settings, setups, shared_memories, shares, skill_imports, skill_settings, skill_updates, skill_vouches,
+    skills, space_invites, space_members, spaces, spending_limits, sso_accounts, sso_confirmations, sso_logins,
+    sso_settings, starter_skills, stops, subagent_stops, tailnets, task_comments, task_moves, tasks, telegram_accounts,
     telegram_bots, telegram_codes, timezones, uploads, usage, voice_settings, vouches, waiting_mails, watches, welcome,
 };
 use crate::http::middleware::{
@@ -360,6 +360,12 @@ pub fn routes(route: &mut Router) {
         route.get("/settings/privacy", privacy_settings::show);
         route.post("/settings/privacy/notice", privacy_notices::store);
         route.delete("/settings/privacy/notice", privacy_notices::destroy);
+
+        route.get("/settings/keychain", saved_logins::index);
+        route.post("/settings/keychain", saved_logins::store);
+        route.put("/settings/keychain/{saved_login}", saved_logins::update);
+        route.delete("/settings/keychain/{saved_login}", saved_logins::destroy);
+
         route.get("/settings/search", search_settings::show);
         route.put("/settings/search", search_settings::update);
         route.delete("/settings/search/key", search_settings::forget_key);

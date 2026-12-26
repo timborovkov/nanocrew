@@ -30,11 +30,11 @@ This saves one file and prints where it is. Nanocrew can keep running. In the fi
 
 - the database, as it was at one moment, with your chats and your nanos' pages, their versions and pictures
 - the files you sent to nanos, and those nanos gave each other
-- the key that saved API keys are encrypted with
+- the key that saved API keys and logins are encrypted with
 - each nano's own files, from `/workspace`, when nanos have their computers on the same machine. If they're in another place, the command makes you say `--without-workspaces`.
 
 > [!WARNING]
-> Whoever has this file has your key, your API keys and everything you told your nanos. Only its owner can read it, so keep it that way wherever you copy it, and encrypt it before it goes to a service you don't run.
+> Whoever has this file has your key, your API keys, the logins in your keychain and everything you told your nanos. Only its owner can read it, so keep it that way wherever you copy it, and encrypt it before it goes to a service you don't run.
 
 It's saved in the same volume as Nanocrew's data, so copy it off the machine:
 
