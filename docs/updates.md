@@ -53,6 +53,7 @@ To move from your own build to releases, take `COMPOSE_FILE` and `COMPOSE_PATH_S
 
 ## After 0.1.0
 
+- **One image for their computers.** `nanocrew-computer`, the one without a desktop, gets no more updates, also none for security. If `SANDBOX_IMAGE` in `.env` names it, take that line out. Nanos then move to [the image with everything](computers.md#whats-installed), which is about 1.2 GB to download, and keep their files and tools. If you never set `SANDBOX_IMAGE`, nothing changes.
 - **Memory of their computers.** Without `SANDBOX_MEMORY`, each may now use up to 4 GB instead of 2 GB. Files stay, but programs a nano left running stop once. On a server with 4 GB or less, set `SANDBOX_MEMORY=2g` before you update.
 - **What nanos remember.** They now save to memory without asking, also after reading something from outside. To be asked as before, [add a rule](security.md#when-nanos-ask-you).
 

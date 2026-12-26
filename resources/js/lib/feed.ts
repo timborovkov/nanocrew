@@ -290,7 +290,7 @@ function notify(): void {
     listeners.forEach((listener) => listener());
 }
 
-const BESIDE_CHAT = ['artifact', 'views'];
+const BESIDE_CHAT = ['artifact', 'views', 'openedFile'];
 
 const LIVE_PROPS = [
     'space',

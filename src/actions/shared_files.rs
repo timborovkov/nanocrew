@@ -565,17 +565,10 @@ pub async fn shown_with(group_id: u64, messages: Vec<u64>) -> laravel::Result<Ha
     let mut shown: HashMap<u64, Vec<Sent>> = HashMap::new();
 
     for file in of_messages(messages).await? {
-        let sent = Sent {
-            id: file.id,
-            size: file.size,
-            image: file.is_image(),
-            href: (!file.path.is_empty()).then(|| format!("/groups/{group_id}/files/{}", file.id)),
-            name: file.name,
-        };
         shown
             .entry(file.group_message_id.unwrap_or_default())
             .or_default()
-            .push(sent);
+            .push(Sent::in_group(&file, group_id));
     }
 
     Ok(shown)

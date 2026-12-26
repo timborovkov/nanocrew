@@ -489,6 +489,17 @@ export interface SentFile {
     href: string | null;
 }
 
+/** A file that's open beside the chat it's in. */
+export interface OpenedFile extends SentFile {
+    /** What it is, going by its name and what's in it. A PDF only comes as its text. */
+    kind: 'image' | 'document' | 'html' | 'drawing' | 'pdf' | 'text' | 'other';
+    text: string;
+    /** Whether that's only the start of it. */
+    is_cut: boolean;
+    /** Whether it's HTML that uses a library or a font this install doesn't load. */
+    misses_libraries: boolean;
+}
+
 /** A message that was answered, as it shows above the answer. */
 export interface Quote {
     key: string;

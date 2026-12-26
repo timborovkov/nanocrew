@@ -1,11 +1,7 @@
-# A nano's computer with a web browser and the tools it's likely to need. Without internet access it
+# A nano's computer with a web browser, a desktop and the tools it's likely to need. Without internet access it
 # can't install any itself. Build it from the root of the repository:
 #
-#     docker build --tag nanocrew-computer docker/computer
-#
-# The same with a desktop, for a person to use too:
-#
-#     docker build --target desktop --tag nanocrew-desktop docker/computer
+#     docker build --tag nanocrew-desktop docker/computer
 
 FROM node:24-trixie-slim AS node
 
@@ -67,6 +63,7 @@ RUN apt-get update && apt-get install --yes --no-install-recommends gcc libc6-de
 COPY no_ports.c /
 RUN gcc -O2 -Wall -Werror -shared -fPIC -o /no_ports.so /no_ports.c
 
+# All but the desktop. Only the tests use it by itself, to see that the desktop gives the browser nothing new.
 FROM debian:trixie-slim AS computer
 
 # Lets Nanocrew see that this image has a browser.
@@ -193,6 +190,3 @@ COPY desktop/etc /etc/xdg
 # Office programs show no welcome to whoever has seen this version, or so they think...
 RUN sed -i "s/VERSION/$(soffice --version | grep -oE '[0-9]+\.[0-9]+' | head -n 1)/" /usr/lib/libreoffice/share/registry/nanocrew.xcd \
     && update-desktop-database /usr/share/applications
-
-# Last, so this is what a build without a target makes.
-FROM computer

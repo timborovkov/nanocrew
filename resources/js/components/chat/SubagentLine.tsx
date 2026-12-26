@@ -3,9 +3,10 @@ import { ChevronRightIcon, SplitIcon } from 'lucide-react';
 
 import StopSubagent from '@/components/chat/StopSubagent';
 import { Spinner } from '@/components/ui/spinner';
+import { BESIDE, besideAddress } from '@/lib/beside';
 import { useElapsed } from '@/lib/elapsed';
 import { useSubagentDraft } from '@/lib/feed';
-import { BESIDE, isAtWork, stateOf, subagentAddress, workedFor } from '@/lib/subagents';
+import { isAtWork, stateOf, workedFor } from '@/lib/subagents';
 import { describeTool } from '@/lib/tools';
 import type { Subagent } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -19,7 +20,7 @@ export default function SubagentLine({ subagent }: { subagent: Subagent }) {
     return (
         <div data-from="tool" className="chat-tool flex min-h-6 items-center gap-1">
             <Link
-                href={subagentAddress(url, subagent.id)}
+                href={besideAddress(url, { subagent: subagent.id })}
                 {...BESIDE}
                 className="-ml-1.5 flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2.75"
             >

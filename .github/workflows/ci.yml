@@ -21,7 +21,6 @@ jobs:
         outputs:
             rust: ${{ steps.sort.outputs.rust }}
             frontend: ${{ steps.sort.outputs.frontend }}
-            images: ${{ steps.sort.outputs.images }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -32,7 +31,7 @@ jobs:
             - name: Sort the files
               id: sort
               run: |
-                  rust=false frontend=false images='["nanocrew-computer"]'
+                  rust=false frontend=false
                   if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
                       rust=true frontend=true
                   else
@@ -51,14 +50,9 @@ jobs:
                               ?' '*.md) ;;
                               *) rust=true frontend=true ;;
                           esac
-                          # The image with a desktop is tested as a computer too when either could behave differently.
-                          case "$file" in
-                              docker/computer/* | src/services/sandbox/* | tests/sandbox.rs | .github/workflows/ci.yml)
-                                  images='["nanocrew-computer", "nanocrew-desktop"]' ;;
-                          esac
                       done < changed
                   fi
-                  printf '%s\n' "rust=$rust" "frontend=$frontend" "images=$images" | tee -a "$GITHUB_OUTPUT"
+                  printf '%s\n' "rust=$rust" "frontend=$frontend" | tee -a "$GITHUB_OUTPUT"
 
     lint:
         name: Rust lint
@@ -170,33 +164,24 @@ jobs:
                   done
                   echo "TARGETS=${targets[*]}" | tee -a "$GITHUB_ENV"
 
-            - name: Build the computer images and the tests
+            - name: Build the computer's image and the tests
               run: |
-                  images() {
-                      docker build --tag nanocrew-computer docker/computer &&
-                          docker build --target desktop --tag nanocrew-desktop docker/computer
-                  }
-                  images > images.log 2>&1 &
+                  docker build --tag nanocrew-desktop docker/computer > image.log 2>&1 &
                   cargo test --locked --no-run $TARGETS
-                  wait $! || { cat images.log; exit 1; }
+                  wait $! || { cat image.log; exit 1; }
 
             - name: Test
               run: cargo test --locked --no-fail-fast $TARGETS -- --ignored
 
     sandbox:
-        name: Rust tests, sandbox with ${{ matrix.image }}
+        name: Rust tests, sandbox
         needs: changes
         if: github.event_name == 'pull_request' && needs.changes.outputs.rust == 'true'
         runs-on: ubuntu-latest
         timeout-minutes: 30
-        strategy:
-            fail-fast: false
-            matrix:
-                image: ${{ fromJSON(needs.changes.outputs.images) }}
         env:
             CARGO_TERM_COLOR: always
             CARGO_INCREMENTAL: 0
-            TEST_COMPUTER_IMAGE: ${{ matrix.image }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -210,11 +195,9 @@ jobs:
                   shared-key: tests
                   save-if: false
 
-            - name: Build the computer image and the tests
+            - name: Build the computer's image and the tests
               run: |
-                  target=()
-                  if [[ "$TEST_COMPUTER_IMAGE" == nanocrew-desktop ]]; then target=(--target desktop); fi
-                  docker build "${target[@]}" --tag "$TEST_COMPUTER_IMAGE" docker/computer > image.log 2>&1 &
+                  docker build --tag nanocrew-desktop docker/computer > image.log 2>&1 &
                   cargo test --locked --no-run --test sandbox
                   wait $! || { cat image.log; exit 1; }
 

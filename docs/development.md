@@ -39,16 +39,12 @@ The frontend checks include [React Doctor](https://react.doctor), which has to r
 
 ## Test with real containers
 
-Tests that start containers are left out unless you ask for them. Build both images first:
+Tests that start containers are left out unless you ask for them. Build the computer's image first:
 
 ```sh
-docker build --tag nanocrew-computer docker/computer
-docker build --target desktop --tag nanocrew-desktop docker/computer
+docker build --tag nanocrew-desktop docker/computer
 cargo test -- --include-ignored
-TEST_COMPUTER_IMAGE=nanocrew-desktop cargo test --test sandbox -- --include-ignored
 ```
-
-The last line tests the desktop's image as an ordinary computer too.
 
 ## Make a release
 
@@ -80,7 +76,7 @@ docker/search/test.sh
 The pictures in the README and the guides show the real app with a made-up story. When a screen changes, make them again:
 
 ```sh
-docker build --tag nanocrew-computer docker/computer
+docker build --tag nanocrew-desktop docker/computer
 bun run build && cargo build
 bun run pictures
 ```
@@ -121,7 +117,7 @@ The server that takes [usage reports](telemetry.md) is in [`telemetry/`](../tele
 This costs money with a paid model, so it does nothing without a model and a budget in dollars. No new step starts once the budget is used up, but the one under way can go a little over it.
 
 ```sh
-docker build --target desktop --tag nanocrew-desktop docker/computer
+docker build --tag nanocrew-desktop docker/computer
 docker network create --internal nanocrew-compare
 TEST_PROVIDER=anthropic TEST_MODEL=… TEST_KEY=… TEST_BUDGET=5 \
     cargo test --test compare -- --ignored --nocapture
