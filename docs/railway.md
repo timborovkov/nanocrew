@@ -6,6 +6,18 @@ Give Nanocrew a project of its own. The token it needs can change everything in 
 
 ## Set it up
 
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/template/nanocrew)
+
+This makes the service with its volume, a domain and a `SIGN_UP_CODE`. Then:
+
+1. Copy `SIGN_UP_CODE` from the service's variables, open its domain and sign up with it. The first account owns the install.
+2. In the project's settings, under Tokens, create a token for the service's environment. Add it to the service as `RAILWAY_SANDBOX_TOKEN` and deploy the change, or enter it in Nanocrew's Settings, under Server. Nanos can chat without it, but have no computer.
+3. [Connect a model](models.md) in Settings, under Models, and hire your first nano.
+
+It builds what's on `main`, which can be newer than the latest release.
+
+## Set it up by hand
+
 1. Create a service from this repository. It builds the `Dockerfile` and starts right away. That first start doesn't matter, because nothing it saves is kept.
 2. In the service's settings, under Networking, generate a domain.
 3. Attach a volume at `/app/storage`. The database, uploads and the key that protects saved provider keys are there, so without it every deploy starts from nothing.
