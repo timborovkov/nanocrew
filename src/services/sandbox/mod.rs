@@ -54,6 +54,7 @@ pub use hands::{Action, Button, Chord, DESKTOP};
 pub use lines::LineInput;
 pub use places::{Build, Key};
 pub use pointing::{Gesture, Keys, Sight, Spot, View};
+pub use remote::quote;
 pub use screen::{Screen, ScreenOf};
 pub use signing_in::{Secret, SecretFilling};
 pub use starting::Stage;

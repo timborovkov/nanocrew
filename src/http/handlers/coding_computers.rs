@@ -1,14 +1,18 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
-use crate::actions::coding;
+use crate::actions::{coding, spaces, workplaces};
 use crate::models::User;
 use crate::services::sandbox::Sandbox;
 
 pub async fn index(Authenticated(user): Authenticated<User>, sandbox: Inject<Sandbox>) -> laravel::Result<Page> {
     Ok(inertia::render(
         "Settings/Coding",
-        props! { coding => coding::state(&user, &sandbox).await? },
+        props! {
+            coding => coding::state(&user, &sandbox).await?,
+            workplaces => workplaces::cards(&user).await?,
+            nanos => spaces::choices(&user).await?,
+        },
     ))
 }
 

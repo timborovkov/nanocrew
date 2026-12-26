@@ -346,6 +346,7 @@ async fn wait_with(crew: &Crew, nano: &Nano, group_id: Option<u64>, tools: &[&st
         skill: None,
         list: None,
         nano: None,
+        workplace: None,
     });
 
     create!(Run {
