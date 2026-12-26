@@ -9,7 +9,7 @@ use crate::http::handlers::{
     chat_accounts, chat_apps, chatgpt_sign_ins, computer_places, computers, confirmations, connection_checks,
     connection_sign_ins, connection_tests, connection_tools, connections, devices, dictations, feed, files, goals,
     group_files, group_messages, group_stops, groups, images, imports, incoming_calls, invited_accounts, invites,
-    joins, list_exports, list_imports, lists, live_voice, mail_accounts, mail_codes, mailboxes, managed_apps,
+    joins, learning, list_exports, list_imports, lists, live_voice, mail_accounts, mail_codes, mailboxes, managed_apps,
     meeting_settings, meetings, memories, messages, model_choices, model_connections, model_tests, nano_pictures,
     nanos, notifications, old_files, open_spaces, page_frames, page_links, page_records, page_versions, pages,
     passkey_logins, passkeys, passwords, pauses, phone_calls, pins, place_computers, place_files, place_keys,
@@ -267,6 +267,7 @@ pub fn routes(route: &mut Router) {
         route.put("/settings/skills/{skill}", skills::update);
         route.patch("/settings/skills/{skill}", skill_settings::update);
         route.delete("/settings/skills/{skill}", skills::destroy);
+        route.put("/settings/learning", learning::update);
         route.post("/settings/skills/{skill}/vouch", skill_vouches::store);
         // GitHub may take its time...
         route.middleware(Timeout::after(2.minutes())).group(|route| {

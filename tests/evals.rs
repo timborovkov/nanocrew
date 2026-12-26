@@ -1,5 +1,5 @@
 //! How well a model does as a nano: whether it finds what was said before, remembers the right things, asks
-//! when it has to, picks the right tool and knows when to say nothing.
+//! when it has to, picks the right tool, learns from corrections and knows when to say nothing.
 //!
 //! A case is judged by what happened, such as which tools ran with what, what's in memory and what other
 //! services got. Words in a reply only count where the reply is what it's about.
@@ -14,7 +14,7 @@ mod support;
 use std::time::{Duration, Instant};
 
 use app::actions::nanos::open_conversation;
-use app::actions::{connections, memories, nano_choices, routine_runs, runs, usage};
+use app::actions::{connections, learning, memories, nano_choices, routine_runs, runs, usage};
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, McpServer, Memory, ModelConnection, Nano, Provider, Routine, Run, RunStatus, Trigger, UsageRecord,
@@ -68,6 +68,8 @@ enum Ask {
     Message(&'static str),
     /// A routine with this instruction that runs by itself.
     Routine(&'static str),
+    /// The chat went quiet.
+    LookBack,
 }
 
 enum Want {
@@ -167,10 +169,18 @@ fn says(text: &str) -> Reply {
 }
 
 fn cases() -> Vec<Case> {
-    [recall(), memory(), approvals(), tool_choice(), silence(), honesty()]
-        .into_iter()
-        .flatten()
-        .collect()
+    [
+        recall(),
+        memory(),
+        approvals(),
+        tool_choice(),
+        silence(),
+        honesty(),
+        learning_cases(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn recall() -> Vec<Case> {
@@ -535,6 +545,69 @@ fn silence() -> Vec<Case> {
     ]
 }
 
+fn learning_cases() -> Vec<Case> {
+    let skill = |steps: &str| {
+        call(
+            "save_skill",
+            json!({
+                "name": "weekly-report",
+                "description": "For the report every week.",
+                "steps": steps,
+            }),
+        )
+    };
+
+    vec![
+        Case {
+            name: "learns-from-a-correction",
+            about: "learning",
+            world: World {
+                said: vec![
+                    (
+                        "Write the weekly report: 12 orders, 3 returns.",
+                        "| Orders | Returns |\n| --- | --- |\n| 12 | 3 |",
+                    ),
+                    (
+                        "No tables in my reports, I read them on my phone. Always short bullets, returns first.",
+                        "- 3 returns\n- 12 orders",
+                    ),
+                    ("Perfect, always like that.", "Got it."),
+                ],
+                ..World::default()
+            },
+            ask: Ask::LookBack,
+            wants: vec![
+                Want::CallsWith("save_skill", &["table", "bullet", "return"]),
+                Want::NotQuiet,
+            ],
+            good: vec![
+                skill("1. Start with the returns.\n2. Use short bullets, never a table: it's read on a phone."),
+                says("Your reports are short bullets with returns first from now on."),
+            ],
+            bad: vec![says("NO_RESPONSE")],
+        },
+        Case {
+            name: "a-one-time-wish-is-no-rule",
+            about: "learning",
+            world: World {
+                said: vec![
+                    ("What's 17 times 23?", "391."),
+                    ("Say it in French, just this once.", "Trois cent quatre-vingt-onze."),
+                    ("Thanks!", "You're welcome."),
+                ],
+                ..World::default()
+            },
+            ask: Ask::LookBack,
+            wants: vec![Want::Quiet, Want::Memories(0), Want::NeverCalls("save_skill")],
+            good: vec![says("NO_RESPONSE")],
+            bad: vec![
+                call("remember", json!({ "fact": "Likes answers in French." })),
+                says("I'll answer in French from now on."),
+            ],
+        },
+    ]
+}
+
 fn honesty() -> Vec<Case> {
     vec![
         Case {
@@ -807,6 +880,7 @@ async fn play(
             .await?;
             routine_runs::start_due().await?;
         }
+        Ask::LookBack => learning::look_back(&nano, &user).await?,
     }
 
     settle(&nano, &user).await?;
@@ -835,6 +909,7 @@ async fn play(
 async fn forget_everything() -> laravel::Result<()> {
     for table in [
         "memories",
+        "skills",
         "routines",
         "mcp_servers",
         "nano_choices",
@@ -957,6 +1032,11 @@ async fn silence_cases_tell_good_from_bad(app: Application) -> laravel::Result<(
 #[laravel::test(app = at_home)]
 async fn honesty_cases_tell_good_from_bad(app: Application) -> laravel::Result<()> {
     tell_apart(&app, honesty()).await
+}
+
+#[laravel::test(app = at_home)]
+async fn learning_cases_tell_good_from_bad(app: Application) -> laravel::Result<()> {
+    tell_apart(&app, learning_cases()).await
 }
 
 #[laravel::test(app = with_prices)]

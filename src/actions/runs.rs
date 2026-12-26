@@ -25,7 +25,7 @@ use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::tries::{Next, Tries, With};
 use crate::actions::waiting::{self, Step};
 use crate::actions::{
-    awaited_commands, call_settings, computers, connections, delegation, goals, groups, meeting_settings,
+    awaited_commands, call_settings, computers, connections, delegation, goals, groups, learning, meeting_settings,
     message_queue, people, subagents, tailnets, unread_tools, uploads, web_search,
 };
 use crate::ai::memory::Shown;
@@ -528,11 +528,13 @@ pub async fn unfinished(nano_ids: Vec<u64>) -> laravel::Result<Vec<Run>> {
         .await
 }
 
-/// The nano's latest run in one conversation, leaving out messages that joined an earlier one.
+/// The nano's latest run in one conversation, leaving out messages that joined an earlier one, and when it only
+/// looked back.
 pub async fn latest(nano: &Nano, chat: ChatId) -> laravel::Result<Option<Run>> {
     let runs = Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::status.ne(RunStatus::Steered))
+        .filter(Run::trigger.ne(Trigger::Learning))
         // One that waited for an answer may have ended after newer ones...
         .order_by(Run::updated_at.desc())
         .order_by(Run::id.desc());
@@ -601,7 +603,7 @@ pub async fn record_stop(nano: &Nano, person: Person, spared: Option<&str>) -> l
                 RunStatus::Waiting => asks_for_owner(run),
                 _ => matches!(
                     run.trigger,
-                    Trigger::Answer | Trigger::Report | Trigger::Goal | Trigger::Command
+                    Trigger::Answer | Trigger::Report | Trigger::Goal | Trigger::Command | Trigger::Learning
                 ),
             })
             .map(|run| run.chain);
@@ -720,6 +722,11 @@ pub async fn recover(mut run: Run, retry: bool) -> laravel::Result<()> {
         .await;
     }
 
+    // Nobody waits for it, and the next look back covers the same...
+    if run.trigger == Trigger::Learning && run.waiting_since.is_none() {
+        return finish(&run, &nano, RunStatus::Stopped, Ending::default()).await;
+    }
+
     if retry {
         return update!(run {
             status: RunStatus::Queued
@@ -817,6 +824,8 @@ async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> 
             routine_runs::settle_down(run, nano).await?;
         }
 
+        learning::settle_down(run, nano).await?;
+
         let (news, next) = goals::run_ended(run, nano, status, &ending).await?;
         aftermath.add(next);
 
@@ -858,6 +867,9 @@ pub async fn interrupt_commands(sandbox: &str, run_ids: &[u64], is_alone: bool, 
 
 /// Get a nano going on what's in its queue. Not in a transaction, because it can't see that yet.
 pub async fn start(nano: &Nano) -> laravel::Result<()> {
+    // In a task of its own, because ending a run goes deep, and so may whatever called this...
+    task::spawn(learning::make_way(nano.clone())).await??;
+
     let runner = laravel::resolve::<Runner>().await?;
 
     laravel::resolve::<Feed>().await?.changed(nano);
@@ -938,7 +950,11 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
             finish(&run, &nano, RunStatus::Failed, ending).await?;
         }
         None => {
-            progress.end_commands().await;
+            // It runs none, and what the nano left going there isn't its own...
+            if run.trigger != Trigger::Learning {
+                progress.end_commands().await;
+            }
+
             finish(&run, &nano, RunStatus::Stopped, Ending::default()).await?;
         }
     }
@@ -1009,7 +1025,12 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
 
     let asked_about = reviewed.iter().flat_map(|items| items.iter());
     let asked_about = asked_about.filter_map(|item| Some((item.tool.clone(), item.version.clone()?)));
-    let connections = Connections::of(&nano, &gate, &asked_about.collect()).await?;
+    let learns = run.trigger == Trigger::Learning;
+    let connections = if learns {
+        Connections::default()
+    } else {
+        Connections::of(&nano, &gate, &asked_about.collect()).await?
+    };
 
     // Nothing for a subagent, whose work isn't about a message there...
     groups::hear(run, &nano).await?;
@@ -1046,6 +1067,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .working_for(working_for.clone())
             .as_subagent(is_subagents)
             .keeping_at(goal.clone())
+            .looking_back(learns)
             .searching(can_search)
             .joining_meetings(joins_meetings)
             .calling_people(calls_people)

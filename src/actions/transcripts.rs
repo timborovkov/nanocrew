@@ -188,12 +188,14 @@ struct Saved {
 }
 
 impl Saved {
-    /// Whether a page leaves it out: what the nano read about its subagents, which have lines of their own,
-    /// and a reply to that or in a routine that says there's nothing to say.
+    /// Whether a page leaves it out: what the nano read about its subagents, which have lines of their own, or
+    /// before it looked back, and a reply to that or in a routine that says there's nothing to say.
     fn is_left_out(&self, may_pass: &HashSet<u64>) -> bool {
-        (self.trigger == Trigger::Report || self.routine.is_some())
+        let is_told = matches!(self.trigger, Trigger::Report | Trigger::Learning);
+
+        (is_told || self.routine.is_some())
             && match self.message.role {
-                Role::User => self.trigger == Trigger::Report,
+                Role::User => is_told,
                 Role::Assistant => {
                     let text = self.message.text();
                     // Only one that broke off can be the beginning of a pass. "NO" may be all there is to say...
@@ -575,6 +577,7 @@ impl Transcript {
                 SELECT id FROM (
                     SELECT id FROM agent_conversation_messages
                     WHERE conversation_id = {conversation_id} AND json_extract(meta, '$.routine') IS NULL
+                    AND json_extract(meta, '$.quiet') IS NULL
                     ORDER BY id DESC LIMIT {MAX_ROWS}
                 )
             ) OR id IN (
@@ -1140,6 +1143,10 @@ fn rows_of(nano: &Nano) -> db::Builder {
     db::table("agent_conversation_messages")
         .select(["id", "role", "status", "content", "payload", "meta", "created_at"])
         .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))
+        // The chat says where it left out what a routine did, but nobody hears of any other quiet run...
+        .filter(db::raw!(
+            "(json_extract(meta, '$.quiet') IS NULL OR json_extract(meta, '$.routine') IS NOT NULL)"
+        ))
 }
 
 /// The last of these, oldest first.

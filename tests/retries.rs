@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use app::actions::nanos::open_conversation;
-use app::actions::{nano_choices, runs};
+use app::actions::{learning, nano_choices, runs};
 use app::models::{ModelConnection, Nano, Provider, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -158,6 +158,41 @@ async fn a_busy_model_is_asked_again_and_nothing_happens_twice(app: Application)
     let last = asked[5]["messages"].to_string();
     assert_eq!(last.matches("Water the plants").count(), 1);
     assert_eq!(last.matches("tool_result").count(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_message_ends_a_look_back_that_is_under_way(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(false).await?;
+    app.swap(Sandbox::fake());
+    // It would try again after a pause, and the message comes before that...
+    let (_model, asked) = model(|_, request| {
+        if request["messages"].to_string().contains("Water the plants") {
+            says("All watered.", Some("end_turn"))
+        } else {
+            refuses(529, "Overloaded")
+        }
+    });
+    learning::look_back(&nano, &user).await?;
+
+    while asked.lock().expect("lock").is_empty() {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+
+    let run = work(&user, &nano).await?;
+
+    assert_eq!((run.status, run.error), (RunStatus::Completed, None));
+    let look = Run::query()
+        .filter(Run::trigger.eq(Trigger::Learning))
+        .first_or_fail()
+        .await?;
+    assert_eq!((look.status, look.quiet), (RunStatus::Stopped, true));
+    let asked = asked.lock().expect("lock");
+    assert_eq!(asked.len(), 2);
+    let tools = asked[0]["tools"].as_array().expect("tools");
+    assert_eq!(tools.len(), 9);
+    assert!(!asked[1]["messages"].to_string().contains("The chat has gone quiet"));
 
     Ok(())
 }

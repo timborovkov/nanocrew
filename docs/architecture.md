@@ -89,6 +89,10 @@ The mark goes along when a nano tells another what it read. A copy keeps the tim
 
 A skill is the longest-lasting way to steer a nano, and its files can hold scripts. That's why its owner reads all of one from GitHub first, and why what's saved has to match exactly what they read.
 
+A nano also writes skills itself. It's told to do that while it works, but a model busy with a task often forgets. So once a chat has gone quiet, `actions::learning` has it look back, in a run with `Trigger::Learning`. The idea is from Hermes Agent, which does the same beside the chat. Here it's an ordinary run in the nano's own chat, so approvals, limits, the marks and Stop need nothing of their own. What it saved stays in the chat, because the owner should see it and can say "undo that". Without anything saved, all of it is `quiet`.
+
+It never keeps anyone waiting: `runs::start` ends it when there's other work. It covers what happened since the last look that wasn't cut off, but only starts after something new, or one that was stopped would be back a minute later.
+
 ## Artifacts and lists
 
 Everything a nano makes to look at is an artifact, and the code calls all of them pages, because those came first. Nothing in one can get to the app or load something in the browser of whoever opens it: a page is data, a document is Markdown that we draw, code is text, and a drawing is only shown as an image. HTML does run, in a frame that keeps it apart. Artifacts can be public. A list never is.

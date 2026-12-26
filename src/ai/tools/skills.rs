@@ -41,7 +41,8 @@ pub async fn use_skill(
 }
 
 /// Save a way of working as a new skill, so you can do it the same way next time. Use it when your
-/// owner asks for that, for example with "save that as a skill".
+/// owner asks for that, and when you worked out how to do something that took several steps or tries and
+/// may come up again. Name it for the kind of task. If a skill you have covers it, change that one instead.
 #[ai::tool(sequential)]
 pub async fn save_skill(
     agent: &NanoAgent,
@@ -69,6 +70,7 @@ pub async fn save_skill(
     }
 
     let contents = Contents::read(&name, &description, &steps, Vec::new()).map_err(explain)?;
+    agent.keeps_to_itself(shared.unwrap_or(false))?;
     let own = [agent.nano.id];
     let nanos = (!shared.unwrap_or(false)).then_some(own.as_slice());
     let saved = skills::add(agent.gate.person(), &contents, author(agent, approved), nanos, None).await?;

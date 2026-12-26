@@ -6,6 +6,8 @@ Settings, under Usage, counts every answer from a model: which one, how many tok
 
 What you [dictate](voice.md) is listed in minutes, under Dictation. What you had [read aloud](voice.md#listen-to-an-answer) is listed in letters, under Reading aloud. A [voice chat in real time](voice.md#talk-in-real-time) and [phone calls](calls.md) are listed in minutes, under the nano. Trying a model on the welcome is under Trying out a model.
 
+When a longer chat goes quiet, its nano [looks back at it](using.md#memory-and-skills) to learn from it. That takes a request to its model or a few, which count like any other. You can turn it off in Settings, under Skills.
+
 **Costs are estimates.** Your provider's bill is what counts. Nanocrew gets the public price list from [models.dev](https://models.dev) at most once a day and keeps the price an answer got. A model that isn't on the list yet is tried again for two weeks. The same list says how much models can read and which can look at pictures. What a ChatGPT plan covers isn't in what you spend, and says "On plan".
 
 OpenRouter tells Nanocrew what's left on a key, which you see in Settings, under Models. The other providers don't tell a normal API key, and OpenAI doesn't let other apps see what's left of a ChatGPT plan. For a plan you see there what your nanos used.

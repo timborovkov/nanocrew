@@ -70,6 +70,8 @@ Browse, preview, upload, download and delete the files on a nano's computer, or 
 - A skill is a set of steps for a kind of task, with files if you like. Nanos load one when it fits, or you pick one with `/`.
 - Start with one of the five that come along, write your own, or ask a nano to save what it just did. You can also add one from a public GitHub repository, after reading all of it.
 
+- Nanos learn by themselves. When you correct how a nano does something, or it finds a way that works, it changes or writes the skill for that. Ten minutes after a longer chat went quiet, it also looks back at it, saves what it missed, and says in a sentence what it learned. If there was nothing, you don't see anything. What it learns this way is only for itself, or for whoever has the skill it improved. If it read something from outside in that chat, what it saves is checked like anything else that lasts. Tell it to undo what you don't like, or turn this off in Settings, under Skills.
+
 ## Routines
 
 Give a nano work to do by itself, on up to five schedules each, or [when another app calls](routines.md). Set it up yourself, or ask in the chat.

@@ -299,6 +299,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /settings/passkeys/challenge", SignedIn),
     ("PATCH /settings/passkeys/{passkey}", Theirs),
     ("DELETE /settings/passkeys/{passkey}", Theirs),
+    ("PUT /settings/learning", SignedIn),
     ("GET /settings/notifications", SignedIn),
     ("PUT /settings/notifications", SignedIn),
     ("POST /settings/notifications/devices", SignedIn),

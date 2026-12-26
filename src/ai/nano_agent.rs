@@ -145,6 +145,8 @@ pub struct NanoAgent {
     is_checker: bool,
     /// What it keeps at for whoever it works for. See `actions::goals`.
     pub(crate) goal: Option<Goal>,
+    /// Whether it only looks back at the chat, to learn from it. See `actions::learning`.
+    looks_back: bool,
     /// Whether it may only answer now.
     on_last_turn: AtomicBool,
 }
@@ -177,6 +179,7 @@ impl NanoAgent {
             is_subagent: false,
             is_checker: false,
             goal: None,
+            looks_back: false,
             on_last_turn: AtomicBool::new(false),
             working_for: None,
         }
@@ -278,6 +281,11 @@ impl NanoAgent {
         Self { pictures, ..self }
     }
 
+    /// Have it only learn from the chat, instead of doing anything.
+    pub fn looking_back(self, looks_back: bool) -> Self {
+        Self { looks_back, ..self }
+    }
+
     /// Whether a routine is behind the run, and the slot its conversation will be in.
     pub fn working_on(self, in_routine: bool, earlier: Slot) -> Self {
         Self {
@@ -302,6 +310,18 @@ impl NanoAgent {
         result.map_err(places::told_in_chat)
     }
 
+    /// What it learns by itself is only for itself. Sharing something is for its owner to ask for.
+    pub(super) fn keeps_to_itself(&self, is_shared: bool) -> laravel::Result<()> {
+        if self.looks_back && is_shared {
+            return Err(laravel::abort_with(
+                403,
+                "Nothing was saved. Nobody asked for this, so keep it to yourself instead of sharing it.",
+            ));
+        }
+
+        Ok(())
+    }
+
     /// Every tool calls this before it does anything, with whatever `Declared::of` goes by. The
     /// framework only asks at the start of a step. Returns whether its owner said yes to exactly this.
     pub(super) async fn check(&self, call: &ToolContext, tool: &str, arguments: Value) -> laravel::Result<bool> {
@@ -311,6 +331,21 @@ impl NanoAgent {
     /// Everything it can use. Which of these wait for an answer is declared in
     /// `services/approvals.rs`, and `tools` puts them all behind that.
     fn offered(&self) -> Tools<Self> {
+        // Nobody asked for this, so there's nothing here that reaches further than what it knows...
+        if self.looks_back {
+            return ai::tools![
+                remember,
+                correct_memory,
+                recall_memory,
+                read_result,
+                chats::search_chat,
+                chats::read_chat,
+                skills::use_skill,
+                skills::save_skill,
+                skills::change_skill,
+            ];
+        }
+
         let mut tools = ai::tools![
             commands::run_command,
             commands::check_command,

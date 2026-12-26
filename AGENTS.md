@@ -163,6 +163,8 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - A skill is lasting text that steers a nano, so it follows the same rules. `skills::usable` is the one place that says which skills a nano can use, and they're those of the person it works for.
 - A nano that saves or changes one with outside content in sight leaves it `unchecked`, unless the owner said yes to that call. Only an owner's edit or "Looks right" (`skills::vouch`) clears an existing mark. An unchecked one marks every run that sees it, even only its name.
 - What a skill says never counts as the owner's words for the checking model.
+- A nano looks back at a quiet chat with `Trigger::Learning` (`actions::learning`). Nobody asked for that, so it only has the tools for its memory, its skills and the chat, never shares anything new (`NanoAgent::keeps_to_itself`), and notifies nobody. Its card in the chat is all that says it needs an answer.
+- It never keeps anyone waiting: `learning::make_way` ends it once anything else is queued, unless its owner has answered it, and no message or queue counts it as work. Whatever it saves shows in the chat. If it saved nothing, or failed, all of it is `quiet`.
 - A skill's files go in `.skills/` on a nano's computer, never among the nano's own.
 - Starter skills, in `actions/starter_skills.rs`, are only offered. Never add one for someone. Once added, it's an ordinary skill of theirs. Their steps go by the tools every nano has, and say what to do without the others.
 - Nothing from GitHub is saved, and no nano sees any, before its owner has seen all of it. What they add or update to is read again at the exact commit and has to match the `fingerprint` of what was on the page.

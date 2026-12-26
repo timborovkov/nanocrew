@@ -412,6 +412,11 @@ pub async fn settle_down(run: &Run, nano: &Nano) -> laravel::Result<()> {
         return Ok(());
     }
 
+    hush(run, nano).await
+}
+
+/// Leave all of a run out of the chat, and of what its nano sees.
+pub async fn hush(run: &Run, nano: &Nano) -> laravel::Result<()> {
     let (run_id, conversation_id) = (run.id, nano.conversation_id.as_str());
 
     db::query!(

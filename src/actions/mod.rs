@@ -30,6 +30,7 @@ pub mod history;
 pub mod imports;
 pub mod incoming_calls;
 pub mod invites;
+pub mod learning;
 pub mod list_changes;
 pub mod list_files;
 pub mod lists;

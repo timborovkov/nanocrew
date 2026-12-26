@@ -42,6 +42,9 @@ pub struct User {
     /// Whether notifications leave out who it's about and what it says. Anyone can read a locked screen.
     #[default]
     pub private_notifications: bool,
+    /// Whether their nanos look back at quiet chats and learn from them. See `actions::learning`.
+    #[default]
+    pub nanos_learn: bool,
     /// How much their nanos may spend in a month, in dollars.
     pub spending_limit: Option<f64>,
     /// When they last heard that they reached it.
