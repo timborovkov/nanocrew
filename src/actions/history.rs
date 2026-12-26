@@ -110,8 +110,8 @@ struct Row {
     role: String,
     content: String,
     payload: String,
-    /// Whether someone wrote it in a group.
-    in_group: Option<bool>,
+    /// What it came from, for a message.
+    trigger: Option<Trigger>,
     /// Who wrote it, for a message.
     writer_id: Option<u64>,
     writer: Option<String>,
@@ -133,10 +133,13 @@ impl Row {
         if message.role == Role::User {
             for part in &mut message.content {
                 if let ContentPart::Text { text } = part {
-                    *text = if self.in_group == Some(true) {
-                        groups::told_before(name, writer_id, &self.content, text)
-                    } else {
-                        people::quoted(name, writer_id, &skills::without(&self.content, text))
+                    *text = match self.trigger {
+                        Some(Trigger::Group | Trigger::Mention) => {
+                            groups::told_before(name, writer_id, &self.content, text)
+                        }
+                        // What was said there is only for its person, so others get what the page shows them...
+                        Some(Trigger::Meeting | Trigger::Call) => people::quoted(name, writer_id, &self.content),
+                        _ => people::quoted(name, writer_id, &skills::without(&self.content, text)),
                     };
                 }
             }
@@ -434,7 +437,7 @@ async fn own_before(nano: &Nano, run: &Run, end: u64) -> laravel::Result<Vec<Row
 
     db::query!(
         "SELECT messages.id, messages.role, messages.content, messages.payload,
-            json_extract(messages.meta, '$.trigger') IN ('group', 'mention') AS in_group,
+            json_extract(messages.meta, '$.trigger') AS trigger,
             users.id AS writer_id, users.name AS writer
         FROM agent_conversation_messages AS messages
         LEFT JOIN runs ON runs.id = {run_id}
@@ -465,7 +468,7 @@ async fn said(nano: &Nano, after: u64, end: u64, limit: u64) -> laravel::Result<
 
     db::query!(
         "SELECT messages.id, messages.role, messages.content, messages.payload,
-            json_extract(messages.meta, '$.trigger') IN ('group', 'mention') AS in_group,
+            json_extract(messages.meta, '$.trigger') AS trigger,
             users.id AS writer_id, users.name AS writer
         FROM (
             SELECT id, role, content, payload, meta FROM agent_conversation_messages
@@ -523,7 +526,7 @@ async fn what_routines_did(nano: &Nano, end: u64, person: Person) -> laravel::Re
         let run_id = run.id;
         let mut rows: Vec<Row> = db::query!(
             "SELECT messages.id, messages.role, messages.content, messages.payload,
-            json_extract(messages.meta, '$.trigger') IN ('group', 'mention') AS in_group,
+            json_extract(messages.meta, '$.trigger') AS trigger,
                 users.id AS writer_id, users.name AS writer
             FROM agent_conversation_messages AS messages
             LEFT JOIN runs ON runs.id = {run_id}
@@ -556,7 +559,7 @@ async fn what_routines_did(nano: &Nano, end: u64, person: Person) -> laravel::Re
             role: "summary".to_owned(),
             content,
             payload: String::new(),
-            in_group: None,
+            trigger: None,
             writer_id: None,
             writer: None,
         });

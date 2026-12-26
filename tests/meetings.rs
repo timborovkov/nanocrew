@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, meetings, runs};
+use app::actions::{chats, history, meetings, runs};
 use app::ai::NanoAgent;
 use app::models::{Meeting, MeetingService, MeetingSetting, MeetingStatus, Nano, Run, Trigger, Upload, User};
 use app::services::sandbox::Sandbox;
@@ -182,6 +182,21 @@ async fn a_nano_hears_a_meeting_and_writes_it_up(app: Application) -> laravel::R
     let run = write_ups(&nano).await?.remove(0);
     assert!(run.trigger.brings_outside() && !run.trigger.is_owner());
     assert_eq!(Upload::query().filter(Upload::run_id.eq(run.id)).count().await?, 1);
+
+    // ...and only its person's model reads it
+    let other = User::factory().create().await?;
+    app::testing::join(&other, nano.space_id).await?;
+    let hi = runs::enqueue(&nano, &other, Trigger::Message, "Hi there").await?;
+    let seen = history::before(&nano, &hi)
+        .await?
+        .expect("what came before")
+        .before(&[]);
+    let seen = serde_json::to_string(&seen)?;
+    assert!(
+        seen.contains("The Google Meet meeting is over") && !seen.contains("I’ll do it by Friday"),
+        "{seen}"
+    );
+    settle(&nano).await?;
 
     // Nothing stays with the service, and nothing comes twice...
     look(&nano).await?;
