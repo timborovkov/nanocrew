@@ -81,6 +81,11 @@ impl Step {
             .collect()
     }
 
+    /// What the nano said along with the calls.
+    pub fn said(&self) -> String {
+        self.message.text()
+    }
+
     fn open_calls(&self) -> impl Iterator<Item = &ToolCall> {
         self.message.tool_calls().filter(|call| {
             !self
