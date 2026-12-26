@@ -1601,6 +1601,7 @@ perl /tmp/pages.pl >/dev/null 2>&1 &"#;
         connected: Default::default(),
         own_sites: Default::default(),
         logins: Default::default(),
+        workplaces: Default::default(),
         awaits_takeover: false,
         offline: false,
     };

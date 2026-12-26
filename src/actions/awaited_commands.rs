@@ -8,7 +8,7 @@ use laravel::model::{create, update};
 use serde::Serialize;
 
 use crate::actions::delegation::{Aftermath, plain};
-use crate::actions::{runs, spaces};
+use crate::actions::{coding_sessions, runs, spaces};
 use crate::models::{AwaitedCommand, Nano, Person, Run, Trigger, User};
 use crate::services::runner::Runner;
 use crate::services::sandbox::{CommandOutput, Sandbox};
@@ -115,11 +115,13 @@ pub async fn has_any(nano: &Nano, person: Person) -> laravel::Result<bool> {
     theirs(nano, person).exists().await
 }
 
-/// A command the nano goes on after.
+/// Something in the background that the nano goes on after.
 #[derive(Serialize)]
 pub struct Shown {
-    id: u64,
-    what: String,
+    pub key: String,
+    pub what: String,
+    /// Where Claude Code works on it, if that's what it is. See `CodingSession`.
+    pub workplace: Option<String>,
 }
 
 pub async fn shown(nano: &Nano, viewer: Person) -> laravel::Result<Vec<Shown>> {
@@ -127,7 +129,11 @@ pub async fn shown(nano: &Nano, viewer: Person) -> laravel::Result<Vec<Shown>> {
 
     Ok(awaited
         .into_iter()
-        .map(|AwaitedCommand { id, what, .. }| Shown { id, what })
+        .map(|AwaitedCommand { id, what, .. }| Shown {
+            key: format!("command-{id}"),
+            what,
+            workplace: None,
+        })
         .collect())
 }
 
@@ -154,7 +160,7 @@ pub async fn follow() -> laravel::Result<()> {
 }
 
 async fn look(awaited: AwaitedCommand) -> laravel::Result<()> {
-    let Some(nano) = whose(&awaited).await? else {
+    let Some(nano) = whose(awaited.user_id, awaited.nano_id).await? else {
         return awaited.delete().await;
     };
 
@@ -188,14 +194,11 @@ async fn look(awaited: AwaitedCommand) -> laravel::Result<()> {
 }
 
 /// The nano, if it can still work for that person.
-async fn whose(awaited: &AwaitedCommand) -> laravel::Result<Option<Nano>> {
-    let Some(user) = User::find(awaited.user_id).await? else {
+pub async fn whose(user_id: u64, nano_id: u64) -> laravel::Result<Option<Nano>> {
+    let Some(user) = User::find(user_id).await? else {
         return Ok(None);
     };
-    let Some(nano) = Nano::find(awaited.nano_id)
-        .await?
-        .filter(|nano| nano.archived_at.is_none())
-    else {
+    let Some(nano) = Nano::find(nano_id).await?.filter(|nano| nano.archived_at.is_none()) else {
         return Ok(None);
     };
 
@@ -281,6 +284,10 @@ pub async fn told(run: &Run) -> laravel::Result<String> {
         .first()
         .await?
     else {
+        if let Some(told) = coding_sessions::told(run).await? {
+            return Ok(format!("{intro} {told}"));
+        }
+
         return Ok(format!(
             "{intro} A command you waited for is over, and nothing is known of it any more."
         ));

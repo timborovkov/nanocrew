@@ -3,6 +3,7 @@ pub mod artifacts;
 pub mod browser;
 pub mod calls;
 pub mod chats;
+pub mod coding;
 pub mod commands;
 pub mod desktop;
 pub mod files;
