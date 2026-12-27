@@ -21,16 +21,18 @@ function valuesOf(name: string, css: string): string[] {
 test('the app draws the same logo as the files', async () => {
     expect(await read('resources/brand/source/mark.svg')).toContain(MARK);
     expect(await read('resources/brand/source/word.svg')).toContain(WORD);
+    expect(await read('public/icons/icon.svg')).toContain(MARK);
     expect(await read('public/sw.js')).toContain(MARK);
 
     expect(await read('resources/brand/logo-black.svg')).toContain(MARK);
     expect(await read('resources/brand/logo.svg')).toContain(WORD);
     expect(PARTS).toHaveLength(2);
 
-    for (const name of ['public/icons/icon.svg', 'resources/brand/logo.svg']) {
-        const lit = await read(name);
-        expect(PARTS.every((part) => lit.includes(part))).toBe(true);
-    }
+    const lit = await read('resources/brand/logo.svg');
+    expect(PARTS.every((part) => lit.includes(part))).toBe(true);
+    expect(lit).toContain(
+        valuesOf('light', await read('resources/css/tokens.css'))[0] ?? 'no light',
+    );
 });
 
 test('what can’t use the app’s styles has the same colours', async () => {
@@ -44,11 +46,9 @@ test('what can’t use the app’s styles has the same colours', async () => {
     }
 
     const icon = await read('public/icons/icon.svg');
-    expect([...icon.matchAll(/\.big\{fill:(#\w+)/g)].map(([, color]) => color ?? '')).toEqual(
+    expect([...icon.matchAll(/fill:(#\w+)/g)].map(([, color]) => color ?? '')).toEqual(
         valuesOf('foreground', tokens),
     );
-
-    expect(icon).toContain(valuesOf('light', tokens)[0] ?? 'no light');
 
     expect(await read('resources/views/app.html')).toContain(
         `content="${dark}" data-light="${light}" data-dark="${dark}"`,

@@ -50,12 +50,12 @@ await Bun.write(
     `// Made by resources/brand/build.ts.\nexport const MARK =\n    '${mark}';\nexport const WORD =\n    '${word}';\nexport const LIGHT = '${light}';\n`,
 );
 
+// Icons are the plain mark, because at the size of a tab the light only blurs it...
 await Bun.write(
     `${icons}/icon.svg`,
     svg(
         '0 0 160 160',
-        `<style>.big{fill:${INK}}@media (prefers-color-scheme:dark){.big{fill:${PAPER}}}</style>` +
-            `${path(light, LIGHT)}<path class="big" d="${big}"/>${path(small, INK)}`,
+        `<style>path{fill:${INK}}@media (prefers-color-scheme:dark){path{fill:${PAPER}}}</style><path d="${mark}"/>`,
     ),
 );
 
@@ -131,23 +131,22 @@ async function save(name: string, viewBox: string, content: string): Promise<voi
     await Bun.write(`${here}/${name}.svg`, svg(viewBox, content, width, height));
 }
 
-/** Where the mark goes to be in the middle of a square. */
-function middle(size: number, inner: number): string {
+/** The mark alone, in the middle of a square. */
+function square(size: number, inner: number, color: string, behind = ''): string {
     const edge = (size - inner) / 2;
 
-    return `translate(${edge} ${edge}) scale(${inner / 160})`;
-}
-
-/** The mark alone in one colour, for systems that only take that. */
-function square(size: number, inner: number, color: string): string {
-    return svg(`0 0 ${size} ${size}`, path(mark, color, middle(size, inner)), size);
+    return svg(
+        `0 0 ${size} ${size}`,
+        behind + path(mark, color, `translate(${edge} ${edge}) scale(${inner / 160})`),
+        size,
+    );
 }
 
 /** An app's icon. Without rounded corners it fills the square, for systems that cut their own. */
 function tile(size: number, inner: number, radius = 0): string {
     const ground = `<rect width="${size}" height="${size}" rx="${radius}" fill="${INK}"/>`;
 
-    return svg(`0 0 ${size} ${size}`, ground + lit(PAPER, middle(size, inner)), size);
+    return square(size, inner, PAPER, ground);
 }
 
 function png(drawing: string): Buffer {

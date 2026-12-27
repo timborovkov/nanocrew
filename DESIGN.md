@@ -14,10 +14,11 @@ Nanocrew is a place to talk with teammates, so a chat looks like a messenger and
 
 ## The brand in the app
 
-Nanocrew has one colour of its own, the light in the logo's doorway, `#ffc72e`. The website uses it in two large places. The app hardly does, because here the colour belongs to the nanos.
+Nanocrew has one colour of its own, the light in the logo's doorway, `#ffc72e`. The website uses it a lot. The app hardly does, because here the colour belongs to the nanos.
 
-- **Where Nanocrew speaks for itself, the light is on:** signing in, the welcome, the app's icon and the picture for links. That's `Logo`.
+- **Where Nanocrew speaks for itself, the light is on:** signing in, the welcome and the picture for links. That's `Logo`.
 - **Where a nano or someone's work is in sight, it's off:** the sidebar, errors and empty screens have `Mark`, in the colour of the text.
+- **Icons are plain too,** in the browser tab, on a phone and in Teams. They're too small for the light.
 - **Never a button, a status, a count or a text.** Yellow on white can't be read, and an amber `warning` would look like it.
 
 ## Colours
