@@ -359,6 +359,12 @@ async fn forget(connection: ModelConnection) -> laravel::Result<()> {
             .await?;
 
         // The model stays, so they hear that it's gone instead of another one doing its work...
+        User::query()
+            .filter(User::picture_connection_id.eq(connection.id))
+            .update()
+            .picture_connection_id(None::<u64>)
+            .await?;
+
         VoiceChoice::query()
             .filter(VoiceChoice::listen_connection_id.eq(connection.id))
             .update()

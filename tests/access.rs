@@ -264,6 +264,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /settings/chatgpt/sign-in", SignedIn),
     ("PUT /settings/main-model", SignedIn),
     ("PUT /settings/backup-model", SignedIn),
+    ("PUT /settings/picture-model", SignedIn),
     ("PUT /settings/effort", SignedIn),
     ("GET /settings/timezone", SignedIn),
     ("PUT /settings/timezone", SignedIn),

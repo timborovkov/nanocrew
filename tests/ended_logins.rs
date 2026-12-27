@@ -966,6 +966,11 @@ async fn no_key_or_link_is_made_for_someone_who_is_logged_out_meanwhile() -> lar
                 "/settings/voice/live".to_owned(),
                 json!({ "connection_id": talks.id, "model": "x-ai/grok-voice" }),
             ),
+            (
+                "PUT",
+                "/settings/picture-model".to_owned(),
+                json!({ "connection_id": talks.id, "model": "maker/painter" }),
+            ),
             ("PATCH", "/settings/voice".to_owned(), json!({ "speaks": "model" })),
             ("PATCH", "/settings/voice".to_owned(), json!({ "speaker_voice": "leo" })),
             (

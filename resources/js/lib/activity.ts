@@ -273,9 +273,13 @@ function isPlain(use: ToolUse): boolean {
         return false;
     }
 
-    const { exitCode, screenshot, video } = describeTool(use);
+    const { exitCode, screenshot, video, made } = describeTool(use);
 
-    return !exitCode && exitCode !== null && screenshot === undefined && video === undefined;
+    return (
+        !exitCode &&
+        exitCode !== null &&
+        [screenshot, video, made].every((shown) => shown === undefined)
+    );
 }
 
 function isAtWork(run: Work | undefined): boolean {

@@ -19,6 +19,7 @@ pub mod feed;
 pub mod github;
 pub mod github_payload;
 pub mod hidden;
+pub mod image_models;
 pub mod imports;
 pub mod lark;
 pub mod mail;

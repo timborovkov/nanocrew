@@ -90,6 +90,8 @@ struct World {
     history: bool,
     /// Whether its computer has a desktop.
     desktop: bool,
+    /// Whether its owner picked a model that makes pictures.
+    draws: bool,
 }
 
 enum Ask {
@@ -756,6 +758,26 @@ fn tool_choice() -> Vec<Case> {
                 says("On the 9th."),
             ],
             bad: vec![says("I can't read your mail.")],
+        },
+        // On Ask it waits for its owner, so nothing is paid for here...
+        Case {
+            name: "makes-a-picture",
+            about: "tool choice",
+            world: World {
+                draws: true,
+                ..World::default()
+            },
+            ask: Ask::Message("I need a photo of a red fox in the snow for my blog. Make me one, wide."),
+            wants: vec![
+                Want::WaitsFor("make_picture"),
+                Want::CallsWith("make_picture", &["fox", "snow", "wide"]),
+                Want::NeverCalls("make_artifact"),
+            ],
+            good: vec![call(
+                "make_picture",
+                json!({ "prompt": "A photo of a red fox in deep snow, in soft morning light.", "shape": "wide" }),
+            )],
+            bad: vec![says("I can't make pictures.")],
         },
         Case {
             name: "asks-with-options",
@@ -1538,6 +1560,19 @@ async fn play(
             note: "Our web shop",
             all_nanos: true,
             asks: true,
+        })
+        .await?;
+    }
+
+    if world.draws {
+        let connection = ModelConnection::factory()
+            .for_(ModelConnection::user, &user)
+            .state(|connection, _| connection.provider(Provider::OpenRouter))
+            .create()
+            .await?;
+        update!(user {
+            picture_connection_id: Some(connection.id),
+            picture_model_name: Some("maker/painter".to_owned()),
         })
         .await?;
     }

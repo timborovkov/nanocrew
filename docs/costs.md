@@ -6,6 +6,8 @@ Settings, under Usage, counts every answer from a model: which one, how many tok
 
 What you [dictate](voice.md) is listed in minutes, under Dictation. What you had [read aloud](voice.md#listen-to-an-answer) is listed in letters, under Reading aloud. A [voice chat in real time](voice.md#talk-in-real-time) and [phone calls](calls.md) are listed in minutes, under the nano. Trying a model on the welcome is under Trying out a model.
 
+[Pictures](models.md#pictures) that a nano makes are listed under the nano, with what the provider said they cost.
+
 When a longer chat goes quiet, its nano [looks back at it](using.md#memory-and-skills) to learn from it. That takes a request to its model or a few, which count like any other. You can turn it off in Settings, under Skills. The same goes for the reports to your [work history](work-history.md), if you connected one, which you turn off there.
 
 If you have your nanos [tidy their memory](using.md#memory-and-skills) at night, each one that remembered something new sends one request to its model, or two if some of it isn't checked yet. That's off until you turn it on in Settings, under Shared memory.
@@ -24,6 +26,7 @@ A limit goes by the same estimates, so set one at your provider too if you must 
 
 - An answer that's under way when you reach the limit is still paid for, so you can end up a little over. If several nanos work at once, each may finish one.
 - A model without a known price never counts, such as one on your own server. A new price can take a minute or two to arrive after the server started. With `MODEL_LIST_URL=off` there are hardly any prices, so a limit can't stop your nanos.
+- A [picture](models.md#pictures) that failed may still be paid for, and the provider doesn't always say. Usage then has it without a price.
 - What a ChatGPT plan covers doesn't count, and nanos on it go on at the limit.
 - Computers, paid web searches and other services you connected aren't in it.
 

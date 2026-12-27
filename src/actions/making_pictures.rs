@@ -1,0 +1,242 @@
+//! Pictures that nanos make with a model their owner picked for it. Off until then.
+
+use laravel::db;
+use laravel::model::{create, update};
+use laravel::task;
+use laravel::time::Timestamp;
+use serde::Serialize;
+
+use super::approvals::Gate;
+use super::devices::Login;
+use super::models::{self, ModelGroup};
+use super::pictures::{self, Redrawn};
+use super::spending;
+use crate::ai::chosen_model;
+use crate::models::{ModelConnection, Nano, Person, Provider, Purpose, UsageRecord, User};
+use crate::services::feed::Feed;
+use crate::services::image_models::{self, Answer, Original, Shape, Wanted};
+
+/// How many pictures one request gets, over all the nanos that work on it.
+pub const MAX_PICTURES: u32 = 10;
+
+const OFF: &str = "Your owner has no model for pictures now, so none was made. They can pick one in Settings, under \
+    Models.";
+
+/// The model someone picked for pictures.
+#[derive(Serialize)]
+pub struct PictureModel {
+    /// Nothing if that connection is gone. Then none makes pictures until they pick again.
+    connection_id: Option<u64>,
+    name: String,
+}
+
+/// What came of it.
+pub struct Made {
+    pub picture: Redrawn,
+    /// In dollars, if it's known.
+    pub cost: Option<f64>,
+}
+
+pub async fn card(user: &User) -> laravel::Result<Option<PictureModel>> {
+    let Some(name) = user.picture_model_name.clone() else {
+        return Ok(None);
+    };
+    let connection_id = picked(user).await?.map(|(connection, _)| connection.id);
+
+    Ok(Some(PictureModel { connection_id, name }))
+}
+
+/// The models to choose from, by connection.
+pub async fn choices(user_id: u64) -> laravel::Result<Vec<ModelGroup>> {
+    let connections = models::connections(user_id).await?;
+    let mut able = Vec::new();
+
+    for (connection, group) in connections.iter().zip(models::group(&connections)) {
+        let models = match connection.provider {
+            provider if !image_models::can(provider) => continue,
+            Provider::OpenRouter => image_models::openrouter().await.unwrap_or_default(),
+            // It may have others, which they can type...
+            Provider::Compatible => group
+                .models
+                .into_iter()
+                .filter(|model| image_models::suits(&model.id))
+                .collect(),
+            provider => image_models::known(provider),
+        };
+
+        able.push(ModelGroup { models, ..group });
+    }
+
+    Ok(able)
+}
+
+/// Pick the model that makes pictures, or none.
+pub async fn pick(user: &mut User, login: &Login, model: Option<(u64, String)>) -> laravel::Result<()> {
+    let (connection_id, model) = model.unzip();
+
+    login
+        .transaction(async || {
+            update!(user {
+                picture_connection_id: connection_id,
+                picture_model_name: model,
+            })
+            .await
+        })
+        .await
+}
+
+/// Whether nanos can make pictures when they work for this person.
+pub async fn is_on_for(person: Person) -> laravel::Result<bool> {
+    Ok(picked(&User::find_or_fail(person.id()).await?).await?.is_some())
+}
+
+async fn picked(user: &User) -> laravel::Result<Option<(ModelConnection, String)>> {
+    let Some((id, model)) = user.picture_connection_id.zip(user.picture_model_name.clone()) else {
+        return Ok(None);
+    };
+
+    Ok(ModelConnection::query()
+        .filter(ModelConnection::id.eq(id))
+        .filter(ModelConnection::user_id.eq(user.id))
+        .first()
+        .await?
+        .filter(|connection| image_models::can(connection.provider))
+        .map(|connection| (connection, model)))
+}
+
+/// Have the model of whoever the nano works for make a picture, or change one. It's asked once: nobody can tell
+/// whether a provider charged for one that failed, so only the nano's owner decides about another try.
+pub async fn make(
+    nano: &Nano,
+    gate: &Gate,
+    prompt: String,
+    shape: Option<Shape>,
+    original: Option<Original>,
+) -> laravel::Result<Made> {
+    let person = gate.person();
+    let user = User::find_or_fail(person.id()).await?;
+    let (connection, model) = picked(&user).await?.ok_or_else(|| laravel::abort_with(422, OFF))?;
+    let access = chosen_model::access(&connection)
+        .await?
+        .map_err(|refusal| laravel::abort_with(422, refusal.message))?;
+
+    if let Some(hold) = spending::before_asking(person, Some(nano.id), Some(connection.provider)).await? {
+        return Err(laravel::abort_with(422, hold.reason().into_owned()));
+    }
+
+    count(gate).await?;
+
+    let (nano_id, nano_name, provider) = (nano.id, nano.name.clone(), connection.provider);
+
+    // Its own task, because stopping the nano wouldn't take back what the provider charges for...
+    let answer = task::spawn(async move {
+        let wanted = Wanted {
+            prompt: &prompt,
+            shape,
+            original: original.as_ref(),
+        };
+        let answer = image_models::make(&access, &model, &wanted).await;
+
+        if answer.charged
+            && let Err(error) = write_down(person, nano_id, nano_name, &connection, model, &answer).await
+        {
+            laravel::report(error);
+        }
+
+        answer
+    })
+    .await?;
+
+    let drawn = match answer.picture {
+        Ok(bytes) => pictures::redraw(bytes)
+            .await
+            .map_err(|_| format!("{} sent back a picture that can't be read.", provider.label())),
+        Err(reason) => Err(reason),
+    };
+
+    match drawn {
+        Ok(picture) => Ok(Made {
+            picture,
+            cost: answer.cost,
+        }),
+        Err(reason) => Err(laravel::abort_with(422, failed(&reason, answer.charged))),
+    }
+}
+
+/// What a nano hears, which may otherwise just call the tool again.
+fn failed(reason: &str, charged: bool) -> String {
+    let paid = if charged {
+        " It may have cost something all the same."
+    } else {
+        ""
+    };
+
+    format!(
+        "No picture was made. {reason}{paid} Nothing tries again by itself. Don't either: tell your owner, and make \
+         another one only if they ask for it."
+    )
+}
+
+async fn write_down(
+    person: Person,
+    nano_id: u64,
+    nano_name: String,
+    connection: &ModelConnection,
+    model: String,
+    answer: &Answer,
+) -> laravel::Result<()> {
+    create!(UsageRecord {
+        user_id: person.id(),
+        nano_id: Some(nano_id),
+        nano_name: nano_name,
+        connection_id: Some(connection.id),
+        provider: Some(connection.provider),
+        model: model.clone(),
+        asked_model: model,
+        purpose: Purpose::Draw,
+        input_tokens: answer.input_tokens,
+        cached_tokens: 0_u64,
+        cache_write_tokens: 0_u64,
+        output_tokens: answer.output_tokens,
+        seconds: None::<u32>,
+        characters: None::<u32>,
+        cost: answer.cost,
+        // The price list only knows what text costs...
+        price_after: None::<Timestamp>,
+    })
+    .await?;
+
+    laravel::resolve::<Feed>().await?.person_changed(person);
+
+    Ok(())
+}
+
+/// Count a picture before it's asked for, or refuse it once the request had its share. All that one request
+/// leads to counts together, or a nano could get more by asking another one.
+async fn count(gate: &Gate) -> laravel::Result<()> {
+    let counted = match gate.run_id() {
+        Some(run_id) => {
+            db::query!(
+                "UPDATE runs SET paid_pictures = paid_pictures + 1 WHERE id = {run_id} AND {MAX_PICTURES} > (
+                    SELECT SUM(other.paid_pictures) FROM runs AS other
+                    WHERE other.id = runs.id OR (runs.chain != '' AND other.chain = runs.chain)
+                )"
+            )
+            .update()
+            .await?
+        }
+        None => 0,
+    };
+
+    if counted == 0 {
+        return Err(laravel::abort_with(
+            422,
+            format!(
+                "All {MAX_PICTURES} pictures that one request gets are used up, so none was made. Go on with the ones \
+                 you have, and tell your owner what's missing. They can ask for more in a new message."
+            ),
+        ));
+    }
+
+    Ok(())
+}

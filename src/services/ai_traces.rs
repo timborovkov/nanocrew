@@ -318,6 +318,7 @@ fn purpose_name(purpose: Purpose) -> &'static str {
         Purpose::Call => "call",
         Purpose::Test => "test",
         Purpose::Talk => "talk",
+        Purpose::Draw => "draw",
     }
 }
 

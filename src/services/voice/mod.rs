@@ -178,7 +178,7 @@ pub async fn openrouter_models(part: Part) -> Option<Vec<ListedModel>> {
 }
 
 /// Read something small that isn't worth an error.
-async fn get(name: &str, request: PendingRequest) -> Option<Value> {
+pub(in crate::services) async fn get(name: &str, request: PendingRequest) -> Option<Value> {
     let (_, body) = tokio::time::timeout(Duration::from_secs(15), send(name, request))
         .await
         .ok()?
@@ -232,7 +232,7 @@ async fn send(name: &str, request: PendingRequest) -> Result<(u16, Vec<u8>), Str
     Ok((status, body))
 }
 
-fn unreachable(name: &str, error: &client::Error) -> String {
+pub(in crate::services) fn unreachable(name: &str, error: &client::Error) -> String {
     let reason = error.to_string();
 
     match [NOT_YOURS, NEEDS_HTTPS]

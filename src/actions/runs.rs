@@ -31,8 +31,8 @@ use crate::actions::tries::{Next, Tries, With};
 use crate::actions::waiting::{self, Step};
 use crate::actions::{
     awaited_commands, call_settings, coding_sessions, computers, connections, delegation, goals, groups, keychain,
-    meeting_settings, message_queue, payment_cards, people, questions, quiet_chats, subagents, tailnets, unread_tools,
-    uploads, web_search, work_history,
+    making_pictures, meeting_settings, message_queue, payment_cards, people, questions, quiet_chats, subagents,
+    tailnets, unread_tools, uploads, web_search, work_history,
 };
 use crate::ai::memory::Shown;
 use crate::ai::nano_agent::ANSWER_TIME;
@@ -1147,6 +1147,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         .is_empty();
     let coding = on_heap(|| coding_sessions::for_run(&nano, run)).await?;
     let can_search = web_search::is_on_for((&*run).into()).await?;
+    let can_draw = making_pictures::is_on_for((&*run).into()).await?;
     let loads_libraries = super::libraries::may_load().await?;
     let joins_meetings = meeting_settings::for_person((&*run).into()).await?.is_some();
     let calls_people = call_settings::for_person((&*run).into()).await?.is_some();
@@ -1186,6 +1187,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .with_cards(has_cards)
             .coding_in(coding.clone())
             .searching(can_search)
+            .drawing(can_draw)
             .loading_libraries(loads_libraries)
             .joining_meetings(joins_meetings)
             .having_heard(has_heard)

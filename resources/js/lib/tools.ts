@@ -41,6 +41,8 @@ export interface ToolView {
     video?: number;
     /** The picture of a page that it goes by, and where on it. */
     picture?: Seen;
+    /** The picture it made. */
+    made?: MadePicture;
     /** The pages on the web that this came from. */
     sources?: Source[];
 }
@@ -52,6 +54,13 @@ export interface Source {
     /** The site it's on, which is what a title can lie about. */
     site: string;
     text: string;
+}
+
+/** A picture that a nano had a model make, by its path in `/workspace`. */
+export interface MadePicture {
+    path: string;
+    width?: number;
+    height?: number;
 }
 
 /** A picture of a page as a nano saw it. */
@@ -736,6 +745,27 @@ export function describeTool(
                 title: `Save the picture at ${text('address')}`,
                 output: result.path ? workspacePath(reveal(asText(result.path))) : plain,
             };
+        case 'make_picture': {
+            const { prompt: _, picture, shape, ...rest } = use.arguments;
+            const from = asText(picture);
+
+            return {
+                title: from
+                    ? `Change the picture ${workspacePath(reveal(from))}`
+                    : `Make a ${SHAPES[asText(shape)] ?? ''}picture`,
+                input: [
+                    text('prompt'),
+                    from && shape ? `Shape: ${text('shape')}` : '',
+                    readable(rest),
+                ]
+                    .filter(Boolean)
+                    .join('\n\n'),
+                output: madePicture(use)
+                    ? asText(result.cost) && `Cost ${reveal(asText(result.cost))}`
+                    : plain,
+                made: madePicture(use),
+            };
+        }
         case 'offer_app':
             return {
                 title: `Offer to connect ${text('app')}`,
@@ -1104,6 +1134,22 @@ function recorded(
     };
 }
 
+const SHAPES: Record<string, string> = { square: 'square ', wide: 'wide ', tall: 'tall ' };
+
+function madePicture({ output }: ToolUse): MadePicture | undefined {
+    const { path, width, height } = asRecord(output?.value);
+
+    if (typeof path !== 'string') {
+        return undefined;
+    }
+
+    return {
+        path,
+        width: typeof width === 'number' ? width : undefined,
+        height: typeof height === 'number' ? height : undefined,
+    };
+}
+
 /** Whether a call was cut off. Goes by what the server fills in for one without a result. */
 export function wasStopped(use: ToolUse): boolean {
     return use.failed && asText(use.output?.value).startsWith('Interrupted before finishing.');
@@ -1128,6 +1174,7 @@ const ON_THE_COMPUTER = new Set([
     'take_screenshot',
     'record_screen',
     'show_video',
+    'make_picture',
     'give_files',
 ]);
 

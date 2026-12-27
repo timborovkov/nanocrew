@@ -9,6 +9,7 @@ import ConnectionForm from '@/components/models/ConnectionForm';
 import ConnectionRow from '@/components/models/ConnectionRow';
 import EffortField from '@/components/models/EffortField';
 import ModelPicker from '@/components/models/ModelPicker';
+import PictureModel from '@/components/models/PictureModel';
 import { Button } from '@/components/ui/button';
 import {
     DropdownMenu,
@@ -27,6 +28,8 @@ import type { Connection, Effort, MainModel, Provider, SharedProps } from '@/lib
 interface Props extends LimitsProps {
     connections: Connection[];
     backupModel: { connection_id: number; name: string } | null;
+    /** Without a connection, that one is gone. */
+    pictureModel: { connection_id: number | null; name: string } | null;
     /** Why the last ChatGPT sign-in didn't work. */
     chatGptRefusal: string | null;
 }
@@ -34,6 +37,7 @@ interface Props extends LimitsProps {
 export default function Models({
     connections,
     backupModel,
+    pictureModel,
     chatGptRefusal,
     plans,
     keys,
@@ -89,6 +93,15 @@ export default function Models({
                         model={backupModel?.name ?? null}
                         fallback="None"
                     />
+                </Setting>
+            )}
+            {connections.length > 0 && (
+                <Setting
+                    id="picture-model"
+                    title="Pictures"
+                    about="Pick a model and your nanos can make pictures and change ones you have. They can’t until you do."
+                >
+                    <PictureModel model={pictureModel} connections={connections} />
                 </Setting>
             )}
             <Setting

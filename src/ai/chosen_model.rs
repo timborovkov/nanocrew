@@ -261,6 +261,7 @@ impl ChosenModel {
             | Purpose::Speak
             | Purpose::Call
             | Purpose::Talk
+            | Purpose::Draw
             | Purpose::Test => prompt,
         };
         let prompt = match self.effort_for(purpose) {
@@ -285,7 +286,7 @@ impl ChosenModel {
         let effort = match purpose {
             Purpose::Work => self.effort,
             Purpose::Check | Purpose::Summary | Purpose::Tidy => Some(Effort::Low),
-            Purpose::Listen | Purpose::Speak | Purpose::Call | Purpose::Talk | Purpose::Test => None,
+            Purpose::Listen | Purpose::Speak | Purpose::Call | Purpose::Talk | Purpose::Draw | Purpose::Test => None,
         };
 
         effort.filter(|effort| self.efforts.contains(effort))

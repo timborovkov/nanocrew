@@ -20,6 +20,27 @@ If a provider is busy or can't be reached, or a model breaks off or says nothing
 
 You can also pick a backup model in Settings, under Models. When yours still doesn't answer, has no credit left or turns the key down, your nanos finish what they're doing with the backup. The next task starts with your usual model again. There's no backup until you pick one, because its provider reads the work too and may cost you money.
 
+## Pictures
+
+Your nanos can make pictures, such as illustrations, logos and made-up photos, and change ones you send them. They can't until you pick a model for it in Settings, under Models, because every picture costs you money. It has to come from a provider you've connected:
+
+| Provider              | Models                                                                                                                       |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| OpenRouter            | Any on its list, except free and batch ones. Only companies that don't train on what you send are asked.                     |
+| OpenAI, Google Gemini | The ones on the list. Nanocrew knows what those cost, and your [spending limit](costs.md#set-a-limit) couldn't count others. |
+| xAI                   | The ones on the list, or type another.                                                                                       |
+| Your own server       | Any that works like OpenAI's for pictures. What it costs isn't counted.                                                      |
+
+Anthropic and a ChatGPT plan can't make pictures here.
+
+- **What it costs.** Mostly a few cents, sometimes more than ten, depending on the model. It counts towards your spending limit, and the nano hears what each one cost.
+- **At most 10 for each request**, over all the nanos that work on it.
+- **Never twice.** One that fails isn't tried again by itself, because the provider may have charged for it. Your nano tells you, and you decide.
+- **Where it goes.** The provider gets the description your nano writes, and the picture if you want one changed, without what a photo says about where it was taken. The new one is saved in the nano's files, in `pictures`, and the old one stays.
+- **When it asks.** On Ask, before every picture. On Auto, the model that checks decides, or you do.
+
+If you remove the connection, your nanos stop making pictures until you pick another model. None is ever used in its place.
+
 ## The model that checks actions
 
 On Auto, a model checks what a nano wants to do before it does it. That's the same model the nano uses, so there's nothing to set up. It costs a little for each check.

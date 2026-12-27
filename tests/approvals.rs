@@ -1542,6 +1542,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "change_artifact" => json!({ "id": 1, "revision": 1, "title": "Tea" }),
             "look_at_page" => json!({ "id": 1 }),
             "save_picture" | "fetch_page" => json!({ "address": site }),
+            "make_picture" => json!({ "prompt": "Oats" }),
             "web_search" => json!({ "query": "oats" }),
             "offer_app" => json!({ "app": "Notion" }),
             "report_work" => json!({ "title": "Tea", "text": "We made tea." }),
@@ -1637,6 +1638,20 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
                 asks: false,
             })
             .await?;
+        }
+
+        if tool == "make_picture" {
+            let connection = ModelConnection::factory()
+                .for_(ModelConnection::user, &user)
+                .state(|connection, _| connection.provider(Provider::OpenRouter))
+                .create()
+                .await?;
+            User::query()
+                .filter(User::id.eq(user.id))
+                .update()
+                .picture_connection_id(Some(connection.id))
+                .picture_model_name(Some("maker/painter".to_owned()))
+                .await?;
         }
 
         if tool == "place_call" {
