@@ -12,6 +12,14 @@ pub async fn of(person: impl Into<Person>, specialty: Specialty) -> laravel::Res
         .await
 }
 
+/// All that someone picked.
+pub async fn all(person: impl Into<Person>) -> laravel::Result<Vec<SpecialModel>> {
+    SpecialModel::query()
+        .filter(SpecialModel::user_id.eq(person.into().id()))
+        .get()
+        .await
+}
+
 /// Pick a connection and its model, or nothing to go back to the one the nano works with.
 pub async fn set(person: impl Into<Person>, specialty: Specialty, model: Option<(u64, String)>) -> laravel::Result<()> {
     let user_id = person.into().id();

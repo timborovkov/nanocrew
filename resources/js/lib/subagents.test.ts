@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 
 import {
     hasOwnAtWork,
+    madeFor,
     placesOf,
     stepsOf,
     subagentStatus,
@@ -16,6 +17,8 @@ const subagent = (id: number, more: Partial<Subagent> = {}): Subagent => ({
     run_id: 1,
     call_id: `call-${id}`,
     name: 'Research',
+    kind: 'general',
+    model: null,
     task: 'Look',
     state: 'working',
     result: null,
@@ -128,4 +131,9 @@ test('the task is not repeated among the steps', () => {
     expect(stepsOf([task, step], 'Look')).toEqual([step]);
     expect(stepsOf([{ ...task, text: 'Look again' }], 'Look')).toHaveLength(1);
     expect(stepsOf([], 'Look')).toEqual([]);
+});
+
+test('only one made for certain work says so', () => {
+    expect(madeFor({ kind: 'writing' })).toBe('Writing');
+    expect(madeFor({ kind: 'general' })).toBeUndefined();
 });

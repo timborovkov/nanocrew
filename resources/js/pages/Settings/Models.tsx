@@ -1,6 +1,7 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { PlusIcon } from 'lucide-react';
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 
 import Intro from '@/components/settings/Intro';
 import Setting from '@/components/settings/Setting';
@@ -29,11 +30,13 @@ interface PickedModel {
     name: string;
 }
 
+type Specialty = 'coding' | 'writing' | 'review';
+
 interface Props extends LimitsProps {
     connections: Connection[];
     backupModel: PickedModel | null;
-    /** Null for work that each nano's own model does. */
-    specialModels: { review: PickedModel | null };
+    /** Without those that each nano's own model does. */
+    specialModels: Partial<Record<Specialty, PickedModel>>;
     /** Why the last ChatGPT sign-in didn't work. */
     chatGptRefusal: string | null;
 }
@@ -99,7 +102,7 @@ export default function Models({
                     />
                 </Setting>
             )}
-            {connections.length > 0 && <SpecialModels review={specialModels.review} />}
+            {connections.length > 0 && <SpecialModels models={specialModels} />}
             <Setting
                 id="providers"
                 title="Providers"
@@ -134,29 +137,61 @@ export default function Models({
     );
 }
 
-/** The models that do certain work for all of someone's nanos. */
-function SpecialModels({ review }: { review: PickedModel | null }) {
-    return (
-        <Setting
-            id="special-models"
-            title="For certain tasks"
-            about="Have another model do some of the work, whichever nano it’s from. Its provider then reads that work."
-        >
-            <ModelPicker
-                label="Review"
-                url="/settings/special-models/review"
-                connectionId={review?.connection_id ?? null}
-                model={review?.name ?? null}
-                fallback="Same as the nano’s model"
-            />
-            <p className="mt-1.5 text-body-sm text-muted-foreground">
+interface SpecialModel {
+    specialty: Specialty;
+    label: string;
+    about: ReactNode;
+}
+
+const SPECIAL_MODELS: SpecialModel[] = [
+    {
+        specialty: 'coding',
+        label: 'Coding',
+        about: 'Writes and changes code, also for artifacts. Coding agents such as Claude Code use their own models.',
+    },
+    {
+        specialty: 'writing',
+        label: 'Writing',
+        about: 'Writes what others will read, such as articles, posts and important mails.',
+    },
+    {
+        specialty: 'review',
+        label: 'Review',
+        about: (
+            <>
                 Checks finished work, and whether a nano is done with what it keeps at. The model
                 that checks actions on Auto is in{' '}
                 <Link href="/settings/approvals" className="text-link hover:underline">
                     Approvals
                 </Link>
                 .
-            </p>
+            </>
+        ),
+    },
+];
+
+/** The models that do certain work for all of someone's nanos. */
+function SpecialModels({ models }: { models: Props['specialModels'] }) {
+    return (
+        <Setting
+            id="special-models"
+            title="For certain tasks"
+            about="Have another model do some of the work, whichever nano it’s from. Its provider then reads that work."
+        >
+            <div className="space-y-5">
+                {SPECIAL_MODELS.map(({ specialty, label, about }) => (
+                    <div key={specialty}>
+                        <ModelPicker
+                            label={label}
+                            url={`/settings/special-models/${specialty}`}
+                            connectionId={models[specialty]?.connection_id ?? null}
+                            model={models[specialty]?.name ?? null}
+                            fallback="Same as the nano’s model"
+                        />
+                        <p className="mt-1.5 text-body-sm text-muted-foreground">{about}</p>
+                    </div>
+                ))}
+            </div>
         </Setting>
     );
 }

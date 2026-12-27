@@ -34,6 +34,8 @@ pub struct Subagent {
     pub name: String,
     #[default]
     pub kind: SubagentKind,
+    /// The model that did its latest work, which is only for whoever it worked for.
+    pub model_name: Option<String>,
     #[default]
     pub task: String,
     /// How its latest work ended. None while there's more to do.
@@ -64,6 +66,10 @@ pub enum SubagentKind {
     /// Any task, with the nano's own model.
     #[default]
     General,
+    /// Writes and changes code.
+    Coding,
+    /// Writes texts for people.
+    Writing,
     /// Checks work that's done, without changing it.
     Review,
 }
@@ -73,7 +79,18 @@ impl SubagentKind {
     pub fn specialty(self) -> Option<Specialty> {
         match self {
             Self::General => None,
+            Self::Coding => Some(Specialty::Coding),
+            Self::Writing => Some(Specialty::Writing),
             Self::Review => Some(Specialty::Review),
+        }
+    }
+
+    /// How many characters of what it says at the end its nano gets. Code and texts are the work itself, because it
+    /// may have nothing to save them with.
+    pub fn max_result(self) -> usize {
+        match self {
+            Self::General | Self::Review => 8_000,
+            Self::Coding | Self::Writing => 24_000,
         }
     }
 }

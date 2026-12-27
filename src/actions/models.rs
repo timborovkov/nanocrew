@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use laravel::db;
 use laravel::model::{create, update};
 use serde::Serialize;
@@ -107,21 +109,18 @@ pub fn backup_model(user: &User) -> Option<PickedModel> {
     })
 }
 
-/// What someone picked for certain kinds of work, or null for each that the nano's own model does.
-#[derive(Serialize)]
-pub struct SpecialModels {
-    review: Option<PickedModel>,
-}
-
-pub async fn special_models(user: &User) -> laravel::Result<SpecialModels> {
-    let review = special_models::of(user, Specialty::Review).await?;
-
-    Ok(SpecialModels {
-        review: review.map(|picked| PickedModel {
+/// What someone picked for certain kinds of work. The nano's own model does the others.
+pub async fn special_models(user: &User) -> laravel::Result<HashMap<Specialty, PickedModel>> {
+    let picked = special_models::all(user).await?.into_iter().map(|picked| {
+        let model = PickedModel {
             connection_id: picked.model_connection_id,
             name: picked.model_name,
-        }),
-    })
+        };
+
+        (picked.specialty, model)
+    });
+
+    Ok(picked.collect())
 }
 
 impl MainModel {

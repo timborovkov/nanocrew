@@ -13,7 +13,31 @@ const GUIDE: &str = "For a big task, or one with parts that don't depend on each
     share your computer. When you need what they find, say in a few words what is under way and end your turn: each \
     report arrives as a new message. Never say that their work is done before it is.";
 
-/// Only for someone who picked a model for that, because it costs them another look at everything.
+/// What a nano hears once its person picked a model for that kind of work. Nobody else pays for the extra turns.
+fn hands_over(specialty: Specialty) -> &'static str {
+    match specialty {
+        Specialty::Coding => CODING,
+        Specialty::Writing => WRITING,
+        Specialty::Review => REVIEWS,
+    }
+}
+
+const CODING: &str = "\n\nYour owner picked a model of its own for code. So when something takes more than a few lines of code, have a \
+    subagent of the kind coding write it instead of doing it yourself, also for an artifact made of code. Tell it \
+    what the code has to do and look like, which files it's about and how to try it out. For an artifact, also tell \
+    it that it's one whole file, and all that make_artifact says about what can't run or load there. If it can \
+    change files, it does the work there. Otherwise you get the code in its report: save it exactly as it is, \
+    without writing it anew, and then run it or its tests. Send what doesn't work back with message_subagent. Change \
+    a line or two yourself. If your owner wants a coding agent or a code workplace for it, that comes first.";
+
+const WRITING: &str = "\n\nYour owner picked a model of its own for writing. So have a subagent of the kind writing write what \
+    others will read and that has to sound right, such as an article, a newsletter, a web page's text, a post or an \
+    important mail. It knows only its task, so put in who will read it, what it should bring about, the tone, the \
+    language, the length and every fact it needs. Add what you know of how your owner likes texts, and a few lines \
+    they wrote themselves if you have any. If you can't tell who it's for or what it's for, ask your owner first. Use \
+    the text as it comes, and send it back with message_subagent if it isn't right yet. Write your own replies, notes \
+    and short messages yourself.";
+
 const REVIEWS: &str = "\n\nYour owner picked a model of its own for reviews. So when you've finished something that \
     matters, such as a change to code or a long document, have a subagent of the kind review check it before you say \
     it's done, and when your owner asks for a review. Tell it what was asked for and where the work is, not what you \
@@ -36,8 +60,8 @@ pub struct Team {
     manages: bool,
     /// Whether another nano waits for its answer.
     pub is_awaited: bool,
-    /// Whether its person picked a model for reviews.
-    has_reviewer: bool,
+    /// The kinds of work its person picked a model for.
+    specialties: Vec<Specialty>,
     room: Option<Room>,
 }
 
@@ -74,12 +98,17 @@ impl Team {
             None => None,
         };
 
+        let picked = special_models::all(run).await?;
+
         Ok(Self {
             peers: delegation::peers(nano, run).await?,
             can_ask: run.depth < delegation::MAX_DEPTH,
             manages: nano.manages,
             is_awaited: delegation::is_awaited(run).await?,
-            has_reviewer: special_models::of(run, Specialty::Review).await?.is_some(),
+            specialties: [Specialty::Coding, Specialty::Writing, Specialty::Review]
+                .into_iter()
+                .filter(|specialty| picked.iter().any(|picked| picked.specialty == *specialty))
+                .collect(),
             run: run.clone(),
             room,
         })
@@ -103,8 +132,8 @@ impl Team {
     pub fn guide(&self, subagents: &str) -> String {
         let mut guide = format!("{GUIDE} {subagents}");
 
-        if self.has_reviewer {
-            guide.push_str(REVIEWS);
+        for specialty in &self.specialties {
+            guide.push_str(hands_over(*specialty));
         }
 
         if self.manages {
@@ -266,8 +295,8 @@ pub async fn start_subagent(
     /// Everything it needs to know, with what to report back. It can't see this chat.
     #[validate(min_length = 1, max_length = 8_000)]
     task: String,
-    /// What kind of subagent: review checks work that's done and can't edit files. Leave it out or take general for
-    /// anything else.
+    /// What kind of subagent: coding writes and changes code, writing writes texts for people, and review checks work
+    /// that's done and can't edit files. Leave it out or take general for anything else.
     kind: Option<SubagentKind>,
 ) -> laravel::Result<Value> {
     agent.check(&call, "start_subagent", json!({})).await?;

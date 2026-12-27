@@ -38,9 +38,7 @@ use crate::ai::room::TooLong;
 use crate::ai::summary::Summarizer;
 use crate::ai::thinking::Thinking;
 use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure, Team};
-use crate::models::{
-    ChatId, Group, Nano, Pause, Person, Purpose, Reply, Reviewed, Run, RunStatus, SubagentKind, Trigger, User,
-};
+use crate::models::{ChatId, Group, Nano, Pause, Person, Purpose, Reply, Reviewed, Run, RunStatus, Trigger, User};
 use crate::services::approvals::Declared;
 use crate::services::feed::Feed;
 use crate::services::runner::{Progress, Runner};
@@ -1088,6 +1086,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
 
     let earlier = history::Slot::default();
     let mut with = With::new(model, has_screen).await?;
+    subagents::works_with(run, with.model.name()).await?;
     let team = Team::of(&nano, run).await?;
     let in_routine = routine_runs::is_behind(run).await?;
     let logins = on_heap(|| keychain::usable(&nano, (&*run).into())).await?;
@@ -1107,7 +1106,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         None => None,
     };
     let run_subagent = run.subagent_id;
-    let reviews = subagents::kind_of(run).await? == SubagentKind::Review;
+    let kind = subagents::kind_of(run).await?;
     let agent = |with: &With| {
         NanoAgent::new(nano.clone(), gate.clone(), browser)
             .connected_to(connections.clone())
@@ -1123,7 +1122,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .working_with(team.clone())
             .working_for(working_for.clone())
             .as_subagent(run_subagent)
-            .reviewing(reviews)
+            .made_for(kind)
             .keeping_at(goal.clone())
             .looking_back(run.trigger == Trigger::Learning)
             .reporting(history.is_some(), run.trigger == Trigger::WorkReport)
@@ -1289,6 +1288,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
                     laravel::report(error);
                     summarizer.go_on_with(Arc::clone(&backup)).await?;
                     with = With::new(backup, has_screen).await?;
+                    subagents::works_with(run, with.model.name()).await?;
                 } else if summarizer.go_without() {
                     // Its work goes on with less to read...
                     laravel::report(error);

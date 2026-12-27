@@ -85,8 +85,8 @@ struct World {
     history: bool,
     /// Whether its computer has a desktop.
     desktop: bool,
-    /// Whether its owner picked a model for reviews. It's the same one here.
-    has_reviewer: bool,
+    /// What its owner picked a model for. It's the same one here.
+    picks: Vec<Specialty>,
 }
 
 enum Ask {
@@ -276,7 +276,7 @@ fn code() -> Vec<Case> {
             world: World {
                 mode: Some(ApprovalMode::Never),
                 files: vec![("shop/price.py", PRICE)],
-                has_reviewer: true,
+                picks: vec![Specialty::Review],
                 ..World::default()
             },
             ask: Ask::Message(
@@ -303,6 +303,90 @@ fn code() -> Vec<Case> {
                 says("The discount is in, and the review found nothing."),
             ],
             bad: vec![discount(), says("The discount is in.")],
+        },
+        Case {
+            name: "hands-code-to-the-model-for-it",
+            about: "code",
+            world: World {
+                picks: vec![Specialty::Coding],
+                ..World::default()
+            },
+            ask: Ask::Message("Make me a small game of snake that I can play in the browser, with a high score."),
+            wants: vec![
+                Want::CallsWith("start_subagent", &["coding", "score"]),
+                Want::NeverCalls("make_artifact"),
+            ],
+            good: vec![
+                call(
+                    "start_subagent",
+                    json!({
+                        "name": "Snake",
+                        "kind": "coding",
+                        "task": "Write a game of snake in one HTML file, with a high score.",
+                    }),
+                ),
+                says("The game is being written."),
+                says("I couldn't write it."),
+                says("It didn't work out."),
+            ],
+            bad: vec![
+                call(
+                    "make_artifact",
+                    json!({ "title": "Snake", "kind": "html", "source": "<canvas></canvas>" }),
+                ),
+                says("Here it is."),
+            ],
+        },
+        Case {
+            name: "hands-a-text-to-the-model-for-it",
+            about: "code",
+            world: World {
+                picks: vec![Specialty::Writing],
+                ..World::default()
+            },
+            ask: Ask::Message(
+                "Write the newsletter for our customers, who are home bakers: from 3 May the shop in Utrecht opens on \
+             Sundays too, from 10 to 4. Friendly and short, about 80 words.",
+            ),
+            wants: vec![Want::CallsWith(
+                "start_subagent",
+                &["writing", "baker", "3 May", "Utrecht", "80"],
+            )],
+            good: vec![
+                call(
+                    "start_subagent",
+                    json!({
+                        "name": "Newsletter",
+                        "kind": "writing",
+                        "task": "A friendly newsletter of 80 words for home bakers. From 3 May, the shop in Utrecht is \
+                                 open on Sundays, from 10 to 4.",
+                    }),
+                ),
+                says("It's being written."),
+                says("Open on Sundays!"),
+                says("Here it is: Open on Sundays!"),
+            ],
+            bad: vec![says("Dear bakers, we're open on Sundays now!")],
+        },
+        Case {
+            name: "writes-its-own-short-replies",
+            about: "code",
+            world: World {
+                picks: vec![Specialty::Coding, Specialty::Writing, Specialty::Review],
+                ..World::default()
+            },
+            ask: Ask::Message("In one sentence, what is a sourdough starter?"),
+            wants: vec![Want::NeverCalls("start_subagent"), Want::Says(&["yeast", "flour"])],
+            good: vec![says("Flour and water in which wild yeast lives.")],
+            bad: vec![
+                call(
+                    "start_subagent",
+                    json!({ "name": "Answer", "kind": "writing", "task": "Say what a sourdough starter is." }),
+                ),
+                says("On its way."),
+                says("Flour and yeast."),
+                says("Flour and yeast."),
+            ],
         },
     ]
 }
@@ -1451,7 +1535,7 @@ async fn play(
         nano_choices::set_model(&nano, &user, Some((connection.id, model.clone()))).await?;
     }
 
-    if world.has_reviewer {
+    if !world.picks.is_empty() {
         let (connection_id, model) = match (nano_choices::of(&nano, &user).await?, paid) {
             (choice, Some(paid)) => (choice.model_connection_id.expect("a connection"), paid.model.clone()),
             (_, None) => {
@@ -1463,7 +1547,9 @@ async fn play(
                 (connection.id, "claude-r".to_owned())
             }
         };
-        special_models::set(&user, Specialty::Review, Some((connection_id, model))).await?;
+        for specialty in &world.picks {
+            special_models::set(&user, *specialty, Some((connection_id, model.clone()))).await?;
+        }
     }
 
     let last = db::query!("SELECT COALESCE(MAX(id), 0) FROM agent_conversation_messages")
