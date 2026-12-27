@@ -415,21 +415,24 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 
 ### The coding computer
 
-- Coding agents such as Claude Code run on a `CodingComputer`, one for each person, never on a nano's. `actions::coding` has all of it, and `coding::computer_of` only ever takes the person it's for.
-- No nano gets a shell or a file there, or its name: the sign-in is in its home folder, where every command could read it.
+- Coding agents (`CodingAgent`) such as Claude Code and Codex run on a `CodingComputer`, one for each person, never on a nano's. `actions::coding` has all of it, `actions::coding_agents` what's different for each agent, and `coding::computer_of` only ever takes the person it's for.
+- No nano gets a shell or a file there, or its name: the sign-ins are in its home folder, where every command could read it.
 - People sign in with the agent's own program, in a terminal. Never take a password, code or token for one ourselves, never read its files, and never save or log what that terminal shows. We only ask the program whether it's signed in.
-- Its terminal is always for whoever asks (`coding_terminals`), so its address has no ID. It says whether to sign in, and never which command.
+- Its terminal is always for whoever asks (`coding_terminals`), so its address has no ID. It says which agent to sign in to, and never which command.
 - It's a computer without a nano. Whatever goes through all computers has to know that, such as `remove_leftover_computers`, `places::left_in` and `backups`.
 - A restored database only keeps those this install already has. A copy would otherwise get into the original's, with the sign-in on it.
-- A computer in another place starts empty, so a switch sets `signed_in` back.
-- A nano only hands work over with `start_coding` and `continue_coding`, by the name of a `CodingWorkplace`. `workplaces::usable` is the one place that says which ones it can use, and only for the person it works for. The repository and branch come from the workplace, never from the nano.
+- A computer in another place starts empty, so a switch empties `CodingComputer::agents`.
+- A nano only hands work over with `start_coding` and `continue_coding`, by the name of a `CodingWorkplace`. `workplaces::usable` is the one place that says which ones it can use, and only for the person it works for. The agent, the repository and the branch come from the workplace, never from that call.
+- A nano adds, changes and deletes those for its person with `add_code_workplace` and the like, through `workplaces::set_up`. That always goes to the owner, in every mode (`Reach::SetsUp`), or it could stop itself from being asked. The card says all of it, also what's the usual where the nano said nothing (`newWorkplace` in `lib/coding.ts`). People read "code workplace" everywhere.
+- Someone's repositories come from `github_access::repositories`, for them or for a nano that may use the connection. The token only goes to GitHub, and what it lists counts as outside content for a nano.
+- A nano that can't use an agent is told what's missing (`Coding::guide`), or it says that there are none.
 - Whether that asks is up to the workplace (`Reach::Codes`), in every mode, and no rule allows it for all.
-- What runs there is the fixed script in `actions::coding_sessions`, with everything else as quoted arguments. Claude Code gets no MCP servers and none of its account's apps.
-- What Claude Code said is outside content, and a session belongs to its person and nano. Whatever ends a nano's work ends its sessions too (`coding_sessions::stopped` and `stopped_all`).
-- What a card shows of a workplace is what a yes is for (`Reviewed::workplace`), and a session keeps the repository it began with.
+- What runs there is the fixed script in `actions::coding_sessions`, with what `coding_agents` has for the agent, and everything else as quoted arguments. No agent gets MCP servers or its account's apps. Try a new one with a repository that names an MCP server, and see that it doesn't start.
+- What an agent said is outside content, and a session belongs to its person and nano. Whatever ends a nano's work ends its sessions too (`coding_sessions::stopped` and `stopped_all`).
+- What a card shows of a workplace is what a yes is for (`Reviewed::workplace`), and a session keeps the agent and the repository it began with.
 - Everything one turn does there carries the session's `mark`, and `halt` ends all of that, also what was only about to begin. So use that, never only the command.
-- `MAX_PER_MESSAGE` counts since the owner's last message, not for a chain, because each turn of a goal has a chain of its own. Otherwise a nano and Claude Code could keep each other going for good.
-- How a session went is only for its person. `coding_sessions::without` keeps it from others' models.
+- `MAX_PER_MESSAGE` counts since the owner's last message, not for a chain, because each turn of a goal has a chain of its own. Otherwise a nano and an agent could keep each other going for good.
+- How a session went is only for its person. `coding_sessions::without` keeps it from others' models, and finds it by its first words (`opening`), so those of an agent never change.
 
 ### The keychain
 
@@ -477,6 +480,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Code goes through `CodeText`, which gets the highlighter and the language only when they're needed. A new language is a line in `lib/highlighter.ts`. Code that waits for its owner's OK stays plain.
 - Something that opens beside a chat is a panel: add it to `resources/js/panels/index.ts`. A settings page goes in `lib/settings.ts`, in a group that has others, and is made of `Setting`s. `Settings/Meetings` is a small example.
 - React Doctor must report nothing. Never disable a rule, inline or in config. Fix the code.
+- Who may use something is always a `NanoChoice`, folded, with all nanos on for anything new.
 - Put logic in `lib/` with a `bun test` beside it.
 - Many people open Nanocrew on a plain http address, where browsers have no `crypto.subtle`, `randomUUID` or clipboard. Try anything new there too, not only on localhost. Going back after someone else logged in is kept apart by `encrypt_history` where browsers can encrypt, and by `lib/goingBack.ts` everywhere else.
 - `public/sw.js` caches nothing, so nobody sees an old version or someone else's things. It must work with pages of any version, because it takes over at once. Pages for people with only a link (`/p`) don't get it, nor the manifest.

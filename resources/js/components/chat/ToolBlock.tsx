@@ -68,6 +68,11 @@ const ICONS: Record<string, LucideIcon> = {
     start_coding: CodeXmlIcon,
     continue_coding: CodeXmlIcon,
     stop_coding: CodeXmlIcon,
+    list_code_workplaces: CodeXmlIcon,
+    find_repositories: CodeXmlIcon,
+    add_code_workplace: CodeXmlIcon,
+    change_code_workplace: CodeXmlIcon,
+    delete_code_workplace: CodeXmlIcon,
     give_files: PaperclipIcon,
     list_files: FolderIcon,
     read_file: FileTextIcon,
@@ -172,7 +177,7 @@ export default function ToolBlock(props: Props) {
     }
 
     if (offer) {
-        return <OfferCard nanoId={props.nanoId} offer={offer} services={props.services} />;
+        return <OfferCard offer={offer} services={props.services} />;
     }
 
     return page ? (

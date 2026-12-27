@@ -52,7 +52,7 @@ pub async fn answer(run: &Run, nano: &Nano, status: RunStatus, error: Option<&st
     let Some(answer) = answers::answer(run, nano, requests, status, error).await? else {
         return Ok(false);
     };
-    let text = written::answer(&answer, nano, &chat_address(run.chat()), MAX_CHARS);
+    let text = written::answer(&answer, &chat_address(run.chat()), MAX_CHARS);
 
     // They stopped it themselves...
     if text.is_empty() {

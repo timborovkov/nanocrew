@@ -1,11 +1,12 @@
-//! Reads public repositories on GitHub, without an account.
+//! Reads public repositories on GitHub without an account, and says which ones someone with a token has.
 
 use std::time::Duration;
 
 use futures_util::StreamExt;
+use futures_util::future::try_join_all;
 use laravel::http::client;
 use laravel::http::client::reqwest::Url;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::services::GitHub as Settings;
 use crate::services::addresses::Address;
@@ -14,6 +15,10 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// A list of every file in a large repository is a few megabytes.
 const MAX_LIST_BYTES: usize = 8_000_000;
+
+/// The most repositories that are listed for someone, those with the latest work first.
+const MAX_PAGES: usize = 10;
+const PER_PAGE: usize = 100;
 
 /// How many parts of a link can be the branch's name, because one can have a `/` in it.
 const MAX_BRANCH_PARTS: usize = 4;
@@ -27,6 +32,8 @@ pub enum Trouble {
     /// It has another name or owner now.
     Moved,
     TooBig,
+    /// It doesn't take the token.
+    Refused,
     Unreachable,
 }
 
@@ -38,6 +45,7 @@ impl Trouble {
             Self::Busy => "GitHub wants Nanocrew to slow down. Try again in an hour.",
             Self::Moved => "That repository has moved. Open it on GitHub and paste its new link.",
             Self::TooBig => "That repository is too big to look through.",
+            Self::Refused => "GitHub doesn’t take your token any more. Enter a new one in Settings, under Apps.",
             Self::Unreachable => "Nanocrew couldn’t reach GitHub. Try again.",
         }
     }
@@ -238,6 +246,38 @@ pub async fn read(repository: &str, revision: &str, path: &str, limit: usize) ->
     get(url, "*/*", limit).await
 }
 
+/// A repository that someone's token can see.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Repository {
+    #[serde(rename(deserialize = "full_name"))]
+    pub name: String,
+    pub private: bool,
+}
+
+/// The repositories a token can see, those with the latest work first.
+pub async fn repositories(token: &str) -> Result<Vec<Repository>, Trouble> {
+    let mut found = page_of_repositories(token, 1).await?;
+
+    // Most people have fewer, so nobody else waits for the rest...
+    if found.len() == PER_PAGE {
+        for page in try_join_all((2..=MAX_PAGES).map(|page| page_of_repositories(token, page))).await? {
+            found.extend(page);
+        }
+    }
+
+    found.retain(|repository| is_repository(&repository.name));
+
+    Ok(found)
+}
+
+async fn page_of_repositories(token: &str, page: usize) -> Result<Vec<Repository>, Trouble> {
+    let mut url = join(&settings().api, "user/repos")?;
+    url.set_query(Some(&format!("sort=pushed&per_page={PER_PAGE}&page={page}")));
+    let body = get_as(Some(token), url, "application/vnd.github+json", MAX_LIST_BYTES).await?;
+
+    serde_json::from_slice(&body).map_err(|_| Trouble::Unreachable)
+}
+
 fn settings() -> Settings {
     laravel::config().section::<Settings>().clone()
 }
@@ -259,22 +299,30 @@ fn join(base: &str, path: &str) -> Result<Url, Trouble> {
 }
 
 async fn get(url: Url, accept: &str, limit: usize) -> Result<Vec<u8>, Trouble> {
+    get_as(None, url, accept, limit).await
+}
+
+async fn get_as(token: Option<&str>, url: Url, accept: &str, limit: usize) -> Result<Vec<u8>, Trouble> {
     // Another address comes from whoever runs this install, who may use their own network...
     let is_usual = matches!(url.host_str(), Some("api.github.com" | "raw.githubusercontent.com"));
     let address = Address::parse_endpoint(url.as_str(), !is_usual).map_err(|_| Trouble::Unreachable)?;
     let (name, value) = address.guard();
 
     let sent = async {
-        let response = client::get(&address.url)
+        let mut request = client::get(&address.url)
             .header(name, value)
             .header("accept", accept)
-            .header("user-agent", "nanocrew")
-            .stream()
-            .await
-            .map_err(|_| Trouble::Unreachable)?;
+            .header("user-agent", "nanocrew");
+
+        if let Some(token) = token {
+            request = request.header("authorization", format!("Bearer {token}"));
+        }
+
+        let response = request.stream().await.map_err(|_| Trouble::Unreachable)?;
 
         match response.status().as_u16() {
             200 => {}
+            401 => return Err(Trouble::Refused),
             // Whoever has the old name next could put something else there, so its owner looks again...
             300..=399 => return Err(Trouble::Moved),
             403 | 429 => return Err(Trouble::Busy),

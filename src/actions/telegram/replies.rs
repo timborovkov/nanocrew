@@ -80,7 +80,7 @@ async fn send_offers(account: &TelegramAccount, nano: &Nano, apps: &[Offer]) -> 
 
     let lines: Vec<_> = apps
         .iter()
-        .map(|app| format!("Connect {}:\n{}", app.name(), connect_address(*app, nano)))
+        .map(|app| format!("Connect {}:\n{}", app.name(), connect_address(*app)))
         .collect();
     let text = Rich::plain(&lines.join("\n\n"));
 

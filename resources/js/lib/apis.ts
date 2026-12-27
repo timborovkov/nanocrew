@@ -19,14 +19,6 @@ export interface ApiPreview {
 /** Where a description comes from: an address, or text that was pasted. */
 export type Source = { place: string } | { text: string };
 
-/** The page for a new API. It's for the same nano as the page someone comes from. */
-export function newApi(url: string): string {
-    const nano = new URLSearchParams(url.split('?')[1]).get('nano');
-    const page = '/settings/connections/apis/new';
-
-    return nano ? `${page}?${new URLSearchParams({ nano })}` : page;
-}
-
 /** What nanos get from an API, and what they don't. */
 export function whatItOffers({ reads, changes, unusable, left_out }: ApiPreview): string[] {
     const only = (count: number, text: string) => (count > 0 ? [text] : []);
