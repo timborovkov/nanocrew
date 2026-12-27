@@ -275,17 +275,26 @@ A person's own shell on a computer, as `nano`. It says what it shows, and hears 
 
 Coding agents keep their sign-in in a file that every command of the same user can read. So they don't run on nanos' computers, where a page a nano read could have it send that file away. They run on one more computer for each person, without a nano (`models::CodingComputer`), and signing in once there is enough for all nanos.
 
-- Signing in is `claude auth login` in a terminal, over the same script as a nano's. Anthropic lets others host its program if everyone signs in themselves with Anthropic's own flow, and this way we never touch what's secret.
-- Claude Code is installed there with npm the first time, into the home folder, and not in our image. Nobody who doesn't want it has to download it.
-- `signed_in` is what it said when a terminal closed. Asking each time the page opens would keep the computer on.
+- What's different for each agent is in `actions::coding_agents`: how to get it, sign in, ask whether it's signed in, send it off and read what it said. A new one is a `CodingAgent` with its `Program` there, and its words in `lib/coding.ts`.
+- Signing in is the agent's own command in a terminal, over the same script as a nano's. Anthropic lets others host its program if everyone signs in themselves with Anthropic's own flow, and this way we never touch what's secret. The others sign in with a code for another device, because this computer has no browser.
+- An agent is installed there the first time, into the home folder, and not in our image. Nobody who doesn't want one has to download it.
+- `CodingComputer::agents` has those that said they're signed in when a terminal closed. Asking each time the page opens would keep the computer on.
+- Vibe has no command for that. Asked with no tokens to spend, it stops at that limit without asking a model, and only gets there with a key.
+- A check that takes longer than 30 seconds says nothing, since the computer may only be busy. The page then keeps what it knew, and a turn starts anyway.
 
-A nano never gets a command there. It picks a workplace by its name and writes a task, and `actions::coding_sessions` puts both into a fixed script as arguments. So what it can reach is what Claude Code does with the task.
+Someone's nano sets up code workplaces too (`workplaces::set_up`), because talking to it is easier than a form. A workplace says whether its nanos ask before each task, so a nano that could change one alone could also stop itself from being asked. That's why each change is a card, in every mode and whatever the rules say (`Reach::SetsUp`). The card also names what the nano left out, such as that all nanos may use it.
+
+The list of repositories comes from GitHub with the token of a connection (`github_access::repositories`), and only when someone opens the picker. A sign-in through Composio has no token that we or an agent could use, so it isn't in there.
+
+A nano never gets a command there. It picks a code workplace by its name and writes a task, and `actions::coding_sessions` puts both into a fixed script as arguments. So what it can reach is what the agent does with the task.
 
 - The work goes on after the nano's turn, like a command it waits for: it's saved in `coding_sessions`, the `follow-coding` tick looks for its end, and a `Trigger::Command` run tells the nano in the same chain. That's why it's only for a nano's own chat. Elsewhere someone expects the answer from the turn itself.
-- The script prints the session's ID and one word for how it went before anything Claude Code said. Only the first line like that counts, because the rest can be anyone's.
+- The script prints the session's ID and one word for how it went before anything the agent said. Only the first line like that counts, because the rest can be anyone's.
 - Every session has a git worktree and a branch, over one copy of the repository. A lock lets only one of them get or update that copy at a time.
-- Claude Code runs with `bypassPermissions`, because nobody can answer it. The computer of its own is what holds it. MCP servers and the apps of the Claude account are off, or a nano could reach them through it without any of our rules.
-- Cloud sessions can't be started from a script yet, only from Claude Code's own screen. So all work is on this computer.
+- Agents do everything without asking, because nobody can answer them. The computer of their own is what holds them. MCP servers and the apps of the account are off, or a nano could reach them through an agent without any of our rules.
+- Codex names its sessions itself. The script keeps that name beside the result, and the rest of Nanocrew only knows ours. If Codex was stopped before it said one, that session can't go on, or it would start over without the task.
+- OpenCode isn't one of them. It has free models that need no account, and could send someone's code to one they never picked.
+- Claude Code's cloud sessions can't be started from a script yet, only from its own screen. So all work is on this computer.
 
 ## What leaves an install about itself
 

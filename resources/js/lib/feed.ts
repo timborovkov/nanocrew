@@ -330,6 +330,8 @@ const LIVE_PROPS = [
     'takesReports',
     'logins',
     'coding',
+    'signed_in',
+    'workplaces',
     'telegramBot',
     'telegramAccount',
     'slackApp',

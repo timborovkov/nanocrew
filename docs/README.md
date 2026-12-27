@@ -33,7 +33,7 @@
 - [Connect other services](connections.md)
 - [Have them report what they worked on](work-history.md)
 - [Let them sign in to websites](keychain.md)
-- [Have Claude Code do the coding](coding.md)
+- [Have Claude Code, Codex or another agent do the coding](coding.md)
 - [Computers: more tools, internet, a browser and a desktop](computers.md)
 - [Where computers run: Docker, E2B or Daytona](places.md)
 - [Web search and reading pages](web-search.md)

@@ -1,3 +1,4 @@
+import type { CodingAgent } from '@/lib/coding';
 import type { ScreenKind } from '@/lib/screen';
 import type { Setup } from '@/lib/setup';
 
@@ -283,8 +284,13 @@ export interface Question {
     nano?: NanoChange | null;
     /** The login it signs in with. When it asks for one, only its site. */
     login?: { site: string; username: string } | null;
-    /** Where it has Claude Code work. */
-    workplace?: { repository: string; branch: string | null; session: string | null } | null;
+    /** Where it has a coding agent work. */
+    workplace?: {
+        agent: CodingAgent;
+        repository: string;
+        branch: string | null;
+        session: string | null;
+    } | null;
     /** Its owner's other logins for the site it wants one for. */
     other_logins?: OtherLogin[];
     /** Whether it can't go ahead, whatever the answer is, because its tool changed or is gone. */
@@ -801,12 +807,13 @@ export interface Chat {
     commands: AwaitedCommand[];
 }
 
-/** A command on its computer that a nano ended its turn for, or something Claude Code does for it. */
+/** A command on its computer that a nano ended its turn for, or something a coding agent does for it. */
 export interface AwaitedCommand {
     key: string;
     what: string;
-    /** Where Claude Code works on it. */
+    /** Where a coding agent works on it. */
     workplace: string | null;
+    agent: CodingAgent | null;
 }
 
 export interface Group {

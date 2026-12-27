@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::ai::summary::Summary;
 
-use super::{GithubEvent, Nano, OnBehalf, Reply, User};
+use super::{CodingAgent, GithubEvent, Nano, OnBehalf, Reply, User};
 
 /// One piece of work for a nano, from the message that asked for it to the final reply.
 use crate::services::approvals::Declared;
@@ -358,14 +358,17 @@ pub struct Reviewed {
     /// What it would do to another nano.
     #[serde(default)]
     pub nano: Option<NanoChange>,
-    /// Where it would have Claude Code work.
+    /// Where it would have a coding agent work.
     #[serde(default)]
     pub workplace: Option<AskedWorkplace>,
 }
 
-/// Where Claude Code would work, as its owner saw it.
+/// Where a coding agent would work, as its owner saw it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskedWorkplace {
+    /// Cards from before there were others have none, and mean Claude Code.
+    #[serde(default)]
+    pub agent: CodingAgent,
     pub repository: String,
     pub branch: Option<String>,
     /// What the nano called the session, for one it goes on in.

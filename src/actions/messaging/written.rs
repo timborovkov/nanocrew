@@ -20,7 +20,7 @@ pub async fn ask_in_app(run: &Run, nano: &Nano) -> laravel::Result<String> {
 }
 
 /// An answer in Markdown, with a link to whatever can't be shown outside the app.
-pub fn answer(answer: &Answer, nano: &Nano, chat: &str, max_chars: usize) -> String {
+pub fn answer(answer: &Answer, chat: &str, max_chars: usize) -> String {
     let mut parts: Vec<String> = answer.said.iter().map(|said| said.content.trim().to_owned()).collect();
     let said = parts.join("\n\n");
 
@@ -53,7 +53,7 @@ pub fn answer(answer: &Answer, nano: &Nano, chat: &str, max_chars: usize) -> Str
             .made
             .apps
             .iter()
-            .map(|app| format!("Connect {}:\n{}", app.name(), link(&connect_address(*app, nano)))),
+            .map(|app| format!("Connect {}:\n{}", app.name(), link(&connect_address(*app)))),
     );
     parts.extend(answer.error.as_deref().map(escaped));
 

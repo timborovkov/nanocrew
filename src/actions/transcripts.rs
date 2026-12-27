@@ -389,10 +389,10 @@ pub struct Transcript {
 
 static DRAFT_VERSION: AtomicU64 = AtomicU64::new(1);
 
-/// A skill is its owner's, so its steps are too, and so is a login. Only whoever was offered an app can connect it, and the
+/// A skill is its owner's, so its steps are too, and so are a login and a code workplace. Only whoever was offered an app can connect it, and the
 /// answer to that may say what they have connected. The steps of a subagent are for its person. What's read again
 /// may be from any of these, or from a connected tool. What's found in a chat says who their owner is.
-const PERSONAL_TOOLS: [&str; 23] = [
+const PERSONAL_TOOLS: [&str; 28] = [
     "read_result",
     "search_chat",
     "read_chat",
@@ -414,6 +414,11 @@ const PERSONAL_TOOLS: [&str; 23] = [
     "start_coding",
     "continue_coding",
     "stop_coding",
+    "list_code_workplaces",
+    "find_repositories",
+    "add_code_workplace",
+    "change_code_workplace",
+    "delete_code_workplace",
     "request_login",
     "report_work",
 ];
