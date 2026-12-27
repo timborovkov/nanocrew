@@ -27,8 +27,18 @@ Also new:
 - Browse what Composio can connect. If you use it, nanos can offer you those apps too.
 - Put your pins in order. Below them, whatever you used last is on top.
 - Deploy on Railway with a button.
-- Long chats, the board and the settings respond much faster, and the app keeps still on a phone.
-- In a shared space, only its person can read what was said on a call or in a meeting.
+- Long chats, the board and the settings respond much faster.
+
+Fixed:
+
+- **In a shared space, everyone could read what was said on your calls and in your meetings.** Now only you can, and others only see that it's over and what the nano wrote about it. Copies from before are still on the nano's computer. If you want them gone, ask it to delete them from its `uploads` folder.
+- A nano could stop without a word when a model's answer came back empty or broke off. Now it tries again.
+- With most providers, a very long chat could fail because summing it up was cut off after 30 seconds.
+- Long answers from Anthropic's models were cut off.
+- A spending limit could take effect too late while the list of prices was slow to load.
+- Builds and type checks of ordinary projects ran out of memory on a nano's computer. It now gets up to 4 GB instead of 2 GB.
+- On a phone, the page slid around, the keyboard could cover the bar on top, and long names pushed the buttons of a dialog off the screen.
+- The message box could cover the buttons under the last message.
 
 New things that can leave your server, and how to turn them off:
 
