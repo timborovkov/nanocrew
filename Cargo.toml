@@ -72,6 +72,14 @@ serde-saphyr = { version = "=3.2.0", default-features = false, features = ["dese
 # Only for how Twilio signs its calls.
 sha1 = "=0.11.0"
 sha2 = "=0.11.3"
+# Encrypts what goes to and from people's own computers. Keep it at the version link/ uses.
+snow = { version = "=0.10.3", default-features = false, features = [
+    "std",
+    "use-chacha20poly1305",
+    "use-curve25519",
+    "use-getrandom",
+    "use-sha2",
+] }
 # rmcp's own stream type, which limiting a whole stream needs by name. Keep it at the version rmcp uses.
 sse-stream = "=0.2.6"
 subtle = "=2.6.1"

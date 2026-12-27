@@ -768,6 +768,60 @@ async fn only_an_install_that_has_a_coding_computer_keeps_it() -> laravel::Resul
     Ok(())
 }
 
+/// Someone could have disconnected it since, and a copy of an install must never get into it.
+#[tokio::test]
+async fn only_an_install_that_has_someones_computer_keeps_it() -> laravel::Result<()> {
+    let install = Install::new().await?;
+    let nano = fill(&install).await?;
+    install
+        .change("INSERT INTO own_computer_keys (public_key, encrypted_private_key) VALUES ('ours', 'secret')")
+        .await?;
+    install
+        .change(
+            "INSERT INTO own_computers (user_id, name, public_key, system, runs_as, version)
+             SELECT users.id, keys.name, keys.name, 'Linux', 'ada', '0.1.0'
+             FROM (SELECT id FROM users LIMIT 1) AS users, (SELECT 'kept' AS name UNION SELECT 'gone') AS keys",
+        )
+        .await?;
+    install
+        .change(
+            "INSERT INTO own_computer_codes (user_id, code, encrypted_secret, expires_at)
+             SELECT id, 'code', 'secret', '2099-01-01 00:00:00' FROM users LIMIT 1",
+        )
+        .await?;
+    install.write_down(&[(&nano.sandbox, "local")]).await?;
+    install
+        .app
+        .command("backup --without-workspaces")
+        .await
+        .assert_successful();
+    let backup = install.only_backup().to_string_lossy().into_owned();
+    install.change("DELETE FROM own_computers WHERE name = 'gone'").await?;
+    let copy = Install::new().await?;
+
+    for (install, options, kept) in [
+        (&install, vec!["--replace", "--without-workspaces"], 1),
+        (&copy, vec!["--without-workspaces"], 0),
+    ] {
+        install
+            .app
+            .command_args([vec!["restore", &backup], options].concat())
+            .await
+            .assert_successful();
+        let database = install.database().await?;
+        let names = db::query!(database, "SELECT COUNT(*) FROM own_computers WHERE name = 'kept'");
+        assert_eq!(names.scalar::<i64>().await?, Some(kept));
+        let all = db::query!(database, "SELECT COUNT(*) FROM own_computers");
+        assert_eq!(all.scalar::<i64>().await?, Some(kept));
+        let keys = db::query!(database, "SELECT COUNT(*) FROM own_computer_keys");
+        assert_eq!(keys.scalar::<i64>().await?, Some(kept));
+        let codes = db::query!(database, "SELECT COUNT(*) FROM own_computer_codes");
+        assert_eq!(codes.scalar::<i64>().await?, Some(0));
+    }
+
+    Ok(())
+}
+
 #[tokio::test]
 async fn files_are_only_packed_where_nanos_have_them() -> laravel::Result<()> {
     let install = Install::new().await?;

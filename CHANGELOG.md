@@ -15,6 +15,7 @@ New:
 - **Answer with a click.** When a nano needs you to choose, it can ask with two to four options, in its own chat or in a group. Click one or write your own answer. In Telegram and other chat apps, the options come as a list.
 - **Let it pay, one yes at a time.** Save a payment card in your keychain, and a nano can pay at some shops with its browser. You say yes to every payment and it never sees the number. Where that doesn't work, you pay in its browser yourself.
 - **Have pictures made.** Pick a picture model in Settings, under Models, and your nanos can make pictures and change ones you send. It works with OpenRouter, OpenAI, Google Gemini, xAI or your own server, and is off until you pick one. Each picture counts towards your spending limit, one request gets 10 at most, and a failed one is never tried again by itself.
+- **Let it work on your own computer.** Connect your Mac or Linux computer in Settings, under My computers, and the nanos you pick can run commands there. You see each command and say yes first, unless you turn that off. The program connects out only, and one command there stops everything.
 
 Changed:
 

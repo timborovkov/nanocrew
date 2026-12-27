@@ -1671,6 +1671,7 @@ perl /tmp/pages.pl >/dev/null 2>&1 &"#;
         logins: Default::default(),
         payments: app::services::approvals::Payments::default(),
         workplaces: Default::default(),
+        computers: Default::default(),
         awaits_takeover: false,
         offline: false,
     };

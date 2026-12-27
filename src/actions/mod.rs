@@ -63,6 +63,8 @@ pub mod nano_files;
 pub mod nanos;
 pub mod notices;
 pub mod opened_files;
+pub mod own_commands;
+pub mod own_computers;
 pub mod page_links;
 pub mod page_lists;
 pub mod pages;

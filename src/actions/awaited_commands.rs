@@ -123,6 +123,8 @@ pub struct Shown {
     /// Where a coding agent works on it, if that's what it is. See `CodingSession`.
     pub workplace: Option<String>,
     pub agent: Option<CodingAgent>,
+    /// The computer of its owner's own that it runs on, if that's what it is. See `OwnCommand`.
+    pub computer: Option<String>,
 }
 
 pub async fn shown(nano: &Nano, viewer: Person) -> laravel::Result<Vec<Shown>> {
@@ -135,6 +137,7 @@ pub async fn shown(nano: &Nano, viewer: Person) -> laravel::Result<Vec<Shown>> {
             what,
             workplace: None,
             agent: None,
+            computer: None,
         })
         .collect())
 }

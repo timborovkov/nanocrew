@@ -132,6 +132,14 @@ pub async fn describe(run: &Run, nano: &Nano, asked: &[Question]) -> laravel::Re
             ))));
         }
 
+        if let Some(computer) = &question.computer {
+            parts.push(words("\n"));
+            parts.push(Part::Block(reveal(&format!(
+                "{}, as {}",
+                computer.name, computer.runs_as
+            ))));
+        }
+
         if let Some(entry) = &question.entry {
             let place = if entry.shared { "Shared memory" } else { "Its memory" };
             parts.push(words(format!("\n{place} says now:\n")));
@@ -301,6 +309,9 @@ pub fn name(question: &Question) -> String {
         "start_coding" => "Have a coding agent do this",
         "continue_coding" => "Have a coding agent go on",
         "stop_coding" => "Stop a coding agent",
+        "run_on_computer" => "Run a command on your computer",
+        "check_on_computer" => "Look at a command on your computer",
+        "stop_on_computer" => "End a command on your computer",
         "list_code_workplaces" => "Look at your code workplaces",
         "find_repositories" => "Look up your repositories on GitHub",
         // What it's like if the inputs say nothing else...

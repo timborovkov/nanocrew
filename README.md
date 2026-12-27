@@ -38,6 +38,7 @@ They also:
 - run commands, and make files such as spreadsheets and slides
 - work on code in [your GitHub repositories](docs/computers.md#github-gitlab-and-other-tools), once their computers have internet access
 - hand coding to [Claude Code, Codex, Grok Build or Mistral Vibe](docs/coding.md), on your own plan
+- run commands on [your own Mac or Linux computer](docs/computers.md#your-own-computer), if you connect it and say yes
 - [record and edit videos](docs/computers.md#videos), such as a demo of what they built
 - remember what matters, so you don't explain it twice
 - work by themselves, on a schedule or when another app calls

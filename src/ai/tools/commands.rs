@@ -124,7 +124,7 @@ pub(crate) async fn check_command(
 }
 
 /// Returns once there's a message that would join this work.
-async fn someone_writes(agent: &NanoAgent) {
+pub(super) async fn someone_writes(agent: &NanoAgent) {
     let Some(steering) = &agent.steering else {
         return std::future::pending().await;
     };
