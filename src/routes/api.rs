@@ -6,7 +6,7 @@ use crate::actions::phone_calls::ANSWERED_ROUTE;
 use crate::actions::telegram::bots;
 use crate::actions::{call_settings, incoming_calls as calls};
 use crate::http::handlers::{
-    github_deliveries, incoming_calls, phone_calls, teams, telegram, telnyx, webhooks, whatsapp,
+    github_deliveries, incoming_calls, own_computer_lines, phone_calls, teams, telegram, telnyx, webhooks, whatsapp,
 };
 
 pub fn routes(route: &mut Router) {
@@ -17,6 +17,7 @@ pub fn routes(route: &mut Router) {
         .middleware(LimitUploads::bytes(telegram::MAX_BODY_BYTES));
 
     route.get(call_settings::LINE, phone_calls::line);
+    route.get(own_computer_lines::ROUTE, own_computer_lines::show);
     route
         .post(calls::ROUTE, incoming_calls::store)
         .middleware(LimitBody::bytes(incoming_calls::MAX_BODY_BYTES))

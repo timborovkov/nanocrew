@@ -367,6 +367,9 @@ pub struct Reviewed {
     /// Where it would have a coding agent work.
     #[serde(default)]
     pub workplace: Option<AskedWorkplace>,
+    /// The computer of its owner's own that it would run a command on.
+    #[serde(default)]
+    pub computer: Option<AskedComputer>,
     /// The texts its owner wrote in place of the nano's, by the argument each is in. See `edited_calls`.
     #[serde(default)]
     pub edited: BTreeMap<String, String>,
@@ -404,6 +407,15 @@ pub struct AskedWorkplace {
     pub branch: Option<String>,
     /// What the nano called the session, for one it goes on in.
     pub session: Option<String>,
+}
+
+/// A computer of someone's own, as they saw it. A yes to a command is only for the one with this key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskedComputer {
+    pub name: String,
+    pub system: String,
+    pub runs_as: String,
+    pub key: String,
 }
 
 /// What a call would do to another nano, as it's shown to whoever says yes to it.

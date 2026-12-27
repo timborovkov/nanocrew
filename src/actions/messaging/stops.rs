@@ -1,5 +1,5 @@
 use crate::actions::delegation::Aftermath;
-use crate::actions::{awaited_commands, coding_sessions, delegation, goals, message_queue, runs};
+use crate::actions::{awaited_commands, coding_sessions, delegation, goals, message_queue, own_commands, runs};
 use crate::models::{ChatId, Nano, Person, RunStatus, Trigger};
 use crate::services::hidden::reveal;
 
@@ -27,6 +27,7 @@ pub async fn stop(nano: &Nano, person: Person, is_dropped: bool) -> laravel::Res
     let is_stopped = is_stopped || goals::is_active(nano, person).await?;
     let is_stopped = is_stopped || awaited_commands::has_any(nano, person).await?;
     let is_stopped = is_stopped || coding_sessions::has_any(nano, person).await?;
+    let is_stopped = is_stopped || own_commands::has_any(nano, person).await?;
     let aftermath = Box::pin(runs::record_stop(nano, person, None)).await?;
     let still_waits = runs::unfinished(vec![nano.id])
         .await?

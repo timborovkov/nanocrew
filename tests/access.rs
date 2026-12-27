@@ -9,11 +9,11 @@ use app::ai::nano_agent::NanoAgent;
 use app::models::{
     ApprovalRule, Block, CallStatus, Can, ChatAccount, ChatApp, ChatKind, Choice, CodingWorkplace, Effect, FieldKind,
     Goal, GroupMessage, IncomingMail, MailAccount, McpServer, Meeting, MeetingService, MeetingStatus, Memory,
-    ModelConnection, Nano, NanoPicture, Page, PagePicture, PageRevision, Passkey, Pause, PaymentCard, PhoneCall,
-    Platform, Provider, PushSubscription, Question, QueuedMessage, Recording, RecordsPart, RecordsView, RegisteredApp,
-    Routine, RuleKind, Run, SavedLogin, Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount,
-    SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus, TelegramAccount, Tidying, Trigger, Upload, User,
-    WaitingMail,
+    ModelConnection, Nano, NanoPicture, OwnComputer, Page, PagePicture, PageRevision, Passkey, Pause, PaymentCard,
+    PhoneCall, Platform, Provider, PushSubscription, Question, QueuedMessage, Recording, RecordsPart, RecordsView,
+    RegisteredApp, Routine, RuleKind, Run, SavedLogin, Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember,
+    SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus, TelegramAccount, Tidying, Trigger, Upload,
+    User, WaitingMail,
 };
 use app::services::calls::talk::Line;
 use app::services::sandbox::{Sandbox, ScreenOf};
@@ -63,6 +63,8 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /invite/account", Anyone),
     ("GET /feed", Anyone),
     ("GET /api/calls/line", Anyone),
+    // Whoever opens it shows who they are on the line itself...
+    ("GET /api/own-computers/line", Anyone),
     ("POST /api/calls/incoming", Anyone),
     ("POST /api/calls/incoming/code", Anyone),
     ("POST /api/calls/answered", Anyone),
@@ -193,6 +195,10 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /settings/memory", SignedIn),
     ("GET /settings/space", SignedIn),
     // It's always the caller's own...
+    ("GET /settings/my-computers", SignedIn),
+    ("POST /settings/my-computers/codes", SignedIn),
+    ("PUT /settings/my-computers/{own_computer}", Theirs),
+    ("DELETE /settings/my-computers/{own_computer}", Theirs),
     ("GET /settings/coding", SignedIn),
     ("DELETE /settings/coding", SignedIn),
     ("GET /settings/coding/terminal", SignedIn),
@@ -734,6 +740,17 @@ impl World {
             asks: true,
         })
         .await?;
+        let own_computer = create!(OwnComputer {
+            user_id: holder.id,
+            name: "Private computer",
+            public_key: format!("key-{}", holder.id),
+            system: "macOS",
+            runs_as: "holder",
+            version: "0.1.0",
+            asks: true,
+            all_nanos: true,
+        })
+        .await?;
         let rule = create!(ApprovalRule {
             user_id: holder.id,
             kind: RuleKind::Tool,
@@ -873,6 +890,7 @@ impl World {
                 ("{saved_login}", saved_login.id),
                 ("{payment_card}", payment_card.id),
                 ("{coding_workplace}", workplace.id),
+                ("{own_computer}", own_computer.id),
                 ("{approval_rule}", rule.id),
                 ("{registered_app}", registered.id),
                 ("{push_subscription}", device.id),
@@ -1096,6 +1114,7 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
                 "Private username",
                 "Private card",
                 "Private workplace",
+                "Private computer",
                 "private-site.test",
                 "sk-ant",
                 "\"1234\"",
@@ -1113,6 +1132,7 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
         ("GET /settings/keychain", "Private username"),
         ("GET /settings/keychain", "Private card"),
         ("GET /settings/coding", "Private workplace"),
+        ("GET /settings/my-computers", "Private computer"),
         ("GET /settings/models", "\"1234\""),
         ("GET /settings/general", "Private laptop"),
         ("GET /settings/login", "Private key ring"),

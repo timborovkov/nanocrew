@@ -503,6 +503,7 @@ pub async fn restore(
         &new_names,
         &leftovers,
         &computers,
+        &own.own_computers,
         options.pause_routines,
     )
     .await?;
@@ -1292,6 +1293,7 @@ async fn adjust(
     new_names: &BTreeMap<String, String>,
     leftovers: &BTreeSet<String>,
     computers: &BTreeSet<(String, String)>,
+    own_computers: &BTreeSet<String>,
     pause_routines: bool,
 ) -> laravel::Result<()> {
     for (old, new) in new_names {
@@ -1320,6 +1322,29 @@ async fn adjust(
                     .delete()
                     .await?;
             }
+        }
+    }
+
+    // Someone may have disconnected one since, and a copy of this install must never get into it...
+    if has_table(database, "own_computers").await? {
+        for key in names(database, OWN_COMPUTERS).await? {
+            if !own_computers.contains(&key) {
+                db::query!(
+                    database,
+                    "DELETE FROM own_computers WHERE public_key || ' ' || (SELECT public_key FROM own_computer_keys LIMIT 1) = {key}"
+                )
+                .delete()
+                .await?;
+            }
+        }
+
+        for left in [
+            "DELETE FROM own_computer_codes",
+            "DELETE FROM own_commands WHERE own_computer_id NOT IN (SELECT id FROM own_computers)",
+            "DELETE FROM nano_own_computer WHERE own_computer_id NOT IN (SELECT id FROM own_computers)",
+            "DELETE FROM own_computer_keys WHERE NOT EXISTS (SELECT 1 FROM own_computers)",
+        ] {
+            database.query(left).delete().await?;
         }
     }
 
@@ -1395,6 +1420,10 @@ async fn adjust(
     Ok(())
 }
 
+/// People's own computers, each by its key and by the one this install proves itself to it with.
+const OWN_COMPUTERS: &str =
+    "SELECT own_computers.public_key || ' ' || own_computer_keys.public_key FROM own_computers, own_computer_keys";
+
 /// What an install's database says it has besides the database.
 #[derive(Default)]
 struct Contents {
@@ -1405,6 +1434,8 @@ struct Contents {
     computers: BTreeSet<(String, String)>,
     /// Those on this machine, each with which one it is. After a reset it's another one.
     made_here: BTreeMap<String, String>,
+    /// See `OWN_COMPUTERS`.
+    own_computers: BTreeSet<String>,
     /// Whether the database says where they are. Before it did, the server's configuration decided.
     knows_places: bool,
     /// The place the owner chose.
@@ -1517,6 +1548,9 @@ impl Contents {
                     contents.accounts.insert(place, account);
                 }
             }
+        }
+        if has("own_computers") {
+            contents.own_computers.extend(names(database, OWN_COMPUTERS).await?);
         }
         if has("uploads") {
             contents

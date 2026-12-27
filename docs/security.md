@@ -90,6 +90,20 @@ If a nano uses the desktop, its model's provider gets a picture of all of it eac
 - Tailscale's servers see the names and addresses of the devices, as for your others. The connection between them is encrypted from end to end. Nanocrew sends Tailscale no logs.
 - To end it from anywhere, remove the device in Tailscale. That works at once, also when Nanocrew is off.
 
+## Your own computer
+
+[Commands on your own computer](computers.md#your-own-computer) are the most powerful thing you can give a nano. Nothing separates them from the rest of your files.
+
+- What runs there can do all that your user can: read your files and keys, send them somewhere, delete things, and change `nanocrew-link` itself. Your yes is the protection. If you say yes to a script, you say yes to everything in it.
+- With "Ask me before each command" off, the checking model decides. It's told that these are your real files, and to ask you about anything you didn't ask for. It can be wrong, and a page or a file the nano read may try to talk it round.
+- Whoever takes over the Nanocrew server can run anything there as you, and nothing on the computer can prevent that. The same goes for whoever has your login: they can say yes to cards. `nanocrew-link stop` works without the server.
+- What a command prints goes to your model's provider, and only you see it in the chat. What the nano writes in its answer is for everyone in the space.
+- The connection is encrypted with keys that only the two sides have, also over `http`. The weak moment is before: whoever listens while you load the page with the code can take it, or your login. The database only has the public half of the computer's key, so a copy of it can't pretend to be your computer.
+- A second program that connects with the same key ends the first, and Settings says so. If that wasn't you, disconnect the computer.
+- A command that detaches itself from what started it can go on after Stop.
+- Logging out ends a code you haven't used. A connected computer stays connected, because it can't read anything in Nanocrew.
+- The program sends nothing to anyone but your Nanocrew.
+
 ## Skills and connected services
 
 - A skill from GitHub is a stranger's text that your nanos will follow, so read it and its files before you add it. It stays at the commit you saw until you update it. Its scripts run as ordinary commands, with the same questions as any other, but on Never ask nothing stops them.

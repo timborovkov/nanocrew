@@ -373,6 +373,19 @@ A nano never gets a command there. It picks a code workplace by its name and wri
 - OpenCode isn't one of them. It has free models that need no account, and could send someone's code to one they never picked.
 - Claude Code's cloud sessions can't be started from a script yet, only from its own screen. So all work is on this computer.
 
+### People's own computers
+
+A nano can run commands on a computer of its owner's own. `nanocrew-link`, in `link/`, runs there as that person. It's a package of its own, so the server's tests don't build it, and it shares one file with the server: `link/src/protocol.rs`. The [design](own-computers-design.md) says why it's made like this, and what may come next.
+
+- The computer opens a WebSocket to `/api/own-computers/line`, because most can't be reached from outside. Anyone can open one, so `own_computers::carry` says nothing before the other side has shown a code or that it knows our key, and does nothing before it has shown its own.
+- What goes over it is encrypted by Noise, from the `snow` crate. A code is an ID and a secret. Both sides mix the secret into the first meeting (`XXpsk0`), so a wrong one ends it, and each learns the other's key there. Later they meet with those keys (`IK`).
+- A command is an `OwnCommand`, with a number that's saved here before it's sent, and there before it starts. It's sent once. After a break the server only asks what became of a number (`left_open`), and a number that was answered never starts later. If nobody knows how one ended, the nano hears exactly that.
+- `services::own_computers::Lines` has the open lines in memory. That works because only one server uses a database.
+- Stop is saved in the transaction that ends the work (`stopping`), and sent after it. If the computer is off, that's the first thing it hears when it's back. By then it has ended everything itself, because it does so after two minutes alone.
+- Waiting for a command is the tool's own work, so nothing wakes a nano later. A command that goes on after its turn is seen with `check_on_computer`.
+- Whether it asks is up to the computer (`OwnComputer::asks`), and work that came from outside always asks (`own_commands::came_from_outside`). It isn't enough that outside content is in sight: that would be almost always, since what a computer prints is outside content too.
+- A yes is for the computer that was on the card, by its key (`AskedComputer`). `run_on_computer` compares it once more right before it sends.
+
 ## Pull requests
 
 Work on code ends in a pull request, or its owner never sees it. So every nano is told to open one and show it with `show_pull_request`, and a coding agent to push its branch and open one (`ABOUT` in `actions::coding_sessions`). Models forget, so `actions::pull_requests` also looks by itself: `made_in` asks GitHub for one from the branch of a session that ended, and `notice` reads the result of a command or a connected tool that opens or pushes. For a command in the background, that's the result that says how it ended (`notice_later` when the nano is woken for it). A link that's only mentioned gets no card.

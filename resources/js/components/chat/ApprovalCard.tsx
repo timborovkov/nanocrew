@@ -172,12 +172,17 @@ function Answers({ asked, nothingLeft, offer, covers, sending, answer, edits }: 
 
 /** What the calls are about, where their inputs don't say it. */
 function About({ asked }: { asked: Question[] }) {
-    return asked.map(({ id, request, login, workplace }) => (
+    return asked.map(({ id, request, login, workplace, computer }) => (
         <Fragment key={id}>
             {request && <p className="font-mono text-label break-all text-foreground">{request}</p>}
             {login && <p className="wrap-anywhere text-foreground">{loginName(login)}</p>}
             {workplace && (
                 <p className="wrap-anywhere text-foreground">{reveal(startsFrom(workplace))}</p>
+            )}
+            {computer && (
+                <p className="wrap-anywhere text-foreground">
+                    {reveal(`${computer.name}, ${computer.system}, as ${computer.runs_as}`)}
+                </p>
             )}
         </Fragment>
     ));
@@ -192,6 +197,12 @@ function Gone({ asked, name }: { asked: Question[]; name: string }) {
             {gone.has('sign_in') && <p>This login is gone, or {name} may not use it any more.</p>}
             {(gone.has('start_coding') || gone.has('continue_coding')) && (
                 <p>This code workplace changed since {name} asked, or is gone.</p>
+            )}
+            {gone.has('run_on_computer') && (
+                <p>
+                    This computer was changed or disconnected since {name} asked, or {name} may not
+                    use it any more.
+                </p>
             )}
         </>
     );
