@@ -115,6 +115,7 @@ function Chats({ path }: { path: string }) {
     const { list, dragged, grab, lineAt } = useListDrag<HTMLUListElement>((path, after) =>
         movePin(path, after, setProblem),
     );
+    const ground = useGlider(list);
     const clear = () => setQuery('');
 
     function press(event: KeyboardEvent) {
@@ -163,7 +164,11 @@ function Chats({ path }: { path: string }) {
                 ref={list}
                 className="relative isolate min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-2"
             >
-                <Glider list={list} path={path} />
+                <li
+                    ref={ground}
+                    role="presentation"
+                    className="glider absolute inset-x-2 top-0 -z-10 rounded-xl bg-sidebar-accent opacity-0"
+                />
                 {found.chats.map((chat, index) => (
                     <li
                         key={chat.path}
@@ -311,8 +316,11 @@ function PinButton({ chat, pinned, onProblem }: PinButtonProps) {
     );
 }
 
-/** The ground under the row that's open. It glides to the next one, so the eye can follow. */
-function Glider({ list, path }: { list: RefObject<HTMLUListElement | null>; path: string }) {
+/**
+ * The ground under the row that's open. It glides to the next one, so the eye can follow. Only what
+ * draws the rows can use it: a component of its own isn't drawn again when they just change places.
+ */
+function useGlider(list: RefObject<HTMLUListElement | null>): RefObject<HTMLLIElement | null> {
     const ground = useRef<HTMLLIElement>(null);
 
     function place() {
@@ -341,7 +349,7 @@ function Glider({ list, path }: { list: RefObject<HTMLUListElement | null>; path
         }
     }
 
-    // On every render, because a new nano or a longer name can move the rows too...
+    // On every render, because a message or a new nano can move the rows too...
     useLayoutEffect(place);
 
     // A window that gets wider shows a list that was hidden...
@@ -358,14 +366,7 @@ function Glider({ list, path }: { list: RefObject<HTMLUListElement | null>; path
         return () => observer.disconnect();
     }, [list]);
 
-    return (
-        <li
-            ref={ground}
-            role="presentation"
-            data-path={path}
-            className="glider absolute inset-x-2 top-0 -z-10 rounded-xl bg-sidebar-accent opacity-0"
-        />
-    );
+    return ground;
 }
 
 /** The nanos set aside, folded away until someone looks for one. */
