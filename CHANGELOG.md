@@ -23,7 +23,7 @@ Also new:
 - Choose how much your nanos think, for all of them or for one.
 - Quote part of a message, and answer several at once, in groups too.
 - Files open beside the chat, and artifacts can hold pictures and use well-known libraries.
-- Open a terminal on a nano's computer, and watch each subagent on a desktop of its own.
+- Open a nano's screen over the whole window, use a terminal on its computer, and watch each subagent on a desktop of its own.
 - Browse what Composio can connect. If you use it, nanos can offer you those apps too.
 - Put your pins in order. Below them, whatever you used last is on top.
 - Deploy on Railway with a button.
