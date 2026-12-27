@@ -1,49 +1,56 @@
 /**
- * Makes every logo and icon file from the three drawings in `source/`. Run it with `bun run brand`.
+ * Makes every logo and icon file from the four drawings in `source/`. Run it with `bun run brand`.
  */
 import { Resvg } from '@resvg/resvg-js';
 
 // The same as the app's text, light and dark.
 const INK = '#15171a';
 const PAPER = '#f1f2f4';
+// The light in the doorway.
+const LIGHT = '#ffc72e';
 
 const here = import.meta.dir;
 const icons = `${here}/../../public/icons`;
 
-const [mark, word, tagline] = await Promise.all(['mark', 'word', 'tagline'].map(outlineOf));
+const [mark, word, tagline, light] = await Promise.all(
+    ['mark', 'word', 'tagline', 'light'].map(outlineOf),
+);
+// The big n, and the small one in its doorway.
+const [big, small] = mark?.split(/(?<=z)(?=M)/) ?? [];
 
-/** The colour of the mark and of the word, by what the file's name ends in. */
-const versions: Record<string, [mark: string, word: string]> = {
-    '': [INK, INK],
-    '-on-dark': [PAPER, PAPER],
-    '-black': ['#000', '#000'],
-    '-white': ['#fff', '#fff'],
+/** How the mark is drawn, and the colour of the word, by what the file's name ends in. */
+const versions: Record<string, [mark: (transform?: string) => string, word: string]> = {
+    '': [byDay, INK],
+    '-on-dark': [atNight, PAPER],
+    '-black': [(transform) => path(mark, '#000', transform), '#000'],
+    '-white': [(transform) => path(mark, '#fff', transform), '#fff'],
 };
 
 await Promise.all(
-    Object.entries(versions).flatMap(([suffix, [markColor, wordColor]]) => [
-        save(`mark${suffix}`, '0 0 160 160', path(mark, markColor)),
-        save(`wordmark${suffix}`, '0 -2 617 104', path(word, wordColor)),
-        save(
-            `logo${suffix}`,
-            '0 0 822 160',
-            path(mark, markColor) + path(word, wordColor, 'translate(205 30)'),
-        ),
+    Object.entries(versions).flatMap(([suffix, [draw, wordColor]]) => [
+        save(`mark${suffix}`, '0 0 160 160', draw()),
+        save(`logo${suffix}`, '0 0 822 160', draw() + path(word, wordColor, 'translate(205 30)')),
         save(
             `logo-stacked${suffix}`,
             '0 0 617 402',
-            path(mark, markColor, 'translate(188.5) scale(1.5)') +
-                path(word, wordColor, 'translate(0 300)'),
+            draw('translate(188.5) scale(1.5)') + path(word, wordColor, 'translate(0 300)'),
         ),
     ]),
+);
+
+await Promise.all(
+    Object.entries(versions).map(([suffix, [, wordColor]]) =>
+        save(`wordmark${suffix}`, '0 -2 617 104', path(word, wordColor)),
+    ),
 );
 
 // The app draws it inline, so it has the right colour from the first paint...
 await Bun.write(
     `${here}/../js/lib/logo.ts`,
-    `// Made by resources/brand/build.ts.\nexport const MARK =\n    '${mark}';\nexport const WORD =\n    '${word}';\n`,
+    `// Made by resources/brand/build.ts.\nexport const MARK =\n    '${mark}';\nexport const WORD =\n    '${word}';\nexport const LIGHT = '${light}';\n`,
 );
 
+// Icons are the plain mark, because at the size of a tab the light only blurs it...
 await Bun.write(
     `${icons}/icon.svg`,
     svg(
@@ -80,12 +87,29 @@ await Bun.write(
             `<rect width="1280" height="640" fill="${INK}"/>` +
                 path(word, PAPER, 'translate(88 240)') +
                 path(tagline, PAPER, 'translate(90 390) scale(1.1)') +
-                path(mark, PAPER, 'translate(792 240) scale(2.5)'),
+                atNight('translate(792 240) scale(2.5)'),
             1280,
             640,
         ),
     ),
 );
+
+/**
+ * For light grounds: light falls through the doorway, and the small n stands in front of it. The light
+ * goes on a little under the big n, or a thin line would show between them at odd sizes.
+ */
+function byDay(transform?: string): string {
+    return moved(path(light, LIGHT) + path(big, INK) + path(small, INK), transform);
+}
+
+/** For dark grounds: the light is on in the small n, because a yellow doorway would run into a pale big n. */
+function atNight(transform?: string): string {
+    return moved(path(big, PAPER) + path(small, LIGHT), transform);
+}
+
+function moved(drawing: string, transform?: string): string {
+    return transform ? `<g transform="${transform}">${drawing}</g>` : drawing;
+}
 
 async function outlineOf(name: string): Promise<string> {
     const drawing = await Bun.file(`${here}/source/${name}.svg`).text();

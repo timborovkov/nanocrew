@@ -41,6 +41,10 @@
     /* Under the logos of other apps, which are drawn for white. The same in both themes. */
     --logo-tile: #ffffff;
 
+    /* Our own logo, never text: the light falls through the doorway, and in the dark it's on in the small n. */
+    --logo-doorway: #ffc72e;
+    --logo-nano: #15171a;
+
     --link: #3451c6;
     --destructive: oklch(0.465 0.185 18);
     --warning: oklch(0.495 0.105 75);
@@ -108,6 +112,9 @@
     --code-name: oklch(0.79 0.085 255);
     --code-type: oklch(0.81 0.07 200);
     --code-attribute: oklch(0.8 0.075 300);
+
+    --logo-doorway: transparent;
+    --logo-nano: #ffc72e;
 
     --link: #a3b4ff;
     --destructive: oklch(0.755 0.135 18);
