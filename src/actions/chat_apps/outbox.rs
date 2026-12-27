@@ -1,18 +1,11 @@
 use laravel::db;
 use laravel::model::{create, update};
-use laravel::time::{SignedDuration, Timestamp};
+use laravel::time::Timestamp;
 
 use super::setup;
+use crate::actions::messaging::outgoing;
 use crate::models::{ChatApp, ChatKind, ChatOutgoing};
 use crate::services::chat_apps::{self, Api, Refusal};
-
-/// How many messages one round sends. Slack takes about one a second in a chat.
-const BATCH: usize = 20;
-
-/// How long to keep trying when an app can't be reached.
-const KEPT_FOR: SignedDuration = SignedDuration::from_hours(24);
-
-const MAX_WAIT_SECONDS: i64 = 300;
 
 /// Queue something, in Markdown. It goes out once the transaction it's in is done.
 pub async fn put(kind: ChatKind, chat: &str, text: &str, nano_id: Option<u64>) -> laravel::Result<()> {
@@ -52,11 +45,8 @@ pub async fn send() -> laravel::Result<()> {
         let Some(api) = setup::api(&app).await? else {
             continue;
         };
-        let due = messages
-            .into_iter()
-            .filter(|message| message.not_before.is_none_or(|after| after <= now));
 
-        for message in due.take(BATCH) {
+        for message in outgoing::due(messages, now, |message| message.not_before) {
             if !deliver(&app, &api, message, now).await? {
                 break;
             }
@@ -118,27 +108,23 @@ async fn deliver(app: &ChatApp, api: &Api, message: ChatOutgoing, now: Timestamp
 
 /// Try it again in a while, unless it's too old by now.
 async fn put_off(mut message: ChatOutgoing, now: Timestamp) -> laravel::Result<()> {
-    if now.duration_since(message.created_at) > KEPT_FOR {
+    let Some(at) = outgoing::next_try(message.created_at, message.attempts, now) else {
         return message.delete().await;
-    }
-
-    let seconds = (1_i64 << message.attempts.min(8)).min(MAX_WAIT_SECONDS);
+    };
 
     update!(message {
         attempts: message.attempts + 1,
-        not_before: Some(now + SignedDuration::from_secs(seconds)),
+        not_before: Some(at),
     })
     .await
 }
 
 /// Send nothing for a while.
 pub async fn pause(app: &ChatApp, seconds: u64) -> laravel::Result<()> {
-    let seconds = i64::try_from(seconds).unwrap_or(i64::MAX).clamp(1, 3_600);
-
     ChatApp::query()
         .filter(ChatApp::id.eq(app.id))
         .update()
-        .send_after(Some(laravel::now().timestamp() + SignedDuration::from_secs(seconds)))
+        .send_after(Some(outgoing::paused_until(seconds)))
         .await?;
 
     Ok(())

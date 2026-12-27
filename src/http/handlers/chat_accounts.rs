@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use crate::actions::chat_apps::{accounts, setup};
 use crate::actions::devices::Login;
+use crate::actions::messaging;
 use crate::http::handlers::telegram_accounts::{Choices, usable};
 use crate::http::handlers::telegram_codes::NewCode;
 use crate::models::{ChatKind, User};
@@ -55,7 +56,7 @@ pub async fn update(
 
     if let Some(notices) = input.notices.present().copied() {
         update!(account { notices: notices }).await?;
-        accounts::tell(&user).await?;
+        messaging::tell(&user).await?;
     }
 
     if let Some(nano_id) = input.nano_id.present().copied() {

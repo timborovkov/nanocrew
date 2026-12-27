@@ -1,19 +1,12 @@
 use laravel::db;
 use laravel::model::update;
-use laravel::time::{SignedDuration, Timestamp};
+use laravel::time::Timestamp;
 use serde_json::Value;
 
 use super::{accounts, bots, cards};
+use crate::actions::messaging::{self, outgoing};
 use crate::models::{TelegramCard, TelegramOutgoing};
 use crate::services::telegram::{Api, Refusal};
-
-/// How many messages one round sends. Telegram takes about 30 a second, and one a second in a chat.
-const BATCH: usize = 20;
-
-/// How long to keep trying when Telegram can't be reached.
-const KEPT_FOR: SignedDuration = SignedDuration::from_hours(24);
-
-const MAX_WAIT_SECONDS: i64 = 300;
 
 /// Send the next message of every chat. A tick calls it once a second, which is as fast as Telegram
 /// wants messages in one chat. They stay in order, and wait here when Telegram is down.
@@ -33,13 +26,7 @@ pub async fn send() -> laravel::Result<()> {
         return Ok(());
     };
 
-    // Chats that have to wait leave their place to others...
-    let due = next()
-        .await?
-        .into_iter()
-        .filter(|message| message.not_before.is_none_or(|after| after <= now));
-
-    for message in due.take(BATCH) {
+    for message in outgoing::due(next().await?, now, |message| message.not_before) {
         if !deliver(&api, message, now).await? {
             break;
         }
@@ -102,16 +89,15 @@ async fn deliver(api: &Api, mut message: TelegramOutgoing, now: Timestamp) -> la
             Ok(true)
         }
         Err(Refusal::Down | Refusal::Taken) => {
-            if now.duration_since(message.created_at) > KEPT_FOR {
-                message.delete().await?;
-            } else {
-                let seconds = (1_i64 << message.attempts.min(8)).min(MAX_WAIT_SECONDS);
-
-                update!(message {
-                    attempts: message.attempts + 1,
-                    not_before: Some(now + SignedDuration::from_secs(seconds)),
-                })
-                .await?;
+            match outgoing::next_try(message.created_at, message.attempts, now) {
+                Some(at) => {
+                    update!(message {
+                        attempts: message.attempts + 1,
+                        not_before: Some(at),
+                    })
+                    .await?;
+                }
+                None => message.delete().await?,
             }
 
             Ok(true)
@@ -165,5 +151,5 @@ async fn block(chat_id: i64) -> laravel::Result<()> {
 
     update!(account { blocked: true }).await?;
 
-    accounts::tell(&account).await
+    messaging::tell(&account).await
 }

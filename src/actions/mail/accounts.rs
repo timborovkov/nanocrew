@@ -1,19 +1,16 @@
-use base64::prelude::{BASE64_STANDARD, Engine};
 use laravel::db::{self, Json};
 use laravel::model::{create, update};
 use laravel::time::{SignedDuration, Timestamp};
-use sha2::{Digest, Sha256};
 
 use super::{mailbox, outbox};
 use crate::actions::devices::Login;
+use crate::actions::messaging::codes::{self, CODE_CHARS, hash};
+use crate::actions::messaging::tell;
 use crate::actions::spaces;
 use crate::models::{MailAccount, MailCode, Mailbox, Nano, OutgoingMail, Person, User};
-use crate::services::feed::Feed;
 
 /// How long a code works. Mail can take a while, and there are two of them.
 const CODE_LASTS: SignedDuration = SignedDuration::from_mins(30);
-
-pub const CODE_CHARS: usize = 10;
 
 /// How many notes about lost mails are kept.
 const MAX_LOST: usize = 10;
@@ -76,7 +73,7 @@ pub async fn pending(user_id: u64) -> laravel::Result<Option<MailCode>> {
 /// Make a code that this user sends from the address they want to link, with this nano to answer them.
 /// Any older one stops working.
 pub async fn offer(user: &User, login: &Login, nano: &Nano) -> laravel::Result<Offered> {
-    let code = laravel::str::random(CODE_CHARS).to_uppercase();
+    let code = codes::random();
     let expires_at = laravel::now().timestamp() + CODE_LASTS;
 
     login
@@ -130,7 +127,7 @@ pub async fn confirm(mut code: MailCode, mailbox: &Mailbox, address: &str) -> la
         return refuse(code, &problem).await;
     }
 
-    let reply = laravel::str::random(CODE_CHARS).to_uppercase();
+    let reply = codes::random();
     update!(code {
         address: Some(address.to_owned()),
         reply_hash: Some(hash(&reply)),
@@ -310,17 +307,6 @@ pub async fn sweep() -> laravel::Result<()> {
     Ok(())
 }
 
-pub async fn tell(person: impl Into<Person>) -> laravel::Result<()> {
-    let person = person.into();
-
-    db::after_commit(async move || {
-        laravel::resolve::<Feed>().await?.person_changed(person);
-
-        Ok(())
-    })
-    .await
-}
-
 async fn tell_id(user_id: u64) -> laravel::Result<()> {
     tell(&User::find_or_fail(user_id).await?).await
 }
@@ -328,8 +314,4 @@ async fn tell_id(user_id: u64) -> laravel::Result<()> {
 /// The mailbox's own address, or a nano's in it, can't be someone's.
 pub fn is_ours(mailbox: &Mailbox, address: &str) -> bool {
     mailbox::named(mailbox, address).is_some()
-}
-
-fn hash(code: &str) -> String {
-    BASE64_STANDARD.encode(Sha256::digest(code))
 }

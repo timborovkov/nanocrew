@@ -1,17 +1,35 @@
+use laravel::db;
+
 use crate::actions::app_offers::Offer;
 use crate::actions::backup_schedules::PAGE as BACKUPS;
-use crate::models::{ChatId, Page, Run};
+use crate::models::{ChatId, Page, Person, Run};
+use crate::services::feed::Feed;
 
 /// The page about usage.
 pub const USAGE: &str = "/settings/usage";
 
 pub mod answers;
 pub mod asked;
+pub mod codes;
 
 mod emails;
+pub mod incoming;
+pub mod outgoing;
 pub mod pick;
 pub mod stops;
 pub mod written;
+
+/// Have someone's open pages read again how they're reached. It waits for the transaction it's in.
+pub async fn tell(person: impl Into<Person>) -> laravel::Result<()> {
+    let person = person.into();
+
+    db::after_commit(async move || {
+        laravel::resolve::<Feed>().await?.person_changed(person);
+
+        Ok(())
+    })
+    .await
+}
 
 /// Where to go on in the app. It's sent as text, because Telegram refuses buttons to a local address.
 pub fn chat_address(chat: ChatId) -> String {
