@@ -6,13 +6,13 @@ use laravel::model::{create, update};
 
 use crate::actions::devices::Login;
 use crate::actions::{incoming_calls, phone_calls};
-use crate::models::{CallSetting, Person, PhoneCall, User};
-use crate::services::calls::numbers;
+use crate::models::{CallSetting, Carrier, Person, PhoneCall, User};
+use crate::services::calls::{Api, Ours, elks, numbers, telnyx};
 use crate::services::chat_apps::Refusal;
-use crate::services::twilio::{Api, Keys};
 use crate::services::voice::realtime;
+use crate::services::{elks as elks_api, telnyx as telnyx_api, twilio};
 
-/// Where Twilio opens the line, after `/api`.
+/// Where the phone company opens the line, after `/api`.
 pub const LINE: &str = "/calls/line";
 
 /// What's wrong with a choice, by the field it's about.
@@ -32,9 +32,13 @@ pub enum Field {
 }
 
 pub struct Choice<'a> {
+    pub carrier: Carrier,
+    /// Telnyx tells it by itself.
     pub account: &'a str,
     /// Left out to keep the one that's saved.
     pub token: Option<&'a str>,
+    /// Only Telnyx has one.
+    pub public_key: &'a str,
     pub number: &'a str,
     pub allowed: &'a str,
     pub refused: &'a str,
@@ -59,7 +63,7 @@ pub async fn for_person(person: Person) -> laravel::Result<Option<CallSetting>> 
     Ok(may_use.then_some(setting))
 }
 
-/// Where Twilio can reach this server. None if it can't, because it only opens encrypted lines.
+/// Where a phone company can reach this server. None if it can't, because they only open encrypted lines.
 pub fn line() -> Option<Url> {
     let config = laravel::config();
     let app = config.app.url.trim_end_matches('/').strip_prefix("https://")?;
@@ -67,20 +71,98 @@ pub fn line() -> Option<Url> {
     Url::parse(&format!("wss://{app}/api{LINE}")).ok()
 }
 
+/// Where 46elks finds what callers hear.
+fn clips() -> String {
+    format!("{}/phone", laravel::config().app.url.trim_end_matches('/'))
+}
+
+/// An account at one of them.
+struct Account<'a> {
+    carrier: Carrier,
+    account: &'a str,
+    token: String,
+    number: &'a str,
+    application: Option<&'a str>,
+    public_key: Option<&'a str>,
+}
+
+impl Account<'_> {
+    /// Get it ready for calls, unless something is wrong with it that shows without asking.
+    fn open(self) -> Result<Api, &'static str> {
+        let number = self.number.to_owned();
+        let application = self.application.unwrap_or_default().to_owned();
+
+        match self.carrier {
+            Carrier::Twilio => {
+                let keys = twilio::Keys {
+                    account: self.account.to_owned(),
+                    token: self.token,
+                    number,
+                    since: 0,
+                };
+
+                keys.problem()
+                    .map_or_else(|| Ok(Api::Twilio(twilio::Api::new(keys.clone()))), Err)
+            }
+            Carrier::Telnyx => {
+                let keys = telnyx_api::Keys {
+                    api_key: self.token,
+                    public_key: self.public_key.unwrap_or_default().to_owned(),
+                    number,
+                };
+
+                keys.problem().map_or_else(
+                    || {
+                        Ok(Api::Telnyx(telnyx::Line {
+                            api: telnyx_api::Api::new(keys.clone()),
+                            account: self.account.to_owned(),
+                            application,
+                        }))
+                    },
+                    Err,
+                )
+            }
+            Carrier::Elks => {
+                let keys = elks_api::Keys {
+                    username: self.account.to_owned(),
+                    password: self.token,
+                    number,
+                    since: 0,
+                };
+
+                keys.problem().map_or_else(
+                    || {
+                        Ok(Api::Elks(elks::Line {
+                            api: elks_api::Api::new(keys.clone()),
+                            socket: application,
+                            clips: clips(),
+                        }))
+                    },
+                    Err,
+                )
+            }
+        }
+    }
+}
+
 impl CallSetting {
     /// None if the token can't be read any more, which happens after `APP_KEY` changes.
     pub fn open(&self) -> Option<Api> {
-        Some(Api::new(Keys {
-            account: self.account.clone(),
+        Account {
+            carrier: self.carrier,
+            account: &self.account,
             token: decrypt_string(&self.encrypted_token).ok()?,
-            number: self.number.clone(),
-            since: 0,
-        }))
+            number: &self.number,
+            application: self.application.as_deref(),
+            public_key: self.public_key.as_deref(),
+        }
+        .open()
+        .ok()
     }
 
     /// Whether it's still the account that a call was made with.
     pub fn is_of(&self, call: &PhoneCall) -> bool {
-        self.account == call.account
+        self.carrier == call.carrier && self.account == call.account
     }
 }
 
@@ -93,19 +175,22 @@ pub async fn choose(login: &Login, choice: Choice<'_>) -> laravel::Result<Result
         }))
     };
     let before = saved().await?;
+    let carrier = choice.carrier;
+    let name = carrier.name();
     let account = choice.account.trim();
+    let public_key = (carrier == Carrier::Telnyx).then_some(choice.public_key.trim());
     let token = match choice.token.map(str::trim).filter(|token| !token.is_empty()) {
         Some(token) => token.to_owned(),
         None => {
             let kept = before
                 .as_ref()
                 // A token for one account is none for another...
-                .filter(|before| before.account == account)
+                .filter(|before| before.carrier == carrier && (carrier == Carrier::Telnyx || before.account == account))
                 .and_then(|before| decrypt_string(&before.encrypted_token).ok());
 
             match kept {
                 Some(token) => token,
-                None => return bad(Field::Token, "Twilio needs the auth token of this account."),
+                None => return bad(Field::Token, &format!("{name} needs the key of this account.")),
             }
         }
     };
@@ -144,53 +229,61 @@ pub async fn choose(login: &Login, choice: Choice<'_>) -> laravel::Result<Result
         return bad(Field::Model, "Choose one of these.");
     }
 
-    let keys = Keys {
-        account: account.to_owned(),
-        token,
-        number: number.clone(),
-        since: 0,
+    let encrypted_token = encrypt_string(&token)?;
+    let open = |account, application| {
+        Account {
+            carrier,
+            account,
+            token: token.clone(),
+            number: &number,
+            application,
+            public_key,
+        }
+        .open()
+    };
+    let address = incoming_calls::address(incoming_calls::ROUTE);
+    let line = line();
+    let ours = line.as_ref().map(|line| Ours {
+        line,
+        incoming: &address,
+    });
+    let unreachable = format!("{name} can’t reach this server. Its address, APP_URL, has to begin with https://.");
+    let prepared = match open(account, None) {
+        Ok(api) => api.prepare(ours.as_ref()).await,
+        Err(problem) => return bad(Field::Token, problem),
+    };
+    let prepared = match prepared {
+        Ok(Ok(prepared)) => prepared,
+        Ok(Err(problem)) => return bad(Field::Number, problem),
+        Err(Refusal::BadToken) => return bad(Field::Token, &format!("{name} doesn’t take this account and key.")),
+        Err(refusal) => return bad(Field::Token, &phone_calls::explain(carrier, &refusal)),
+    };
+    let api = match open(&prepared.account, prepared.application.as_deref()) {
+        Ok(api) => api,
+        Err(problem) => return bad(Field::Token, problem),
     };
 
-    if let Some(problem) = keys.problem() {
-        return bad(Field::Token, problem);
-    }
-
-    let encrypted_token = encrypt_string(&keys.token)?;
-
-    match Api::new(keys.clone()).can_call().await {
-        Ok(Ok(())) => {}
-        Ok(Err(problem)) => return bad(Field::Number, problem),
-        Err(Refusal::BadToken) => return bad(Field::Token, "Twilio doesn’t take this account and token."),
-        Err(refusal) => return bad(Field::Token, &phone_calls::explain(&refusal)),
-    }
-
-    let api = Api::new(keys);
-    let address = incoming_calls::address(incoming_calls::ROUTE);
-
     if choice.answers {
-        if line().is_none() {
-            return bad(
-                Field::Answers,
-                "Twilio can’t reach this server. Its address, APP_URL, has to begin with https://.",
-            );
+        if ours.is_none() {
+            return bad(Field::Answers, &unreachable);
         }
 
         if let Err(refusal) = api.answer_at(&address).await {
-            return bad(Field::Answers, &phone_calls::explain(&refusal));
+            return bad(Field::Answers, &phone_calls::explain(carrier, &refusal));
         }
     }
 
+    let is_another = |before: &CallSetting| before.carrier != carrier || before.account != prepared.account;
     // The number it was before may be another one...
-    let is_left = |before: &&CallSetting| {
-        before.answers && (!choice.answers || before.number != number || before.account != account)
-    };
+    let is_left =
+        |before: &&CallSetting| before.answers && (!choice.answers || before.number != number || is_another(before));
 
     if let Some(before) = before.as_ref().filter(is_left) {
         leave(before).await;
     }
 
     // Nobody can hang up any more once the token for that is gone...
-    if before.as_ref().is_some_and(|before| before.account != account) {
+    if before.as_ref().is_some_and(is_another) {
         phone_calls::hang_up_all().await?;
     }
 
@@ -199,7 +292,10 @@ pub async fn choose(login: &Login, choice: Choice<'_>) -> laravel::Result<Result
             match saved().await? {
                 Some(mut setting) => {
                     update!(setting {
-                        account: account,
+                        carrier: carrier,
+                        account: prepared.account,
+                        application: prepared.application,
+                        public_key: public_key.map(ToOwned::to_owned),
                         encrypted_token: encrypted_token,
                         number: number,
                         allowed: allowed,
@@ -214,7 +310,10 @@ pub async fn choose(login: &Login, choice: Choice<'_>) -> laravel::Result<Result
                 }
                 None => {
                     create!(CallSetting {
-                        account: account,
+                        carrier: carrier,
+                        account: prepared.account,
+                        application: prepared.application,
+                        public_key: public_key.map(ToOwned::to_owned),
                         encrypted_token: encrypted_token,
                         number: number,
                         allowed: allowed,
@@ -236,7 +335,7 @@ pub async fn choose(login: &Login, choice: Choice<'_>) -> laravel::Result<Result
     Ok(Ok(()))
 }
 
-/// Have Twilio not ask us about calls to its number any more.
+/// Have them not ask us about calls to the number any more.
 async fn leave(setting: &CallSetting) {
     if let Some(api) = setting.open()
         && let Err(refusal) = api
@@ -245,8 +344,8 @@ async fn leave(setting: &CallSetting) {
     {
         // We refuse such calls anyway...
         tracing::warn!(
-            why = phone_calls::explain(&refusal),
-            "Twilio still sends calls to a number here"
+            why = phone_calls::explain(setting.carrier, &refusal),
+            "calls to a number that was given up still come here"
         );
     }
 }

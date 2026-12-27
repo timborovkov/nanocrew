@@ -1,9 +1,13 @@
 use laravel::http::middleware::{LimitBody, LimitUploads};
 use laravel::prelude::*;
 
+use crate::actions::chat_apps::texts;
+use crate::actions::phone_calls::ANSWERED_ROUTE;
 use crate::actions::telegram::bots;
 use crate::actions::{call_settings, incoming_calls as calls};
-use crate::http::handlers::{github_deliveries, incoming_calls, phone_calls, teams, telegram, webhooks, whatsapp};
+use crate::http::handlers::{
+    github_deliveries, incoming_calls, phone_calls, teams, telegram, telnyx, webhooks, whatsapp,
+};
 
 pub fn routes(route: &mut Router) {
     // The path without the `/api` that every route here gets...
@@ -21,6 +25,16 @@ pub fn routes(route: &mut Router) {
         .post(calls::CODE_ROUTE, incoming_calls::code)
         .middleware(LimitBody::bytes(incoming_calls::MAX_BODY_BYTES))
         .middleware(LimitUploads::bytes(incoming_calls::MAX_BODY_BYTES));
+
+    route
+        .post(ANSWERED_ROUTE, incoming_calls::answered)
+        .middleware(LimitBody::bytes(incoming_calls::MAX_BODY_BYTES))
+        .middleware(LimitUploads::bytes(incoming_calls::MAX_BODY_BYTES));
+
+    route
+        .post(texts::ROUTE, telnyx::store)
+        .middleware(LimitBody::bytes(telnyx::MAX_BODY_BYTES))
+        .middleware(LimitUploads::bytes(telnyx::MAX_BODY_BYTES));
 
     route.get(whatsapp::ROUTE, whatsapp::show);
     route

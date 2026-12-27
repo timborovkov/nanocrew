@@ -40,7 +40,7 @@ They also:
 - keep lists you work in, such as a small CRM or an expense tracker
 - use your other services, such as Google Calendar, Slack, GitHub and Notion
 - [join a Zoom, Google Meet or Microsoft Teams meeting](docs/meetings.md) and write it up, once you connect a service for it
-- [phone someone for you](docs/calls.md), such as a restaurant, after you said yes, once you connect Twilio
+- [phone someone for you](docs/calls.md), such as a restaurant, after you said yes, once you connect Twilio, Telnyx or 46elks
 - search the web without a key or an account, through [a search that comes with Nanocrew](docs/web-search.md)
 - reach you in Telegram, Slack, WhatsApp, Microsoft Teams, Lark, by SMS, [by email](docs/mail.md) or with a notification
 

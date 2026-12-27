@@ -83,7 +83,7 @@ async fn deliver(app: &ChatApp, api: &Api, mut message: ChatOutgoing, now: Times
             message.delete().await?;
 
             // Socket apps and SMS polling clear their own problem; webhook apps only learn here...
-            if matches!(app.kind, ChatKind::Whatsapp | ChatKind::Teams) && app.problem.is_some() {
+            if matches!(api, Api::WhatsApp(_) | Api::Teams(_) | Api::Telnyx(_)) && app.problem.is_some() {
                 setup::note(app.kind, None).await?;
             }
         }
