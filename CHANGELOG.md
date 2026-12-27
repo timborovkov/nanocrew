@@ -2,6 +2,16 @@
 
 Each release has a heading with its version, and what's below it goes into the release on GitHub. [Update Nanocrew](docs/updates.md) says how to get one.
 
+## Unreleased
+
+New:
+
+Changed:
+
+Fixed:
+
+Security:
+
 ## 0.2.0
 
 **Do you have 0.1.0?** Read [what changes when you update](https://github.com/timborovkov/nanocrew/blob/main/docs/updates.md#from-010-to-020) first. It takes a minute, and two of the changes can need a setting before you start.

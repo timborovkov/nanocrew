@@ -24,6 +24,7 @@ If it's a hole that could hurt someone, don't open an issue. [SECURITY.md](SECUR
 - **A test that fails without the change.** Take the change out once and see it fail.
 - **Pictures of a screen** that changed, at 1280 and 390 px, in light and dark, with realistic content.
 - **The guides say the same as the code.** If a setting, a limit or a text changed, so does its guide in `docs/`.
+- **A line in the changelog,** if people who use Nanocrew will notice the change. Put it in [CHANGELOG.md](CHANGELOG.md) under "Unreleased", in the group it fits: new, changed, fixed or security. Say what's different for them, not how it's built. A bug that no release had needs no line.
 - **Every check passes.** Don't turn a rule off to get there.
 - **A few plain sentences** on what's different for whoever uses it, and why. Say what you couldn't test.
 
