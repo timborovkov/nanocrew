@@ -11,6 +11,7 @@ use laravel::task;
 use tokio::time::Instant;
 
 use crate::actions::approvals::{self, Gate, Settled, Sight};
+use crate::actions::begun;
 use crate::actions::delegation::Aftermath;
 use crate::actions::deliveries::{self, Delivery, meta};
 use crate::actions::heard;
@@ -1170,7 +1171,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         prompt = prompt.max_conversation_messages(latest);
 
         match follow(
-            with.model.apply(prompt, &nano, Purpose::Work),
+            with.model
+                .apply(begun::save_before_tools(prompt, run, &nano), &nano, Purpose::Work),
             run,
             &nano,
             &with.model,
