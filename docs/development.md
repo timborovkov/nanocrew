@@ -61,7 +61,7 @@ Before the tag:
 
 The release:
 
-- Tag that commit. This publishes it:
+- Tag that commit, from a computer that may push tags. Coding agents in the cloud often may only push their own branch. This publishes it:
 
     ```sh
     git switch main && git pull
