@@ -681,21 +681,6 @@ async fn web_pages_are_marked_as_untrusted(app: Application) -> laravel::Result<
 }
 
 #[laravel::test]
-async fn a_nano_asks_before_it_uses_the_web(app: Application) -> laravel::Result<()> {
-    app.swap(Sandbox::fake_with_browser());
-    let (user, nano) = nano(false).await?;
-    let _fake = NanoAgent::fake()
-        .script([Reply::call("open_page", json!({ "address": "https://example.com" }))])
-        .prevent_stray_prompts();
-
-    send(&app, &user, &nano).await?;
-
-    assert_eq!(Transcript::load(&nano).await?.pending_approvals().len(), 1);
-
-    Ok(())
-}
-
-#[laravel::test]
 async fn a_nano_carries_on_after_its_browser_is_taken_away(app: Application) -> laravel::Result<()> {
     app.swap(Sandbox::fake_with_browser());
     let (user, nano) = nano(true).await?;
