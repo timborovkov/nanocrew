@@ -9,6 +9,7 @@ use laravel::container::singleton;
 use laravel::crypt::{decrypt_string, encrypt_string};
 use laravel::db;
 use laravel::http::client::reqwest::Url;
+use laravel::http::header::HeaderValue;
 use laravel::model::{create, update};
 use laravel::task;
 use subtle::ConstantTimeEq;
@@ -19,9 +20,10 @@ use crate::actions::devices::Login;
 use crate::actions::live_voice::{self, Caller, LiveTalks};
 use crate::actions::{call_settings, phone_calls, spaces};
 use crate::models::{CallLink, CallSetting, Nano, Person, User};
-use crate::services::calls::incoming::{Answer, CODE_DIGITS, patch};
-use crate::services::calls::numbers;
+use crate::services::calls::incoming::{Answer, CODE_DIGITS, Said, TO_NANO, patch};
+use crate::services::calls::live::{Opening, Openings};
 use crate::services::calls::talk::Phone;
+use crate::services::calls::{Api, Told, numbers};
 use crate::services::voice::live::Page;
 
 /// The paths without the `/api` in front.
@@ -32,15 +34,12 @@ pub const CODE_ROUTE: &str = "/calls/incoming/code";
 const MOST_WRONG: u32 = 20;
 /// How often someone can try in one call.
 const TRIES: u32 = 3;
-/// How long Twilio may take to open the line.
+/// How long the phone company may take to open the line.
 const OPENS_WITHIN: Duration = Duration::from_secs(30);
 /// How much can wait on its way.
 const WAITING: usize = 256;
 
-const NOT_FOR_YOU: &str = "This number belongs to an assistant. It can't take calls. Goodbye.";
-const GOODBYE: &str = "That didn't work. Goodbye.";
-
-/// Whom to connect once Twilio has opened the line, by a token that's good for one time.
+/// Whom to connect once the line is open, by a token that's good for one time.
 #[derive(Clone, Default)]
 pub struct Expected {
     callers: Arc<Mutex<HashMap<String, Coming>>>,
@@ -70,12 +69,13 @@ impl Expected {
         token
     }
 
-    fn take(&self, sid: &str, token: &str) -> Option<Caller> {
+    /// Telnyx may call the same call something else on the line, so then only the token counts.
+    fn take(&self, sid: Option<&str>, token: &str) -> Option<Caller> {
         let mut callers = self.callers.lock().unwrap_or_else(PoisonError::into_inner);
         let coming = callers.remove(token)?;
         drop(callers);
 
-        (coming.sid == sid && coming.since.elapsed() < OPENS_WITHIN).then_some(coming.caller)
+        (sid.is_none_or(|sid| coming.sid == sid) && coming.since.elapsed() < OPENS_WITHIN).then_some(coming.caller)
     }
 }
 
@@ -84,7 +84,7 @@ async fn expected() -> laravel::Result<Expected> {
     Ok(Expected::default())
 }
 
-/// The address of one of the paths, as Twilio gets it.
+/// The address of one of the paths, as the phone company gets it.
 pub fn address(path: &str) -> String {
     format!("{}/api{path}", laravel::config().app.url.trim_end_matches('/'))
 }
@@ -93,43 +93,38 @@ fn code_address(tries: u32) -> String {
     format!("{}?try={tries}", address(CODE_ROUTE))
 }
 
-/// A call as Twilio tells of it.
-pub struct Ringing<'a> {
-    pub sid: &'a str,
-    pub from: &'a str,
-}
+/// What they're answered, with what that is.
+pub type Reply = (HeaderValue, String);
 
 /// Someone calls. Only someone who said that they would is asked for more.
-pub async fn greet(Ringing { from, .. }: &Ringing<'_>) -> laravel::Result<String> {
-    if links(from).await?.is_empty() {
-        return Ok(Answer::Say(NOT_FOR_YOU).twiml());
+pub async fn greet(api: &Api, call: &Told<'_>) -> laravel::Result<Reply> {
+    if links(call.from).await?.is_empty() {
+        return Ok(api.put(&Answer::Say(Said::NotForYou)));
     }
 
-    Ok(Answer::AskCode {
-        say: "Hello. Please enter your code.",
+    Ok(api.put(&Answer::AskCode {
+        say: Said::AskCode,
         then: &code_address(1),
-    }
-    .twiml())
+    }))
 }
 
 /// They typed this. If it's right, their nano comes to the phone.
-pub async fn check(ringing: &Ringing<'_>, code: &str, tries: u32) -> laravel::Result<String> {
-    let Some(link) = matching(ringing.from, code).await? else {
-        if tries >= TRIES || links(ringing.from).await?.is_empty() {
-            return Ok(Answer::Say(GOODBYE).twiml());
+pub async fn check(api: &Api, call: &Told<'_>, tries: u32) -> laravel::Result<Reply> {
+    let Some(link) = matching(call.from, call.digits).await? else {
+        if tries >= TRIES || links(call.from).await?.is_empty() {
+            return Ok(api.put(&Answer::Say(Said::Goodbye)));
         }
 
-        return Ok(Answer::AskCode {
-            say: "That code isn't right. Please try again.",
+        return Ok(api.put(&Answer::AskCode {
+            say: Said::WrongCode,
             then: &code_address(tries + 1),
-        }
-        .twiml());
+        }));
     };
     let Some(line) = call_settings::line() else {
-        return Ok(Answer::Say(NOT_FOR_YOU).twiml());
+        return Ok(api.put(&Answer::Say(Said::NotForYou)));
     };
 
-    connect(ringing.sid, &link, &line).await
+    connect(api, call, &link, &line).await
 }
 
 /// Whoever this code belongs to, on this phone.
@@ -202,43 +197,45 @@ async fn setting(person: Person) -> laravel::Result<Option<CallSetting>> {
         .filter(|setting| setting.answers))
 }
 
-async fn connect(sid: &str, link: &CallLink, line: &Url) -> laravel::Result<String> {
+async fn connect(api: &Api, call: &Told<'_>, link: &CallLink, line: &Url) -> laravel::Result<Reply> {
     let person = Person::from(link);
     let nano = match link.nano_id {
         Some(id) => Nano::find(id).await?.filter(|nano| nano.archived_at.is_none()),
         None => None,
     };
     let (Some(nano), Some(setting), Some(user)) = (nano, setting(person).await?, User::find(person.id()).await?) else {
-        return Ok(
-            Answer::Say("There's nobody to answer. Pick a nano in Nanocrew's settings, under Calls. Goodbye.").twiml(),
-        );
+        return Ok(api.put(&Answer::Say(Said::Nobody)));
     };
 
     if spaces::role(person, nano.space_id).await?.is_none() {
-        return Ok(Answer::Say("You can't use this nano any more. Goodbye.").twiml());
+        return Ok(api.put(&Answer::Say(Said::NotYours)));
     }
 
     let (connection, key) = match phone_calls::voice_key(person).await? {
         Ok(found) => found,
-        Err(_) => {
-            return Ok(Answer::Say(
-                "Your nano has no voice. Connect OpenRouter in Nanocrew's settings, under Models. Goodbye.",
-            )
-            .twiml());
-        }
+        Err(_) => return Ok(api.put(&Answer::Say(Said::NoVoice))),
     };
     let most = Duration::from_secs(u64::from(setting.most_minutes) * 60);
     let caller = match live_voice::on_the_phone(user, nano, &connection, key, &setting.model, most).await? {
         Ok(caller) => caller,
-        Err(why) => return Ok(Answer::Say(&format!("{why} Goodbye.")).twiml()),
+        Err(why) => return Ok(api.put(&Answer::Say(Said::Other(format!("{why} Goodbye."))))),
     };
-    let token = laravel::resolve::<Expected>().await?.add(sid, caller);
+    let token = laravel::resolve::<Expected>().await?.add(call.sid, caller);
 
-    Ok(Answer::Connect { line, token: &token }.twiml())
+    if let Api::Elks(_) = api {
+        laravel::resolve::<Openings>().await?.add(Opening {
+            sid: call.sid.to_owned(),
+            number: call.from.to_owned(),
+            call: TO_NANO.to_owned(),
+            token: token.clone(),
+        });
+    }
+
+    Ok(api.put(&Answer::Connect { line, token: &token }))
 }
 
-/// Twilio opened the line. Have their nano speak on it, until that's over.
-pub async fn carry(sid: &str, token: &str, phone: Phone) -> laravel::Result<()> {
+/// The line is open. Have their nano speak on it, until that's over.
+pub async fn carry(sid: Option<&str>, token: &str, phone: Phone) -> laravel::Result<()> {
     let Some(caller) = laravel::resolve::<Expected>().await?.take(sid, token) else {
         // Closing the line ends the call too...
         return Ok(());

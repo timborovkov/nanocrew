@@ -3,10 +3,18 @@ use laravel::time::{SignedDuration, Timestamp};
 use super::{inbox, setup};
 use crate::models::{ChatAccount, ChatCode, ChatKind};
 use crate::services::chat_apps::{Keys, Refusal};
-use crate::services::twilio::{Api, LOOK_BACK};
+use crate::services::twilio::LOOK_BACK;
+use crate::services::{elks, twilio};
+
+/// Where Telnyx tells about messages, without the `/api` in front. The others are asked instead.
+pub const ROUTE: &str = "/telnyx";
+
+pub fn address() -> String {
+    format!("{}/api{ROUTE}", laravel::config().app.url.trim_end_matches('/'))
+}
 
 /// Take in the text messages that came since the last time. A tick calls it every few seconds. It leaves
-/// Twilio alone while nobody could have written.
+/// the phone company alone while nobody could have written.
 pub async fn read() -> laravel::Result<()> {
     let now = laravel::now().timestamp();
     let Some(app) = setup::current(ChatKind::Sms).await? else {
@@ -17,15 +25,29 @@ pub async fn read() -> laravel::Result<()> {
         return Ok(());
     }
 
-    let Some(Keys::Twilio(keys)) = setup::keys(&app) else {
-        setup::note(app.kind, Some(setup::UNREADABLE)).await?;
+    let known = inbox::known(app.kind).await?;
+    let earliest = |since| Timestamp::from_second(since).map(|since| (now - LOOK_BACK).max(since));
+    let found = match setup::keys(&app) {
+        Some(Keys::Twilio(keys)) => {
+            let earliest = earliest(keys.since)?;
 
-        return setup::wait(&app, setup::PAUSE).await;
+            twilio::Api::new(keys).since(earliest, &known).await
+        }
+        Some(Keys::Elks(keys)) => {
+            let earliest = earliest(keys.since)?;
+
+            elks::Api::new(keys).since(earliest, &known).await
+        }
+        // Telnyx calls us...
+        Some(_) => return Ok(()),
+        None => {
+            setup::note(app.kind, Some(setup::UNREADABLE)).await?;
+
+            return setup::wait(&app, setup::PAUSE).await;
+        }
     };
-    let earliest = (now - LOOK_BACK).max(Timestamp::from_second(keys.since)?);
-    let api = Api::new(keys);
 
-    match api.since(earliest, &inbox::known(app.kind).await?).await {
+    match found {
         Ok(messages) => {
             for message in messages {
                 inbox::receive(&app, &message).await?;

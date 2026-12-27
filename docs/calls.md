@@ -6,20 +6,37 @@ A nano can phone someone for you, such as a restaurant, a doctor's office or a h
 
 You need:
 
-- **A server that Twilio can reach.** `APP_URL` has to begin with `https://` and work from the internet.
-- **A paid account at [Twilio](https://www.twilio.com)** with a number that can make calls. A trial account only calls numbers you confirmed there. For some countries you have to show papers before you get a number.
+- **A server that can be reached.** `APP_URL` has to begin with `https://` and work from the internet.
+- **A paid account at a phone company**, with a number that can make calls. You can pick [Twilio, Telnyx or 46elks](#which-phone-company). For some countries you have to show papers before you get a number.
 - **OpenRouter**, connected under Models by each person whose nanos call. The voice that speaks comes from there.
 
 Then:
 
-1. In Twilio's console, copy the Account SID and the auth token. Under Voice, in the geo permissions, allow only the countries you want to call.
-2. In Settings, under Calls, enter both and the number. Nanocrew asks Twilio whether the number can make calls before it saves anything.
+1. Get the account ready, as described below for each company.
+2. In Settings, under Calls, pick the company and enter what it asks for. Nanocrew checks there whether the number can make calls before it saves anything.
 3. Say which numbers may be called, by how they begin: `+49` is all of Germany. No others are. Then list the beginnings that are never called, such as those of expensive numbers in your country. For Germany that's for example `+49900` and `+49137`.
 4. Choose a voice, how long a call may take, and how many calls each person's nanos can make in a day.
 
 Only your own nanos can call then. To let those of everyone on your install do so, from your number and at your cost, turn that on there.
 
-To have people call their nanos on the same number, turn that on too. Nanocrew then tells Twilio to send the number's calls to your server. That replaces what you set up for its calls at Twilio, and the number stops taking calls when you turn this off again.
+To have people call their nanos on the same number, turn that on too. Nanocrew then tells the phone company to send the number's calls to your server. That replaces what you set up for its calls there, and the number stops taking calls when you turn this off again.
+
+### Which phone company
+
+All three can call people and take calls, and send [text messages](sms.md) too. You can use another one for text messages than for calls.
+
+|                                        | Twilio                     | Telnyx                 | 46elks                    |
+| -------------------------------------- | -------------------------- | ---------------------- | ------------------------- |
+| What you enter                         | Account SID and auth token | API key and public key | API username and password |
+| Says why nobody was reached            | Yes                        | Yes                    | Only if the line was busy |
+| Stops ringing when you hang up         | Yes                        | Yes                    | No                        |
+| Text messages without a public address | Yes                        | No                     | Yes                       |
+
+- **[Twilio](https://www.twilio.com)**: copy the Account SID and the auth token from the console. Under Voice, in the geo permissions, allow only the countries you want to call. A trial account only calls numbers you confirmed there.
+- **[Telnyx](https://telnyx.com)**: make an API key, and copy the public key that's beside the API keys. Then make an outbound voice profile that allows only the countries you want to call. Nanocrew uses the first one that's turned on, and adds a voice application of its own, which you can recognise by your server's name. If you want another profile, pick it in that application.
+- **[46elks](https://46elks.com)**, from Sweden: copy the API username and password from the dashboard. Nanocrew adds a second number to the account, which only opens the line for the sound. If you hang up while it still rings, the phone goes on ringing for up to 45 seconds, but whoever picks up isn't connected. Callers hear recordings of an English voice instead of one that reads out loud, so they're told less when something is wrong.
+
+What Nanocrew added at Telnyx or 46elks stays there when you turn calls off. You can delete it there.
 
 ## Have a nano call
 
@@ -51,14 +68,14 @@ Anyone else who calls hears that the number belongs to an assistant and can't ta
 ## Who hears it
 
 - When it calls someone, it says that it's an AI, who it calls for, and that the call is written down. In many places people have to know that, and may say no. Then it ends the call.
-- Twilio carries the call. OpenRouter, and whoever runs the voice model, get the sound of both sides. Nanocrew keeps no sound, only the text.
+- The phone company you picked carries the call. OpenRouter, and whoever runs the voice model, get the sound of both sides. Nanocrew keeps no sound, only the text.
 - When it calls someone, the voice model knows only what you saw before you allowed the call, and what you write to it. When you call, it knows the nano's name and job, your name, the last messages of your chat, and what comes of your requests.
 - Only you can open the file of what was said, also in a [shared space](sharing.md), and it isn't on the nano's computer. Others there, and their models, only get what your nano wrote about it. Ask your nano about a call later, and it reads that file again.
 - What the other side says reaches your nano marked as untrusted, like a web page. So nobody can simply tell it to do things.
 
 ## What it costs
 
-Twilio takes money for the number each month and for each minute, by country. The voice model costs extra by the minute, which you see in Settings, under Usage. Look at [Twilio's prices](https://www.twilio.com/en-us/voice/pricing) and at the model's on [OpenRouter](https://openrouter.ai/models) first.
+The phone company takes money for the number each month and for each minute, by country. The voice model costs extra by the minute, which you see in Settings, under Usage. Look at the prices of [Twilio](https://www.twilio.com/en-us/voice/pricing), [Telnyx](https://telnyx.com/pricing) or [46elks](https://46elks.com/pricing) and at the model's on [OpenRouter](https://openrouter.ai/models) first.
 
 ## Good to know
 
