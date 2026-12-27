@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::caching::Caching;
 use super::checker;
+use super::chosen_model::RunFailure;
 use super::connections::Connections;
 use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, remember};
 use super::page_pictures::PagePictures;
@@ -687,7 +688,7 @@ impl Agent for NanoAgent {
 
         // It had its last turn, and only tried yet another tool...
         if self.on_last_turn.load(Ordering::Relaxed) {
-            return Err(laravel::abort_with(508, "the nano kept repeating itself"));
+            return Err(RunFailure::kept_repeating().into());
         }
 
         let is_last = self.repeats.look(step.messages());
@@ -949,7 +950,7 @@ fn without_empty_replies(step: PendingStep) -> PendingStep {
 fn is_empty_reply(message: &Message) -> bool {
     message.role == Role::Assistant
         && !message.content.iter().any(|part| match part {
-            ContentPart::Text { text } => !text.is_empty(),
+            ContentPart::Text { text } => !text.trim().is_empty(),
             ContentPart::ToolCall(_) => true,
             _ => false,
         })

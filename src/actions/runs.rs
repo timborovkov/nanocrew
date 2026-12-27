@@ -1188,7 +1188,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             }
             // It goes on from what's saved, with less of it...
             Err(error) if tries.may_shorten(&error, &so_far) => {
-                laravel::report(with.model.explain(error));
+                laravel::report(RunFailure::too_long());
                 summarizer.was_too_long(tries.too_long).await?;
                 prompt = again(agent(&with), run, &nano, &mut so_far).await?;
                 continue;
@@ -1199,14 +1199,13 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
                     with.model.cannot_see().await?;
                 }
 
-                laravel::report(error);
+                laravel::report(RunFailure::cannot_see());
                 Transcript::load(&nano).await?.settle_interrupted_calls(&nano).await?;
                 prompt = begin(&with).prompt(NO_PICTURES).meta(meta(run, Trigger::Recovery));
                 continue;
             }
             // Read from the provider's own error, before that's turned into words for the owner...
             Err(error) if RunFailure::may_be_an_image(&error) && computers::has_shown(&nano, run.id).await? => {
-                laravel::report(error);
                 with.model.cannot_see().await?;
 
                 return Err(RunFailure::cannot_see().into());
@@ -1219,13 +1218,15 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
                     return Err(RunFailure::refused_image().into());
                 }
 
-                laravel::report(error);
+                laravel::report(RunFailure::refused_image());
                 on_heap(|| deliveries::take_back(&nano, run)).await?;
                 prompt = on_heap(|| deliver(begin(&with), run, &nano, progress, false)).await?;
                 continue;
             }
-            Err(error) if so_far.asked.is_some_and(|asked| asked.elapsed() >= ANSWER_TIME) => {
-                laravel::report(error);
+            Err(error)
+                if !summarizer.is_stuck() && so_far.asked.is_some_and(|asked| asked.elapsed() >= ANSWER_TIME) =>
+            {
+                laravel::report(with.model.explain(error));
 
                 return Err(RunFailure::out_of_time().into());
             }
@@ -1237,20 +1238,24 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
                 };
 
                 // Nobody waits for a run that's stopped meanwhile, because all of this ends then...
-                match tries.after(&error, wait, &so_far) {
-                    Next::Again(pause) => {
-                        laravel::report(error);
-                        tokio::time::sleep(pause).await;
-                    }
-                    Next::Backup => {
-                        let Some(backup) = tries.backup(&with.model, &nano, run).await? else {
-                            return Err(error);
-                        };
-                        laravel::report(error);
-                        summarizer.go_on_with(Arc::clone(&backup)).await?;
-                        with = With::new(backup, has_screen).await?;
-                    }
-                    Next::GiveUp => return Err(error),
+                let next = tries.after(&error, wait, &so_far);
+                let backup = match next {
+                    Next::Backup => tries.backup(&with.model, &nano, run).await?,
+                    Next::Again(_) | Next::GiveUp => None,
+                };
+
+                if let Next::Again(pause) = next {
+                    laravel::report(error);
+                    tokio::time::sleep(pause).await;
+                } else if let Some(backup) = backup {
+                    laravel::report(error);
+                    summarizer.go_on_with(Arc::clone(&backup)).await?;
+                    with = With::new(backup, has_screen).await?;
+                } else if summarizer.go_without() {
+                    // Its work goes on with less to read...
+                    laravel::report(error);
+                } else {
+                    return Err(error);
                 }
 
                 prompt = again(agent(&with), run, &nano, &mut so_far).await?;
@@ -1392,7 +1397,7 @@ async fn follow(
         };
 
         let Some(event) = next else {
-            return Err(laravel::abort_with(502, "the reply ended before it was finished"));
+            return Err(RunFailure::broke_off().into());
         };
 
         let event = event?;
@@ -1444,7 +1449,10 @@ async fn follow(
                     return Err(failure.into());
                 }
 
-                so_far.finished += 1;
+                // Saying nothing gets nobody further, or it would be asked again without end...
+                if !step.text.trim().is_empty() || !step.tool_calls.is_empty() {
+                    so_far.finished += 1;
+                }
             }
             Event::Finished(response) => {
                 let is_over = so_far.repeats.is_over();
@@ -1456,6 +1464,13 @@ async fn follow(
                 // Its nano has to know that there's more to it. A person sees that for themselves...
                 if run.subagent_id.is_some() && response.finish_reason == FinishReason::Length {
                     return Ok(so_far.reached_limit(response.text, Some(CUT_OFF_AT_LIMIT)));
+                }
+
+                // After some work, that can be all there is to it, such as when it gave files...
+                let did_nothing = so_far.finished == 0 && so_far.calls == 0 && response.text.trim().is_empty();
+
+                if did_nothing && !is_over && !run.may_pass {
+                    return Err(RunFailure::no_answer(response.finish_reason).into());
                 }
 
                 if !is_over {

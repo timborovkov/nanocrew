@@ -268,3 +268,34 @@ async fn a_summary_that_fails_is_tried_again(app: Application) -> laravel::Resul
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_run_goes_on_without_a_summary_if_there_is_none(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    app.swap(Sandbox::fake());
+    let (_model, asked) = model(160, |_| false);
+    let run = runs::enqueue(
+        &nano,
+        &user,
+        Trigger::Message,
+        "Sort my files, but never touch taxes.pdf",
+    )
+    .await?;
+    settle(&nano).await?;
+
+    let run = Run::find_or_fail(run.id).await?;
+    assert_eq!((run.status, run.error), (RunStatus::Completed, None));
+    // An excerpt is only for now, so the next run can still get a real one...
+    assert!(run.summary.is_none());
+
+    let asked = asked.lock().expect("lock");
+    // It costs something each time, so it isn't asked for in every step...
+    assert!((5..=12).contains(&asked.summaries.len()), "{}", asked.summaries.len());
+    assert_eq!(asked.work.len(), 161);
+    let last = asked.last();
+    assert!(last.contains("It couldn't be summed up this time"));
+    assert!(last.contains("never touch taxes.pdf") && last.contains("sort 160.txt"));
+    asked.work.iter().for_each(assert_whole);
+
+    Ok(())
+}

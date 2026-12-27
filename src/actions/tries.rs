@@ -1,5 +1,5 @@
-//! Going on when a model doesn't answer: asking again after a while, sending less, or asking the model that
-//! someone picked as their backup.
+//! Going on when a model doesn't answer: asking again after a while, sending less, asking the model that
+//! someone picked as their backup, or doing without a summary.
 //!
 //! Nothing a nano did gets lost or happens twice by that. Each finished step is saved, so only the answer that
 //! never came is asked for again. How long it waits and what it does when is adapted from Rakazo. See NOTICE.
@@ -149,6 +149,21 @@ impl Tries {
             (self.again, self.shorter) = (0, 0);
         }
     }
+}
+
+/// Whether something beside the run's own work is worth asking for again after an explained error, once it's been
+/// tried this often. Waits until then.
+pub async fn may_ask_again(error: &laravel::Error, tried: usize) -> bool {
+    let Some(times) = PAUSES
+        .get(tried)
+        .filter(|_| RunFailure::remedy(error) == Remedy::TryAgain)
+    else {
+        return false;
+    };
+
+    tokio::time::sleep(first_pause() * *times).await;
+
+    true
 }
 
 fn first_pause() -> Duration {

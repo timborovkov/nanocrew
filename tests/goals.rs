@@ -1,5 +1,8 @@
 //! What a nano keeps at until it's done.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, goals, nanos, runs};
 use app::ai::NanoAgent;
@@ -8,7 +11,7 @@ use app::services::sandbox::Sandbox;
 use app::testing::{join, settle};
 use laravel::ai::{Agent, Reply};
 use laravel::db;
-use laravel::http::client;
+use laravel::http::client::{self, Request};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::Value;
@@ -240,6 +243,78 @@ async fn a_failure_is_tried_again_later(app: Application) -> laravel::Result<()>
     let goal = latest().await?;
     assert_eq!(goal.status, GoalStatus::NeedsYou, "{goal:?}");
     assert_eq!(heard().await?.len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn its_owner_looks_if_the_check_never_answers(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    app.swap(Sandbox::fake());
+    let connection = ModelConnection::factory()
+        .for_(ModelConnection::user, &user)
+        .create()
+        .await?;
+    app.put(format!("/nanos/{}/model", nano.id))
+        .acting_as(&user)
+        .json(json!({ "connection_id": connection.id, "model": "claude-a" }))
+        .await
+        .assert_redirect();
+    let checks = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&checks);
+    let _model = client::fake().with("*", move |request: &Request| {
+        let request = request.json::<Value>().expect("json");
+
+        if request["system"].to_string().contains("You check whether work is done") {
+            seen.fetch_add(1, Ordering::Relaxed);
+
+            return client::response().status(529).body("overloaded");
+        }
+
+        let is_asked = request["messages"].to_string().contains("tool_result");
+        let (block, delta, stop) = if is_asked {
+            (
+                json!({ "type": "text", "text": "" }),
+                json!({ "type": "text_delta", "text": "Please look at it." }),
+                "end_turn",
+            )
+        } else {
+            (
+                json!({ "type": "tool_use", "id": "call_1", "name": "finish_goal", "input": {} }),
+                json!({ "type": "input_json_delta", "partial_json": "{\"proof\":\"It answers.\"}" }),
+                "tool_use",
+            )
+        };
+        let events = [
+            json!({ "type": "message_start", "message": {
+                "id": "m", "type": "message", "role": "assistant", "content": [],
+                "usage": { "input_tokens": 1, "output_tokens": 1 }
+            } }),
+            json!({ "type": "content_block_start", "index": 0, "content_block": block }),
+            json!({ "type": "content_block_delta", "index": 0, "delta": delta }),
+            json!({ "type": "content_block_stop", "index": 0 }),
+            json!({ "type": "message_delta", "delta": { "stop_reason": stop }, "usage": { "output_tokens": 1 } }),
+            json!({ "type": "message_stop" }),
+        ];
+        let body: String = events
+            .iter()
+            .map(|event| {
+                format!(
+                    "event: {}\ndata: {event}\n\n",
+                    event["type"].as_str().unwrap_or_default()
+                )
+            })
+            .collect();
+
+        client::response()
+            .header("content-type", "text/event-stream")
+            .body(body)
+    });
+
+    keep_at(&app, &user, &nano).await?;
+
+    assert_eq!(checks.load(Ordering::Relaxed), 4);
+    assert_eq!(latest().await?.status, GoalStatus::NeedsYou);
 
     Ok(())
 }

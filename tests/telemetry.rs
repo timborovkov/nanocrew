@@ -3,17 +3,17 @@
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{runs, telemetry};
+use app::actions::{nano_choices, runs, telemetry};
 use app::ai::{NanoAgent, RunFailure};
 use app::models::{
-    ChatApp, ChatKind, McpServer, Nano, Provider, Purpose, Run, RunStatus, SignIn, TelegramBot, Trigger, UsageRecord,
-    UsageReport, User,
+    ChatApp, ChatKind, McpServer, ModelConnection, Nano, Provider, Purpose, Run, RunStatus, SignIn, TelegramBot,
+    Trigger, UsageRecord, UsageReport, User,
 };
 use app::services::apps::APPS;
 use app::services::error_reports::{ErrorReports, Kind};
 use app::services::runner::Runner;
-use app::testing::owner;
-use laravel::ai::{Agent, Reply, Usage};
+use app::testing::{owner, settle};
+use laravel::ai::{Agent, FinishReason, Reply, Usage};
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::client::{self, HttpFake, Request};
 use laravel::model::create;
@@ -433,24 +433,52 @@ async fn sentry_hears_of_an_error_without_what_it_quotes(_app: Application) -> l
 }
 
 #[laravel::test(app = with_sentry)]
-async fn sentry_keeps_what_goes_wrong_with_a_model_apart(_app: Application) -> laravel::Result<()> {
-    let http = client::fake().with(SENTRY, client::response().json(json!({})));
+async fn sentry_only_hears_of_a_model_when_it_may_be_our_fault(_app: Application) -> laravel::Result<()> {
+    let http = client::fake()
+        .with(SENTRY, client::response().json(json!({})))
+        .with("*", |request: &Request| {
+            let is_busy = String::from_utf8_lossy(request.body()).contains("Are you busy?");
+            let status = if is_busy { 529 } else { 400 };
+
+            client::response()
+                .status(status)
+                .json(json!({ "error": { "type": "some_error", "message": "messages: something odd" } }))
+        });
+    let user = User::factory().create().await?;
+    let fails = async |prompt: &str| -> laravel::Result<()> {
+        let nano = nano_of(&user).await?;
+        let connection = ModelConnection::factory()
+            .for_(ModelConnection::user, &user)
+            .create()
+            .await?;
+        nano_choices::set_model(&nano, &user, Some((connection.id, "claude-a".to_owned()))).await?;
+        let run = runs::enqueue(&nano, &user, Trigger::Message, prompt).await?;
+        settle(&nano).await?;
+        assert_eq!(Run::find_or_fail(run.id).await?.status, RunStatus::Failed);
+
+        Ok(())
+    };
 
     for failure in [
         RunFailure::out_of_time(),
-        RunFailure::no_answer(),
-        RunFailure::out_of_time(),
+        RunFailure::broke_off(),
+        RunFailure::no_answer(FinishReason::Stop),
+        RunFailure::no_summary(FinishReason::Stop),
     ] {
         laravel::report(failure);
     }
+    fails("Are you busy?").await?;
+    fails("Hi").await?;
 
-    let sent = sent_to(&http, SENTRY, 2).await;
+    let sent = sent_to(&http, SENTRY, 1).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
 
-    assert_eq!(sent_to(&http, SENTRY, 2).await.len(), 2);
-    assert!(sent.iter().any(|request| {
-        String::from_utf8_lossy(request.body()).contains("a nano's model failed: the model took too long\"]")
-    }));
+    assert_eq!(sent_to(&http, SENTRY, 1).await.len(), 1);
+    assert!(String::from_utf8_lossy(sent[0].body()).contains("answered with status 400"));
+    // The usage report still counts all of them...
+    let counts = laravel::resolve::<ErrorReports>().await?.counts();
+    let failures = counts.iter().filter(|(kind, _)| kind.name.contains("RunFailure"));
+    assert!(failures.map(|(_, times)| times).sum::<u64>() >= 6);
 
     Ok(())
 }

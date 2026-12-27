@@ -1,3 +1,5 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use app::actions::approvals::{Gate, Offer};
@@ -18,6 +20,7 @@ use app::services::sandbox::{Browser, Desktop, Sandbox};
 use app::testing::{hand_off, owner, settle, space_of};
 use laravel::ai::{self, Agent, Reply};
 use laravel::db::{self, values};
+use laravel::http::client;
 use laravel::model::{create, update};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
@@ -862,6 +865,47 @@ async fn auto_asks_when_the_checking_model_never_answers(app: Application) -> la
     models::remove(connection).await?;
     let user = User::find_or_fail(user.id).await?;
     assert_eq!((user.approval_connection_id, user.approval_model_name), (None, None));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_busy_checking_model_gets_a_second_try(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (mut user, nano) = nano(ApprovalMode::Auto).await?;
+    let connection = ModelConnection::factory()
+        .for_(ModelConnection::user, &user)
+        .create()
+        .await?;
+    update!(user {
+        approval_connection_id: Some(connection.id),
+        approval_model_name: Some("claude-a".to_owned()),
+    })
+    .await?;
+    let asked = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&asked);
+    let _checking = client::fake().with("*", move |_: &client::Request| {
+        if seen.fetch_add(1, Ordering::Relaxed) == 0 {
+            return client::response().status(529).body("overloaded");
+        }
+
+        client::response().json(json!({
+            "id": "m", "type": "message", "role": "assistant", "model": "claude-a", "stop_reason": "end_turn",
+            "content": [{ "type": "text", "text": PASS }],
+            "usage": { "input_tokens": 1, "output_tokens": 1 }
+        }))
+    });
+    let _fake = NanoAgent::fake()
+        .script([command("ls")])
+        .reply("Done.")
+        .prevent_stray_prompts();
+
+    say(&nano, "Hi").await?;
+
+    let run = latest_run(&nano).await?;
+    assert_eq!((run.status, run.error), (RunStatus::Completed, None));
+    assert_eq!(sandbox.commands(), ["ls"]);
+    assert_eq!(asked.load(Ordering::Relaxed), 2);
 
     Ok(())
 }
