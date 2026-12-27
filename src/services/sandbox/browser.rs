@@ -99,6 +99,8 @@ pub(super) const MAX_LINE_CHARS: usize = 300;
 /// As much as `open_page` takes, so a nano can go back to where it was.
 const MAX_ADDRESS_CHARS: usize = 2_000;
 
+const REFUSED: &str = "The browser couldn't do that.";
+
 /// Wait until a page has words that stopped changing, for up to `$PATIENCE` milliseconds, and twice that
 /// if it's still empty. Many pages only fill in after they've loaded.
 pub(super) const SETTLE: &str = "(async () => {
@@ -734,9 +736,14 @@ impl Sandbox {
             json!(["get", "value", reference]),
             json!(["get", "text", reference]),
         ];
-        let answers = self.act(name, &fill).await?;
+        let answers = match self.act(name, &fill).await {
+            Err(error) if submit && error.to_string().starts_with(REFUSED) => {
+                return Err(laravel::abort_with(422, format!("Enter wasn't pressed. {error}")));
+            }
+            answers => answers?,
+        };
 
-        // The browser says it typed even in a field that takes nothing, so look for the text...
+        // The browser can say it typed when the page changed or dropped the text, so look for it...
         let went_in = answers
             .iter()
             .any(|answer| same_letters(&answer.text("value"), text) || same_letters(&answer.text("text"), text));
@@ -1056,10 +1063,7 @@ fn first(answers: &[Answer]) -> laravel::Result<&Answer> {
 pub(super) fn failure(answer: &Answer) -> laravel::Error {
     let reason = shorten(answer.error.as_deref().unwrap_or("no reason given"), MAX_LINE_CHARS);
 
-    laravel::abort_with(
-        422,
-        format!("The browser couldn't do that. Its error follows. {UNTRUSTED}\n\n{reason}"),
-    )
+    laravel::abort_with(422, format!("{REFUSED} Its error follows. {UNTRUSTED}\n\n{reason}"))
 }
 
 /// A script that fails unless the page is still on this site, whatever the page itself does.
