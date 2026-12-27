@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { CircleCheckBigIcon, LayoutGridIcon, SquareKanbanIcon } from 'lucide-react';
+import { CircleCheckBigIcon, SquareKanbanIcon } from 'lucide-react';
 
 import AccountMenu from '@/components/AccountMenu';
 import { dockItem } from '@/components/dock-variants';
@@ -11,7 +11,7 @@ export default function Dock({ path }: { path: string }) {
     const tasks = `/spaces/${space.id}/tasks`;
 
     return (
-        <ul className="app-dock grid shrink-0 grid-cols-4 gap-1 border-t p-2">
+        <ul className="app-dock grid shrink-0 grid-cols-3 gap-1 border-t p-2">
             <li>
                 <Link
                     href={tasks}
@@ -38,16 +38,6 @@ export default function Dock({ path }: { path: string }) {
                         )}
                     </span>
                     Approvals
-                </Link>
-            </li>
-            <li>
-                <Link
-                    href="/settings/connections"
-                    aria-current={path.startsWith('/settings/connections') ? 'page' : undefined}
-                    className={dockItem}
-                >
-                    <LayoutGridIcon className="size-5" />
-                    Apps
                 </Link>
             </li>
             <li>
