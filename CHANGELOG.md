@@ -7,8 +7,16 @@ Each release has a heading with its version, and what's below it goes into the r
 New:
 
 - **See pull requests in the chat.** When a coding agent or a nano opens one, it gets a card in the chat that says how it stands: draft, checks, review, merged. Look at the changed lines beside the chat, or go to GitHub from there. Coding agents now push their work and open a pull request by themselves, unless you say not to.
+- **Correct a mail before it goes out.** When a nano wants to answer someone's mail, press **Edit** on the card, change the text and send it. What you leave there is what goes out, and your nano is told.
+- **Give a nano to someone else.** Save it as a file from the menu in its profile, with the skills, routines and memories you tick, and they can import it into their own Nanocrew. Keys and connections never go in.
+- **Have memories tidied at night.** Turn it on in Settings, under Shared memory, and a model merges what your nanos remember twice, updates what changed and forgets what's over. What you wrote yourself stays as it is. Each nano's memory shows what changed and why, and you can undo it for seven days.
+- **Answer with a click.** When a nano needs you to choose, it can ask with two to four options, in its own chat or in a group. Click one or write your own answer. In Telegram and other chat apps, the options come as a list.
+- **Let it pay, one yes at a time.** Save a payment card in your keychain, and a nano can pay at some shops with its browser. You say yes to every payment and it never sees the number. Where that doesn't work, you pay in its browser yourself.
 
 Changed:
+
+- Apps moved from the row below your chats into the Account menu, above Settings.
+- **Providers get a key for each chat.** OpenAI, OpenRouter, xAI, Mistral, Fireworks, Kimi and Together can use it to find what they still have of a chat, which costs less than reading it again. It's a random-looking text that says nothing about you or the chat. If you use OpenRouter, its log now groups requests by it.
 
 Fixed:
 

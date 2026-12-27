@@ -15,7 +15,7 @@ use crate::actions::telegram::{inbox, outbox};
 use crate::actions::{
     awaited_commands, backup_schedules, bringing, coding_sessions, github_deliveries, goals, lists, meetings, members,
     nanos, phone_calls, places, pull_requests, push, quiet_chats, routine_runs, spending, subagents, tasks, telemetry,
-    uploads, usage,
+    tidying, uploads, usage,
 };
 use crate::config::services::{Proxies, RailwayConfig, Sentry, TrustedProxies};
 use crate::http::middleware::{
@@ -46,7 +46,8 @@ pub fn configure() -> ApplicationBuilder {
             app.instance(providers::patient(addresses::client()));
             app.instance(error_reports);
         })
-        // A provider's key has no business in the session. People paste them into the address too...
+        // A provider's key or a payment card has no business in the session. People paste keys into the
+        // address too...
         .with_errors(move |errors, config| {
             // Finding out who called whom takes a while, so only when someone gets to see it...
             errors.capture_backtraces(
@@ -58,6 +59,7 @@ pub fn configure() -> ApplicationBuilder {
             );
             errors.report_all(move |error| reporter.take(error));
             errors.dont_flash(["key", "address", "secret", "client_secret", "token", "auth", "password"]);
+            errors.dont_flash(["number", "expiry", "holder", "security_code"]);
 
             // Otherwise a refusal waits in the session for the next page load, which can be another
             // tab's, and the save looks like it worked. `lib/refusals.ts` reads the answer...
@@ -94,6 +96,15 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(1.minute(), quiet_chats::look_back_due)
                 .name("look-back-at-chats")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.minute(), tidy_memories)
+                .name("tidy-memories")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.hour(), tidying::forget_old)
+                .name("forget-old-tidyings")
+                .immediately()
                 .when(|host| host.is_server());
             ticks
                 .every(15.seconds(), goals::go_on_due)
@@ -252,7 +263,8 @@ pub fn configure() -> ApplicationBuilder {
             }
 
             // "report " and "report" are two files, and deleting one mustn't delete the other...
-            middleware.replace(TrimStrings::except(["path", "folder", "file"]));
+            // And what someone made of a mail goes out just as they left it...
+            middleware.replace(TrimStrings::except(["path", "folder", "file", "edits.*.text"]));
 
             // Signing in with ChatGPT comes back to this one, whatever people opened...
             if host_of(&config.app.url) == "localhost" {
@@ -281,6 +293,15 @@ async fn recover_runs(runner: Inject<Runner>) -> laravel::Result<()> {
 /// On its own, because the server would wait for a tick when it stops.
 async fn prepare_computers(sandbox: Inject<Sandbox>, config: Section<RailwayConfig>) {
     task::spawn(async move { sandbox.prepare(config.prepared_disks).await });
+}
+
+/// On its own too. One that's cut off changed nothing, and isn't asked for again that night.
+async fn tidy_memories() {
+    task::spawn(async {
+        if let Err(error) = tidying::tidy_next().await {
+            laravel::report(error);
+        }
+    });
 }
 
 pub fn create() -> Application {

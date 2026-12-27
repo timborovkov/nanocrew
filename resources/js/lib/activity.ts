@@ -2,6 +2,7 @@ import { cardOf } from '@/lib/approvals';
 import { nanoDeed } from '@/lib/managing';
 import { offeredApp } from '@/lib/offers';
 import { savedPage } from '@/lib/pages';
+import { askedQuestion } from '@/lib/questions';
 import { describeTool } from '@/lib/tools';
 import type {
     Card,
@@ -283,6 +284,7 @@ function isPlain(use: ToolUse): boolean {
         savedPage(use) !== undefined ||
         nanoDeed(use) !== undefined ||
         offeredApp(use) !== undefined ||
+        askedQuestion(use) !== undefined ||
         use.offered
     ) {
         return false;

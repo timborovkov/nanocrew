@@ -4,8 +4,8 @@ use laravel::model::update;
 
 use crate::actions::app_offers::{Offer, offered};
 use crate::actions::transcripts::{self, page_in};
-use crate::actions::{delegation, groups, pull_requests};
-use crate::models::{ChatId, IncomingMail, MessageRequest, Nano, Page, PullRequest, Run, RunStatus};
+use crate::actions::{delegation, groups, pull_requests, questions};
+use crate::models::{ChatId, IncomingMail, MessageRequest, Nano, Page, PullRequest, Question, Run, RunStatus};
 
 /// Something the nano said, exactly as it is. Whoever shows it spells out hidden characters
 /// (`hidden::reveal`).
@@ -86,11 +86,13 @@ pub struct Made {
     pub apps: Vec<Offer>,
     /// The pull requests that came of it.
     pub pulls: Vec<PullRequest>,
+    /// What it asked, with options to click.
+    pub questions: Vec<Question>,
 }
 
 impl Made {
     pub fn is_empty(&self) -> bool {
-        self.pages.is_empty() && self.apps.is_empty() && self.pulls.is_empty()
+        self.pages.is_empty() && self.apps.is_empty() && self.pulls.is_empty() && self.questions.is_empty()
     }
 }
 
@@ -123,7 +125,22 @@ pub async fn made(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<Made>
     let calls: Vec<_> = results.iter().map(|result| result.id.as_str()).collect();
     let pulls = pull_requests::made_by(run_id, &calls).await?;
 
-    Ok(Made { pages, apps, pulls })
+    let asked = results
+        .iter()
+        .filter_map(|result| questions::asked_in(&result.name, &result.output));
+    let questions = Question::query()
+        .filter(Question::nano_id.eq(nano.id))
+        .filter(Question::id.is_in(asked.collect::<Vec<_>>()))
+        .order_by(Question::id.asc())
+        .get()
+        .await?;
+
+    Ok(Made {
+        pages,
+        apps,
+        pulls,
+        questions,
+    })
 }
 
 /// Where a message came from: whatever a channel links its messages to.

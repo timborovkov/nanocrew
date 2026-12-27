@@ -3,14 +3,17 @@
 use std::sync::{Arc, Mutex};
 
 use app::actions::nanos::open_conversation;
-use app::actions::{memories, nano_choices, runs, skills};
+use app::actions::{groups, memories, nano_choices, runs, skills};
 use app::models::{ApprovalMode, ModelConnection, Nano, Provider, Trigger, UsageRecord, User};
 use app::services::sandbox::Sandbox;
-use app::testing::{owner, settle};
+use app::testing::{hand_off, join, owner, settle, settle_all, space_of};
 use laravel::db;
 use laravel::http::client::{self, Request};
+use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::Value;
+
+type Asked = Arc<Mutex<Vec<Value>>>;
 
 /// Someone with a memory and a skill, whose nano uses this provider.
 async fn nano(app: &Application, provider: Provider, model: &str) -> laravel::Result<(User, Nano)> {
@@ -56,7 +59,7 @@ fn stream(events: &[Value]) -> client::FakeResponse {
 }
 
 /// Anthropic, which answers with these, or calls `ls` where there's nothing.
-fn anthropic(answers: Vec<Option<&'static str>>) -> (client::HttpFake, Arc<Mutex<Vec<Value>>>) {
+fn anthropic(answers: Vec<Option<&'static str>>) -> (client::HttpFake, Asked) {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&requests);
 
@@ -96,7 +99,7 @@ fn anthropic(answers: Vec<Option<&'static str>>) -> (client::HttpFake, Arc<Mutex
 }
 
 /// OpenRouter, which calls `ls` in its second reply, and says hi in the others.
-fn openrouter() -> (client::HttpFake, Arc<Mutex<Vec<Value>>>) {
+fn openrouter() -> (client::HttpFake, Asked) {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&requests);
 
@@ -331,6 +334,448 @@ async fn openrouter_is_only_asked_where_it_has_to_be(app: Application) -> larave
         // Its words are all there...
         assert_eq!(requests[1]["messages"][2]["content"], json!("Hi."));
     }
+
+    Ok(())
+}
+
+const RUN_LS: &str = "Please run ls";
+const SUMMARY: &str = "Half of it is done.";
+
+/// Any provider that works like OpenAI, in either of its APIs. It runs `ls` when asked to, sums up, and otherwise
+/// says hi. Returns what it was asked for work, and for anything else.
+fn like_openai() -> (client::HttpFake, Asked, Asked) {
+    let (work, others) = (Asked::default(), Asked::default());
+    let (seen, seen_others) = (Arc::clone(&work), Arc::clone(&others));
+
+    let fake = client::fake().with("*", move |request: &Request| {
+        let request = request.json::<Value>().expect("json");
+        let is_responses = request["input"].is_array();
+        let messages = if is_responses {
+            &request["input"]
+        } else {
+            &request["messages"]
+        };
+        let is_work = request["tools"].is_array();
+        let latest = messages.as_array().and_then(|messages| messages.last()).cloned();
+        let latest = latest.unwrap_or_default();
+        let calls = is_work && latest["role"] == "user" && latest.to_string().contains(RUN_LS);
+        let id = format!("call_{}", seen.lock().expect("lock").len());
+        let says = if is_work { "Hi." } else { SUMMARY };
+        let list = if is_work { &seen } else { &seen_others };
+        list.lock().expect("lock").push(request.clone());
+
+        if !is_responses {
+            let choice = if calls {
+                json!({ "delta": { "tool_calls": [{ "index": 0, "id": id, "type": "function", "function": {
+                    "name": "run_command", "arguments": "{\"command\":\"ls\"}",
+                } }] }, "finish_reason": "tool_calls" })
+            } else {
+                json!({ "delta": { "content": says }, "finish_reason": "stop" })
+            };
+            let answer = json!({ "id": "c", "model": "m", "choices": [choice] });
+
+            return client::response()
+                .header("content-type", "text/event-stream")
+                .body(format!("data: {answer}\n\ndata: [DONE]\n\n"));
+        }
+
+        let item = if calls {
+            json!({
+                "type": "function_call", "id": format!("fc_{id}"), "call_id": id, "name": "run_command",
+                "arguments": "{\"command\":\"ls\"}",
+            })
+        } else {
+            json!({ "type": "message", "id": "m", "role": "assistant", "content": [{ "type": "output_text", "text": says }] })
+        };
+        let response = json!({
+            "id": "r", "status": "completed", "model": "gpt-a", "output": [item],
+            "usage": { "input_tokens": 3, "output_tokens": 2 },
+        });
+
+        if request["stream"] != json!(true) {
+            return client::response().json(response);
+        }
+
+        let mut events = vec![json!({ "type": "response.output_item.added", "item": item })];
+        if !calls {
+            events.push(json!({ "type": "response.output_text.delta", "item_id": "m", "delta": says }));
+        }
+        events.push(json!({ "type": "response.output_item.done", "item": item }));
+        events.push(json!({ "type": "response.completed", "response": response }));
+
+        stream(&events)
+    });
+
+    (fake, work, others)
+}
+
+fn key(request: &Value) -> String {
+    let key = request["prompt_cache_key"].as_str();
+
+    key.unwrap_or_else(|| panic!("no key: {request}")).to_owned()
+}
+
+fn keys_in(request: &Value) -> Vec<&'static str> {
+    ["prompt_cache_key", "session_id"]
+        .into_iter()
+        .filter(|field| !request[*field].is_null())
+        .collect()
+}
+
+/// The key that all requests since the last time had, which has to be the same one.
+fn only_key(requests: &Mutex<Vec<Value>>) -> String {
+    let requests = std::mem::take(&mut *requests.lock().expect("lock"));
+    let mut keys: Vec<_> = requests.iter().map(key).collect();
+    assert!(!keys.is_empty());
+    keys.dedup();
+    assert_eq!(keys.len(), 1, "{keys:?}");
+
+    keys.remove(0)
+}
+
+#[laravel::test]
+async fn openai_gets_a_key_for_each_conversation_of_each_person(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, Provider::OpenAi, "gpt-a").await?;
+    let (_provider, requests, _) = like_openai();
+    let ask = async |person: &User, message: &str| {
+        runs::enqueue(&nano, person, Trigger::Message, message).await?;
+        settle(&nano).await
+    };
+
+    // Two steps, and then another run...
+    ask(&user, RUN_LS).await?;
+    assert_eq!(requests.lock().expect("lock").len(), 2);
+    let own = only_key(&requests);
+    ask(&user, "Hello again").await?;
+    assert_eq!(only_key(&requests), own);
+
+    // Someone else in the same chat...
+    let ben = User::factory().create().await?;
+    join(&ben, nano.space_id).await?;
+    let connection = ModelConnection::factory()
+        .for_(ModelConnection::user, &ben)
+        .state(|made, _| made.provider(Provider::OpenAi))
+        .create()
+        .await?;
+    nano_choices::set_model(&nano, &ben, Some((connection.id, "gpt-a".to_owned()))).await?;
+    ask(&ben, "Hello from Ben").await?;
+    let bens = only_key(&requests);
+
+    let mut in_groups = Vec::new();
+    let scout = Nano::factory().of(&user).create().await?;
+    open_conversation(&scout).await?;
+    for name in ["Launch", "Garden"] {
+        let group = groups::start(space_of(&user), &user, name, &[nano.id, scout.id])
+            .await?
+            .expect("a group");
+        app.post(format!("/groups/{}/messages", group.id))
+            .acting_as(&user)
+            .json(json!({ "message": format!("@{} Hi there", nano.name), "mentions": [nano.id] }))
+            .await
+            .assert_redirect();
+        settle_all().await?;
+        in_groups.push(only_key(&requests));
+    }
+
+    let mut subagents = Vec::new();
+    for name in ["Look", "Search"] {
+        hand_off(&nano, name, "Look around").await?;
+        settle_all().await?;
+        let (work, reports): (Vec<_>, Vec<_>) = std::mem::take(&mut *requests.lock().expect("lock"))
+            .into_iter()
+            .partition(|request| request["instructions"].to_string().contains("You are a subagent"));
+        assert_eq!(work.len(), 1);
+        subagents.push(key(&work[0]));
+        // Its report is read in the chat it was started in...
+        assert!(!reports.is_empty() && reports.iter().all(|request| key(request) == own));
+    }
+
+    let mut all = vec![own, bens];
+    all.extend(in_groups);
+    all.extend(subagents);
+    for key in &all {
+        assert!(
+            key.len() == 32 && key.chars().all(|letter| letter.is_ascii_hexdigit()),
+            "{key}"
+        );
+        assert!(!nano.conversation_id.replace('-', "").contains(key.as_str()));
+    }
+    all.sort();
+    all.dedup();
+    assert_eq!(all.len(), 6);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_summary_keeps_the_key(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, Provider::OpenAi, "gpt-a").await?;
+    let (_provider, requests, others) = like_openai();
+
+    runs::enqueue(&nano, &user, Trigger::Message, "Hello").await?;
+    settle(&nano).await?;
+    let first = requests.lock().expect("lock")[0].clone();
+    let before = only_key(&requests);
+
+    for number in 0..60 {
+        let message = if number % 2 == 0 {
+            laravel::ai::Message::user(format!("{number} {}", "word ".repeat(10_000)))
+        } else {
+            laravel::ai::Message::assistant("Noted.")
+        };
+        db::table("agent_conversation_messages")
+            .insert(db::values! {
+                conversation_id: nano.conversation_id.as_str(),
+                agent: "NanoAgent",
+                role: if number % 2 == 0 { "user" } else { "assistant" },
+                status: "completed",
+                content: "Hi",
+                payload: serde_json::to_string(&message)?,
+                created_at: laravel::now(),
+            })
+            .await?;
+    }
+    runs::enqueue(&nano, &user, Trigger::Message, "Go on").await?;
+    settle(&nano).await?;
+
+    let others = others.lock().expect("lock");
+    let sent = requests.lock().expect("lock").last().expect("a request").clone();
+    assert!(!others.is_empty() && sent.to_string().contains(SUMMARY));
+    // That's why it's worth keeping...
+    for part in ["instructions", "tools"] {
+        assert_eq!(sent[part].to_string(), first[part].to_string(), "{part}");
+    }
+    // Nothing follows on the request for the summary itself...
+    assert!(others.iter().all(|request| request["prompt_cache_key"].is_null()));
+    assert_eq!(only_key(&requests), before);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_check_gets_no_key(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, Provider::OpenAi, "gpt-a").await?;
+    nano_choices::set_mode(&nano, &user, Some(ApprovalMode::Auto)).await?;
+    let (_provider, requests, others) = like_openai();
+
+    runs::enqueue(&nano, &user, Trigger::Message, RUN_LS).await?;
+    settle(&nano).await?;
+
+    assert!(!only_key(&requests).is_empty());
+    let checks = others.lock().expect("lock");
+    assert!(!checks.is_empty() && checks.iter().all(|request| request["prompt_cache_key"].is_null()));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_providers_that_take_a_key_get_one(app: Application) -> laravel::Result<()> {
+    const ELSEWHERE: &str = "https://93.184.216.34/v1";
+
+    for (provider, model, address, fields) in [
+        (Provider::OpenAi, "gpt-a", None, ["prompt_cache_key"].as_slice()),
+        (Provider::Xai, "grok-a", None, &["prompt_cache_key"]),
+        (
+            Provider::OpenRouter,
+            "openai/gpt-a",
+            None,
+            &["prompt_cache_key", "session_id"],
+        ),
+        (Provider::OpenRouter, "google/gemini-a", None, &["session_id"]),
+        (Provider::OpenRouter, "anthropic/claude-a", None, &["session_id"]),
+        // Whatever its models are called...
+        (Provider::Compatible, "openai/gpt-a", Some(ELSEWHERE), &[]),
+        (
+            Provider::Compatible,
+            "mistral-a",
+            Some("https://api.mistral.ai/v1"),
+            &["prompt_cache_key"],
+        ),
+    ] {
+        let (user, nano) = nano(&app, provider, model).await?;
+        db::table("model_connections")
+            .update(db::values! { address: address })
+            .await?;
+        let (_provider, requests, _) = like_openai();
+
+        runs::enqueue(&nano, &user, Trigger::Message, "Hello").await?;
+        settle(&nano).await?;
+
+        let requests = requests.lock().expect("lock");
+        assert_eq!(requests.len(), 1, "{model}");
+        assert_eq!(keys_in(&requests[0]), fields, "{provider:?} {model}");
+    }
+
+    Ok(())
+}
+
+fn with_server_model(settings: [(&'static str, &'static str); 4]) -> Application {
+    app::testing::configure().with_envs(settings).create()
+}
+
+fn with_openai() -> Application {
+    with_server_model([
+        ("AI_PROVIDER", "openai"),
+        ("OPENAI_API_KEY", "not-a-key"),
+        ("OPENAI_MODEL", "gpt-a"),
+        ("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+    ])
+}
+
+fn with_a_server_like_openai() -> Application {
+    with_server_model([
+        ("AI_PROVIDER", "openai"),
+        ("OPENAI_API_KEY", "not-a-key"),
+        ("OPENAI_MODEL", "gpt-a"),
+        ("OPENAI_BASE_URL", "https://api.openai.com.example.com/v1"),
+    ])
+}
+
+fn with_xai() -> Application {
+    with_server_model([
+        ("AI_PROVIDER", "xai"),
+        ("XAI_API_KEY", "not-a-key"),
+        ("XAI_MODEL", "grok-a"),
+        ("XAI_URL", "https://api.x.ai/v1"),
+    ])
+}
+
+/// Its options go by another name than OpenAI's.
+fn with_openrouter() -> Application {
+    with_server_model([
+        ("AI_PROVIDER", "ollama"),
+        ("OLLAMA_API_KEY", "not-a-key"),
+        ("OLLAMA_MODEL", "openai/gpt-a"),
+        ("OLLAMA_URL", "https://openrouter.ai/api/v1"),
+    ])
+}
+
+/// Which keys the server's own model gets.
+async fn server_gets(app: &Application) -> laravel::Result<Vec<&'static str>> {
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).trusted().create().await?;
+    open_conversation(&nano).await?;
+    app.swap(Sandbox::fake());
+    let (_provider, requests, _) = like_openai();
+
+    runs::enqueue(&nano, &user, Trigger::Message, "Hello").await?;
+    settle(&nano).await?;
+
+    let requests = requests.lock().expect("lock");
+    assert_eq!(requests.len(), 1);
+
+    Ok(keys_in(&requests[0]))
+}
+
+#[laravel::test(app = with_openai)]
+async fn the_servers_own_openai_model_gets_a_key(app: Application) -> laravel::Result<()> {
+    assert_eq!(server_gets(&app).await?, ["prompt_cache_key"]);
+
+    Ok(())
+}
+
+#[laravel::test(app = with_a_server_like_openai)]
+async fn another_server_in_its_place_gets_none(app: Application) -> laravel::Result<()> {
+    assert!(server_gets(&app).await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test(app = with_xai)]
+async fn the_servers_own_xai_model_gets_a_key(app: Application) -> laravel::Result<()> {
+    assert_eq!(server_gets(&app).await?, ["prompt_cache_key"]);
+
+    Ok(())
+}
+
+#[laravel::test(app = with_openrouter)]
+async fn the_servers_own_model_at_openrouter_gets_both(app: Application) -> laravel::Result<()> {
+    assert_eq!(server_gets(&app).await?, ["prompt_cache_key", "session_id"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_backup_gets_what_is_right_for_its_provider(app: Application) -> laravel::Result<()> {
+    let (mut user, nano) = nano(&app, Provider::Anthropic, "claude-a").await?;
+    let backup = ModelConnection::factory()
+        .for_(ModelConnection::user, &user)
+        .state(|made, _| made.provider(Provider::OpenAi))
+        .create()
+        .await?;
+    update!(user {
+        backup_connection_id: Some(backup.id),
+        backup_model_name: Some("gpt-a".to_owned()),
+    })
+    .await?;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&requests);
+    let _provider = client::fake().with("*", move |request: &Request| {
+        let request = request.json::<Value>().expect("json");
+        let is_main = request["model"] == "claude-a";
+        seen.lock().expect("lock").push(request);
+
+        if is_main {
+            return client::response().status(401).json(json!({
+                "type": "error", "error": { "type": "authentication_error", "message": "no" }
+            }));
+        }
+
+        stream(&[
+            json!({ "type": "response.output_text.delta", "item_id": "m", "delta": "Hi." }),
+            json!({ "type": "response.completed", "response": { "id": "r", "status": "completed" } }),
+        ])
+    });
+
+    runs::enqueue(&nano, &user, Trigger::Message, "Hello").await?;
+    settle(&nano).await?;
+
+    let requests = requests.lock().expect("lock");
+    let [main, backup] = requests.as_slice() else {
+        panic!("{} requests", requests.len());
+    };
+    assert!(main["cache_control"].is_object() && main["prompt_cache_key"].is_null());
+    assert!(backup["prompt_cache_key"].is_string() && !backup.to_string().contains("cache_control"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn openai_gets_the_same_start_in_each_step_and_run(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, Provider::OpenAi, "gpt-a").await?;
+    let (_provider, requests, _) = like_openai();
+
+    for message in [RUN_LS, "Thanks", RUN_LS] {
+        runs::enqueue(&nano, &user, Trigger::Message, message).await?;
+        settle(&nano).await?;
+    }
+
+    let requests = requests.lock().expect("lock");
+    let [first, second, thanks, third, fourth] = requests.as_slice() else {
+        panic!("{} requests", requests.len());
+    };
+    let input = |request: &Value| request["input"].as_array().expect("messages").clone();
+
+    // As text, because the order of the tools and of what's in them counts too...
+    for request in requests.iter() {
+        for part in ["instructions", "tools"] {
+            assert_eq!(request[part].to_string(), first[part].to_string(), "{part}");
+        }
+    }
+
+    // A step sends all of the one before it again, and only adds to it...
+    for (before, after) in [(first, second), (third, fourth)] {
+        let (before, after) = (input(before), input(after));
+        assert!(after.len() > before.len());
+        assert_eq!(after[..before.len()], before[..]);
+    }
+
+    // Only the latest message has the memories and skills with it, so that one changes with the next run. What
+    // was said before it doesn't...
+    let (end, thanks, third) = (input(second), input(thanks), input(third));
+    assert!(end[0].to_string().contains("Likes oats") && !thanks[0].to_string().contains("Likes oats"));
+    assert_eq!(thanks[1..end.len()], end[1..]);
+    assert_eq!(third[..thanks.len() - 1], thanks[..thanks.len() - 1]);
 
     Ok(())
 }

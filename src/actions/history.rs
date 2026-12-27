@@ -7,7 +7,7 @@ use laravel::model::update;
 use serde_json::json;
 
 use crate::actions::transcripts::{self, Transcript, interrupted};
-use crate::actions::{approvals, coding_sessions, groups, people, unread_tools};
+use crate::actions::{approvals, coding_sessions, groups, people, questions, unread_tools};
 use crate::ai::skills;
 use crate::ai::summary::{MANY, Summary};
 use crate::models::{ChatId, Nano, Person, Run, RunStatus, Trigger};
@@ -142,7 +142,7 @@ impl Row {
                         _ => people::quoted(
                             name,
                             writer_id,
-                            &coding_sessions::without(&skills::without(&self.content, text)),
+                            &questions::without(&coding_sessions::without(&skills::without(&self.content, text))),
                         ),
                     };
                 }

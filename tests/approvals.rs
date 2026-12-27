@@ -12,8 +12,8 @@ use app::actions::{
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
     ApprovalMode, ApprovalRule, CallSetting, ChatId, CodingWorkplace, Effect, FromOthers, HistoryService, MailInbox,
-    McpServer, McpTool, MeetingService, MeetingSetting, Memory, ModelConnection, Nano, PageKind, Person, Provider,
-    Routine, RuleKind, Run, RunStatus, SavedLogin, Trigger, User, When, WorkHistory,
+    McpServer, McpTool, MeetingService, MeetingSetting, Memory, ModelConnection, Nano, PageKind, PaymentCard, Person,
+    Provider, Routine, RuleKind, Run, RunStatus, SavedLogin, Trigger, User, When, WorkHistory,
 };
 use app::services::approvals::{Declared, Reach, tools};
 use app::services::sandbox::{Browser, Desktop, Sandbox};
@@ -1480,6 +1480,15 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
                 "site": site,
                 "fields": [{ "target": "e1", "label": "More", "what": "password" }],
             }),
+            "list_payment_cards" => json!({}),
+            "pay" => json!({
+                "card": 1,
+                "site": site,
+                "amount": "€5",
+                "purchase": "Tea",
+                "fields": [{ "target": "e1", "label": "Card number", "what": "number" }],
+                "button": { "target": "e2", "label": "Pay" },
+            }),
             "record_screen" => json!({ "action": "start_browser" }),
             "show_video" => json!({ "path": "cut.mp4" }),
             "read_page" | "take_screenshot" | "see_page" | "see_desktop" => json!({}),
@@ -1522,6 +1531,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "finish_goal" => json!({ "proof": "There is tea." }),
             "wait_for" => json!({ "minutes": 5, "reason": "Tea" }),
             "ask_owner" => json!({ "question": "Tea?" }),
+            "ask_question" => json!({ "question": "Tea?", "options": [{ "label": "Yes" }, { "label": "No" }] }),
             "join_meeting" => json!({ "link": "https://zoom.us/j/81234567890", "purpose": "" }),
             "read_mail" | "read_transcript" => json!({}),
             "answer_mail" => json!({ "id": 1, "to": "bo@example.com", "text": "Tea" }),
@@ -1602,6 +1612,22 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             .await?;
         }
 
+        if matches!(tool, "list_payment_cards" | "pay") {
+            PaymentCard::query().delete().await?;
+            create!(PaymentCard {
+                id: 1,
+                user_id: user.id,
+                name: "Tea",
+                brand: "Visa",
+                last_four: "4242",
+                encrypted_details: laravel::crypt::encrypt_string(
+                    r#"{"number":"4242424242424242","month":4,"year":2099,"holder":"Ada"}"#
+                )?,
+                all_nanos: true,
+            })
+            .await?;
+        }
+
         if tool.ends_with("_coding") {
             create!(CodingWorkplace {
                 user_id: user.id,
@@ -1668,6 +1694,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             tool,
             "request_takeover"
                 | "request_login"
+                | "pay"
                 | "place_call"
                 | "answer_mail"
                 | "add_code_workplace"

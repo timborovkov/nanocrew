@@ -20,9 +20,17 @@ import { ifOffline } from '@/lib/saves';
 import { usePasskey } from '@/lib/use-passkey';
 
 const URL = '/settings/login/confirm';
+const WHY =
+    'This changes how people log in, so show that it’s you first. That counts for ten minutes.';
 
 interface Props {
     open: boolean;
+    /** Where they show it. That says what it counts for. */
+    url?: string;
+    /** Why they have to. */
+    why?: string;
+    /** Where someone without a password is after they logged in again. */
+    comesBackTo?: string;
     /** Someone who came with single sign-on has none. */
     hasPassword: boolean;
     /** Where they log in with single sign-on, if they do. */
@@ -33,7 +41,7 @@ interface Props {
     onConfirmed: () => void;
 }
 
-/** Asks someone to show that it's still them, before they change how they log in. */
+/** Asks someone to show that it's still them, before something that being logged in isn't enough for. */
 export default function ConfirmDialog({ open, onClose, ...props }: Props) {
     return (
         <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
@@ -48,20 +56,23 @@ export default function ConfirmDialog({ open, onClose, ...props }: Props) {
     );
 }
 
-function Header() {
+function Header({ why = WHY }: Pick<Props, 'why'>) {
     return (
         <DialogHeader>
             <DialogTitle>Is it you?</DialogTitle>
-            <DialogDescription>
-                This changes how people log in, so show that it’s you first. That counts for ten
-                minutes.
-            </DialogDescription>
+            <DialogDescription>{why}</DialogDescription>
         </DialogHeader>
     );
 }
 
-function WithPasskey({ label, onConfirmed }: { label: string; onConfirmed: () => void }) {
-    const { start, busy, error } = usePasskey<PasskeyRequest>(`${URL}/passkey`);
+interface PasskeyProps {
+    label: string;
+    url: string;
+    onConfirmed: () => void;
+}
+
+function WithPasskey({ label, url, onConfirmed }: PasskeyProps) {
+    const { start, busy, error } = usePasskey<PasskeyRequest>(`${url}/passkey`);
 
     return (
         <div className="space-y-2">
@@ -79,20 +90,30 @@ function WithPasskey({ label, onConfirmed }: { label: string; onConfirmed: () =>
 }
 
 /** For someone without a password. */
-function ConfirmElsewhere({ provider, hasPasskey, onClose, onConfirmed }: Omit<Props, 'open'>) {
+function ConfirmElsewhere({
+    url = URL,
+    why,
+    comesBackTo = 'Settings, under Login',
+    provider,
+    hasPasskey,
+    onClose,
+    onConfirmed,
+}: Omit<Props, 'open'>) {
     return (
         <div className="space-y-4">
-            <Header />
-            {hasPasskey && <WithPasskey label="Use a passkey" onConfirmed={onConfirmed} />}
+            <Header why={why} />
+            {hasPasskey && (
+                <WithPasskey label="Use a passkey" url={url} onConfirmed={onConfirmed} />
+            )}
             {provider && (
                 <>
                     <p className="text-body wrap-anywhere">
-                        Log in with {provider} again. You come back to Settings, under Login, and
-                        can do this then.
+                        Log in with {provider} again. You come back to {comesBackTo}, and can do
+                        this then.
                     </p>
                     <SsoLogin
                         label={`Log in with ${provider}`}
-                        action={`${URL}/sso`}
+                        action={`${url}/sso`}
                         size="default"
                     />
                 </>
@@ -112,12 +133,12 @@ function ConfirmElsewhere({ provider, hasPasskey, onClose, onConfirmed }: Omit<P
     );
 }
 
-function Confirm({ hasPasskey, onClose, onConfirmed }: Omit<Props, 'open'>) {
+function Confirm({ url = URL, why, hasPasskey, onClose, onConfirmed }: Omit<Props, 'open'>) {
     const form = useForm({ password: '' });
 
     function submit(event: FormEvent) {
         event.preventDefault();
-        form.post(URL, {
+        form.post(url, {
             preserveScroll: true,
             preserveState: true,
             ...ifOffline((reason) => form.setError('password', reason)),
@@ -137,7 +158,7 @@ function Confirm({ hasPasskey, onClose, onConfirmed }: Omit<Props, 'open'>) {
 
     return (
         <form onSubmit={submit} className="space-y-4">
-            <Header />
+            <Header why={why} />
             <Field label="Your password" error={form.errors.password}>
                 {(control) => (
                     <Input
@@ -150,7 +171,9 @@ function Confirm({ hasPasskey, onClose, onConfirmed }: Omit<Props, 'open'>) {
                     />
                 )}
             </Field>
-            {hasPasskey && <WithPasskey label="Use a passkey instead" onConfirmed={onConfirmed} />}
+            {hasPasskey && (
+                <WithPasskey label="Use a passkey instead" url={url} onConfirmed={onConfirmed} />
+            )}
             <DialogFooter>
                 <Button type="button" variant="ghost" onClick={onClose}>
                     Cancel

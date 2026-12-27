@@ -77,6 +77,10 @@ pub struct Run {
     /// The messages this one answers. In a group, the `GroupMessage` has them.
     #[default]
     pub replies: Json<Vec<Reply>>,
+    /// The nano's question whose option they clicked to send this, and what that option says. The nano wrote both,
+    /// so they're never in `prompt`.
+    pub question_id: Option<u64>,
+    pub picked: Option<String>,
     /// How long the nano worked on it. Waiting for an answer doesn't count.
     #[default]
     pub worked_ms: u64,
@@ -112,7 +116,8 @@ pub struct Run {
     pub written_by_nano: bool,
     #[default]
     pub written_after_outside: bool,
-    /// The nano its routine was set up for, if it wasn't its own idea or its owner's.
+    /// The nano its routine was set up for, if it wasn't its own idea or its owner's. If someone clicked an option,
+    /// what the work that asked was held to.
     #[serde(skip)]
     pub on_behalf: Option<Json<OnBehalf>>,
     /// The start of what a webhook sent along, until the run ends. Strangers can write it.
@@ -169,7 +174,8 @@ impl Run {
             .filter(|item| matches!(item.finding, Finding::Asked(_)))
             .peekable();
 
-        asked.peek().is_some() && asked.all(|item| Declared::needs_their_hands(&item.tool))
+        asked.peek().is_some()
+            && asked.all(|item| Declared::needs_their_hands(&item.tool) && !Declared::pays(&item.tool))
     }
 
     /// When the words from outside that it brought in were first read.
@@ -184,7 +190,7 @@ impl Run {
 
     /// Whether its message is what the owner wrote. One they passed on is a stranger's.
     pub fn is_owners_words(&self) -> bool {
-        self.trigger.is_owner() && !self.forwarded
+        self.trigger.is_owner() && !self.forwarded && self.picked.is_none()
     }
 
     /// Where people see it. What a subagent does shows in the chat it was started in.
@@ -361,6 +367,31 @@ pub struct Reviewed {
     /// Where it would have a coding agent work.
     #[serde(default)]
     pub workplace: Option<AskedWorkplace>,
+    /// The texts its owner wrote in place of the nano's, by the argument each is in. See `edited_calls`.
+    #[serde(default)]
+    pub edited: BTreeMap<String, String>,
+    /// What it would pay, and on which page.
+    #[serde(default)]
+    pub payment: Option<AskedPayment>,
+}
+
+/// A payment, as its owner saw it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskedPayment {
+    pub card: u64,
+    pub name: String,
+    pub brand: String,
+    pub last_four: String,
+    /// Stands for what's saved in the card, so a yes doesn't count for another number.
+    pub version: String,
+    /// Where the page is, such as `https://shop.example`.
+    pub site: String,
+    pub title: String,
+    /// The last lines of the page with an amount in them, and how many there are before those.
+    pub amounts: Vec<String>,
+    pub more_amounts: usize,
+    /// Stands for the whole page.
+    pub page: String,
 }
 
 /// Where a coding agent would work, as its owner saw it.

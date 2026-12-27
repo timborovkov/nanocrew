@@ -1386,6 +1386,7 @@ fn add_skills(
                 name,
                 description,
                 steps: steps.to_owned(),
+                to_do: Vec::new(),
                 unknown,
             });
 

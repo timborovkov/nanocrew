@@ -127,7 +127,7 @@ export default function Conversation(props: Props) {
                     <SignInCard key={service.id} service={service} />
                 ))}
                 {!working && <WaitingNote teamwork={teamwork} />}
-                {queued.map(({ key, writer, text, files, replies }) => (
+                {queued.map(({ key, writer, text, picked, files, replies }) => (
                     <UserBubble
                         {...actions}
                         key={key}
@@ -135,6 +135,7 @@ export default function Conversation(props: Props) {
                         writer={writer}
                         first={first.has(key)}
                         text={text}
+                        picked={picked}
                         files={files}
                         quotes={replies}
                         queued

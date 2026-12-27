@@ -7,6 +7,7 @@
 - A new nano's chat starts with a few ideas for a first message. Pick one, and it's in the message box for you to change and send.
 - Send messages while a nano works, and it reads them at its next step. Or stop it. You can go on chatting while it waits for your OK.
 - Or queue a message, with Queue or Ctrl+Enter (⌘+Enter on a Mac). It gets a turn of its own when the work is done, in a group once everyone is done. Until then you can edit, move or delete it, or send it after all, and only you see it. After a stop or a problem, the queue waits until you press Resume. Up to 20 can wait in each chat.
+- **A question with options.** When your choice changes what a nano does next, it can ask with two to four answers to click. You can always write something else instead, which closes the question. So does a newer question from that nano. Only the person who was asked can click. An answer is no OK for anything: what needs your OK still asks for it.
 - **Keep at it.** For something big, press ∞ in the message box before you send. The nano goes on by itself until it's done, for days or weeks if it takes that.
     - A line above the message box says how it's going, since when, and what it used if the prices are known. There's no limit on what it may use, so pause or end it there when you want. You can go on chatting meanwhile.
     - It can wait for things, such as a build or a reply, and it tries again by itself when its model can't be reached.
@@ -69,6 +70,7 @@ Browse, preview, upload, download and delete the files on a nano's computer, or 
 ## Memory and skills
 
 - Nanos remember facts between chats, on their own or shared by the whole crew. They save without asking, and you can edit what they remember. What one saved after reading something from outside is [marked](security.md#when-nanos-ask-you) until you say it looks right.
+- Over time a memory gets things twice, or out of date. In Settings, under Shared memory, you can have your nanos tidy theirs at night. It's off until you turn it on, because it [costs a little](costs.md). They only touch what they wrote for you, never what you wrote yourself, what they saved for others, or shared memory. At most 10 memories are rewritten and about a fifth go each time. A nano's memory shows what changed and why, under Tidied lately, and anyone in the space can undo it for seven days. What someone changed since then stays beside what comes back.
 - A skill is a set of steps for a kind of task, with files if you like. Nanos load one when it fits, or you pick one with `/`.
 - Start with one of the five that come along, write your own, or ask a nano to save what it just did. You can also add one from a public GitHub repository, after reading all of it.
 
@@ -126,11 +128,13 @@ Connect services such as Google Calendar, Slack, GitHub and Notion in Settings, 
 
 Most only take a click and a sign-in. Google, Slack, HubSpot and Asana need [a one-time set-up](connections.md#a-one-time-set-up) first.
 
-For a website without any of that, just ask. When a nano needs [a login](keychain.md), it shows you a form for it in the chat, signs in with its browser and never sees the password.
+For a website without any of that, just ask. When a nano needs [a login](keychain.md), it shows you a form for it in the chat, signs in with its browser and never sees the password. With [a payment card you saved](keychain.md#let-a-nano-pay), it can also pay at some shops, after your yes to each payment.
 
 ## Bots from another app
 
 [Bring your bots over](import.md) from Grok Bot, OpenClaw, Hermes, or an assistant such as ChatGPT or Claude, with their instructions, memory, skills and routines. Look at everything that was found, and choose what comes along.
+
+You can also [save a nano as a file](nano-files.md) and give it to someone with a Nanocrew of their own.
 
 ## What they may do without asking
 
@@ -138,7 +142,7 @@ For a website without any of that, just ask. When a nano needs [a login](keychai
 
 Nanos get on with what you ask for. Before they run a command, change a file or open a web page, a model checks that it fits, and you're asked when it isn't sure. In Settings, under Approvals, you can have them ask you each time instead, or never. You can also always allow, always ask about or block a tool or a site. Before you do, read [when nanos ask you](security.md#when-nanos-ask-you).
 
-**Approvals**, below the list, has everything that waits for your OK in one place, from all your nanos, groups and spaces. Answer one after the other there, without going to each chat. The number beside it says how many there are, and notifications bring you there too.
+**Approvals**, below the list, has everything that waits for your OK in one place, from all your nanos, groups and spaces. Answer one after the other there, without going to each chat. You can correct a [mail to someone else](mail.md) on its card before it goes out. The number beside it says how many there are, and notifications bring you there too.
 
 ## Logging in
 

@@ -218,6 +218,7 @@ pub async fn show(
         place.subagent.is_some() && subagent.is_none() && request.header("x-inertia-partial-data").is_none(),
         404,
     )?;
+    let (tidied, tidier) = (nano.clone(), user.clone());
     let (looked_at, scrolled, planned) = (nano.clone(), nano.clone(), nano.clone());
     let hearer = user.clone();
     let (viewer, reader, looker) = (user.clone(), user.clone(), user.clone());
@@ -241,6 +242,7 @@ pub async fn show(
     let memories = actions::memories::cards(actions::memories::own(&nano).await?, &user).await?;
     let memory_fits_shared = actions::memories::fits_shared(&nano).await?;
     let may_delete = user.can(NanoPolicy::delete, &nano).await?;
+    let may_give_away = user.can(NanoPolicy::give_away, &nano).await?;
     let services = actions::connections::labels(&user).await?;
     let skills = actions::skills::choices(std::slice::from_ref(&nano), &user).await?;
 
@@ -261,6 +263,8 @@ pub async fn show(
             }),
             routines => inertia::optional(async move || actions::routine_cards::load(&planned, &viewer).await),
             memories => memories,
+            tidyings => inertia::optional(async move || actions::tidying::journal(&tidied, &tidier).await),
+            nanosTidy => user.nanos_tidy_since.is_some(),
             pages => actions::pages::list(nano.id, &carded).await?,
             artifact => inertia::lazy(async move || {
                 Ok::<_, laravel::Error>(match beside(&opened_by, &opener, &open).await? {
@@ -293,6 +297,7 @@ pub async fn show(
             lists => actions::lists::listed(nano.space_id).await?,
             memoryFitsShared => memory_fits_shared,
             mayDelete => may_delete,
+            mayGiveAway => may_give_away,
             isShared => spaces::is_shared(nano.space_id).await?,
             nanoUsage => actions::usage::of_nano(&nano, &user).await?,
             nanoSpent => actions::spending::spent(&user, Some(nano.id)).await?,

@@ -28,6 +28,8 @@ pub struct QueuedMessage {
     pub replies: Json<Vec<Reply>>,
     /// The nano's question in the group that was open when they wrote this. A later one isn't what it answers.
     pub question_id: Option<u64>,
+    /// The same, for a question with options.
+    pub open_question_id: Option<u64>,
     /// Its place among what this person queued in this chat.
     pub position: u32,
     /// Why it doesn't go by itself. All that someone queued in a chat is paused at once.

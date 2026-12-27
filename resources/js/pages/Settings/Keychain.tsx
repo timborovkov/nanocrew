@@ -4,20 +4,23 @@ import { useState } from 'react';
 
 import Intro from '@/components/settings/Intro';
 import ConfirmButton from '@/components/ConfirmButton';
+import CardList from '@/components/keychain/CardList';
 import LoginDialog from '@/components/keychain/LoginDialog';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { siteName, whoMayUse } from '@/lib/keychain';
 import type { SavedLogin } from '@/lib/keychain';
+import type { SavedCard } from '@/lib/payments';
 import { ifOffline } from '@/lib/saves';
 import type { Pickable } from '@/lib/types';
 
 interface Props {
     logins: SavedLogin[];
+    paymentCards: SavedCard[];
     nanos: Pickable[];
 }
 
-export default function Keychain({ logins, nanos }: Props) {
+export default function Keychain({ logins, paymentCards, nanos }: Props) {
     const [open, setOpen] = useState<SavedLogin | 'new'>();
     const [problem, setProblem] = useState<string>();
 
@@ -53,6 +56,7 @@ export default function Keychain({ logins, nanos }: Props) {
             <Button onClick={() => setOpen('new')}>
                 <PlusIcon /> New login
             </Button>
+            <CardList cards={paymentCards} nanos={nanos} />
             {open && (
                 <LoginDialog
                     login={open === 'new' ? undefined : open}

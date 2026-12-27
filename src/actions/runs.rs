@@ -8,12 +8,15 @@ use laravel::db::{self, Json};
 use laravel::http::UploadedFile;
 use laravel::model::{create, update};
 use laravel::task;
+use laravel::time::Timestamp;
+use laravel::validation::invalid;
 use tokio::time::Instant;
 
 use crate::actions::approvals::{self, Gate, Settled, Sight};
 use crate::actions::begun;
 use crate::actions::delegation::Aftermath;
 use crate::actions::deliveries::{self, Delivery, meta};
+use crate::actions::edited_calls::{self, Edit};
 use crate::actions::heard;
 use crate::actions::history;
 use crate::actions::mail::others;
@@ -28,8 +31,8 @@ use crate::actions::tries::{Next, Tries, With};
 use crate::actions::waiting::{self, Step};
 use crate::actions::{
     awaited_commands, call_settings, coding_sessions, computers, connections, delegation, goals, groups, keychain,
-    meeting_settings, message_queue, people, pull_requests, quiet_chats, subagents, tailnets, unread_tools, uploads,
-    web_search, work_history,
+    meeting_settings, message_queue, payment_cards, people, pull_requests, questions, quiet_chats, subagents, tailnets,
+    unread_tools, uploads, web_search, work_history,
 };
 use crate::ai::memory::Shown;
 use crate::ai::nano_agent::ANSWER_TIME;
@@ -191,6 +194,8 @@ pub enum Answer {
     Always,
     /// They gave it the login it asked for, which is saved by now.
     Login(u64),
+    /// A yes to one payment, which has a form of its own.
+    Payment,
     No,
 }
 
@@ -302,6 +307,8 @@ pub struct Work<'a> {
     pub spoken: bool,
     /// What came before it in a talk with a voice model.
     pub talk: Option<&'a str>,
+    /// When they wrote it, if it waited before it was sent.
+    pub written_at: Option<Timestamp>,
 }
 
 impl<'a> Work<'a> {
@@ -316,6 +323,7 @@ impl<'a> Work<'a> {
             keeps_at: false,
             spoken: false,
             talk: None,
+            written_at: None,
         }
     }
 }
@@ -328,6 +336,11 @@ pub async fn save(nano: &Nano, work: &Work<'_>, kept: &[uploads::Kept]) -> larav
     } else {
         None
     };
+
+    if Trigger::WRITTEN.contains(&work.trigger) {
+        let written_at = work.written_at.unwrap_or_else(|| laravel::now().timestamp());
+        questions::pass_over(ChatId::Nano(nano.id), work.person, written_at).await?;
+    }
 
     let mut run = add(nano, work.person, work.trigger, work.prompt, Place::default()).await?;
 
@@ -452,6 +465,18 @@ pub async fn record_answer(
     calls: &[String],
     answer: Answer,
 ) -> laravel::Result<bool> {
+    record_edited(nano, person, message_id, calls, answer, &[]).await
+}
+
+/// The same, for a yes to what the owner made of the calls on the card. It counts for exactly these texts.
+pub async fn record_edited(
+    nano: &Nano,
+    person: Person,
+    message_id: u64,
+    calls: &[String],
+    answer: Answer,
+    edits: &[Edit],
+) -> laravel::Result<bool> {
     db::transaction(async |_tx| {
         let waiting = Run::query()
             .filter(Run::nano_id.eq(nano.id))
@@ -481,12 +506,29 @@ pub async fn record_answer(
             return Ok(false);
         }
 
+        // A rule or a yes to more like it would be about what the nano wrote...
+        laravel::abort_unless(edits.is_empty() || answer == Answer::Once, 422)?;
+
+        let mut review = run.review.take();
+        let reviewed = review.as_mut().map(|items| items.0.as_mut_slice()).unwrap_or_default();
+
+        if let Err(problem) = edited_calls::keep(reviewed, edits) {
+            invalid!(edits => problem.why());
+        }
+
         if answer == Answer::Always {
             let Some(offer) = approvals::offer(&asked) else {
                 return Err(laravel::abort_with(422, "This can only be allowed once."));
             };
 
             approvals::always_allow(person, offer).await?;
+        }
+
+        let is_payment = asked.iter().any(|question| Declared::pays(&question.tool));
+
+        // Nothing else says yes to one, however someone got to it...
+        if answer != Answer::No && is_payment != (answer == Answer::Payment) {
+            return Err(laravel::abort_with(422, "Say yes to a payment on its card in the app."));
         }
 
         if let Answer::Login(id) = answer {
@@ -502,17 +544,18 @@ pub async fn record_answer(
             }
             // They think differently about it now...
             Answer::No => yes_to_lists.clear(),
-            Answer::Once | Answer::Always | Answer::Login(_) => {}
+            Answer::Once | Answer::Always | Answer::Login(_) | Answer::Payment => {}
         }
 
         let given_login = match answer {
             Answer::Login(id) => Some(id),
             Answer::No => None,
-            Answer::Once | Answer::ForRequest | Answer::Always => run.given_login,
+            Answer::Once | Answer::ForRequest | Answer::Always | Answer::Payment => run.given_login,
         };
 
         update!(run {
             status: RunStatus::Queued,
+            review: review,
             yes_to_lists: Some(Json(yes_to_lists)),
             given_login: given_login,
             approved: Some(answer != Answer::No),
@@ -740,8 +783,13 @@ pub async fn recover(mut run: Run, retry: bool) -> laravel::Result<()> {
     }
 
     if retry {
-        return update!(run {
-            status: RunStatus::Queued
+        return db::transaction(async |_tx| {
+            questions::drop_unseen(&run, &nano).await?;
+
+            update!(run {
+                status: RunStatus::Queued
+            })
+            .await
         })
         .await;
     }
@@ -771,6 +819,10 @@ async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> 
 
         if let Some(run) = &latest {
             waiting::close(nano, run).await?;
+        }
+
+        if status != RunStatus::Completed {
+            questions::drop_unseen(run, nano).await?;
         }
 
         let status = if stopping && status != RunStatus::Completed {
@@ -1033,7 +1085,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let mut tries = Tries::default();
     let model = tries.first_model(&nano, run).await?;
     let browser = laravel::resolve::<Sandbox>().await?.browser().await;
-    let (approved, reviewed) = (run.approved, run.review.take());
+    // Not taken out of `run`, or `update!` would see no change and leave it there...
+    let (approved, reviewed) = (run.approved, run.review.clone());
     let (shown, thinking, gate) = (Shown::default(), Thinking::default(), Gate::of(run));
     let has_desktop = computers::has_desktop(&nano).await?;
     let has_screen = has_desktop || browser == Browser::Ready && !is_subagents;
@@ -1089,6 +1142,9 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let team = Team::of(&nano, run).await?;
     let in_routine = routine_runs::is_behind(run).await?;
     let logins = on_heap(|| keychain::usable(&nano, (&*run).into())).await?;
+    let has_cards = !on_heap(|| payment_cards::usable(&nano, (&*run).into()))
+        .await?
+        .is_empty();
     let coding = on_heap(|| coding_sessions::for_run(&nano, run)).await?;
     let can_search = web_search::is_on_for((&*run).into()).await?;
     let loads_libraries = super::libraries::may_load().await?;
@@ -1105,6 +1161,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         None => None,
     };
     let run_subagent = run.subagent_id;
+    // Whoever asked for work for another nano waits for an answer from that one, and nobody asked for a look back...
+    let may_ask = run.exchange_id.is_none() && !run.trigger.looks_back();
     let agent = |with: &With| {
         NanoAgent::new(nano.clone(), gate.clone(), browser)
             .connected_to(connections.clone())
@@ -1121,9 +1179,11 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .working_for(working_for.clone())
             .as_subagent(run_subagent)
             .keeping_at(goal.clone())
+            .asking(may_ask)
             .looking_back(run.trigger == Trigger::Learning)
             .reporting(history.is_some(), run.trigger == Trigger::WorkReport)
             .with_logins(!logins.is_empty())
+            .with_cards(has_cards)
             .coding_in(coding.clone())
             .searching(can_search)
             .loading_libraries(loads_libraries)

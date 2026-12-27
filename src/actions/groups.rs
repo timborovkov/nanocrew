@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use laravel::db::{self, Json, values};
@@ -14,11 +15,12 @@ use crate::actions::nanos::PARTICIPANT;
 use crate::actions::replies;
 use crate::actions::runs::{self, Place};
 use crate::actions::{
-    delegation, message_queue, people, pins, previews, shared_files, spaces, subagents, uploads, waiting,
+    delegation, message_queue, people, pins, previews, questions, shared_files, spaces, subagents, uploads, waiting,
 };
 use crate::ai::skills;
 use crate::models::{
-    ChatId, Group, GroupMessage, Nano, Person, Reply, Run, RunStatus, Seat, SharedFile, Subagent, Trigger, User,
+    ChatId, Group, GroupMessage, Nano, Person, Question, Reply, Run, RunStatus, Seat, SharedFile, Subagent, Trigger,
+    User,
 };
 use crate::services::feed::Feed;
 
@@ -135,7 +137,7 @@ pub async fn list(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
 }
 
 async fn preview(message: &GroupMessage, viewer: Person) -> laravel::Result<String> {
-    let start: String = message.text.chars().take(1_000).collect();
+    let start: String = message.words().chars().take(1_000).collect();
     let line = match &message.author {
         Some(author) => format!("{author}: {}", previews::plain(&start)),
         None if message.is_theirs(viewer) => start,
@@ -536,7 +538,7 @@ pub async fn post_words(
 ) -> laravel::Result<Result<(), Refusal>> {
     let started = db::transaction(async |_tx| {
         let person = person.into();
-        let asked_by = asking(group, person).await?.and_then(|question| question.nano_id);
+        let asked_by = asking(group, person).await?.and_then(|asked| asked.nano_id());
 
         say(group, person, words, asked_by).await
     })
@@ -566,6 +568,7 @@ pub async fn say(
         text,
         mentions: picked,
         replies,
+        written_at,
         ..
     } = *words;
     let answered = answered_by(group.id, replies).await?;
@@ -608,6 +611,9 @@ pub async fn say(
             _ => "Everyone this is for is archived.".to_owned(),
         }));
     }
+
+    let written_at = written_at.unwrap_or_else(|| laravel::now().timestamp());
+    questions::pass_over(ChatId::Group(group.id), person, written_at).await?;
 
     let ids: Vec<u64> = recipients.iter().map(|nano| nano.id).collect();
     let message = create!(GroupMessage {
@@ -656,14 +662,51 @@ async fn answered_by<'a>(
         .await
 }
 
+/// What a nano asked someone in a group.
+pub enum Asked {
+    /// In its own words, as the last thing it said.
+    InWords(GroupMessage),
+    /// With options to click, whatever it said after that.
+    WithOptions(Question),
+}
+
+impl Asked {
+    pub fn nano_id(&self) -> Option<u64> {
+        match self {
+            Self::InWords(message) => message.nano_id,
+            Self::WithOptions(question) => Some(question.nano_id),
+        }
+    }
+}
+
 /// The last question a nano asked this person, if that's still waiting for an answer.
-pub async fn asking(group: &Group, person: Person) -> laravel::Result<Option<GroupMessage>> {
+pub async fn asking(group: &Group, person: Person) -> laravel::Result<Option<Asked>> {
     let seated: Vec<u64> = members(group)
         .await?
         .into_iter()
         .filter(|(_, nano)| nano.archived_at.is_none())
         .map(|(_, nano)| nano.id)
         .collect();
+    let in_words = asking_in_words(group, person, &seated).await?;
+    let with_options = questions::open_in(ChatId::Group(group.id), person)
+        .filter(Question::nano_id.is_in(seated))
+        .order_by(Question::id.desc())
+        .first()
+        .await?;
+
+    let asked = match (in_words, with_options) {
+        // What it says at the end of its turn comes after the question it asked in it...
+        (Some(message), Some(question)) if message.created_at < question.created_at => Asked::WithOptions(question),
+        (Some(message), _) => Asked::InWords(message),
+        (None, Some(question)) => Asked::WithOptions(question),
+        (None, None) => return Ok(None),
+    };
+
+    // Their answer may be written already, and wait for its turn...
+    Ok((!message_queue::has_answer(person, &asked).await?).then_some(asked))
+}
+
+async fn asking_in_words(group: &Group, person: Person, seated: &[u64]) -> laravel::Result<Option<GroupMessage>> {
     let latest = GroupMessage::query()
         .filter(GroupMessage::group_id.eq(group.id))
         .order_by(GroupMessage::id.desc())
@@ -690,12 +733,7 @@ pub async fn asking(group: &Group, person: Person) -> laravel::Result<Option<Gro
 
         // One it asked another nano is for that one to answer...
         if message.recipients.is_empty() && mentions::asks(&message.text) {
-            // Their answer may be written already, and wait for its turn...
-            return Ok(if message_queue::has_answer(person, message.id).await? {
-                None
-            } else {
-                Some(message)
-            });
+            return Ok(Some(message));
         }
 
         heard.push(nano_id);
@@ -1008,6 +1046,8 @@ pub async fn told(
 
     let turn = if naming.is_some() {
         format!("{NAMED} {PASS} and nothing else.")
+    } else if run.picked.is_some() {
+        "Your owner answered your question here.".to_owned()
     } else if run.may_pass {
         format!(
             "Your owner wrote this to the whole group. If the others can handle it or you have \
@@ -1049,10 +1089,10 @@ pub async fn told(
             None if message.is_theirs(run.into()) => format!(
                 "{}{FROM_OWNER}\n{}\n</message>\n",
                 answered.get(&message.id).map_or("", String::as_str),
-                delegation::shortened(&message.text, MAX_MISSED_CHARS).replace('<', "&lt;")
+                delegation::shortened(&said(message), MAX_MISSED_CHARS).replace('<', "&lt;")
             ),
             None => {
-                let text = delegation::shortened(&message.text, MAX_MISSED_CHARS);
+                let text = delegation::shortened(&said(message), MAX_MISSED_CHARS);
                 let writer = message.user_id.unwrap_or_default();
 
                 format!(
@@ -1089,6 +1129,14 @@ pub async fn told(
     ))
 }
 
+/// What a person said there, for a nano that reads it later. It can't take an option for something they typed.
+fn said(message: &GroupMessage) -> Cow<'_, str> {
+    match &message.picked {
+        Some(label) => questions::clicked(label).into(),
+        None => message.text.as_str().into(),
+    }
+}
+
 /// How a nano reads a group's message that it got when it worked for someone else: what was said
 /// before, then that person's words. `text` is what it was told then, and `said` what they wrote.
 pub fn told_before(name: &str, person_id: u64, said: &str, text: &str) -> String {
@@ -1105,7 +1153,7 @@ pub fn told_before(name: &str, person_id: u64, said: &str, text: &str) -> String
     let words = if turn.strip_prefix('(').is_some_and(|turn| turn.starts_with(NAMED)) {
         words.to_owned()
     } else {
-        people::quoted(name, person_id, &skills::without(said, words))
+        people::quoted(name, person_id, &questions::without(&skills::without(said, words)))
     };
 
     match missed {

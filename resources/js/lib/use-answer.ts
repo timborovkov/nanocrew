@@ -21,6 +21,9 @@ export const Answering = createContext<
     ((nanoId: number, answer: Answer, byKeyboard: boolean) => void) | null
 >(null);
 
+/** What takes the focus once a card is gone, on such a page. It's asked while the card is still there. */
+export const GoingOn = createContext<((messageId: number) => () => void) | null>(null);
+
 /** Answers what a nano waits for. `messageId` is the message the calls are in. */
 export function useAnswer(nanoId: number, messageId: number, asked: Question[]) {
     const [sending, setSending] = useState(false);

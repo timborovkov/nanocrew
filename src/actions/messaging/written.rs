@@ -1,6 +1,7 @@
 use super::answers::Answer;
 use super::{approval_address, connect_address, page_address};
 use crate::actions::pages::in_one_line;
+use crate::actions::questions::in_words;
 use crate::models::{Nano, Run, User};
 use crate::services::hidden::reveal;
 
@@ -61,6 +62,13 @@ pub fn answer(answer: &Answer, chat: &str, max_chars: usize) -> String {
             .pulls
             .iter()
             .map(|pull| format!("{}:\n{}", escaped(&pull.name()), link(&pull.address))),
+    );
+    parts.extend(
+        answer
+            .made
+            .questions
+            .iter()
+            .map(|question| escaped(&in_words(question))),
     );
     parts.extend(answer.error.as_deref().map(escaped));
 

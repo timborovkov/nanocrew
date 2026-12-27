@@ -22,6 +22,8 @@ What's read once can come back later. So once a nano has read something from out
 
 What it saves to memory isn't, in any mode, so a page could plant something there, and shared memory reaches all your nanos. Such memories are marked on the Memory page until you keep, edit or delete them. Every chat that sees a marked one counts as having read something from outside, so nanos ask more often there. To be asked before each save, add a rule for **Save to memory** and **Correct its memory** in Settings, under Approvals.
 
+If you have memory [tidied at night](using.md#memory-and-skills), nothing asks before that, whatever your rules say. Marked memories are tidied apart from the others and stay marked. What a memory said before is kept for seven days so it can come back, also if you delete the new one meanwhile.
+
 On Never ask, routines and skills aren't checked either. A page could then plant something for later chats and, through shared skills, for your other nanos. Such routines are marked in their panel, and such skills in Settings, until you keep, edit or delete them.
 
 **Nanos that manage others** can make, change, stop and archive nanos in their own space. That goes by the same mode, with two exceptions: once a nano has read something from outside, you're always asked, also on Never ask, and "Always allow" doesn't cover it.
@@ -45,6 +47,11 @@ On Never ask, routines and skills aren't checked either. A page could then plant
 - Whatever the browser downloads, whether the nano or you did it, ends up in the nano's files. Everyone in the space can open those. On Ask you see which files it wants to upload, and to which site, before it does.
 - Its commands can't use the browser, because they run as another user, unless [the image is an older one](computers.md#if-you-have-an-older-image).
 - Whatever you type on a page, its nano may be able to read. That's different for [logins in your keychain](keychain.md#what-a-nano-gets-to-know).
+- With [a payment card in your keychain](keychain.md#let-a-nano-pay), a nano can pay after your yes to that one payment. It never sees the number, and Nanocrew doesn't save the security code. What this doesn't protect you from:
+    - A dishonest site. The amount on the card is what the page and the nano say. A site that has your card can charge another amount, or again later.
+    - A nano that a page talked into buying the wrong thing. Read the card before you say yes.
+    - A site that shows the number again in a form Nanocrew doesn't recognize, or in its own pages later, where everyone in the space can watch the live screen.
+    - Whoever controls the server. The numbers are encrypted in the database, and the key is on the same machine.
 - Never sign in to Nanocrew itself in a nano's browser, because the nano could act as you. Nanocrew refuses that browser, but with an older image a command can interfere with it, so there that isn't a guarantee.
 - **Known limit:** a page can lay an invisible frame from another site over its own button, so a click you approve on one site could land on the other.
 - Sites can see that it's a nano's browser, and some may turn it away.
@@ -96,6 +103,7 @@ If a nano uses the desktop, its model's provider gets a picture of all of it eac
 
 - An [import](import.md) is someone else's text. Its memory, skills and routines stay marked until you've checked them, and every routine starts paused. Its instructions count as yours once you import them, so read them first.
 - Keys and passwords in it are found by how they look, so some can be missed. An import never connects anything or changes a setting.
+- [A nano's file](nano-files.md) from someone else is an import like any other. Before you give one of yours away, read all of it: Nanocrew leaves out keys and connections, but can't tell what's private in a text.
 
 ## Lists
 

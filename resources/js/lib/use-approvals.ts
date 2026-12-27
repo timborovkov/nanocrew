@@ -71,7 +71,13 @@ export function useApprovals(all: Approval[]) {
         );
     }
 
-    return { approvals, problem, send, list: useSteadyClicks(approvals) };
+    function goOnFrom(messageId: number) {
+        const next = nextTo(approvals, messageId);
+
+        return () => goOnAt(next);
+    }
+
+    return { approvals, problem, send, goOnFrom, list: useSteadyClicks(approvals) };
 }
 
 /** Stops a click on a card that slid under the pointer a moment ago. Returns a ref for what holds the cards. */

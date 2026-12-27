@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 
 /// What can happen on GitHub to start a routine, by the name GitHub has for it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum, ai::Schema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum, ai::Schema)]
 #[serde(rename_all = "snake_case")]
 pub enum GithubEvent {
     /// Someone pushed commits, or made or deleted a branch that way.

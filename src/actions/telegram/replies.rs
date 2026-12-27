@@ -5,6 +5,7 @@ use crate::actions::app_offers::Offer;
 use crate::actions::messaging::answers::{self, Made, Origin, Said};
 use crate::actions::messaging::{chat_address, connect_address, page_address};
 use crate::actions::pages::in_one_line;
+use crate::actions::questions::in_words;
 use crate::models::{
     ChatId, MessageRequest, Nano, Page, PullRequest, Run, RunStatus, TelegramAccount, TelegramCard, TelegramOutgoing,
 };
@@ -66,11 +67,19 @@ async fn pass_on(run: &Run, nano: &Nano, account: &TelegramAccount, said: &[Said
     Ok(())
 }
 
-/// Say where to find the cards a run left in the app, because Telegram can't show them.
+/// Say where to find the cards a run left in the app, because Telegram can't show them. A question is written out,
+/// because an answer to that is a message like any other.
 pub async fn send_cards(account: &TelegramAccount, nano: &Nano, made: &Made) -> laravel::Result<()> {
     send_pages(account, nano, &made.pages).await?;
     send_offers(account, nano, &made.apps).await?;
-    send_pulls(account, nano, &made.pulls).await
+    send_pulls(account, nano, &made.pulls).await?;
+
+    for question in &made.questions {
+        let text = headed(account, nano, Rich::plain(&in_words(question)));
+        send(account, nano, question.chat(), &text).await?;
+    }
+
+    Ok(())
 }
 
 /// Say where to find the pull requests that came of it.

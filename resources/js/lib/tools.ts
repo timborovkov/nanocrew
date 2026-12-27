@@ -73,6 +73,7 @@ const FOR_OTHERS: Record<string, string> = {
     give_files: 'Give files',
     request_takeover: 'Ask for help in its browser',
     request_login: 'Ask for a login',
+    pay: 'Pay for something',
     start_subagent: 'Start a subagent',
     message_subagent: 'Write to a subagent',
     stop_subagent: 'Stop a subagent',
@@ -393,6 +394,14 @@ export function describeTool(
             };
         case 'request_login':
             return { title: `Ask you for a login for ${site(text('site'))}`, output: plain };
+        case 'list_payment_cards':
+            return { title: 'Look at your payment cards', output: plain };
+        case 'pay':
+            return {
+                title: `On ${site(text('site'))}: pay ${text('amount')}`,
+                input: text('purchase'),
+                output: page(result) || plain,
+            };
         case 'use_tab':
             return {
                 title: use.arguments.close === true ? 'Close a tab' : 'Go to another tab',
@@ -573,7 +582,12 @@ export function describeTool(
             return {
                 title: `Answer ${text('to') || 'a mail'}`,
                 input: text('text'),
-                output: result.note === undefined ? plain : 'It’s on its way.',
+                output:
+                    result.note === undefined
+                        ? plain
+                        : result.sent === undefined
+                          ? 'It’s on its way.'
+                          : 'It’s on its way, as you changed it.',
             };
         case 'place_call':
             return {
@@ -591,6 +605,12 @@ export function describeTool(
             return {
                 title: 'Leave a meeting',
                 output: result.meeting === undefined ? plain : 'Leaving.',
+            };
+        case 'ask_question':
+            return {
+                title: 'Ask you something',
+                input: text('question'),
+                output: use.failed ? plain : '',
             };
         case 'ask_owner':
             return { title: 'Say that it needs you', input: text('question'), output: '' };
@@ -1109,6 +1129,7 @@ const ON_THE_COMPUTER = new Set([
     'type_text',
     'fill_form',
     'sign_in',
+    'pay',
     'take_screenshot',
     'record_screen',
     'show_video',

@@ -12,6 +12,8 @@ use sha2::{Digest, Sha256};
 
 use super::carrying::{ANY_DOWNLOADS, HAS_DOWNLOADS};
 use super::docker::{Docker, unavailable};
+use super::hiding::{HIDDEN_CARD, hide, hide_in, hide_on};
+use super::paying::{Checkout, FRAME};
 use super::pointing::IN_SIGHT;
 use super::screen::{SCREEN_TAKEN, TAKEN, browser_screen};
 use super::{Mode, Sandbox};
@@ -133,6 +135,17 @@ const WORDS: &str = "({
     title: document.title,
     text: document.body?.innerText ?? '',
 })";
+/// All that can be read on a page, also in its fields and in frames of the same site. Nobody can look into
+/// others from here.
+const ALL_IN_SIGHT: &str = "(() => {
+    const said = (root) => [...root.querySelectorAll('*')].flatMap((one) => [
+        ...(['INPUT', 'TEXTAREA'].includes(one.tagName) && one.type !== 'password' ? [one.value, one.placeholder] : []),
+        ...(one.shadowRoot ? [one.shadowRoot.textContent, ...said(one.shadowRoot)] : []),
+        ...(['IFRAME', 'FRAME'].includes(one.tagName) && one.contentDocument ? all(one.contentDocument) : []),
+    ]);
+    const all = (page) => [page.body?.innerText ?? '', ...said(page)];
+    return all(document).map(String);
+})()";
 const EMPTY: &str = "This page is empty. The site may need a login, block automated browsers, or be slow. \
                      Try another source, or read it again.";
 /// Catch the field for files that the next click opens, before the browser asks for one in a window that only
@@ -225,6 +238,10 @@ pub struct OpenPage {
     controls: String,
     /// Which part of it is in sight.
     in_sight: String,
+    text: String,
+    /// When its document began, as the page itself writes it.
+    began: String,
+    refs: Value,
 }
 
 /// What a page was like when a nano asked to use something on it, to tell later whether that's still
@@ -251,6 +268,53 @@ impl OpenPage {
             .collect();
 
         (!target.is_empty()).then(|| self.marked(&target))
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub(super) fn began(&self) -> &str {
+        &self.began
+    }
+
+    /// The start of its address, such as `https://example.com`.
+    pub fn site(&self) -> Option<String> {
+        Some(parse_address(&self.address).ok()?.origin().ascii_serialization())
+    }
+
+    /// Stands for all of it, for what may only happen while nothing on it changed.
+    pub fn stands_for(&self) -> String {
+        digest(&[&self.address, &self.title, &self.controls, &self.text, &self.began])
+    }
+
+    /// Why a card can't be typed in these fields, as far as that shows without touching them.
+    pub fn why_not_pay(&self, checkout: &Checkout<'_>) -> Option<String> {
+        let controls = Controls {
+            lines: self.controls.clone(),
+            refs: self.refs.clone(),
+        };
+        let all = checkout
+            .fields
+            .iter()
+            .map(|field| (field.reference, field.label))
+            .chain([checkout.button]);
+
+        for (reference, label) in all {
+            if in_frame(&self.controls, reference.trim_start_matches('@')) {
+                return Some(FRAME.to_owned());
+            }
+
+            if let Err(error) = controls.role(reference, label) {
+                return Some(error.to_string());
+            }
+        }
+
+        None
     }
 
     fn marked(&self, target: &[&str]) -> PageMark {
@@ -405,7 +469,10 @@ impl Sandbox {
     /// Read the page that's open.
     pub async fn read_page(&self, name: &str) -> laravel::Result<Page> {
         if let Mode::Fake(fake) = &*self.here()? {
-            return Ok(fake.page());
+            let mut page = fake.page();
+            hide_on(&mut page, &self.hidden_numbers(name));
+
+            return Ok(page);
         }
 
         // A question in a pop-up blocks the page until it's answered...
@@ -489,8 +556,11 @@ impl Sandbox {
                 return Ok(Some(OpenPage {
                     address: page.address,
                     title: page.title,
+                    refs: refs_in(&page.controls),
                     controls: page.controls,
                     in_sight: String::new(),
+                    text: page.text,
+                    began: "0".to_owned(),
                 }));
             }
         }
@@ -525,6 +595,16 @@ impl Sandbox {
                 title: title.to_owned(),
                 controls: controls.text("snapshot"),
                 in_sight: in_sight.value().and_then(Value::as_str).unwrap_or_default().to_owned(),
+                text: words
+                    .and_then(|words| words["text"].as_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+                began: began.value().unwrap_or(&Value::Null).to_string(),
+                refs: controls
+                    .result
+                    .as_ref()
+                    .map(|result| result["refs"].clone())
+                    .unwrap_or_default(),
             }))
     }
 
@@ -890,14 +970,18 @@ impl Sandbox {
 
     /// Leave a picture of the page in the browser's folder, and say which address it's of.
     async fn take_screenshot(&self, name: &str) -> laravel::Result<String> {
-        let look = [
+        let looks = self.looks_for_cards(name);
+        let mut look = vec![
             json!(["eval", OPEN_NOW]),
             json!(["screenshot", "/home/browser/page.jpg"]),
             json!(["eval", OPEN_NOW]),
         ];
+        look.splice(1..1, looks.clone());
+        look.extend(looks);
 
         for _ in 0..READS {
-            let answers = self.act(name, &look).await?;
+            let mut answers = self.act(name, &look).await?;
+            refuse_cards(&mut answers, 1)?;
             let (before, after) = (answers[0].value(), answers[2].value());
 
             if let Some((address, _)) = before
@@ -971,13 +1055,32 @@ impl Sandbox {
         };
         self.note_downloads(name, has_downloads);
 
-        serde_json::from_slice(answer).map_err(|error| {
+        let mut answers: Vec<Answer> = serde_json::from_slice(answer).map_err(|error| {
             tracing::debug!(%error, "the browser's answer made no sense");
             laravel::abort_with(
                 422,
                 "The browser didn't answer. The page may be too heavy for this computer.",
             )
-        })
+        })?;
+        let numbers = self.hidden_numbers(name);
+
+        if !numbers.is_empty() {
+            for answer in &mut answers {
+                answer.error.iter_mut().for_each(|error| hide(error, &numbers));
+                answer.result.iter_mut().for_each(|result| hide_in(result, &numbers));
+            }
+        }
+
+        Ok(answers)
+    }
+
+    /// What to look at right before and after a picture of the page, once a card was typed on this computer.
+    pub(super) fn looks_for_cards(&self, name: &str) -> Vec<Value> {
+        if self.hidden_numbers(name).is_empty() {
+            Vec::new()
+        } else {
+            vec![json!(["eval", ALL_IN_SIGHT])]
+        }
     }
 
     /// Whether the nano's commands are kept away from its browser, on a computer that was started. With an
@@ -1014,6 +1117,51 @@ impl Sandbox {
     pub(super) fn browser_rules(&self, name: &str) -> String {
         format!("BLOCKED={}", resolver_rules(&self.blocked_hosts(name)))
     }
+}
+
+/// Take out what `looks_for_cards` found, the first of it at `at` and the other at the end. No picture if a
+/// card's number was in it.
+pub(super) fn refuse_cards(answers: &mut Vec<Answer>, at: usize) -> laravel::Result<()> {
+    let is_one = |answer: &Answer| answer.value().is_some_and(Value::is_array);
+
+    if !answers.get(at).is_some_and(is_one) {
+        return Ok(());
+    }
+
+    let looked = [Some(answers.remove(at)), answers.pop()];
+
+    if looked.iter().flatten().any(shows_card) {
+        return Err(laravel::abort_with(
+            422,
+            "The page shows the number of a payment card, so there's no picture of it. Read it with read_page.",
+        ));
+    }
+
+    Ok(())
+}
+
+/// Whether there was a card's number in what `looks_for_cards` found, or it can't be told.
+pub(super) fn shows_card(looked: &Answer) -> bool {
+    let said = looked.value().and_then(Value::as_array);
+
+    said.is_none_or(|said| {
+        said.iter()
+            .any(|text| text.as_str().is_some_and(|text| text.contains(HIDDEN_CARD)))
+    })
+}
+
+/// The controls in a fake's page, as the browser itself would list them.
+fn refs_in(controls: &str) -> Value {
+    let refs = controls.lines().filter_map(|line| {
+        let (role, rest) = line.trim().strip_prefix("- ")?.split_once(" \"")?;
+        let (name, rest) = rest.split_once('"')?;
+        let (_, reference) = rest.split_once("ref=")?;
+        let end = reference.find([']', ','])?;
+
+        Some((reference[..end].to_owned(), json!({ "role": role, "name": name })))
+    });
+
+    Value::Object(refs.collect())
 }
 
 /// A script that uses the browser.

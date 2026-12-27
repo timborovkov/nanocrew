@@ -1,5 +1,6 @@
 import type { CodingAgent } from '@/lib/coding';
 import type { ScreenKind } from '@/lib/screen';
+import type { AskedPayment } from '@/lib/payments';
 import type { Setup } from '@/lib/setup';
 
 /** What the server shares with every signed-in page. */
@@ -269,6 +270,8 @@ export interface Question {
     id: string;
     tool: string;
     arguments: Record<string, unknown>;
+    /** Which of those are texts that its owner may change before they say yes. */
+    editable?: string[];
     reason: string | null;
     /** What it asks of an API, as in `DELETE /pets/7`. */
     request?: string | null;
@@ -284,6 +287,8 @@ export interface Question {
     nano?: NanoChange | null;
     /** The login it signs in with. When it asks for one, only its site. */
     login?: { site: string; username: string } | null;
+    /** What it wants to pay. */
+    payment?: AskedPayment | null;
     /** Where it has a coding agent work. */
     workplace?: {
         agent: CodingAgent;
@@ -448,6 +453,30 @@ export interface Memory {
     updated_at: string;
 }
 
+/** One change of a tidying, and why the model made it. */
+export interface Tidied {
+    why: string;
+    before: { id: number; text: string }[];
+    /** What one memory says now instead of those, or nothing if they went. */
+    after: string | null;
+}
+
+/** One time that a model went through what a nano remembers. */
+export interface Tidying {
+    id: number;
+    at: string;
+    /** For whom, if that's someone else. */
+    person: string | null;
+    /** Whether it was about memories that nobody had checked. */
+    unchecked: boolean;
+    changes: Tidied[];
+    /** How long what was there before can come back. */
+    until: string;
+    restored_at: string | null;
+    /** How many had changed since, and stayed beside what came back. */
+    stayed: number;
+}
+
 /** How much a model thinks before it answers. */
 export type Effort = 'low' | 'medium' | 'high';
 
@@ -559,6 +588,8 @@ export interface Said {
     skill?: string | null;
     /** Someone else wrote it, and its owner passed it on. */
     forwarded?: boolean;
+    /** The option of the nano's question they clicked to send this. `text` is empty then. */
+    picked?: string | null;
     files: SentFile[];
     /** The messages this one answers. */
     replies: Quote[];
@@ -580,6 +611,15 @@ export interface ToolUse {
     private?: boolean;
     /** An app that this other person can connect. */
     offered?: { name: string; person: string };
+    /** How the question it asked stands. Only whoever was asked gets it. */
+    question?: AskedQuestion;
+}
+
+export interface AskedQuestion {
+    id: number;
+    status: 'open' | 'answered' | 'passed_over' | 'replaced';
+    /** Which option they clicked, counted from zero. */
+    picked: number | null;
 }
 
 interface ToolOutput {
@@ -791,6 +831,8 @@ export interface Chat {
         /** Who wrote it, if that's someone else. */
         writer: string | null;
         text: string;
+        /** The option they clicked to send it. */
+        picked: string | null;
         files: SentFile[];
         replies: Quote[];
     }[];
