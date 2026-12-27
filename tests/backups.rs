@@ -13,11 +13,12 @@ use app::actions::{group_chats, groups, invites, page_links, pages};
 use app::ai::NanoAgent;
 use app::models::{
     Block, Byline, Exchange, ExchangeStatus, FieldKind, Group, IncomingMail, MailAccount, Mailbox, Nano, OutgoingMail,
-    Page, PagePicture, PageRevision, Routine, Run, RunStatus, SharedFile, Space, Task, TaskChange, TaskComment,
-    TaskStatus, Trigger, Upload, User,
+    Page, PagePicture, PageRevision, Recording, Routine, Run, RunStatus, SharedFile, Space, Task, TaskChange,
+    TaskComment, TaskStatus, Trigger, Upload, User,
 };
 use app::services::archive::{self, About, Writer};
 use app::services::runner::Runner;
+use app::services::sandbox::ScreenOf;
 use app::services::server_lock;
 use laravel::Application;
 use laravel::ai::{Agent, Message, Reply};
@@ -257,9 +258,9 @@ async fn a_backup_comes_back_on_an_empty_machine() -> laravel::Result<()> {
 }
 
 #[tokio::test]
-async fn files_that_nanos_gave_each_other_come_back() -> laravel::Result<()> {
+async fn recordings_and_files_that_nanos_gave_each_other_come_back() -> laravel::Result<()> {
     let old = Install::new().await?;
-    fill(&old).await?;
+    let nano = fill(&old).await?;
     old.app
         .scope(async || {
             laravel::storage::disk("local")?
@@ -279,6 +280,18 @@ async fn files_that_nanos_gave_each_other_come_back() -> laravel::Result<()> {
                 .await?;
             }
 
+            laravel::storage::disk("local")?
+                .put("uploads/1/0194-ef", "a video")
+                .await?;
+            create!(Recording {
+                nano: &nano,
+                screen: ScreenOf::Browser,
+                seconds: 2_u64,
+                size: 7_u64,
+                path: "uploads/1/0194-ef",
+            })
+            .await?;
+
             Ok::<_, laravel::Error>(())
         })
         .await?;
@@ -291,6 +304,7 @@ async fn files_that_nanos_gave_each_other_come_back() -> laravel::Result<()> {
         .assert_successful();
 
     assert_eq!(fs::read(new.at("app/private/uploads/groups/1/0194-cd"))?, b"given");
+    assert_eq!(fs::read(new.at("app/private/uploads/1/0194-ef"))?, b"a video");
 
     Ok(())
 }

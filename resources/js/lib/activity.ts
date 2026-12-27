@@ -271,9 +271,9 @@ function isPlain(use: ToolUse): boolean {
         return false;
     }
 
-    const { exitCode, screenshot } = describeTool(use);
+    const { exitCode, screenshot, video } = describeTool(use);
 
-    return !exitCode && exitCode !== null && screenshot === undefined;
+    return !exitCode && exitCode !== null && screenshot === undefined && video === undefined;
 }
 
 function isAtWork(run: Work | undefined): boolean {

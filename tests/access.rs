@@ -10,12 +10,12 @@ use app::models::{
     ApprovalRule, Block, CallStatus, Can, ChatAccount, ChatApp, ChatKind, CodingWorkplace, Effect, FieldKind, Goal,
     GroupMessage, IncomingMail, MailAccount, McpServer, Meeting, MeetingService, MeetingStatus, Memory,
     ModelConnection, Nano, NanoPicture, Page, PagePicture, PageRevision, Passkey, Pause, PhoneCall, Platform, Provider,
-    PushSubscription, QueuedMessage, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, SavedLogin,
-    Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart,
-    TaskStatus, TelegramAccount, Trigger, Upload, User, WaitingMail,
+    PushSubscription, QueuedMessage, Recording, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run,
+    SavedLogin, Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange,
+    TaskPart, TaskStatus, TelegramAccount, Trigger, Upload, User, WaitingMail,
 };
 use app::services::calls::talk::Line;
-use app::services::sandbox::Sandbox;
+use app::services::sandbox::{Sandbox, ScreenOf};
 use app::testing::join;
 use laravel::ai::Agent;
 use laravel::db::Json;
@@ -110,7 +110,9 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /nanos/{nano}/files", Members),
     ("DELETE /nanos/{nano}/files", Members),
     ("GET /nanos/{nano}/files/image", Members),
+    ("GET /nanos/{nano}/files/video", Members),
     ("GET /nanos/{nano}/screenshots/{screenshot}", Members),
+    ("GET /nanos/{nano}/recordings/{recording}", Members),
     ("GET /nanos/{nano}/screen", Members),
     ("GET /nanos/{nano}/terminal", Members),
     ("GET /nanos/{nano}/talk", Members),
@@ -388,6 +390,7 @@ const NOWHERE: &str = "http://127.0.0.1:9";
 
 /// What someone sent along with a message.
 const FILE: &str = "uploads/1/a";
+const VIDEO: &str = "uploads/1/video";
 
 /// How the key of a picture on a page starts.
 const PICTURE: &str = "a-picture-";
@@ -525,6 +528,16 @@ impl World {
             nano_id: nano.id,
             address: "https://news.example.com",
             image: vec![1_u8],
+        })
+        .await?;
+        // A computer that's reset takes the file of its videos along...
+        storage::disk("local")?.put(VIDEO, "Hi").await?;
+        let recording = create!(Recording {
+            nano_id: nano.id,
+            screen: ScreenOf::Browser,
+            seconds: 2_u64,
+            size: 2_u64,
+            path: VIDEO,
         })
         .await?;
         let list = lists::make(
@@ -785,6 +798,7 @@ impl World {
                 ("{subagent}", subagent.id),
                 ("{upload}", upload.id),
                 ("{screenshot}", screenshot.id),
+                ("{recording}", recording.id),
                 ("{page}", page.id),
                 ("{list}", list.id),
                 ("{record}", records[0].id),

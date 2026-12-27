@@ -71,6 +71,7 @@ pub mod places;
 pub mod previews;
 pub mod push;
 pub mod readings;
+pub mod recordings;
 pub mod registered_apps;
 pub mod replies;
 pub mod routine_cards;

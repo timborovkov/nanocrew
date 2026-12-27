@@ -208,6 +208,7 @@ Its owner signs in there, and types there while they have control. If a nano's o
 
 - it opens no port, because any user in the container can connect to one,
 - its screen gets a random number, because a nano's programs could take the first ones and wait there,
+- programs share no pictures with it in memory, because every user can read that,
 - everyone else's picture ends while someone has control, because codes and messages can be read while they're typed,
 - only our own pages can open the live screen, because a browser lets any site open a WebSocket.
 
@@ -225,6 +226,18 @@ A model that takes pictures can also look at the page and point at it (`ai/tools
 - Most providers take no picture in a tool's result, so each one goes in a message right after it (`ai/pictures.rs`). That message is never saved, and old pictures drop out several at a time, so a provider's cache of the conversation holds.
 - A point only counts on the last picture the nano got in the same run. `services/sandbox/pointing.rs` checks the site, how far the page is scrolled and what lies at the point right before the click, because the page can change while its owner thinks about the card.
 - Clicks and drags are real ones from the mouse. Scrolling is done in the page, because the browser's own wheel always turns in the top left corner.
+
+### Videos
+
+A nano records one of its two screens with `record_screen` (`services/sandbox/recording.rs`).
+
+- There's one tool for both screens, and what it answers names the tools that act on the one it records. With one for each, a model has to guess which goes with what it's doing.
+- ffmpeg can record a screen, but not ours: it waits forever for one that shares no memory with programs, and [ours doesn't](#the-browser). So `record.py` reads the screen and hands ffmpeg the pictures. It also leaves out pauses, and draws the pointer on the desktop.
+- Each screen is recorded by its own user, in that user's home. A nano's commands can't start one, and can't reach the browser's.
+- The server only remembers which run records which screen. Whoever takes control or signs in ends every recording by asking the computer itself, because one goes on when the server restarts. They also wait for one that's just starting, which goes on when its run is stopped.
+- A nano's model never gets the video, so it's no content from outside.
+- To edit one, a nano copies it to its files with the same tool, and shows what came of it with `show_video`. How to edit is in the image (`docker/computer/videos.md`), so it takes no room in a chat until a nano needs it, and always fits the programs that are there. It isn't a starter skill, because nobody has one of those until they add it. A test runs all its commands.
+- HyperFrames comes without its own skill, which has agents send its makers notes about how they use it. The image's settings turn off its reports, its updates and the program it leaves running. It still asks Google for a font that a page doesn't name with `local`, so the guide always does.
 
 ### The desktop
 
