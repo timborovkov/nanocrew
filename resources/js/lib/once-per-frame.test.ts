@@ -55,7 +55,8 @@ test('a page in the background doesn’t wait for a frame that never comes', () 
 });
 
 test('where drawing takes long, the page is left alone for a while', () => {
-    let now = 1000;
+    // Later than whatever another test typed...
+    let now = performance.now() + 1000;
     let runs = 0;
     const timers: { run: () => void; wait: number }[] = [];
     const clock = spyOn(performance, 'now').mockImplementation(() => now);
