@@ -75,6 +75,26 @@ A few connected tools go along with each step. Once there are more than 20, or t
 - No second model picks tools before each step. It would only see part of the work, cost a request each time, and empty the cache whenever it changed its mind.
 - All of them are still there under their own names, each with its rule, its version and its card. There's no tool that calls others by name, because nobody could see on a card or set in a rule what that does.
 
+## What a provider keeps of a chat
+
+Each step sends the whole chat again, and a provider charges less for a beginning it still has. So the instructions, the tools and their order, and the earlier messages stay the same wherever nothing about them changed. What does change goes with the latest message: memories, skills, what subagents do. `tests/caching.rs` compares what's sent between steps and between runs.
+
+`ai::caching` does what each provider needs for that:
+
+- **Anthropic** only keeps what a request marks, also through OpenRouter.
+- **OpenAI** gets a `prompt_cache_key`. Models before GPT-5.6 keep the beginning on single machines, and the key helps requests find the same one. Newer ones find it by themselves. For those, the key only keeps apart what people and chats have cached. So subagents of one nano don't share their instructions there.
+- **xAI, Mistral, Fireworks, Kimi and Together** ask for the same field, to have a conversation's requests end up at the same place. Most of them are connected by their address, so that's what decides.
+- **OpenRouter** gets the key as `session_id`, for every model. It stays with one provider for each conversation, because another one has nothing cached. Without a key it goes by the first message, and that one changes when the memories move on to the next. For OpenAI's models it also gets a `prompt_cache_key`, which it passes on. OpenRouter also groups the account's own log by it.
+- **Everyone else** gets neither. Gemini, DeepSeek and Groq do it by themselves, and their guides name no key. Cerebras only takes one for some of its models. Another server may refuse a whole request for a field it doesn't know, and that includes another address in `OPENAI_BASE_URL`. OpenAI's list for ChatGPT plans doesn't say whether they take the key, so it's left out there too.
+
+About the key:
+
+- There's one for each conversation and person: a nano's own chat, each group, each subagent. What they send begins differently anyway, and OpenAI asks for no more than about 15 requests a minute with one key. A conversation does one run at a time, so it seldom gets there.
+- It's a hash with `APP_KEY` of the conversation and the person, so nobody can tell from it who or which install it's for. It's never logged. After a restart it's the same, and a new `APP_KEY` only costs one miss.
+- A summary doesn't change it. The key only says where to look, and a provider compares the beginning itself, so an old one is never used by mistake. The instructions and a nano's own tools are still the same after a summary, and with a new key they'd be paid for in full again. Only connected tools it looked up in the part that's gone may be missing from the next run on, and they come last.
+- Whoever checks whether a goal is reached gets one of its own for each check, because that takes several steps and has nothing to do with the chat.
+- Checks of a call, summaries and trying out a model get none, because nothing follows on them.
+
 ## Limits on spending
 
 `actions::spending` keeps what one person lets their nanos spend, and the switch that pauses them. Every model request goes through the `Meter`, so that's where both are checked, right before the request. Nothing that asks a model can forget it.

@@ -9,6 +9,7 @@ New:
 Changed:
 
 - Apps moved from the row below your chats into the Account menu, above Settings.
+- **Providers get a key for each chat.** OpenAI, OpenRouter, xAI, Mistral, Fireworks, Kimi and Together can use it to find what they still have of a chat, which costs less than reading it again. It's a random-looking text that says nothing about you or the chat. If you use OpenRouter, its log now groups requests by it.
 
 Fixed:
 
