@@ -116,7 +116,8 @@ pub struct Run {
     pub written_by_nano: bool,
     #[default]
     pub written_after_outside: bool,
-    /// The nano its routine was set up for, if it wasn't its own idea or its owner's.
+    /// The nano its routine was set up for, if it wasn't its own idea or its owner's. If someone clicked an option,
+    /// what the work that asked was held to.
     #[serde(skip)]
     pub on_behalf: Option<Json<OnBehalf>>,
     /// The start of what a webhook sent along, until the run ends. Strangers can write it.

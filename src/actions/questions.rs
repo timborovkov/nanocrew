@@ -16,9 +16,13 @@ use serde_json::{Value, json};
 use crate::actions::devices::Login;
 use crate::actions::groups::{self, Refusal};
 use crate::actions::marks::{self, Mark};
+use crate::actions::messaging::answers;
 use crate::actions::runs::{self, Place};
 use crate::actions::transcripts::Entry;
-use crate::models::{ChatId, Choice, Group, GroupMessage, Nano, Person, Question, QuestionStatus, Run, Trigger};
+use crate::actions::{approvals, delegation};
+use crate::models::{
+    ApprovalMode, ChatId, Choice, Group, GroupMessage, Nano, OnBehalf, Person, Question, QuestionStatus, Run, Trigger,
+};
 use crate::services::hidden::reveal;
 
 pub const OPTIONS: std::ops::RangeInclusive<usize> = 2..=4;
@@ -161,6 +165,29 @@ pub async fn replace(run: &Run) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Drop what a run asked in a step that was cut off before its results were saved. No chat shows a card for that, and
+/// the nano has to be able to ask again.
+pub async fn drop_unseen(run: &Run, nano: &Nano) -> laravel::Result<()> {
+    let open = Question::query()
+        .filter(Question::run_id.eq(run.id))
+        .filter(Question::status.eq(QuestionStatus::Open));
+
+    if !open.clone().exists().await? {
+        return Ok(());
+    }
+
+    let Some(nano) = groups::present(nano, run.chat()).await? else {
+        return Ok(());
+    };
+    let seen = answers::made(&nano, run.id, 0).await?.questions;
+
+    open.filter(Question::id.is_not_in(seen.iter().map(|question| question.id).collect::<Vec<_>>()))
+        .delete()
+        .await?;
+
+    Ok(())
+}
+
 /// Someone wrote in a chat, so nobody can click any more on what they were asked there before that. Call it in the
 /// transaction that saves their message.
 pub async fn pass_over(chat: ChatId, person: Person, written_at: Timestamp) -> laravel::Result<()> {
@@ -200,10 +227,14 @@ pub async fn answer(question: &Question, option: u32, login: &Login) -> laravel:
                 None => (Trigger::Message, Place::default()),
             };
             let mut run = runs::add(&nano, person, trigger, "", place).await?;
+            let on_behalf = held_to(question, &nano).await?;
 
             update!(run {
                 question_id: question.id,
                 picked: label.as_str(),
+                // Work that's held to less than this would take it out of its limits...
+                steers: run.steers && on_behalf.is_none(),
+                on_behalf: on_behalf.map(Json),
             })
             .await?;
 
@@ -225,6 +256,30 @@ pub async fn answer(question: &Question, option: u32, login: &Login) -> laravel:
     runs::start(&nano).await?;
 
     Ok(Ok(nano))
+}
+
+/// Whoever the work that asked was really for, with the mode it went by. A click allows nothing, so what comes of it
+/// is held to the same, until its owner writes something themselves.
+async fn held_to(question: &Question, nano: &Nano) -> laravel::Result<Option<OnBehalf>> {
+    let asker = Run::find_or_fail(question.run_id).await?;
+    let on_behalf = delegation::on_behalf(&asker).await?;
+
+    if !approvals::came_unproven(&asker).await? {
+        return Ok(on_behalf);
+    }
+
+    let on_behalf = on_behalf.unwrap_or_else(|| OnBehalf {
+        nano_id: Some(nano.id),
+        name: nano.name.clone(),
+        mode: ApprovalMode::Auto,
+        by_mail: true,
+    });
+
+    Ok(Some(OnBehalf {
+        mode: on_behalf.mode.stricter(ApprovalMode::Auto),
+        by_mail: true,
+        ..on_behalf
+    }))
 }
 
 /// Say it in the group, where only the nano that asked gets a turn, whoever the option names.

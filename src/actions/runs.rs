@@ -774,8 +774,13 @@ pub async fn recover(mut run: Run, retry: bool) -> laravel::Result<()> {
     }
 
     if retry {
-        return update!(run {
-            status: RunStatus::Queued
+        return db::transaction(async |_tx| {
+            questions::drop_unseen(&run, &nano).await?;
+
+            update!(run {
+                status: RunStatus::Queued
+            })
+            .await
         })
         .await;
     }
@@ -805,6 +810,10 @@ async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> 
 
         if let Some(run) = &latest {
             waiting::close(nano, run).await?;
+        }
+
+        if status != RunStatus::Completed {
+            questions::drop_unseen(run, nano).await?;
         }
 
         let status = if stopping && status != RunStatus::Completed {

@@ -1,11 +1,13 @@
 //! Questions a nano asks with a few answers to click.
 
 use app::actions::nanos::open_conversation;
-use app::actions::{awaited_commands, chat_search, chats, crew, group_chats, groups, message_queue, questions, runs};
+use app::actions::{
+    approvals, awaited_commands, chat_search, chats, crew, group_chats, groups, message_queue, questions, runs,
+};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ChatId, Choice, Goal, GoalStatus, GroupMessage, Nano, PushMessage, Question, QuestionStatus,
-    QueuedMessage, Run, RunStatus, Skill, Trigger, User,
+    ApprovalMode, ChatId, Choice, Goal, GoalStatus, GroupMessage, Nano, OnBehalf, PushMessage, Question,
+    QuestionStatus, QueuedMessage, Run, RunStatus, Skill, Trigger, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -440,6 +442,136 @@ async fn an_option_from_outside_brings_the_mark_and_convinces_nobody(app: Applic
 
         !action.contains("Eve")
     });
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_click_is_held_to_what_held_the_work_that_asked(app: Application) -> laravel::Result<()> {
+    for (trigger, asked_for, expected) in [
+        (Trigger::Mail, None, ApprovalMode::Auto),
+        (Trigger::Routine, Some(ApprovalMode::Ask), ApprovalMode::Ask),
+        (Trigger::Message, None, ApprovalMode::Never),
+    ] {
+        let (user, nano) = nano(ApprovalMode::Never).await?;
+        let _model = NanoAgent::fake()
+            .script([ask(), say("Tell me.")])
+            .script([ask(), say("One more thing.")])
+            .reply("Done.")
+            .reply("As you say.")
+            .prevent_stray_prompts();
+        let runner = laravel::resolve::<Runner>().await?;
+        let held = runner.reserve(nano.id);
+        let mut run = runs::enqueue(&nano, &user, trigger, "Clean up").await?;
+        // As if a nano that has to ask had this routine set up...
+        update!(run {
+            on_behalf: asked_for.map(|mode| Json(OnBehalf {
+                nano_id: None,
+                name: "Scout".to_owned(),
+                mode,
+                by_mail: false,
+            }))
+        })
+        .await?;
+        drop(held);
+        runner.wake(nano.id)?;
+        settle(&nano).await?;
+
+        // However many questions later, and while it's busy with something that isn't held to that...
+        create!(Run {
+            nano: &nano,
+            user_id: user.id,
+            trigger: Trigger::Message,
+            status: RunStatus::Running,
+            prompt: "Something else",
+            prompt_saved: true,
+            attempts: 1,
+            chain: "else",
+        })
+        .await?;
+        for _ in 0..2 {
+            click(&app, &user, &latest().await?, 0).await;
+            settle(&nano).await?;
+            let clicked = latest_run().await?;
+            assert!(clicked.picked.is_some());
+            assert_eq!(
+                approvals::mode(&nano, (&user).into(), Some(&clicked)).await?,
+                expected,
+                "{trigger:?}"
+            );
+            assert_eq!(clicked.steers, expected == ApprovalMode::Never);
+            // And so is whatever that sets off...
+            let report = Run {
+                trigger: Trigger::Report,
+                on_behalf: None,
+                ..clicked
+            };
+            assert_eq!(approvals::mode(&nano, (&user).into(), Some(&report)).await?, expected);
+        }
+
+        // What they write themselves is theirs...
+        write(&nano, &user, "Go on").await?;
+        let written = latest_run().await?;
+        assert_eq!(
+            approvals::mode(&nano, (&user).into(), Some(&written)).await?,
+            ApprovalMode::Never
+        );
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_question_that_a_crash_took_from_the_chat_can_be_asked_again(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(ApprovalMode::Never).await?;
+    app.swap(Sandbox::fake_that_never_finishes());
+    let options = json!({ "question": "Which colour?", "options": [{ "label": "Red" }, { "label": "Blue" }] });
+    let model = NanoAgent::fake()
+        .script([Reply::calls(vec![
+            ("ask_question".to_owned(), options),
+            ("run_command".to_owned(), json!({ "command": "make" })),
+        ])])
+        .prevent_stray_prompts();
+    runs::enqueue(&nano, &user, Trigger::Message, "Paint the door").await?;
+
+    while !Question::query().exists().await? {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+
+    let lost = latest().await?;
+    let runner = laravel::resolve::<Runner>().await?;
+    runner.stop(nano.id, latest_run().await?.id);
+    settle(&nano).await?;
+    drop(model);
+    assert!(!Question::query().exists().await?, "nobody can see it");
+
+    // The same, but the server died...
+    let mut run = latest_run().await?;
+    update!(run {
+        status: RunStatus::Running,
+        stopping: false
+    })
+    .await?;
+    let text = lost.text.as_str();
+    create!(Question {
+        nano_id: nano.id,
+        user_id: user.id,
+        run_id: run.id,
+        text: text,
+        options: lost.options.clone(),
+    })
+    .await?;
+    app.swap(Sandbox::fake());
+    let _model = NanoAgent::fake()
+        .script([ask(), say("Tell me.")])
+        .prevent_stray_prompts();
+    app.tick("recover-runs").await?;
+    settle(&nano).await?;
+
+    assert_eq!(Question::query().count().await?, 1);
+    let seen = chat(&nano, &user).await?.to_string();
+    assert!(seen.contains("\"status\":\"open\""), "{seen}");
+    click(&app, &user, &latest().await?, 0).await.assert_redirect();
 
     Ok(())
 }
