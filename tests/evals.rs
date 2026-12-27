@@ -1547,6 +1547,7 @@ async fn play(
 
     CodingWorkplace::query().delete().await?;
     CodingComputer::query().delete().await?;
+    OwnComputer::query().delete().await?;
 
     if world.has_agents {
         let computer = coding::computer_for(&user, &app::testing::login()).await?;
