@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 
 import { createReloader, untouchedBy } from '@/lib/feed';
+import { watchTyping } from '@/lib/typing';
 
 const pause = () => new Promise((resolve) => setTimeout(resolve, 120));
 
@@ -21,6 +22,47 @@ test('loads again after it was stopped while waiting', async () => {
     reloader.request();
     await pause();
     expect(loads).toBe(1);
+});
+
+test('waits for someone who types, and then loads all of it at once', async () => {
+    const page = new EventTarget();
+    let loads = 0;
+    const reloader = createReloader(
+        () => ({}),
+        () => {
+            loads += 1;
+        },
+    );
+
+    watchTyping(page);
+    page.dispatchEvent(new Event('input'));
+    reloader.request();
+    await pause();
+    reloader.request();
+    expect(loads).toBe(0);
+
+    await Bun.sleep(400);
+    expect(loads).toBe(1);
+});
+
+test('what waits for someone who types can be stopped', async () => {
+    const page = new EventTarget();
+    let loads = 0;
+    const reloader = createReloader(
+        () => ({}),
+        () => {
+            loads += 1;
+        },
+    );
+
+    watchTyping(page);
+    page.dispatchEvent(new Event('input'));
+    reloader.request();
+    await pause();
+    reloader.stop();
+    await Bun.sleep(400);
+
+    expect(loads).toBe(0);
 });
 
 test("a nano's work leaves alone what's only about another one", () => {

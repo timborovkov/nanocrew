@@ -6,8 +6,16 @@ import { listen } from '@/lib/feed-line';
 import { checkConnection } from '@/lib/online';
 import { oncePerFrame } from '@/lib/once-per-frame';
 import type { Draft, FeedEvent, Subagent } from '@/lib/types';
+import { whenQuiet } from '@/lib/typing';
 
 const RELOAD_DELAY = 80;
+
+/**
+ * What loads again can change a lot of the page, and nobody sees a letter they typed until that's drawn. So
+ * it waits until someone has stopped typing for this long, or for `LONGEST_WAIT` if they don't.
+ */
+const PAUSE = 300;
+const LONGEST_WAIT = 2000;
 
 /** What nanos and their subagents are writing, by who and where. Replaced on every change, so React sees it. */
 let drafts: ReadonlyMap<string, Draft> = new Map();
@@ -147,9 +155,30 @@ export function createReloader(
     reload: (options: ReloadOptions) => void = (all) => router.reload(all),
 ): Reloader {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopWaiting: (() => void) | undefined;
     let loading = false;
     let again = false;
     let cancel: (() => void) | undefined;
+
+    const load = () => {
+        stopWaiting = undefined;
+        loading = true;
+        reload({
+            ...options(),
+            onCancelToken: (token) => {
+                cancel = token.cancel;
+            },
+            onFinish: () => {
+                loading = false;
+                cancel = undefined;
+
+                if (again) {
+                    again = false;
+                    request();
+                }
+            },
+        });
+    };
 
     const request = () => {
         if (loading) {
@@ -158,24 +187,14 @@ export function createReloader(
             return;
         }
 
+        // One that waits already loads everything that's asked for until then...
+        if (stopWaiting) {
+            return;
+        }
+
         timer ??= setTimeout(() => {
             timer = undefined;
-            loading = true;
-            reload({
-                ...options(),
-                onCancelToken: (token) => {
-                    cancel = token.cancel;
-                },
-                onFinish: () => {
-                    loading = false;
-                    cancel = undefined;
-
-                    if (again) {
-                        again = false;
-                        request();
-                    }
-                },
-            });
+            stopWaiting = whenQuiet(load, PAUSE, LONGEST_WAIT);
         }, RELOAD_DELAY);
     };
 
@@ -185,6 +204,8 @@ export function createReloader(
             clearTimeout(timer);
             // Or the next layout, which uses the same one, would wait for this forever...
             timer = undefined;
+            stopWaiting?.();
+            stopWaiting = undefined;
             again = false;
             cancel?.();
         },
