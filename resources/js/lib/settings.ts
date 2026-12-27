@@ -5,6 +5,7 @@ import {
     FingerprintIcon,
     DatabaseBackupIcon,
     GlobeIcon,
+    HistoryIcon,
     KeyRoundIcon,
     LayoutGridIcon,
     LogInIcon,
@@ -59,6 +60,7 @@ const GROUPS: Group[] = [
     {
         title: 'What they can use',
         pages: [
+            { href: '/settings/history', label: 'Work history', Icon: HistoryIcon },
             { href: '/settings/connections', label: 'Apps', Icon: LayoutGridIcon },
             { href: '/settings/keychain', label: 'Keychain', Icon: KeyRoundIcon },
             { href: '/settings/coding', label: 'Coding', Icon: SquareTerminalIcon },

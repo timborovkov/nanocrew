@@ -13,6 +13,7 @@ pub mod exchange;
 pub mod github_event;
 pub mod goal;
 pub mod group;
+mod work_history;
 
 pub mod chat_app;
 pub mod list;
@@ -122,3 +123,4 @@ pub use usage_report::UsageReport;
 pub use user::{InstallPolicy, User};
 pub use voice_choice::{Listens, Speaks, VoiceChoice};
 pub use words::Words;
+pub use work_history::{HistoryService, WorkHistory};

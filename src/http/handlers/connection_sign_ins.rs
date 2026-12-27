@@ -5,9 +5,10 @@ use laravel::url;
 
 use crate::actions::connections::{self, NewServer};
 use crate::actions::devices::Login;
-use crate::actions::sign_ins::{self, Failed, Purpose, TypedClient};
+use crate::actions::sign_ins::{self, Failed, Origin, Purpose, TypedClient};
+use crate::actions::work_history;
 use crate::http::handlers::connections::{self as pages, no_way_in, refused};
-use crate::http::handlers::managed_apps;
+use crate::http::handlers::{managed_apps, work_histories};
 use crate::models::{McpServer, McpServerPolicy, ServerKind, SignIn, User};
 use crate::services::addresses::Address;
 use crate::services::mcp::Credential;
@@ -93,11 +94,7 @@ pub async fn show(
     };
 
     match purpose {
-        Purpose::Add {
-            name,
-            nano_ids,
-            from_welcome,
-        } => {
+        Purpose::Add { name, nano_ids, origin } => {
             // Kept even if this fails, so nobody has to sign in twice...
             let secret = sign_ins::write_grant(&grant)?;
             let opened =
@@ -122,7 +119,11 @@ pub async fn show(
 
             let server = added?;
 
-            Ok(pages::added(&server, from_welcome).into_response())
+            if let Origin::History(service) = origin {
+                work_history::begin(&server, &Login::of(&session), service).await?;
+            }
+
+            Ok(pages::added(&server, origin).into_response())
         }
         Purpose::Again { server_id } => {
             // Removed while its owner was away, so nobody needs the new sign-in...
@@ -151,6 +152,10 @@ pub async fn check_again(server_id: u64) -> laravel::Result<Response> {
     let server = McpServer::find_or_fail(server_id).await?;
     // The page says how it went...
     let _ = connections::check(&server).await?;
+
+    if work_history::is_at(&server).await? {
+        return Ok(redirect!(work_histories::show).into_response());
+    }
 
     Ok(redirect!(pages::show, &server).into_response())
 }

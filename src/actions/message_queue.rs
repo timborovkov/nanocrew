@@ -321,7 +321,7 @@ pub async fn ended(run: &Run, status: RunStatus) -> laravel::Result<()> {
     };
 
     // It wasn't what they asked for...
-    if run.trigger == Trigger::Learning {
+    if run.trigger.looks_back() {
         return Ok(());
     }
 
@@ -557,7 +557,7 @@ async fn hold(chat: ChatId, person: Person) -> laravel::Result<Hold> {
         ChatId::Nano(id) => {
             let mut unfinished = runs::unfinished(vec![id]).await?;
             // It stops looking back once there's something to do...
-            unfinished.retain(|run| run.conversation() == chat && run.trigger != Trigger::Learning);
+            unfinished.retain(|run| run.conversation() == chat && !run.trigger.looks_back());
 
             (unfinished, vec![Nano::find_or_fail(id).await?], None)
         }

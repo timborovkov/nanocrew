@@ -6,11 +6,11 @@ use laravel::validation::{InvalidInput, Sometimes};
 
 use crate::actions::connections::{self, NewServer};
 use crate::actions::devices::Login;
-use crate::actions::sign_ins::{self, Purpose};
+use crate::actions::sign_ins::{self, Origin, Purpose};
 use crate::actions::welcome::Step;
-use crate::actions::{connection_names, managed_apps, registered_apps, spaces};
+use crate::actions::{connection_names, managed_apps, registered_apps, spaces, work_history};
 use crate::http::handlers::connection_sign_ins::{self, read_client, read_secret};
-use crate::http::handlers::welcome;
+use crate::http::handlers::{history_tools, welcome, work_histories};
 use crate::models::{McpServer, McpServerPolicy, ServerKind, SignIn, User};
 use crate::services::apps::APPS;
 use crate::services::mcp::{Credential, Failure, read_header_name};
@@ -61,11 +61,19 @@ pub struct Wanted {
 
 pub async fn index(Authenticated(user): Authenticated<User>, Query(wanted): Query<Wanted>) -> laravel::Result<Page> {
     let user_id = user.id;
+    let history = work_history::of((&user).into()).await?;
+    let mut servers = connections::cards(&user).await?;
+    // It has a page of its own...
+    servers.retain(|server| {
+        history
+            .as_ref()
+            .is_none_or(|history| history.mcp_server_id != server.id)
+    });
 
     Ok(inertia::render(
         "Settings/Connections",
         props! {
-            servers => connections::cards(&user).await?,
+            servers => servers,
             apps => APPS,
             // Asks someone else's server, so only when somebody searches there...
             found => inertia::optional(async move || match wanted.search {
@@ -105,7 +113,7 @@ pub async fn store(
         let purpose = Purpose::Add {
             name,
             nano_ids: input.nano_ids,
-            from_welcome: welcome::is_from(&headers),
+            origin: Origin::of(&headers),
         };
         let client = read_client(input.client_id, input.client_secret)?;
 
@@ -134,19 +142,37 @@ pub async fn store(
     };
     let server = connections::add(&user, &Login::of(&session), new, Ok(&line)).await?;
 
-    Ok(added(&server, welcome::is_from(&headers)).into_response())
+    Ok(added(&server, Origin::of(&headers)).into_response())
 }
 
-/// Where people go once something is connected: its own page, or back to the welcome.
-pub fn added(server: &McpServer, from_welcome: bool) -> Redirect {
-    welcome::back(from_welcome, Step::Apps, redirect!(show, server))
+impl Origin {
+    pub fn of(headers: &HeaderMap) -> Self {
+        if welcome::is_from(headers) {
+            Self::Welcome
+        } else {
+            Self::Apps
+        }
+    }
+}
+
+/// Where people go once something is connected: its own page, or back to where they left from.
+pub fn added(server: &McpServer, origin: Origin) -> Redirect {
+    match origin {
+        Origin::History(_) => redirect!(work_histories::show),
+        origin => welcome::back(origin == Origin::Welcome, Step::Apps, redirect!(show, server)),
+    }
 }
 
 /// Where a sign-in ends that didn't work out.
 fn not_added(purpose: Option<&Purpose>) -> Redirect {
-    let from_welcome = matches!(purpose, Some(Purpose::Add { from_welcome: true, .. }));
-
-    welcome::back(from_welcome, Step::Apps, redirect!(index))
+    match purpose {
+        Some(Purpose::Add {
+            origin: Origin::History(_),
+            ..
+        }) => redirect!(work_histories::show),
+        Some(Purpose::Add { origin, .. }) => welcome::back(*origin == Origin::Welcome, Step::Apps, redirect!(index)),
+        _ => redirect!(index),
+    }
 }
 
 /// Flash what went wrong and the nanos picked before sending someone back to try again.
@@ -177,8 +203,13 @@ pub async fn show(
     Authenticated(user): Authenticated<User>,
     mcp_server: McpServer,
     Query(looked_at): Query<LookedAt>,
-) -> laravel::Result<Page> {
+) -> laravel::Result<Response> {
     user.authorize(McpServerPolicy::manage, &mcp_server).await?;
+
+    // Cards in a chat lead here, whatever the connection is for...
+    if work_history::is_at(&mcp_server).await? {
+        return Ok(redirect!(history_tools::show).into_response());
+    }
 
     let server = mcp_server.clone();
     let registrar = match registered_apps::registrar_at(&server.address).await? {
@@ -202,7 +233,8 @@ pub async fn show(
             registrar => registrar,
             isAlone => User::query().count().await? == 1,
         },
-    ))
+    )
+    .into_response())
 }
 
 /// Rename a server, or choose who may use it. Only what changed is sent.
@@ -226,7 +258,8 @@ pub async fn update(
         connections::use_on_computers(&mcp_server, &Login::of(&session), *on_computers).await?;
     }
 
-    Ok(redirect!(show, &mcp_server))
+    // The page for the work history changes this too...
+    Ok(Redirect::back())
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, mcp_server: McpServer) -> laravel::Result<Redirect> {

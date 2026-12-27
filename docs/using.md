@@ -74,6 +74,8 @@ Browse, preview, upload, download and delete the files on a nano's computer, or 
 
 - Nanos learn by themselves. When you correct how a nano does something, or it finds a way that works, it changes or writes the skill for that. Ten minutes after a longer chat went quiet, it also looks back at it, saves what it missed, and says in a sentence what it learned. If there was nothing, you don't see anything. What it learns this way is only for itself, or for whoever has the skill it improved. If it read something from outside in that chat, its skills are checked like anything else that lasts, and its memories are marked. Tell it to undo what you don't like, or turn this off in Settings, under Skills.
 
+Your nanos can also [report what they worked on](work-history.md) to a history your team can read.
+
 ## Routines
 
 Give a nano work to do by itself, on up to five schedules each, or [when another app calls](routines.md). Set it up yourself, or ask in the chat.
