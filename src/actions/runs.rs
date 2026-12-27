@@ -31,8 +31,8 @@ use crate::actions::tries::{Next, Tries, With};
 use crate::actions::waiting::{self, Step};
 use crate::actions::{
     awaited_commands, call_settings, coding_sessions, computers, connections, delegation, goals, groups, keychain,
-    meeting_settings, message_queue, payment_cards, people, questions, quiet_chats, subagents, tailnets, unread_tools,
-    uploads, web_search, work_history,
+    meeting_settings, message_queue, payment_cards, people, pull_requests, questions, quiet_chats, subagents, tailnets,
+    unread_tools, uploads, web_search, work_history,
 };
 use crate::ai::memory::Shown;
 use crate::ai::nano_agent::ANSWER_TIME;
@@ -1535,6 +1535,11 @@ async fn follow(
                 // The nano keeps seeing what a routine's run came to, long after its calls are gone...
                 if run.trigger == Trigger::Routine && Declared::showed_outside(&result) {
                     gate.saw_outside().await?;
+                }
+
+                // It ran, whatever happens to its card...
+                if let Err(error) = pull_requests::notice(nano, run, &result).await {
+                    laravel::report(error);
                 }
 
                 draft.returned(&result);

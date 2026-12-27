@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { duration, linesOf, passedCard } from '@/lib/activity';
 import type { Line } from '@/lib/activity';
-import type { Card, Entry, ToolUse, Work } from '@/lib/types';
+import type { Card, Entry, PullRequest, ToolUse, Work } from '@/lib/types';
 
 const used = (key: string, runId: number | null, change: Partial<ToolUse> = {}): Entry => ({
     kind: 'used',
@@ -72,6 +72,8 @@ const read = (shown: Line[]): string[] =>
                 return `card ${line.card.message_id}`;
             case 'fold':
                 return line.text;
+            case 'pull':
+                return `pull ${line.pull.id}`;
             case 'gap':
                 return '…';
         }
@@ -269,4 +271,55 @@ test('in a group, only its own words fold the last thing a nano did', () => {
 
     expect(read(lines([call, by(2, said('6-0'))], { runs }))).toEqual(['5-0', '6-0']);
     expect(read(lines([call, by(1, said('6-0'))], { runs }))).toEqual(['Working, 1 tool', '6-0']);
+});
+
+describe('pull requests', () => {
+    const pull = (id: number, callId: string | null, runId = 1): PullRequest => ({
+        id,
+        run_id: runId,
+        call_id: callId,
+        address: `https://github.com/mara/shop/pull/${id}`,
+        repository: 'mara/shop',
+        number: id,
+        title: 'Keep the cart',
+        state: 'open',
+        checks: null,
+        review: null,
+        conflicts: false,
+        additions: 1,
+        deletions: 0,
+        files: 1,
+        head: 'a1',
+        branch: 'cart',
+        into_branch: 'main',
+        on_github: true,
+    });
+
+    test('each has one card after the call that showed it, also when that’s folded', () => {
+        const entries = [said('ask', 'user'), used('a', 1), used('b', 1), said('done')];
+
+        expect(read(lines(entries, { pulls: [pull(3, 'a')] }))).toEqual([
+            'ask',
+            'Done, 2 tools, 12s',
+            'pull 3',
+            'done',
+        ]);
+    });
+
+    test('one of a coding agent comes right after what woke the nano', () => {
+        const entries = [said('run-1', 'user'), said('done')];
+
+        expect(read(lines(entries, { pulls: [pull(3, null), pull(4, null)] }))).toEqual([
+            'run-1',
+            'pull 3',
+            'pull 4',
+            'done',
+        ]);
+    });
+
+    test('one from a run that isn’t on the page has no card', () => {
+        expect(read(lines([used('a', 1)], { pulls: [pull(3, 'a', 2), pull(4, null, 2)] }))).toEqual(
+            ['Done, 1 tool, 12s'],
+        );
+    });
 });

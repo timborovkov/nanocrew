@@ -50,12 +50,12 @@ const SPEAKER = 'relative flex max-w-full items-center gap-2 text-body font-medi
 
 export default function GroupConversation(props: Props) {
     const { group, chat, services, scroller, outgoing, onReply } = props;
-    const { members, teamwork, subagents, runs } = chat;
+    const { members, teamwork, subagents, runs, pulls } = chat;
     const place = useListening(`/groups/${group.id}`);
     const entries = currentLines(chat, useGroupDrafts(group.id));
     const cards = cardsOf(members);
     const own = ownCards(cards);
-    const { lines: all, keep, toggle } = useLines(entries, { cards, runs });
+    const { lines: all, keep, toggle } = useLines(entries, { cards, runs, pulls });
     const arriving = landing(outgoing, newestOwn(chat.lines));
     const lines = all.filter(({ key }) => key !== arriving);
     const shown = useGradually(lines);

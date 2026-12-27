@@ -14,9 +14,10 @@ use crate::actions::chats::Chat;
 use crate::actions::devices::Login;
 use crate::actions::nanos::{Edit, Profile};
 use crate::actions::opened_files::Which;
-use crate::actions::{self, opened_files, page_lists, pages, spaces};
+use crate::actions::{self, opened_files, page_lists, pages, pull_requests, spaces};
 use crate::models::{
-    self, ApprovalMode, COLOR, Effort, FromOthers, Nano, NanoPolicy, Notify, PICTURES, PagePolicy, PageRevision, User,
+    self, ApprovalMode, COLOR, Effort, FromOthers, Nano, NanoPolicy, Notify, PICTURES, PagePolicy, PageRevision,
+    Person, User,
 };
 use crate::services::feed::Feed;
 use crate::services::sandbox::Sandbox;
@@ -171,6 +172,8 @@ pub struct Place {
     /// The file that's open beside the chat: one that came with a message, or that a group has.
     pub upload: Option<u64>,
     pub shared: Option<u64>,
+    /// The pull request that's open there.
+    pub pull: Option<u64>,
 }
 
 /// What's open beside a nano's chat. Something that's gone, or isn't this nano's, is nothing: the chat still
@@ -290,6 +293,18 @@ pub async fn show(
                 })
             }).optional(),
             openedFile => lazy(shown, async move |shown| opened_files::open(&shown.user, file).await),
+            pull => lazy(shown, async move |shown| {
+                let pull = pull_requests::open(place.pull, &[shown.nano.id], Person::from(&shown.user)).await?;
+
+                Ok(pull.map(pull_requests::Shown::from))
+            }),
+            // Asks GitHub, and can be a lot, so only for a page that has it open...
+            changes => lazy(shown, async move |shown| {
+                match pull_requests::open(place.pull, &[shown.nano.id], Person::from(&shown.user)).await? {
+                    Some(pull) => pull_requests::changes(pull).await,
+                    None => Ok(None),
+                }
+            }).optional(),
             lists => lazy(shown, async move |shown| actions::lists::listed(shown.nano.space_id).await),
             memoryFitsShared => lazy(shown, async move |shown| actions::memories::fits_shared(&shown.nano).await),
             mayDelete => lazy(shown, async move |shown| shown.user.can(NanoPolicy::delete, &shown.nano).await),

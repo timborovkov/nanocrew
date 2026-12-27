@@ -57,6 +57,23 @@ async fn read_token(server: &McpServer, person: Person) -> laravel::Result<Optio
     })
 }
 
+/// The tokens that may say how something on GitHub stands, for a nano's work for this person. They stay on the
+/// server, so it doesn't matter whether commands get them too.
+pub async fn readers(nano: &Nano, person: Person, run_id: Option<u64>) -> laravel::Result<Vec<String>> {
+    let mut tokens = Vec::new();
+
+    for server in connections::servers(person).await? {
+        if is_possible(&server)
+            && connections::may_use(nano, person, &server).await?
+            && !is_lent(&server, person, run_id).await?
+        {
+            tokens.extend(read_token(&server, person).await?);
+        }
+    }
+
+    Ok(tokens)
+}
+
 /// The repositories someone has on GitHub, as far as we can tell.
 #[derive(Debug, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]

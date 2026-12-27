@@ -8,8 +8,8 @@ use tokio::sync::OnceCell;
 use super::lazy;
 use crate::actions::group_chats::GroupChat;
 use crate::actions::opened_files::{self, Which};
-use crate::actions::{self, spaces};
-use crate::models::{Group, GroupPolicy, Nano, User};
+use crate::actions::{self, pull_requests, spaces};
+use crate::models::{Group, GroupPolicy, Nano, Person, User};
 use crate::services::feed::Feed;
 
 #[laravel::input]
@@ -73,6 +73,8 @@ pub struct Place {
     /// The file that's open there: one that came with a message, or that the group has.
     pub upload: Option<u64>,
     pub shared: Option<u64>,
+    /// The pull request that's open there.
+    pub pull: Option<u64>,
 }
 
 pub async fn show(
@@ -117,6 +119,18 @@ pub async fn show(
             groupChat => lazy(shown, async move |shown| Ok(serde_json::to_value(shown.chat().await?)?)),
             subagent => subagent,
             openedFile => lazy(shown, async move |shown| opened_files::open(&shown.user, file).await),
+            pull => lazy(shown, async move |shown| {
+                let pull = pull_requests::open(place.pull, &shown.nano_ids(), Person::from(&shown.user)).await?;
+
+                Ok(pull.map(pull_requests::Shown::from))
+            }),
+            // Asks GitHub, and can be a lot, so only for a page that has it open...
+            changes => lazy(shown, async move |shown| {
+                match pull_requests::open(place.pull, &shown.nano_ids(), Person::from(&shown.user)).await? {
+                    Some(pull) => pull_requests::changes(pull).await,
+                    None => Ok(None),
+                }
+            }).optional(),
             services => lazy(shown, async move |shown| actions::connections::labels(&shown.user).await),
             skills => lazy(shown, async move |shown| {
                 let present: Vec<Nano> = shown
@@ -129,7 +143,7 @@ pub async fn show(
                 actions::skills::choices(&present, &shown.user).await
             }),
             pages => lazy(shown, async move |shown| {
-                actions::pages::list_carded(nano_ids, &shown.chat().await?.pages()).await
+                actions::pages::list_carded(shown.nano_ids(), &shown.chat().await?.pages()).await
             }),
             mayDelete => lazy(shown, async move |shown| shown.user.can(GroupPolicy::delete, &shown.group).await),
             isShared => lazy(shown, async move |shown| spaces::is_shared(shown.group.space_id).await),
@@ -146,6 +160,10 @@ struct Shown {
 }
 
 impl Shown {
+    fn nano_ids(&self) -> Vec<u64> {
+        self.nanos.iter().map(|nano| nano.id).collect()
+    }
+
     /// Read once, also when several props need it.
     async fn chat(&self) -> laravel::Result<&GroupChat> {
         self.chat

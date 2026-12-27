@@ -18,6 +18,8 @@ use serde_json::Value;
 
 /// Someone whose Claude Code is signed in, with a nano that may use it in one workplace.
 async fn set_up(sandbox: &Sandbox, asks: bool) -> laravel::Result<(User, Nano)> {
+    // GitHub is asked for a pull request after each turn, and `tests/pull_requests.rs` is about that...
+    std::mem::forget(client::fake().with("https://api.github.com/*", 404));
     let mut user = User::factory().create().await?;
     update!(user {
         approval_mode: ApprovalMode::Ask

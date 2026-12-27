@@ -8,7 +8,7 @@ use crate::actions::messaging::answers;
 use crate::actions::routines::{self, GAP, zone};
 use crate::actions::spending::{self, Hold};
 use crate::actions::webhooks::{MAX_TEXT_BYTES, Sent};
-use crate::actions::{delegation, github_deliveries, runs, spaces};
+use crate::actions::{delegation, github_deliveries, pull_requests, runs, spaces};
 use crate::models::{GithubEvent, Nano, Routine, Run, RunStatus, Trigger};
 use crate::services::runner::Runner;
 
@@ -397,7 +397,7 @@ pub async fn has_nothing(run: &Run, nano: &Nano) -> laravel::Result<bool> {
         .await?
         .is_some_and(|said| groups::is_pass(&said));
 
-    Ok(has_passed && answers::made(nano, run.id, 0).await?.is_empty())
+    Ok(has_passed && answers::made(nano, run.id, 0).await?.is_empty() && !pull_requests::has_any(run.id).await?)
 }
 
 /// Leave a run out of the chat if it had nothing to report. Call it in the transaction that ends the run,

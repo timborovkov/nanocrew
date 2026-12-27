@@ -34,6 +34,8 @@ pub enum Trouble {
     TooBig,
     /// It doesn't take the token.
     Refused,
+    /// It takes the token, which may not do this.
+    NotAllowed,
     Unreachable,
 }
 
@@ -46,6 +48,7 @@ impl Trouble {
             Self::Moved => "That repository has moved. Open it on GitHub and paste its new link.",
             Self::TooBig => "That repository is too big to look through.",
             Self::Refused => "GitHub doesn’t take your token any more. Enter a new one in Settings, under Apps.",
+            Self::NotAllowed => "Your token for GitHub may not do this. Give it the permission on GitHub.",
             Self::Unreachable => "Nanocrew couldn’t reach GitHub. Try again.",
         }
     }
@@ -278,12 +281,12 @@ async fn page_of_repositories(token: &str, page: usize) -> Result<Vec<Repository
     serde_json::from_slice(&body).map_err(|_| Trouble::Unreachable)
 }
 
-fn settings() -> Settings {
+pub(super) fn settings() -> Settings {
     laravel::config().section::<Settings>().clone()
 }
 
 /// Each part is encoded on its own, so none can start a query or lead somewhere else.
-fn join(base: &str, path: &str) -> Result<Url, Trouble> {
+pub(super) fn join(base: &str, path: &str) -> Result<Url, Trouble> {
     let mut url = Url::parse(base).map_err(|_| Trouble::Unreachable)?;
 
     if !path.split('/').all(is_part) {
@@ -302,7 +305,7 @@ async fn get(url: Url, accept: &str, limit: usize) -> Result<Vec<u8>, Trouble> {
     get_as(None, url, accept, limit).await
 }
 
-async fn get_as(token: Option<&str>, url: Url, accept: &str, limit: usize) -> Result<Vec<u8>, Trouble> {
+pub(super) async fn get_as(token: Option<&str>, url: Url, accept: &str, limit: usize) -> Result<Vec<u8>, Trouble> {
     // Another address comes from whoever runs this install, who may use their own network...
     let is_usual = matches!(url.host_str(), Some("api.github.com" | "raw.githubusercontent.com"));
     let address = Address::parse_endpoint(url.as_str(), !is_usual).map_err(|_| Trouble::Unreachable)?;
@@ -325,6 +328,13 @@ async fn get_as(token: Option<&str>, url: Url, accept: &str, limit: usize) -> Re
             401 => return Err(Trouble::Refused),
             // Whoever has the old name next could put something else there, so its owner looks again...
             300..=399 => return Err(Trouble::Moved),
+            // GitHub says the same when it wants us to slow down, but then also until when...
+            403 if token.is_some()
+                && response.header("retry-after").is_none()
+                && response.header("x-ratelimit-remaining") != Some("0") =>
+            {
+                return Err(Trouble::NotAllowed);
+            }
             403 | 429 => return Err(Trouble::Busy),
             // GitHub says 422 for a branch that isn't there...
             400..=499 => return Err(Trouble::NotFound),
