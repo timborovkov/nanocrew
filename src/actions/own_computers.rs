@@ -8,7 +8,7 @@ use laravel::model::{create, update};
 use laravel::time::{SignedDuration, Timestamp};
 use serde::Serialize;
 use tokio::sync::mpsc::{Receiver, Sender, unbounded_channel};
-use tokio::time::{MissedTickBehavior, interval, timeout};
+use tokio::time::{Instant, MissedTickBehavior, interval, timeout, timeout_at};
 
 use crate::actions::devices::Login;
 use crate::actions::keychain::{Access, own_nanos};
@@ -283,11 +283,23 @@ async fn own_keys() -> laravel::Result<Keys> {
 
 /// What carries a line's messages. It ends when either side is dropped.
 pub struct Wire {
-    pub heard: Receiver<Vec<u8>>,
-    pub says: Sender<Vec<u8>>,
+    heard: Receiver<Vec<u8>>,
+    says: Sender<Vec<u8>>,
+    pub ping_every: Duration,
+    /// How long the other side may say nothing.
+    pub gone_after: Duration,
 }
 
 impl Wire {
+    pub fn new(heard: Receiver<Vec<u8>>, says: Sender<Vec<u8>>) -> Self {
+        Self {
+            heard,
+            says,
+            ping_every: Duration::from_secs(PING_EVERY_SECS),
+            gone_after: Duration::from_secs(GONE_AFTER_SECS),
+        }
+    }
+
     async fn hear(&mut self) -> Result<Vec<u8>, Broken> {
         self.heard.recv().await.ok_or(Broken)
     }
@@ -527,13 +539,16 @@ async fn follow(computer: OwnComputer, mut wire: Wire, mut sealed: Sealed, sessi
 
     tell(computer.user_id).await?;
     lines.heard();
-    let mut pings = interval(Duration::from_secs(PING_EVERY_SECS));
+    let mut pings = interval(wire.ping_every);
     pings.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    // Not a new one for each turn of the loop, or every ping would put it off...
+    let mut gone_at = Instant::now() + wire.gone_after;
 
     let result = loop {
         tokio::select! {
-            heard = timeout(Duration::from_secs(GONE_AFTER_SECS), wire.hear_sealed(&mut sealed)) => {
+            heard = timeout_at(gone_at, wire.hear_sealed(&mut sealed)) => {
                 let Ok(Ok(message)) = heard else { break Ok(()) };
+                gone_at = Instant::now() + wire.gone_after;
 
                 if let Err(error) = hear(&computer, message).await {
                     break Err(error);

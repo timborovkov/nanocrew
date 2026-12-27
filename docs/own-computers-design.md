@@ -1,6 +1,6 @@
 # Design: your own computers
 
-A proposal from 27 December 2026. Nothing here is built.
+A proposal from 27 December 2026. Step 1 is built since, and [the guide](computers.md#your-own-computer) says how to use it. Steps 2 and 3 aren't.
 
 You connect a Mac or a Linux machine that's yours. A nano you picked can then run commands there, and later use its browser and apps. A small program on that computer connects out to Nanocrew. Nothing connects in.
 

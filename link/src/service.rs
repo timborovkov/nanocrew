@@ -4,6 +4,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::thread;
+use std::time::Duration;
 
 use rustix::process::getuid;
 
@@ -29,14 +31,19 @@ pub fn install(home: &Home, program: &Path) -> Result<PathBuf, Trouble> {
         fs::write(&file, launch_agent(program, &log.to_string_lossy()))?;
         // It may be there from before...
         let _ = quietly("launchctl", &["bootout", &format!("gui/{}/{LABEL}", getuid().as_raw())]);
-        must(
-            "launchctl",
-            &[
-                "bootstrap",
-                &format!("gui/{}", getuid().as_raw()),
-                &file.to_string_lossy(),
-            ],
-        )?;
+        let (user, file) = (format!("gui/{}", getuid().as_raw()), file.to_string_lossy());
+        let start = || must("launchctl", &["bootstrap", &user, &file]);
+
+        // One that's still ending keeps its place for a moment...
+        for _ in 0..10 {
+            if start().is_ok() {
+                return Ok(PathBuf::from(&*file));
+            }
+
+            thread::sleep(Duration::from_millis(500));
+        }
+
+        start()?;
     } else {
         fs::write(&file, unit(program))?;
         must("systemctl", &["--user", "daemon-reload"])?;

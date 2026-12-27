@@ -130,6 +130,14 @@ pub async fn start(
         .ok_or_else(|| laravel::abort_with(422, "You can't use your owner's computers here."))?;
 
     let saved = db::transaction(async |_tx| {
+        // Whoever said stop a moment ago didn't see this one, so nothing would end it...
+        if Run::find_or_fail(run.id).await?.stopping {
+            return Err(laravel::abort_with(
+                409,
+                "This work was stopped, so nothing was started.",
+            ));
+        }
+
         let now = OwnComputer::find(computer.id)
             .await?
             .filter(|now| now.public_key == computer.public_key)

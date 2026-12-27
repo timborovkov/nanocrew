@@ -39,7 +39,7 @@ pub async fn show(upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>) 
                 let (says, said) = channel(MOST_WAITING);
                 // Its own task, because it still saves something once the line is gone...
                 task::spawn(async move {
-                    if let Err(error) = own_computers::carry(Wire { heard, says }).await {
+                    if let Err(error) = own_computers::carry(Wire::new(heard, says)).await {
                         laravel::report(error);
                     }
 

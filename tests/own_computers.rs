@@ -40,12 +40,16 @@ struct Line {
 }
 
 fn open() -> (Sender<Vec<u8>>, Receiver<Vec<u8>>) {
+    open_with(|_| {})
+}
+
+fn open_with(set: impl FnOnce(&mut Wire)) -> (Sender<Vec<u8>>, Receiver<Vec<u8>>) {
     let (says, heard) = channel(32);
     let (back, hears) = channel(32);
+    let mut wire = Wire::new(heard, back);
+    set(&mut wire);
     task::spawn(async move {
-        own_computers::carry(Wire { heard, says: back })
-            .await
-            .expect("the line");
+        own_computers::carry(wire).await.expect("the line");
     });
 
     (says, hears)
@@ -89,7 +93,14 @@ impl Laptop {
 
     /// Start to work, as one start of the program.
     async fn line(&self, session: &str) -> laravel::Result<Line> {
-        let (says, mut hears) = open();
+        self.line_on(open(), session).await
+    }
+
+    async fn line_on(
+        &self,
+        (says, mut hears): (Sender<Vec<u8>>, Receiver<Vec<u8>>),
+        session: &str,
+    ) -> laravel::Result<Line> {
         let (clear, mut meeting) = Meeting::connect(&self.keys, &self.server)?;
         says.send([clear, meeting.say()?].concat()).await?;
         meeting.hear(&next(&mut hears).await?)?;
@@ -459,6 +470,53 @@ async fn a_second_program_with_its_key_is_told_to_its_owner(app: Application) ->
         ToComputer::Goodbye { why: Why::Replaced }
     ));
     assert!(computer(&user).await?.replaced_at.is_some());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_computer_that_goes_quiet_is_gone_although_it_is_pinged(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (user, _nano, laptop) = set_up(ApprovalMode::Ask, true).await?;
+    let id = computer(&user).await?.id;
+    let wire = open_with(|wire| {
+        wire.ping_every = Duration::from_millis(50);
+        wire.gone_after = Duration::from_millis(500);
+    });
+    let mut line = laptop.line_on(wire, "one").await?;
+    assert!(matches!(line.hear().await?, ToComputer::Welcome { .. }));
+    let lines = laravel::resolve::<Lines>().await?;
+    assert!(lines.is_open(id));
+
+    // It reads every ping and never answers...
+    assert!(line.hear().await.is_err());
+    assert!(!lines.is_open(id));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nothing_starts_there_once_the_work_was_stopped(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (user, nano, laptop) = set_up(ApprovalMode::Never, false).await?;
+    let _line = laptop.works("one").await?;
+    let computer = computer(&user).await?;
+    let mut run = create!(Run {
+        nano_id: nano.id,
+        user_id: user.id,
+        trigger: Trigger::Message,
+        status: RunStatus::Running,
+        prompt: "Go",
+        prompt_saved: true,
+        attempts: 1_u32,
+        chain: "stopped",
+    })
+    .await?;
+    update!(run { stopping: true }).await?;
+
+    let started = own_commands::start(&nano, Some(run.id), &computer, "make", None).await;
+    assert!(started.is_err_and(|error| error.to_string().contains("was stopped")));
+    assert_eq!(OwnCommand::query().count().await?, 0);
 
     Ok(())
 }
