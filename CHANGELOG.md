@@ -8,10 +8,12 @@ Each release has a heading with its version, and what's below it goes into the r
 
 - If `SANDBOX_IMAGE` in `.env` names `nanocrew-computer`, take that line out. That image is gone.
 - On a server with 4 GB of memory or less, set `SANDBOX_MEMORY=2g`. Each nano's computer may now use up to 4 GB instead of 2 GB.
+- If you're on Auto and never picked a checking model, you'll be asked less. The model your nano uses [now checks what it does](https://github.com/timborovkov/nanocrew/blob/main/docs/models.md#the-model-that-checks-actions). To be asked each time, choose Ask in Settings, under Approvals.
 - Nanocrew now sends a small usage report each day, without names, content or addresses. Whoever runs the install sees a notice first. `TELEMETRY=off` in `.env` [turns it off](https://github.com/timborovkov/nanocrew/blob/main/docs/telemetry.md).
 
 **New**
 
+- **New accounts start on Auto.** A model checks what a nano does, and asks you when it isn't sure. Accounts you already have keep their mode.
 - **Logins for websites.** Save one in the [keychain](https://github.com/timborovkov/nanocrew/blob/main/docs/keychain.md), or enter it when a nano asks in the chat. The nano signs in with its browser and never sees the password.
 - **Claude Code.** Nanos can [hand coding to it](https://github.com/timborovkov/nanocrew/blob/main/docs/coding.md). You sign in once, on a computer of your own, and say which repositories it may work in.
 - **Videos.** Nanos [record their browser or desktop](https://github.com/timborovkov/nanocrew/blob/main/docs/computers.md#videos), and edit what they recorded.
@@ -41,6 +43,7 @@ Each release has a heading with its version, and what's below it goes into the r
 - Nanos can search the files on their computer, and change several places in a file at once.
 - Their computers have Node.js 26.
 - Settings has a link to report a problem.
+- Nanocrew is under the MIT licence from this version on. 0.1.0 stays under Apache 2.0.
 
 **Fixed**
 
