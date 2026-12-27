@@ -499,6 +499,10 @@ impl Site {
             .is_some_and(|site| site.host.starts_with('[') || site.host.parse::<Ipv4Addr>().is_ok())
     }
 
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
     /// Whether it's on the same machine as whoever opens it.
     pub fn is_loopback(&self) -> bool {
         self.host == "localhost"

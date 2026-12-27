@@ -124,6 +124,8 @@ const ROUTES: &[(&str, Who)] = &[
     ("DELETE /nanos/{nano}/pin", Members),
     ("PUT /nanos/{nano}/pin/place", Members),
     ("DELETE /nanos/{nano}", MakerOrOwners),
+    ("GET /nanos/{nano}/export", MakerOrOwners),
+    ("POST /nanos/{nano}/export", MakerOrOwners),
     ("POST /nanos/{nano}/memories", Members),
     ("PATCH /memories/{memory}", Members),
     ("DELETE /memories/{memory}", Members),

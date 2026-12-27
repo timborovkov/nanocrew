@@ -12,16 +12,16 @@ use crate::http::handlers::{
     group_files, group_messages, group_stops, groups, history_tools, images, imports, incoming_calls, invited_accounts,
     invites, joins, learning, list_exports, list_imports, lists, live_voice, mail_accounts, mail_codes, mailboxes,
     managed_apps, meeting_settings, meetings, memories, messages, model_choices, model_connections, model_tests,
-    nano_pictures, nanos, notifications, old_files, open_spaces, page_frames, page_links, page_records, page_versions,
-    pages, passkey_logins, passkeys, passwords, pauses, phone_calls, pin_places, pins, place_computers, place_files,
-    place_keys, place_tests, privacy_notices, privacy_settings, push_subscriptions, queued_messages, queued_places,
-    queues, readings, recordings, registered_apps, registrations, restored_records, restored_tasks, routine_github,
-    routine_owners, routine_runs, routine_webhooks, routines, saved_logins, screens, screenshots, search_settings,
-    sent_messages, sessions, settings, setups, shared_memories, shares, skill_imports, skill_settings, skill_updates,
-    skill_vouches, skills, space_invites, space_members, spaces, spending_limits, sso_accounts, sso_confirmations,
-    sso_logins, sso_settings, starter_skills, stops, subagent_stops, tailnets, task_comments, task_moves, tasks,
-    telegram_accounts, telegram_bots, telegram_codes, terminals, timezones, uploads, usage, videos, voice_settings,
-    vouches, waiting_mails, watches, welcome, work_histories,
+    nano_files, nano_pictures, nanos, notifications, old_files, open_spaces, page_frames, page_links, page_records,
+    page_versions, pages, passkey_logins, passkeys, passwords, pauses, phone_calls, pin_places, pins, place_computers,
+    place_files, place_keys, place_tests, privacy_notices, privacy_settings, push_subscriptions, queued_messages,
+    queued_places, queues, readings, recordings, registered_apps, registrations, restored_records, restored_tasks,
+    routine_github, routine_owners, routine_runs, routine_webhooks, routines, saved_logins, screens, screenshots,
+    search_settings, sent_messages, sessions, settings, setups, shared_memories, shares, skill_imports, skill_settings,
+    skill_updates, skill_vouches, skills, space_invites, space_members, spaces, spending_limits, sso_accounts,
+    sso_confirmations, sso_logins, sso_settings, starter_skills, stops, subagent_stops, tailnets, task_comments,
+    task_moves, tasks, telegram_accounts, telegram_bots, telegram_codes, terminals, timezones, uploads, usage, videos,
+    voice_settings, vouches, waiting_mails, watches, welcome, work_histories,
 };
 use crate::http::middleware::{
     limit_challenges, limit_confirmations, limit_pictures, limit_visits, refuse_nanos_browser,
@@ -93,6 +93,14 @@ pub fn routes(route: &mut Router) {
             .post("/nanos/{nano}/picture", nano_pictures::store)
             .middleware(LimitUploads::megabytes(nano_pictures::MAX_REQUEST_MEGABYTES));
         route.get("/nanos/{nano}/pictures/{picture}", nano_pictures::show);
+        // It may have to wait for an import that's read, and looks through everything for keys itself...
+        route.middleware(Timeout::after(2.minutes())).group(|route| {
+            // The page also reads this again whenever a nano does something, so it has a limit of its own...
+            route.get("/nanos/{nano}/export", nano_files::create);
+            route
+                .post("/nanos/{nano}/export", nano_files::store)
+                .middleware(Throttle::per_minute(20).bucket("nano-exports"));
+        });
         // Removing a container and its files can be slow...
         route
             .delete("/nanos/{nano}", nanos::destroy)

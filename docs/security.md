@@ -96,6 +96,7 @@ If a nano uses the desktop, its model's provider gets a picture of all of it eac
 
 - An [import](import.md) is someone else's text. Its memory, skills and routines stay marked until you've checked them, and every routine starts paused. Its instructions count as yours once you import them, so read them first.
 - Keys and passwords in it are found by how they look, so some can be missed. An import never connects anything or changes a setting.
+- [A nano's file](nano-files.md) from someone else is an import like any other. Before you give one of yours away, read all of it: Nanocrew leaves out keys and connections, but can't tell what's private in a text.
 
 ## Lists
 

@@ -234,6 +234,7 @@ fn bot(name: Option<&str>, value: &Value) -> Bot {
                     name: first(skill, NAME),
                     description: first(skill, SUMMARY),
                     steps: every(skill, STEPS).join("\n\n"),
+                    to_do: Vec::new(),
                     unknown: unknown(skill, &SKILL_FIELDS),
                 }
             })
@@ -343,6 +344,7 @@ fn routine(routine: Cow<Fields>) -> Routine {
         timezone,
         skills: uses(&routine),
         unknown: unknown(&routine, &ROUTINE_FIELDS),
+        only_when: Vec::new(),
     }
 }
 

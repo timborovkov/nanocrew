@@ -122,6 +122,8 @@ For a website without any of that, just ask. When a nano needs [a login](keychai
 
 [Bring your bots over](import.md) from Grok Bot, OpenClaw, Hermes, or an assistant such as ChatGPT or Claude, with their instructions, memory, skills and routines. Look at everything that was found, and choose what comes along.
 
+You can also [save a nano as a file](nano-files.md) and give it to someone with a Nanocrew of their own.
+
 ## What they may do without asking
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/approval-dark.webp"><img src="images/approval-light.webp" alt="An email to a courier, asking for €212 back. Under it: Send this email with Mail? The buttons are Allow once, Always allow and Deny." width="608"></picture>

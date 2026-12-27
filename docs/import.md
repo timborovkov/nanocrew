@@ -1,6 +1,6 @@
 # Import from another app
 
-Bring your bots over from Grok Bot, OpenClaw, Hermes, or an assistant such as ChatGPT or Claude. Choose **Import** beside **New nano**, and then where they are now. You see every text that was found, and nothing is made before you press **Import**.
+Bring your bots over from Grok Bot, OpenClaw, Hermes, or an assistant such as ChatGPT or Claude. You can also [bring in a nano that someone saved as a file](nano-files.md). Choose **Import** beside **New nano**, and then where they are now. You see every text that was found, and nothing is made before you press **Import**.
 
 ## From Grok Bot
 
@@ -18,6 +18,10 @@ Every agent becomes a nano, also one that works outside of `.openclaw`, if you c
 ## From Hermes
 
 Choose the `.hermes` folder in your home folder. Every profile becomes a nano, with its `SOUL.md`, its memory, its routines, and the skills that didn't come with Hermes.
+
+## From another Nanocrew
+
+Choose the file, which ends in `.nano.json`. [Give a nano to someone else](nano-files.md) says how to make one and what's in it. You can choose several at once.
 
 ## Folders and backups
 

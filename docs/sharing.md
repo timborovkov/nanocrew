@@ -20,6 +20,10 @@ Lists on a page, such as a customer list, are only for people in its space. Some
 
 The fields and buttons on a page guide people, but keep nothing from them. Everyone in the space can open the list itself and see all of it.
 
+## Nanos as files
+
+Whoever hired a nano and the space's owners can [save it as a file](nano-files.md) and give it to anyone. Everyone's own skills, routines and memories stay out of a file that someone else makes, but the nano's instructions go in, whoever wrote them.
+
 ## Send invites by email
 
 Nanocrew can send the links for you, through [Resend](https://resend.com). Put this in `.env` and restart:
