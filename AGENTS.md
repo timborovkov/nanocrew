@@ -201,7 +201,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 
 ### Subagents
 
-- They never start subagents, ask other nanos, save anything lasting or use the browser.
+- They never start subagents, ask other nanos, save anything lasting or use the browser. One that uses the desktop gets [a screen of its own](#the-desktop).
 - A subagent's result is saved in the transaction that ends its run. That also queues a `Trigger::Report` run, unless one waits already for the same person, chat and chain.
 - A report's run takes every result that's ready when it starts (`subagents::take`), and gives them back if it's cut off before it said anything. So a crash neither loses nor repeats one, and several that end together cost one turn. One that ends right after that still counts as to come (`subagents::to_come`), because the next report brings it.
 - Neither `Trigger::Subagent` nor `Trigger::Report` is the owner's words. `subagents::told` quotes results as data.
@@ -392,6 +392,16 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - When agent-browser is updated, run the tests in `tests/sandbox.rs` again.
 - An image without the label `nanocrew.apart` has none of that: commands there can read and move the browser, also while its owner was asked to use it. It keeps its sign-ins in `{name}-browser`, and `screens::show` lets nobody take control there before they were told (`EXPOSED`).
 
+### Videos of a screen
+
+- `record_screen` is the one tool for both of the nano's own screens, never a subagent's. Its answer says which one it records and with which tools, and stays short.
+- Nothing that someone types with control, and nothing `sign_in` types, may be on a video. So both call `Sandbox::end_recording` first and stop if that fails. It asks the computer, never only `recordings`, which a restart empties.
+- A recording belongs to one run and ends when that run stops working, also when it waits (`end_recording_of`).
+- It runs as the screen's own user, and `record.py` closes the video by itself once `.recording/stop` is there. A signal to ffmpeg breaks it.
+- Videos are in `recordings`, with their files beside the uploads. They're for everyone in the space, like the live screen, and no model gets one.
+- `record_screen` only copies a video to its nano's files, and `show_video` only shows an MP4 from there. Everything else about editing is in `docker/computer/videos.md`, never in a tool's description. `tests/sandbox.rs` runs what it says.
+- HyperFrames must stay silent: a new version needs a look at what it contacts, and at the settings for it in the Dockerfile.
+
 ### The terminal
 
 - A terminal is `http/handlers/terminals.rs`, over `services/sandbox/terminal.rs`. Everyone in the nano's space may open one, by the same checks as for the live screen, and it ends when they leave or are logged out.
@@ -440,6 +450,9 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - The nano's browser must never start anything of the desktop, or a stranger's document would be open next to its sign-ins. Every program and handler that the desktop's image adds is only for the group `nano`, and so is `xdg-open`, which Chromium hands every link and file to that it doesn't open itself.
 - Watching never opens the desktop (`NOT_OPEN`).
 - A nano uses it over the same connection as a page does (`hands.rs`), so its image needs nothing for that. There's a terminal on it: `use_desktop` counts as a command for every rule but a yes, and in `RUN_COMMANDS`. A command with `on_desktop` shows its windows there, and a block or an ask for `use_desktop` counts for that too.
+- Each subagent has a screen of its own (`Desk`), which opens when it first uses it. `runs::execute` closes it with everything on it, however its run ends. That only keeps them out of each other's way: all of their programs run as `nano`, so it's no wall.
+- Several screens run as `screen`, so find one by its socket (`-rfbunixpath`), never by its program's name alone. One for a subagent also needs its own session bus and profile for LibreOffice, or a program that runs already opens its window on another screen.
+- Only whoever a subagent works for can watch its screen (`subagents::watched`), and nobody can take control there. Its pictures have an address of their own (`SUBAGENTS_DESKTOP`), so the nano never goes by one.
 - When its packages or Xtigervnc are updated, run `tests/desktop.rs` again.
 
 ## Frontend

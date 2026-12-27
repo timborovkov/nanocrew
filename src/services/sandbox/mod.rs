@@ -19,6 +19,7 @@ mod lines;
 mod places;
 mod pointing;
 mod railway;
+mod recording;
 mod registry;
 mod remote;
 mod screen;
@@ -46,14 +47,15 @@ use tokio::time::{Instant, sleep, timeout};
 pub use bring::Bringing;
 pub use browser::{Act, BROWSER_MARK, Browser, Filling, OpenPage, Page, PageMark, Tab, Target, UNTRUSTED};
 pub use carrying::{Download, Downloads};
-pub use desktop::Desktop;
+pub use desktop::{Desk, Desktop};
 pub use docker::UNAVAILABLE;
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES, plain_path};
 pub use from_page::FromPage;
-pub use hands::{Action, Button, Chord, DESKTOP};
+pub use hands::{Action, Button, Chord, DESKTOP, SUBAGENTS_DESKTOP};
 pub use lines::LineInput;
 pub use places::{Build, Key};
 pub use pointing::{Gesture, Keys, Sight, Spot, View, Window};
+pub use recording::Clip;
 pub use remote::quote;
 pub use screen::{Screen, ScreenOf};
 pub use signing_in::{Secret, SecretFilling};
@@ -103,6 +105,13 @@ pub struct Sandbox {
     blocked: Mutex<HashMap<String, Vec<String>>>,
     /// The computers whose browsers have downloads for us.
     downloaded: Mutex<HashSet<String>>,
+    /// What nanos record of their screens.
+    recordings: Mutex<HashMap<String, recording::Recording>>,
+    /// Locked while a recording starts or ends.
+    recorders: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// The subagents that may have a screen open, with their computer. Whatever cuts off all of these, such as a
+    /// restart, also stops the computers.
+    subagents_screens: Mutex<HashSet<(String, u64)>>,
 }
 
 /// What a command gets besides itself.
@@ -110,8 +119,8 @@ pub struct Sandbox {
 pub struct With<'a> {
     /// A token that signs `git` and `gh` in to GitHub.
     pub github: Option<&'a str>,
-    /// Whether its windows show on the desktop, which opens for that.
-    pub on_desktop: bool,
+    /// Whose desktop its windows show on, if they should. It opens for that.
+    pub on_desktop: Option<Desk>,
 }
 
 /// How computers work in one place.
@@ -407,6 +416,9 @@ impl Sandbox {
             edits: Mutex::default(),
             blocked: Mutex::default(),
             downloaded: Mutex::default(),
+            recordings: Mutex::default(),
+            recorders: Mutex::default(),
+            subagents_screens: Mutex::default(),
         }
     }
 
@@ -438,11 +450,14 @@ impl Sandbox {
         // Before it starts, so whoever turns the computer on for something else knows...
         let running = Running::start(&self.running, name);
         let mode = self.turn_on(name).await?;
-        let display = match with.on_desktop {
-            true => Some(mode.open_desktop_for(name).await?),
-            false => None,
+        let settings = match with.on_desktop {
+            Some(desk) => {
+                self.note_desktop(name, desk);
+                mode.open_desktop_for(name, desk).await?
+            }
+            None => Vec::new(),
         };
-        let options = display.as_deref().map(desktop::on_display).unwrap_or_default();
+        let options = desktop::as_options(&settings);
         let mut done = mode.run(name, command, run_id, wait, with.github, &options).await?;
 
         // Otherwise it looks as if the command had failed by itself...
@@ -923,6 +938,11 @@ impl Sandbox {
     /// Leave something in the fake browser's folder for downloads.
     pub fn add_download(&self, name: &str, bytes: &[u8]) {
         self.with_fake(|fake| fake.add_download(name, bytes));
+    }
+
+    /// Which screen of a fake computer is being recorded.
+    pub fn recorded_screen(&self) -> Option<ScreenOf> {
+        self.with_fake(Fake::recording).flatten()
     }
 
     /// The token for GitHub that each command on a fake computer got.

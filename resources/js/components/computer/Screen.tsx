@@ -13,6 +13,7 @@ interface Props extends ScreenOptions {
 export default function Screen({
     nanoId,
     screen,
+    subagentId,
     control,
     exposed,
     onOpen,
@@ -34,13 +35,14 @@ export default function Screen({
         return openScreen(target.current, {
             nanoId,
             screen,
+            subagentId,
             control,
             exposed,
             onOpen: (open) => opened(open),
             onEnd: (ending) => ended(ending),
             onPaste: (fits) => pasted(fits),
         });
-    }, [nanoId, screen, control, exposed]);
+    }, [nanoId, screen, subagentId, control, exposed]);
 
     return (
         <div ref={target} role="group" aria-label={label} className={cn('size-full', className)} />

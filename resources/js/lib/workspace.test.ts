@@ -1,6 +1,13 @@
 import { expect, test } from 'bun:test';
 
-import { crumbs, fileUrl, joinPath, looksLikeImage, uploadProblem } from '@/lib/workspace';
+import {
+    crumbs,
+    fileUrl,
+    joinPath,
+    looksLikeImage,
+    looksLikeVideo,
+    uploadProblem,
+} from '@/lib/workspace';
 
 test('paths join and split again', () => {
     expect(joinPath('', 'a')).toBe('a');
@@ -35,4 +42,13 @@ test('uploadProblem names the file over the limit', () => {
             { name: 'film.mp4', size: limit + 1 },
         ]),
     ).toContain('film.mp4 is too big');
+});
+
+test('videos are known by their names', () => {
+    expect(['a.MP4', 'b/c.webm', 'mp4', 'a.mp4.txt'].map(looksLikeVideo)).toEqual([
+        true,
+        true,
+        false,
+        false,
+    ]);
 });

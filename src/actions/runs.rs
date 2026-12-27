@@ -888,6 +888,20 @@ pub async fn start(nano: &Nano) -> laravel::Result<()> {
     runner.wake_subagents(nano.id).await
 }
 
+/// Close the screen of a subagent whose work is over. A Docker problem is only reported, so its run still ends.
+async fn close_desktop(nano: &Nano, subagent_id: u64) {
+    let closed = async {
+        laravel::resolve::<Sandbox>()
+            .await?
+            .close_desktop(&nano.sandbox, subagent_id)
+            .await
+    };
+
+    if let Err(error) = closed.await {
+        laravel::report(error);
+    }
+}
+
 /// Do one claimed run. A failure is saved on the run rather than returned, so the next one starts.
 pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::Result<()> {
     // Whoever asked may have left since, and then nobody is there to work for...
@@ -904,7 +918,21 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
         () = progress.stopped() => None,
     };
 
+    // It may wait for hours now, or be over...
+    if let Err(error) = laravel::resolve::<Sandbox>()
+        .await?
+        .end_recording_of(&nano.sandbox, run.id)
+        .await
+    {
+        laravel::report(error);
+    }
+
     let worked = u64::try_from(started.elapsed().as_millis())?;
+
+    if let Some(id) = run.subagent_id {
+        close_desktop(&nano, id).await;
+    }
+
     Run::query()
         .filter(Run::id.eq(run.id))
         .update()
@@ -1005,8 +1033,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let browser = laravel::resolve::<Sandbox>().await?.browser().await;
     let (approved, reviewed) = (run.approved, run.review.take());
     let (shown, thinking, gate) = (Shown::default(), Thinking::default(), Gate::of(run));
-    let has_desktop = !is_subagents && computers::has_desktop(&nano).await?;
-    let has_screen = (has_desktop || browser == Browser::Ready) && !is_subagents;
+    let has_desktop = computers::has_desktop(&nano).await?;
+    let has_screen = has_desktop || browser == Browser::Ready && !is_subagents;
     let sandbox = laravel::resolve::<Sandbox>().await?;
     let on_tailnet = tailnets::is_connected(&nano, &sandbox).await?;
     let repeats = Repeats::default();
@@ -1074,6 +1102,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         Some(inbox) => Some((inbox.clone(), others::address(&inbox, &nano).await?)),
         None => None,
     };
+    let run_subagent = run.subagent_id;
     let agent = |with: &With| {
         NanoAgent::new(nano.clone(), gate.clone(), browser)
             .connected_to(connections.clone())
@@ -1088,7 +1117,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .working_on(in_routine, earlier.clone())
             .working_with(team.clone())
             .working_for(working_for.clone())
-            .as_subagent(is_subagents)
+            .as_subagent(run_subagent)
             .keeping_at(goal.clone())
             .looking_back(learns)
             .with_logins(!logins.is_empty())
@@ -1207,7 +1236,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
                 continue;
             }
             // Read from the provider's own error, before that's turned into words for the owner...
-            Err(error) if RunFailure::may_be_an_image(&error) && computers::has_shown(&nano, run.id).await? => {
+            Err(error) if RunFailure::may_be_an_image(&error) && computers::has_shown(nano.id, run.id).await? => {
                 laravel::report(error);
                 with.model.cannot_see().await?;
 

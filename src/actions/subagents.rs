@@ -22,7 +22,7 @@ use crate::actions::messaging::answers;
 use crate::actions::nanos::open_conversation;
 use crate::actions::runs::{self, Ending, Place};
 use crate::actions::transcripts::{Draft, Entry, SubagentCalls, ToolUse, Transcript};
-use crate::actions::{groups, people, shared_files, spaces};
+use crate::actions::{computers, groups, people, shared_files, spaces};
 use crate::ai::NanoAgent;
 use crate::models::{ChatId, Nano, Outcome, Person, Run, RunStatus, Subagent, SubagentKind, Trigger, User};
 use crate::services::runner::{Runner, Worker};
@@ -995,6 +995,8 @@ pub struct Opened {
     draft: Draft,
     /// Why its steps aren't there, if they aren't.
     gone: Option<Gone>,
+    /// Whether the viewer can watch it use its desktop now.
+    on_desktop: bool,
 }
 
 /// Why a subagent has no steps to show.
@@ -1038,6 +1040,8 @@ pub async fn open(
     let here = groups::present(&nano, ChatId::Subagent(id)).await?;
     let (mut entries, mut runs, mut draft) = (Vec::new(), HashMap::new(), Draft::default().advance());
 
+    let on_desktop = subagent.user_id == viewer.id() && uses_desktop(&subagent).await?;
+
     if let Some(here) = here.filter(|_| subagent.user_id == viewer.id()) {
         // Before the conversation, or a step that's saved in between would be in neither...
         draft = laravel::resolve::<Runner>().await?.draft(nano.id, ChatId::Subagent(id));
@@ -1056,7 +1060,32 @@ pub async fn open(
         runs,
         draft,
         gone,
+        on_desktop,
     }))
+}
+
+/// Whether one that's at work has looked at its desktop, which is open until it's done.
+async fn uses_desktop(subagent: &Subagent) -> laravel::Result<bool> {
+    let at_work = Run::query()
+        .filter(Run::subagent_id.eq(subagent.id))
+        .filter(Run::status.eq(RunStatus::Running))
+        .first()
+        .await?;
+
+    match at_work {
+        Some(run) => computers::has_shown(subagent.nano_id, run.id).await,
+        None => Ok(false),
+    }
+}
+
+/// The one whose desktop someone wants to watch. Its steps are only for whoever it works for, and so is that.
+pub async fn watched(id: u64, nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Subagent> {
+    let viewer = viewer.into();
+
+    Subagent::find(id)
+        .await?
+        .filter(|subagent| subagent.nano_id == nano.id && subagent.user_id == viewer.id())
+        .ok_or_else(|| laravel::abort(404))
 }
 
 /// Close what a nano's subagents had left to do, because it's set aside.

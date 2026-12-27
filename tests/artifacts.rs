@@ -738,11 +738,11 @@ async fn html_keeps_pictures_from_the_computer(app: Application) -> laravel::Res
     let shared = props(&app.get(&link).await.assert_ok().text());
     assert_eq!(shared["inlined"][&picture.key], json!(inlined));
 
-    // An edit keeps what's there and adds another...
+    // An edit keeps what's there and adds another. A picture's random key may have a "Hi" in it too...
     let changed = call(
         &nano,
         "change_artifact",
-        json!({ "id": page.id, "revision": 1, "edits": [{ "find": "Hi", "replace": "<img src='/workspace/b.png'>" }] }),
+        json!({ "id": page.id, "revision": 1, "edits": [{ "find": ">Hi<", "replace": "><img src='/workspace/b.png'><" }] }),
     )
     .await?;
     assert_eq!(changed["revision"], 2, "{changed}");
