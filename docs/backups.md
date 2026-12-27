@@ -39,7 +39,7 @@ This saves one file and prints where it is. Nanocrew can keep running. In the fi
 It's saved in the same volume as Nanocrew's data, so copy it off the machine:
 
 ```sh
-docker compose cp nanocrew:/app/storage/backups/nanocrew-0.1.0-20270101-080000.tar .
+docker compose cp nanocrew:/app/storage/backups/nanocrew-0.2.0-20270101-080000.tar .
 ```
 
 The command says how big it is, and what all of them take up. It refuses when there isn't enough room, and never replaces an older one. Those you make with the command are never deleted for you. `docker compose exec nanocrew ls -lh storage/backups` lists them, and `docker compose exec nanocrew rm storage/backups/FILE` deletes one. A backup that was killed leaves a copy of the database in a folder called `.unfinished-…`, which the next one into the same folder deletes.
@@ -61,7 +61,7 @@ A file that a nano is writing during the backup may be half written in it. If th
 On a new machine, put `compose.yaml`, your `.env` and the backup in one folder. If you build Nanocrew from source, that's a copy of the repository, at the same commit or a newer one, and `docker compose build` comes first. Stop the old Nanocrew first if it's still running, or both will do your nanos' work. Then:
 
 ```sh
-docker compose run --rm -T nanocrew nanocrew restore - < nanocrew-0.1.0-20270101-080000.tar
+docker compose run --rm -T nanocrew nanocrew restore - < nanocrew-0.2.0-20270101-080000.tar
 docker compose up --detach --wait
 ```
 
@@ -87,7 +87,7 @@ Nanocrew doesn't restore over data. `--replace` deletes what's there, so make a 
 
 ```sh
 docker compose stop nanocrew
-docker compose run --rm nanocrew nanocrew restore --replace storage/backups/nanocrew-0.1.0-20270101-080000.tar
+docker compose run --rm nanocrew nanocrew restore --replace storage/backups/nanocrew-0.2.0-20270101-080000.tar
 docker compose up --detach --wait
 ```
 
@@ -141,7 +141,7 @@ Make a backup while Nanocrew runs, and download it from the volume:
 
 ```sh
 railway ssh -- /app/start.sh backup --without-workspaces
-railway volume files download /backups/nanocrew-0.1.0-20270101-080000.tar ./nanocrew-0.1.0-20270101-080000.tar
+railway volume files download /backups/nanocrew-0.2.0-20270101-080000.tar ./nanocrew-0.2.0-20270101-080000.tar
 ```
 
 The command prints the file's name. It makes you say `--without-workspaces`, because it can't pack nanos' own files here. Download what matters from the nano's computer in Nanocrew.
@@ -149,7 +149,7 @@ The command prints the file's name. It makes you say `--without-workspaces`, bec
 It's saved on the volume Nanocrew works on, so delete it there once you have it:
 
 ```sh
-railway ssh -- rm /app/storage/backups/nanocrew-0.1.0-20270101-080000.tar
+railway ssh -- rm /app/storage/backups/nanocrew-0.2.0-20270101-080000.tar
 ```
 
 ### Restore your own copy
@@ -160,8 +160,8 @@ The server has to be off while the service runs:
 2. Upload the backup if it isn't on the volume, and restore it:
 
     ```sh
-    railway volume files upload ./nanocrew-0.1.0-20270101-080000.tar /backups/nanocrew-0.1.0-20270101-080000.tar
-    railway ssh -- /app/start.sh restore --replace --without-workspaces storage/backups/nanocrew-0.1.0-20270101-080000.tar
+    railway volume files upload ./nanocrew-0.2.0-20270101-080000.tar /backups/nanocrew-0.2.0-20270101-080000.tar
+    railway ssh -- /app/start.sh restore --replace --without-workspaces storage/backups/nanocrew-0.2.0-20270101-080000.tar
     ```
 
 3. Remove the start command, put the health check path `/up` back, and deploy again. To go back a version, deploy that version's commit instead.

@@ -11,7 +11,7 @@ docker compose exec nanocrew nanocrew backup &&
 
 The second line replaces `compose.yaml`. If you changed that file, make the same changes again, or keep them in a `compose.override.yaml` beside it, which Docker Compose reads too.
 
-To stay on one version, set `NANOCREW_VERSION=0.1.0` in `.env`. Change it there when you want another one.
+To stay on one version, set `NANOCREW_VERSION=0.2.0` in `.env`. Change it there when you want another one.
 
 The new version updates the database when it starts. The page is away for a few moments. Nanos get 20 seconds to finish what they're doing, and what they don't finish goes on after the update.
 
@@ -19,14 +19,14 @@ The last command waits until Nanocrew works, and fails if it doesn't.
 
 ## If it fails
 
-`docker compose logs nanocrew` says why. To go back, you need the version you had and the backup you just made. The backup's name has both, like `nanocrew-0.1.0-20270101-080000.tar`.
+`docker compose logs nanocrew` says why. To go back, you need the version you had and the backup you just made. The backup's name has both, like `nanocrew-0.2.0-20270101-080000.tar`.
 
 1. Stop it: `docker compose stop nanocrew`
 2. Set `NANOCREW_VERSION` in `.env` to the version you had. Once there's a fix, take that line out and update again.
 3. Put the backup back, and start:
 
     ```sh
-    docker compose run --rm nanocrew nanocrew restore --replace storage/backups/nanocrew-0.1.0-20270101-080000.tar
+    docker compose run --rm nanocrew nanocrew restore --replace storage/backups/nanocrew-0.2.0-20270101-080000.tar
     docker compose up --detach --wait
     ```
 
@@ -51,10 +51,18 @@ To go back, run `git checkout` with that commit and `docker compose build` in pl
 
 To move from your own build to releases, take `COMPOSE_FILE` and `COMPOSE_PATH_SEPARATOR` out of `.env`, and update as above. Only do that when the latest release is newer than the last time you ran `git pull`. An older one doesn't know what your database already has.
 
-## After 0.1.0
+## From 0.1.0 to 0.2.0
+
+These two can need a setting before you update:
 
 - **One image for their computers.** `nanocrew-computer`, the one without a desktop, is gone. A nano that needs a new computer can't get one with it. If `SANDBOX_IMAGE` in `.env` names it, take that line out. Nanos then move to [the image with everything](computers.md#whats-installed), which is about 1.2 GB to download, and keep their files and tools. If you never set `SANDBOX_IMAGE`, nothing changes.
 - **Memory of their computers.** Without `SANDBOX_MEMORY`, each may now use up to 4 GB instead of 2 GB. Files stay, but programs a nano left running stop once. On a server with 4 GB or less, set `SANDBOX_MEMORY=2g` before you update.
+
+These change by themselves:
+
+- **Usage report.** Nanocrew now sends [a small report](telemetry.md) once a day, with counts and no names, content or addresses. Whoever runs the install sees a notice first, and nothing goes out before the second day after that. To never send any, set `TELEMETRY=off` before you update.
+- **Looking back.** Ten minutes after a longer chat went quiet, its nano looks back at it to learn from it. That takes [a request to its model or a few](costs.md). Turn it off in Settings, under Skills.
+- **HTML that nanos make.** It can now load libraries and fonts from [a few well-known sites](security.md#html-that-nanos-make), which then see the address of whoever opens it. Turn that off in Settings, under Privacy.
 - **What nanos remember.** They now save to memory without asking, also after reading something from outside. To be asked as before, [add a rule](security.md#when-nanos-ask-you).
 
 ## If you built it before 0.1.0

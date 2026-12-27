@@ -2,6 +2,41 @@
 
 Each release has a heading with its version, and what's below it goes into the release on GitHub. [Update Nanocrew](docs/updates.md) says how to get one.
 
+## 0.2.0
+
+**Do you have 0.1.0?** Read [what changes when you update](https://github.com/timborovkov/nanocrew/blob/main/docs/updates.md#from-010-to-020) first. It takes a minute, and two of the changes can need a setting before you start.
+
+What you can do now:
+
+- **Teach a nano once.** Correct how it does something, and it writes that down as a skill or a memory for next time. After a longer chat it also looks back by itself, and says in a sentence what it learned.
+- **Hand it your code.** Sign in to Claude Code once, on a computer that's only yours, and your nanos can send it off to work in your GitHub repositories and tell you how it went. One GitHub token can sign in git and gh for all your nanos.
+- **See it on video.** A nano records its browser or desktop to show that something works, or to make a demo, and cuts the video, adds captions and titles, and hands it to you in the chat.
+- **Let it sign in to websites.** Save a login in your keychain, or enter it when a nano asks in the chat. The nano signs in with its browser and never sees the password.
+- **Plan work together on the board.** Nanos add, change and move tasks and comment on them, and a nano that leads others can split a goal into tasks.
+- **Get fewer questions.** New accounts start on Auto: a model checks what a nano wants to do, and you're asked when it isn't sure. Your account keeps the mode it has. What still waits for you, from every chat, is on one page.
+- **Leave longer work to it.** When a model doesn't answer, a nano tries again and can go on with a backup model you pick. It shortens long chats to fit each model, and can search them for what was said before.
+
+Also new:
+
+- Choose how much your nanos think, for all of them or for one.
+- Quote part of a message, and answer several at once, in groups too.
+- Files open beside the chat, and artifacts can hold pictures and use well-known libraries.
+- Open a terminal on a nano's computer, and watch each subagent on a desktop of its own.
+- Browse what Composio can connect. If you use it, nanos can offer you those apps too.
+- Put your pins in order. Below them, whatever you used last is on top.
+- Deploy on Railway with a button.
+- Long chats, the board and the settings respond much faster, and the app keeps still on a phone.
+- In a shared space, only its person can read what was said on a call or in a meeting.
+
+New things that leave your server, and how to turn them off:
+
+- **A usage report** goes out once a day, with counts and no names, content or addresses. You see a notice first, and [`TELEMETRY=off`](https://github.com/timborovkov/nanocrew/blob/main/docs/telemetry.md) ends it. Errors to your own Sentry and AI traces to a service like Langfuse are there if you set them up.
+- **Libraries and fonts** in HTML that nanos make can load from sites such as jsDelivr and Google Fonts when you open it. Whoever runs the install can turn that off in Settings, under Privacy.
+
+From this version on, Nanocrew is under the MIT licence.
+
+It's still early, so expect rough edges. Before you put it on a server, read [Security and known limits](https://github.com/timborovkov/nanocrew/blob/main/docs/security.md).
+
 ## 0.1.0
 
 The first release. Nanocrew gives you AI teammates, called nanos, on a computer or server of your own.
@@ -14,10 +49,8 @@ The first release. Nanocrew gives you AI teammates, called nanos, on a computer 
 - **They talk.** Speak with a nano, let it make phone calls for you, or have it join a meeting and write it up.
 - **Your model.** Anthropic, OpenAI, OpenRouter, Gemini, xAI, a ChatGPT plan, or one of your own with Ollama.
 - **Your apps.** Google Calendar, Slack, GitHub, Notion and others, any MCP server, and APIs with an OpenAPI description.
-- **Websites too.** Save a login, and a nano signs in with its browser and never sees the password.
 - **Where you are.** In the browser, as an app on your phone, and in Telegram, Slack, WhatsApp, Microsoft Teams, Lark, by SMS and by email.
 - **For more than one person.** Spaces you share, passkeys, single sign-on, and a board for your tasks.
-- **You see what leaves.** A small usage report is on, which you're told about first and can [turn off](https://github.com/timborovkov/nanocrew/blob/main/docs/telemetry.md). Errors to your own Sentry and AI traces to a service like Langfuse are there if you set them up.
 - **Yours to keep.** Backups on a schedule, and an import from Grok Bot, OpenClaw, Hermes, ChatGPT and Claude.
 
 It's early, so expect rough edges. Before you put it on a server, read [Security and known limits](https://github.com/timborovkov/nanocrew/blob/main/docs/security.md): Nanocrew controls Docker, which amounts to root on the machine.
