@@ -1066,7 +1066,7 @@ impl Docker {
     }
 
     /// End everything with this mark. See `KILL_RUN`.
-    async fn end_marked(&self, name: &str, mark: &str, over: &str) -> laravel::Result<()> {
+    pub(super) async fn end_marked(&self, name: &str, mark: &str, over: &str) -> laravel::Result<()> {
         let (code, _) = self
             .run_script(name, &[], STOP_LIMIT, (KILL_RUN, &[mark, over]), &[], MAX_ERROR_BYTES)
             .await?;

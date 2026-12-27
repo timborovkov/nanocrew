@@ -2,10 +2,11 @@ import { useState } from 'react';
 
 import CodeText from '@/components/CodeText';
 import ConfirmButton from '@/components/ConfirmButton';
+import Video from '@/components/Video';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { Spinner } from '@/components/ui/spinner';
 import { languageOf } from '@/lib/highlight';
-import { fileUrl, looksLikeImage } from '@/lib/workspace';
+import { fileUrl, looksLikeImage, looksLikeVideo } from '@/lib/workspace';
 import type { Computer, Nano } from '@/lib/types';
 
 interface Props {
@@ -28,6 +29,12 @@ export default function FilePreview({ nano, path, preview, disabled, onRemove }:
                     alt={path}
                     className="w-full rounded-xl border bg-muted"
                     onError={() => setImage(false)}
+                />
+            ) : looksLikeVideo(path) ? (
+                <Video
+                    src={fileUrl(nano.id, path, '/video')}
+                    label={path}
+                    problem="This video can’t be played here. It may be over 25 MB, or in a format your browser doesn’t know. You can still download it."
                 />
             ) : (
                 <Text path={path} preview={preview} />
