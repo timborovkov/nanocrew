@@ -3,6 +3,7 @@ import { cardStatus, currentEntries, isPassing, newestDraft, ownCards } from '@/
 import { addressed } from '@/lib/mentions';
 import type { Reply } from '@/lib/replies';
 import { hasOwnAtWork, subagentStatus } from '@/lib/subagents';
+import type { Answer } from '@/lib/announce';
 import { listNames } from '@/lib/teamwork';
 import type { Card, Draft, GroupChat, Line, Seated } from '@/lib/types';
 
@@ -191,4 +192,15 @@ export function groupStatus({ members, teamwork, subagents }: GroupChat): string
     }
 
     return subagentStatus(subagents) ?? (teamwork.waiting_for.length > 0 ? 'Waiting' : 'Ready');
+}
+
+/** The last thing a nano said to everyone. What it wrote on its way there isn't that. */
+export function newestAnswer(lines: Line[]): Answer | undefined {
+    const line = lines.findLast(
+        (one) => one.kind === 'said' && one.by === 'assistant' && one.key.startsWith('message-'),
+    );
+
+    return line?.kind === 'said'
+        ? { key: line.key, name: line.author ?? '', text: line.text }
+        : undefined;
 }

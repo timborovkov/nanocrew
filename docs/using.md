@@ -6,6 +6,7 @@
 
 - A new nano's chat starts with a few ideas for a first message. Pick one, and it's in the message box for you to change and send.
 - Send messages while a nano works, and it reads them at its next step. Or stop it. You can go on chatting while it waits for your OK.
+- Enter sends your message, and Shift+Enter starts a new line. On a phone or tablet, Enter starts a new line and the button sends.
 - Or queue a message, with Queue or Ctrl+Enter (⌘+Enter on a Mac). It gets a turn of its own when the work is done, in a group once everyone is done. Until then you can edit, move or delete it, or send it after all, and only you see it. After a stop or a problem, the queue waits until you press Resume. Up to 20 can wait in each chat.
 - **A question with options.** When your choice changes what a nano does next, it can ask with two to four answers to click. You can always write something else instead, which closes the question. So does a newer question from that nano. Only the person who was asked can click. An answer is no OK for anything: what needs your OK still asks for it.
 - **Keep at it.** For something big, press ∞ in the message box before you send. The nano goes on by itself until it's done, for days or weeks if it takes that.

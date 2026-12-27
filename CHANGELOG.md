@@ -19,6 +19,9 @@ New:
 Changed:
 
 - Apps moved from the row below your chats into the Account menu, above Settings.
+- On a phone or tablet, Enter starts a new line in your message, and the button sends it. Ctrl+Enter or ⌘+Enter still sends with a keyboard.
+- A nano you began to make is still there when you leave the form and come back.
+- In Settings, People is now called Name and people, because that's where you rename a space.
 - Chats, groups and saving answer faster, most of all with several groups, because a page only looks up what it shows.
 - **Providers get a key for each chat.** OpenAI, OpenRouter, xAI, Mistral, Fireworks, Kimi and Together can use it to find what they still have of a chat, which costs less than reading it again. It's a random-looking text that says nothing about you or the chat. If you use OpenRouter, its log now groups requests by it.
 
@@ -31,6 +34,8 @@ Fixed:
 - A line of code longer than a message in Lark could crash the server.
 - A list with a field that leads to the same list showed no titles there on a page.
 - On a phone, scrolling through the names after an @ picked one.
+- Screen readers didn't say when a nano had answered. Now they read out its answer.
+- Pasting a picture into a group's message did nothing. Now you hear that groups only take text.
 - Someone who left a space kept some of their settings for its nanos, and had them again on coming back.
 
 Security:

@@ -1,6 +1,7 @@
 import { Fragment } from 'react';
 import type { RefObject } from 'react';
 
+import Announced from '@/components/chat/Announced';
 import CardLink from '@/components/chat/CardLink';
 import ChatError from '@/components/chat/ChatError';
 import ChatRemark from '@/components/chat/ChatRemark';
@@ -22,7 +23,7 @@ import { landing, newestOwn, ownCards } from '@/lib/chat';
 import { dayHeadings } from '@/lib/days';
 import type { Outgoing } from '@/lib/drafts';
 import { useGroupDrafts } from '@/lib/feed';
-import { cardsOf, currentLines, nanosOf, sentTo, thinking } from '@/lib/groups';
+import { cardsOf, currentLines, nanosOf, newestAnswer, sentTo, thinking } from '@/lib/groups';
 import { useGradually } from '@/lib/gradually';
 import { useListening } from '@/lib/listening';
 import { jumpTo, messageId } from '@/lib/jump';
@@ -127,50 +128,53 @@ export default function GroupConversation(props: Props) {
     }
 
     return (
-        <Timeline
-            scroller={scroller}
-            starting={outgoing !== undefined}
-            faces
-            notice={passed && <CardLink card={passed} count={own.length} scroller={scroller} />}
-        >
-            {shown.map((line, index) => (
-                <Fragment key={line.key}>{show(line, shown[index - 1])}</Fragment>
-            ))}
-            {outgoing && <JustSent outgoing={outgoing} day={headings.get(outgoing.key)} />}
-            {thinking(members, entries).map((member) => (
-                <p key={member.id} data-from="speaker" data-enter className={SPEAKER}>
-                    <Speaker beside face={member} name={`${member.name} is working`} busy />
-                </p>
-            ))}
-            {places.loose.map((subagent) => (
-                <Fragment key={subagent.id}>
-                    {members
-                        .filter(({ id }) => id === subagent.nano_id)
-                        .map((member) => (
-                            <p key={member.id} data-from="speaker" className={SPEAKER}>
-                                <Speaker beside face={member} name={member.name} />
-                            </p>
-                        ))}
-                    <SubagentLine subagent={subagent} />
-                </Fragment>
-            ))}
-            {signInsNeeded(entries, services).map((service) => (
-                <SignInCard key={service.id} service={service} />
-            ))}
-            <WaitingNote teamwork={teamwork} />
-            {chat.quiet && (
-                <p role="status" className="chat-note">
-                    Nobody had anything to add.
-                </p>
-            )}
-            {members.map(
-                ({ id, name, error }) =>
-                    error && <ChatError key={id}>{`${name}: ${error}`}</ChatError>,
-            )}
-            {members.map(
-                ({ id, name, note }) =>
-                    note && <ChatRemark key={id}>{`${name}: ${note}`}</ChatRemark>,
-            )}
-        </Timeline>
+        <>
+            <Announced newest={newestAnswer(chat.lines)} isDone />
+            <Timeline
+                scroller={scroller}
+                starting={outgoing !== undefined}
+                faces
+                notice={passed && <CardLink card={passed} count={own.length} scroller={scroller} />}
+            >
+                {shown.map((line, index) => (
+                    <Fragment key={line.key}>{show(line, shown[index - 1])}</Fragment>
+                ))}
+                {outgoing && <JustSent outgoing={outgoing} day={headings.get(outgoing.key)} />}
+                {thinking(members, entries).map((member) => (
+                    <p key={member.id} data-from="speaker" data-enter className={SPEAKER}>
+                        <Speaker beside face={member} name={`${member.name} is working`} busy />
+                    </p>
+                ))}
+                {places.loose.map((subagent) => (
+                    <Fragment key={subagent.id}>
+                        {members
+                            .filter(({ id }) => id === subagent.nano_id)
+                            .map((member) => (
+                                <p key={member.id} data-from="speaker" className={SPEAKER}>
+                                    <Speaker beside face={member} name={member.name} />
+                                </p>
+                            ))}
+                        <SubagentLine subagent={subagent} />
+                    </Fragment>
+                ))}
+                {signInsNeeded(entries, services).map((service) => (
+                    <SignInCard key={service.id} service={service} />
+                ))}
+                <WaitingNote teamwork={teamwork} />
+                {chat.quiet && (
+                    <p role="status" className="chat-note">
+                        Nobody had anything to add.
+                    </p>
+                )}
+                {members.map(
+                    ({ id, name, error }) =>
+                        error && <ChatError key={id}>{`${name}: ${error}`}</ChatError>,
+                )}
+                {members.map(
+                    ({ id, name, note }) =>
+                        note && <ChatRemark key={id}>{`${name}: ${note}`}</ChatRemark>,
+                )}
+            </Timeline>
+        </>
     );
 }

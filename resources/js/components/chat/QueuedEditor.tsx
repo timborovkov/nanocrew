@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { MAX_TEXT, TOO_LONG } from '@/lib/message';
 import { changeQueued, filesOf } from '@/lib/queue';
 import { idsOf, namesIn } from '@/lib/replies';
+import { isSend, useTouch } from '@/lib/touch';
 import type { QueuedMessage } from '@/lib/types';
 
 interface Props {
@@ -37,6 +38,7 @@ export default function QueuedEditor({
     onAnew,
 }: Props) {
     const box = useRef<HTMLTextAreaElement>(null);
+    const isTouch = useTouch();
     const files = filesOf(message);
     const ids = idsOf(message.replies);
     const names = namesIn(
@@ -90,7 +92,7 @@ export default function QueuedEditor({
                         return;
                     }
 
-                    if (event.key === 'Enter' && !event.shiftKey) {
+                    if (isSend(event, isTouch)) {
                         event.preventDefault();
                         save();
                     } else if (event.key === 'Escape') {

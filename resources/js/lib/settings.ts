@@ -74,7 +74,7 @@ const GROUPS: Group[] = [
     {
         title: 'This space',
         pages: [
-            { href: '/settings/space', label: 'People', Icon: UsersIcon },
+            { href: '/settings/space', label: 'Name and people', Icon: UsersIcon },
             { href: '/settings/memory', label: 'Shared memory', Icon: BrainIcon },
         ],
     },

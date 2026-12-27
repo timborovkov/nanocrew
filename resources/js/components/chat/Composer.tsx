@@ -19,6 +19,8 @@ import type { Choice } from '@/lib/mentions';
 import { MESSAGE_BOX } from '@/lib/message';
 import type { MessageForm } from '@/lib/message';
 import { useSpeaking } from '@/lib/speaking';
+import { say } from '@/lib/toasts';
+import { isSend, useTouch } from '@/lib/touch';
 import { cn } from '@/lib/utils';
 
 interface Props {
@@ -46,6 +48,8 @@ interface Props {
     box: RefObject<HTMLTextAreaElement | null>;
 }
 
+const NO_FILES_HERE = 'A group only takes text. Send files in a nano’s own chat.';
+
 /** Where a message is written, with its files and what's going on with the last one. */
 export default function Composer({
     name,
@@ -68,6 +72,7 @@ export default function Composer({
     const mention = useMention(message, nanos ?? others, box, nanos !== undefined);
     const skills = useSkillPicker(message, [...commands, ...everywhere(name, chat)], nanos);
     const chipId = useId();
+    const isTouch = useTouch();
 
     function send(options?: { queued: boolean }) {
         // What they're saying may still belong to it...
@@ -78,7 +83,7 @@ export default function Composer({
 
     /** Whether the key sent it. */
     function sendWith(event: KeyboardEvent): boolean {
-        if (!isSend(event)) {
+        if (!isSend(event, isTouch)) {
             return false;
         }
 
@@ -150,10 +155,17 @@ export default function Composer({
                         }
                     }}
                     onPaste={(event) => {
-                        const files = nanos ? [] : filesIn(event);
+                        const files = filesIn(event);
 
-                        if (files.length > 0) {
-                            event.preventDefault();
+                        if (files.length === 0) {
+                            return;
+                        }
+
+                        event.preventDefault();
+
+                        if (nanos) {
+                            say({ text: NO_FILES_HERE, isProblem: true });
+                        } else {
                             add(files);
                         }
                     }}
@@ -253,11 +265,6 @@ function StopButton({ name, chat }: { name: string; chat: string }) {
             <SquareIcon className="size-3 fill-current" />
         </Button>
     );
-}
-
-/** Enter sends, unless it starts a new line or picks a word in an input method. */
-function isSend({ key, shiftKey, nativeEvent }: KeyboardEvent): boolean {
-    return key === 'Enter' && !shiftKey && !nativeEvent.isComposing;
 }
 
 /** Escape also closes the list of an input method. */

@@ -11,10 +11,11 @@ import { Textarea } from '@/components/ui/textarea';
 import { tint } from '@/lib/colors';
 import { shrink } from '@/lib/files';
 import { useNewNano } from '@/lib/new-nano';
+import { STARTERS } from '@/lib/starters';
 
 export default function Create() {
     const { data, setData, errors, processing, starter, pick, photo, setPhoto, create } =
-        useNewNano();
+        useNewNano(STARTERS[0], { keeps: true });
 
     return (
         <div
