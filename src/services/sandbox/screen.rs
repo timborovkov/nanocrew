@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 use super::browser::{AS_BROWSER, using_browser};
+use super::desktop::Desk;
 use super::docker::Process;
 use super::lines::{ANSWERS_WITHIN, Line, LineInput, Lines};
 use super::{Mode, Sandbox};
@@ -22,9 +23,10 @@ use super::{Mode, Sandbox};
 ///
 /// Programs find a screen by a number that anyone may take first, and a nano's own programs do take the
 /// usual ones. So pick one nobody would, and before anything is shown there, make sure that who answers is
-/// ours. Nobody else can have the number while that one runs. An agent-browser that's left from another
-/// screen would look for its number, so it goes. And programs share their pictures with a screen in memory
-/// that every user can read, so this one doesn't take any.
+/// ours. Nobody else can have the number while that one runs. One user can have several, each in a folder of
+/// its own, which this begins in. An agent-browser that's left from another screen would look for its number,
+/// so it goes. And programs share their pictures with a screen in memory that every user can read, so this one
+/// doesn't take any.
 const SCREEN: &str = "\
     IS_OURS='
 import os, socket, struct, sys
@@ -33,11 +35,12 @@ screen.connect(\"\\0/tmp/.X11-unix/X\" + sys.argv[1])
 _, user, _ = struct.unpack(\"3i\", screen.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
 raise SystemExit(user != os.getuid())'
     if command -v Xtigervnc >/dev/null; then
-        export XAUTHORITY=/home/$who/.screen/secret
+        export XAUTHORITY=$PWD/.screen/secret
+        ours=\"^Xtigervnc .*-rfbunixpath $PWD/.screen/socket \"
         mkdir -p -m 700 .screen
         exec 9>.screen/lock
         flock 9
-        if ! pgrep -x -u $who Xtigervnc >/dev/null; then
+        if ! pgrep -u $who -f \"$ours\" >/dev/null; then
             pkill -KILL -x -u $who agent-browser
             for number in $(shuf -i 100-999 -n 3) none; do
                 [ $number != none ] || exit 4
@@ -45,14 +48,14 @@ raise SystemExit(user != os.getuid())'
                 (umask 077; : >.screen/secret)
                 xauth -q add :$number . \"$(od -An -N16 -tx1 /dev/urandom | tr -d ' \\n')\"
                 setsid Xtigervnc :$number -geometry 1280x800 -depth 24 -auth \"$XAUTHORITY\" -nolisten tcp \
-                    -extension MIT-SHM -rfbport -1 -rfbunixpath /home/$who/.screen/socket -rfbunixmode 0600 \
-                    -SecurityTypes None -AlwaysShared -SendCutText=0 $OPTIONS >/dev/null 2>&1 </dev/null 9>&- &
+                    -extension MIT-SHM -rfbport -1 -rfbunixpath $PWD/.screen/socket -rfbunixmode 0600 \
+                    -SecurityTypes None -AlwaysShared -SendCutText=0 $OPTIONS >/dev/null 2>&1 </dev/null 7>&- 9>&- &
                 for _ in $(seq 100); do
                     [ -S .screen/socket ] || ! grep -qs ') [^Z] ' /proc/$!/stat && break
                     sleep 0.1
                 done
-                python3 -I -c \"$IS_OURS\" $number 2>/dev/null && break
-                pkill -KILL -x -u $who Xtigervnc
+                [ -S .screen/socket ] && python3 -I -c \"$IS_OURS\" $number 2>/dev/null && break
+                pkill -KILL -u $who -f \"$ours\"
             done
             echo $number >.screen/number
         fi
@@ -118,7 +121,7 @@ const OPEN: &str = "\
 pub(super) const SHOW: &str = "\
     [ -S .screen/socket ] || exit 3
     exec python3 -c \"$2\" \"$1\"";
-const NO_SCREEN: i32 = 3;
+pub(super) const NO_SCREEN: i32 = 3;
 pub(super) const SCREEN_TAKEN: i32 = 4;
 const UNMARKED: i32 = 5;
 const NO_BROWSER: i32 = 6;
@@ -187,20 +190,21 @@ impl Sandbox {
     /// Connect to the screen of a computer that's on. To use it is to use the browser, so that one
     /// starts if it isn't open.
     pub async fn screen(&self, name: &str, use_it: bool) -> laravel::Result<Screen> {
-        self.screen_within(ScreenOf::Browser, name, use_it, ANSWERS_WITHIN)
-            .await
+        self.screen_within(name, use_it, ANSWERS_WITHIN).await
     }
 
-    /// The same for its desktop. To use it opens it, and to watch one that isn't open fails.
-    pub async fn desktop_screen(&self, name: &str, use_it: bool) -> laravel::Result<Screen> {
-        self.screen_within(ScreenOf::Desktop, name, use_it, ANSWERS_WITHIN)
-            .await
+    /// The same for a desktop. To use it opens it, and to watch one that isn't open fails.
+    pub async fn desktop_screen(&self, name: &str, desk: Desk, use_it: bool) -> laravel::Result<Screen> {
+        Lines::open(PART_BYTES, ANSWERS_WITHIN, async |typed| {
+            self.open_desktop(name, desk, use_it, typed).await
+        })
+        .await
+        .map(Screen)
     }
 
-    async fn screen_within(&self, of: ScreenOf, name: &str, use_it: bool, limit: Duration) -> laravel::Result<Screen> {
-        Lines::open(PART_BYTES, limit, async |typed| match of {
-            ScreenOf::Browser => self.open_screen(name, use_it, typed).await,
-            ScreenOf::Desktop => self.open_desktop(name, use_it, typed).await,
+    async fn screen_within(&self, name: &str, use_it: bool, limit: Duration) -> laravel::Result<Screen> {
+        Lines::open(PART_BYTES, limit, async |typed| {
+            self.open_screen(name, use_it, typed).await
         })
         .await
         .map(Screen)
@@ -275,7 +279,7 @@ mod tests {
     async fn a_screen_that_does_not_start_is_given_up_on() {
         let sandbox = Sandbox::fake_with_browser();
         let _held = sandbox.hold_starts().await;
-        let opening = sandbox.screen_within(ScreenOf::Browser, "nano-1", true, Duration::from_millis(20));
+        let opening = sandbox.screen_within("nano-1", true, Duration::from_millis(20));
         let opened = timeout(Duration::from_secs(5), opening).await.expect("it gives up");
 
         assert!(opened.err().is_some_and(|error| error.to_string().contains("too long")));

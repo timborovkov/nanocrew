@@ -12,6 +12,7 @@ Each nano has a computer: a Docker container of its own, with a folder called `/
 
 - **For code:** Git, the GitHub CLI, Python, Node.js, nvm for other versions of it, Bun, a C and C++ compiler, and rustup, which gets Rust when a nano first needs it
 - **For files:** libraries for Excel, Word, PowerPoint and PDF files, and for charts, and fonts for most languages, emoji and slides
+- **For videos:** ffmpeg, and [HyperFrames](https://github.com/heygen-com/hyperframes) for titles and motion
 - **For you and nanos:** the text editor `nano`, ripgrep, jq and SQLite
 
 Each computer may use up to 4 GB of memory. None of it is set aside, so an idle one takes next to nothing. If builds or type checks are "killed", they ran out: set more, like `SANDBOX_MEMORY=6g`, and restart Nanocrew. Each nano gets it with its next command, once nothing is under way on its computer. Its files stay, but programs it left running stop.
@@ -59,6 +60,21 @@ If a nano's model can look at pictures, it sees pages as you do. Then it can als
 
 Commands can't get to this browser. A script that needs one, with Playwright or `agent-browser` for example, has to start its own, which isn't signed in to anything.
 
+## Videos
+
+Ask a nano to show you on video that something works, such as a website it built, or to record a demo or short clips for a guide. It records its browser, or its [desktop](#a-desktop) for native apps, while it goes through it. The video is then in the chat, to play or download as an MP4. It's 1280 by 800 pixels and has no sound, and pauses in which the nano thinks are cut out.
+
+- A recording is five minutes long at most, and up to 23 MB. The newest 20 videos of each nano are kept, edited ones too, until you reset its computer.
+- It ends when you take control, when the nano signs in with a [saved login](keychain.md), and when the nano is done or waits for you. So nothing you or it type then is on a video.
+- Otherwise everything on that screen is on it, for everyone in the space.
+- To record its desktop, its model has to be able to look at pictures.
+
+Nanos can edit their videos too. Ask for a shorter one, several joined into one, captions, a title or a zoom, or for a whole new video with moving text. The result is in the chat like a recording, up to 25 MB as MP4. Titles and motion take a nano a few minutes, because its computer draws each picture by itself. Nothing is sent anywhere for that. HyperFrames would report to its makers how it's used, and Nanocrew's image turns that off.
+
+This needs an image from December 2026 or later. With an older one, the nano says so. [Get a newer one](#keep-the-image-up-to-date).
+
+A video among a nano's files plays in its Computer panel too, up to 25 MB as MP4 or WebM.
+
 ## GitHub, GitLab and other tools
 
 With [a browser and internet access](#a-web-browser), a nano can work in your repositories. Git and the GitHub CLI are there, and it can install others, such as GitLab's.
@@ -97,6 +113,8 @@ If Connect says that the image is too old, download or build it again.
 ## A desktop
 
 The desktop is for you and the nano: its files, a terminal, a text editor, and LibreOffice for documents, tables and slides. If its model can look at pictures, the nano clicks, types and opens files there by itself, and you can watch. It can also start an app it works on there, such as one built with Electron, and try it out.
+
+Each of its [subagents](using.md) that needs a desktop gets one of its own, so several can try out programs at once. Open the subagent in the chat to watch. It closes with everything on it once the subagent is done. Subagents can't ask for your OK, so they only get one if you always allow using the desktop, or on Never ask.
 
 Computers with less than 1.5 GB of memory have no desktop. At a provider, its button shows up once the computer has been started.
 

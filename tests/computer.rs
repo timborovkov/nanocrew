@@ -1,17 +1,17 @@
 use std::time::Duration;
 
-use app::actions::computers;
 use app::actions::transcripts::Transcript;
+use app::actions::{computers, recordings, uploads};
 use app::ai::NanoAgent;
 use app::config::services::SandboxConfig;
 use app::http::handlers::feed;
-use app::models::{Nano, Screenshot, User};
+use app::models::{Nano, Recording, Run, RunStatus, Screenshot, User};
 use app::services::feed::{Feed, FeedEvent};
 use app::services::runner::Runner;
-use app::services::sandbox::{Desktop, Sandbox};
+use app::services::sandbox::{Clip, Desktop, Sandbox, ScreenOf};
 use app::testing::settle;
 use futures_util::StreamExt;
-use laravel::ai::{Agent, Reply};
+use laravel::ai::{self, Agent, Reply};
 use laravel::http::client::Attachment;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
@@ -244,6 +244,251 @@ async fn old_screenshots_are_dropped(app: Application) -> laravel::Result<()> {
 
     assert_eq!(Screenshot::query().count().await?, 50);
     assert!(Screenshot::find(first.id).await?.is_none());
+
+    Ok(())
+}
+
+fn record(action: &str) -> Reply {
+    Reply::call("record_screen", json!({ "action": action }))
+}
+
+fn clip() -> Clip {
+    Clip {
+        screen: ScreenOf::Browser,
+        video: b"\0\0\0\x18ftypisom\0\0\x02\0isomiso2 a video".to_vec(),
+        seconds: 3,
+        ended_early: false,
+    }
+}
+
+#[laravel::test]
+async fn a_nano_shows_a_video_of_its_browser(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(true).await?;
+    let _fake = NanoAgent::fake().script([
+        record("start_browser"),
+        record("start_browser"),
+        Reply::call("open_page", json!({ "address": "https://example.com" })),
+        record("stop"),
+        record("stop"),
+        Reply::text("Here it is."),
+    ]);
+
+    send(&app, &user, &nano).await?;
+
+    let recording = Recording::query().first_or_fail().await?;
+    let outputs: Vec<_> = entries(&nano)
+        .await?
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter(|entry| entry["tool"] == "record_screen")
+        .map(|entry| entry["output"].clone())
+        .collect();
+    assert!(outputs[0].to_string().contains("not your desktop"), "{}", outputs[0]);
+    assert!(
+        outputs[1].to_string().contains("recording your browser already"),
+        "{}",
+        outputs[1]
+    );
+    assert_eq!(
+        (&outputs[2]["value"]["video"], &outputs[2]["value"]["seconds"]),
+        (&json!(recording.id), &json!(42))
+    );
+    assert!(outputs[2]["value"]["ended_early"].is_null());
+    assert!(outputs[3].to_string().contains("aren't recording"), "{}", outputs[3]);
+    assert_eq!(sandbox.recorded_screen(), None);
+
+    // Safari only plays what comes in the parts it asks for...
+    let url = format!("/nanos/{}/recordings/{}", nano.id, recording.id);
+    app.get(&url)
+        .acting_as(&user)
+        .header("Range", "bytes=4-7")
+        .await
+        .assert_status(206)
+        .assert_header("content-type", "video/mp4")
+        .assert_see("ftyp");
+    app.get(&url)
+        .acting_as(&User::factory().create().await?)
+        .await
+        .assert_not_found();
+    let (_, others) = self::nano(true).await?;
+    let elsewhere = Nano::factory().of(&user).create().await?;
+    for nano in [others.id, elsewhere.id] {
+        app.get(format!("/nanos/{nano}/recordings/{}", recording.id))
+            .acting_as(&user)
+            .await
+            .assert_not_found();
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_edits_a_video_and_shows_what_came_of_it(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(true).await?;
+    let (_, other) = self::nano(true).await?;
+    let theirs = recordings::keep(&other, clip()).await?;
+    let recording = recordings::keep(&nano, clip()).await?;
+    let copy = |video: u64| Reply::call("record_screen", json!({ "action": "copy", "video": video }));
+    let show = |path: &str| Reply::call("show_video", json!({ "path": path }));
+    let copied = format!("videos/browser-recording-{}.mp4", recording.id);
+    let _fake = NanoAgent::fake().script([
+        copy(theirs.id),
+        copy(recording.id),
+        show(&copied),
+        Reply::call("write_file", json!({ "path": "page.mp4", "content": "<script>" })),
+        show("page.mp4"),
+        show("nothing.mp4"),
+        Reply::text("Here it is."),
+    ]);
+
+    send(&app, &user, &nano).await?;
+
+    assert_eq!(
+        sandbox.read_file(&nano.sandbox, &copied, 1024).await?,
+        clip().video,
+        "what it gets is the video itself"
+    );
+    let chat = entries(&nano).await?;
+    let outputs: Vec<_> = chat
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter(|entry| entry["tool"] == "record_screen" || entry["tool"] == "show_video")
+        .map(|entry| entry["output"].clone())
+        .collect();
+    assert!(outputs[0].to_string().contains("You have no video"), "{}", outputs[0]);
+    assert_eq!(outputs[1]["value"]["file"], json!(copied));
+    let shown = &outputs[2]["value"]["video"];
+    assert!(outputs[3].to_string().contains("isn't an MP4"), "{}", outputs[3]);
+    assert!(outputs[4]["value"]["video"].is_null(), "{}", outputs[4]);
+
+    app.get(format!("/nanos/{}/recordings/{shown}", nano.id))
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_header("content-type", "video/mp4")
+        .assert_see("ftyp");
+    assert_eq!(
+        Recording::query()
+            .filter(Recording::nano_id.eq(nano.id))
+            .count()
+            .await?,
+        2
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_without_a_desktop_only_records_its_browser(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(true).await?;
+    let _fake = NanoAgent::fake().script([record("start_desktop"), Reply::text("I can't.")]);
+
+    send(&app, &user, &nano).await?;
+
+    let chat = entries(&nano).await?.to_string();
+    assert!(chat.contains("You can only record your browser"), "{chat}");
+    assert_eq!(sandbox.recorded_screen(), None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_recording_ends_with_the_work_it_was_for(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(false).await?;
+    let _fake = ai::fake()
+        .script::<NanoAgent>([
+            record("start_browser"),
+            Reply::call("run_command", json!({ "command": "ls" })),
+        ])
+        .script::<NanoAgent>([record("stop"), Reply::text("Done.")]);
+
+    send(&app, &user, &nano).await?;
+
+    // It waits for its owner, who may take a while...
+    assert_eq!(Run::query().first_or_fail().await?.status, RunStatus::Waiting);
+    assert_eq!(sandbox.recorded_screen(), None);
+
+    // What there was until then isn't lost.
+    approve(&app, &user, &nano).await?;
+    let chat = entries(&nano).await?.to_string();
+    assert_eq!(Recording::query().count().await?, 1, "{chat}");
+    assert!(chat.contains("It ended before you stopped it"), "{chat}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_the_newest_recordings_are_kept(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(true).await?;
+    let (_, other) = self::nano(true).await?;
+    let disk = laravel::storage::disk("local")?;
+    let theirs = recordings::keep(&other, clip()).await?;
+    let first = recordings::keep(&nano, clip()).await?;
+    let mut last = first.clone();
+
+    for _ in 0..20 {
+        last = recordings::keep(&nano, clip()).await?;
+    }
+
+    assert_eq!(
+        Recording::query()
+            .filter(Recording::nano_id.eq(nano.id))
+            .count()
+            .await?,
+        20
+    );
+    assert!(Recording::find(first.id).await?.is_none() && !disk.exists(&first.path).await?);
+
+    // What the chat still shows isn't swept away with files that nobody wants...
+    std::fs::File::options()
+        .write(true)
+        .open(disk.path(&last.path)?.expect("a local path"))?
+        .set_modified(std::time::SystemTime::now() - Duration::from_hours(48))?;
+    uploads::sweep().await?;
+    assert!(disk.exists(&last.path).await?);
+
+    // They go with the computer they show.
+    app.delete(format!("/nanos/{}/computer", nano.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+    assert!(!disk.exists(&last.path).await? && disk.exists(&theirs.path).await?);
+    assert_eq!(Recording::query().count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_video_among_its_files_plays_in_parts(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano(true).await?;
+    sandbox.write_file(&nano.sandbox, "demo.mp4", &clip().video).await?;
+    sandbox
+        .write_file(&nano.sandbox, "page.mp4", b"<script>alert(1)</script>")
+        .await?;
+    let url = |path: &str| format!("/nanos/{}/files/video?path={path}", nano.id);
+
+    app.get(url("demo.mp4"))
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_header("accept-ranges", "bytes");
+    app.get(url("demo.mp4"))
+        .acting_as(&user)
+        .header("Range", "bytes=4-7")
+        .await
+        .assert_status(206)
+        .assert_header("content-range", &format!("bytes 4-7/{}", clip().video.len()))
+        .assert_see("ftyp");
+    // It goes by what's in the file, not by its name...
+    app.get(url("page.mp4")).acting_as(&user).await.assert_status(415);
 
     Ok(())
 }

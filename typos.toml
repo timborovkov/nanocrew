@@ -14,6 +14,7 @@ canva = "canva"
 extend-exclude = [
     ".agents/",
     "bun.lock",
+    "docker/computer/hyperframes/package-lock.json",
     "public/",
     "src/services/imports/openclaw-templates.txt",
     "tests/fixtures/signed-mails.json",

@@ -133,19 +133,25 @@ test('what an owner should see never folds', () => {
             tool: 'take_screenshot',
             output: { kind: 'json', value: { screenshot: 4 } },
         }),
+        used('v', 1, {
+            tool: 'record_screen',
+            arguments: { action: 'stop' },
+            output: { kind: 'json', value: { video: 4, screen: 'desktop', seconds: 12 } },
+        }),
         used('f', 1, { output: null }),
         // Nobody knows how this one went...
         used('g', null),
     ];
 
-    expect(read(lines(shown))).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g']);
+    expect(read(lines(shown))).toEqual(['a', 'b', 'c', 'd', 'e', 'v', 'f', 'g']);
     expect(read(lines([...shown, used('h', 1)]))).toEqual([
-        'Done, 7 tools, 12s',
+        'Done, 8 tools, 12s',
         'a',
         'b',
         'c',
         'd',
         'e',
+        'v',
         'f',
         'g',
     ]);

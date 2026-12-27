@@ -11,7 +11,7 @@ use app::models::{
     ApprovalMode, Effect, Nano, Place, RuleKind, Run, RunStatus, Screenshot, SpaceMember, Subagent, Trigger, User,
 };
 use app::services::runner::Runner;
-use app::services::sandbox::{Desktop, Sandbox, ScreenOf};
+use app::services::sandbox::{Desk, Desktop, Sandbox, ScreenOf};
 use app::testing::{join, space_of};
 use laravel::ai::{Agent, Reply};
 use laravel::model::create;
@@ -86,6 +86,7 @@ fn purpose(control: bool) -> Purpose {
         screen: ScreenOf::Browser,
         control,
         exposed: false,
+        subagent: None,
     }
 }
 
@@ -277,6 +278,7 @@ async fn taking_control_marks_what_waits_and_starts_its_time_again(app: Applicat
     })
     .await?;
     let mut waited = Vec::new();
+    sandbox.start_recording(&nano.sandbox, ScreenOf::Desktop, None).await?;
 
     for control in [false, true] {
         let (mut socket, _page) = connection(control).await;
@@ -292,6 +294,8 @@ async fn taking_control_marks_what_waits_and_starts_its_time_again(app: Applicat
         let run = Run::find_or_fail(run.id).await?;
         assert_eq!(run.browser_taken, control);
         waited.push(run.waiting_since > Some(asked));
+        // What someone types is on no video, on either screen...
+        assert_eq!(sandbox.recorded_screen().is_none(), control);
     }
 
     assert_eq!(waited, [false, true]);
@@ -573,7 +577,7 @@ async fn only_someone_who_uses_the_desktop_opens_it(app: Application) -> laravel
     };
 
     assert_eq!(looks(&ann).await?, NOT_OPEN);
-    assert!(!sandbox.is_desktop_open(&nano.sandbox).await?);
+    assert!(!sandbox.is_desktop_open(&nano.sandbox, Desk::Nano).await?);
 
     // It stays open once they're done, and everyone sees it...
     let (mut page, using) = show_as(&ben, &nano, desktop(true)).await?;
@@ -587,6 +591,55 @@ async fn only_someone_who_uses_the_desktop_opens_it(app: Application) -> laravel
     sandbox.interrupt(&nano.sandbox).await?;
     assert!(looks(&ann).await.is_err());
     assert!(!sandbox.is_running(&nano.sandbox).await?);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_whoever_it_works_for_can_watch_a_subagents_desktop(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_screen());
+    sandbox.add_desktop(Desktop::Ready);
+    let (user, other, nano) = shared(&sandbox).await?;
+    let elsewhere = Nano::factory().of(&user).create().await?;
+    let subagent = create!(Subagent {
+        nano_id: nano.id,
+        user_id: user.id,
+        conversation_id: "a-conversation",
+        name: "Tester",
+    })
+    .await?;
+    let ours = laravel::config().app.url.clone();
+    let open = async |person: &User, nano: &Nano, more: &str| {
+        app.get(format!("/nanos/{}/screen?subagent={}&{more}", nano.id, subagent.id))
+            .acting_as(person)
+            .header("Origin", &ours)
+            .await
+    };
+
+    // This isn't a WebSocket, so nobody gets further than that...
+    open(&user, &nano, "screen=desktop").await.assert_status(426);
+    open(&other, &nano, "screen=desktop").await.assert_not_found();
+    open(&user, &elsewhere, "screen=desktop").await.assert_not_found();
+    open(&user, &nano, "screen=desktop&control=true")
+        .await
+        .assert_status(422);
+    open(&user, &nano, "screen=browser").await.assert_status(422);
+
+    // Watching never opens it, and never shows the nano's instead...
+    sandbox.desktop_screen(&nano.sandbox, Desk::Nano, true).await?;
+    let watch = Purpose {
+        subagent: Some(subagent.id),
+        ..desktop(false)
+    };
+    let runner = laravel::resolve::<Runner>().await?;
+    let (mut socket, _page) = connection(false).await;
+    let ended = attend(&mut socket, by(&user), &nano, &runner, &sandbox, &watch).await?;
+    assert_eq!(ended, NOT_OPEN);
+    assert!(
+        !sandbox
+            .is_desktop_open(&nano.sandbox, Desk::Subagent(subagent.id))
+            .await?
+    );
 
     Ok(())
 }
@@ -647,7 +700,7 @@ async fn only_the_desktop_draws_the_pointer_itself(app: Application) -> laravel:
         let sandbox = app.swap(Sandbox::fake_with_screen());
         sandbox.add_desktop(Desktop::Ready);
         let (ann, _, nano) = shared(&sandbox).await?;
-        sandbox.desktop_screen(&nano.sandbox, true).await?;
+        sandbox.desktop_screen(&nano.sandbox, Desk::Nano, true).await?;
         let (mut socket, mut page) = connection(purpose.control).await;
 
         for message in [START, POINTER] {
@@ -708,7 +761,7 @@ async fn a_computer_without_room_for_a_desktop_says_so(app: Application) -> lara
         let (_page, refused) = show_as(&ann, &nano, desktop(true)).await?;
         let ended = end(refused).await.expect("a reason");
         assert!(ended.contains(why), "{ended}");
-        assert!(!sandbox.is_desktop_open(&nano.sandbox).await?);
+        assert!(!sandbox.is_desktop_open(&nano.sandbox, Desk::Nano).await?);
         until_free(&runner, &nano).await;
     }
 
