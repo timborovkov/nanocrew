@@ -33,6 +33,7 @@ pub mod group_files;
 pub mod group_messages;
 pub mod group_stops;
 pub mod groups;
+pub mod history_tools;
 pub mod images;
 pub mod imports;
 pub mod incoming_calls;

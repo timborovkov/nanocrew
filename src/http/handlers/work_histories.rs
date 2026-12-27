@@ -115,16 +115,13 @@ pub async fn update(
     session: Session,
     Valid(input): Valid<EditHistory>,
 ) -> laravel::Result<Redirect> {
-    // It may have been disconnected on another page...
-    if let Some(history) = work_history::of((&user).into()).await? {
-        work_history::change(
-            history,
-            &Login::of(&session),
-            input.reports.present().copied(),
-            input.about.present().map(String::as_str),
-        )
-        .await?;
-    }
+    work_history::change(
+        (&user).into(),
+        &Login::of(&session),
+        input.reports.present().copied(),
+        input.about.present().map(String::as_str),
+    )
+    .await?;
 
     Ok(redirect!(show))
 }

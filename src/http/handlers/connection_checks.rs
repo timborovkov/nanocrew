@@ -2,7 +2,6 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 
 use crate::actions::connections;
-use crate::http::handlers::connections as pages;
 use crate::models::{McpServer, McpServerPolicy, User};
 use crate::services::mcp::Failure;
 
@@ -15,5 +14,6 @@ pub async fn store(Authenticated(user): Authenticated<User>, mcp_server: McpServ
         invalid!("check" => busy.explain(&mcp_server.name));
     }
 
-    Ok(redirect!(pages::show, &mcp_server))
+    // The page for the work history can try it too...
+    Ok(Redirect::back())
 }

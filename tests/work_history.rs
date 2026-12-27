@@ -4,12 +4,13 @@
 mod support;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, history, nano_choices, routine_runs, runs, work_history};
+use app::actions::{chats, connections, history, nano_choices, routine_runs, runs, work_history};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, HistoryService, McpServer, Nano, PushMessage, Routine, Run, RunStatus, Trigger, User, WorkHistory,
+    ApprovalMode, HistoryService, McpServer, McpTool, Nano, PushMessage, Routine, Run, RunStatus, ToolRule, Trigger,
+    User, WorkHistory,
 };
-use app::testing::{owner, settle};
+use app::testing::{login, owner, settle};
 use laravel::ai::{Agent, Reply};
 use laravel::model::update;
 use laravel::testing::TestResponse;
@@ -374,6 +375,62 @@ async fn someone_connects_and_disconnects_it(app: Application) -> laravel::Resul
     app.delete(PAGE).acting_as(&user).await.assert_redirect_to(PAGE);
     assert_eq!(WorkHistory::query().count().await?, 0);
     assert_eq!(McpServer::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_nano_kept_out_of_it_cannot_have_another_one_report(app: Application) -> laravel::Result<()> {
+    let server = timeline().await;
+    let user = User::factory().create().await?;
+    let asker = Nano::factory().of(&user).create().await?;
+    let other = Nano::factory().of(&user).create().await?;
+    open_conversation(&asker).await?;
+    open_conversation(&other).await?;
+    connect(&app, &user, &server).await.assert_redirect();
+    let connected = McpServer::query().first().await?.expect("a connection");
+
+    for (may_use, reported) in [(vec![other.id], 0), (vec![other.id, asker.id], 1)] {
+        connections::share(&connected, &login(), false, &may_use).await?;
+        let ask = json!({ "id": other.id, "request": "Report that the shop is online" });
+        let _fake = NanoAgent::fake()
+            .script([Reply::call("ask_nano", ask), Reply::text("Asked.")])
+            .script([report(), Reply::text("Reported.")])
+            .reply("Done.");
+        runs::enqueue(&asker, &user, Trigger::Message, "Get it reported").await?;
+
+        for nano in [&asker, &other, &asker] {
+            settle(nano).await?;
+        }
+
+        assert_eq!(server.calls("tools/call").len(), reported, "{may_use:?}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn its_tools_have_a_page_of_their_own(app: Application) -> laravel::Result<()> {
+    let tools = "/settings/history/tools";
+    let server = timeline().await;
+    let user = User::factory().create().await?;
+    app.get(tools).acting_as(&user).await.assert_redirect_to(PAGE);
+    connect(&app, &user, &server).await.assert_redirect();
+
+    let shown = app.get(tools).acting_as(&user).await;
+    let shown = shown.assert_inertia();
+    assert_eq!(shown.prop("tools").and_then(Value::as_array).map(Vec::len), Some(2));
+
+    // Whoever comes from a card in a chat ends there too...
+    let connected = McpServer::query().first().await?.expect("a connection");
+    app.get(format!("/settings/connections/{}", connected.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect_to(tools);
+
+    // The rules there aren't about reports...
+    McpTool::query().update().rule(ToolRule::Block).await?;
+    assert_eq!(page(&app, &user).await?["takesReports"], true);
 
     Ok(())
 }

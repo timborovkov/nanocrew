@@ -236,6 +236,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("PATCH /settings/calls/phone", SignedIn),
     ("DELETE /settings/calls/phone", SignedIn),
     ("GET /settings/history", SignedIn),
+    ("GET /settings/history/tools", SignedIn),
     ("POST /settings/history", SignedIn),
     ("PATCH /settings/history", SignedIn),
     ("DELETE /settings/history", SignedIn),

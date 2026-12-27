@@ -10,7 +10,7 @@ use crate::actions::sign_ins::{self, Origin, Purpose};
 use crate::actions::welcome::Step;
 use crate::actions::{connection_names, managed_apps, registered_apps, spaces, work_history};
 use crate::http::handlers::connection_sign_ins::{self, read_client, read_secret};
-use crate::http::handlers::{welcome, work_histories};
+use crate::http::handlers::{history_tools, welcome, work_histories};
 use crate::models::{McpServer, McpServerPolicy, ServerKind, SignIn, User};
 use crate::services::apps::APPS;
 use crate::services::mcp::{Credential, Failure, read_header_name};
@@ -203,8 +203,13 @@ pub async fn show(
     Authenticated(user): Authenticated<User>,
     mcp_server: McpServer,
     Query(looked_at): Query<LookedAt>,
-) -> laravel::Result<Page> {
+) -> laravel::Result<Response> {
     user.authorize(McpServerPolicy::manage, &mcp_server).await?;
+
+    // Cards in a chat lead here, whatever the connection is for...
+    if work_history::is_at(&mcp_server).await? {
+        return Ok(redirect!(history_tools::show).into_response());
+    }
 
     let server = mcp_server.clone();
     let registrar = match registered_apps::registrar_at(&server.address).await? {
@@ -215,7 +220,6 @@ pub async fn show(
     Ok(inertia::render(
         "Settings/Connection",
         props! {
-            isHistory => work_history::is_at(&mcp_server).await?,
             tools => connections::tool_cards(&mcp_server).await?,
             // It can be long, so only for the tool someone looks at...
             toolText => inertia::optional(async move || match looked_at.tool {
@@ -229,7 +233,8 @@ pub async fn show(
             registrar => registrar,
             isAlone => User::query().count().await? == 1,
         },
-    ))
+    )
+    .into_response())
 }
 
 /// Rename a server, or choose who may use it. Only what changed is sent.

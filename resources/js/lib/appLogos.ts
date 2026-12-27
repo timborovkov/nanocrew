@@ -46,6 +46,8 @@ const LOGOS = new Set([
     'treg',
     'monid',
     'deepwiki',
+    // Under Work history, not among the apps...
+    'the-timeline',
 ]);
 
 /** More that people connect through Composio, by what that calls them. */

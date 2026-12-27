@@ -1098,7 +1098,11 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let loads_libraries = super::libraries::may_load().await?;
     let joins_meetings = meeting_settings::for_person((&*run).into()).await?.is_some();
     let calls_people = call_settings::for_person((&*run).into()).await?.is_some();
-    let history = work_history::for_nano(&nano, (&*run).into()).await?;
+    let history = match run.trigger {
+        // It only looks at what it can learn...
+        Trigger::Learning => None,
+        _ => work_history::for_run(&nano, run).await?,
+    };
     let has_heard = heard::is_any(&nano, (&*run).into()).await?;
     let mail = match others::for_run(run).await? {
         Some(inbox) => Some((inbox.clone(), others::address(&inbox, &nano).await?)),

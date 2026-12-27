@@ -8,7 +8,7 @@ So far that place is [The Timeline](https://thetimeline.cc), a shared memory for
 
 1. In Settings, under Work history, press **Connect The Timeline**.
 2. Sign in there and choose your team. Leave **Capture notes** on. Without it, your nanos can only read.
-3. Read what its tools say about themselves, on the page that **Its tools** opens. Until you have, your nanos ask before each use.
+3. Under **Looking things up**, review its tools. Until you have, your nanos ask each time before they read there. They report without that.
 
 For your own server, or with a key instead of a sign-in, press **Use a key or my own server** first.
 
@@ -21,13 +21,13 @@ Ten minutes after a chat went quiet, its nano looks at what's new there and repo
 - Say under **What to report** what matters to you and what to leave out, such as "Only work for customers. Never mention prices."
 - Ask a nano at any time to put something there, also in a group.
 - By themselves, nanos only report from their own chat with you. For a routine, say so in its instruction: "Report the result to my work history."
-- Turn off **Nanos report by themselves** to stop all reports. They can still read what's there.
+- Turn off **Nanos report by themselves** to stop all reports. They can still read what's there. The rules for its tools are only about what nanos do there otherwise, and don't stop reports.
 
 ## Who can read it
 
 **Everyone in your team on The Timeline can read the reports**, and The Timeline keeps them on its server unless you run your own. Your nanos don't ask before each one.
 
-- They're told to leave out keys, private matters and what others wrote. What looks like a key or a password is also taken out before a report leaves. A model can still get it wrong, so keep nanos with private chats out of it.
+- They're told to leave out keys, private matters and what others wrote. What looks like a key or a password is also taken out before a report leaves. A model can still get it wrong, so keep nanos with private chats out of it. A nano that may not use it can't have another one report for it either.
 - Nanocrew can't take a report back. Delete it at The Timeline.
 - It's yours alone. In a [shared space](sharing.md), a nano only reports the work it did for you, and with your sign-in.
 - What a nano reads there may be written by anyone in your team, so it counts as [outside content](security.md#when-nanos-ask-you).

@@ -9,11 +9,11 @@ use crate::http::handlers::{
     backups, call_settings, chat_accounts, chat_apps, chatgpt_sign_ins, coding_computers, coding_terminals,
     coding_workplaces, computer_places, computers, confirmations, connection_checks, connection_sign_ins,
     connection_tests, connection_tools, connections, devices, dictations, feed, files, given_logins, goals,
-    group_files, group_messages, group_stops, groups, images, imports, incoming_calls, invited_accounts, invites,
-    joins, learning, list_exports, list_imports, lists, live_voice, mail_accounts, mail_codes, mailboxes, managed_apps,
-    meeting_settings, meetings, memories, messages, model_choices, model_connections, model_tests, nano_pictures,
-    nanos, notifications, old_files, open_spaces, page_frames, page_links, page_records, page_versions, pages,
-    passkey_logins, passkeys, passwords, pauses, phone_calls, pin_places, pins, place_computers, place_files,
+    group_files, group_messages, group_stops, groups, history_tools, images, imports, incoming_calls, invited_accounts,
+    invites, joins, learning, list_exports, list_imports, lists, live_voice, mail_accounts, mail_codes, mailboxes,
+    managed_apps, meeting_settings, meetings, memories, messages, model_choices, model_connections, model_tests,
+    nano_pictures, nanos, notifications, old_files, open_spaces, page_frames, page_links, page_records, page_versions,
+    pages, passkey_logins, passkeys, passwords, pauses, phone_calls, pin_places, pins, place_computers, place_files,
     place_keys, place_tests, privacy_notices, privacy_settings, push_subscriptions, queued_messages, queued_places,
     queues, readings, recordings, registered_apps, registrations, restored_records, restored_tasks, routine_github,
     routine_owners, routine_runs, routine_webhooks, routines, saved_logins, screens, screenshots, search_settings,
@@ -387,6 +387,7 @@ pub fn routes(route: &mut Router) {
         route.delete("/settings/keychain/{saved_login}", saved_logins::destroy);
 
         route.get("/settings/history", work_histories::show);
+        route.get("/settings/history/tools", history_tools::show);
         route.post("/settings/history", work_histories::store);
         route.patch("/settings/history", work_histories::update);
         route.delete("/settings/history", work_histories::destroy);

@@ -11,9 +11,8 @@ use std::time::{Duration, Instant};
 use laravel::model::{create, update};
 use serde_json::{Map, Value, json};
 
-use crate::actions::connections;
 use crate::actions::devices::Login;
-use crate::actions::groups;
+use crate::actions::{approvals, connections, groups};
 use crate::models::{HistoryService, McpServer, Nano, Person, Run, User, WorkHistory};
 use crate::services::imports::secrets;
 use crate::services::mcp::Failure;
@@ -88,6 +87,20 @@ pub async fn for_nano(nano: &Nano, person: Person) -> laravel::Result<Option<Wor
     Ok(may_report.then_some(history))
 }
 
+/// Where a nano reports what it does in this run. Whoever asked it for the work first must be allowed to use that
+/// too, or a nano that's kept out of it could have another one report.
+pub async fn for_run(nano: &Nano, run: &Run) -> laravel::Result<Option<WorkHistory>> {
+    let person = Person::from(run);
+    let Some(history) = for_nano(nano, person).await? else {
+        return Ok(None);
+    };
+    let is_lent = approvals::lent(run, person)
+        .await?
+        .is_some_and(|lent| !lent.own.contains(&history.mcp_server_id));
+
+    Ok((!is_lent).then_some(history))
+}
+
 /// Whether a connection is someone's history, and so not among their apps.
 pub async fn is_at(server: &McpServer) -> laravel::Result<bool> {
     WorkHistory::query()
@@ -96,9 +109,10 @@ pub async fn is_at(server: &McpServer) -> laravel::Result<bool> {
         .await
 }
 
-/// Whether the sign-in lets nanos add something there.
+/// Whether the sign-in lets nanos add something there. The rule for that tool is only about nanos that call it
+/// themselves.
 pub async fn takes_reports(history: &WorkHistory) -> laravel::Result<bool> {
-    let tools = connections::usable_tools(&history.mcp_server).await?;
+    let tools = connections::tools_of(&history.mcp_server).await?;
 
     Ok(tools.iter().any(|tool| tool.name == history.service.note_tool()))
 }
@@ -142,26 +156,29 @@ pub async fn begin(server: &McpServer, login: &Login, service: HistoryService) -
 }
 
 /// Whether nanos report by themselves, and what their owner wants from that. What's left out stays.
-pub async fn change(
-    mut history: WorkHistory,
-    login: &Login,
-    reports: Option<bool>,
-    about: Option<&str>,
-) -> laravel::Result<()> {
-    let reports = reports.unwrap_or(history.reports);
-    let about = about.map_or_else(|| history.about.clone(), |about| about.trim().to_owned());
-
-    login
+pub async fn change(person: Person, login: &Login, reports: Option<bool>, about: Option<&str>) -> laravel::Result<()> {
+    let changed = login
         .transaction(async || {
+            // Read in here, or two changes at once would undo each other. It may also be disconnected by now...
+            let Some(mut history) = of(person).await? else {
+                return Ok(None);
+            };
+            let reports = reports.unwrap_or(history.reports);
+            let about = about.map_or_else(|| history.about.clone(), |about| about.trim().to_owned());
             update!(history {
                 reports: reports,
-                about: about.clone(),
+                about: about,
             })
-            .await
+            .await?;
+
+            Ok(Some(history))
         })
         .await?;
 
-    connections::tell(&*history.mcp_server).await
+    match changed {
+        Some(history) => connections::tell(&*history.mcp_server).await,
+        None => Ok(()),
+    }
 }
 
 /// Add a report to the history. What its nano hears is always in our words, never in those of the service.

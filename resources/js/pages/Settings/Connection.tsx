@@ -22,20 +22,14 @@ interface Props {
     registrar: Registrar | null;
     /** Whether nobody else has an account here. */
     isAlone: boolean;
-    /** Whether it's where their nanos report to, which has a page of its own. */
-    isHistory: boolean;
 }
 
-export default function Connection({ server, tools, isHistory, ...signIn }: Props) {
+export default function Connection({ server, tools, ...signIn }: Props) {
     return (
         <div className="space-y-8">
             <Head title={server.name} />
             <section aria-label={server.name} className="space-y-4">
-                {isHistory ? (
-                    <BackTo href="/settings/history" label="Work history" />
-                ) : (
-                    <BackTo href="/settings/connections" label="Apps" />
-                )}
+                <BackTo href="/settings/connections" label="Apps" />
                 <Name key={server.name} server={server} />
                 <p className="text-body-sm break-all text-muted-foreground">
                     {server.sign_in === 'managed' && 'Through Composio, at '}
@@ -97,7 +91,7 @@ function Name({ server }: { server: Server }) {
 
 interface ActionsProps {
     server: Server;
-    signIn: Omit<Props, 'server' | 'tools' | 'isHistory'>;
+    signIn: Omit<Props, 'server' | 'tools'>;
 }
 
 function Actions({ server, signIn }: ActionsProps) {

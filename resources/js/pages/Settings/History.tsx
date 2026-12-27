@@ -1,8 +1,10 @@
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
+import { ExternalLinkIcon } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
 import ConfirmButton from '@/components/ConfirmButton';
+import AppLogo from '@/components/connections/AppLogo';
 import ServerAccess from '@/components/connections/ServerAccess';
 import { SecretField } from '@/components/connections/SecretFields';
 import SignInAgain from '@/components/connections/SignInAgain';
@@ -37,19 +39,34 @@ export default function History({ server, reports, about, ...rest }: Props) {
             <Head title="Work history" />
             <Intro>
                 Your nanos write down what they worked on, what was decided and why, and what’s
-                still open. You, your team and your other nanos can look it up later. It’s off until
-                you connect a place for it.
+                still open. You, your team and your other nanos can look it up later.
+                {!server && ' It’s off until you connect a place for it.'}
             </Intro>
             {server ? (
                 <>
                     <Connected server={server} {...rest} />
                     <Reports key={about} reports={reports} about={about} />
-                    <ServerAccess server={server} />
+                    <ServerAccess
+                        server={server}
+                        title="Which nanos"
+                        about="Only these report, and only these can look things up there. They do it for you and nobody else."
+                    />
+                    <LookingUp server={server} />
                 </>
             ) : (
                 <Connect />
             )}
         </>
+    );
+}
+
+/** The name of the service, with its logo. */
+function Title() {
+    return (
+        <span className="mb-2 flex items-center gap-2.5">
+            <AppLogo app="the-timeline" name="The Timeline" className="size-7" />
+            The Timeline
+        </span>
     );
 }
 
@@ -96,7 +113,7 @@ function Connect() {
     return (
         <Setting
             id="service"
-            title="The Timeline"
+            title={<Title />}
             about={
                 <>
                     <p>
@@ -108,15 +125,11 @@ function Connect() {
             }
         >
             <form onSubmit={connect} className="space-y-4">
-                <div className="space-y-2 rounded-xl border px-4 py-3 text-body">
-                    <p>
-                        Once you connect it, your nanos send short reports there by themselves.
-                        Everyone in your team on The Timeline can read them.
-                    </p>
-                    <p className="text-muted-foreground">
-                        When you sign in, leave “Capture notes” on. Without it, nanos can only read.
-                    </p>
-                </div>
+                <Example />
+                <p className="text-body">
+                    Your nanos send reports like this by themselves, without asking each time.
+                    Everyone in your team on The Timeline can read them.
+                </p>
                 {ownWay && (
                     <>
                         <Field
@@ -156,9 +169,33 @@ function Connect() {
                         </Button>
                     )}
                 </div>
+                {!ownWay && (
+                    <p className="text-body-sm text-muted-foreground">
+                        When you sign in, leave “Capture notes” on. Without it, nanos can only read.
+                    </p>
+                )}
                 <Problem text={failed} />
             </form>
         </Setting>
+    );
+}
+
+function Example() {
+    return (
+        <figure className="space-y-2">
+            <figcaption className="text-body-sm text-muted-foreground">
+                What a report looks like
+            </figcaption>
+            <div className="space-y-1 rounded-xl bg-card p-4 text-body">
+                <p className="font-medium">The shop takes payments through Mollie</p>
+                <p>
+                    We chose Mollie over Stripe, because it costs less for iDEAL, which most
+                    customers use. Test payments work. Still open: Ada has to confirm the bank
+                    account before it goes live.
+                </p>
+                <p className="text-body-sm text-muted-foreground">Reported by Pip</p>
+            </div>
+        </figure>
     );
 }
 
@@ -169,7 +206,9 @@ interface ConnectedProps {
 }
 
 function Connected({ server, takesReports, redirectAddress }: ConnectedProps) {
+    const again = useForm<{ check?: string }>({});
     const problem =
+        again.errors.check ??
         server.problem ??
         (takesReports
             ? undefined
@@ -178,18 +217,8 @@ function Connected({ server, takesReports, redirectAddress }: ConnectedProps) {
     return (
         <Setting
             id="service"
-            title="The Timeline"
-            about={
-                <p>
-                    {server.host === TIMELINE.slice('https://'.length) ? (
-                        <>
-                            Read what your nanos reported on <TimelineLink />.
-                        </>
-                    ) : (
-                        'Read what your nanos reported on your own server.'
-                    )}
-                </p>
-            }
+            title={<Title />}
+            about="Where the reports go. Your team reads them there."
             className="space-y-4"
         >
             <p
@@ -198,27 +227,33 @@ function Connected({ server, takesReports, redirectAddress }: ConnectedProps) {
             >
                 {problem ?? `Connected to ${server.host}.`}
             </p>
-            {server.to_review > 0 && (
-                <p className="rounded-xl bg-muted px-4 py-3 text-body">
-                    To look things up there, your nanos use its own tools.{' '}
-                    {toolCount(server.to_review)} {server.to_review === 1 ? 'is' : 'are'} new or
-                    changed.{' '}
-                    <Link
-                        className="text-link underline"
-                        href={`/settings/connections/${server.id}`}
-                    >
-                        Read what they say about themselves
-                    </Link>
-                    , or your nanos ask before each use.
-                </p>
-            )}
             <div className="flex flex-wrap gap-2">
+                {server.problem && !server.needs_sign_in && (
+                    <Button
+                        variant="outline"
+                        disabled={again.processing}
+                        onClick={() =>
+                            again.post(`/settings/connections/${server.id}/check`, {
+                                preserveScroll: true,
+                            })
+                        }
+                    >
+                        Try again
+                    </Button>
+                )}
                 <Button
                     variant="outline"
                     nativeButton={false}
-                    render={<Link href={`/settings/connections/${server.id}`} />}
+                    render={
+                        <a
+                            href={new URL(server.address).origin}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                        />
+                    }
                 >
-                    Its tools
+                    Open The Timeline
+                    <ExternalLinkIcon />
                 </Button>
                 {server.sign_in !== 'none' && (
                     <SignInAgain
@@ -237,6 +272,33 @@ function Connected({ server, takesReports, redirectAddress }: ConnectedProps) {
                     Your nanos stop reporting and can’t read it any more. What’s in it stays there.
                 </ConfirmButton>
             </div>
+        </Setting>
+    );
+}
+
+/** Reading there, which goes by the rules for any connected tools. */
+function LookingUp({ server }: { server: Server }) {
+    const count = server.to_review;
+
+    return (
+        <Setting
+            id="looking-up"
+            title="Looking things up"
+            about="Before they go on with earlier work, nanos can read there what was done and why."
+            className="space-y-4"
+        >
+            <p className="text-body">
+                {count > 0
+                    ? 'Nanos ask you before each look, until you’ve reviewed its tools.'
+                    : 'You’ve read what its tools say about themselves. Nanos use them by your approval settings.'}
+            </p>
+            <Button
+                variant="outline"
+                nativeButton={false}
+                render={<Link href={`${ADDRESS}/tools`} />}
+            >
+                {count > 0 ? `Review ${toolCount(count)}` : 'See its tools'}
+            </Button>
         </Setting>
     );
 }
@@ -279,12 +341,12 @@ function Reports({ reports, about }: { reports: boolean; about: string }) {
         >
             <SwitchField
                 label="Nanos report by themselves"
-                hint="They don’t ask you each time. A report costs a request to their model or a few."
+                hint="They don’t ask you each time. Each report costs a few requests to their model."
                 error={error}
                 checked={reports}
                 onChange={turn}
             />
-            <form onSubmit={save} className="space-y-3">
+            <form onSubmit={save} className="space-y-3" hidden={!reports}>
                 <Field
                     label="What to report"
                     hint="What matters to you, and what to leave out. You can leave it empty."
