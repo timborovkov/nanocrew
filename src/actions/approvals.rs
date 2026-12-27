@@ -595,7 +595,11 @@ pub async fn lent(run: &Run, person: Person) -> laravel::Result<Option<Lent>> {
         None => None,
     };
     let own = match first {
-        Some(first) => connections::usable_servers(&first, person).await?,
+        Some(first) => {
+            let servers = connections::servers_for(&first, person).await?;
+
+            servers.into_iter().map(|server| server.id).collect()
+        }
         None => HashSet::new(),
     };
 

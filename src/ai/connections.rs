@@ -12,8 +12,8 @@ use crate::actions::approvals::Gate;
 use crate::actions::{apis, connections, github_access, managed_apps, tool_places};
 use crate::ai::NanoAgent;
 use crate::ai::tool_catalog::Catalog;
-use crate::models::{McpServer, McpTool, Nano, Person, Review, ServerKind, SignIn};
-use crate::services::approvals::{CHANGED, GONE, Versions};
+use crate::models::{McpServer, McpTool, Nano, Review, ServerKind, SignIn};
+use crate::services::approvals::{self, CHANGED, GONE, Versions};
 use crate::services::mcp::schemas::model_name;
 use crate::services::mcp::{Failure, Returned, Session, SharedSession};
 
@@ -49,7 +49,7 @@ impl Connections {
     /// while. The tools it `asked_about` always get a place, so a yes to them still means something.
     /// The gate holds the run to the tools as they are now.
     pub async fn of(nano: &Nano, gate: &Gate, asked_about: &Versions) -> laravel::Result<Self> {
-        let servers = servers_of(nano, gate.person()).await?;
+        let servers = connections::servers_for(nano, gate.person()).await?;
         let (apis, others): (Vec<_>, Vec<_>) = servers
             .iter()
             .filter(|server| connections::is_old(server))
@@ -235,20 +235,8 @@ impl Connections {
 fn version(server: &McpServer, tool: &McpTool) -> (String, String) {
     (
         model_name(&server.slug, &tool.name),
-        connections::connected_tool(server, tool).version(),
+        approvals::version(server.id, &tool.fingerprint),
     )
-}
-
-async fn servers_of(nano: &Nano, person: Person) -> laravel::Result<Vec<McpServer>> {
-    let mut servers = Vec::new();
-
-    for server in connections::servers(person).await? {
-        if connections::may_use(nano, person, &server).await? {
-            servers.push(server);
-        }
-    }
-
-    Ok(servers)
 }
 
 /// Hear about new and changed tools. A server that's down only matters once it's needed.

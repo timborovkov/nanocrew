@@ -534,8 +534,10 @@ pub async fn trim_older_images(nano: &Nano, messages: &mut [Message]) -> laravel
 
 /// Stop sending an image, because it's no longer kept.
 pub async fn forget_image(path: &str) -> laravel::Result<()> {
+    // There can be very many messages without one, so this fails if it would ever read those too...
     let rows: Vec<WithImages> = db::query!(
-        "SELECT id, payload FROM agent_conversation_messages WHERE role = 'user' AND instr(payload, {path}) > 0"
+        r#"SELECT id, payload FROM agent_conversation_messages INDEXED BY agent_messages_with_images
+        WHERE role = 'user' AND payload LIKE '%"type":"attachment"%' AND instr(payload, {path}) > 0"#
     )
     .select_as()
     .await?;

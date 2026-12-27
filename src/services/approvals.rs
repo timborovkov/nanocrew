@@ -451,10 +451,14 @@ pub struct Connected {
     pub operation: Option<Operation>,
 }
 
+/// What a connected tool is today. Names the server too, so a yes never counts for another one's tool.
+pub fn version(server_id: u64, fingerprint: &str) -> String {
+    format!("{server_id}:{fingerprint}")
+}
+
 impl Connected {
-    /// Names the server too, so a yes never counts for another one's tool.
     pub fn version(&self) -> String {
-        format!("{}:{}", self.server_id, self.fingerprint)
+        version(self.server_id, &self.fingerprint)
     }
 
     /// The request that these inputs make, if it's a tool of an API.

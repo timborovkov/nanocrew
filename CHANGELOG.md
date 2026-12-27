@@ -23,6 +23,7 @@ Changed:
 - A nano you began to make is still there when you leave the form and come back.
 - In Settings, People is now called Name and people, because that's where you rename a space.
 - Chats, groups and saving answer faster, most of all with several groups, because a page only looks up what it shows.
+- With many connected tools, a nano's steps begin sooner. Limits on spending and chats with many pictures cost less time too.
 - **Providers get a key for each chat.** OpenAI, OpenRouter, xAI, Mistral, Fireworks, Kimi and Together can use it to find what they still have of a chat, which costs less than reading it again. It's a random-looking text that says nothing about you or the chat. If you use OpenRouter, its log now groups requests by it.
 
 Fixed:

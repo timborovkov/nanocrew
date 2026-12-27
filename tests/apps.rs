@@ -403,9 +403,11 @@ async fn a_tool_that_costs_money_asks_until_it_is_always_allowed(_app: Applicati
     // Someone may type it in another way...
     let address = paid.address.to_uppercase().replacen("HTTPS", "https", 1);
     let server = McpServer::factory()
-        .state(move |server, _| server.address(address.clone()))
+        .state(move |server, _| server.address(address.clone()).all_nanos(true))
         .create()
         .await?;
+    let owner = User::find_or_fail(server.user_id).await?;
+    let nano = Nano::factory().of(&owner).create().await?;
     let tool = async |name: &'static str, rule: ToolRule| {
         McpTool::factory()
             .for_(McpTool::mcp_server, &server)
@@ -423,7 +425,11 @@ async fn a_tool_that_costs_money_asks_until_it_is_always_allowed(_app: Applicati
 
     for (name, chosen, holds) in expected {
         let tool = tool(name, chosen).await?;
-        assert_eq!(connections::connected_tool(&server, &tool).rule, holds, "{name}");
+        let connected = connections::connected_tools(&nano, &owner).await?;
+        assert!(
+            connected.values().all(|tool| tool.rule == holds) && connected.len() == 1,
+            "{name}"
+        );
 
         let cards = serde_json::to_value(connections::tool_cards(&server).await?)?;
         assert_eq!(cards[0]["rule"], json!(holds), "{name}");
