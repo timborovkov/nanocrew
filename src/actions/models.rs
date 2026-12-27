@@ -74,7 +74,8 @@ pub async fn main_model(user: &User) -> laravel::Result<MainModel> {
     })
 }
 
-/// The model that checks actions on Auto. Empty until someone picks one, and again when it's gone.
+/// The model someone picked to check actions on Auto. Empty until they do, and again when it's gone. Then each
+/// nano's own model checks them.
 pub async fn approval_model(user: &User) -> laravel::Result<MainModel> {
     let server = chosen_model::server_model_for(user).await?;
     let name = user
