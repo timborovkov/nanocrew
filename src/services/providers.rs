@@ -312,8 +312,8 @@ tokio::task_local! {
     static ASKING_A_MODEL: ();
 }
 
-/// Ask a model, which may take minutes. The framework only sets a limit for all of a request, so without this
-/// the HTTP client would give up after its usual 30 seconds.
+/// Ask a model, which may be silent for minutes. Otherwise a request without a limit of its own would end after
+/// the HTTP client's usual 30 seconds, and a nano's would wait half an hour for a connection that went dead.
 pub async fn patiently<T>(asking: impl Future<Output = T>) -> T {
     ASKING_A_MODEL.scope((), asking).await
 }

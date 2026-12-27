@@ -585,23 +585,15 @@ impl RunFailure {
         Self { passes: true, ..self }
     }
 
-    /// Over in a moment, as far as anyone can tell.
-    fn broke_off() -> Self {
-        Self::new(
-            "The reply broke off before it was finished. Try again in a minute.",
-            "the reply ended without a normal finish reason",
-        )
-        .that_may_be_brief()
-    }
-
     /// Whether a reply just stopped coming, instead of failing for a reason its provider gave. The framework
     /// only says so in words.
     pub fn is_broken_off(error: &laravel::Error) -> bool {
-        error.downcast_ref::<ProviderError>().is_some_and(|error| {
-            error.status.is_none() && error.message == "provider stream ended without a finish event"
-        })
+        error
+            .downcast_ref::<ProviderError>()
+            .is_some_and(|error| error.status.is_none() && error.message == ENDED_EARLY)
     }
 
+    /// Over in a moment, as far as anyone can tell.
     fn that_may_be_brief(self) -> Self {
         Self {
             passes: true,
@@ -817,10 +809,8 @@ impl RunFailure {
             return Some(Self::busy("the provider's answer couldn't be read".to_owned()));
         }
 
-        match error.to_string().as_str() {
-            RAN_OUT_OF_TIME => return Some(Self::out_of_time().that_may_be_brief()),
-            ENDED_EARLY => return Some(Self::broke_off()),
-            _ => {}
+        if error.to_string() == RAN_OUT_OF_TIME {
+            return Some(Self::out_of_time().that_may_be_brief());
         }
 
         error
@@ -1001,12 +991,11 @@ mod tests {
         };
         let turned_down = ProviderError::new("connection-1", Some(400), "messages: something odd", false);
 
-        for words in [RAN_OUT_OF_TIME, ENDED_EARLY] {
-            assert_eq!(
-                read(laravel::Error::msg(words)),
-                Some((Remedy::TryAgain, true)),
-                "{words}"
-            );
+        let ended_early = ProviderError::new("connection-1", None, ENDED_EARLY, false);
+
+        for error in [laravel::Error::msg(RAN_OUT_OF_TIME), ended_early.into()] {
+            let words = error.to_string();
+            assert_eq!(read(error), Some((Remedy::TryAgain, true)), "{words}");
         }
 
         // We may have asked for something odd...

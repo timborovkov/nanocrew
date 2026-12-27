@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, models, nano_choices};
-use app::ai::chosen_model::server_model;
+use app::ai::chosen_model::{ChosenModel, server_model};
 use app::config::ai::reason_without_model;
-use app::models::{ModelConnection, Nano, Provider, User};
+use app::models::{ModelConnection, Nano, Provider, Purpose, User};
 use app::services::sandbox::Sandbox;
 use app::services::{addresses, providers};
 use app::testing::{owner, settle};
@@ -803,22 +803,13 @@ fn with_a_slow_provider() -> Application {
             let _ = socket.read(&mut [0; 65_536]);
             std::thread::sleep(Duration::from_millis(600));
 
-            let events: String = [
-                json!({ "type": "message_start", "message": {
-                    "id": "m", "type": "message", "role": "assistant", "content": [],
-                    "usage": { "input_tokens": 1, "output_tokens": 1 }
-                } }),
-                json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } }),
-                json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Fine." } }),
-                json!({ "type": "content_block_stop", "index": 0 }),
-                json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 1 } }),
-                json!({ "type": "message_stop" }),
-            ]
-            .iter()
-            .map(|event| format!("event: {}\ndata: {event}\n\n", event["type"].as_str().unwrap_or_default()))
-            .collect();
-            let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
-            let _ = socket.write_all(format!("{head}{events}").as_bytes());
+            let answer = json!({
+                "id": "m", "type": "message", "role": "assistant", "stop_reason": "end_turn",
+                "content": [{ "type": "text", "text": "Fine." }],
+                "usage": { "input_tokens": 1, "output_tokens": 1 }
+            });
+            let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n";
+            let _ = socket.write_all(format!("{head}{answer}").as_bytes());
         }
     });
 
@@ -832,15 +823,18 @@ fn with_a_slow_provider() -> Application {
 async fn every_provider_gets_longer_than_other_requests(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let nano = crew_of(&user).await?;
+    let model = ChosenModel::of(&nano, &user).await?;
     let impatient = || client::Client::new().timeout(100.milliseconds());
+    // It has no limit of its own, like the check of a goal...
+    let ask = || model.apply(laravel::ai::agent("Be brief.").prompt("Hello"), &nano, Purpose::Work);
 
-    // What the usual limit would do to it...
     app.swap(impatient());
-    let error = send(&app, &user, &nano).await?.expect("an error");
+    let error = ask().await.expect_err("the usual limit");
+    let error = model.explain(error).to_string();
     assert!(error.contains("took too long"), "{error}");
 
     app.swap(providers::patient(impatient()));
-    assert_eq!(send(&app, &user, &nano).await?, None);
+    assert_eq!(ask().await?.text, "Fine.");
 
     Ok(())
 }
