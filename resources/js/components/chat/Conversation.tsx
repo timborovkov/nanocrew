@@ -57,8 +57,8 @@ export default function Conversation(props: Props) {
     const queued = chat.queued.filter(({ key }) => key !== arriving);
     const { cards, teamwork, subagents, working, error, note } = chat;
     const reach = useReach(chat, shownEntries(chat, useDraft(nano.id)));
-    const { entries, runs, gapsBefore, jump } = reach;
-    const { lines: all, keep, toggle } = useLines(entries, { cards, runs, gapsBefore });
+    const { entries, runs, pulls, gapsBefore, jump } = reach;
+    const { lines: all, keep, toggle } = useLines(entries, { cards, runs, pulls, gapsBefore });
     const lines = all.filter(({ key }) => key !== arriving);
     const places = placesOf(entries, subagents);
     const headings = dayHeadings([...entries.filter(({ key }) => key !== arriving), outgoing]);

@@ -2,14 +2,14 @@ import { Head, usePage } from '@inertiajs/react';
 import { useRef, useState } from 'react';
 import type { RefObject } from 'react';
 
+import BesideChat from '@/components/chat/BesideChat';
+import type { Beside } from '@/components/chat/BesideChat';
 import Composer from '@/components/chat/Composer';
-import FilePanel from '@/components/chat/FilePanel';
 import MessageQueue from '@/components/chat/MessageQueue';
 import GroupConversation from '@/components/groups/GroupConversation';
 import GroupHeader from '@/components/groups/GroupHeader';
 import GroupSettings from '@/components/groups/GroupSettings';
 import SentTo from '@/components/groups/SentTo';
-import SubagentPanel from '@/components/chat/SubagentPanel';
 import SidePanel from '@/components/SidePanel';
 import { newestOwn } from '@/lib/chat';
 import { goesTo, isBusy } from '@/lib/groups';
@@ -17,32 +17,21 @@ import { answerWith, useMessage, useOpenChat } from '@/lib/message';
 import type { Answered } from '@/lib/replies';
 import { useWatching } from '@/lib/watching';
 import { useBeside } from '@/lib/use-beside';
-import type {
-    Group,
-    GroupChat,
-    OpenedFile,
-    OpenedSubagent,
-    Service,
-    SharedProps,
-} from '@/lib/types';
+import type { Group, GroupChat, Service, SharedProps } from '@/lib/types';
 
-interface Props {
+interface Props extends Beside {
     group: Group;
     groupChat: GroupChat;
     services: Service[];
-    /** The one that's open beside the chat. */
-    subagent: OpenedSubagent | null;
-    /** The file that's open there. */
-    openedFile: OpenedFile | null;
 }
 
 export default function Show(props: Props) {
-    const { group, groupChat: chat, services, subagent, openedFile } = props;
+    const { group, groupChat: chat, services, subagent, openedFile, pull } = props;
     const [settingsOpen, setSettingsOpen] = useState(false);
     useWatching(`/groups/${group.id}`);
-    const closeBeside = useBeside(Boolean(subagent ?? openedFile));
+    const closeBeside = useBeside(Boolean(subagent ?? openedFile ?? pull));
     const nano = chat.members.find(({ id }) => id === subagent?.nano_id);
-    const showsSettings = settingsOpen && !subagent && !openedFile;
+    const showsSettings = settingsOpen && !subagent && !openedFile && !pull;
 
     function toggleSettings() {
         closeBeside();
@@ -60,23 +49,14 @@ export default function Show(props: Props) {
                 settingsOpen={showsSettings}
                 onToggleSettings={toggleSettings}
             />
-            {subagent && nano && (
-                <SubagentPanel
-                    key={subagent.id}
-                    subagent={subagent}
-                    nano={nano}
-                    services={services}
-                    onClose={closeBeside}
-                />
-            )}
-            {openedFile?.href && (
-                <FilePanel
-                    key={openedFile.href}
-                    file={openedFile}
-                    href={openedFile.href}
-                    onClose={closeBeside}
-                />
-            )}
+            <BesideChat
+                subagent={subagent}
+                openedFile={openedFile}
+                pull={pull}
+                nano={nano}
+                services={services}
+                onClose={closeBeside}
+            />
             {showsSettings && (
                 <SidePanel label="Group settings" onClose={() => setSettingsOpen(false)}>
                     <GroupSettings key={group.id} group={group} chat={chat} />

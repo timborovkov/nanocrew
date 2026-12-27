@@ -11,9 +11,10 @@ use super::{nano_pictures, welcome};
 use crate::actions::devices::Login;
 use crate::actions::nanos::{Edit, Profile};
 use crate::actions::opened_files::Which;
-use crate::actions::{self, opened_files, page_lists, pages, spaces};
+use crate::actions::{self, opened_files, page_lists, pages, pull_requests, spaces};
 use crate::models::{
-    self, ApprovalMode, COLOR, Effort, FromOthers, Nano, NanoPolicy, Notify, PICTURES, PagePolicy, PageRevision, User,
+    self, ApprovalMode, COLOR, Effort, FromOthers, Nano, NanoPolicy, Notify, PICTURES, PagePolicy, PageRevision,
+    Person, User,
 };
 use crate::services::feed::Feed;
 use crate::services::sandbox::Sandbox;
@@ -168,6 +169,8 @@ pub struct Place {
     /// The file that's open beside the chat: one that came with a message, or that a group has.
     pub upload: Option<u64>,
     pub shared: Option<u64>,
+    /// The pull request that's open there.
+    pub pull: Option<u64>,
 }
 
 /// What's open beside a nano's chat. Something that's gone, or isn't this nano's, is nothing: the chat still
@@ -230,6 +233,8 @@ pub async fn show(
         shared: place.shared,
     };
     let file_reader = user.clone();
+    let pull = pull_requests::open(place.pull, &[nano.id], Person::from(&user)).await?;
+    let opened_pull = pull.clone();
     let looks = page_lists::read_looks(place.looks.as_deref());
     let touched = place.touched.as_deref().map(super::pages::read_touched);
     let is_part = touched.is_some();
@@ -279,6 +284,12 @@ pub async fn show(
                 })
             }),
             openedFile => inertia::lazy(async move || opened_files::open(&file_reader, file).await),
+            pull => pull.map(pull_requests::Shown::from),
+            // Asks GitHub, and can be a lot, so only for a page that has it open...
+            changes => inertia::optional(async move || match opened_pull {
+                Some(pull) => pull_requests::changes(pull).await,
+                None => Ok(None),
+            }),
             lists => actions::lists::listed(nano.space_id).await?,
             memoryFitsShared => memory_fits_shared,
             mayDelete => may_delete,

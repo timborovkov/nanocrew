@@ -70,6 +70,8 @@ export function nanosOf(shown: Shown[], lines: Line[], members: Seated[]): Map<s
                 return asker(`${line.card.message_id}`);
             case 'fold':
                 return byRun.get(line.runId);
+            case 'pull':
+                return byRun.get(line.pull.run_id);
             case 'used':
                 // A step that waits may be older than what the page has...
                 return byEntry.get(line.use.key) ?? asker(line.use.key.split('-')[0] ?? '');

@@ -155,7 +155,7 @@ export function continuesTurn(lines: Line[]): boolean {
 function isNanos(line: Line | undefined): boolean {
     return line?.kind === 'said'
         ? line.entry.by === 'assistant'
-        : line?.kind === 'used' || line?.kind === 'fold' || line?.kind === 'card';
+        : line !== undefined && ['used', 'fold', 'card', 'pull'].includes(line.kind);
 }
 
 /** What waits for whoever is looking. Other people's are only theirs to answer. */

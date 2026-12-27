@@ -6,6 +6,8 @@ Each release has a heading with its version, and what's below it goes into the r
 
 New:
 
+- **See pull requests in the chat.** When a coding agent or a nano opens one, it gets a card in the chat that says how it stands: draft, checks, review, merged. Look at the changed lines beside the chat, or go to GitHub from there. Coding agents now push their work and open a pull request by themselves, unless you say not to.
+
 Changed:
 
 Fixed:

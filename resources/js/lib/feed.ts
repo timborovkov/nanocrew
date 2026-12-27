@@ -317,6 +317,7 @@ const LIVE_PROPS = [
     'group',
     'groupChat',
     'subagent',
+    'pull',
     'pages',
     'page',
     'shown',

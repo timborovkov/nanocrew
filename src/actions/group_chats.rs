@@ -12,7 +12,7 @@ use crate::actions::replies::{self, Quote, Within};
 use crate::actions::subagents::{self, Shown};
 use crate::actions::transcripts::{Draft, Entry, SubagentCalls, Transcript};
 use crate::actions::uploads::Sent;
-use crate::actions::{people, runs, shared_files};
+use crate::actions::{people, pull_requests, runs, shared_files};
 use crate::models::{ChatId, Exchange, ExchangeStatus, Group, GroupMessage, Nano, Person, Run, RunStatus, Trigger};
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
@@ -28,6 +28,7 @@ pub struct GroupChat {
     members: Vec<Seated>,
     teamwork: Teamwork,
     subagents: Vec<Shown>,
+    pulls: Vec<pull_requests::Shown>,
     /// The nano whose question the owner's next message answers, unless it names someone.
     asking: Option<u64>,
     /// Everyone read the latest message, and nobody had anything to say.
@@ -188,8 +189,11 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
 
     let nano_ids = nanos.iter().map(|nano| nano.id).collect();
 
+    let pulls = pull_requests::shown(viewer, runs.keys().copied().collect()).await?;
+
     Ok(GroupChat {
         runs,
+        pulls,
         lines: timeline.into_iter().map(|(_, _, line)| line).collect(),
         members: seated,
         teamwork: Teamwork::load(&nanos.iter().collect::<Vec<_>>(), Some(group.id), exchange_ids, viewer).await?,

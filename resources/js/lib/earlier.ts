@@ -12,6 +12,7 @@ interface Reach {
     /** What's on the page: the latest part, with an earlier one in its place if there is one. */
     entries: Entry[];
     runs: Chat['runs'];
+    pulls: Chat['pulls'];
     /** The entries that some are missing before. */
     gapsBefore: ReadonlySet<string>;
     around?: Around;
@@ -55,6 +56,11 @@ export function useReach(chat: Chat, latest: Entry[]): Reach {
     return {
         entries,
         runs: { ...shown?.runs, ...chat.runs },
+        // One run can have parts in both...
+        pulls: [
+            ...chat.pulls,
+            ...(shown?.pulls ?? []).filter(({ id }) => chat.pulls.every((pull) => pull.id !== id)),
+        ],
         gapsBefore: new Set(gaps.filter((key) => key !== undefined)),
         around,
         loading:

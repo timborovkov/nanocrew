@@ -15,6 +15,7 @@ pub mod mails;
 pub mod meetings;
 pub mod nanos;
 pub mod pages;
+pub mod pull_requests;
 pub mod recording;
 pub mod routines;
 pub mod seeing;

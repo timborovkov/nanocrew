@@ -151,7 +151,7 @@ Look here before you make one. Controls are in `components/ui/`, the others besi
 | -------------- | ---------------------------------------------------------------------------------- |
 | `Message`      | One message, its parts and its copy button                                         |
 | `ToolLine`     | One line for something done, which opens to show the rest                          |
-| `ChatCard`     | Something that waits for its owner, or an artifact                                 |
+| `ChatCard`     | Something that waits for its owner, an artifact or a pull request                  |
 | `SubagentLine` | A subagent, what it does now, and how to stop it. It opens beside the chat         |
 | `Speaker`      | Whose words follow, where more than one nano talks                                 |
 | `MessageQueue` | What waits for its turn, right above the message box, about four rows high at most |
@@ -214,7 +214,7 @@ The settings are one list, where every page is in sight with an icon. Its groups
 
 A settings page has its title once, an `Intro`, and a `Setting` for each thing. Where there's room, what a `Setting` is about is on the left and its controls on the right. It goes by the width of the page, not the screen (`@3xl/settings`), because the sidebar takes some of that. A page inside another, such as one skill, begins with `BackTo`, which hides where the bar at the top leads back already.
 
-A wide panel (`SidePanel` with `wide`) is for something to read or work on, like an artifact or a file from the chat, and takes 55 % of the room beside the sidebar. Its bar has the title and one line under it, a few buttons, and a menu with the rest. On a phone the title comes first, so all but the menu and the way out goes in there.
+A wide panel (`SidePanel` with `wide`) is for something to read or work on, like an artifact, a file from the chat or what a pull request changes, and takes 55 % of the room beside the sidebar. Its bar has the title and one line under it, a few buttons, and a menu with the rest. On a phone the title comes first, so all but the menu and the way out goes in there.
 
 The app also runs in a window of its own, up to the edges of a phone. What reaches an edge uses `app-bar`, `app-cover` or the `--safe-*` values, which keep clear of a notch and the bar at the bottom. What fills the screen uses `--visible`, which leaves out the keyboard. A line about the app itself goes in `AppNotice`, above everything, and never covers a page.
 
