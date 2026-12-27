@@ -1426,7 +1426,22 @@ async fn follow(
             return Err(laravel::abort_with(502, "the reply ended before it was finished"));
         };
 
-        let event = event?;
+        let event = match event {
+            // The framework drops what did arrive...
+            Err(error) if RunFailure::is_broken_off(&error) && !draft.text.trim().is_empty() => {
+                deliveries::save_cut_short(nano, run, &draft.text).await?;
+                so_far.broke_off = true;
+
+                if so_far.repeats.is_over() {
+                    laravel::report(model.explain(error));
+
+                    return Ok(so_far.reached_limit(draft.text, Some(CUT_OFF_AT_LIMIT)));
+                }
+
+                return Err(error);
+            }
+            event => event?,
+        };
         so_far.thinking.hear(&event);
 
         match event {
