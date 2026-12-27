@@ -1,6 +1,6 @@
 import { AppWindowIcon, GlobeIcon } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 
 import EnlargeButton from '@/components/computer/EnlargeButton';
 import LiveScreen from '@/components/computer/LiveScreen';
@@ -68,9 +68,9 @@ function CurrentScreen({ wanted, choose, ...props }: CurrentScreenProps) {
     }
 
     const hasDesktop = computer.desktop !== 'missing';
-    const isLive = using || (computer.state === 'on' && computer.browser === 'ready');
+    const hasPicture = using || hasLiveBrowser(computer) || computer.screenshot;
 
-    if (!hasDesktop && !isLive && !computer.screenshot && !onShrink) {
+    if (!hasDesktop && !hasPicture && !onShrink) {
         return null;
     }
 
@@ -80,7 +80,7 @@ function CurrentScreen({ wanted, choose, ...props }: CurrentScreenProps) {
     return (
         <Shown {...props}>
             {hasDesktop && (
-                <Button
+                <SwitchButton
                     ref={(button) => {
                         // It's another button on the other screen, and the focus goes along...
                         if (button && switched.current) {
@@ -88,19 +88,35 @@ function CurrentScreen({ wanted, choose, ...props }: CurrentScreenProps) {
                             button.focus();
                         }
                     }}
-                    variant="ghost"
-                    aria-label={kind === 'desktop' ? 'Show browser' : 'Show desktop'}
-                    onClick={() => {
+                    to={kind === 'desktop' ? 'browser' : 'desktop'}
+                    onSwitch={(to) => {
                         switched.current = true;
-                        choose(kind === 'desktop' ? 'browser' : 'desktop');
+                        choose(to);
                     }}
-                >
-                    {kind === 'desktop' ? <GlobeIcon /> : <AppWindowIcon />}
-                    {kind === 'desktop' ? 'Browser' : 'Desktop'}
-                </Button>
+                />
             )}
         </Shown>
     );
+}
+
+interface SwitchButtonProps {
+    ref: Ref<HTMLButtonElement>;
+    to: ScreenKind;
+    onSwitch: (to: ScreenKind) => void;
+}
+
+/** The way to the other screen. */
+function SwitchButton({ ref, to, onSwitch }: SwitchButtonProps) {
+    return (
+        <Button ref={ref} variant="ghost" aria-label={`Show ${to}`} onClick={() => onSwitch(to)}>
+            {to === 'browser' ? <GlobeIcon /> : <AppWindowIcon />}
+            {to === 'browser' ? 'Browser' : 'Desktop'}
+        </Button>
+    );
+}
+
+function hasLiveBrowser(computer: Computer) {
+    return computer.state === 'on' && computer.browser === 'ready';
 }
 
 /** The screen the nano used last, unless someone chose one. That counts until the nano goes on with the other. */
@@ -130,7 +146,7 @@ function BrowserScreen(props: ScreenProps) {
     const { nano, computer, using, onUse, enlarge, onShrink, children } = props;
     const label = `${nano.name}’s browser`;
 
-    if (using || (computer.state === 'on' && computer.browser === 'ready')) {
+    if (using || hasLiveBrowser(computer)) {
         return (
             <LiveScreen
                 nano={nano}
