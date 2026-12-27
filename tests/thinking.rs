@@ -505,7 +505,7 @@ async fn the_server_restarts_during_the_work(app: Application) -> laravel::Resul
     Ok(())
 }
 
-/// The framework puts it in front of the text, so it isn't where Claude thought it.
+/// What came before it may not be sent back quite as it was.
 #[laravel::test]
 async fn thinking_after_some_text_is_left_out(app: Application) -> laravel::Result<()> {
     app.swap(Sandbox::fake());

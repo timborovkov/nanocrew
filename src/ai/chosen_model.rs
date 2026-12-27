@@ -390,11 +390,7 @@ impl ChosenModel {
         );
 
         if self.connected.is_some() && broke_off {
-            return Err(RunFailure::new(
-                "The reply broke off before it was finished. Try again in a minute.",
-                "the reply ended without a normal finish reason",
-            )
-            .that_may_be_brief());
+            return Err(RunFailure::broke_off());
         }
 
         Ok(())
@@ -584,6 +580,22 @@ impl RunFailure {
     }
 
     /// Over in a moment, as far as anyone can tell.
+    fn broke_off() -> Self {
+        Self::new(
+            "The reply broke off before it was finished. Try again in a minute.",
+            "the reply ended without a normal finish reason",
+        )
+        .that_may_be_brief()
+    }
+
+    /// Whether a reply just stopped coming, instead of failing for a reason its provider gave. The framework
+    /// only says so in words.
+    pub fn is_broken_off(error: &laravel::Error) -> bool {
+        error.downcast_ref::<ProviderError>().is_some_and(|error| {
+            error.status.is_none() && error.message == "provider stream ended without a finish event"
+        })
+    }
+
     fn that_may_be_brief(self) -> Self {
         Self {
             passes: true,
@@ -730,6 +742,10 @@ impl RunFailure {
                 )
                 .that_may_be_brief()
             });
+        }
+
+        if Self::is_broken_off(error) {
+            return Some(Self::broke_off());
         }
 
         if error.is::<InsufficientCredits>() {
