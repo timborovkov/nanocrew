@@ -129,13 +129,13 @@ impl ChosenModel {
         Ok(self)
     }
 
-    /// The model someone picked to check actions, or nothing if they haven't or it's gone. It's never
-    /// swapped for another one, because they didn't choose that to decide for them.
-    pub async fn for_approvals(person: impl Into<Person>) -> laravel::Result<Option<Self>> {
+    /// The model that checks what a nano wants to do: the one its person picked for that, or else the one the
+    /// nano works with, whose provider reads all of it anyway.
+    pub async fn for_approvals(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Self> {
         let person = person.into();
         let user = User::find_or_fail(person.id()).await?;
 
-        let model = match (user.approval_connection_id, user.approval_model_name) {
+        let picked = match (user.approval_connection_id, user.approval_model_name) {
             (Some(connection_id), Some(model)) => Self::connected(person, connection_id, model).await?,
             (None, Some(model)) if server_model_for(person).await?.as_ref() == Some(&model) => {
                 Some(Self::servers(person))
@@ -143,9 +143,9 @@ impl ChosenModel {
             _ => None,
         };
 
-        match model {
-            Some(model) => model.told(None).await.map(Some),
-            None => Ok(None),
+        match picked {
+            Some(picked) => picked.told(None).await,
+            None => Self::of(nano, person).await,
         }
     }
 
