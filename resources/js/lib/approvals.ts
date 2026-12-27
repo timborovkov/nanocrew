@@ -27,7 +27,7 @@ export const MODES: Record<ApprovalMode, Choice> = {
     },
     auto: {
         label: 'Auto',
-        detail: 'A model checks each action against what you asked for. If it isn’t sure, or you haven’t picked one, you decide.',
+        detail: 'A model checks each action against what you asked for. If it isn’t sure, you decide.',
     },
     never: {
         label: 'Never ask',
