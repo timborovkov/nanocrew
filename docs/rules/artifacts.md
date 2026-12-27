@@ -1,0 +1,27 @@
+---
+paths:
+    - 'src/actions/{pages,page_links,pictures,drawings,libraries,sources,opened_files}.rs'
+    - 'src/models/{page,block,artifact_setting}.rs'
+    - 'src/ai/tools/{artifacts,pages}.rs'
+    - 'src/http/handlers/{page*,artifact_settings}.rs'
+    - 'resources/js/components/{artifacts,pages}/**'
+    - 'resources/js/lib/{artifacts,pages,frames}.ts'
+---
+
+# Artifacts
+
+- What people know as artifacts are `Page`s of several kinds (`PageKind`), which share their versions, links and rules. A page has blocks, and any other kind has a `source`. The kind never changes. Models call HTML code, so `make_artifact` makes that HTML too. What's said about a page here goes for all of them.
+- Whoever opens a chat must always get to its artifacts' menu. A drawing that would freeze the browser is refused when a nano makes it (`actions/drawings.rs`). Every other one just shows, without asking first.
+- Our own screens never draw a nano's markup. A document goes through `Markdown`, and a drawing is only ever shown as an image (`asImage`), also on a shared page. Nothing serves a source as a file, and nothing a nano wrote runs, except HTML in its frame.
+- HTML only runs in `HtmlFrame`, over `/p/frame`, which has an origin of its own and no way out ([why](../architecture.md#html)). Never give either `allow-same-origin`, `allow-popups` or a way to load something from anywhere but `sources::SCRIPTS`, `STYLES` and `FONTS`, never a picture or data, and never take `frame-src` off a page, or a script could send what it knows elsewhere. Whoever runs the install can turn those three off, so ask `libraries::may_load`. What the frame says goes through `readFrame`. It runs once someone opens it, never in a chat.
+- A picture in HTML comes from the nano's computer. `pages::draw_named` redraws it, and the source keeps its key. The browser gets it as `data:` (`pages::inlined`), all of one artifact within `MAX_SOURCE_PICTURES`.
+- A nano can make an artifact of a file on its computer (`Source::is_file`). Nothing says who wrote that, so the version is always marked `outside`, and a rule against `read_file` holds there too. The nano is told nothing of what's in it, except when it's refused, so only that calls `Gate::saw_outside`.
+- A file from a chat opens beside it (`actions::opened_files`, `FilePanel`), for whoever may download it, and is a stranger's too. So it's drawn by the same parts as an artifact, and its own address still only serves plain images and downloads.
+- A chat doesn't get the sources, only how long they are (`ToolUse::new`). The artifact has them.
+- What's on a page is data that our components draw (`models::Block`), never HTML. No part of one may hold markup, a style or an address that loads something. A new kind of block needs its limits in `NewBlock::check`.
+- A page belongs to its nano's space, and everyone there may read and pin it (`PagePolicy::view`). Only whoever hired the nano and the space's owners may share, rename, restore or delete it (`PagePolicy::manage`), because the public may be reading it.
+- A page doesn't say who asked for what's on it. So once a space has had a second person, every page a nano looks at counts as outside content.
+- Showing a nano a page or a title that's marked `outside` brings in outside content, so its tool calls `Gate::saw_outside`.
+- Only `page_links::share`, from a person's own request, makes a page public. Never call it from a tool, and never tell a nano the link.
+- What the public gets is what `page_links::show` puts in its props, so add nothing there that isn't on the page. `guard_shared_pages` covers everything under `/p`, and a visit there has no session.
+- A picture on a page always goes through `pictures::redraw`.

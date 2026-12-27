@@ -106,7 +106,7 @@ It also makes the two pictures in `public/icons/` that Android and Chrome show w
 
 ## Find your way
 
-[AGENTS.md](../AGENTS.md) has the rules every change keeps to, for people and for coding agents. [How it works inside](architecture.md) explains them, and [DESIGN.md](../DESIGN.md) how screens look. [CONTRIBUTING.md](../CONTRIBUTING.md) says how to send a change.
+[AGENTS.md](../AGENTS.md) has the rules every change keeps to, for people and for coding agents, and leads to those of each part. [How it works inside](architecture.md) explains them, and [DESIGN.md](../DESIGN.md) how screens look. [CONTRIBUTING.md](../CONTRIBUTING.md) says how to send a change.
 
 Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust), and its docs for the version we use come with the source of the `laravel-rust` crate.
 
