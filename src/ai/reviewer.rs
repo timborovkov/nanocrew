@@ -298,16 +298,7 @@ pub struct Action<'a> {
 /// Check an action. Returns why the owner has to look, or nothing if it may go ahead.
 ///
 /// Only a clear yes counts as one. A failure, a slow answer or an odd one all go to the owner.
-pub async fn review(
-    model: Option<&ChosenModel>,
-    nano: &Nano,
-    words: &OwnerWords,
-    action: &Action<'_>,
-) -> Option<String> {
-    let Some(model) = model else {
-        return Some("There's no model to check this yet. Choose one in Settings, under Approvals.".to_owned());
-    };
-
+pub async fn review(model: &ChosenModel, nano: &Nano, words: &OwnerWords, action: &Action<'_>) -> Option<String> {
     let prompt = match prompt(nano, words, action) {
         Ok(prompt) => prompt,
         Err(reason) => return Some(reason.to_owned()),

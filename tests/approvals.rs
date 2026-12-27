@@ -912,7 +912,7 @@ async fn a_busy_checking_model_gets_a_second_try(app: Application) -> laravel::R
 }
 
 #[laravel::test]
-async fn auto_asks_when_the_model_is_not_set_or_gone(app: Application) -> laravel::Result<()> {
+async fn the_nanos_own_model_checks_when_none_is_picked_or_it_is_gone(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
 
     for model in [None, Some("a-model-the-server-no-longer-has".to_owned())] {
@@ -921,19 +921,19 @@ async fn auto_asks_when_the_model_is_not_set_or_gone(app: Application) -> larave
             approval_model_name: model
         })
         .await?;
-        let _fake = ai::fake().script::<NanoAgent>([command("ls")]).prevent_stray_prompts();
+        let fake = ai::fake()
+            .script::<NanoAgent>([command("ls")])
+            .script::<NanoAgent>([Reply::text("Done.")])
+            .script::<Reviewer>([Reply::text(PASS)])
+            .prevent_stray_prompts();
 
         say(&nano, "Hi").await?;
 
-        assert_eq!(latest_run(&nano).await?.status, RunStatus::Waiting);
-        assert!(
-            chat(&nano).await?["cards"][0]["questions"][0]["reason"]
-                .to_string()
-                .contains("Choose one")
-        );
+        assert_eq!(latest_run(&nano).await?.status, RunStatus::Completed);
+        fake.assert_prompted::<Reviewer>(|prompt| prompt.text.contains("ls"));
     }
 
-    assert!(sandbox.commands().is_empty());
+    assert_eq!(sandbox.commands().len(), 2);
 
     Ok(())
 }

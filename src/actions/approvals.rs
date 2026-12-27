@@ -895,7 +895,7 @@ fn needs_owner(item: &Reviewed) -> bool {
 }
 
 async fn check(run: &Run, nano: &Nano, action: &Action<'_>, elsewhere: &[Elsewhere]) -> laravel::Result<Finding> {
-    let model = match ChosenModel::for_approvals(run).await {
+    let model = match ChosenModel::for_approvals(nano, run).await {
         Ok(model) => model,
         Err(error) => {
             let reason = RunFailure::reason(&error).to_owned();
@@ -913,7 +913,7 @@ async fn check(run: &Run, nano: &Nano, action: &Action<'_>, elsewhere: &[Elsewhe
         ..owner_words(run).await?
     };
 
-    Ok(match reviewer::review(model.as_ref(), nano, &words, action).await {
+    Ok(match reviewer::review(&model, nano, &words, action).await {
         Some(reason) => Finding::Asked(Some(reason)),
         None => Finding::Passed,
     })

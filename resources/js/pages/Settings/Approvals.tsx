@@ -53,11 +53,11 @@ export default function Approvals({
             <Setting
                 id="checking-model"
                 title="Checking model"
-                about="Checks actions on Auto, so you aren’t asked about each. Without one, you are."
+                about="Checks actions on Auto, so you aren’t asked about each. Unless you pick one, it’s the model the nano uses."
             >
                 <details className="mb-4 text-body-sm text-muted-foreground">
                     <summary className="w-fit cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-                        What’s sent to it, also if it’s from another provider
+                        What’s sent to it, also if you pick one from another provider
                     </summary>
                     <ul className="mt-2 list-disc space-y-1 pl-5">
                         <li>What you wrote.</li>
@@ -74,7 +74,7 @@ export default function Approvals({
                     url="/settings/approval-model"
                     connectionId={approvalModel.connection_id}
                     model={approvalModel.name}
-                    fallback="None"
+                    fallback="Same as the nano"
                     server={approvalModel.server}
                 />
             </Setting>
