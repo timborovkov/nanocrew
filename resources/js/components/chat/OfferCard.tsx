@@ -12,13 +12,12 @@ import { reveal } from '@/lib/reveal';
 import type { Service } from '@/lib/types';
 
 interface Props {
-    nanoId: number;
     offer: Offer;
     services: Service[];
 }
 
 /** An app the nano would like to use. Only its owner can connect it, on the page this leads to. */
-export default function OfferCard({ nanoId, offer, services }: Props) {
+export default function OfferCard({ offer, services }: Props) {
     const { app, address, managed } = offer;
     const connection = connectionTo(offer, services);
 
@@ -52,11 +51,7 @@ export default function OfferCard({ nanoId, offer, services }: Props) {
                 <>
                     <Button
                         nativeButton={false}
-                        render={
-                            <Link
-                                href={connectAddress(app, managed ? 'composio' : 'add', nanoId)}
-                            />
-                        }
+                        render={<Link href={connectAddress(app, managed ? 'composio' : 'add')} />}
                         aria-label={`Connect ${offer.name}`}
                     >
                         Connect
@@ -65,7 +60,7 @@ export default function OfferCard({ nanoId, offer, services }: Props) {
                         <Button
                             variant="secondary"
                             nativeButton={false}
-                            render={<Link href={connectAddress(app, 'add', nanoId)} />}
+                            render={<Link href={connectAddress(app, 'add')} />}
                         >
                             Connect directly
                         </Button>

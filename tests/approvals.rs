@@ -1551,6 +1551,9 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "start_coding" => json!({ "workplace": "Tea", "name": "Tea", "task": "Make tea." }),
             "continue_coding" => json!({ "workplace": "Tea", "session": 1, "message": "Make tea." }),
             "stop_coding" => json!({ "session": 1 }),
+            "list_code_workplaces" | "find_repositories" => json!({}),
+            "add_code_workplace" => json!({ "name": "Tea", "coding_agent": "codex", "repository": "ada/tea" }),
+            "change_code_workplace" | "delete_code_workplace" => json!({ "workplace": "Tea" }),
             other => panic!("say what to call {other} with, so it's checked here too"),
         };
         let sandbox = app.swap(Sandbox::fake_that_never_finishes());
@@ -1649,7 +1652,13 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
         // These always pause for their owner, so what comes after is a prompt of its own...
         let fake = if matches!(
             tool,
-            "request_takeover" | "request_login" | "place_call" | "answer_mail"
+            "request_takeover"
+                | "request_login"
+                | "place_call"
+                | "answer_mail"
+                | "add_code_workplace"
+                | "change_code_workplace"
+                | "delete_code_workplace"
         ) {
             ai::fake()
                 .script::<NanoAgent>([step])

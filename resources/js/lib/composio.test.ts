@@ -16,7 +16,7 @@ test('a link only has Composio searched for an app in our list', () => {
     const apps = [{ id: 'sentry', name: 'Sentry' } as App];
     const asked = (query: string) => askedOfComposio(apps, `/settings/connections${query}`);
 
-    expect(asked('?composio=sentry&nano=7')).toBe('Sentry');
+    expect(asked('?composio=sentry')).toBe('Sentry');
     expect(asked('?composio=composio')).toBe('');
     expect(asked('?composio=something+private')).toBe('');
     expect(asked('?add=sentry')).toBeNull();

@@ -680,7 +680,7 @@ const ANOTHER_PAGE: &str = "The browser isn't on the same page as when you asked
                             wasn't done. Read the page again before you ask again.";
 
 const ANOTHER_WORKPLACE: &str =
-    "That workplace changed or is gone since you asked, so Claude Code didn't start. Ask again if it still fits.";
+    "That workplace changed or is gone since you asked, so nothing was started. Ask again if it still fits.";
 
 const ASK_AGAIN: &str = "Your owner wants to be asked about this. Try it again.";
 
@@ -1206,7 +1206,7 @@ fn codes(tool: &str) -> bool {
     matches!(Declared::of(tool).reach, Reach::Codes(_))
 }
 
-/// Where each call would have Claude Code work now, by the call.
+/// Where each call would have a coding agent work now, by the call.
 async fn workplaces_of(
     nano: &Nano,
     person: Person,
@@ -1223,7 +1223,7 @@ async fn workplaces_of(
     Ok(workplaces)
 }
 
-/// Whether a card still says where Claude Code would work.
+/// Whether a card still says where a coding agent would work.
 fn is_same_workplace(now: &HashMap<String, AskedWorkplace>, shown: Option<&Reviewed>, call: &PendingApproval) -> bool {
     let shown = shown.and_then(|shown| shown.workplace.as_ref());
 
@@ -1332,7 +1332,7 @@ pub struct Question {
     pub nano: Option<NanoChange>,
     /// The login it signs in with. When it asks for one, only its site.
     pub login: Option<AskedLogin>,
-    /// Where it has Claude Code work.
+    /// Where it has a coding agent work.
     pub workplace: Option<AskedWorkplace>,
     /// The ones its owner has for a site it wants a login for, and that it may not use yet.
     pub other_logins: Vec<OtherLogin>,
