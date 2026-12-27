@@ -34,6 +34,11 @@ const TICK: &str = "start-due-backups";
 /// A Wednesday, at noon in UTC and at one in Copenhagen.
 const NOW: &str = "2026-12-30T12:00:00Z";
 
+/// What this version calls a backup from then.
+fn made_at(time: &str) -> String {
+    format!("nanocrew-{}-{time}.tar", env!("CARGO_PKG_VERSION"))
+}
+
 struct Install {
     folder: PathBuf,
     app: Application,
@@ -360,7 +365,7 @@ async fn old_automatic_ones_make_room_for_new_ones() -> laravel::Result<()> {
     let (install, user) = Install::new().await?;
     install.by_hand(&user).await?;
     let by_hand = install.files();
-    assert_eq!(by_hand, ["nanocrew-0.2.0-20261230-120000.tar"]);
+    assert_eq!(by_hand, [made_at("20261230-120000")]);
     install.app.command("backup --without-workspaces").await.assert_failed();
     install.app.travel(1.minutes());
     install
@@ -382,13 +387,7 @@ async fn old_automatic_ones_make_room_for_new_ones() -> laravel::Result<()> {
 
     let files = install.files();
     let automatic: Vec<_> = files.iter().filter(|file| !kept.contains(file)).collect();
-    assert_eq!(
-        automatic,
-        [
-            "nanocrew-0.2.0-20270102-120100.tar",
-            "nanocrew-0.2.0-20270103-120100.tar"
-        ]
-    );
+    assert_eq!(automatic, [&made_at("20270102-120100"), &made_at("20270103-120100")]);
     assert!(kept.iter().all(|file| files.contains(file)), "{files:?}");
 
     // Only real ones are listed, and the page knows which go by themselves...
@@ -433,7 +432,7 @@ async fn an_automatic_one_nobody_here_made_stays() -> laravel::Result<()> {
     fs::write(install.at("backups").join(first), &other)?;
     fs::copy(
         install.at("backups").join(first),
-        install.at("backups/nanocrew-0.2.0-20260101-000000.tar"),
+        install.at("backups/nanocrew-0.1.0-20260101-000000.tar"),
     )?;
 
     install.app.travel(24.hours());
@@ -611,7 +610,7 @@ async fn one_that_was_cut_off_is_made_again_once() -> laravel::Result<()> {
 
     cut_off(1).await?;
     install.tick().await?;
-    assert_eq!(install.files(), ["nanocrew-0.2.0-20261230-120000.tar"]);
+    assert_eq!(install.files(), [made_at("20261230-120000")]);
     let runs = install.runs().await?;
     assert_eq!(
         (runs.len(), runs[0].status, runs[0].attempts),
@@ -825,7 +824,7 @@ async fn a_download_takes_the_password() -> laravel::Result<()> {
     let confirmed = browser.cookie("confirmed_download").expect("a cookie");
     elsewhere.have("confirmed_download", confirmed);
     elsewhere.look(&url).await.assert_redirect_to(PAGE);
-    let other = format!("{PAGE}/nanocrew-0.2.0-20250101-000000.tar/download");
+    let other = format!("{PAGE}/nanocrew-0.1.0-20250101-000000.tar/download");
     browser.look(&other).await.assert_redirect_to(PAGE);
     browser
         .send("/settings/passkeys/challenge", &json!({}))

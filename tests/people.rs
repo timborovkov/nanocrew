@@ -160,7 +160,7 @@ async fn the_servers_own_model_is_for_whoever_set_it_up(app: Application) -> lar
         .json(json!({ "connection_id": null, "model": app::ai::chosen_model::server_model() }))
         .await
         .assert_status(422);
-    assert!(ChosenModel::for_approvals(&ben).await?.is_none());
+    assert!(ChosenModel::for_approvals(&nano, &ben).await.is_err());
 
     Ok(())
 }
@@ -229,8 +229,10 @@ async fn everyone_pays_with_their_own_key(_app: Application) -> laravel::Result<
         approval_model_name: Some("anns-checker".to_owned())
     })
     .await?;
-    assert!(ChosenModel::for_approvals(&ann).await?.is_some());
-    assert!(ChosenModel::for_approvals(&ben).await?.is_none());
+    for (person, model) in [(&ann, "anns-checker"), (&ben, "bens-choice")] {
+        let checks = ChosenModel::for_approvals(&nano, person).await?;
+        assert_eq!(checks.name().as_deref(), Some(model));
+    }
 
     Ok(())
 }
@@ -1281,21 +1283,24 @@ async fn each_person_chooses_who_checks_what_a_nano_does(app: Application) -> la
         .await?;
     }
 
-    // Only Ann has a model that checks...
+    // Only Ann picked a model that checks, and hers never does it for Ben...
+    let anns = key(&ann, "sk-ant-ann").await?;
     update!(ann {
-        approval_model_name: app::ai::chosen_model::server_model()
+        approval_connection_id: Some(anns.id),
+        approval_model_name: Some("anns-checker".to_owned())
     })
     .await?;
+    let checks = ChosenModel::for_approvals(&nano, &ben).await?;
+    assert_eq!(checks.name(), app::ai::chosen_model::server_model());
     let fake = ai::fake()
         .script::<NanoAgent>([command("whoami")])
-        .script::<NanoAgent>([Reply::text("Done.")])
-        .script::<Reviewer>([Reply::text(r#"{"decision":"pass","reason":"Fine."}"#)])
+        .script::<Reviewer>([Reply::text(r#"{"decision":"ask","reason":"Unsure."}"#)])
         .prevent_stray_prompts();
     say(&nano, &ben, "Who are you?").await?;
 
     assert_eq!(statuses(&nano).await?, [RunStatus::Waiting]);
     assert!(sandbox.commands().is_empty());
-    fake.assert_not_prompted::<Reviewer>();
+    fake.assert_prompted::<Reviewer>(|prompt| prompt.text.contains("whoami"));
     drop(fake);
 
     // Never ask is Ben's own choice too, whatever Ann chose...
