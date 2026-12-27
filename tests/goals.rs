@@ -1,15 +1,18 @@
 //! What a nano keeps at until it's done.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, goals, nanos, runs};
+use app::actions::{chats, goals, nano_choices, nanos, runs};
 use app::ai::NanoAgent;
 use app::models::{Goal, GoalStatus, ModelConnection, Nano, PushMessage, Run, RunStatus, SpaceMember, Trigger, User};
 use app::services::sandbox::Sandbox;
 use app::testing::{join, settle};
 use laravel::ai::{Agent, Reply};
 use laravel::db;
-use laravel::http::client;
-use laravel::model::create;
+use laravel::http::client::{self, FakeResponse, HttpFake, Request};
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
@@ -240,6 +243,204 @@ async fn a_failure_is_tried_again_later(app: Application) -> laravel::Result<()>
     let goal = latest().await?;
     assert_eq!(goal.status, GoalStatus::NeedsYou, "{goal:?}");
     assert_eq!(heard().await?.len(), 1);
+
+    Ok(())
+}
+
+async fn connect(user: &mut User, nano: &Nano) -> laravel::Result<()> {
+    let connection = async || {
+        ModelConnection::factory()
+            .for_(ModelConnection::user, &*user)
+            .create()
+            .await
+    };
+    let (main, backup) = (connection().await?, connection().await?);
+    nano_choices::set_model(nano, &*user, Some((main.id, "claude-a".to_owned()))).await?;
+
+    update!(user {
+        backup_connection_id: Some(backup.id),
+        backup_model_name: Some("claude-b".to_owned()),
+    })
+    .await
+}
+
+fn overloaded() -> FakeResponse {
+    client::response().status(529).body("overloaded")
+}
+
+fn checked(text: &str) -> FakeResponse {
+    client::response().json(json!({
+        "id": "m", "type": "message", "role": "assistant", "model": "claude-a", "stop_reason": "end_turn",
+        "content": [{ "type": "text", "text": text }],
+        "usage": { "input_tokens": 1, "output_tokens": 1 }
+    }))
+}
+
+/// A model that says it's done right away, and answers a check like this. `works` says which model does the
+/// work. Also which models were asked for a check.
+fn that_checks(
+    works: &'static str,
+    check: impl Fn(&str) -> FakeResponse + Send + Sync + 'static,
+) -> (HttpFake, Arc<Mutex<Vec<String>>>) {
+    let checks = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&checks);
+    let fake = client::fake().with("*", move |request: &Request| {
+        let request = request.json::<Value>().expect("json");
+        let model = request["model"].as_str().unwrap_or_default();
+
+        if request["system"].to_string().contains("You check whether work is done") {
+            seen.lock().expect("lock").push(model.to_owned());
+
+            return check(model);
+        }
+        if model != works {
+            return overloaded();
+        }
+
+        let messages = request["messages"].as_array().expect("messages");
+        let is_asked = messages
+            .last()
+            .is_some_and(|last| last.to_string().contains("tool_result"));
+        let (block, delta, stop) = if is_asked {
+            (
+                json!({ "type": "text", "text": "" }),
+                json!({ "type": "text_delta", "text": "Please look at it." }),
+                "end_turn",
+            )
+        } else {
+            (
+                json!({ "type": "tool_use", "id": "call_1", "name": "finish_goal", "input": {} }),
+                json!({ "type": "input_json_delta", "partial_json": "{\"proof\":\"It answers.\"}" }),
+                "tool_use",
+            )
+        };
+        let events = [
+            json!({ "type": "message_start", "message": {
+                "id": "m", "type": "message", "role": "assistant", "content": [],
+                "usage": { "input_tokens": 1, "output_tokens": 1 }
+            } }),
+            json!({ "type": "content_block_start", "index": 0, "content_block": block }),
+            json!({ "type": "content_block_delta", "index": 0, "delta": delta }),
+            json!({ "type": "content_block_stop", "index": 0 }),
+            json!({ "type": "message_delta", "delta": { "stop_reason": stop }, "usage": { "output_tokens": 1 } }),
+            json!({ "type": "message_stop" }),
+        ];
+        let body: String = events
+            .iter()
+            .map(|event| {
+                format!(
+                    "event: {}\ndata: {event}\n\n",
+                    event["type"].as_str().unwrap_or_default()
+                )
+            })
+            .collect();
+
+        client::response()
+            .header("content-type", "text/event-stream")
+            .body(body)
+    });
+
+    (fake, checks)
+}
+
+#[laravel::test]
+async fn a_check_that_nobody_can_do_now_waits(app: Application) -> laravel::Result<()> {
+    let (mut user, nano) = nano().await?;
+    app.swap(Sandbox::fake());
+    connect(&mut user, &nano).await?;
+    let (_model, checks) = that_checks("claude-a", |_| overloaded());
+
+    keep_at(&app, &user, &nano).await?;
+
+    // Both models got all their tries...
+    assert_eq!(checks.lock().expect("lock").len(), 8);
+    let goal = latest().await?;
+    assert_eq!(goal.status, GoalStatus::Active, "{goal:?}");
+    assert!(goal.wakes_at.is_some());
+
+    // It doesn't go on like that for good...
+    for _ in 0..2 {
+        assert_eq!(latest().await?.status, GoalStatus::Active);
+        app.travel(16.minutes());
+        go_on(&nano).await?;
+    }
+    assert_eq!(latest().await?.status, GoalStatus::NeedsYou);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_backup_checks_what_the_model_cannot(app: Application) -> laravel::Result<()> {
+    for works in ["claude-a", "claude-b"] {
+        let (mut user, nano) = nano().await?;
+        app.swap(Sandbox::fake());
+        connect(&mut user, &nano).await?;
+        let (_model, checks) = that_checks(works, |model| match model {
+            "claude-a" => overloaded(),
+            _ => checked("All there.\n\nVERDICT: done"),
+        });
+
+        keep_at(&app, &user, &nano).await?;
+
+        assert_eq!(latest().await?.status, GoalStatus::Done);
+        // A run that's on the backup already doesn't ask the other one again...
+        let failed = if works == "claude-a" { 4 } else { 0 };
+        let checks = checks.lock().expect("lock");
+        assert_eq!(checks.iter().filter(|model| *model == "claude-a").count(), failed);
+        assert_eq!(checks.len(), failed + 1);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_check_that_says_nothing_is_asked_again(app: Application) -> laravel::Result<()> {
+    for answers in [true, false] {
+        let (mut user, nano) = nano().await?;
+        app.swap(Sandbox::fake());
+        connect(&mut user, &nano).await?;
+        let asked = AtomicUsize::new(0);
+        let (_model, checks) = that_checks("claude-a", move |_| {
+            let is_first = asked.fetch_add(1, Ordering::Relaxed) == 0;
+
+            checked(if is_first || !answers { "" } else { "VERDICT: done" })
+        });
+
+        keep_at(&app, &user, &nano).await?;
+
+        let (status, times) = if answers {
+            (GoalStatus::Done, 2)
+        } else {
+            (GoalStatus::NeedsYou, 8)
+        };
+        assert_eq!(latest().await?.status, status);
+        assert_eq!(checks.lock().expect("lock").len(), times);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn its_owner_hears_of_a_model_that_never_says_anything(app: Application) -> laravel::Result<()> {
+    let (mut user, nano) = nano().await?;
+    app.swap(Sandbox::fake());
+    connect(&mut user, &nano).await?;
+    let _model = client::fake().with(
+        "*",
+        client::response().header("content-type", "text/event-stream").body(concat!(
+            "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"type\":\"message\",",
+            "\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n",
+            "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},",
+            "\"usage\":{\"output_tokens\":1}}\n\n",
+            "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+        )),
+    );
+
+    keep_at(&app, &user, &nano).await?;
+
+    let goal = latest().await?;
+    assert_eq!(goal.status, GoalStatus::NeedsYou, "{goal:?}");
+    assert!(goal.note.is_some_and(|note| note.contains("answered with nothing")));
 
     Ok(())
 }

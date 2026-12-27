@@ -605,6 +605,26 @@ pub async fn mark_cut_short(nano: &Nano) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Save what there is of a reply that broke off before the framework saved any of it.
+pub async fn save_cut_short(nano: &Nano, run: &Run, text: &str) -> laravel::Result<()> {
+    let message = Message::assistant(text);
+
+    db::table(MESSAGES)
+        .insert(values! {
+            conversation_id: nano.conversation_id.as_str(),
+            agent: "NanoAgent",
+            role: "assistant",
+            status: CUT_SHORT,
+            content: text,
+            payload: serde_json::to_string(&message)?,
+            meta: meta(run, run.trigger).to_string(),
+            created_at: laravel::now(),
+        })
+        .await?;
+
+    Ok(())
+}
+
 /// Messages with images the model still gets, newest first.
 async fn with_images(nano: &Nano, after: u64) -> laravel::Result<Vec<WithImages>> {
     let conversation_id = nano.conversation_id.as_str();

@@ -8,7 +8,7 @@ use laravel::stream::StreamExt;
 use serde::{Deserialize, Serialize};
 
 use crate::actions::{message_queue, shared_files};
-use crate::models::{Nano, Person, Run, SharedFile, Trigger, Upload};
+use crate::models::{Nano, Person, Recording, Run, SharedFile, Trigger, Upload};
 
 /// The disk that nothing on the web can reach, except through `serve`.
 const DISK: &str = "local";
@@ -23,6 +23,8 @@ const ORPHAN_AGE: Duration = Duration::from_hours(1);
 
 /// How much the files that people send one nano may take up together.
 const MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
+
+pub(super) const VIDEO: &str = "video/mp4";
 
 const BINARY: &str = "application/octet-stream";
 
@@ -152,7 +154,8 @@ pub async fn sweep() -> laravel::Result<()> {
         // In this order, because one that waits for an answer can become an upload in between...
         let wanted = queued.contains(&path)
             || SharedFile::query().filter(SharedFile::path.eq(&path)).exists().await?
-            || Upload::query().filter(Upload::path.eq(&path)).exists().await?;
+            || Upload::query().filter(Upload::path.eq(&path)).exists().await?
+            || Recording::query().filter(Recording::path.eq(&path)).exists().await?;
 
         if !wanted
             && disk
@@ -224,11 +227,15 @@ async fn save(folder: &str, name: &str, media_type: Option<&str>, bytes: Vec<u8>
 /// Remove files whose message couldn't be saved.
 pub async fn discard(kept: &[Kept]) {
     for file in kept {
-        let removed = async { disk()?.delete(&file.path).await };
+        remove(&file.path).await;
+    }
+}
 
-        if let Err(error) = removed.await {
-            laravel::report(error);
-        }
+pub(super) async fn remove(path: &str) {
+    let removed = async { disk()?.delete(path).await };
+
+    if let Err(error) = removed.await {
+        laravel::report(error);
     }
 }
 
@@ -285,11 +292,20 @@ pub async fn read(file: &Stored) -> laravel::Result<Vec<u8>> {
     Ok(disk()?.get_with_limit(&file.path, file.size).await?.to_vec())
 }
 
+pub(super) async fn read_video(path: &str, size: u64) -> laravel::Result<Vec<u8>> {
+    Ok(disk()?.get_with_limit(path, size).await?.to_vec())
+}
+
 /// Whether two files on disk of this size have the same in them.
 pub(super) async fn is_same(one: &str, other: &str, size: u64) -> laravel::Result<bool> {
     let disk = disk()?;
 
     Ok(disk.get_with_limit(one, size).await? == disk.get_with_limit(other, size).await?)
+}
+
+/// Play a video that we made ourselves. Browsers ask for one in parts, which the response does.
+pub(super) fn play(path: &str, name: &str) -> laravel::Result<FileResponse> {
+    Ok(disk()?.response(path)?.content_type(VIDEO).name(name))
 }
 
 /// Send a file to its owner. Only plain images open in the browser. The rest are downloaded, so a
