@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::actions::{awaited_commands, github_access, steering};
 use crate::ai::NanoAgent;
-use crate::services::sandbox::{CommandOutput, Sandbox};
+use crate::services::sandbox::{CommandOutput, Sandbox, With};
 
 /// How long one look at a command may wait for it to end.
 const DEFAULT_WAIT: u64 = 60;
@@ -33,18 +33,30 @@ pub(crate) async fn run_command(
     /// something that never ends by itself, such as a server.
     #[validate(minimum = 1, maximum = 600)]
     wait: Option<u64>,
+    /// Whether its windows should show on your desktop, such as those of an app you work on. Use a short wait then,
+    /// and look with see_desktop. Without it, a program finds no screen. What's built on Chromium or Electron needs
+    /// --no-sandbox and --disable-dev-shm-usage here.
+    on_desktop: Option<bool>,
 ) -> laravel::Result<Value> {
     agent.check(&call, "run_command", json!({})).await?;
+
+    let on_desktop = match on_desktop {
+        Some(true) => Some(agent.desk()?),
+        _ => None,
+    };
 
     let wait = wait.map(Duration::from_secs);
     let token = github_token(agent).await?;
     let result = sandbox
-        .run_signed_in(
+        .run_with(
             &agent.nano.sandbox,
             &command,
             agent.gate.run_id(),
             wait,
-            token.as_deref(),
+            With {
+                github: token.as_deref(),
+                on_desktop,
+            },
         )
         .await;
 

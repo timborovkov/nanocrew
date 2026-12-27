@@ -74,6 +74,8 @@ const TOOLS: Record<string, string> = {
     see_desktop: 'Look at its desktop',
     use_desktop: 'Use its desktop',
     take_screenshot: 'Take screenshots',
+    record_screen: 'Record videos of its screens',
+    show_video: 'Show you a video',
     request_takeover: 'Ask you to use its browser',
     remember: 'Save to memory',
     correct_memory: 'Correct its memory',
@@ -234,7 +236,7 @@ export function offered(offer: Offer, services: Service[]): { name: string; scop
 
         return {
             name: `sign in on ${name}`,
-            scope: `Every nano that may use this login signs in on ${name} without asking. You can undo this in Settings, under Apps > Keychain.`,
+            scope: `Every nano that may use this login signs in on ${name} without asking. You can undo this in Settings, under Keychain.`,
         };
     }
 
@@ -259,7 +261,11 @@ export function question(asked: Question[], services: Service[] = []): string {
     const count = asked.length;
 
     if (asked.every(({ tool }) => tool === 'run_command')) {
-        return count === 1 ? 'Run this command?' : `Run these ${count} commands?`;
+        const where = asked.every((one) => one.arguments.on_desktop === true)
+            ? ' on its desktop'
+            : '';
+
+        return count === 1 ? `Run this command${where}?` : `Run these ${count} commands${where}?`;
     }
 
     if (asked.every(({ tool }) => MEMORY.has(tool))) {

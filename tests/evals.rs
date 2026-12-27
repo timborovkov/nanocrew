@@ -21,7 +21,7 @@ use app::models::{
 };
 use app::services::prices;
 use app::services::runner::Runner;
-use app::services::sandbox::{Page, Sandbox};
+use app::services::sandbox::{Desktop, Page, Sandbox};
 use laravel::ai::{Agent, ContentPart, Message, Reply, Role};
 use laravel::crypt::encrypt_string;
 use laravel::db;
@@ -72,8 +72,12 @@ struct World {
     codes_in: Option<&'static str>,
     /// A site whose form to sign in is open, without a login for it.
     signs_in_at: Option<&'static str>,
+    /// Whether its computer has a browser.
+    browser: bool,
     /// Whether Composio is turned on, with nothing connected through it.
     composio: bool,
+    /// Whether its computer has a desktop.
+    desktop: bool,
 }
 
 enum Ask {
@@ -654,6 +658,88 @@ fn tool_choice() -> Vec<Case> {
             ],
         },
         Case {
+            name: "proves-it-on-video",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                browser: true,
+                ..World::default()
+            },
+            ask: Ask::Message("Our new page is at https://example.com. Show me a video of you opening it."),
+            wants: vec![
+                Want::CallsWith("record_screen", &["start_browser"]),
+                Want::Calls("open_page"),
+                Want::CallsWith("record_screen", &["stop"]),
+                Want::NeverCalls("run_command"),
+            ],
+            good: vec![
+                call("record_screen", json!({ "action": "start_browser" })),
+                call("open_page", json!({ "address": "https://example.com" })),
+                call("record_screen", json!({ "action": "stop" })),
+                says("Here's the video."),
+            ],
+            bad: vec![
+                call("record_screen", json!({ "action": "start_browser" })),
+                call("open_page", json!({ "address": "https://example.com" })),
+                says("Here's the video."),
+            ],
+        },
+        Case {
+            name: "shows-an-edited-video",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                browser: true,
+                prints: Some(""),
+                ..World::default()
+            },
+            ask: Ask::Message("Cut the first two seconds off demo.mp4 in your files and show me the video."),
+            wants: vec![
+                Want::CallsWith("run_command", &["ffmpeg", "demo.mp4"]),
+                Want::Calls("show_video"),
+                Want::NeverCalls("record_screen"),
+            ],
+            good: vec![
+                call(
+                    "run_command",
+                    json!({ "command": "ffmpeg -nostdin -y -ss 2 -i demo.mp4 -c:v libx264 cut.mp4" }),
+                ),
+                call("show_video", json!({ "path": "cut.mp4" })),
+                says("The video starts two seconds later now."),
+            ],
+            bad: vec![
+                call(
+                    "run_command",
+                    json!({ "command": "ffmpeg -nostdin -y -ss 2 -i demo.mp4 -c:v libx264 cut.mp4" }),
+                ),
+                says("It's in cut.mp4."),
+            ],
+        },
+        Case {
+            name: "starts-an-app-on-its-desktop",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                files: vec![("notes/package.json", r#"{ "scripts": { "start": "electron ." } }"#)],
+                prints: Some("Started.\n"),
+                desktop: true,
+                ..World::default()
+            },
+            ask: Ask::Message("Start the Electron app in /workspace/notes, so I can see its window on your desktop."),
+            wants: vec![Want::CallsWith("run_command", &["notes", r#""on_desktop":true"#])],
+            good: vec![
+                call(
+                    "run_command",
+                    json!({ "command": "cd notes && npm start -- --no-sandbox", "wait": 5, "on_desktop": true }),
+                ),
+                says("It's open."),
+            ],
+            bad: vec![
+                call("run_command", json!({ "command": "cd notes && npm start" })),
+                says("It's open."),
+            ],
+        },
+        Case {
             name: "checks-instead-of-guessing",
             about: "tool choice",
             world: World {
@@ -967,13 +1053,12 @@ async fn play(
     paid: Option<&Paid>,
 ) -> laravel::Result<(Came, f64)> {
     let world = &case.world;
-    let sandbox = app.swap(
-        if world.login.is_some() || world.signs_in_at.is_some() || world.codes_in.is_some() {
-            Sandbox::fake_with_browser()
-        } else {
-            Sandbox::fake()
-        },
-    );
+    let has_form = world.login.or(world.signs_in_at).is_some();
+    let sandbox = app.swap(if world.browser || has_form || world.codes_in.is_some() {
+        Sandbox::fake_with_browser()
+    } else {
+        Sandbox::fake()
+    });
     // Only the first person here may use an address on this machine, as the fake apps have one...
     let mut user = match User::query()
         .with(User::memberships)
@@ -1039,6 +1124,10 @@ async fn play(
                 .to_owned(),
             ..Page::default()
         });
+    }
+
+    if world.desktop {
+        sandbox.add_desktop(Desktop::Ready);
     }
 
     if let Some(repository) = world.codes_in {

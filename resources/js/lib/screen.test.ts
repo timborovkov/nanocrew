@@ -27,6 +27,12 @@ test('a screen is on the same server as the page, over the same kind of connecti
             'http://localhost:8000/nanos/7',
         ),
     ).toBe('ws://localhost:8000/nanos/7/screen?screen=browser&control=false&exposed=false');
+    expect(
+        screenAddress(
+            { nanoId: 7, screen: 'desktop', subagentId: 12, control: false },
+            'http://localhost:8000/nanos/7',
+        ),
+    ).toEndWith('?screen=desktop&control=false&exposed=false&subagent=12');
 });
 
 test('the page says why a screen went away', () => {

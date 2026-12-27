@@ -108,7 +108,7 @@ If a nano uses the desktop, its model's provider gets a picture of all of it eac
 
 Slides, games and other HTML from a nano run in a frame of their own, in the app and behind a shared link. So does an HTML file you open from a chat. They can't read your sign-in, use Nanocrew as you, or send data to any site. Pictures are saved with the artifact, so opening one asks no other site for them.
 
-Scripts, styles and fonts can load from a few well-known sites, the same ones as in Claude: cdnjs, jsDelivr, unpkg, Tailwind, jQuery, Plotly and Google Fonts. When an artifact uses one, that company sees the IP address of whoever opens it, but not the address of your Nanocrew. Whoever runs the install can turn this off in Settings, General, Privacy. Nanos then write everything into the artifact itself, and one that already uses a library says that something may be missing.
+Scripts, styles and fonts can load from a few well-known sites, the same ones as in Claude: cdnjs, jsDelivr, unpkg, Tailwind, jQuery, Plotly and Google Fonts. When an artifact uses one, that company sees the IP address of whoever opens it, but not the address of your Nanocrew. Whoever runs the install can turn this off in Settings, under Privacy. Nanos then write everything into the artifact itself, and one that already uses a library says that something may be missing.
 
 A link in one opens only after you've seen where it goes. Still, don't type a password into one. One limit: a script written to get around this can still send out a little over WebRTC, which browsers use for calls and have no rule against. Another could ask one of those sites for a file whose name says something, which only that site sees, or let a public count of downloads say a little.
 
@@ -123,7 +123,7 @@ A link in one opens only after you've seen where it goes. Still, don't type a pa
 ## What Nanocrew reports
 
 - [A usage report](telemetry.md#the-usage-report) goes to the people who make Nanocrew once a day, with counts and no names, content or addresses. `TELEMETRY=off` ends that.
-- If whoever runs the install set up [AI traces](telemetry.md#ai-traces), a service of theirs gets everything people and nanos write. Settings, General, Privacy says so to everyone.
+- If whoever runs the install set up [AI traces](telemetry.md#ai-traces), a service of theirs gets everything people and nanos write. Settings, under Privacy, says so to everyone.
 
 ## Keys and sign-ins
 

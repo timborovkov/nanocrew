@@ -1,6 +1,7 @@
 import { Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 
+import Setting from '@/components/settings/Setting';
 import ConfirmButton from '@/components/ConfirmButton';
 import Problem from '@/components/Problem';
 import { deviceName } from '@/lib/push';
@@ -32,13 +33,11 @@ export default function Devices({ devices, current, confirm }: Props) {
     }
 
     return (
-        <section aria-labelledby="devices">
-            <h2 id="devices" className="mb-1 text-heading3 font-medium">
-                Where you’re logged in
-            </h2>
-            <p className="mb-4 text-body text-muted-foreground">
-                If you don’t know one of these, log out everywhere else.
-            </p>
+        <Setting
+            id="devices"
+            title="Where you’re logged in"
+            about="If you don’t know one of these, log out everywhere else."
+        >
             <ul className="mb-4 divide-y rounded-xl border">
                 {devices.map((device) => (
                     <li key={device.id} className="p-3">
@@ -74,6 +73,6 @@ export default function Devices({ devices, current, confirm }: Props) {
                 .
             </ConfirmButton>
             <Problem text={failure} className="mt-2" />
-        </section>
+        </Setting>
     );
 }

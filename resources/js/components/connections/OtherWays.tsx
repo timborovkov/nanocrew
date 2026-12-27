@@ -23,9 +23,9 @@ export default function OtherWays({ search, found, onPick, onComposio }: Props) 
 
     return (
         <section aria-labelledby="other-ways" className="mt-10">
-            <h3 id="other-ways" className="mb-1 text-body-lg font-medium">
+            <h2 id="other-ways" className="mb-1 text-heading3 font-medium">
                 Can’t find your app?
-            </h3>
+            </h2>
             <p className="mb-3 text-body-sm text-muted-foreground">
                 There are other ways to connect it.
             </p>
@@ -82,7 +82,7 @@ function Way({ title, about, action, children }: WayProps) {
         <li className="p-4">
             <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:gap-6">
                 <div className="min-w-0 flex-1 wrap-anywhere">
-                    <h4 className="text-body font-medium">{title}</h4>
+                    <h3 className="text-body font-medium">{title}</h3>
                     <p className="text-body-sm text-muted-foreground">{about}</p>
                 </div>
                 {action}

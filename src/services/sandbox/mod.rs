@@ -19,6 +19,7 @@ mod lines;
 mod places;
 mod pointing;
 mod railway;
+mod recording;
 mod registry;
 mod remote;
 mod screen;
@@ -46,14 +47,15 @@ use tokio::time::{Instant, sleep, timeout};
 pub use bring::Bringing;
 pub use browser::{Act, BROWSER_MARK, Browser, Filling, OpenPage, Page, PageMark, Tab, Target, UNTRUSTED};
 pub use carrying::{Download, Downloads};
-pub use desktop::Desktop;
+pub use desktop::{Desk, Desktop};
 pub use docker::UNAVAILABLE;
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES, plain_path};
 pub use from_page::FromPage;
-pub use hands::{Action, Button, Chord, DESKTOP};
+pub use hands::{Action, Button, Chord, DESKTOP, SUBAGENTS_DESKTOP};
 pub use lines::LineInput;
 pub use places::{Build, Key};
-pub use pointing::{Gesture, Keys, Sight, Spot, View};
+pub use pointing::{Gesture, Keys, Sight, Spot, View, Window};
+pub use recording::Clip;
 pub use remote::quote;
 pub use screen::{Screen, ScreenOf};
 pub use signing_in::{Secret, SecretFilling};
@@ -103,6 +105,22 @@ pub struct Sandbox {
     blocked: Mutex<HashMap<String, Vec<String>>>,
     /// The computers whose browsers have downloads for us.
     downloaded: Mutex<HashSet<String>>,
+    /// What nanos record of their screens.
+    recordings: Mutex<HashMap<String, recording::Recording>>,
+    /// Locked while a recording starts or ends.
+    recorders: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// The subagents that may have a screen open, with their computer. Whatever cuts off all of these, such as a
+    /// restart, also stops the computers.
+    subagents_screens: Mutex<HashSet<(String, u64)>>,
+}
+
+/// What a command gets besides itself.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct With<'a> {
+    /// A token that signs `git` and `gh` in to GitHub.
+    pub github: Option<&'a str>,
+    /// Whose desktop its windows show on, if they should. It opens for that.
+    pub on_desktop: Option<Desk>,
 }
 
 /// How computers work in one place.
@@ -276,9 +294,10 @@ impl Mode {
         run_id: Option<u64>,
         wait: Option<Duration>,
         github: Option<&str>,
+        options: &[&str],
     ) -> laravel::Result<CommandOutput> {
         match self {
-            Self::Docker(docker) => docker.execute(name, command, run_id, wait, github).await,
+            Self::Docker(docker) => docker.execute(name, command, run_id, wait, github, options).await,
             Self::Fake(fake) => fake.run(command, github).await,
         }
     }
@@ -397,6 +416,9 @@ impl Sandbox {
             edits: Mutex::default(),
             blocked: Mutex::default(),
             downloaded: Mutex::default(),
+            recordings: Mutex::default(),
+            recorders: Mutex::default(),
+            subagents_screens: Mutex::default(),
         }
     }
 
@@ -413,22 +435,30 @@ impl Sandbox {
         run_id: Option<u64>,
         wait: Option<Duration>,
     ) -> laravel::Result<CommandOutput> {
-        self.run_signed_in(name, command, run_id, wait, None).await
+        self.run_with(name, command, run_id, wait, With::default()).await
     }
 
-    /// `run_for`, with a token that signs `git` and `gh` in to GitHub for this command alone.
-    pub async fn run_signed_in(
+    /// `run_for`, with more that's for this command alone.
+    pub async fn run_with(
         &self,
         name: &str,
         command: &str,
         run_id: Option<u64>,
         wait: Option<Duration>,
-        github: Option<&str>,
+        with: With<'_>,
     ) -> laravel::Result<CommandOutput> {
         // Before it starts, so whoever turns the computer on for something else knows...
         let running = Running::start(&self.running, name);
         let mode = self.turn_on(name).await?;
-        let mut done = mode.run(name, command, run_id, wait, github).await?;
+        let settings = match with.on_desktop {
+            Some(desk) => {
+                self.note_desktop(name, desk);
+                mode.open_desktop_for(name, desk).await?
+            }
+            None => Vec::new(),
+        };
+        let options = desktop::as_options(&settings);
+        let mut done = mode.run(name, command, run_id, wait, with.github, &options).await?;
 
         // Otherwise it looks as if the command had failed by itself...
         if done.exit_code != Some(0) && running.was_cut_off() {
@@ -810,7 +840,7 @@ impl Sandbox {
 
         let trial = async {
             self.start_recorded(&mode, place, &name, None, None).await?;
-            mode.run(&name, "echo ready", None, None, None).await
+            mode.run(&name, "echo ready", None, None, None, &[]).await
         };
         let tried = match timeout(TRIAL_LIMIT, trial).await {
             Ok(Ok(output)) if output.exit_code == Some(0) => Ok(()),
@@ -908,6 +938,11 @@ impl Sandbox {
     /// Leave something in the fake browser's folder for downloads.
     pub fn add_download(&self, name: &str, bytes: &[u8]) {
         self.with_fake(|fake| fake.add_download(name, bytes));
+    }
+
+    /// Which screen of a fake computer is being recorded.
+    pub fn recorded_screen(&self) -> Option<ScreenOf> {
+        self.with_fake(Fake::recording).flatten()
     }
 
     /// The token for GitHub that each command on a fake computer got.

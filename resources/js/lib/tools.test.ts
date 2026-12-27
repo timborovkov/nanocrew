@@ -53,6 +53,34 @@ describe('describeTool', () => {
         expect(describeTool(use('click_at', { ...at, x: 'left' })).picture?.points).toEqual([]);
     });
 
+    test('a recording says which screen it is of, and the video comes at the end', () => {
+        const record = (action: string, value?: unknown) =>
+            describeTool(use('record_screen', { action }, value));
+
+        expect(record('start_browser').title).toBe('Start recording its browser');
+        expect(record('start_desktop').title).toBe('Start recording its desktop');
+        expect(record('stop')).toMatchObject({ title: 'Stop recording' });
+        expect(record('stop', { video: 3, screen: 'desktop' })).toEqual({
+            title: 'Recording of its desktop',
+            video: 3,
+        });
+        expect(record('stop', { video: 3, ended_early: 'It got too long.' }).output).toBe(
+            'It ended before the nano stopped it.',
+        );
+        expect(record('copy', { file: 'videos/video-3.mp4' })).toEqual({
+            title: 'Copy a video to its files',
+            output: 'videos/video-3.mp4',
+        });
+    });
+
+    test('a video that a nano edited is there to watch', () => {
+        const show = (value?: unknown) =>
+            describeTool(use('show_video', { path: 'cut.mp4' }, value));
+
+        expect(show({ video: 5 })).toEqual({ title: 'Video', video: 5 });
+        expect(show().title).toBe('Show cut.mp4');
+    });
+
     test('what a nano does on its desktop says all that it types, presses or opens', () => {
         const at = { picture: 7, x: 10, y: 20, what: 'Save it' };
         const click = describeTool(use('use_desktop', { ...at, action: 'click', text: 'rm' }));
@@ -240,6 +268,8 @@ describe('describeTool', () => {
     test('shows how a command ended', () => {
         const ended = { exit_code: 2, output: 'oops\n', truncated: false };
 
+        const shown = { command: 'npm start', on_desktop: true };
+        expect(describeTool(use('run_command', shown, ended)).input).toContain('desktop');
         expect(describeTool(use('run_command', { command: 'ls' }, ended))).toMatchObject({
             title: 'ls',
             command: true,

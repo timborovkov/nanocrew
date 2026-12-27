@@ -208,6 +208,7 @@ Its owner signs in there, and types there while they have control. If a nano's o
 
 - it opens no port, because any user in the container can connect to one,
 - its screen gets a random number, because a nano's programs could take the first ones and wait there,
+- programs share no pictures with it in memory, because every user can read that,
 - everyone else's picture ends while someone has control, because codes and messages can be read while they're typed,
 - only our own pages can open the live screen, because a browser lets any site open a WebSocket.
 
@@ -226,12 +227,28 @@ A model that takes pictures can also look at the page and point at it (`ai/tools
 - A point only counts on the last picture the nano got in the same run. `services/sandbox/pointing.rs` checks the site, how far the page is scrolled and what lies at the point right before the click, because the page can change while its owner thinks about the card.
 - Clicks and drags are real ones from the mouse. Scrolling is done in the page, because the browser's own wheel always turns in the top left corner.
 
+### Videos
+
+A nano records one of its two screens with `record_screen` (`services/sandbox/recording.rs`).
+
+- There's one tool for both screens, and what it answers names the tools that act on the one it records. With one for each, a model has to guess which goes with what it's doing.
+- ffmpeg can record a screen, but not ours: it waits forever for one that shares no memory with programs, and [ours doesn't](#the-browser). So `record.py` reads the screen and hands ffmpeg the pictures. It also leaves out pauses, and draws the pointer on the desktop.
+- Each screen is recorded by its own user, in that user's home. A nano's commands can't start one, and can't reach the browser's.
+- The server only remembers which run records which screen. Whoever takes control or signs in ends every recording by asking the computer itself, because one goes on when the server restarts. They also wait for one that's just starting, which goes on when its run is stopped.
+- A nano's model never gets the video, so it's no content from outside.
+- To edit one, a nano copies it to its files with the same tool, and shows what came of it with `show_video`. How to edit is in the image (`docker/computer/videos.md`), so it takes no room in a chat until a nano needs it, and always fits the programs that are there. It isn't a starter skill, because nobody has one of those until they add it. A test runs all its commands.
+- HyperFrames comes without its own skill, which has agents send its makers notes about how they use it. The image's settings turn off its reports, its updates and the program it leaves running. It still asks Google for a font that a page doesn't name with `local`, so the guide always does.
+
 ### The desktop
 
 A nano uses it too, with `use_desktop`, if its model can see. Here it's the other way around: whatever a nano runs can see it all. So nobody signs in there, and it's kept apart from the browser.
 
 - Chromium hands every link and file it doesn't open itself to `xdg-open`. If that opened LibreOffice, a stranger's document would be open next to the nano's sign-ins.
 - The screen has a user, a size and settings of its own. Otherwise a program on it could end it, make it huge or pass it on.
+- A command only gets this screen when the nano says so (`on_desktop` in `run_command`). Otherwise a program that opens a window, or takes the mouse by mistake, would do that in front of whoever uses the desktop. Any command could find the screen by itself, so this isn't a wall, and it needs no yes of its own. A rule against the desktop counts for it too.
+- With each picture, a nano gets the windows as text (`windows.py`): their titles, where they are and which has the keyboard. Programs choose what's in a title and can keep the screen from answering, so it's as much from outside as the picture, and the picture comes without it if need be.
+- A subagent gets a screen of its own, because there's one pointer and one keyboard on each: two that share one would click into each other's work, and wait for whoever has control. It has a window manager and nothing else, takes about 30 MB, and up to four are open at once. It closes when the run ends, or programs nobody uses would fill the computer's memory.
+- On a second screen, the text editor and LibreOffice would find the copy that runs already and open their window there. So each of these screens has its own session bus and LibreOffice profile, and every program on it a mark (`NANOCREW_SUBAGENT`) by which it's ended.
 - A program can still end the connections to it, and chooses the pointer's shape and size. So the page connects again by itself, and the pointer is drawn into the picture.
 
 ### The terminal

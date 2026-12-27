@@ -5,10 +5,13 @@ use std::sync::{Arc, Mutex};
 use app::actions::nanos::open_conversation;
 use app::actions::{nano_choices, runs};
 use app::ai::RunFailure;
-use app::models::{ModelConnection, Nano, Provider, Run, RunStatus, Screenshot, Trigger, User};
-use app::services::sandbox::{Action, Button, Desktop, Sandbox};
+use app::models::{
+    ApprovalMode, ModelConnection, Nano, Provider, Recording, Run, RunStatus, Screenshot, Subagent, Trigger, User,
+};
+use app::services::sandbox::{Action, Button, DESKTOP, Desk, Desktop, Sandbox, ScreenOf};
 use app::testing::settle;
 use laravel::http::client::{self, Request};
+use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
@@ -268,6 +271,151 @@ async fn it_uses_its_desktop_by_what_it_sees(app: Application) -> laravel::Resul
         last.contains("isn't your last picture of the page") && last.contains("Say how far"),
         "{last}"
     );
+
+    Ok(())
+}
+
+#[laravel::test(app = with_list)]
+async fn a_model_that_sees_can_record_its_desktop(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(Provider::Anthropic, "claude-sees").await?;
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    sandbox.add_desktop(Desktop::Ready);
+    let (_http, asked) = model(|number, _| match number {
+        1 => calls(1, "record_screen", &json!({ "action": "start_desktop" })),
+        2 => calls(2, "record_screen", &json!({ "action": "stop" })),
+        _ => says("Done."),
+    });
+
+    runs::enqueue(&nano, &user, Trigger::Message, "Show me").await?;
+    settle(&nano).await?;
+
+    assert_eq!(
+        Recording::query().first_or_fail().await?.screen,
+        Some(ScreenOf::Desktop)
+    );
+    // The model gets no picture of it...
+    assert_eq!(asked.lock().expect("lock").iter().map(pictures).sum::<usize>(), 0);
+
+    Ok(())
+}
+
+#[laravel::test(app = with_list)]
+async fn it_starts_a_program_on_its_desktop(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(Provider::Anthropic, "claude-sees").await?;
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let command = json!({ "command": "npm start", "wait": 5, "on_desktop": true });
+    let (_http, asked) = model(move |number, _| match number {
+        1 | 2 => calls(number, "run_command", &command),
+        3 => calls(3, "see_desktop", &json!({})),
+        _ => says("Done."),
+    });
+
+    // Without a desktop, nothing runs at all...
+    runs::enqueue(&nano, &user, Trigger::Message, "Start the app").await?;
+    settle(&nano).await?;
+    assert!(sandbox.commands().is_empty());
+
+    sandbox.add_desktop(Desktop::Ready);
+    asked.lock().expect("lock").clear();
+    runs::enqueue(&nano, &user, Trigger::Message, "Try again").await?;
+    settle(&nano).await?;
+
+    assert_eq!(sandbox.commands()[..], ["npm start", "npm start"]);
+    assert!(sandbox.is_desktop_open(&nano.sandbox, Desk::Nano).await?);
+    let asked = asked.lock().expect("lock").clone();
+    let last = asked[3]["messages"].to_string();
+    assert!(last.contains("budget.xlsx") && last.contains("has_keyboard"), "{last}");
+
+    Ok(())
+}
+
+/// A task of a subagent that works for this person, which isn't started yet.
+async fn task_for_subagent(nano: &Nano, user: &User) -> laravel::Result<(Subagent, Run)> {
+    let conversation_id = laravel::str::uuid7().to_string();
+    open_conversation(&Nano {
+        conversation_id: conversation_id.clone(),
+        ..nano.clone()
+    })
+    .await?;
+    let subagent = create!(Subagent {
+        nano_id: nano.id,
+        user_id: user.id,
+        conversation_id: conversation_id,
+        name: "Tester",
+    })
+    .await?;
+    let run = create!(Run {
+        nano: nano,
+        user_id: user.id,
+        subagent_id: subagent.id,
+        trigger: Trigger::Subagent,
+        status: RunStatus::Queued,
+        prompt: "Try the app",
+        prompt_saved: false,
+        attempts: 0_u32,
+    })
+    .await?;
+
+    Ok((subagent, run))
+}
+
+#[laravel::test(app = with_list)]
+async fn a_subagent_uses_a_desktop_of_its_own_until_it_is_done(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(Provider::Anthropic, "claude-sees").await?;
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    sandbox.add_desktop(Desktop::Ready);
+    let (_http, asked) = model(|number, picture| match number {
+        1 => calls(1, "run_command", &json!({ "command": "npm start", "on_desktop": true })),
+        2 => calls(2, "see_desktop", &json!({})),
+        3 => calls(
+            3,
+            "use_desktop",
+            &json!({ "picture": picture, "action": "click", "x": 5, "y": 6, "what": "Press Save" }),
+        ),
+        _ => says("It works."),
+    });
+    let (subagent, run) = task_for_subagent(&nano, &user).await?;
+
+    runs::start(&nano).await?;
+    settle(&nano).await?;
+
+    assert_eq!(Run::find_or_fail(run.id).await?.status, RunStatus::Completed);
+    assert_eq!(sandbox.done_on_desktop().len(), 1);
+    {
+        let asked = asked.lock().expect("lock");
+        assert!(tools(&asked[0]).contains(&"use_desktop") && !tools(&asked[0]).contains(&"see_page"));
+        assert!(asked[0]["system"].to_string().contains("a desktop of your own"));
+        // It sees what it looked at...
+        assert_eq!(pictures(&asked[2]), 1);
+    }
+
+    // It's closed, and the nano's was never opened...
+    for desk in [Desk::Subagent(subagent.id), Desk::Nano] {
+        assert!(!sandbox.is_desktop_open(&nano.sandbox, desk).await?);
+    }
+    let own = Screenshot::query()
+        .filter(Screenshot::address.eq(DESKTOP))
+        .count()
+        .await?;
+    assert_eq!((own, Screenshot::query().count().await?), (0, 2));
+
+    Ok(())
+}
+
+#[laravel::test(app = with_list)]
+async fn a_subagent_gets_no_desktop_that_would_have_to_ask(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(Provider::Anthropic, "claude-sees").await?;
+    nano_choices::set_mode(&nano, &user, Some(ApprovalMode::Ask)).await?;
+    app.swap(Sandbox::fake_with_browser()).add_desktop(Desktop::Ready);
+    let (_http, asked) = model(|_, _| says("Done."));
+    task_for_subagent(&nano, &user).await?;
+
+    runs::start(&nano).await?;
+    settle(&nano).await?;
+
+    let asked = asked.lock().expect("lock");
+    assert!(!tools(&asked[0]).iter().any(|tool| tool.ends_with("_desktop")));
+    assert!(!asked[0]["system"].to_string().contains("a desktop of your own"));
 
     Ok(())
 }
