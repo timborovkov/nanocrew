@@ -9,7 +9,9 @@ Each release has a heading with its version, and what's below it goes into the r
 What you can do now:
 
 - **Teach a nano once.** Correct how it does something, and it writes that down as a skill or a memory for next time. After a longer chat it also looks back by itself, and says in a sentence what it learned.
-- **Hand it your code.** Sign in to Claude Code once, on a computer that's only yours, and your nanos can send it off to work in your GitHub repositories and tell you how it went. One GitHub token can sign in git and gh for all your nanos.
+- **Hand it your code.** Sign in once to Claude Code, Codex, Grok Build or Mistral Vibe, on a computer that's only yours, and your nanos can send it off to work in your GitHub repositories and tell you how it went. One GitHub token can sign in git and gh for all your nanos.
+- **Call and text with more phone companies.** Besides Twilio, your nanos can now make and take calls and text through Telnyx or 46elks, and you can use one for calls and another for texts.
+- **Keep everyone up to date.** Connect The Timeline, and nanos report there what they worked on, what was decided and what's still open.
 - **See it on video.** A nano records its browser or desktop to show that something works, or to make a demo, and cuts the video, adds captions and titles, and hands it to you in the chat.
 - **Let it sign in to websites.** Save a login in your keychain, or enter it when a nano asks in the chat. The nano signs in with its browser and never sees the password.
 - **Plan work together on the board.** Nanos add, change and move tasks and comment on them, and a nano that leads others can split a goal into tasks.
