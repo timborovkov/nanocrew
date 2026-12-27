@@ -1,10 +1,11 @@
 use app::actions::approvals::Gate;
+use app::actions::edited_calls::Edit;
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, keychain, payment_cards, runs};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, ApprovalRule, Effect, Nano, Payment, PaymentCard, PaymentStatus, Person, RuleKind, Run, RunStatus,
-    Trigger, User,
+    ApprovalMode, ApprovalRule, Effect, Nano, Payment, PaymentCard, PaymentStatus, Person, Question, RuleKind, Run,
+    RunStatus, Trigger, User,
 };
 use app::services::sandbox::{self, HIDDEN_CARD, Page, Sandbox, ScreenOf};
 use app::testing::{owner, settle};
@@ -670,6 +671,71 @@ async fn a_nano_without_a_card_has_no_way_to_pay(app: Application) -> laravel::R
     saved(&app, &user).await?;
     // Logins are another thing...
     assert!(keychain::usable(&nano, Person::from(&user)).await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn neither_a_changed_call_nor_an_option_is_a_yes_to_a_payment(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(ApprovalMode::Ask).await?;
+    let card = saved(&app, &user).await?;
+    paid_before(&user, None).await?;
+    sandbox.show_page(checkout());
+    let _fake = ai::fake()
+        .script::<NanoAgent>([pay(card.id)])
+        .script::<NanoAgent>([
+            Reply::call(
+                "ask_question",
+                json!({ "question": "Pay €23.90 for the tea?", "options": [{ "label": "Yes, pay" }, { "label": "No" }] }),
+            ),
+            Reply::text("Waiting."),
+        ])
+        .script::<NanoAgent>([Reply::text("Say yes on the card.")])
+        .prevent_stray_prompts();
+    say(&nano, "Buy the tea").await?;
+    let given = on_card(&nano).await?;
+
+    // Nothing in it can be changed, whoever sends that...
+    for field in ["amount", "purchase", "site", "card"] {
+        let edits = json!([{ "call": given["calls"][0], "field": field, "text": "€1.00" }]);
+        app.post(format!("/nanos/{}/approvals", nano.id))
+            .acting_as(&user)
+            .json(json!({
+                "message_id": given["message_id"], "calls": given["calls"], "approve": true, "edits": edits,
+            }))
+            .await
+            .assert_status(422);
+
+        let edit = Edit {
+            call: given["calls"][0].as_str().expect("an id").to_owned(),
+            field: field.to_owned(),
+            text: "€1.00".to_owned(),
+        };
+        let answered = runs::record_edited(
+            &nano,
+            Person::from(&user),
+            given["message_id"].as_u64().expect("a message"),
+            std::slice::from_ref(&edit.call),
+            runs::Answer::Payment,
+            std::slice::from_ref(&edit),
+        );
+        assert!(answered.await.is_err(), "{field}");
+    }
+
+    // An option says what the nano wants it to say...
+    say(&nano, "Is it waiting?").await?;
+    let question = Question::query().first_or_fail().await?;
+    app.post(format!("/questions/{}/answer", question.id))
+        .acting_as(&user)
+        .json(json!({ "option": 0 }))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+
+    assert_eq!(on_card(&nano).await?, given);
+    assert!(sandbox.typed_cards().is_empty());
+    assert_eq!(Payment::query().count().await?, 1);
 
     Ok(())
 }

@@ -387,8 +387,9 @@ pub struct AskedPayment {
     /// Where the page is, such as `https://shop.example`.
     pub site: String,
     pub title: String,
-    /// The lines of the page with an amount in them.
+    /// The last lines of the page with an amount in them, and how many there are before those.
     pub amounts: Vec<String>,
+    pub more_amounts: usize,
     /// Stands for the whole page.
     pub page: String,
 }

@@ -50,7 +50,7 @@ Save a payment card in Settings, under Keychain. Then ask a nano to buy somethin
 - Your yes is for that page as it was. If anything on it changed since, nothing is typed and the nano asks again.
 - The first time on a site, you also show that it's you, with your password or a passkey.
 - **The security code isn't saved.** You enter it when you say yes. It's used once and forgotten.
-- Some sites charge as soon as the card is entered, or keep it for the next time. After a payment, the nano asks before it does anything on that site for 30 days. It can't stop the site itself from charging again.
+- Some sites charge as soon as the card is entered, or keep it for the next time. After a payment, the nano asks before it clicks or types anything on that site for 30 days. It can't stop the site itself from charging again.
 - If something breaks off in the middle, the nano tells you that nobody knows whether it was paid, and doesn't try again by itself. Look at the site or your bank first.
 
 Many shops have the card fields in a frame from a payment company, and there a nano can't pay. The same goes for a number in several fields, for pages that change all the time, like one with a countdown, and for sites without https. It then asks you to pay in its browser yourself. A code from your bank or a CAPTCHA is always yours too.

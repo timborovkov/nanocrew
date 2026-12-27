@@ -3291,6 +3291,11 @@ pages = {
     '/parts': shop('method=post action=/paid', fields.replace('name=n', 'name=n maxlength=4')),
     '/fee': shop('method=post action=/paid', script="document.querySelector('[name=n]').oninput = () => { total.textContent = 'Total €99.00' }"),
     '/short': shop('method=post action=/paid', script="document.querySelector('[name=n]').oninput = (event) => { event.target.value = event.target.value.slice(0, 6) }"),
+    '/kroner': shop('method=post action=/paid', script="document.querySelector('[name=n]').oninput = () => { total.textContent = 'Total 2 299 kr' }").replace('Total €23.90</p>', 'Total 1 299 kr</p>'),
+    '/plain': shop('method=post action=/paid', script="document.querySelector('[name=n]').oninput = () => { total.textContent = 'Total 123.90' }").replace('Total €23.90</p>', 'Total 23.90</p>'),
+    '/focus': shop('method=post action=/paid', script="document.querySelector('[name=n]').onfocus = () => { total.textContent = 'Total €99.00' }"),
+    '/feeshows': shop('method=post action=/paid', script="document.querySelector('[name=n]').oninput = (event) => { if (event.target.value) total.textContent = 'Total €99.00 with ' + event.target.value }"),
+    '/turns': shop('onsubmit="event.preventDefault()"', script="document.querySelector('[name=c]').oninput = (event) => { setTimeout(() => { event.target.type = 'text' }) }"),
     '/stays': shop('onsubmit="event.preventDefault()"'),
     '/shows': shop('onsubmit="event.preventDefault(); total.textContent = this.n.value"'),
     '/inside': shop('onsubmit="event.preventDefault(); inside.contentDocument.body.textContent = this.n.value"') + '<iframe id=inside></iframe>',
@@ -3384,6 +3389,7 @@ async fn the_browser_pays_without_telling_the_number() -> laravel::Result<()> {
             "doesn't say that it's for a card's number",
         ),
         ("/parts", "Card number", None, "several fields"),
+        ("/focus", "Card number", None, "changed since your owner saw it"),
     ] {
         refused.push((path, pay(path, label, change).await?, why));
     }
@@ -3392,13 +3398,19 @@ async fn the_browser_pays_without_telling_the_number() -> laravel::Result<()> {
 
     for (path, why) in [
         ("/fee", "An amount on the page changed"),
+        ("/kroner", "An amount on the page changed"),
+        ("/plain", "An amount on the page changed"),
         ("/short", "didn't take what goes in it"),
     ] {
         let answer = pay(path, "Card number", None).await?;
         stopped.push((path, answer, why, sandbox.read_page(&name).await?));
     }
 
+    // It leaves a page with the number on it, also where nothing was pressed...
+    let fee_shows = pay("/feeshows", "Card number", None).await?;
+    let after_fee = sandbox.read_page(&name).await;
     let after_refused = sent().await?;
+    let turns = pay("/turns", "Card number", None).await?;
     let stays = pay("/stays", "Card number", None).await?;
     let left = sandbox.read_page(&name).await?;
     let shows = pay("/shows", "Card number", None).await?;
@@ -3446,7 +3458,12 @@ async fn the_browser_pays_without_telling_the_number() -> laravel::Result<()> {
     }
 
     assert_eq!(after_refused, "3 False");
+    assert!(matches!(fee_shows, Paid::Typed(_)));
     assert!(matches!(stays, Paid::Pressed(_)));
+    let Paid::Pressed(Some(turned)) = turns else {
+        panic!("a field that shows what's in it stopped it");
+    };
+    assert!(!turned.controls.contains("737"), "{}", turned.controls);
     assert!(
         !left.controls.contains("4242") && !left.controls.contains('•'),
         "{}",
@@ -3455,7 +3472,7 @@ async fn the_browser_pays_without_telling_the_number() -> laravel::Result<()> {
     assert!(matches!(shows, Paid::Pressed(None)));
     assert!(matches!(inside, Paid::Pressed(None)));
 
-    for left in [after_shows, after_inside] {
+    for left in [after_fee, after_shows, after_inside] {
         assert!(left.is_err_and(|error| error.to_string().contains("No page is open")));
     }
 

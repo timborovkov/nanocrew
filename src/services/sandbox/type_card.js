@@ -1,5 +1,5 @@
 // Called with the card, in `paying.rs`.
-async ({ origin: site, began, moved, parts, number, month, year, holder, code }) => {
+async ({ origin: site, began, seen, moved, parts, number, month, year, holder, code }) => {
     if (window !== window.top || location.origin !== site || performance.timeOrigin !== began)
         throw new Error(moved);
 
@@ -53,17 +53,28 @@ async ({ origin: site, began, moved, parts, number, month, year, holder, code })
         .filter((one) => one.hasAttribute('formmethod'))
         .forEach((one) => one.setAttribute('formmethod', 'post'));
 
-    // Every amount on the page, also those on buttons that have no text of their own...
+    // Whatever has a currency beside it or two decimals. `lines_with_amounts` goes by the same...
+    const digitsIn = "\\d(?:[\\d.,'’ \u00a0\u202f]*\\d)?";
+    const amount = new RegExp(
+        [
+            `(?:\\p{Sc}|(?<!\\p{L})(?:[A-Z]{3}|kr\\.?|Fr\\.?|Rs\\.?))\\s?${digitsIn}`,
+            `${digitsIn}\\s?(?:\\p{Sc}|(?:[A-Z]{3}|zł|kr|Kč|Ft|лв)(?!\\p{L}))`,
+            "\\d[\\d.,'’ \u00a0\u202f]*[.,]\\d{2}(?![.,]?\\d)",
+        ].join('|'),
+        'gu',
+    );
+    const amountsIn = (text) => JSON.stringify(text.match(amount) ?? []);
+    // Also those on buttons that have no text of their own...
     const amounts = () => {
         const pressed = [...document.querySelectorAll('input[type=submit], input[type=button]')];
-        const text = [document.body?.innerText ?? '', ...pressed.map((one) => one.value)].join(
-            '\n',
-        );
-        const amount =
-            /(?:\p{Sc}|\b[A-Z]{3}\b)\s?\d[\d.,'\u00a0\u202f]*|\d[\d.,'\u00a0\u202f]*\s?(?:\p{Sc}|\b[A-Z]{3}\b)/gu;
 
-        return JSON.stringify(text.match(amount) ?? []);
+        return amountsIn(
+            [document.body?.innerText ?? '', ...pressed.map((one) => one.value)].join('\n'),
+        );
     };
+
+    // Going to the fields may have changed one already...
+    if (amountsIn(document.body?.innerText ?? '') !== amountsIn(seen)) throw new Error(moved);
 
     const two = String(month).padStart(2, '0');
     const short = String(year).slice(-2);
@@ -154,7 +165,11 @@ async ({ origin: site, began, moved, parts, number, month, year, holder, code })
         if (amounts() !== before) refuse('typed amount');
         if (digits(field.number.value) !== number || !field.number.isConnected)
             refuse('typed too short');
-        if (field.number.type !== 'password') field.number.type = 'password';
+
+        // Some turn their fields back...
+        for (const one of [field.number, field.security_code].filter(Boolean)) {
+            if (one.type !== 'password') one.type = 'password';
+        }
     } catch (error) {
         for (const one of [field.number, field.security_code].filter(Boolean)) {
             setValue.call(one, '');

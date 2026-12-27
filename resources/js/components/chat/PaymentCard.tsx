@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { shortDate } from '@/lib/time';
 import { cardId } from '@/lib/jump';
 import { siteName } from '@/lib/keychain';
-import { endsWith, howItWent, said } from '@/lib/payments';
+import { endsWith, howItWent, leftOut, said } from '@/lib/payments';
 import type { AskedPayment } from '@/lib/payments';
 import { reveal } from '@/lib/reveal';
 import { ifOffline } from '@/lib/saves';
@@ -147,6 +147,8 @@ interface DetailsProps {
 }
 
 function Details({ payment, amount, purchase, nanoName }: DetailsProps) {
+    const more = leftOut(payment.more_amounts);
+
     return (
         <div className="space-y-3 py-1">
             <p>
@@ -166,6 +168,7 @@ function Details({ payment, amount, purchase, nanoName }: DetailsProps) {
                         <li key={`${at}-${line}`}>{reveal(line)}</li>
                     ))}
                 </ul>
+                {more && <p>{more}</p>}
                 <p>The button says “{reveal(payment.button)}”.</p>
             </div>
             <p>

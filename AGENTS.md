@@ -500,7 +500,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - What the page says and what the nano says about a payment are shown apart, and neither as proof.
 - A `Payment` is saved before anything is typed. One that's still `Began` once it's over is one nobody knows the end of. Never try one again by itself.
 - After a payment, whatever uses that site's page asks in every mode for 30 days, and any page does for the rest of the chain (`payments::paid`), because a site can keep a card.
-- The number can show on a page. So whatever comes from the browser goes through `services::sandbox::hiding`, pictures are refused while a number shows, and nobody else sees the screen while it's typed. A new way to read the browser needs the same.
+- The number can show on a page. So whatever comes from the browser goes through `services::sandbox::hiding`, pictures are refused while a number shows, nobody else sees the screen while it's typed, and the browser leaves a page that still shows it. A new way to read the browser needs the same.
 - A backup leaves cards out, because it also has the key to them. Anything new with a card's details goes into `backups::leave_out_cards`.
 - A refused form is kept in the session unless its field is in `dont_flash` (`src/app.rs`). A new field for a card goes there too.
 - Never build anything that takes a card's number from a chat.

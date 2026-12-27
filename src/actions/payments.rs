@@ -106,6 +106,8 @@ pub async fn ask(
         );
     }
 
+    let (amounts, more_amounts) = lines_with_amounts(page.text());
+
     Ok(Ok(AskedPayment {
         card: card.id,
         version: version(&card),
@@ -114,7 +116,8 @@ pub async fn ask(
         last_four: card.last_four,
         site,
         title: shorten(page.title()),
-        amounts: lines_with_amounts(page.text()),
+        amounts,
+        more_amounts,
         page: page.stands_for(),
     }))
 }
@@ -237,10 +240,16 @@ fn hundredths(number: &str) -> Option<u64> {
     whole.parse::<u64>().ok()?.checked_mul(100)?.checked_add(cents)
 }
 
-/// The lines of a page that have an amount with a currency. The last ones, because that's where a total is.
-fn lines_with_amounts(text: &str) -> Vec<String> {
+/// The lines of a page that have an amount: a number with a currency beside it, or with two decimals. The last
+/// ones, because that's where a total is, and how many there are before them. `type_card.js` goes by the same.
+fn lines_with_amounts(text: &str) -> (Vec<String>, usize) {
     static MONEY: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?:\p{Sc}|\b[A-Z]{3})\s?\d|\d\s?(?:\p{Sc}|[A-Z]{3}\b|zł|kr|Kč|Ft|лв)").expect("a pattern")
+        Regex::new(concat!(
+            r"(?:\p{Sc}|\b(?:[A-Z]{3}|kr\.?|Fr\.?|Rs\.?))\s?\d",
+            r"|\d\s?(?:\p{Sc}|(?:[A-Z]{3}|zł|kr|Kč|Ft|лв)\b)",
+            r"|\d[.,]\d{2}[.,]?(?:[^\d.,]|$)",
+        ))
+        .expect("a pattern")
     });
     let mut lines: Vec<_> = text
         .lines()
@@ -249,7 +258,9 @@ fn lines_with_amounts(text: &str) -> Vec<String> {
         .map(shorten)
         .collect();
 
-    lines.split_off(lines.len().saturating_sub(MAX_AMOUNTS))
+    let left_out = lines.len().saturating_sub(MAX_AMOUNTS);
+
+    (lines.split_off(left_out), left_out)
 }
 
 fn shorten(line: &str) -> String {
@@ -269,6 +280,7 @@ pub struct Asked {
     pub site: String,
     title: String,
     amounts: Vec<String>,
+    more_amounts: usize,
     /// What the button on the page says.
     button: String,
     /// Whether the page also asks for the security code, which its owner enters for this one payment.
@@ -313,6 +325,7 @@ pub async fn on_card(asked: &AskedPayment, nano: &Nano, person: Person, argument
         site: asked.site.clone(),
         title: asked.title.clone(),
         amounts: asked.amounts.clone(),
+        more_amounts: asked.more_amounts,
         button: button(arguments).1.to_owned(),
         wants_code: wants_code(arguments),
         confirm: if before.is_empty() {
@@ -558,8 +571,28 @@ mod tests {
     fn the_card_shows_the_lines_with_amounts() {
         let page = "Order 1234\nTea €4.00\nShipping\n4.90 EUR\nTotal €8.90\nCall 030 1234";
 
-        assert_eq!(lines_with_amounts(page), ["Tea €4.00", "4.90 EUR", "Total €8.90"]);
-        assert_eq!(lines_with_amounts(&"€1\n".repeat(50)).len(), MAX_AMOUNTS);
+        assert_eq!(lines_with_amounts(page).0, ["Tea €4.00", "4.90 EUR", "Total €8.90"]);
+
+        // Nothing is left out without a word...
+        let (shown, left_out) = lines_with_amounts(&"€1\n".repeat(50));
+        assert_eq!((shown.len(), left_out), (MAX_AMOUNTS, 38));
+
+        for line in [
+            "1 299 kr",
+            "kr 1299",
+            "49 zł",
+            "Total 23.90",
+            "Fr. 12",
+            "Rs. 500",
+            "23,90",
+            "It costs 23.90.",
+        ] {
+            assert_eq!(lines_with_amounts(line).0, [line]);
+        }
+
+        for line in ["Order 1234", "Call 030 1234", "On 12.04.2026", "3 krabs"] {
+            assert!(lines_with_amounts(line).0.is_empty(), "{line}");
+        }
     }
 
     #[test]

@@ -24,6 +24,8 @@ export interface AskedPayment {
     /** The rest is a stranger's: whoever made the page chose it. */
     title: string;
     amounts: string[];
+    /** How many lines with an amount came before those. */
+    more_amounts: number;
     /** What the button says that it presses. */
     button: string;
     /** Whether the page asks for the security code, which is never saved. */
@@ -56,6 +58,17 @@ export function whoMayPay(
     nanos: Pickable[],
 ): string {
     return whoMayUse({ ...card, asks: true }, nanos);
+}
+
+/** That there's more on the page than the card shows, if there is. */
+export function leftOut(lines: number): string | null {
+    if (lines === 0) {
+        return null;
+    }
+
+    return lines === 1
+        ? 'One more line with an amount is further up on the page.'
+        : `${lines} more lines with amounts are further up on the page.`;
 }
 
 /** How far an earlier payment got. Only the site knows whether the money is gone. */

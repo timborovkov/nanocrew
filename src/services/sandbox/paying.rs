@@ -147,33 +147,45 @@ impl Sandbox {
             Some(at) if at == typed => {
                 let error = answers[at].error();
 
-                return Ok(match stopped(error) {
+                let paid = match stopped(error) {
                     Some(why) => Paid::Typed(why),
                     // It never began...
-                    None if error.contains("nanocrew: ") => Paid::NotTyped(why_not(error).to_owned()),
+                    None if error.contains("nanocrew: ") => return not_typed(why_not(error)),
                     None => Paid::Unknown,
-                });
+                };
+                self.page_without_card(name).await;
+
+                return Ok(paid);
             }
-            Some(_) => return Ok(Paid::Unknown),
+            Some(_) => {
+                self.page_without_card(name).await;
+
+                return Ok(Paid::Unknown);
+            }
             None if answers.len() < steps.len() => return Ok(Paid::Unknown),
             None => {}
         }
 
-        let Ok(page) = self.read_page(name).await else {
-            return Ok(Paid::Pressed(None));
-        };
+        Ok(Paid::Pressed(self.page_without_card(name).await))
+    }
 
+    /// Read the page, unless it shows a card or can't say whether it does. Then the browser leaves it, because
+    /// everyone in the space can watch it and take pictures of it.
+    async fn page_without_card(&self, name: &str) -> Option<Page> {
+        let page = self.read_page(name).await.ok();
         let looked = self.browse(name, &self.looks_for_cards(name), &[]).await;
-        let shows_it = looked.map_or(true, |looked| looked.is_empty() || looked.iter().any(shows_card));
+        let is_shown = looked.map_or(true, |looked| looked.is_empty() || looked.iter().any(shows_card))
+            || page.as_ref().is_some_and(shows);
 
-        // Everyone in the space can watch this, and take pictures of it...
-        if shows(&page) || shows_it {
-            self.act(name, &[json!(["open", "about:blank"])]).await?;
-
-            return Ok(Paid::Pressed(None));
+        if !is_shown {
+            return page;
         }
 
-        Ok(Paid::Pressed(Some(page)))
+        if let Err(error) = self.act(name, &[json!(["open", "about:blank"])]).await {
+            laravel::report(error);
+        }
+
+        None
     }
 }
 
@@ -198,6 +210,7 @@ fn steps(checkout: &Checkout<'_>, card: &CardDetails, page: &OpenPage) -> Vec<Va
         "origin": checkout.site,
         // A number, as the page has it...
         "began": serde_json::from_str::<Value>(page.began()).unwrap_or_default(),
+        "seen": page.text(),
         "moved": MOVED,
         "parts": checkout.fields.iter().map(|field| field.part.word()).collect::<Vec<_>>(),
         "number": card.number,
