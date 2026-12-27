@@ -11,9 +11,9 @@ use app::actions::{
 };
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ApprovalRule, CallSetting, ChatId, CodingWorkplace, Effect, FromOthers, MailInbox, McpServer,
-    McpTool, MeetingService, MeetingSetting, Memory, ModelConnection, Nano, PageKind, Person, Provider, Routine,
-    RuleKind, Run, RunStatus, SavedLogin, Trigger, User, When,
+    ApprovalMode, ApprovalRule, CallSetting, ChatId, CodingWorkplace, Effect, FromOthers, HistoryService, MailInbox,
+    McpServer, McpTool, MeetingService, MeetingSetting, Memory, ModelConnection, Nano, PageKind, Person, Provider,
+    Routine, RuleKind, Run, RunStatus, SavedLogin, Trigger, User, When, WorkHistory,
 };
 use app::services::approvals::{Declared, Reach, tools};
 use app::services::sandbox::{Browser, Desktop, Sandbox};
@@ -1552,6 +1552,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "save_picture" | "fetch_page" => json!({ "address": site }),
             "web_search" => json!({ "query": "oats" }),
             "offer_app" => json!({ "app": "Notion" }),
+            "report_work" => json!({ "title": "Tea", "text": "We made tea." }),
             "make_list" => json!({ "name": "Tea", "fields": [{ "name": "What", "kind": "text" }] }),
             "change_list" => json!({ "id": 1, "name": "Tea" }),
             "list_lists" => json!({}),
@@ -1641,6 +1642,18 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
                 most_minutes: 10_u32,
                 most_a_day: 10_u32,
                 shared: true,
+            })
+            .await?;
+        }
+
+        if tool == "report_work" {
+            let server = McpServer::factory().for_(McpServer::user, &user).create().await?;
+            create!(WorkHistory {
+                user_id: user.id,
+                service: HistoryService::Timeline,
+                mcp_server_id: server.id,
+                reports: true,
+                about: "",
             })
             .await?;
         }

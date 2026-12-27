@@ -4,6 +4,8 @@ In Settings, under Apps, pick an app and sign in. Your nanos can then use it. Ch
 
 Your sign-in is yours. Nobody else can use it or see it, also not in a shared space. But everyone in the space reads what a nano writes there from what it found.
 
+The Timeline isn't among them, because your nanos also report there. It has a page of its own, [Work history](work-history.md).
+
 ## Composio, for most apps
 
 This is optional, and off until whoever runs the server turns it on. [Composio](https://composio.dev) is a company that has sign-ins for hundreds of apps, so nobody has to register one. It's the quickest way to connect most of them, so it's on top of the page. With it, Google, Slack, HubSpot and Asana also only take a click and a sign-in.

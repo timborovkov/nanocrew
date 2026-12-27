@@ -447,7 +447,7 @@ async fn waiting_reports(run: &Run) -> laravel::Result<HashSet<String>> {
 /// A report brings their words, so it gets their mark first. Any other run only hears that they ended.
 pub async fn take(run: &mut Run) -> laravel::Result<bool> {
     // These keep to their own task...
-    if run.prompt_saved || matches!(run.trigger, Trigger::Routine | Trigger::Learning) {
+    if run.prompt_saved || run.trigger == Trigger::Routine || run.trigger.looks_back() {
         return Ok(true);
     }
 

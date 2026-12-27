@@ -1038,7 +1038,7 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
     }
 
     let earlier = earlier.into_iter().filter(|other| other.created_at >= since);
-    let most = if run.trigger == Trigger::Learning {
+    let most = if run.trigger.looks_back() {
         LOOKED_BACK_AT
     } else {
         EARLIER_MESSAGES
