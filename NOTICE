@@ -60,8 +60,3 @@ How nanos look back at a chat to learn from it (src/actions/learning.rs), and pa
 what they are told about it, is adapted from Hermes Agent,
 https://github.com/NousResearch/hermes-agent. It was rewritten in Rust and changed.
 Hermes Agent comes with the MIT License above. Copyright (c) 2025 Nous Research.
-
-The estimate of tokens (`tokens` in src/ai/room.rs) and two cases in tests/evals.rs
-(`keeps-a-lasting-fact` and `leaves-out-a-password`) are adapted from Rakazo,
-https://github.com/elie222/rakazo. They were rewritten in Rust and changed. Rakazo
-comes under the Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0.
