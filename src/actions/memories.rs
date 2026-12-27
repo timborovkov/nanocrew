@@ -6,7 +6,7 @@ use crate::models::{Memory, Nano, Person, User};
 use crate::services::feed::{Audience, Feed, FeedEvent};
 
 /// How much one nano can keep, and how much a space's nanos can keep together.
-const MAX_CHARS: usize = 16_000;
+pub(super) const MAX_CHARS: usize = 16_000;
 
 /// How saving a memory went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +110,11 @@ pub async fn save(
                 return Ok(Saved::Done);
             }
 
+            // Whoever typed it wants it as it is, also if a nano had it before...
+            if author.nano_id.is_none() && !known.by_owner {
+                update!(known { settled: true }).await?;
+            }
+
             return Ok(Saved::Known);
         }
 
@@ -203,6 +208,7 @@ pub async fn correct(
             author_id: author.nano_id,
             by_owner: author.nano_id.is_none(),
             unchecked: author.unchecked,
+            settled: false,
         })
         .await?;
 
@@ -242,11 +248,11 @@ pub async fn fits_shared(nano: &Nano) -> laravel::Result<bool> {
     Ok(moved == 0 || moved + chars(&shared(nano.space_id).await?) <= MAX_CHARS)
 }
 
-fn chars(memories: &[Memory]) -> usize {
+pub(super) fn chars(memories: &[Memory]) -> usize {
     memories.iter().map(|memory| memory.text.chars().count()).sum()
 }
 
-async fn announce(space_id: u64, nano_id: Option<u64>) -> laravel::Result<()> {
+pub(super) async fn announce(space_id: u64, nano_id: Option<u64>) -> laravel::Result<()> {
     db::after_commit(async move || {
         let feed = laravel::resolve::<Feed>().await?;
 

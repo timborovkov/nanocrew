@@ -383,7 +383,8 @@ pub async fn is_awaited(run: &Run) -> laravel::Result<bool> {
 /// Who a run's work is for, if it isn't the nano's own: the first who asked, with the strictest mode
 /// of everyone the request passed through, when they asked and still now.
 ///
-/// A routine that a request led to is for whoever asked then, and so is all that its runs set off.
+/// A routine that a request led to is for whoever asked then, and so is all that its runs set off. The same goes for
+/// what someone clicked when such work asked them something.
 pub async fn on_behalf(run: &Run) -> laravel::Result<Option<OnBehalf>> {
     let mut found: Option<OnBehalf> = None;
     let mut next = run.exchange_id;
@@ -414,7 +415,7 @@ pub async fn on_behalf(run: &Run) -> laravel::Result<Option<OnBehalf>> {
         None if run.chain.is_empty() => None,
         None => Run::query()
             .filter(Run::chain.eq(run.chain.as_str()))
-            .filter(Run::trigger.eq(Trigger::Routine))
+            .filter(Run::on_behalf.is_not_null())
             .first()
             .await?
             .and_then(|run| run.on_behalf)

@@ -11,7 +11,7 @@ use crate::actions::sso::{self, Failed, NotJoined, Purpose, Shown};
 use crate::actions::{confirmations, devices};
 use crate::config::services::Registration;
 use crate::http::handlers::connection_sign_ins::is_at_home;
-use crate::http::handlers::{invites, nanos, passkeys, sessions};
+use crate::http::handlers::{approval_queue, invites, nanos, passkeys, sessions};
 use crate::models::{SsoSetting, User};
 use crate::services::oidc::{Callback, Identity};
 
@@ -105,7 +105,7 @@ pub async fn show(
 
             Ok(redirect!(passkeys::index))
         }
-        (Purpose::Confirm(id), Some(user)) if user.id == id => {
+        (purpose @ (Purpose::Confirm(id) | Purpose::ConfirmPayment(id)), Some(user)) if user.id == id => {
             let owner = match sso::owner(&setting, &identity).await? {
                 Ok(owner) => owner,
                 Err(failed) => return back_with(Some(&user), failed.to_string()),
@@ -117,8 +117,13 @@ pub async fn show(
 
             devices::prove(&session, &setting);
 
-            Ok(redirect!(passkeys::index)
-                .with_cookie(confirmations::give(&user, &session, confirmations::Purpose::Login).await?))
+            Ok(if purpose == Purpose::ConfirmPayment(id) {
+                redirect!(approval_queue::index)
+                    .with_cookie(confirmations::give(&user, &session, confirmations::Purpose::Pay).await?)
+            } else {
+                redirect!(passkeys::index)
+                    .with_cookie(confirmations::give(&user, &session, confirmations::Purpose::Login).await?)
+            })
         }
         // Someone logged in or out meanwhile...
         (_, Some(_)) => Ok(redirect!(nanos::index)),

@@ -1,4 +1,4 @@
-# Let your nanos sign in to websites
+# Let your nanos sign in and pay on websites
 
 A nano can sign in with its browser by itself, with a login you save for it. It never sees the password.
 
@@ -40,6 +40,31 @@ Many sites, X among them, look closely at logins from a new device or a server. 
 - A password only goes in a field that hides it. What's left in the field afterwards is deleted, and if the page repeats the password, the nano reads `[hidden]` instead.
 - **Known limit:** the site itself gets the password, as it does from you. If it shows it in some other form, for example as a picture or with other characters between, the nano could read it.
 - With [an older image](computers.md#if-you-have-an-older-image), commands could read what's typed in the browser, so nothing is typed there.
+
+## Let a nano pay
+
+Save a payment card in Settings, under Keychain. Then ask a nano to buy something. At the checkout, it asks you before it pays.
+
+- **You say yes to every payment**, in every mode and also when a routine or another nano wants it. There's no "Always allow". You answer in Nanocrew, never in a chat app.
+- The card in the chat shows the site, which payment card it is, what the nano says it buys, and the amounts it found on the page. **None of that is proof.** A dishonest page can say one thing and charge another, so only pay on sites you know.
+- Your yes is for that page as it was. If anything on it changed since, nothing is typed and the nano asks again.
+- The first time on a site, you also show that it's you, with your password or a passkey.
+- **The security code isn't saved.** You enter it when you say yes. It's used once and forgotten.
+- Some sites charge as soon as the card is entered, or keep it for the next time. After a payment, the nano asks before it clicks or types anything on that site for 30 days. It can't stop the site itself from charging again.
+- If something breaks off in the middle, the nano tells you that nobody knows whether it was paid, and doesn't try again by itself. Look at the site or your bank first.
+
+Many shops have the card fields in a frame from a payment company, and there a nano can't pay. The same goes for a number in several fields, for pages that change all the time, like one with a countdown, and for sites without https. It then asks you to pay in its browser yourself. A code from your bank or a CAPTCHA is always yours too.
+
+What it gets to know:
+
+- It sees the name you gave the card, the brand and the last four digits, never the number, the date or the security code.
+- Nanocrew hides the number while it types, and takes it out of what the nano reads afterwards. While it types, nobody else sees the screen and nothing is recorded.
+- **Known limit:** the site gets your card, as it does from you. If it shows the number later, for example in your account there, people in your space could see it on the live screen or on a video. If it shows it in another form, such as in a picture, in a frame from another site or in a file to download, the nano could read it.
+- Never write a card number in a chat. A nano won't use it there, and it goes to your model's provider.
+
+Cards aren't in [backups](backups.md), so enter them again after a restore. If you leave a space, your cards stay yours, and its nanos can't use them any more. To stop payments for every nano, block **Pay with your cards** in Settings, under Approvals.
+
+Use a card with a low limit, or a virtual one that you can turn off.
 
 ## Good to know
 

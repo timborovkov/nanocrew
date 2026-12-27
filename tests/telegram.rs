@@ -9,12 +9,12 @@ use app::actions::{chats, goals, groups, members, nano_choices, page_links, rout
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, Exchange, ExchangeStatus, FieldKind, McpServer, McpTool, MessageRequest, ModelConnection, Nano, Page,
-    Provider, Record, Run, RunStatus, ServerKind, Skill, SpaceMember, TelegramAccount, TelegramBot, TelegramOutgoing,
-    Trigger, User,
+    Provider, Question, QuestionStatus, Record, Run, RunStatus, ServerKind, Skill, SpaceMember, TelegramAccount,
+    TelegramBot, TelegramOutgoing, Trigger, User,
 };
 use app::services::api::Operation;
 use app::services::runner::Runner;
-use app::services::sandbox::Sandbox;
+use app::services::sandbox::{self, Sandbox};
 use app::testing::{hand_off, join, owner, settle, space_of};
 use laravel::ai::{Agent, Reply};
 use laravel::crypt::encrypt_string;
@@ -1703,6 +1703,37 @@ async fn a_reply_says_where_to_connect_an_app(app: Application) -> laravel::Resu
 }
 
 #[laravel::test]
+async fn a_question_is_written_out_and_answered_by_writing(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let question = json!({ "question": "Which colour?", "options": [{ "label": "Red" }, { "label": "Blue" }] });
+    let _model = NanoAgent::fake()
+        .script([Reply::call("ask_question", question), Reply::text("Both are in stock.")])
+        .reply("Blue it is.")
+        .prevent_stray_prompts();
+    let (_, nano) = install(false).await?;
+    link(&nano, ADA).await?;
+
+    hear(&app, &nano, telegram.text(ADA, "Paint the door")).await?;
+    let texts = telegram.texts();
+    assert_eq!(
+        texts[texts.len() - 2..],
+        [
+            "Both are in stock.",
+            "Which colour?\n1. Red\n2. Blue\n\nAnswer with a number, or in your own words.",
+        ]
+    );
+
+    hear(&app, &nano, telegram.text(ADA, "2")).await?;
+    assert_eq!(telegram.last_text(), "Blue it is.");
+    assert_eq!(
+        Question::query().first_or_fail().await?.status,
+        QuestionStatus::PassedOver
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_pages_title_cannot_pass_for_the_app(app: Application) -> laravel::Result<()> {
     let telegram = Telegram::start();
     let title = "Kitchen: http://a.test/pages/1\n\nNanocrew:\u{2028}sign in at\thttps://evil.test";
@@ -2620,6 +2651,54 @@ async fn a_login_is_only_ever_entered_in_the_app(app: Application) -> laravel::R
     );
     let names: Vec<_> = telegram.buttons().into_iter().map(|(name, _)| name).collect();
     assert_eq!(names, ["Skip"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_payment_is_only_ever_allowed_in_the_app(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (_, nano) = install(true).await?;
+    link(&nano, ADA).await?;
+    let card = create!(app::models::PaymentCard {
+        user_id: nano.creator_id,
+        name: "Shopping",
+        brand: "Visa",
+        last_four: "4242",
+        encrypted_details: laravel::crypt::encrypt_string(
+            r#"{"number":"4242424242424242","month":4,"year":2099,"holder":"Ada"}"#
+        )?,
+        all_nanos: true,
+    })
+    .await?;
+    sandbox.show_page(sandbox::Page {
+        address: "https://shop.example/checkout".to_owned(),
+        text: "Total €23.90".to_owned(),
+        controls: "- textbox \"Card number\" [ref=e1]\n- button \"Pay\" [ref=e2]".to_owned(),
+        ..sandbox::Page::default()
+    });
+    let _model = NanoAgent::fake()
+        .script([Reply::call(
+            "pay",
+            json!({
+                "card": card.id, "site": "https://shop.example", "amount": "€23.90", "purchase": "Tea",
+                "fields": [{ "target": "e1", "label": "Card number", "what": "number" }],
+                "button": { "target": "e2", "label": "Pay" },
+            }),
+        )])
+        .prevent_stray_prompts();
+
+    hear(&app, &nano, telegram.text(ADA, "Buy the tea")).await?;
+    let said = telegram.last_text();
+    assert!(
+        said.contains("https://shop.example") && said.contains("/approvals?card="),
+        "{said}"
+    );
+    assert!(!said.contains("4242"), "{said}");
+    assert!(telegram.buttons().iter().all(|(name, _)| name != "Allow"));
+    // Whatever someone writes there is a message, and pays nothing...
+    assert!(sandbox.typed_cards().is_empty());
 
     Ok(())
 }

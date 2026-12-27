@@ -50,7 +50,7 @@ pub enum Schedule {
 }
 
 /// How often a routine runs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum, ai::Schema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Enum, ai::Schema)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     /// Never by itself.
@@ -75,7 +75,7 @@ pub enum Kind {
 }
 
 /// A schedule as a form or a nano writes it down. All times are the owner's local time.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, ai::Schema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, ai::Schema)]
 pub struct When {
     pub kind: Kind,
     /// The minute of the hour, from 0 to 59.

@@ -324,6 +324,14 @@ async fn forget_choices(nanos: &[Nano], person: Person) -> laravel::Result<()> {
         ))
         .delete()
         .await?;
+    // The cards stay with whoever they belong to, like their logins...
+    db::table("nano_payment_card")
+        .filter(db::col("nano_id").is_in(ids.clone()))
+        .filter(db::raw!(
+            "payment_card_id IN (SELECT id FROM payment_cards WHERE user_id = {user_id})"
+        ))
+        .delete()
+        .await?;
     db::table("nano_skill")
         .filter(db::col("nano_id").is_in(ids))
         .filter(db::raw!(

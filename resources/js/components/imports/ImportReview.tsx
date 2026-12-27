@@ -76,7 +76,10 @@ export default function ImportReview({ source, files, preview, onDone, onStartOv
         <div className="space-y-6">
             <div className="space-y-1">
                 <h2 tabIndex={-1} ref={focus} className="text-heading3 font-medium outline-none">
-                    {count(bots.length, 'bot', 'bots')} found
+                    {source === 'nanocrew'
+                        ? count(bots.length, 'nano', 'nanos')
+                        : count(bots.length, 'bot', 'bots')}{' '}
+                    found
                 </h2>
                 <p className="text-body text-muted-foreground">
                     Each one you tick becomes a nano{spaces.length > 1 && ` in ${into.name}`}. Look

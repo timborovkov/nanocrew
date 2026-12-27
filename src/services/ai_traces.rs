@@ -312,6 +312,7 @@ fn purpose_name(purpose: Purpose) -> &'static str {
         Purpose::Work => "work",
         Purpose::Check => "check",
         Purpose::Summary => "summary",
+        Purpose::Tidy => "tidy",
         Purpose::Listen => "listen",
         Purpose::Speak => "speak",
         Purpose::Call => "call",

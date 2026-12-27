@@ -33,6 +33,7 @@ pub mod person;
 mod phone_call;
 pub mod pin;
 pub mod push_subscription;
+mod question;
 pub mod queued_message;
 pub mod recording;
 mod registered_app;
@@ -50,6 +51,7 @@ pub mod sso;
 pub mod subagent;
 pub mod task;
 pub mod telegram;
+mod tidying;
 pub mod timer;
 pub mod upload;
 pub mod usage_record;
@@ -68,6 +70,8 @@ pub use coding_computer::CodingComputer;
 pub use coding_session::CodingSession;
 pub use coding_workplace::{CodingWorkplace, CodingWorkplacePolicy};
 mod composio_setting;
+mod payment;
+mod payment_card;
 pub use chat_app::{ChatAccount, ChatApp, ChatCode, ChatKind, ChatOutgoing};
 pub use composio_setting::ComposioSetting;
 pub use computer::{Brought, Computer, ComputerPlace, Place};
@@ -92,18 +96,21 @@ pub use nano::{COLOR, Nano, NanoPicture, NanoPolicy, Notify, PICTURES};
 pub use nano_choice::{Effort, NanoChoice};
 pub use page::{Page, PageKind, PagePicture, PagePolicy, PageRevision};
 pub use passkey::{Passkey, PasskeyPolicy};
+pub use payment::{Payment, PaymentStatus};
+pub use payment_card::{PaymentCard, PaymentCardPolicy};
 pub use person::Person;
 pub use phone_call::{CallLink, CallSetting, CallStatus, Carrier, PhoneCall, PhoneCallPolicy};
 pub use pin::Pin;
 pub use push_subscription::{PushKey, PushMessage, PushSubscription, PushSubscriptionPolicy};
+pub use question::{Choice, Question, QuestionPolicy, QuestionStatus};
 pub use queued_message::{Pause, QueuedMessage, QueuedMessagePolicy};
 pub use recording::Recording;
 pub use registered_app::{RegisteredApp, RegisteredAppPolicy};
 pub use reply::Reply;
 pub use routine::{OnBehalf, Routine, RoutinePolicy};
 pub use run::{
-    AskedWorkplace, ChatId, Entry, Finding, ListChange, NanoChange, NanoPart, PartName, Reviewed, Run, RunStatus,
-    SkillBefore, Trigger, YesToList,
+    AskedPayment, AskedWorkplace, ChatId, Entry, Finding, ListChange, NanoChange, NanoPart, PartName, Reviewed, Run,
+    RunStatus, SkillBefore, Trigger, YesToList,
 };
 pub use saved_login::{SavedLogin, SavedLoginPolicy};
 pub use schedule::{BadSchedule, Kind, MIN_MINUTES, Schedule, When};
@@ -118,6 +125,7 @@ pub use task::{
     Byline, NanoName, Task, TaskChange, TaskComment, TaskCommentPolicy, TaskPart, TaskPolicy, TaskPriority, TaskStatus,
 };
 pub use telegram::{TelegramAccount, TelegramBot, TelegramCard, TelegramCode, TelegramOutgoing};
+pub use tidying::{Tidied, Tidying, TidyingPolicy, Untidied};
 pub use timer::{MAX_TIMERS, Timer, Timers, Whens};
 pub use upload::{SharedFile, Upload};
 pub use usage_record::{Purpose, UsageRecord};

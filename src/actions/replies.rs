@@ -246,6 +246,8 @@ pub struct Original {
     /// Its place in the conversation, once it's there.
     pub row: Option<u64>,
     text: String,
+    /// They clicked it, so a nano wrote it.
+    is_picked: bool,
     files: Vec<String>,
     /// Set for a message someone sent.
     run: Option<Run>,
@@ -372,6 +374,7 @@ impl Original {
             _ if self.by == Role::Assistant => "you".to_owned(),
             _ if !is_theirs => "someone else who uses you".to_owned(),
             _ if self.is_forwarded() => "someone else, and your owner forwarded it".to_owned(),
+            _ if self.is_picked => "a nano, as an option that your owner clicked".to_owned(),
             _ => "your owner".to_owned(),
         }
     }
@@ -390,7 +393,8 @@ impl Original {
 
         Ok(Sight {
             outside,
-            ..Sight::default()
+            // An option may say what a tool nobody looked at told the nano...
+            runs: self.run.iter().filter(|_| self.is_picked).map(|run| run.id).collect(),
         })
     }
 }
@@ -645,9 +649,10 @@ async fn of_group<'a>(
                 files: Vec::new(),
                 run: None,
                 writer: message.user_id.map(|id| (id, Some(writers.name(&message).to_owned()))),
-                speaker: message.author.map(|name| (message.nano_id, name)),
+                speaker: message.author.clone().map(|name| (message.nano_id, name)),
                 at: message.created_at,
-                text: message.text,
+                is_picked: message.picked.is_some(),
+                text: message.words().to_owned(),
             };
 
             (original.key.clone(), original)
@@ -719,7 +724,8 @@ async fn of_runs(nano: &Nano, run_ids: Vec<u64>) -> laravel::Result<Vec<Original
             key: key_of_run(run.id),
             by: Role::User,
             row: rows.get(&run.id).copied(),
-            text: run.prompt.clone(),
+            is_picked: run.picked.is_some(),
+            text: run.picked.clone().unwrap_or_else(|| run.prompt.clone()),
             files: files.remove(&run.id).unwrap_or_default(),
             writer: writers
                 .remove(&run.id)
@@ -779,6 +785,7 @@ async fn of_rows(nano: &Nano, parts: &HashMap<u64, Vec<usize>>) -> laravel::Resu
                     by: message.role,
                     row: Some(row.id),
                     text: text.clone(),
+                    is_picked: false,
                     files: Vec::new(),
                     run: None,
                     speaker: None,
@@ -848,6 +855,7 @@ mod tests {
             by: Role::Assistant,
             row: Some(4),
             text: text.to_owned(),
+            is_picked: false,
             files: Vec::new(),
             run: None,
             speaker: None,

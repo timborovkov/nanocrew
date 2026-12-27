@@ -1,6 +1,6 @@
 use super::{
     ApprovalRule, CallLink, ChatAccount, Exchange, Goal, MailAccount, McpServer, ModelConnection, PushSubscription,
-    QueuedMessage, Routine, Run, SpaceMember, Subagent, TelegramAccount, UsageRecord, User,
+    Question, QueuedMessage, Routine, Run, SpaceMember, Subagent, TelegramAccount, Tidying, UsageRecord, User,
 };
 
 /// Whose models, keys, connections, rules and timezone count, and whose yes.
@@ -63,6 +63,12 @@ impl From<&Exchange> for Person {
 }
 
 /// Whoever asked for it.
+impl From<&Question> for Person {
+    fn from(question: &Question) -> Self {
+        Self(question.user_id)
+    }
+}
+
 impl From<&Goal> for Person {
     fn from(goal: &Goal) -> Self {
         Self(goal.user_id)
@@ -72,6 +78,12 @@ impl From<&Goal> for Person {
 impl From<&Routine> for Person {
     fn from(routine: &Routine) -> Self {
         Self(routine.user_id)
+    }
+}
+
+impl From<&Tidying> for Person {
+    fn from(tidying: &Tidying) -> Self {
+        Self(tidying.user_id)
     }
 }
 

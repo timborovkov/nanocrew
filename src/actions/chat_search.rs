@@ -126,6 +126,8 @@ impl Found {
     }
 }
 
+const CLICKED: &str = "your owner, who clicked this option that you or another nano wrote";
+
 enum Chat<'a> {
     Own(&'a Nano),
     Group(u64),
@@ -137,7 +139,11 @@ struct Row {
     role: String,
     content: String,
     created_at: Timestamp,
+    /// What they typed, or the option they clicked, which a nano wrote.
     prompt: Option<String>,
+    clicked: bool,
+    /// Whether that option may repeat something from outside.
+    clicked_outside: bool,
     trigger: Option<Trigger>,
     forwarded: Option<bool>,
     user_id: Option<u64>,
@@ -176,13 +182,16 @@ impl<'a> Chat<'a> {
                 // What only started or went on with a run was said by nobody, and quiet runs told nobody...
                 let rows: Vec<Row> = db::query!(
                     "SELECT messages.id, messages.role, messages.content, messages.created_at,
-                        runs.prompt, runs.trigger, runs.forwarded,
+                        COALESCE(runs.picked, runs.prompt) AS prompt, runs.picked IS NOT NULL AS clicked,
+                        runs.picked IS NOT NULL AND (questions.id IS NULL OR questions.mark IS NOT NULL) AS clicked_outside,
+                        runs.trigger, runs.forwarded,
                         COALESCE(runs.user_id, json_extract(messages.meta, '$.user_id')) AS user_id, users.name
                     FROM agent_conversation_messages AS messages
                     LEFT JOIN runs ON runs.id = json_extract(messages.meta, '$.run_id')
+                    LEFT JOIN questions ON questions.id = runs.question_id
                     LEFT JOIN users ON users.id = COALESCE(runs.user_id, json_extract(messages.meta, '$.user_id'))
                     WHERE messages.conversation_id = {conversation_id}
-                        AND messages.id > {after} AND messages.id < {before} AND messages.content != ''
+                        AND messages.id > {after} AND messages.id < {before} AND (messages.content != '' OR runs.picked IS NOT NULL)
                         AND json_extract(messages.meta, '$.quiet') IS NULL
                         AND (messages.role = 'assistant' OR (messages.role = 'user' AND (
                             json_extract(messages.meta, '$.trigger') IS NULL
@@ -229,6 +238,7 @@ impl Row {
             from: match (is_nanos, is_theirs, is_forwarded) {
                 (true, true, _) => "you".to_owned(),
                 (true, false, _) => format!("you, when you worked for {name}"),
+                (false, true, false) if self.clicked => CLICKED.to_owned(),
                 (false, true, false) => "your owner".to_owned(),
                 (false, true, true) => "someone else, and your owner forwarded it".to_owned(),
                 (false, false, _) => format!("{name}, who isn't your owner"),
@@ -238,7 +248,10 @@ impl Row {
                 Source::Nano
             } else {
                 Source::Person {
-                    is_own: is_theirs && !is_forwarded && !self.trigger.is_some_and(Trigger::brings_outside),
+                    is_own: is_theirs
+                        && !is_forwarded
+                        && !self.clicked_outside
+                        && !self.trigger.is_some_and(Trigger::brings_outside),
                 }
             },
             // What the model got may have more around it...
@@ -258,13 +271,14 @@ fn of_group(message: GroupMessage, person: Person) -> Found {
 
     Found {
         id: message.id,
-        from: match (message.author, is_theirs) {
+        from: match (&message.author, is_theirs) {
             (Some(author), _) => format!("{author}, a nano"),
+            (None, true) if message.picked.is_some() => CLICKED.to_owned(),
             (None, true) => "your owner".to_owned(),
             (None, false) => "someone else in this group, who isn't your owner".to_owned(),
         },
         at: shown(message.created_at),
-        text: message.text,
+        text: message.words().to_owned(),
         source: Source::Group {
             is_clean: is_theirs && !is_marked,
         },

@@ -8,6 +8,7 @@ import {
     screenAddress,
     needsHands,
     wantsLogin,
+    wantsToPay,
     wantsTakeover,
 } from '@/lib/screen';
 import type { Question } from '@/lib/types';
@@ -89,4 +90,7 @@ test('a login is asked for in a form only when nothing else waits with it', () =
     expect(needsHands([asks('request_login'), asks('request_takeover')])).toBe(true);
     expect(needsHands([asks('request_login'), asks('run_command')])).toBe(false);
     expect(needsHands([])).toBe(false);
+    expect(wantsToPay([asks('pay')])).toBe(true);
+    expect(wantsToPay([asks('pay'), asks('run_command')])).toBe(false);
+    expect(wantsToPay([])).toBe(false);
 });

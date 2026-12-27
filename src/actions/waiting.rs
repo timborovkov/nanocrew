@@ -440,7 +440,7 @@ pub async fn elsewhere(nano: &Nano, run: &Run) -> laravel::Result<Vec<Elsewhere>
     Ok(calls)
 }
 
-/// Whether a nano waits for its owner to use its browser, or to give it a login for the page there.
+/// Whether a nano waits for its owner to use its browser, to give it a login for the page there, or to say yes to a payment.
 pub async fn has_takeover(nano: &Nano) -> laravel::Result<bool> {
     let steps = open(nano).await?;
     let mut asked = steps

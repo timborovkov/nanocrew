@@ -26,7 +26,7 @@ use super::tool_catalog::{Catalog, find_tools};
 use super::tools::coding::Coding;
 use super::tools::{
     apps, artifacts, browser, calls, chats, coding, commands, desktop, files, goals, history, keychain, lists, mails,
-    meetings, nanos, pages, recording, routines, seeing, skills, tasks, web,
+    meetings, nanos, pages, payments, questions, recording, routines, seeing, skills, tasks, web,
 };
 use crate::actions::approvals::Gate;
 use crate::actions::delegation::{plain, quoted};
@@ -187,6 +187,8 @@ pub struct NanoAgent {
     /// Whether HTML it makes may load libraries and fonts.
     loads_libraries: bool,
     has_logins: bool,
+    /// Whether someone keeps a payment card here that it may use.
+    has_cards: bool,
     /// Whether it can have a coding agent work, and where.
     coding: Coding,
     /// Whether it can go to meetings for whoever it works for.
@@ -209,6 +211,8 @@ pub struct NanoAgent {
     kind: SubagentKind,
     /// What it keeps at for whoever it works for. See `actions::goals`.
     pub(crate) goal: Option<Goal>,
+    /// Whether it can ask whoever it works for with options to click.
+    may_ask: bool,
     /// Whether it only looks back at the chat, to learn from it. See `actions::learning`.
     looks_back: bool,
     /// Whether there's a work history to report to, and whether it's here only for that. See `actions::work_history`.
@@ -241,6 +245,7 @@ impl NanoAgent {
             can_search: true,
             loads_libraries: true,
             has_logins: false,
+            has_cards: false,
             coding: Coding::NotHere,
             joins_meetings: false,
             has_heard: false,
@@ -251,6 +256,7 @@ impl NanoAgent {
             is_checker: false,
             kind: SubagentKind::General,
             goal: None,
+            may_ask: false,
             looks_back: false,
             has_history: false,
             only_reports: false,
@@ -270,6 +276,11 @@ impl NanoAgent {
     /// Tell it whether there are logins someone saved for it.
     pub fn with_logins(self, has_logins: bool) -> Self {
         Self { has_logins, ..self }
+    }
+
+    /// Tell it whether it may pay with a card someone keeps here.
+    pub fn with_cards(self, has_cards: bool) -> Self {
+        Self { has_cards, ..self }
     }
 
     /// Tell it where a coding agent can work for it.
@@ -340,12 +351,17 @@ impl NanoAgent {
         Self { goal, ..self }
     }
 
+    pub fn asking(self, may_ask: bool) -> Self {
+        Self { may_ask, ..self }
+    }
+
     /// One that looks at what this one did, with what this one may do without asking.
     pub(super) fn checker(&self, nano: Nano) -> Self {
         Self {
             is_checker: true,
             can_search: self.can_search,
             has_logins: false,
+            has_cards: false,
             // Nobody's ID, because it isn't one that anyone sees...
             ..Self::new(nano, self.gate.apart(), self.browser).as_subagent(Some(0))
         }
@@ -599,6 +615,11 @@ impl NanoAgent {
                 tools.push(keychain::sign_in::tool());
             }
 
+            if self.has_cards {
+                tools.push(payments::list_payment_cards::tool());
+                tools.push(payments::pay::tool());
+            }
+
             if self.can_see {
                 tools.push(seeing::see_page::tool());
                 tools.push(seeing::click_at::tool());
@@ -646,8 +667,15 @@ impl NanoAgent {
             }
         }
 
+        // What it keeps at has a question of its own, which also makes that wait...
+        let keeps_at_it = self.goal.as_ref().is_some_and(|goal| goal.status == GoalStatus::Active);
+
+        if self.may_ask && !keeps_at_it {
+            tools.push(questions::ask_question::tool());
+        }
+
         // Whether it's still under way is looked up when it uses one...
-        if self.goal.as_ref().is_some_and(|goal| goal.status == GoalStatus::Active) {
+        if keeps_at_it {
             tools.push(goals::finish_goal::tool());
             tools.push(goals::wait_for::tool());
             tools.push(goals::ask_owner::tool());
@@ -697,6 +725,12 @@ impl Agent for NanoAgent {
         } else {
             ""
         };
+        let cards = if self.has_cards {
+            " To pay for something they asked for, look with list_payment_cards and use pay. They're asked each time."
+        } else {
+            " You can't pay by yourself: your owner can do that with request_takeover, or add a card in Settings, under \
+             Keychain."
+        };
         let web = match self.browser {
             Browser::Ready => &format!(
                 "You also have a web browser, which is slower. Use it only to click or type, to sign in, for a page \
@@ -705,7 +739,7 @@ impl Agent for NanoAgent {
                  have, open the page it's typed on and use request_login: your owner enters it in a form in the chat, \
                  and you sign in with sign_in. For what only they can do there, such as a captcha, a code from their \
                  phone or email, or when signing in doesn't work, use request_takeover. Never try to get around a \
-                 captcha, or to see a password.\n\n{TOOLS_AND_SIGN_INS} {}",
+                 captcha, or to see a password.{cards} Never ask for a card number or use one from a chat.\n\n{TOOLS_AND_SIGN_INS} {}",
                 if self.connections.sign_in_to_github() {
                     GITHUB
                 } else {
