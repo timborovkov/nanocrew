@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-Nanocrew gives you AI teammates that do real work for you, on a computer or server of your own. It's free and open source.
+**AI teammates your company owns.** They finish work in the apps you use, on your own servers, with the AI you choose. Nanocrew is free and open source.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.webp"><img src="docs/images/chat-light.webp" alt="Mara asks what November cost. Ledger, one of three nanos in the list on the left, answers with a page that has a chart, and says in two points what went up." width="980"></picture>
 
@@ -16,6 +16,10 @@ Each teammate is a **nano**. You give it a job, and write to it as you would to 
 ## What nanos can do
 
 **They finish what you hand over.** Tell a nano what you need, and it comes back with the result, such as a report, a bug fixed or a customer answered. If it's something big, tell it to [keep at it](docs/using.md#chat). It then goes on by itself until a second look at the work says it's done.
+
+**They learn how your company works.** You, the people you share a space with and your nanos work from one board. Correct a nano, and it writes down how you want it done next time.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/tasks-dark.webp"><img src="docs/images/tasks-light.webp" alt="The board of Halden Coffee, with the columns To do, Doing, Review and Done. Each card says what to do and who does it, and some have a date." width="980"></picture>
 
 **They use the web like you do.** Watch a nano work in its browser, and take over whenever you like.
 
@@ -35,7 +39,7 @@ They also:
 - work on code in [your GitHub repositories](docs/computers.md#github-gitlab-and-other-tools), once their computers have internet access
 - hand coding to [Claude Code](docs/coding.md), on your own plan
 - [record and edit videos](docs/computers.md#videos), such as a demo of what they built
-- remember what matters, and learn from what you correct, by writing down for themselves how to do it next time
+- remember what matters, so you don't explain it twice
 - work by themselves, on a schedule or when another app calls
 - write documents and code, and make drawings, which open beside the chat
 - keep lists you work in, such as a small CRM or an expense tracker
@@ -44,10 +48,6 @@ They also:
 - [phone someone for you](docs/calls.md), such as a restaurant, after you said yes, once you connect Twilio
 - search the web without a key or an account, through [a search that comes with Nanocrew](docs/web-search.md)
 - reach you in Telegram, Slack, WhatsApp, Microsoft Teams, Lark, by SMS, [by email](docs/mail.md) or with a notification
-
-You, the people you share a space with and your nanos also have one board for what there is to do.
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/tasks-dark.webp"><img src="docs/images/tasks-light.webp" alt="The board of Halden Coffee, with the columns To do, Doing, Review and Done. Each card says what to do and who does it, and some have a date." width="980"></picture>
 
 **You decide how far they go on their own.** Let them get on with it, have a model check each step, or see it yourself first. New accounts start on Auto, where [the checking model](docs/security.md#when-nanos-ask-you) asks you when it isn't sure. You change that in Settings, under Approvals.
 
