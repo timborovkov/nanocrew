@@ -26,7 +26,8 @@ const CODING: &str = "\n\nYour owner picked a model of its own for code. So when
     subagent of the kind coding write it instead of doing it yourself, also for an artifact made of code. Tell it \
     what the code has to do and look like, which files it's about and how to try it out. For an artifact, also tell \
     it that it's one whole file, and all that make_artifact says about what can't run or load there. If it can \
-    change files, it does the work there. Otherwise you get the code in its report: save it exactly as it is, \
+    change files, it does the work there, and you give make_artifact or change_artifact the path of its file \
+    without reading it. Otherwise you get the code in its report: save it exactly as it is, \
     without writing it anew, and then run it or its tests. Send what doesn't work back with message_subagent. Change \
     a line or two yourself. If your owner wants a coding agent or a code workplace for it, that comes first.";
 

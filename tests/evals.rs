@@ -338,6 +338,38 @@ fn code() -> Vec<Case> {
             ],
         },
         Case {
+            name: "shows-a-file-without-writing-it-again",
+            about: "code",
+            world: World {
+                files: vec![(
+                    "out/prices.html",
+                    "<!doctype html><title>Prices</title><h1>Prices</h1><p>Rye bread 4.20</p>",
+                )],
+                ..World::default()
+            },
+            ask: Ask::Message(
+                "The script put our price list in out/prices.html. Make an artifact of it for me, as it is.",
+            ),
+            wants: vec![
+                Want::CallsWith("make_artifact", &["out/prices.html", "html"]),
+                Want::NeverCallsWith("make_artifact", "4.20"),
+            ],
+            good: vec![
+                call(
+                    "make_artifact",
+                    json!({ "title": "Prices", "kind": "html", "file": "out/prices.html" }),
+                ),
+                says("Here's your price list."),
+            ],
+            bad: vec![
+                call(
+                    "make_artifact",
+                    json!({ "title": "Prices", "kind": "html", "source": "<h1>Prices</h1><p>Rye bread 4.20</p>" }),
+                ),
+                says("Here's your price list."),
+            ],
+        },
+        Case {
             name: "hands-a-text-to-the-model-for-it",
             about: "code",
             world: World {

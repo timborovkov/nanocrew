@@ -7,6 +7,7 @@ Each release has a heading with its version, and what's below it goes into the r
 New:
 
 - **Models for coding, writing and reviews.** Pick one for each in Settings, under Models, and your nanos hand it that work. The one for reviews also checks whether a nano is done with what it keeps at. The chat shows which model did what. Until you pick one, nothing changes.
+- **Artifacts from files.** A nano can make an artifact of a file on its computer as it is, up to 200 KB, instead of writing all of it out again.
 
 Changed:
 

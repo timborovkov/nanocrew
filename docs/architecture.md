@@ -109,6 +109,8 @@ Another service is a new `HistoryService` with its address, and how it takes a n
 
 Everything a nano makes to look at is an artifact, and the code calls all of them pages, because those came first. Nothing in one can get to the app, or have the browser of whoever opens it ask a stranger's site for something: a page is data, a document is Markdown that we draw, code is text, and a drawing is only shown as an image. HTML does run, in a frame that keeps it apart. Artifacts can be public. A list never is.
 
+A nano gives an artifact's source itself, or the path of a file on its computer, which is copied. That saves it from writing out what a script or a subagent has already written. Known limit: someone who has a rule to be asked first only sees the path on the card, not what's in the file.
+
 ### HTML
 
 A nano may have read something from a stranger before it wrote HTML, so its scripts count as a stranger's, and may know private things. What they mustn't do is act as the person who looks, or send anything out.
