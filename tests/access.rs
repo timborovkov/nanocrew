@@ -9,10 +9,11 @@ use app::ai::nano_agent::NanoAgent;
 use app::models::{
     ApprovalRule, Block, CallStatus, Can, ChatAccount, ChatApp, ChatKind, Choice, CodingWorkplace, Effect, FieldKind,
     Goal, GroupMessage, IncomingMail, MailAccount, McpServer, Meeting, MeetingService, MeetingStatus, Memory,
-    ModelConnection, Nano, NanoPicture, Page, PagePicture, PageRevision, Passkey, Pause, PhoneCall, Platform, Provider,
-    PushSubscription, Question, QueuedMessage, Recording, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind,
-    Run, SavedLogin, Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent,
-    TaskChange, TaskPart, TaskStatus, TelegramAccount, Tidying, Trigger, Upload, User, WaitingMail,
+    ModelConnection, Nano, NanoPicture, Page, PagePicture, PageRevision, Passkey, Pause, PaymentCard, PhoneCall,
+    Platform, Provider, PushSubscription, Question, QueuedMessage, Recording, RecordsPart, RecordsView, RegisteredApp,
+    Routine, RuleKind, Run, SavedLogin, Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount,
+    SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus, TelegramAccount, Tidying, Trigger, Upload, User,
+    WaitingMail,
 };
 use app::services::calls::talk::Line;
 use app::services::sandbox::{Sandbox, ScreenOf};
@@ -88,6 +89,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /nanos/{nano}/uploads/{upload}", Members),
     ("POST /nanos/{nano}/approvals", Members),
     ("POST /nanos/{nano}/logins", Members),
+    ("POST /nanos/{nano}/payments", Members),
     ("POST /nanos/{nano}/stop", Members),
     ("POST /subagents/{subagent}/stop", TheirsInSight),
     ("POST /goals/{goal}/pause", Theirs),
@@ -201,6 +203,9 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /settings/keychain", SignedIn),
     ("PUT /settings/keychain/{saved_login}", Theirs),
     ("DELETE /settings/keychain/{saved_login}", Theirs),
+    ("POST /settings/payment-cards", SignedIn),
+    ("PUT /settings/payment-cards/{payment_card}", Theirs),
+    ("DELETE /settings/payment-cards/{payment_card}", Theirs),
     ("GET /settings/skills", SignedIn),
     ("POST /settings/skills", SignedIn),
     ("GET /settings/skills/new", SignedIn),
@@ -316,6 +321,10 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /settings/messaging/mails/{waiting_mail}", Theirs),
     ("DELETE /settings/messaging/mails/{waiting_mail}", Theirs),
     ("GET /settings/login", SignedIn),
+    ("POST /payments/confirm", SignedIn),
+    ("POST /payments/confirm/passkey", SignedIn),
+    ("POST /payments/confirm/passkey/challenge", SignedIn),
+    ("POST /payments/confirm/sso", SignedIn),
     ("POST /settings/login/confirm", SignedIn),
     ("POST /settings/login/confirm/passkey", SignedIn),
     ("POST /settings/login/confirm/passkey/challenge", SignedIn),
@@ -704,6 +713,17 @@ impl World {
             asks: true,
         })
         .await?;
+        let payment_card = create!(PaymentCard {
+            user_id: holder.id,
+            name: "Private card",
+            brand: "Visa",
+            last_four: "4242",
+            encrypted_details: laravel::crypt::encrypt_string(
+                r#"{"number":"4242424242424242","month":4,"year":2099,"holder":"Ada"}"#
+            )?,
+            all_nanos: true,
+        })
+        .await?;
         let workplace = create!(CodingWorkplace {
             user_id: holder.id,
             name: "Private workplace",
@@ -850,6 +870,7 @@ impl World {
                 ("{mcp_server}", server.id),
                 ("{skill}", skill.id),
                 ("{saved_login}", saved_login.id),
+                ("{payment_card}", payment_card.id),
                 ("{coding_workplace}", workplace.id),
                 ("{approval_rule}", rule.id),
                 ("{registered_app}", registered.id),
@@ -1071,6 +1092,7 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
                 "Private words",
                 "private client",
                 "Private username",
+                "Private card",
                 "Private workplace",
                 "private-site.test",
                 "sk-ant",
@@ -1087,6 +1109,7 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
         ("GET /settings/connections", "private client"),
         ("GET /settings/skills/{skill}", "Private steps"),
         ("GET /settings/keychain", "Private username"),
+        ("GET /settings/keychain", "Private card"),
         ("GET /settings/coding", "Private workplace"),
         ("GET /settings/models", "\"1234\""),
         ("GET /settings/general", "Private laptop"),

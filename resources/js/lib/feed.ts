@@ -330,6 +330,7 @@ const LIVE_PROPS = [
     'about',
     'takesReports',
     'logins',
+    'paymentCards',
     'coding',
     'signed_in',
     'workplaces',

@@ -12,12 +12,13 @@ use serde_json::{Value, json};
 use crate::actions::goals;
 use crate::actions::history;
 use crate::actions::list_changes::Fields;
+use crate::actions::payments::{Agreed, SecurityCodes};
 use crate::actions::skills::{self, Contents, read_name};
 use crate::actions::transcripts::{self, Transcript};
 use crate::actions::waiting::{self, Elsewhere, Moved};
 use crate::actions::{
     coding_sessions, connections, delegation, edited_calls, keychain, list_changes, managing, nano_choices, pages,
-    people, questions, spaces, tailnets, unread_tools, uploads, web_pages, web_search, workplaces,
+    payments, people, questions, spaces, tailnets, unread_tools, uploads, web_pages, web_search, workplaces,
 };
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, Checked, OwnerWords};
@@ -53,6 +54,8 @@ pub struct Gate {
     changes: Arc<Mutex<HashMap<String, NanoChange>>>,
     /// The calls in which its owner changed something before they said yes.
     edited: Arc<Mutex<HashSet<String>>>,
+    /// The payment its owner said yes to.
+    agreed: Arc<Mutex<HashMap<String, Agreed>>>,
     /// The connected tools the model was told about when the run started.
     told: Arc<OnceLock<Versions>>,
     /// Where its owner said yes to going. What a rule or the checking model let through doesn't count,
@@ -95,6 +98,7 @@ impl Gate {
             fields: Arc::default(),
             changes: Arc::default(),
             edited: Arc::default(),
+            agreed: Arc::default(),
             visited: Arc::default(),
             told: Arc::default(),
             run_id: None,
@@ -138,6 +142,7 @@ impl Gate {
         self.fields.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.changes.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.edited.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        self.agreed.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.refresh(nano).await?;
 
         Ok(())
@@ -238,6 +243,13 @@ impl Gate {
             Some(run_id) => unread_tools::tell(nano, run_id, &unread).await,
             None => Ok(()),
         }
+    }
+
+    /// What the owner said yes to paying, with that call. It can be had once.
+    pub fn agreed_to(&self, call: &str) -> Option<Agreed> {
+        let mut agreed = self.agreed.lock().unwrap_or_else(PoisonError::into_inner);
+
+        agreed.remove(call)
     }
 
     /// The fields of a list as they were on the card that a call is from. Nothing if nobody had to say yes.
@@ -453,6 +465,7 @@ async fn standing(nano: &Nano, person: Person, run_id: Option<u64>) -> laravel::
         Some(id) => Run::find(id).await?,
         None => None,
     };
+    let payments = payments::paid(&nano, run.as_ref()).await?;
 
     Ok(Standing {
         mode: mode(&nano, person, run.as_ref()).await?,
@@ -498,6 +511,7 @@ async fn standing(nano: &Nano, person: Person, run_id: Option<u64>) -> laravel::
             .into_iter()
             .map(|workplace| (workplace.name, workplace.asks))
             .collect(),
+        payments,
     })
 }
 
@@ -693,6 +707,10 @@ const EXPOSED: &str = "This computer isn't on, or has an older image where comma
     So nothing can be signed in with a saved login there. Open the page first. If it still doesn't work, ask your owner \
     to sign in themselves, with request_takeover.";
 
+const EXPOSED_CARD: &str = "This computer isn't on, or has an older image where commands can read what's typed in the \
+    browser. So nothing can be paid there. Open the page first. If it still doesn't work, ask your owner to pay \
+    themselves, with request_takeover.";
+
 const ASKED_TWICE: &str = "This also waits in another request. Each yes runs it once.";
 const CHANGED_MEANWHILE: &str =
     "This tool changed since you asked, so it wasn't used. Read its description again before you ask again.";
@@ -731,6 +749,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
     }
 
     let pending = transcript.pending_approvals();
+    let is_alone = pending.len() == 1;
     let writers = people::writers(&transcript.every_run()).await?;
     let elsewhere = waiting::elsewhere(nano, run).await?;
     let standing = gate.refresh(nano).await?;
@@ -769,6 +788,21 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
                 Some(EXPOSED.to_owned())
             }
             why_not => why_not,
+        };
+        let (payment, why_not) = match why_not {
+            None if verdict == Verdict::Ask && Declared::pays(&call.tool) => {
+                if keeps_browser_apart(nano).await {
+                    let page = open_page(nano, gate).await;
+
+                    match payments::ask(nano, gate.person(), &call.arguments, page.as_ref(), is_alone).await? {
+                        Ok(payment) => (Some(payment), None),
+                        Err(reason) => (None, Some(reason)),
+                    }
+                } else {
+                    (None, Some(EXPOSED_CARD.to_owned()))
+                }
+            }
+            why_not => (None, why_not),
         };
         let for_owner = other.as_ref().and_then(|change| change.for_owner.clone());
         let finding = match verdict {
@@ -816,6 +850,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
             nano: other,
             workplace: None,
             edited: BTreeMap::new(),
+            payment,
         });
     }
 
@@ -864,6 +899,10 @@ const PLANTED: &str = "This chat has content from outside or from someone else, 
 fn why_now(standing: &Standing, call: &PendingApproval) -> Option<String> {
     if Declared::of(&call.tool).reach == Reach::Manages && standing.outside {
         return Some(PLANTED.to_owned());
+    }
+
+    if standing.may_buy(&call.tool, &call.arguments) {
+        return Some(payments::PAID_HERE.to_owned());
     }
 
     let is_many = standing.changes_many(&call.tool, &call.arguments);
@@ -1208,6 +1247,7 @@ pub async fn resolve(
     };
 
     let workplaces = workplaces_of(nano, gate.person(), pending).await?;
+    let payment = agreed_payment(nano, approved, reviewed, pending, gate).await?;
 
     Ok(pending.iter().fold(Decisions::new(), |decisions, call| {
         let decision = match answer(&standing, approved, reviewed, call, offers(&call.tool)) {
@@ -1226,7 +1266,15 @@ pub async fn resolve(
             {
                 Decision::reject(ANOTHER_WORKPLACE)
             }
+            Decision::Approve if Declared::pays(&call.tool) && payment.is_err() => {
+                Decision::reject(payment.as_ref().err().copied().unwrap_or(payments::CHANGED))
+            }
             Decision::Approve => {
+                if let Ok(Some(agreed)) = &payment {
+                    let mut waiting = gate.agreed.lock().unwrap_or_else(PoisonError::into_inner);
+                    waiting.insert(call.id.clone(), agreed.clone());
+                }
+
                 let item = reviewed.and_then(|reviewed| reviewed.iter().find(|item| item.call == call.id));
                 let finding = found(reviewed, call).unwrap_or(Finding::Allowed);
                 gate.said_yes(
@@ -1252,6 +1300,41 @@ pub async fn resolve(
 
         decisions.with(&call.id, decision)
     }))
+}
+
+/// What may be paid now that the owner answered, or why it can't be. The security code they entered is gone
+/// after this, whatever they said.
+async fn agreed_payment(
+    nano: &Nano,
+    approved: bool,
+    reviewed: Option<&[Reviewed]>,
+    pending: &[PendingApproval],
+    gate: &Gate,
+) -> laravel::Result<Result<Option<Agreed>, &'static str>> {
+    let Some(call) = pending.iter().find(|call| Declared::pays(&call.tool)) else {
+        return Ok(Ok(None));
+    };
+    let security_code = match gate.run_id {
+        Some(run_id) => laravel::resolve::<SecurityCodes>().await?.take(run_id),
+        None => None,
+    };
+    let asked = reviewed
+        .and_then(|reviewed| reviewed.iter().find(|item| item.call == call.id))
+        .and_then(|item| item.payment.clone());
+    let Some(payment) = asked.filter(|_| approved && pending.len() == 1) else {
+        return Ok(Err(payments::CHANGED));
+    };
+    let page = open_page(nano, gate).await;
+
+    if !payments::is_still(&payment, nano, gate.person(), &call.arguments, page.as_ref()).await? {
+        return Ok(Err(payments::CHANGED));
+    }
+
+    if payments::wants_code(&call.arguments) && security_code.is_none() {
+        return Ok(Err(payments::NO_CODE));
+    }
+
+    Ok(Ok(Some(Agreed { payment, security_code })))
 }
 
 fn codes(tool: &str) -> bool {
@@ -1388,6 +1471,11 @@ pub struct Question {
     pub login: Option<AskedLogin>,
     /// Where it has a coding agent work.
     pub workplace: Option<AskedWorkplace>,
+    /// What it would pay.
+    pub payment: Option<payments::Asked>,
+    /// Whether nothing lets this go without asking, for a reason that isn't about the tool.
+    #[serde(skip)]
+    pub always_asks: bool,
     /// The ones its owner has for a site it wants a login for, and that it may not use yet.
     pub other_logins: Vec<OtherLogin>,
     /// Whether it can't run any more, even with a yes, because its server's tool changed or went away.
@@ -1491,6 +1579,22 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
         call.arguments["id"].as_u64().filter(|_| changes)
     };
     let artifacts = pages::titles(nano, pending.iter().filter_map(changed).collect()).await?;
+    let mut payment = None;
+
+    for call in pending.iter().filter(|call| Declared::pays(&call.tool)) {
+        let asked = run.review.as_ref().and_then(|reviewed| {
+            reviewed
+                .iter()
+                .find(|item| item.call == call.id && needs_owner(item))?
+                .payment
+                .as_ref()
+        });
+
+        if let Some(asked) = asked {
+            payment = Some(payments::on_card(asked, nano, run.into(), &call.arguments).await?);
+        }
+    }
+
     let questions = pending
         .into_iter()
         .filter_map(|call| {
@@ -1526,10 +1630,13 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
 
             let login = login_of(&call);
             let workplace = item.and_then(|item| item.workplace.clone());
+            let payment = payment.clone().filter(|_| Declared::pays(&call.tool));
+            let always_asks = reason.as_deref() == Some(payments::PAID_HERE);
 
             Some(Question {
                 outdated: is_connected(&call.tool) && now.is_none()
                     || call.tool == "sign_in" && login.is_none()
+                    || Declared::pays(&call.tool) && payment.as_ref().is_none_or(|payment| payment.is_outdated)
                     || codes(&call.tool) && !is_same_workplace(&workplaces, item, &call),
                 other_logins: match &login {
                     Some(login) if call.tool == "request_login" => others_at(&login.site),
@@ -1537,6 +1644,8 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
                 },
                 login,
                 workplace,
+                payment,
+                always_asks,
                 lent: lent.is_some(),
                 request: now.as_ref().and_then(|tool| tool.request(&call.arguments)),
                 reason: match (reason, sent_on) {
@@ -1618,6 +1727,10 @@ pub fn offer(questions: &[Question]) -> Option<Offer> {
 }
 
 fn lasting_yes(question: &Question) -> Option<Offer> {
+    if question.always_asks {
+        return None;
+    }
+
     if let Some(tool) = &question.connected {
         // Its owner should read what it does now before they let it go for good...
         return (tool.review == Review::Seen).then(|| Offer::Connected {
@@ -1790,6 +1903,7 @@ mod tests {
             nano: None,
             workplace: None,
             edited: BTreeMap::new(),
+            payment: None,
         }];
 
         for (mode, approves) in [
@@ -1810,6 +1924,7 @@ mod tests {
                 offline: false,
                 logins: HashMap::new(),
                 workplaces: HashMap::new(),
+                payments: crate::services::approvals::Payments::default(),
             };
             let decision = answer(&standing, true, Some(&reviewed), &call, true);
 

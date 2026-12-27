@@ -420,7 +420,7 @@ static DRAFT_VERSION: AtomicU64 = AtomicU64::new(1);
 /// A skill is its owner's, so its steps are too, and so are a login and a code workplace. Only whoever was offered an app can connect it, and the
 /// answer to that may say what they have connected. What a nano asks is for whoever it asks. The steps of a subagent are for its person. What's read again
 /// may be from any of these, or from a connected tool. What's found in a chat says who their owner is.
-const PERSONAL_TOOLS: [&str; 30] = [
+const PERSONAL_TOOLS: [&str; 32] = [
     "ask_question",
     "ask_owner",
     "read_result",
@@ -450,6 +450,8 @@ const PERSONAL_TOOLS: [&str; 30] = [
     "change_code_workplace",
     "delete_code_workplace",
     "request_login",
+    "list_payment_cards",
+    "pay",
     "report_work",
 ];
 

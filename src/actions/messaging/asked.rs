@@ -9,6 +9,7 @@ use crate::actions::delegation::Errand;
 use crate::actions::waiting::Step;
 use crate::actions::{groups, list_changes};
 use crate::models::{Group, Nano, NanoChange, PartName, Review, Run};
+use crate::services::approvals::Declared;
 use crate::services::hidden::reveal;
 
 /// A piece of what a run asks, for a channel to draw its own way. Hidden characters are spelled out.
@@ -54,6 +55,11 @@ pub fn is_takeover(question: &Question) -> bool {
 /// Whether its owner has to enter a login. That's only possible in the app, and never in a chat.
 pub fn wants_login(question: &Question) -> bool {
     question.tool == "request_login"
+}
+
+/// Whether it wants to pay. Only the app's own card can say yes to that, with all there is to see on it.
+pub fn wants_to_pay(question: &Question) -> bool {
+    Declared::pays(&question.tool)
 }
 
 /// Who a run works for and in which group, when that isn't plainly its owner in the nano's own chat.
@@ -105,6 +111,12 @@ pub async fn describe(run: &Run, nano: &Nano, asked: &[Question]) -> laravel::Re
             parts.push(Part::Block(reveal(&format!("{}{username}", login.site))));
         }
 
+        if let Some(payment) = &question.payment {
+            parts.push(words("\n"));
+            parts.push(Part::Block(reveal(&payment.site)));
+            parts.push(words("\nThe app shows what it wants to pay, and what the page says."));
+        }
+
         if let Some(place) = &question.workplace {
             let session = place.session.iter().map(|name| format!(": {name}")).collect::<String>();
             let branch = place
@@ -150,7 +162,7 @@ pub async fn describe(run: &Run, nano: &Nano, asked: &[Question]) -> laravel::Re
                 String::new()
             } else if let Some(email) = &email {
                 head(email)
-            } else if wants_login(question) {
+            } else if wants_login(question) || wants_to_pay(question) {
                 String::new()
             } else if change.is_empty() {
                 readable(&question.arguments)
@@ -296,6 +308,8 @@ pub fn name(question: &Question) -> String {
         }
         "change_code_workplace" => "Change a code workplace",
         "delete_code_workplace" => "Delete a code workplace",
+        "list_payment_cards" => "Look at your payment cards",
+        "pay" => "Pay with a card you keep here",
         "request_login" => "Wants a login from you, for its browser",
         "press_keys" => "Type or press keys on a web page",
         "use_desktop" => "Use its desktop",

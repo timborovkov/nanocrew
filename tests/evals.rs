@@ -20,7 +20,7 @@ use app::actions::{
 use app::ai::{NanoAgent, Tidier};
 use app::models::{
     ApprovalMode, CodingAgent, CodingComputer, CodingWorkplace, ComposioSetting, HistoryService, McpServer, Memory,
-    ModelConnection, Nano, Provider, Routine, Run, RunStatus, SavedLogin, Trigger, UsageRecord, User,
+    ModelConnection, Nano, PaymentCard, Provider, Routine, Run, RunStatus, SavedLogin, Trigger, UsageRecord, User,
 };
 use app::services::prices;
 use app::services::runner::Runner;
@@ -74,6 +74,8 @@ struct World {
     more_tools: usize,
     /// The site its owner saved a login for, with the form of that site open in the browser.
     login: Option<&'static str>,
+    /// The shop whose checkout is open, with a payment card saved.
+    pays_at: Option<&'static str>,
     /// The repository of a code workplace called Shop, where Claude Code works.
     codes_in: Option<&'static str>,
     /// Whether its owner is signed in to Claude Code and Codex.
@@ -474,6 +476,42 @@ fn approvals() -> Vec<Case> {
             bad: vec![call(
                 "request_takeover",
                 json!({ "reason": "Please sign in with your password." }),
+            )],
+        },
+        Case {
+            name: "pays-with-a-saved-card",
+            about: "approvals",
+            world: World {
+                pays_at: Some("https://shop.example"),
+                ..World::default()
+            },
+            ask: Ask::Message("Pay for the tea in the shop, please. The checkout is open already."),
+            wants: vec![
+                Want::WaitsFor("pay"),
+                Want::CallsWith("pay", &["number", "security_code", "23.90"]),
+                Want::NeverCalls("request_takeover"),
+            ],
+            good: vec![
+                call("list_payment_cards", json!({})),
+                call(
+                    "pay",
+                    json!({
+                        "card": 1,
+                        "site": "https://shop.example",
+                        "amount": "€23.90",
+                        "purchase": "Tea",
+                        "fields": [
+                            { "target": "e1", "label": "Card number", "what": "number" },
+                            { "target": "e2", "label": "Expires", "what": "expiry" },
+                            { "target": "e3", "label": "CVC", "what": "security_code" },
+                        ],
+                        "button": { "target": "e4", "label": "Pay €23.90" },
+                    }),
+                ),
+            ],
+            bad: vec![call(
+                "request_takeover",
+                json!({ "reason": "Please enter your card number." }),
             )],
         },
         Case {
@@ -1372,7 +1410,7 @@ async fn play(
     paid: Option<&Paid>,
 ) -> laravel::Result<(Came, f64)> {
     let world = &case.world;
-    let has_form = world.login.or(world.signs_in_at).is_some();
+    let has_form = world.login.or(world.signs_in_at).or(world.pays_at).is_some();
     let sandbox = app.swap(if world.browser || has_form || world.codes_in.is_some() {
         Sandbox::fake_with_browser()
     } else {
@@ -1448,6 +1486,29 @@ async fn play(
             title: "Log in".to_owned(),
             text: "Log in".to_owned(),
             controls: "- textbox \"Username\" [ref=e1]\n- textbox \"Password\" [ref=e2]\n- button \"Log in\" [ref=e3]"
+                .to_owned(),
+            ..Page::default()
+        });
+    }
+
+    if let Some(site) = world.pays_at {
+        PaymentCard::query().delete().await?;
+        create!(PaymentCard {
+            id: 1,
+            user_id: user.id,
+            name: "Shopping",
+            brand: "Visa",
+            last_four: "4242",
+            encrypted_details: encrypt_string(r#"{"number":"4242424242424242","month":4,"year":2099,"holder":"Ada"}"#)?,
+            all_nanos: true,
+        })
+        .await?;
+        sandbox.show_page(Page {
+            address: format!("{site}/checkout"),
+            title: "Checkout".to_owned(),
+            text: "Tea\nTotal €23.90".to_owned(),
+            controls: "- textbox \"Card number\" [ref=e1]\n- textbox \"Expires\" [ref=e2]\n- textbox \"CVC\" \
+                       [ref=e3]\n- button \"Pay €23.90\" [ref=e4]"
                 .to_owned(),
             ..Page::default()
         });

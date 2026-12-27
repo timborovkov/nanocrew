@@ -47,6 +47,11 @@ On Never ask, routines and skills aren't checked either. A page could then plant
 - Whatever the browser downloads, whether the nano or you did it, ends up in the nano's files. Everyone in the space can open those. On Ask you see which files it wants to upload, and to which site, before it does.
 - Its commands can't use the browser, because they run as another user, unless [the image is an older one](computers.md#if-you-have-an-older-image).
 - Whatever you type on a page, its nano may be able to read. That's different for [logins in your keychain](keychain.md#what-a-nano-gets-to-know).
+- With [a payment card in your keychain](keychain.md#let-a-nano-pay), a nano can pay after your yes to that one payment. It never sees the number, and Nanocrew doesn't save the security code. What this doesn't protect you from:
+    - A dishonest site. The amount on the card is what the page and the nano say. A site that has your card can charge another amount, or again later.
+    - A nano that a page talked into buying the wrong thing. Read the card before you say yes.
+    - A site that shows the number again in a form Nanocrew doesn't recognize, or in its own pages later, where everyone in the space can watch the live screen.
+    - Whoever controls the server. The numbers are encrypted in the database, and the key is on the same machine.
 - Never sign in to Nanocrew itself in a nano's browser, because the nano could act as you. Nanocrew refuses that browser, but with an older image a command can interfere with it, so there that isn't a guarantee.
 - **Known limit:** a page can lay an invisible frame from another site over its own button, so a click you approve on one site could land on the other.
 - Sites can see that it's a nano's browser, and some may turn it away.

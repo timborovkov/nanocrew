@@ -214,6 +214,7 @@ async fn make(
     let copy = unfinished.0.join(DATABASE);
     let target = copy.to_string_lossy().into_owned();
     db::query!("VACUUM INTO {target}").statement().await?;
+    leave_out_cards(&open(database, &copy, "rw")?).await?;
 
     let contents = Contents::read(&open(database, &copy, "ro")?).await?;
     let is_elsewhere = server.is_some() && contents.place() != stored(Place::Local);
@@ -1928,6 +1929,24 @@ fn configured_file() -> Option<PathBuf> {
         }
         found => found.ok(),
     }
+}
+
+/// A backup holds the key too, so whoever got one could read every number in it. So people enter their cards
+/// again after a restore, and nothing of them stays in a page that's free now either.
+async fn leave_out_cards(copy: &Connection) -> laravel::Result<()> {
+    if !has_table(copy, "payment_cards").await? {
+        return Ok(());
+    }
+
+    copy.query("PRAGMA secure_delete = ON").statement().await?;
+    copy.query("UPDATE payments SET payment_card_id = NULL")
+        .update()
+        .await?;
+    copy.query("DELETE FROM nano_payment_card").delete().await?;
+    copy.query("DELETE FROM payment_cards").delete().await?;
+    copy.query("VACUUM").statement().await?;
+
+    Ok(())
 }
 
 fn open(database: &DatabaseManager, path: &Path, mode: &str) -> laravel::Result<Connection> {

@@ -21,9 +21,9 @@ use app::actions::{chats, groups, imports, invites, members, memories, pages, ru
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, ApprovalRule, CallSetting, Device, Effect, IncomingMail, MailAccount, MailCode, Mailbox, McpServer,
-    McpTool, ModelConnection, Nano, NanoChoice, NanoPicture, Pause, Provider, PushSubscription, QueuedMessage, Routine,
-    RuleKind, Run, RunStatus, SavedLogin, SignIn, Skill, Space, SpaceMember, TelegramAccount, TelegramBot,
-    TelegramCode, ToolRule, Trigger, User, WaitingMail,
+    McpTool, ModelConnection, Nano, NanoChoice, NanoPicture, Pause, PaymentCard, Provider, PushSubscription,
+    QueuedMessage, Routine, RuleKind, Run, RunStatus, SavedLogin, SignIn, Skill, Space, SpaceMember, TelegramAccount,
+    TelegramBot, TelegramCode, ToolRule, Trigger, User, WaitingMail,
 };
 use app::services::imports::{File, Source};
 use app::services::mail::room::Mailroom;
@@ -637,6 +637,16 @@ async fn nothing_that_lasts_is_saved_for_someone_who_is_logged_out_meanwhile() -
         })
         .await?;
 
+        let payment_card = create!(PaymentCard {
+            user_id: user.id,
+            name: "Shopping",
+            brand: "Visa",
+            last_four: "4242",
+            encrypted_details: encrypt_string(r#"{"number":"4242424242424242","month":4,"year":2099,"holder":"Ada"}"#)?,
+            all_nanos: false,
+        })
+        .await?;
+
         let all = [
             (
                 "POST",
@@ -729,11 +739,30 @@ async fn nothing_that_lasts_is_saved_for_someone_who_is_logged_out_meanwhile() -
                     "asks": false,
                 }),
             ),
+            (
+                "POST",
+                "/settings/payment-cards".to_owned(),
+                json!({
+                    "name": "Card",
+                    "number": "4242 4242 4242 4242",
+                    "expiry": "04/99",
+                    "holder": "Ada",
+                    "all_nanos": true,
+                    "nano_ids": [],
+                }),
+            ),
+            (
+                "PUT",
+                format!("/settings/payment-cards/{}", payment_card.id),
+                json!({ "name": "Shopping", "all_nanos": true, "nano_ids": [] }),
+            ),
         ];
 
         nobody_logged_out(app, &user, &all).await?;
         assert_eq!(SavedLogin::query().count().await?, 1);
         assert!(SavedLogin::find_or_fail(saved_login.id).await?.asks);
+        assert_eq!(PaymentCard::query().count().await?, 1);
+        assert!(!PaymentCard::find_or_fail(payment_card.id).await?.all_nanos);
 
         someone_here(app, &user, &all).await
     })

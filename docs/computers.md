@@ -65,7 +65,7 @@ Commands can't get to this browser. A script that needs one, with Playwright or 
 Ask a nano to show you on video that something works, such as a website it built, or to record a demo or short clips for a guide. It records its browser, or its [desktop](#a-desktop) for native apps, while it goes through it. The video is then in the chat, to play or download as an MP4. It's 1280 by 800 pixels and has no sound, and pauses in which the nano thinks are cut out.
 
 - A recording is five minutes long at most, and up to 23 MB. The newest 20 videos of each nano are kept, edited ones too, until you reset its computer.
-- It ends when you take control, when the nano signs in with a [saved login](keychain.md), and when the nano is done or waits for you. So nothing you or it type then is on a video.
+- It ends when you take control, when the nano signs in with a [saved login](keychain.md) or pays with a saved card, and when the nano is done or waits for you. So nothing you or it type then is on a video.
 - Otherwise everything on that screen is on it, for everyone in the space.
 - To record its desktop, its model has to be able to look at pictures.
 

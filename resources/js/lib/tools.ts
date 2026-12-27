@@ -73,6 +73,7 @@ const FOR_OTHERS: Record<string, string> = {
     give_files: 'Give files',
     request_takeover: 'Ask for help in its browser',
     request_login: 'Ask for a login',
+    pay: 'Pay for something',
     start_subagent: 'Start a subagent',
     message_subagent: 'Write to a subagent',
     stop_subagent: 'Stop a subagent',
@@ -393,6 +394,14 @@ export function describeTool(
             };
         case 'request_login':
             return { title: `Ask you for a login for ${site(text('site'))}`, output: plain };
+        case 'list_payment_cards':
+            return { title: 'Look at your payment cards', output: plain };
+        case 'pay':
+            return {
+                title: `On ${site(text('site'))}: pay ${text('amount')}`,
+                input: text('purchase'),
+                output: page(result) || plain,
+            };
         case 'use_tab':
             return {
                 title: use.arguments.close === true ? 'Close a tab' : 'Go to another tab',
@@ -1115,6 +1124,7 @@ const ON_THE_COMPUTER = new Set([
     'type_text',
     'fill_form',
     'sign_in',
+    'pay',
     'take_screenshot',
     'record_screen',
     'show_video',

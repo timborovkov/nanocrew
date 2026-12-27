@@ -20,6 +20,8 @@ pub enum Purpose<'a> {
     Login,
     /// Downloading the backup with this name.
     Download(&'a str),
+    /// Paying at a site for the first time.
+    Pay,
 }
 
 impl Purpose<'_> {
@@ -29,6 +31,7 @@ impl Purpose<'_> {
         match self {
             Self::Login => "confirmed",
             Self::Download(_) => "confirmed_download",
+            Self::Pay => "confirmed_payment",
         }
     }
 
@@ -36,7 +39,7 @@ impl Purpose<'_> {
         match self {
             Self::Login => 10.minutes(),
             // Long enough to go on with a download that broke off...
-            Self::Download(_) => 5.minutes(),
+            Self::Download(_) | Self::Pay => 5.minutes(),
         }
     }
 
@@ -47,6 +50,7 @@ impl Purpose<'_> {
         match self {
             Self::Login => format!("confirmed:{id}:{secret}"),
             Self::Download(name) => format!("confirmed-download:{id}:{secret}:{}", hash(name)),
+            Self::Pay => format!("confirmed-payment:{id}:{secret}"),
         }
     }
 }

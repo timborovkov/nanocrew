@@ -31,8 +31,8 @@ use crate::actions::tries::{Next, Tries, With};
 use crate::actions::waiting::{self, Step};
 use crate::actions::{
     awaited_commands, call_settings, coding_sessions, computers, connections, delegation, goals, groups, keychain,
-    meeting_settings, message_queue, people, questions, quiet_chats, subagents, tailnets, unread_tools, uploads,
-    web_search, work_history,
+    meeting_settings, message_queue, payment_cards, people, questions, quiet_chats, subagents, tailnets, unread_tools,
+    uploads, web_search, work_history,
 };
 use crate::ai::memory::Shown;
 use crate::ai::nano_agent::ANSWER_TIME;
@@ -194,6 +194,8 @@ pub enum Answer {
     Always,
     /// They gave it the login it asked for, which is saved by now.
     Login(u64),
+    /// A yes to one payment, which has a form of its own.
+    Payment,
     No,
 }
 
@@ -522,6 +524,13 @@ pub async fn record_edited(
             approvals::always_allow(person, offer).await?;
         }
 
+        let is_payment = asked.iter().any(|question| Declared::pays(&question.tool));
+
+        // Nothing else says yes to one, however someone got to it...
+        if answer != Answer::No && is_payment != (answer == Answer::Payment) {
+            return Err(laravel::abort_with(422, "Say yes to a payment on its card in the app."));
+        }
+
         if let Answer::Login(id) = answer {
             laravel::abort_unless(approvals::is_wanted(&asked, id, person).await?, 422)?;
         }
@@ -535,13 +544,13 @@ pub async fn record_edited(
             }
             // They think differently about it now...
             Answer::No => yes_to_lists.clear(),
-            Answer::Once | Answer::Always | Answer::Login(_) => {}
+            Answer::Once | Answer::Always | Answer::Login(_) | Answer::Payment => {}
         }
 
         let given_login = match answer {
             Answer::Login(id) => Some(id),
             Answer::No => None,
-            Answer::Once | Answer::ForRequest | Answer::Always => run.given_login,
+            Answer::Once | Answer::ForRequest | Answer::Always | Answer::Payment => run.given_login,
         };
 
         update!(run {
@@ -1133,6 +1142,9 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let team = Team::of(&nano, run).await?;
     let in_routine = routine_runs::is_behind(run).await?;
     let logins = on_heap(|| keychain::usable(&nano, (&*run).into())).await?;
+    let has_cards = !on_heap(|| payment_cards::usable(&nano, (&*run).into()))
+        .await?
+        .is_empty();
     let coding = on_heap(|| coding_sessions::for_run(&nano, run)).await?;
     let can_search = web_search::is_on_for((&*run).into()).await?;
     let loads_libraries = super::libraries::may_load().await?;
@@ -1171,6 +1183,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .looking_back(run.trigger == Trigger::Learning)
             .reporting(history.is_some(), run.trigger == Trigger::WorkReport)
             .with_logins(!logins.is_empty())
+            .with_cards(has_cards)
             .coding_in(coding.clone())
             .searching(can_search)
             .loading_libraries(loads_libraries)

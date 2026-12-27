@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::browser::{
-    JPEG, MAX_LINE_CHARS, READS, SETTLE, SETTLED_PATIENCE, failure, moved, parse_address, restless, shorten, stay_on,
+    JPEG, MAX_LINE_CHARS, READS, SETTLE, SETTLED_PATIENCE, failure, moved, parse_address, refuse_cards, restless,
+    shorten, stay_on,
 };
 use super::docker::unavailable;
 use super::{Mode, Sandbox};
@@ -134,7 +135,8 @@ impl Sandbox {
         }
 
         let settle = SETTLE.replace("$PATIENCE", &SETTLED_PATIENCE.as_millis().to_string());
-        let look = [
+        let looks = self.looks_for_cards(name);
+        let mut look = vec![
             // A question in a pop-up blocks the page until it's answered...
             json!(["dialog", "status"]),
             json!(["dialog", "dismiss"]),
@@ -143,10 +145,13 @@ impl Sandbox {
             json!(["screenshot", "/home/browser/page.jpg"]),
             json!(["eval", IN_SIGHT]),
         ];
+        look.splice(4..4, looks.clone());
+        look.extend(looks);
         let mut dismissed = None;
 
         for _ in 0..READS {
-            let answers = self.browse(name, &look, &[]).await?;
+            let mut answers = self.browse(name, &look, &[]).await?;
+            refuse_cards(&mut answers, 4)?;
             let [dialog, _, _, before, picture, after] = answers.as_slice() else {
                 return Err(unavailable("the browser gave half an answer"));
             };

@@ -79,6 +79,8 @@ pub enum Purpose {
     ConnectAndLogIn(u64, String),
     /// They show that it's still them.
     Confirm(u64),
+    /// The same, for the first payment at a site.
+    ConfirmPayment(u64),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -104,7 +106,7 @@ pub async fn begin(
         Err(problem) => return Ok(Err(problem)),
     };
     let secrets = Secrets::new();
-    let again = matches!(purpose, Purpose::Confirm(_));
+    let again = matches!(purpose, Purpose::Confirm(_) | Purpose::ConfirmPayment(_));
     let page = provider.sign_in_address(&setting.client()?, &callback_address(), &secrets, again);
     let key = key(&secrets.state);
     let attempt = Attempt {
@@ -151,7 +153,7 @@ pub async fn finish(
     let Some(setting) = setting else {
         return Ok(Err(Failed::Unknown));
     };
-    let again = matches!(attempt.purpose, Purpose::Confirm(_));
+    let again = matches!(attempt.purpose, Purpose::Confirm(_) | Purpose::ConfirmPayment(_));
     let client = setting.client()?;
     let identity = async {
         Provider::find(&setting.issuer, false)
