@@ -219,7 +219,7 @@ async fn nothing_that_lets_something_in_is_saved_for_someone_who_is_logged_out_m
                 json!({ "effect": "allow" }),
             ),
             ("PUT", "/settings/approvals".to_owned(), json!({ "mode": "never" })),
-            ("POST", "/settings/my-computers/codes".to_owned(), json!({})),
+            ("POST", "/settings/my-computers/codes".to_owned(), Value::Null),
             (
                 "PUT",
                 format!("/settings/my-computers/{}", computer.id),

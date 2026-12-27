@@ -68,7 +68,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.string("state");
             table.integer("exit_code").nullable();
             table.text("why").nullable();
-            table.text("output");
+            table.text("output").default("");
             // Someone said stop, but the computer hasn't said yet that it's over...
             table.boolean("stopping").default(false);
             table.timestamp("began_at");

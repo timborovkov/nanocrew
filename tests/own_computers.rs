@@ -254,7 +254,7 @@ async fn a_code_connects_one_computer_that_nobody_may_use_yet(app: Application) 
 }
 
 #[laravel::test]
-async fn a_code_needs_a_login_that_still_counts() -> laravel::Result<()> {
+async fn a_code_needs_a_login_that_still_counts(_app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
 
     assert!(own_computers::offer(&user, &ended_login()).await.is_err());
