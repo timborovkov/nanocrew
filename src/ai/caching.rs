@@ -66,14 +66,19 @@ fn key(conversation_id: &str, person: Person) -> String {
 /// - <https://docs.x.ai/developers/advanced-api-usage/prompt-caching/maximizing-cache-hits>
 /// - <https://docs.mistral.ai/studio-api/conversations/advanced/prompt-caching>
 /// - <https://docs.fireworks.ai/guides/prompt-caching>
+/// - <https://platform.moonshot.ai/docs/api/chat>, which is Kimi
+/// - <https://docs.together.ai/docs/prompt-caching>
 /// - <https://openrouter.ai/docs/guides/best-practices/prompt-caching>
 fn fields_for(address: &str, model: &str) -> &'static [&'static str] {
-    const TAKE_ONE: [&str; 5] = [
+    const TAKE_ONE: [&str; 8] = [
         "api.openai.com",
         "api.x.ai",
         "api.grok.com",
         "api.mistral.ai",
         "api.fireworks.ai",
+        "api.moonshot.ai",
+        "api.together.ai",
+        "api.together.xyz",
     ];
 
     let address = Url::parse(address).ok();
@@ -223,6 +228,9 @@ mod tests {
             ("https://api.x.ai/v1", "grok-a", KEY),
             ("https://api.mistral.ai/v1", "mistral-a", KEY),
             ("https://api.fireworks.ai/inference/v1", "a", KEY),
+            ("https://api.moonshot.ai/v1", "kimi-a", KEY),
+            ("https://api.together.ai/v1", "a", KEY),
+            ("https://api.together.xyz/v1", "a", KEY),
             ("https://openrouter.ai/api/v1", "google/gemini-a", &["session_id"]),
             (
                 "https://openrouter.ai/api/v1",

@@ -415,6 +415,13 @@ fn key(request: &Value) -> String {
     key.unwrap_or_else(|| panic!("no key: {request}")).to_owned()
 }
 
+fn keys_in(request: &Value) -> Vec<&'static str> {
+    ["prompt_cache_key", "session_id"]
+        .into_iter()
+        .filter(|field| !request[*field].is_null())
+        .collect()
+}
+
 /// The key that all requests since the last time had, which has to be the same one.
 fn only_key(requests: &Mutex<Vec<Value>>) -> String {
     let requests = std::mem::take(&mut *requests.lock().expect("lock"));
@@ -596,40 +603,55 @@ async fn only_providers_that_take_a_key_get_one(app: Application) -> laravel::Re
 
         let requests = requests.lock().expect("lock");
         assert_eq!(requests.len(), 1, "{model}");
-        let sent: Vec<_> = ["prompt_cache_key", "session_id"]
-            .into_iter()
-            .filter(|field| requests[0][*field].is_string())
-            .collect();
-        assert_eq!(sent, fields, "{provider:?} {model}");
+        assert_eq!(keys_in(&requests[0]), fields, "{provider:?} {model}");
     }
 
     Ok(())
 }
 
+fn with_server_model(settings: [(&'static str, &'static str); 4]) -> Application {
+    app::testing::configure().with_envs(settings).create()
+}
+
 fn with_openai() -> Application {
-    app::testing::configure()
-        .with_envs([
-            ("AI_PROVIDER", "openai"),
-            ("OPENAI_API_KEY", "not-a-key"),
-            ("OPENAI_MODEL", "gpt-a"),
-            ("OPENAI_BASE_URL", "https://api.openai.com/v1"),
-        ])
-        .create()
+    with_server_model([
+        ("AI_PROVIDER", "openai"),
+        ("OPENAI_API_KEY", "not-a-key"),
+        ("OPENAI_MODEL", "gpt-a"),
+        ("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+    ])
 }
 
 fn with_a_server_like_openai() -> Application {
-    app::testing::configure()
-        .with_envs([
-            ("AI_PROVIDER", "openai"),
-            ("OPENAI_API_KEY", "not-a-key"),
-            ("OPENAI_MODEL", "gpt-a"),
-            ("OPENAI_BASE_URL", "https://api.openai.com.example.com/v1"),
-        ])
-        .create()
+    with_server_model([
+        ("AI_PROVIDER", "openai"),
+        ("OPENAI_API_KEY", "not-a-key"),
+        ("OPENAI_MODEL", "gpt-a"),
+        ("OPENAI_BASE_URL", "https://api.openai.com.example.com/v1"),
+    ])
 }
 
-/// Whether the server's own model gets a key.
-async fn server_gets_one(app: &Application) -> laravel::Result<bool> {
+fn with_xai() -> Application {
+    with_server_model([
+        ("AI_PROVIDER", "xai"),
+        ("XAI_API_KEY", "not-a-key"),
+        ("XAI_MODEL", "grok-a"),
+        ("XAI_URL", "https://api.x.ai/v1"),
+    ])
+}
+
+/// Its options go by another name than OpenAI's.
+fn with_openrouter() -> Application {
+    with_server_model([
+        ("AI_PROVIDER", "ollama"),
+        ("OLLAMA_API_KEY", "not-a-key"),
+        ("OLLAMA_MODEL", "openai/gpt-a"),
+        ("OLLAMA_URL", "https://openrouter.ai/api/v1"),
+    ])
+}
+
+/// Which keys the server's own model gets.
+async fn server_gets(app: &Application) -> laravel::Result<Vec<&'static str>> {
     let user = User::factory().create().await?;
     let nano = Nano::factory().of(&user).trusted().create().await?;
     open_conversation(&nano).await?;
@@ -642,19 +664,33 @@ async fn server_gets_one(app: &Application) -> laravel::Result<bool> {
     let requests = requests.lock().expect("lock");
     assert_eq!(requests.len(), 1);
 
-    Ok(requests[0]["prompt_cache_key"].is_string())
+    Ok(keys_in(&requests[0]))
 }
 
 #[laravel::test(app = with_openai)]
 async fn the_servers_own_openai_model_gets_a_key(app: Application) -> laravel::Result<()> {
-    assert!(server_gets_one(&app).await?);
+    assert_eq!(server_gets(&app).await?, ["prompt_cache_key"]);
 
     Ok(())
 }
 
 #[laravel::test(app = with_a_server_like_openai)]
 async fn another_server_in_its_place_gets_none(app: Application) -> laravel::Result<()> {
-    assert!(!server_gets_one(&app).await?);
+    assert!(server_gets(&app).await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test(app = with_xai)]
+async fn the_servers_own_xai_model_gets_a_key(app: Application) -> laravel::Result<()> {
+    assert_eq!(server_gets(&app).await?, ["prompt_cache_key"]);
+
+    Ok(())
+}
+
+#[laravel::test(app = with_openrouter)]
+async fn the_servers_own_model_at_openrouter_gets_both(app: Application) -> laravel::Result<()> {
+    assert_eq!(server_gets(&app).await?, ["prompt_cache_key", "session_id"]);
 
     Ok(())
 }
