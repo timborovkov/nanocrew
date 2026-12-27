@@ -9,7 +9,7 @@ use std::time::Duration;
 use tokio::sync::OwnedMutexGuard;
 
 use super::browser::AS_BROWSER;
-use super::desktop::{AS_SCREEN, put_up_desktop};
+use super::desktop::{AS_SCREEN, Desk, put_up_desktop};
 use super::docker::{Docker, unavailable};
 use super::files::MAX_WRITE_BYTES;
 use super::screen::{ScreenOf, browser_screen};
@@ -231,7 +231,7 @@ async fn record(docker: &Docker, name: &str, screen: ScreenOf) -> laravel::Resul
         // Its clicks don't move the pointer, which would only be in the way...
         ScreenOf::Browser => (browser_screen(), "plain"),
         ScreenOf::Desktop => {
-            put_up_desktop(docker, name).await?;
+            put_up_desktop(docker, name, Desk::Nano).await?;
             (String::new(), "pointer")
         }
     };

@@ -245,6 +245,8 @@ A nano uses it too, with `use_desktop`, if its model can see. Here it's the othe
 - The screen has a user, a size and settings of its own. Otherwise a program on it could end it, make it huge or pass it on.
 - A command only gets this screen when the nano says so (`on_desktop` in `run_command`). Otherwise a program that opens a window, or takes the mouse by mistake, would do that in front of whoever uses the desktop. Any command could find the screen by itself, so this isn't a wall, and it needs no yes of its own. A rule against the desktop counts for it too.
 - With each picture, a nano gets the windows as text (`windows.py`): their titles, where they are and which has the keyboard. Programs choose what's in a title and can keep the screen from answering, so it's as much from outside as the picture, and the picture comes without it if need be.
+- A subagent gets a screen of its own, because there's one pointer and one keyboard on each: two that share one would click into each other's work, and wait for whoever has control. It has a window manager and nothing else, takes about 30 MB, and up to four are open at once. It closes when the run ends, or programs nobody uses would fill the computer's memory.
+- On a second screen, the text editor and LibreOffice would find the copy that runs already and open their window there. So each of these screens has its own session bus and LibreOffice profile, and every program on it a mark (`NANOCREW_SUBAGENT`) by which it's ended.
 - A program can still end the connections to it, and chooses the pointer's shape and size. So the page connects again by itself, and the pointer is drawn into the picture.
 
 ### The terminal

@@ -12,7 +12,9 @@ use super::tailnets;
 use crate::models::{Nano, Person, Screenshot};
 use crate::services::controls::Controls;
 use crate::services::feed::FeedEvent;
-use crate::services::sandbox::{Browser, DESKTOP, Desktop, Folder, Sandbox, ScreenOf, Stage, Tailnet, View};
+use crate::services::sandbox::{
+    Browser, DESKTOP, Desktop, Folder, SUBAGENTS_DESKTOP, Sandbox, ScreenOf, Stage, Tailnet, View,
+};
 
 const MAX_PREVIEW_BYTES: usize = 256 * 1024;
 const KEPT_SCREENSHOTS: u64 = 50;
@@ -113,6 +115,8 @@ pub async fn load(
     let screenshot = db::table("screenshots")
         .select(["id", "address", "created_at"])
         .filter(db::col("nano_id").eq(nano.id))
+        // Those are only for whoever they work for, and next to their steps...
+        .filter(db::col("address").ne(SUBAGENTS_DESKTOP))
         .order_by(db::col("id").desc())
         .first::<Latest>()
         .await?;
@@ -237,6 +241,7 @@ pub async fn keep_picture(
     run_id: Option<u64>,
     view: Option<Json<View>>,
 ) -> laravel::Result<Screenshot> {
+    let is_subagents = address == SUBAGENTS_DESKTOP;
     let screenshot = create!(Screenshot {
         nano: nano,
         address: address,
@@ -246,17 +251,25 @@ pub async fn keep_picture(
     })
     .await?;
 
-    let kept = Screenshot::query()
-        .filter(Screenshot::nano_id.eq(nano.id))
-        .count()
-        .await?;
+    // Counted apart, or busy subagents would push out what the nano goes by...
+    let all = Screenshot::query().filter(Screenshot::nano_id.eq(nano.id));
+    let kept = if is_subagents {
+        all.filter(Screenshot::address.eq(SUBAGENTS_DESKTOP))
+    } else {
+        all.filter(Screenshot::address.ne(SUBAGENTS_DESKTOP))
+    }
+    .count()
+    .await?;
 
     if kept > KEPT_SCREENSHOTS {
         let nano_id = nano.id;
 
         db::query!(
-            "DELETE FROM screenshots WHERE nano_id = {nano_id} AND id NOT IN (
-                SELECT id FROM screenshots WHERE nano_id = {nano_id} ORDER BY id DESC LIMIT {KEPT_SCREENSHOTS}
+            "DELETE FROM screenshots
+            WHERE nano_id = {nano_id} AND (address = {SUBAGENTS_DESKTOP}) = {is_subagents} AND id NOT IN (
+                SELECT id FROM screenshots
+                WHERE nano_id = {nano_id} AND (address = {SUBAGENTS_DESKTOP}) = {is_subagents}
+                ORDER BY id DESC LIMIT {KEPT_SCREENSHOTS}
             )"
         )
         .delete()
@@ -267,9 +280,9 @@ pub async fn keep_picture(
 }
 
 /// Whether a run's model got a picture of a page.
-pub async fn has_shown(nano: &Nano, run_id: u64) -> laravel::Result<bool> {
+pub async fn has_shown(nano_id: u64, run_id: u64) -> laravel::Result<bool> {
     Screenshot::query()
-        .filter(Screenshot::nano_id.eq(nano.id))
+        .filter(Screenshot::nano_id.eq(nano_id))
         .filter(Screenshot::run_id.eq(run_id))
         .exists()
         .await

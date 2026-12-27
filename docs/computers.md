@@ -111,6 +111,8 @@ If Connect says that the image is too old, download or build it again.
 
 The desktop is for you and the nano: its files, a terminal, a text editor, and LibreOffice for documents, tables and slides. If its model can look at pictures, the nano clicks, types and opens files there by itself, and you can watch. It can also start an app it works on there, such as one built with Electron, and try it out.
 
+Each of its [subagents](using.md) that needs a desktop gets one of its own, so several can try out programs at once. Open the subagent in the chat to watch. It closes with everything on it once the subagent is done. Subagents can't ask for your OK, so they only get one if you always allow using the desktop, or on Never ask.
+
 Computers with less than 1.5 GB of memory have no desktop. At a provider, its button shows up once the computer has been started.
 
 In a nano's Computer panel, press Desktop under the screen, then Open desktop. The nano waits until you hand it back. Everyone in the space can watch while nobody has control. What you left open stays open until the computer turns off, which also happens when someone stops the nano. Save your work, or it's lost then.

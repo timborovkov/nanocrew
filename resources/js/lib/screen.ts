@@ -22,6 +22,8 @@ export type ScreenKind = 'browser' | 'desktop';
 export interface ScreenOptions {
     nanoId: number;
     screen: ScreenKind;
+    /** The subagent whose desktop it is, if it isn’t the nano’s. */
+    subagentId?: number;
     /** Whether to use the screen, rather than only watch it. */
     control: boolean;
     /** Whether they said yes to that. */
@@ -70,9 +72,10 @@ export function screenAddress(
     {
         nanoId,
         screen,
+        subagentId,
         control,
         exposed = false,
-    }: Pick<ScreenOptions, 'nanoId' | 'screen' | 'control' | 'exposed'>,
+    }: Pick<ScreenOptions, 'nanoId' | 'screen' | 'subagentId' | 'control' | 'exposed'>,
     page: string,
 ): string {
     const address = new URL(`/nanos/${nanoId}/screen`, page);
@@ -80,6 +83,10 @@ export function screenAddress(
     address.searchParams.set('screen', screen);
     address.searchParams.set('control', String(control));
     address.searchParams.set('exposed', String(exposed));
+
+    if (subagentId !== undefined) {
+        address.searchParams.set('subagent', String(subagentId));
+    }
 
     return address.href;
 }
