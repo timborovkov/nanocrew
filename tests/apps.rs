@@ -402,12 +402,13 @@ async fn a_tool_that_costs_money_asks_until_it_is_always_allowed(_app: Applicati
         .expect("an app that costs money");
     // Someone may type it in another way...
     let address = paid.address.to_uppercase().replacen("HTTPS", "https", 1);
+    let owner = User::factory().create().await?;
+    let nano = Nano::factory().of(&owner).create().await?;
     let server = McpServer::factory()
+        .for_(McpServer::user, &owner)
         .state(move |server, _| server.address(address.clone()).all_nanos(true))
         .create()
         .await?;
-    let owner = User::find_or_fail(server.user_id).await?;
-    let nano = Nano::factory().of(&owner).create().await?;
     let tool = async |name: &'static str, rule: ToolRule| {
         McpTool::factory()
             .for_(McpTool::mcp_server, &server)

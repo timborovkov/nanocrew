@@ -47,7 +47,7 @@ mod tests {
 
     #[test]
     fn waits_longer_each_time_and_gives_up_after_a_day() {
-        let now = laravel::now().timestamp();
+        let now = Timestamp::UNIX_EPOCH;
         let wait = |attempts| next_try(now, attempts, now).map(|at| at.duration_since(now).as_secs());
 
         assert_eq!([wait(0), wait(3), wait(40)], [Some(1), Some(8), Some(256)]);
@@ -56,7 +56,7 @@ mod tests {
 
     #[test]
     fn a_chat_that_waits_leaves_its_place_to_others() {
-        let now = laravel::now().timestamp();
+        let now = Timestamp::UNIX_EPOCH;
         let later = now + SignedDuration::from_secs(5);
         let mut messages = vec![Some(later); BATCH];
         messages.extend([None, Some(now)]);
