@@ -89,9 +89,9 @@ pub async fn read_mail(
     Ok(json!({ "mails": listed }))
 }
 
-/// Answer a mail from read_mail, from your own address. Your owner sees the text before it goes out and can change it or say no, so
-/// write the whole answer, as it should be sent, in the language of the mail. Say nothing in it that they wouldn't want
-/// that person to know. You can't write to anyone else with this.
+/// Answer a mail from read_mail, from your own address. Your owner sees the text before it goes out and can change it
+/// or say no, so write the whole answer, as it should be sent, in the language of the mail. Say nothing in it that they
+/// wouldn't want that person to know. You can't write to anyone else with this.
 #[ai::tool(sequential)]
 pub async fn answer_mail(
     agent: &NanoAgent,

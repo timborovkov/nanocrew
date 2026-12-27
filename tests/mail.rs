@@ -2040,6 +2040,11 @@ async fn a_nano_hears_of_a_change_in_a_step_that_was_cut_off(app: Application) -
     while sandbox.commands().is_empty() {
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
+    let shown = chat(&home.nano).await?;
+    assert!(
+        shown.contains("We open at nine.") && !shown.contains(WRITTEN),
+        "{shown}"
+    );
     runs::stop(&home.nano, Person::from(&home.user)).await?;
     settle(&home.nano).await?;
     runs::enqueue(&home.nano, &home.user, Trigger::Message, "What did you write?").await?;
@@ -2054,6 +2059,51 @@ async fn a_nano_hears_of_a_change_in_a_step_that_was_cut_off(app: Application) -
         shown.contains("We open at nine.") && !shown.contains(WRITTEN),
         "{shown}"
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn sending_an_answer_as_it_was_is_a_plain_yes(app: Application) -> laravel::Result<()> {
+    let home = home(&app).await?;
+    let _model = NanoAgent::fake()
+        .script([Reply::calls(vec![answer_with(WRITTEN)]), Reply::text("Answered.")])
+        .prevent_stray_prompts();
+    let card = wants_to_answer(&app, &home, 1).await?;
+    app.post(format!("/nanos/{}/approvals", home.nano.id))
+        .acting_as(&home.user)
+        .json(edited(&card, &first(&card), "text", WRITTEN))
+        .await
+        .assert_redirect();
+    let sent = home.go_round(&app).await?;
+    assert!(sent[0].raw.contains("noon"), "{}", sent[0].raw);
+    assert!(!saved(&home.nano, "tool").await?.contains("Your owner changed"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_changed_answer_that_cant_go_out_stays_in_the_chat(app: Application) -> laravel::Result<()> {
+    let home = home(&app).await?;
+    let _model = NanoAgent::fake()
+        .script([Reply::calls(vec![answer_with(WRITTEN)]), Reply::text("It's gone.")])
+        .prevent_stray_prompts();
+    let card = wants_to_answer(&app, &home, 1).await?;
+    KeptMail::query().delete().await?;
+    app.post(format!("/nanos/{}/approvals", home.nano.id))
+        .acting_as(&home.user)
+        .json(edited(&card, &first(&card), "text", "We open at nine."))
+        .await
+        .assert_redirect();
+    assert!(home.go_round(&app).await?.is_empty());
+    let shown: Value = serde_json::from_str(&chat(&home.nano).await?)?;
+    let used = shown["entries"].as_array().expect("entries").iter();
+    let used = used
+        .clone()
+        .find(|entry| entry["tool"] == "answer_mail")
+        .expect("a call");
+    assert_eq!(used["failed"], true);
+    assert_eq!(used["arguments"]["text"], "We open at nine.");
 
     Ok(())
 }

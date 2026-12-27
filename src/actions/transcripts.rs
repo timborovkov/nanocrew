@@ -315,8 +315,15 @@ impl Saved {
                     at: self.at,
                 }),
                 ContentPart::ToolCall(call) => {
+                    let mut call = call.clone();
+
+                    // Its result says so too, but only once its whole step is done...
+                    if let Some(edited) = self.edited.iter().find(|edited| edited.call == call.id) {
+                        call.arguments.clone_from(&edited.arguments);
+                    }
+
                     // Its own ID may come back in a later message...
-                    entries.push(Entry::Used(ToolUse::new(key, self.run_id, call.clone())));
+                    entries.push(Entry::Used(ToolUse::new(key, self.run_id, call)));
                 }
                 ContentPart::ToolResult(result) => record_result(entries, result),
                 _ => {}
