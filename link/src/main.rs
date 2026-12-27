@@ -226,7 +226,7 @@ fn ask_for_code() -> Result<Code, Trouble> {
 
 fn in_background<T>(work: impl Future<Output = Result<T, Trouble>>) -> Result<T, Trouble> {
     // It's the only cryptography built in, but TLS wants to be told...
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

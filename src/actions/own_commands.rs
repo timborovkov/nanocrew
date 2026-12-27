@@ -305,7 +305,7 @@ pub async fn hear(computer: &OwnComputer, report: Report) -> laravel::Result<()>
         // One that's over stays as it was...
         let Some(mut command) = found else { return Ok(()) };
 
-        let (state, exit_code, why) = match report.state {
+        let (state, exit_code, why): (_, _, Option<String>) = match report.state {
             State::Running => (OwnCommandState::Running, None, None),
             State::Ended(code) => (OwnCommandState::Ended, Some(code), None),
             State::Stopped => (OwnCommandState::Stopped, None, None),

@@ -14,7 +14,7 @@ repository = "https://github.com/timborovkov/nanocrew"
 [dependencies]
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # Only to say which cryptography TLS uses. Keep it at the version tokio-tungstenite uses.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 rustix = { version = "=1.1.7", features = ["process", "system"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -251,7 +251,8 @@ async fn a_code_connects_a_computer() -> Tested {
     assert_eq!(saved.server_key()?, nanocrew.keys.public);
 
     // Another code gets nowhere, and changes nothing...
-    let (refused, _) = tokio::join!(connect(&computer.home, &address, &Code::new()?), nanocrew.pair(&code));
+    let another = Code::new()?;
+    let (refused, _) = tokio::join!(connect(&computer.home, &address, &another), nanocrew.pair(&code));
     assert!(refused.is_err());
     assert_eq!(
         computer.home.config()?.ok_or("nothing saved")?.keys()?.public,
