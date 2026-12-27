@@ -4,6 +4,7 @@ import { useState } from 'react';
 
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
+import { AGENTS } from '@/lib/coding';
 import { reveal } from '@/lib/reveal';
 import { orSay } from '@/lib/saves';
 import type { AwaitedCommand } from '@/lib/types';
@@ -14,9 +15,10 @@ interface CommandCardProps {
     chat: string;
 }
 
-/** A command or work of Claude Code that the nano goes on after, right above where its owner writes. */
+/** A command or work of a coding agent that the nano goes on after, right above where its owner writes. */
 export default function CommandCard({ command, chat }: CommandCardProps) {
     const [problem, setProblem] = useState<string>();
+    const agent = command.agent && AGENTS[command.agent].name;
 
     function stop() {
         setProblem(undefined);
@@ -29,12 +31,7 @@ export default function CommandCard({ command, chat }: CommandCardProps) {
     }
 
     return (
-        <section
-            aria-label={
-                command.workplace === null ? 'Waits for a command' : 'Waits for Claude Code'
-            }
-            className="chat-column pb-2"
-        >
+        <section aria-label={`Waits for ${agent ?? 'a command'}`} className="chat-column pb-2">
             <div className="flex items-center gap-2 rounded-xl border bg-card py-1.5 pr-1.5 pl-3 text-body-sm">
                 <SquareTerminalIcon aria-hidden="true" className="size-4 shrink-0" />
                 <div className="min-w-0 flex-1 py-1">
@@ -44,7 +41,7 @@ export default function CommandCard({ command, chat }: CommandCardProps) {
                     <p role="status" className="wrap-anywhere text-muted-foreground">
                         {command.workplace === null
                             ? 'Runs on its computer. It goes on once that’s over.'
-                            : `Claude Code works on it in ${reveal(command.workplace)}. It goes on once that’s over.`}
+                            : `${agent} works on it in ${reveal(command.workplace)}. It goes on once that’s over.`}
                     </p>
                 </div>
                 <Button variant="secondary" size="sm" onClick={stop}>

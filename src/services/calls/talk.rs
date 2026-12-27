@@ -12,7 +12,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc::{Receiver, Sender, UnboundedSender, channel};
 use tokio::time::{Instant, sleep_until, timeout};
 
-use super::line::{self, FromPhone};
+use super::line::{FromPhone, ToPhone};
 use crate::services::voice::realtime::{Event, Session, Wish};
 
 /// How long the other side gets to say something first.
@@ -105,16 +105,15 @@ pub enum End {
     NoVoice,
 }
 
-/// The phone's side. Something else carries it to and from Twilio.
+/// The phone's side. Something else carries it to and from the phone company.
 pub struct Phone {
-    pub stream: String,
     pub heard: Receiver<FromPhone>,
-    pub says: Sender<String>,
+    pub says: Sender<ToPhone>,
 }
 
 impl Phone {
     /// If it's gone, listening says so.
-    pub(super) async fn send(&self, message: String) {
+    pub(super) async fn send(&self, message: ToPhone) {
         let _ = self.says.send(message).await;
     }
 }
@@ -191,7 +190,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Talk<'_, S> {
                     }
                     Some(FromPhone::Played(mark)) if mark == LAST => return End::Done,
                     Some(FromPhone::Played(mark)) => self.played(&mark),
-                    Some(FromPhone::Open { .. }) => {}
+                    Some(FromPhone::Open(_)) => {}
                     Some(FromPhone::Closed) | None => return End::TheyHungUp,
                 },
                 event = self.voice.next() => {
@@ -241,21 +240,21 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Talk<'_, S> {
                         .or_insert(if may_be_heard { Sound::Playing } else { Sound::Muted });
 
                 if state == Sound::Playing {
-                    self.phone.send(line::sound(&self.phone.stream, &sound)).await;
+                    self.phone.send(ToPhone::Sound(sound)).await;
                 }
             }
             // It says goodbye, or can't be heard anyway...
             Event::Interrupted if self.on_hold || self.is_ending => {}
             Event::Interrupted => {
                 self.cut_off();
-                self.phone.send(line::hush(&self.phone.stream)).await;
+                self.phone.send(ToPhone::Hush).await;
             }
             Event::Heard(text) => self.write(Line::new(Speaker::Them, text)),
             Event::Said { item, text } => match self.sounds.remove(&item) {
                 Some(Sound::Playing) => {
                     self.marks += 1;
                     let mark = self.marks.to_string();
-                    self.phone.send(line::mark(&self.phone.stream, &mark)).await;
+                    self.phone.send(ToPhone::Mark(mark.clone())).await;
                     self.unheard.push((mark, text));
                 }
                 Some(Sound::CutOff) => self.write(Line {
@@ -281,7 +280,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Talk<'_, S> {
                     let keys: String = word("keys").split_whitespace().collect();
 
                     if are_keys(&keys) {
-                        self.phone.send(line::keys(&self.phone.stream, &keys)).await;
+                        self.phone.send(ToPhone::Keys(keys)).await;
                         // Not which ones, because that can be someone's number or PIN...
                         self.write(Line::new(Speaker::Note, "Pressed keys on the phone"));
 
@@ -321,7 +320,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Talk<'_, S> {
                 "end_call" => {
                     self.note(Note::Outcome(word("outcome").to_owned()));
                     self.is_ending = true;
-                    self.phone.send(line::mark(&self.phone.stream, LAST)).await;
+                    self.phone.send(ToPhone::Mark(LAST.to_owned())).await;
 
                     ("Hanging up.", false)
                 }
@@ -515,7 +514,7 @@ mod tests {
     /// A call where the test is both the phone and the voice model.
     struct Call {
         phone: Sender<FromPhone>,
-        played: Receiver<String>,
+        played: Receiver<ToPhone>,
         model: WebSocketStream<DuplexStream>,
         orders: Sender<Order>,
         notes: mpsc::UnboundedReceiver<Note>,
@@ -537,11 +536,7 @@ mod tests {
                 sound: Format::Phone,
             };
             let mut voice = Session::over(ours, &setup).await.expect("a session");
-            let mut phone = Phone {
-                stream: "MZ1".to_owned(),
-                heard,
-                says,
-            };
+            let mut phone = Phone { heard, says };
 
             talk(&mut phone, &mut voice, &mut told, &write, "Ada", Instant::now() + most).await
         });
@@ -581,8 +576,15 @@ mod tests {
             }
         }
 
-        async fn plays(&mut self) -> Value {
-            serde_json::from_str(&self.played.recv().await.expect("something is played")).expect("json")
+        async fn plays(&mut self) -> ToPhone {
+            self.played.recv().await.expect("something is played")
+        }
+
+        async fn marks(&mut self) -> String {
+            match self.plays().await {
+                ToPhone::Mark(mark) => mark,
+                other => panic!("no mark: {other:?}"),
+            }
         }
 
         async fn note(&mut self) -> Note {
@@ -629,8 +631,8 @@ mod tests {
         assert_eq!(call.model_gets("input_audio_buffer.append").await["audio"], "AAA=");
 
         call.model_does(says("i1", "Hello, I’m an AI assistant.")).await;
-        assert_eq!(call.plays().await["media"]["payload"], "//8=");
-        let mark = call.plays().await["mark"]["name"].as_str().expect("a mark").to_owned();
+        assert_eq!(call.plays().await, ToPhone::Sound("//8=".to_owned()));
+        let mark = call.marks().await;
         call.phone.send(FromPhone::Played(mark)).await.expect("played");
         assert_eq!(
             call.note().await,
@@ -639,14 +641,14 @@ mod tests {
 
         // They speak over the next thing...
         call.model_does(says("i2", "I call because")).await;
-        assert_eq!(call.plays().await["event"], "media");
-        assert_eq!(call.plays().await["event"], "mark");
+        assert_eq!(call.plays().await, ToPhone::Sound("//8=".to_owned()));
+        call.marks().await;
         call.model_does([
             json!({ "type": "input_audio_buffer.speech_started" }),
             json!({ "type": "conversation.item.input_audio_transcription.completed", "transcript": "Wait." }),
         ])
         .await;
-        assert_eq!(call.plays().await["event"], "clear");
+        assert_eq!(call.plays().await, ToPhone::Hush);
         assert_eq!(call.note().await, line(Speaker::Nano, "I call because", true));
         assert_eq!(call.note().await, line(Speaker::Them, "Wait.", false));
 
@@ -659,7 +661,7 @@ mod tests {
         let mut call = call(Duration::from_mins(5)).await;
 
         call.model_does(wants("press_keys", &json!({ "keys": "1 #" }))).await;
-        assert_eq!(call.plays().await["dtmf"]["digits"], "1#");
+        assert_eq!(call.plays().await, ToPhone::Keys("1#".to_owned()));
         assert_eq!(
             call.note().await,
             line(Speaker::Note, "Pressed keys on the phone", false)
@@ -676,9 +678,9 @@ mod tests {
         assert_eq!(call.note().await, Note::Outcome("Friday at 7".to_owned()));
 
         // Only the second was played, and then it hangs up once that was heard...
-        assert_eq!(call.plays().await["event"], "media");
-        let mark = call.plays().await["mark"]["name"].as_str().expect("a mark").to_owned();
-        assert_eq!(call.plays().await["mark"]["name"], LAST);
+        assert_eq!(call.plays().await, ToPhone::Sound("//8=".to_owned()));
+        let mark = call.marks().await;
+        assert_eq!(call.marks().await, LAST);
         call.phone.send(FromPhone::Played(mark)).await.expect("played");
         call.phone
             .send(FromPhone::Played(LAST.to_owned()))

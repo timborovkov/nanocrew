@@ -6,30 +6,30 @@ import {
     firstChoice,
     firstName,
     isConnected,
+    pickedNanos,
     presetOfListed,
 } from '@/lib/connections';
 import type { App } from '@/lib/connections';
 
 test('firstChoice picks the nanos a new connection starts with', () => {
     const crew = [{ id: 1 }, { id: 2 }, { id: 3 }];
-    const all = { all_nanos: true, nano_ids: [] };
 
-    expect(firstChoice(crew, '/settings/connections', undefined)).toEqual(all);
-    expect(firstChoice(crew, '/settings/connections?nano=2', undefined)).toEqual({
-        all_nanos: false,
-        nano_ids: [2],
-    });
-    expect(firstChoice(crew, '/settings/connections?nano=9', undefined)).toEqual(all);
+    expect(firstChoice(crew, undefined)).toEqual({ all_nanos: true, nano_ids: [] });
 
     // A sign-in that failed gives back what was picked, without nanos that left...
-    expect(firstChoice(crew, '/settings/connections', [3, 9])).toEqual({
-        all_nanos: false,
-        nano_ids: [3],
-    });
-    expect(firstChoice(crew, '/settings/connections', [])).toEqual({
-        all_nanos: false,
-        nano_ids: [],
-    });
+    expect(firstChoice(crew, [3, 9])).toEqual({ all_nanos: false, nano_ids: [3] });
+    expect(firstChoice(crew, [])).toEqual({ all_nanos: false, nano_ids: [] });
+});
+
+test('pickedNanos says who may use something while the list is folded', () => {
+    const crew = [
+        { id: 1, name: 'Ada', space_id: 1 },
+        { id: 2, name: 'Pip', space_id: 1 },
+    ];
+
+    expect(pickedNanos({ all_nanos: true, nano_ids: [] }, crew)).toBe('Pick only some');
+    expect(pickedNanos({ all_nanos: false, nano_ids: [2, 9] }, crew)).toBe('1 of 2: Pip');
+    expect(pickedNanos({ all_nanos: false, nano_ids: [] }, crew)).toBe('Nobody picked yet');
 });
 
 const app = (id: string, category: string, also: string[] = []): App => ({
@@ -84,7 +84,7 @@ test('appsFor puts the ones that only take a click first, in each category', () 
 });
 
 test('askedFor opens the form for an app from the list, and nothing else', () => {
-    expect(askedFor(apps, '/settings/connections?add=tasks&nano=2')?.address).toBe(
+    expect(askedFor(apps, '/settings/connections?add=tasks')?.address).toBe(
         'https://tasks.test/mcp',
     );
     expect(askedFor(apps, '/settings/connections?add=https://evil.test/mcp')).toBeNull();

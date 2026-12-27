@@ -597,6 +597,7 @@ fn rubric(tool: &str) -> Rubric {
         | Reach::WantsLogin(_)
         | Reach::SignsIn(_)
         | Reach::Codes(_)
+        | Reach::SetsUp
         | Reach::SpeaksFor
         | Reach::Unknown => ACTION,
     }
