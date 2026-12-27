@@ -2,6 +2,12 @@
 
 Each release has a heading with its version, and what's below it goes into the release on GitHub. [Update Nanocrew](docs/updates.md) says how to get one.
 
+## Unreleased
+
+Fixed:
+
+- While a nano was writing, what you typed could show up only once you stopped, in a long chat that was just opened or during a very long reply. Now the chat waits for you, and your letters come first.
+
 ## 0.3.0
 
 **Do you have 0.2.0?** Nothing needs a setting before you update. Read [what changes by itself](https://github.com/timborovkov/nanocrew/blob/main/docs/updates.md#from-020-to-030).

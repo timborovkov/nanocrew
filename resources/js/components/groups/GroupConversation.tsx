@@ -26,7 +26,7 @@ import { useGroupDrafts } from '@/lib/feed';
 import { cardsOf, currentLines, nanosOf, newestAnswer, sentTo, thinking } from '@/lib/groups';
 import { useGradually } from '@/lib/gradually';
 import { useListening } from '@/lib/listening';
-import { jumpTo, messageId } from '@/lib/jump';
+import { isDrawn, jumpTo, messageId } from '@/lib/jump';
 import { useLines } from '@/lib/lines';
 import { answered } from '@/lib/replies';
 import type { Answered } from '@/lib/replies';
@@ -45,8 +45,6 @@ interface Props {
     onReply: (answers: Answered) => void;
 }
 
-const jump = (key: string) => jumpTo(messageId(key));
-
 const SPEAKER = 'relative flex max-w-full items-center gap-2 text-body font-medium';
 
 export default function GroupConversation(props: Props) {
@@ -59,7 +57,14 @@ export default function GroupConversation(props: Props) {
     const { lines: all, keep, toggle } = useLines(entries, { cards, runs, pulls });
     const arriving = landing(outgoing, newestOwn(chat.lines));
     const lines = all.filter(({ key }) => key !== arriving);
-    const shown = useGradually(lines);
+    const { shown, drawAll } = useGradually(lines, scroller);
+    const jump = (key: string) => {
+        if (!isDrawn(messageId(key))) {
+            drawAll();
+        }
+
+        jumpTo(messageId(key));
+    };
     const speakers = nanosOf(lines, entries, members);
     const sent = new Map(entries.map((entry) => [entry.key, entry]));
     const places = placesOf(entries, subagents);

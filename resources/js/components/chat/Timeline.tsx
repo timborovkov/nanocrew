@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { LEAVE } from '@/lib/jump';
+import { GROWS_ABOVE, LEAVE } from '@/lib/jump';
 import { cn } from '@/lib/utils';
 
 /** How many pixels may be left to scroll while someone still counts as reading the latest. */
@@ -50,6 +50,7 @@ export default function Timeline({
         }
 
         let follows = true;
+        let isLeaving = false;
         let isUnfolding = false;
         let last = { top: 0, height: 0, room: 0 };
 
@@ -64,13 +65,17 @@ export default function Timeline({
             const isResized = box.scrollHeight !== last.height || box.clientHeight !== last.room;
             const wentUp = !isResized && box.scrollTop < last.top && left() > 1;
 
-            follows = !wentUp && (follows || left() < NEAR);
+            // The first steps of a jump are still near the end...
+            isLeaving = isLeaving && !wentUp && left() < NEAR;
+            follows = !wentUp && (follows || (!isLeaving && left() < NEAR));
             look();
             setAtEnd(follows || left() < NEAR);
         };
 
         const leave = () => {
             follows = false;
+            isLeaving = true;
+            look();
         };
 
         // What someone unfolds has to stay where they pressed it...
@@ -105,6 +110,7 @@ export default function Timeline({
 
         box.addEventListener('scroll', onScroll, { passive: true });
         box.addEventListener(LEAVE, leave);
+        box.addEventListener(GROWS_ABOVE, onScroll);
         box.addEventListener('click', onClick);
         size.observe(content.current);
         size.observe(box);
@@ -112,6 +118,7 @@ export default function Timeline({
         return () => {
             box.removeEventListener('scroll', onScroll);
             box.removeEventListener(LEAVE, leave);
+            box.removeEventListener(GROWS_ABOVE, onScroll);
             box.removeEventListener('click', onClick);
             size.disconnect();
         };
