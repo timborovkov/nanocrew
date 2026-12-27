@@ -112,7 +112,7 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust), and 
 
 ## See how well a model does
 
-`tests/evals.rs` puts a model in situations a nano gets into: finding what was said long ago, remembering the right things, asking before it acts, picking one of many tools, keeping to a repository's own rules, and saying nothing when there's nothing to report. A case is judged by what happened, such as which tools ran, what's in memory and what other services got.
+`tests/evals.rs` puts a model in situations a nano gets into: finding what was said long ago, remembering the right things, asking before it acts, picking one of many tools, keeping to a repository's own rules, tidying a memory without losing what still counts, and saying nothing when there's nothing to report. A case is judged by what happened, such as which tools ran, what's in memory and what other services got.
 
 `cargo test --test evals` checks the cases themselves, without a model and for free. Each has to pass a good run and fail a bad one. Asking a real model costs money, so that needs a model and a budget in dollars:
 

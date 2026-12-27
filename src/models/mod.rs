@@ -49,6 +49,7 @@ pub mod sso;
 pub mod subagent;
 pub mod task;
 pub mod telegram;
+mod tidying;
 pub mod timer;
 pub mod upload;
 pub mod usage_record;
@@ -116,6 +117,7 @@ pub use task::{
     Byline, NanoName, Task, TaskChange, TaskComment, TaskCommentPolicy, TaskPart, TaskPolicy, TaskPriority, TaskStatus,
 };
 pub use telegram::{TelegramAccount, TelegramBot, TelegramCard, TelegramCode, TelegramOutgoing};
+pub use tidying::{Tidied, Tidying, TidyingPolicy, Untidied};
 pub use timer::{MAX_TIMERS, Timer, Timers, Whens};
 pub use upload::{SharedFile, Upload};
 pub use usage_record::{Purpose, UsageRecord};

@@ -450,6 +450,30 @@ export interface Memory {
     updated_at: string;
 }
 
+/** One change of a tidying, and why the model made it. */
+export interface Tidied {
+    why: string;
+    before: { id: number; text: string }[];
+    /** What one memory says now instead of those, or nothing if they went. */
+    after: string | null;
+}
+
+/** One time that a model went through what a nano remembers. */
+export interface Tidying {
+    id: number;
+    at: string;
+    /** For whom, if that's someone else. */
+    person: string | null;
+    /** Whether it was about memories that nobody had checked. */
+    unchecked: boolean;
+    changes: Tidied[];
+    /** How long what was there before can come back. */
+    until: string;
+    restored_at: string | null;
+    /** How many had changed since, and stayed beside what came back. */
+    stayed: number;
+}
+
 /** How much a model thinks before it answers. */
 export type Effort = 'low' | 'medium' | 'high';
 

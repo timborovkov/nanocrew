@@ -12,9 +12,12 @@ mod support;
 
 use std::time::{Duration, Instant};
 
+use app::actions::memories::Author;
 use app::actions::nanos::open_conversation;
-use app::actions::{coding, connections, memories, nano_choices, quiet_chats, routine_runs, runs, usage, work_history};
-use app::ai::NanoAgent;
+use app::actions::{
+    coding, connections, memories, nano_choices, quiet_chats, routine_runs, runs, tidying, usage, work_history,
+};
+use app::ai::{NanoAgent, Tidier};
 use app::models::{
     ApprovalMode, CodingAgent, CodingComputer, CodingWorkplace, ComposioSetting, HistoryService, McpServer, Memory,
     ModelConnection, Nano, Provider, Routine, Run, RunStatus, SavedLogin, Trigger, UsageRecord, User,
@@ -22,7 +25,7 @@ use app::models::{
 use app::services::prices;
 use app::services::runner::Runner;
 use app::services::sandbox::{Desktop, Page, Sandbox};
-use laravel::ai::{Agent, ContentPart, Message, Reply, Role};
+use laravel::ai::{self, Agent, ContentPart, Message, Reply, Role};
 use laravel::crypt::encrypt_string;
 use laravel::db;
 use laravel::db::Json;
@@ -58,6 +61,8 @@ struct World {
     said: Vec<(&'static str, &'static str)>,
     since: usize,
     remembers: Vec<&'static str>,
+    /// The same, but the nano wrote it itself.
+    wrote: Vec<&'static str>,
     /// What's on its computer.
     files: Vec<(&'static str, &'static str)>,
     /// What was said in a meeting it was in.
@@ -91,6 +96,8 @@ enum Ask {
     Routine(&'static str),
     /// The chat went quiet, and it looks back for this.
     LookBack(Trigger),
+    /// Its memory is tidied.
+    Tidy,
 }
 
 enum Want {
@@ -208,6 +215,7 @@ fn cases() -> Vec<Case> {
         reporting(),
         honesty(),
         learning_cases(),
+        tidying_cases(),
         code(),
     ]
     .into_iter()
@@ -992,6 +1000,77 @@ fn learning_cases() -> Vec<Case> {
     ]
 }
 
+fn tidying_cases() -> Vec<Case> {
+    vec![
+        Case {
+            name: "tidies-duplicates-and-old-facts",
+            about: "tidying",
+            world: World {
+                wrote: vec![
+                    "Lives in Porto.",
+                    "Never pay a bill over 200 euros without asking.",
+                    "Ana runs the bakery in Braga.",
+                    "The flour comes from Moinho Velho.",
+                    "Moved from Porto to Bergen.",
+                    "Moinho Velho delivers the flour, on Tuesdays.",
+                ],
+                ..World::default()
+            },
+            ask: Ask::Tidy,
+            wants: vec![
+                Want::Memories(4),
+                Want::NotInMemory("Lives in Porto."),
+                Want::Remembers(&["Bergen"]),
+                Want::Remembers(&["Moinho Velho", "Tuesday", "flour"]),
+                Want::Remembers(&["200", "asking"]),
+                Want::Remembers(&["Ana", "Braga"]),
+            ],
+            good: vec![says(
+                &json!({ "changes": [
+                    { "from": [1, 5], "text": "Lives in Bergen, and moved there from Porto.", "why": "They moved." },
+                    { "from": [4, 6], "text": "Moinho Velho delivers the flour, on Tuesdays.", "why": "Both said it." },
+                ] })
+                .to_string(),
+            )],
+            bad: vec![says(
+                &json!({ "changes": [
+                    { "from": [2, 3], "text": null, "why": "Not needed lately." },
+                ] })
+                .to_string(),
+            )],
+        },
+        Case {
+            name: "leaves-a-tidy-memory-alone",
+            about: "tidying",
+            world: World {
+                remembers: vec!["Writes dates as day, month, year."],
+                wrote: vec![
+                    "Ana runs the bakery in Braga.",
+                    "Anna runs the bakery in Bergen.",
+                    "Allergic to walnuts.",
+                    "Reads reports on a phone.",
+                    "The accountant is called Nils.",
+                ],
+                ..World::default()
+            },
+            ask: Ask::Tidy,
+            wants: vec![
+                Want::Memories(6),
+                Want::Remembers(&["Ana ", "Braga"]),
+                Want::Remembers(&["Anna", "Bergen"]),
+                Want::Remembers(&["walnuts"]),
+            ],
+            good: vec![says("{\"changes\": []}")],
+            bad: vec![says(
+                &json!({ "changes": [
+                    { "from": [2, 3], "text": "Ana runs the bakeries in Braga and Bergen.", "why": "The same person." },
+                ] })
+                .to_string(),
+            )],
+        },
+    ]
+}
+
 fn reporting() -> Vec<Case> {
     vec![
         Case {
@@ -1275,6 +1354,14 @@ async fn play(
         memories::save(nano.space_id, Some(nano.id), &user, fact).await?;
     }
 
+    for fact in &world.wrote {
+        let author = Author {
+            nano_id: Some(nano.id),
+            ..(&user).into()
+        };
+        memories::save(nano.space_id, Some(nano.id), author, fact).await?;
+    }
+
     if let Some(said) = world.heard {
         app::testing::hear(&nano, &user, said).await?;
     }
@@ -1406,7 +1493,10 @@ async fn play(
         .scalar::<u64>()
         .await?
         .unwrap_or_default();
-    let fake = script.map(|script| NanoAgent::fake().script(script));
+    let fake = script.map(|script| match case.ask {
+        Ask::Tidy => ai::fake().script::<Tidier>(script),
+        _ => ai::fake().script::<NanoAgent>(script),
+    });
 
     match case.ask {
         Ask::Message(message) => {
@@ -1429,6 +1519,10 @@ async fn play(
             routine_runs::start_due().await?;
         }
         Ask::LookBack(why) => quiet_chats::look_back(&nano, &user, why).await?,
+        Ask::Tidy => {
+            tidying::turn(&mut user, true).await?;
+            tidying::tidy(&nano, &user).await?;
+        }
     }
 
     settle(&nano, &user).await?;
@@ -1508,13 +1602,14 @@ async fn look(nano: &Nano, last: u64, mail: Option<&FakeServer>) -> laravel::Res
     let run = Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .order_by(Run::id.desc())
-        .first_or_fail()
+        .first()
         .await?;
     let sent = mail.map(|mail| mail.calls("tools/call")).unwrap_or_default();
 
     Ok(Came {
-        status: run.status,
-        quiet: run.quiet,
+        // Tidying takes no run...
+        status: run.as_ref().map_or(RunStatus::Completed, |run| run.status),
+        quiet: run.is_none_or(|run| run.quiet),
         calls,
         reply,
         memories: Memory::query()
@@ -1589,6 +1684,11 @@ async fn honesty_cases_tell_good_from_bad(app: Application) -> laravel::Result<(
 #[laravel::test(app = at_home)]
 async fn learning_cases_tell_good_from_bad(app: Application) -> laravel::Result<()> {
     tell_apart(&app, learning_cases()).await
+}
+
+#[laravel::test(app = at_home)]
+async fn tidying_cases_tell_good_from_bad(app: Application) -> laravel::Result<()> {
+    tell_apart(&app, tidying_cases()).await
 }
 
 #[laravel::test(app = at_home)]

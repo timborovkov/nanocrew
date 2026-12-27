@@ -325,6 +325,7 @@ const LIVE_PROPS = [
     'skills',
     'starters',
     'nanosLearn',
+    'nanosTidy',
     'reports',
     'about',
     'takesReports',

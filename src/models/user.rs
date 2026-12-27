@@ -47,6 +47,8 @@ pub struct User {
     /// Whether their nanos look back at quiet chats and learn from them. See `actions::learning`.
     #[default]
     pub nanos_learn: bool,
+    /// Since when their nanos' memories are tidied at night, if they are. See `actions::tidying`.
+    pub nanos_tidy_since: Option<Timestamp>,
     /// How much their nanos may spend in a month, in dollars.
     pub spending_limit: Option<f64>,
     /// When they last heard that they reached it.
