@@ -14,6 +14,7 @@ import Intro from '@/components/settings/Intro';
 import Setting from '@/components/settings/Setting';
 import SwitchField from '@/components/SwitchField';
 import { Button } from '@/components/ui/button';
+import { buttonVariants } from '@/components/ui/button-variants';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { toolCount } from '@/lib/connections';
@@ -241,20 +242,15 @@ function Connected({ server, takesReports, redirectAddress }: ConnectedProps) {
                         Try again
                     </Button>
                 )}
-                <Button
-                    variant="outline"
-                    nativeButton={false}
-                    render={
-                        <a
-                            href={new URL(server.address).origin}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                        />
-                    }
+                <a
+                    className={buttonVariants({ variant: 'outline' })}
+                    href={new URL(server.address).origin}
+                    target="_blank"
+                    rel="noopener noreferrer"
                 >
                     Open The Timeline
                     <ExternalLinkIcon />
-                </Button>
+                </a>
                 {server.sign_in !== 'none' && (
                     <SignInAgain
                         server={server}
