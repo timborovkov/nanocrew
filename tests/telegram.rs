@@ -3162,3 +3162,28 @@ async fn a_takeover_says_whose_browser_it_is_and_for_whom(app: Application) -> l
 
     Ok(())
 }
+
+#[laravel::test]
+async fn chats_that_have_to_wait_hold_up_no_other(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    install(true).await?;
+    let later = laravel::now().timestamp() + laravel::time::SignedDuration::from_hours(1);
+
+    for chat_id in 1..=30 {
+        let waits = chat_id < 30;
+
+        create!(TelegramOutgoing {
+            chat_id: chat_id,
+            method: "sendMessage",
+            body: json!({ "chat_id": chat_id, "text": format!("For {chat_id}") }).to_string(),
+            not_before: waits.then_some(later),
+        })
+        .await?;
+    }
+
+    app.tick("send-telegram").await?;
+
+    assert_eq!(telegram.texts(), ["For 30"]);
+
+    Ok(())
+}

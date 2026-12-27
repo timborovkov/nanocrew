@@ -2221,3 +2221,40 @@ async fn a_change_too_long_to_check_goes_to_the_owner(app: Application) -> larav
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_list_can_lead_to_itself(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano(true).await?;
+    let list = lists::make(space_of(&user), &user, "Tasks", vec![field("What", FieldKind::Text)])
+        .await?
+        .expect("a list");
+    let after = NewField {
+        list: Some(list.id),
+        ..field("After", FieldKind::Link)
+    };
+    let more = Change {
+        add: vec![after],
+        ..Change::default()
+    };
+    let list = lists::change(&list, &user, more).await?.expect("it's fine");
+    let first = add(&list, &user, &[("f1", "Dig")]).await?;
+    add(&list, &user, &[("f1", "Plant"), ("f2", &first.id.to_string())]).await?;
+    let page = page(&nano, &list, &["What", "After"], &[]).await?;
+
+    let views = Visit {
+        app: &app,
+        user: &user,
+        page: &page,
+    }
+    .views("")
+    .await;
+
+    // Its links say what they lead to...
+    assert_eq!(
+        views[0]["fields"][1]["options"],
+        json!([{ "id": first.id, "title": "Dig" }])
+    );
+
+    Ok(())
+}

@@ -230,6 +230,10 @@ async fn work_on(desk: &Desk<'_>, with_files: bool) -> laravel::Result<()> {
 
     if !with_files {
         for row in stops_in(kind).await? {
+            if row.not_before.is_some_and(|after| after > now) {
+                continue;
+            }
+
             attempt(desk, &row).await?;
         }
     }

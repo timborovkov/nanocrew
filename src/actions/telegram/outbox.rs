@@ -33,11 +33,13 @@ pub async fn send() -> laravel::Result<()> {
         return Ok(());
     };
 
-    for message in next().await?.into_iter().take(BATCH) {
-        if message.not_before.is_some_and(|after| after > now) {
-            continue;
-        }
+    // Chats that have to wait leave their place to others...
+    let due = next()
+        .await?
+        .into_iter()
+        .filter(|message| message.not_before.is_none_or(|after| after <= now));
 
+    for message in due.take(BATCH) {
         if !deliver(&api, message, now).await? {
             break;
         }

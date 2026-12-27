@@ -273,7 +273,13 @@ pub async fn views(
 
     // Each list once, however many parts show it or lead to it...
     let own: HashSet<u64> = parts.iter().map(|(_, id, ..)| *id).collect();
-    let linked: HashSet<u64> = parts.iter().flat_map(|(.., reads)| reads[1..].to_vec()).collect();
+    // A list can also lead to itself...
+    let linked: HashSet<u64> = parts
+        .iter()
+        .filter_map(|(_, id, block, _)| Some(links(lists.get(id)?, block)))
+        .flatten()
+        .filter_map(|field| field.list)
+        .collect();
 
     for id in own.union(&linked) {
         if let Some(list) = lists.remove(id) {
