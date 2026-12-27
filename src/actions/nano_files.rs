@@ -12,7 +12,7 @@ use crate::actions::{imports, memories, routines, skills, spaces};
 use crate::models::{Nano, PICTURES, Person, User};
 use crate::services::approvals::Site;
 use crate::services::imports::NewBot;
-use crate::services::imports::nano_file::{Cleaned, FileLook, FileRoutine, FileSkill, NanoFile, named, schedule};
+use crate::services::imports::nano_file::{Cleaned, FileLook, FileRoutine, FileSkill, NanoFile, schedule};
 use crate::services::own_sites;
 
 /// All that one person may put in a nano's file, to look through and pick from.
@@ -21,7 +21,7 @@ pub struct Draft {
     #[serde(flatten)]
     nano: NewBot,
     had_hidden: bool,
-    /// Whether someone else wrote some of the profile.
+    /// Whether someone else wrote some of the profile, or a nano did and nobody said yet that it looks right.
     by_others: bool,
     /// Stands for all of it, so nothing goes in a file that they didn't have on the page.
     seen: String,
@@ -48,7 +48,7 @@ pub async fn draft(nano: &Nano, user: &User) -> laravel::Result<Result<Draft, &'
 
         Draft {
             seen,
-            by_others: nano.is_described_by_others(user.into()),
+            by_others: !nano.is_in_words_of(user.into()),
             had_hidden: cleaned.had_hidden,
             nano: cleaned.nano.shown(left_out, cleaned.secrets),
         }
@@ -151,7 +151,7 @@ async fn offer(nano: &Nano, user: &User) -> laravel::Result<Result<Offer, &'stat
     for routine in routines::of(nano.id).await? {
         if Person::from(&routine) != person {
             others += 1;
-        } else if routine.is_marked() {
+        } else if routine.is_marked() || routine.on_behalf.is_some() {
             unchecked += 1;
         } else if routine.is_over(now) {
             over += 1;
@@ -218,7 +218,8 @@ async fn offer(nano: &Nano, user: &User) -> laravel::Result<Result<Offer, &'stat
                 format!(
                     "The files of the skill “{}”. Only their names go along: {}.",
                     skill.name,
-                    named(&skill.files_left_out)
+                    // All of them, because they go in...
+                    skill.files_left_out.join(", ")
                 )
             }));
 

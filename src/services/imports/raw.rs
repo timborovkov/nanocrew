@@ -5,7 +5,7 @@ use std::io::{Error, Write};
 use serde::Serialize;
 
 use super::Look;
-use crate::models::When;
+use crate::models::{GithubEvent, When};
 
 #[derive(Default, Serialize)]
 pub struct Bot {
@@ -36,6 +36,8 @@ pub struct Skill {
     pub name: String,
     pub description: String,
     pub steps: String,
+    /// What to say about it besides, in our own words.
+    pub to_do: Vec<String>,
     pub unknown: Vec<String>,
 }
 
@@ -62,6 +64,8 @@ pub struct Start {
     pub minutes: Option<u32>,
     /// The schedule itself, if it's from Nanocrew.
     pub when: Option<When>,
+    /// What on GitHub starts it, if that's from Nanocrew. Only what this version knows.
+    pub events: Option<Vec<GithubEvent>>,
     /// When it runs, in words.
     pub said: String,
     pub timezone: String,

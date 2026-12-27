@@ -3,6 +3,7 @@
 //! What goes in is what [`NanoFile`] has a field for, and nothing else, so nothing about an install or a person
 //! gets in because someone forgot to take it out. Coming back, it's a stranger's file like any other here.
 
+use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::sync::LazyLock;
 use std::time::Instant;
@@ -120,11 +121,12 @@ pub struct Cleaned {
 impl NanoFile {
     /// Take out what looks like a key, what nobody can see, and every address of this install, in all texts.
     pub fn clean(mut self, own: &HashSet<Site>) -> Result<Cleaned, &'static str> {
+        let own = Own::new(own);
         let mut cleaner = Cleaner::new(Instant::now() + MAX_TIME);
         let mut text = |text: &mut String, place: &str, limit: Option<usize>| {
             // First, because a character nobody can see could hide an address...
             let clean = cleaner.clean(text, place);
-            let without = without_addresses(&clean, own);
+            let without = own.taken_out_of(&clean);
 
             if without != clean {
                 note(&mut cleaner.secrets, &format!("an address of this Nanocrew in {place}"));
@@ -221,7 +223,7 @@ impl NanoFile {
             github: routine
                 .github
                 .iter()
-                .filter_map(|event| GithubEvent::deserialize(json!(event)).ok())
+                .filter_map(|event| GithubEvent::named(event))
                 .collect(),
             only_when: routine.only_when.clone(),
             skills: Vec::new(),
@@ -235,6 +237,7 @@ impl NanoFile {
             name: skill.name.clone(),
             description: skill.description.clone(),
             steps: skill.steps.clone(),
+            to_do: Vec::new(),
         };
         let memory = |(index, text): (usize, &String)| NewMemory {
             id: format!("m{index}"),
@@ -280,42 +283,83 @@ pub fn schedule(when: &When) -> Value {
     written
 }
 
-/// A text without addresses that lead here. Whoever has one of a webhook also needs its key, but the part that
-/// can't be guessed is nobody else's business.
-fn without_addresses(text: &str, own: &HashSet<Site>) -> String {
-    static ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?i)\bhttps?://[^\s"'<>()\[\]{}`]*[^\s"'<>()\[\]{}`.,;:!?]"#).expect("a pattern")
-    });
-    // Without what's in front. A single word isn't one, such as "localhost" in a sentence...
-    static BARE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r#"(^|[\s"'<>()\[\]{}`,;])([\w-]+(?:\.[\w-]+)*(?::\d+)?(?:/[^\s"'<>()\[\]{}`]*[^\s"'<>()\[\]{}`.,;:!?])?)"#,
-        )
-        .expect("a pattern")
-    });
-    static DOOR: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)/api/(?:webhooks|github)/[a-z0-9]{32}").expect("a pattern"));
+/// The addresses that lead here, however a text writes them.
+struct Own<'a> {
+    sites: &'a HashSet<Site>,
+    pattern: Option<Regex>,
+}
 
-    let is_own = |address: &str| Site::of(address).is_some_and(|site| own.contains(&site));
-    let text = ADDRESS.replace_all(text, |address: &Captures| {
-        let address = &address[0];
+impl<'a> Own<'a> {
+    fn new(sites: &'a HashSet<Site>) -> Self {
+        let mut hosts: Vec<&str> = sites.iter().map(Site::host).collect();
+        // The first that fits counts, and one could begin with another...
+        hosts.sort_by_key(|host| (Reverse(host.len()), *host));
+        hosts.dedup();
+        let hosts = hosts.into_iter().map(regex::escape).collect::<Vec<_>>().join("|");
+        let end = r#"\s"'<>()\[\]{}`|“”‘’«»"#;
 
-        if DOOR.is_match(address) || is_own(address) {
-            LEFT_OUT
-        } else {
-            address
+        Self {
+            sites,
+            pattern: (!hosts.is_empty()).then(|| {
+                Regex::new(&format!(
+                    r"(?xi)
+                    (?<before> ^ | [^a-z0-9.\-] )
+                    (?<start> (?: [a-z][a-z0-9+.\-]*:// )? (?: [\w.+%:~\-]+@ )? )
+                    (?<host> {hosts} )
+                    (?<longer> \.?-?[a-z0-9][a-z0-9.\-]* )?
+                    (?: \.?:(?<port> \d+ ) )?
+                    (?<path> \.?(?: [/?\#][^{end}]*[^{end}.,;:!?*_] | / ) )?"
+                ))
+                .expect("a pattern")
+            }),
         }
-        .to_owned()
-    });
+    }
 
-    BARE.replace_all(&text, |bare: &Captures| {
-        if bare[2].contains(['.', ':', '/']) && is_own(&format!("http://{}", &bare[2])) {
-            format!("{}{LEFT_OUT}", &bare[1])
-        } else {
-            bare[0].to_owned()
+    fn is_meant(&self, found: &Captures) -> bool {
+        let has = |part: &str| found.name(part).is_some_and(|part| !part.is_empty());
+        let host = &found["host"];
+
+        // Another one that only begins the same...
+        if has("longer") {
+            return false;
         }
-    })
-    .into_owned()
+
+        // A single word may not be one, such as "localhost" in a sentence or a folder's name...
+        if !host.contains(['.', ':']) && !has("start") {
+            let is_in_path = ["/", "\\", "_"].contains(&&found["before"]);
+
+            if is_in_path || !(has("port") || has("path")) {
+                return false;
+            }
+        }
+
+        let port = match found.name("port").map(|port| port.as_str()) {
+            None | Some("80" | "443") => String::new(),
+            Some(port) => format!(":{port}"),
+        };
+
+        Site::of(&format!("http://{host}{port}")).is_some_and(|site| self.sites.contains(&site))
+    }
+
+    /// A text without them. Whoever has the address of a webhook also needs its key, but the part that can't be
+    /// guessed is nobody else's business, wherever it was.
+    fn taken_out_of(&self, text: &str) -> String {
+        static DOOR: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(?i)(?:https?://)?[\w.:\[\]@%/-]*/api/(?:webhooks|github)/[a-z0-9]{32}").expect("a pattern")
+        });
+
+        let text = DOOR.replace_all(text, LEFT_OUT);
+
+        match &self.pattern {
+            Some(pattern) => pattern
+                .replace_all(&text, |found: &Captures| match self.is_meant(found) {
+                    true => format!("{}{LEFT_OUT}", &found["before"]),
+                    false => found[0].to_owned(),
+                })
+                .into_owned(),
+            None => text.into_owned(),
+        }
+    }
 }
 
 /// Every nano in some files, one in each, and the files that hold none.
@@ -379,18 +423,6 @@ fn read_one(bytes: &[u8], values: &mut usize) -> Result<Bot, &'static str> {
 fn bot(nano: NanoFile, beside: Unknown) -> Bot {
     let names = |unknown: Unknown| unknown.into_iter().map(|(name, _)| name);
     let look = Look::read(&nano.look);
-    let to_do = nano
-        .skills
-        .iter()
-        .filter(|skill| !skill.files_left_out.is_empty())
-        .map(|skill| {
-            format!(
-                "The skill “{}” had files that didn’t come along: {}. Check that its steps work without them.",
-                skill.name.chars().take(MAX_NAME).collect::<String>(),
-                named(&skill.files_left_out)
-            )
-        })
-        .collect();
 
     Bot {
         name: nano.name,
@@ -405,6 +437,15 @@ fn bot(nano: NanoFile, beside: Unknown) -> Bot {
                 name: skill.name,
                 description: skill.description,
                 steps: skill.steps,
+                to_do: (!skill.files_left_out.is_empty())
+                    .then(|| {
+                        format!(
+                            "Check that its steps work without its files, which didn’t come along: {}.",
+                            named(&skill.files_left_out)
+                        )
+                    })
+                    .into_iter()
+                    .collect(),
                 unknown: names(skill.unknown).collect(),
             })
             .collect(),
@@ -419,13 +460,12 @@ fn bot(nano: NanoFile, beside: Unknown) -> Bot {
             .chain(names(nano.unknown))
             .chain(names(nano.look.unknown))
             .collect(),
-        to_do,
         ..Bot::default()
     }
 }
 
 /// The first few names, and how many more there are.
-pub fn named(names: &[String]) -> String {
+fn named(names: &[String]) -> String {
     let shown = names.iter().take(MAX_NAMED).cloned().collect::<Vec<_>>().join(", ");
 
     match names.len().saturating_sub(MAX_NAMED) {
@@ -447,7 +487,12 @@ fn routine(routine: FileRoutine) -> Routine {
     }
 
     if !routine.github.is_empty() {
-        starts.push(on("github", routine.github.join(", ")));
+        let known = routine.github.iter().filter_map(|event| GithubEvent::named(event));
+
+        starts.push(Start {
+            events: Some(known.collect()),
+            ..on("github", routine.github.join(", "))
+        });
     }
 
     // Its owner started it by hand, so nothing is missing...

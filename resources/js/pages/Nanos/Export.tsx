@@ -16,13 +16,15 @@ import type { Nano } from '@/lib/types';
 
 interface Props {
     nano: Nano;
-    draft: Draft | null;
-    /** Why there can't be a file. */
-    problem: string | null;
+    offer: {
+        draft: Draft | null;
+        /** Why there can't be a file. */
+        problem: string | null;
+    };
 }
 
 /** Everything that could go in a nano's file, before someone saves it to give away. */
-export default function Export({ nano, draft, problem }: Props) {
+export default function Export({ nano, offer: { draft, problem } }: Props) {
     return (
         <div className="flex h-full flex-col">
             <Head title={`Save ${nano.name} as a file`} />
@@ -57,7 +59,7 @@ function Contents({ nano, draft }: { nano: Nano; draft: Draft }) {
         form.post(`/nanos/${nano.id}/export`, {
             onSuccess: ({ name, text }) => download(name, text),
             // It may be another one by now...
-            onError: () => router.reload({ only: ['nano', 'draft', 'problem'] }),
+            onError: () => router.reload({ only: ['nano', 'offer'] }),
         }).catch((error: unknown) => setProblem(explainUnread(error)));
     }
 

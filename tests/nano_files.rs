@@ -1,7 +1,12 @@
-use app::actions::{memories, nanos, routines, skills};
-use app::models::{ApprovalMode, Memory, Nano, NanoChoice, Routine, Run, Skill, SkillFile, User, When};
+use std::time::Duration;
+
+use app::actions::{imports, memories, nanos, routines, skills};
+use app::models::{
+    ApprovalMode, Memory, Nano, NanoChoice, OnBehalf, Routine, Run, Skill, SkillFile, SpaceMember, User, When,
+};
 use app::services::own_sites;
 use app::testing::{join, space_of};
+use laravel::db;
 use laravel::http::client::Attachment;
 use laravel::model::{create, update};
 use laravel::testing::TestResponse;
@@ -79,7 +84,7 @@ async fn draft(app: &Application, user: &User, nano: &Nano) -> Value {
     let (page, _) = page.split_once("</script>").expect("its end");
     let page: Value = serde_json::from_str(page).expect("props");
 
-    page["props"]["draft"].clone()
+    page["props"]["offer"]["draft"].clone()
 }
 
 async fn save(app: &Application, user: &User, nano: &Nano, draft: &Value, chosen: &[String]) -> TestResponse {
@@ -299,10 +304,15 @@ async fn nothing_that_belongs_to_this_install_goes_in(app: Application) -> larav
     let ben = User::factory().create().await?;
     join(&ben, nano.space_id).await?;
     own_sites::opened(ben.id, "https://nanos.example.org");
+    own_sites::opened(ben.id, "http://[fd00::1]:8000");
     update!(nano {
         job: format!(
             "Use {KEY} to log in. Post to https://nanos.example.net/api/webhooks/{HOOK}. Read https://example.com/news and example.com/more. \
-             See http://localhost/nanos/71 and localhost/lists/72, or nanos.exa\u{200b}mple.org."
+             See http://localhost/nanos/71 and localhost/lists/72, or nanos.exa\u{200b}mple.org. Some say \
+             **https://nanos.example.org**, _https://nanos.example.org/a_, “nanos.example.org”, host=nanos.example.org, \
+             |https://nanos.example.org|, me@nanos.example.org, wss://nanos.example.org/x, 在nanos.example.org, \
+             http://[fd00::1]:8000/b or HTTPS://NANOS.example.org:443. Ask www.nanos.example.org.uk, \
+             docs/localhost/readme and localhost:5173."
         ),
         picture: Some("0123456789abcdef0123456789abcdef.webp".to_owned()),
         manages: true,
@@ -344,7 +354,14 @@ async fn nothing_that_belongs_to_this_install_goes_in(app: Application) -> larav
         KEY,
         HOOK,
         "nanos.example.net",
-        "nanos.example.org",
+        " nanos.example.org",
+        "/nanos.example.org",
+        "“nanos.example.org",
+        "=nanos.example.org",
+        "@nanos.example.org",
+        "在nanos.example.org",
+        "NANOS.example.org",
+        "fd00",
         "nanos/71",
         "lists/72",
         "0123456789abcdef",
@@ -361,7 +378,13 @@ async fn nothing_that_belongs_to_this_install_goes_in(app: Application) -> larav
         assert!(!text.contains(secret), "{secret} is in {text}");
         assert!(secret.starts_with('"') || !draft["secrets"].to_string().contains(secret));
     }
-    assert!(text.contains("https://example.com/news and example.com/more.") && text.contains("scripts/report.sh"));
+    for harmless in [
+        "https://example.com/news and example.com/more.",
+        "Ask www.nanos.example.org.uk, docs/localhost/readme and localhost:5173.",
+        "scripts/report.sh",
+    ] {
+        assert!(text.contains(harmless), "{harmless} isn't in {text}");
+    }
 
     let said = draft["secrets"].to_string();
     assert!(
@@ -420,6 +443,25 @@ async fn what_others_wrote_and_what_nobody_checked_stays_here(app: Application) 
     update!(nano { job_by: Some(ben.id) }).await?;
     assert_eq!(self::draft(&app, &ann, &nano).await["by_others"], true);
 
+    // A nano's words aren't hers either until she says so...
+    update!(nano {
+        job_by: Some(ann.id),
+        written_by_nano: Some("Max".to_owned())
+    })
+    .await?;
+    assert_eq!(self::draft(&app, &ann, &nano).await["by_others"], true);
+
+    // Nor is what another nano's request set up...
+    let mut routine = routine_of(&nano, &ann, "For another", routines::Starts::default()).await?;
+    assert_eq!(parts(&self::draft(&app, &ann, &nano).await), ["r0"]);
+    update!(routine {
+        on_behalf: Some(db::Json(
+            serde_json::from_value::<OnBehalf>(json!({ "name": "Max", "mode": "auto" })).expect("someone"),
+        ))
+    })
+    .await?;
+    assert_eq!(parts(&self::draft(&app, &ann, &nano).await), Vec::<String>::new());
+
     Ok(())
 }
 
@@ -449,6 +491,57 @@ async fn only_its_maker_and_the_owners_may_give_it_away(app: Application) -> lar
     for user in [&ann, &ben] {
         app.get(&address).acting_as(user).await.assert_ok();
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nobody_gets_it_who_left_while_it_waited(app: Application) -> laravel::Result<()> {
+    let (ann, ben) = (User::factory().create().await?, User::factory().create().await?);
+    let mut nano = nano_of(&ann).await?;
+    join(&ben, nano.space_id).await?;
+    update!(nano { creator_id: ben.id }).await?;
+    let draft = draft(&app, &ben, &nano).await;
+
+    // Only one at a time looks for keys, so it waits...
+    let turn = imports::turn().await?;
+    let leave = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        SpaceMember::query()
+            .filter(SpaceMember::user_id.eq(ben.id))
+            .filter(SpaceMember::space_id.eq(nano.space_id))
+            .delete()
+            .await
+            .expect("they left");
+        drop(turn);
+    };
+    let (response, ()) = tokio::join!(save(&app, &ben, &nano, &draft, &[]), leave);
+    response.assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn work_nearby_doesnt_read_everything_again(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = nano_of(&user).await?;
+    let page = app
+        .get(format!("/nanos/{}/export", nano.id))
+        .acting_as(&user)
+        .await
+        .assert_inertia();
+    page.has("offer.draft");
+
+    // It would wait for its turn...
+    let turn = imports::turn().await?;
+
+    // More often than anyone may save one...
+    for _ in 0..40 {
+        page.reload_only(&["nano"]).await.has("nano").missing("offer");
+    }
+
+    drop(turn);
+    page.reload_only(&["offer"]).await.has("offer.draft");
 
     Ok(())
 }
@@ -502,6 +595,10 @@ async fn a_changed_file_gets_nothing_more_than_any_other(app: Application) -> la
                 { "name": "Until", "instruction": "Go.", "schedules": [{ "kind": "daily", "time": "08:00", "until": "2031-05-06" }] },
                 { "name": "Odd", "instruction": "Go.", "schedules": [{ "kind": "daily", "time": "08:00", "weekday": 5 }] },
                 { "name": "Events", "instruction": "Go.", "github": ["push", "discussion"] },
+                { "name": "New events", "instruction": "Go.", "github": ["issue_comment", "discussion"] },
+            ],
+            "skills": [
+                { "name": "drawing", "description": "Draw.", "steps": "Run it.", "files_left_out": ["draw.py"] },
             ],
         },
     })
@@ -517,6 +614,7 @@ async fn a_changed_file_gets_nothing_more_than_any_other(app: Application) -> la
         "until: 2031-05-06",
         "weekday: 5",
         "discussion",
+        "issue_comment",
     ]
     .iter()
     .enumerate()
@@ -526,11 +624,22 @@ async fn a_changed_file_gets_nothing_more_than_any_other(app: Application) -> la
     // What it says about when a routine runs is never dropped, nor taken for something else...
     assert!((0..4).all(|index| bot["routines"][index]["when"] == json!([])), "{bot}");
     assert_eq!(bot["routines"][4]["github"], json!(["push"]));
+    assert_eq!(bot["routines"][5]["github"], json!([]));
+    assert!(
+        bot["skills"][0]["to_do"][0]
+            .as_str()
+            .is_some_and(|task| task.contains("draw.py")),
+        "{bot}"
+    );
     assert!(bot.to_string().contains("manages"), "{bot}");
 
     // Trying again makes no second one...
     for _ in 0..2 {
-        store(&app, &user, &file, &shown).await.assert_ok();
+        let outcome: Value = store(&app, &user, &file, &shown).await.assert_ok().json();
+        assert!(
+            outcome["nanos"][0]["to_do"].to_string().contains("draw.py"),
+            "{outcome}"
+        );
     }
     assert_eq!(Nano::query().count().await?, 1);
     let nano = nano_in(&user).await?;
@@ -556,6 +665,52 @@ async fn a_skill_with_a_new_name_is_left_to_do(app: Application) -> laravel::Res
     let outcome = import(&app, &user, &text.replace("On Mondays.", "On Fridays.")).await;
     let to_do = outcome["nanos"][0]["to_do"].to_string();
     assert!(to_do.contains("weekly-report-2"), "{to_do}");
+    assert!(!to_do.contains("Check its times"), "{to_do}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn whoever_lives_elsewhere_hears_to_check_the_times(app: Application) -> laravel::Result<()> {
+    let (mut ann, mut ben) = (User::factory().create().await?, User::factory().create().await?);
+    update!(ann {
+        timezone: Some("Europe/Berlin".to_owned())
+    })
+    .await?;
+    update!(ben {
+        timezone: Some("America/New_York".to_owned())
+    })
+    .await?;
+    let mut nano = nano_of(&ann).await?;
+    update!(nano {
+        picture: Some("fox".to_owned())
+    })
+    .await?;
+    let starts = routines::Starts {
+        when: serde_json::from_value(json!([{ "kind": "daily", "time": "08:30" }])).expect("a schedule"),
+        ..routines::Starts::default()
+    };
+    routine_of(&nano, &ann, "Morning", starts).await?;
+
+    let text = whole_file(&app, &ann, &nano).await;
+    let outcome = import(&app, &ben, &text).await;
+    let to_do = outcome["nanos"][0]["to_do"].to_string();
+    assert!(
+        to_do.contains("Europe/Berlin") && to_do.contains("America/New_York"),
+        "{to_do}"
+    );
+    let new = nano_in(&ben).await?;
+    assert_eq!(new.picture.as_deref(), Some("fox"));
+    let routine = routines::of(new.id).await?.remove(0);
+    assert_eq!(routine.timers.written(&ben.zone())[0].time.as_deref(), Some("08:30"));
+
+    // A character this version doesn't have is no reason to refuse it...
+    let shown: Value = preview(&app, &ben, &text.replace("fox", "dragon"))
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(shown["bots"][0]["look"], Value::Null);
+    assert!(shown["bots"][0]["left_out"].to_string().contains("Its look"));
 
     Ok(())
 }

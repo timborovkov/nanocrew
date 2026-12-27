@@ -41,17 +41,20 @@ export default function Everything({ bot, chosen, disabled, leaving, onChange }:
             </Part>
             <Part title="Skills" ids={skills.map(({ id }) => id)} {...part}>
                 <ul className="space-y-3">
-                    {skills.map(({ id, name, description, steps }) => (
+                    {skills.map(({ id, name, description, steps, to_do: tasks }) => (
                         <Item
                             key={id}
                             id={id}
                             {...part}
                             more={
-                                <Text
-                                    label={`Steps of ${reveal(name)}`}
-                                    show="Steps"
-                                    text={steps}
-                                />
+                                <>
+                                    <Text
+                                        label={`Steps of ${reveal(name)}`}
+                                        show="Steps"
+                                        text={steps}
+                                    />
+                                    <Sentences items={tasks} />
+                                </>
                             }
                         >
                             <span className="block">{reveal(name)}</span>

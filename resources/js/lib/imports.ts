@@ -41,6 +41,7 @@ interface NewSkill {
     name: string;
     description: string;
     steps: string;
+    to_do: string[];
 }
 
 export interface NewRoutine {

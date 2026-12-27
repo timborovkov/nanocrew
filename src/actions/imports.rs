@@ -316,6 +316,7 @@ async fn make_one(
             for skill in bot.skills.iter().filter(|skill| chosen.contains(&skill.id)) {
                 match bring_skill(user, &nano, skill).await? {
                     Ok(name) => {
+                        to_do.extend(skill.to_do.iter().map(|task| format!("“{name}”: {task}")));
                         names.insert(skill.name.as_str(), name);
                     }
                     Err(reason) => to_do.push(format!("The skill “{}” didn’t come over. {reason}", skill.name)),

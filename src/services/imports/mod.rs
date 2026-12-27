@@ -192,6 +192,8 @@ pub struct NewSkill {
     pub name: String,
     pub description: String,
     pub steps: String,
+    /// What its owner has to do once it came over.
+    pub to_do: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -740,6 +742,11 @@ fn skills(
                 description
             },
             steps,
+            to_do: skill
+                .to_do
+                .iter()
+                .map(|task| cleaner.line(task, &place, MAX_LINE))
+                .collect(),
         });
     }
 
@@ -833,6 +840,7 @@ fn routines(
                 details: cleaner.line(&start.details, &about, MAX_QUOTE),
                 minutes: start.minutes,
                 when: start.when.clone(),
+                events: start.events.clone(),
                 trigger: cleaner.line(&start.trigger, &about, MAX_NAME),
             })
             .collect();

@@ -94,13 +94,13 @@ pub fn routes(route: &mut Router) {
             .middleware(LimitUploads::megabytes(nano_pictures::MAX_REQUEST_MEGABYTES));
         route.get("/nanos/{nano}/pictures/{picture}", nano_pictures::show);
         // It may have to wait for an import that's read, and looks through everything for keys itself...
-        route
-            .middleware(Timeout::after(2.minutes()))
-            .middleware(Throttle::per_minute(30).bucket("nano-exports"))
-            .group(|route| {
-                route.get("/nanos/{nano}/export", nano_files::create);
-                route.post("/nanos/{nano}/export", nano_files::store);
-            });
+        route.middleware(Timeout::after(2.minutes())).group(|route| {
+            // The page also reads this again whenever a nano does something, so it has a limit of its own...
+            route.get("/nanos/{nano}/export", nano_files::create);
+            route
+                .post("/nanos/{nano}/export", nano_files::store)
+                .middleware(Throttle::per_minute(20).bucket("nano-exports"));
+        });
         // Removing a container and its files can be slow...
         route
             .delete("/nanos/{nano}", nanos::destroy)

@@ -116,8 +116,16 @@ fn on_event(routine: &Start) -> Starts {
                 ..Starts::default()
             }
         }
+        // None that this version knows, and any other would be something nobody chose...
+        "github" | "git" if routine.events.as_ref().is_some_and(Vec::is_empty) => Starts {
+            to_do: vec![format!(
+                "Something on GitHub that Nanocrew doesn’t know started it. Pick something else.{}",
+                was(&routine.details)
+            )],
+            ..Starts::default()
+        },
         "github" | "git" => Starts {
-            github: events(&routine.details),
+            github: routine.events.clone().unwrap_or_else(|| events(&routine.details)),
             to_do: vec![format!(
                 "Make a key for GitHub, and add the webhook in the repository’s settings.{}",
                 was(&routine.details)

@@ -116,10 +116,11 @@ Someone can save a nano as a file and give it away, and `docs/nano-files.md` des
 
 - **From a list, not by taking things out.** `NanoFile` has a field for each thing that may leave, so a new column on a nano or a routine stays here until someone adds it on purpose.
 - **Who may.** A file goes to people outside the space, like a shared page. So it's for whoever hired the nano and the space's owners. The others can read the nano's profile, but not give it away in the name of all.
-- **Whose things.** A skill and a routine are one person's, so nobody else can give them away, and the page only counts those of others. The space sees all memories of a nano, but one that was saved for someone may be about them, so only that person can let it go. The profile is the space's: it goes in whoever wrote it, and the page says so if that was someone else.
-- **What's still marked stays.** Its owner hasn't read it, and in a file it would look like their words.
+- **Whose things.** A skill and a routine are one person's, so nobody else can give them away, and the page only counts those of others. The space sees all memories of a nano, but one that was saved for someone may be about them, so only that person can let it go. That goes by who changed it last, because nothing else is saved. The profile is the space's: it goes in whoever wrote it, and the page says so if that was someone else, or a nano and nobody said yet that it looks right.
+- **What's still marked stays.** Its owner hasn't read it, and in a file it would look like their words. That includes a routine that a mail or another nano led to (`on_behalf`).
 - **Private runs** need no rule of their own, because nothing of a chat goes in. What a nano remembers from one is a memory for that person, and they see its text before they tick it.
 - **What was seen.** The parts have IDs by their order, and `seen` is a hash of all of them after cleaning. If a nano saves a memory meanwhile, the page shows everything again and nothing is ticked.
+- **Only when asked.** Looking for keys takes a while and happens one at a time. The page also reads itself again whenever a nano does something, so what could go in is a lazy prop. Someone may have waited long for it, so both answers check at the end whether they still may.
 - **Schedules** are written as a `When`, not as a cron expression, which can't say the 31st of a month that has none, or one time only.
 
 ## Skills

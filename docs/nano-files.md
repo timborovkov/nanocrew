@@ -18,9 +18,9 @@ Read all of it before you give it away. Nanocrew can't tell whether a text names
 | Memories that you tick                                                                     | What it remembers for others in the space, or shares with other nanos                          |
 |                                                                                            | Keys, connections, saved logins, rules, when it asks, models, chats, files, and who wrote what |
 
-You can only give away what's yours. Skills, routines and memories that nobody has checked yet stay here as well. Say that they look right first, and they can go in. The page says what stays here.
+You can only give away what's yours, which for a memory means that you wrote it or were the last to change it. Skills, routines and memories that nobody has checked yet stay here as well. Say that they look right first, and they can go in. The page says what stays here.
 
-What looks like a key or a password in a text is taken out, and so are the addresses where you and others in the space open Nanocrew. You see what kind of thing it was and where. Keys are found by how they look, so some can be missed.
+What looks like a key or a password in a text is taken out, and so are the addresses that lead to your Nanocrew: the one in `APP_URL`, and those where you or others in the space opened it since it last started. You see what kind of thing it was and where. Keys are found by how they look, so some can be missed. Several empty lines in a row become one.
 
 ## Bring it in
 
@@ -68,6 +68,7 @@ A file is JSON, so you can open it in any text editor. Its name ends in `.nano.j
 - `look` has a `color` like `#3366cc`, a number for the `pattern`, and maybe a `character`, which is the name of one that comes with Nanocrew. It gets another look if Nanocrew doesn't know this one.
 - A routine's `schedules` each have a `kind`: `hourly` with a `minute`, `daily` or `weekdays` with a `time`, `weekly` with a `weekday` from 1 for Monday and a `time`, `monthly` with a `day` and a `time`, `interval` with `minutes`, `cron` with a `cron` expression, or `once` with `at`, like `2030-01-31T09:00`. The times are in its `timezone`.
 - A routine can also have `"webhook": true`, a list of events in `github` (`push`, `issues`, `pull_request`), and `only_when`, a list of words of which an event has to contain one.
+- If Nanocrew doesn't know any of the events in `github`, it doesn't pick another one for you.
 - Anything Nanocrew doesn't know is left out, and you're told its name. A schedule with something in it that Nanocrew doesn't know isn't used at all, and you're told what it said.
 
 A file can have up to 4 MB, with 100 skills, 25 routines and 300 memories. A nano remembers up to 16,000 characters.
