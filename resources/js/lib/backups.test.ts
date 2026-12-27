@@ -4,7 +4,7 @@ import { roomText, savedText } from '@/lib/backups';
 import type { BackupsCard, SavedBackup } from '@/lib/types';
 
 const saved: SavedBackup = {
-    name: 'nanocrew-0.1.0-20261230-030000.tar',
+    name: 'nanocrew-0.2.0-20261230-030000.tar',
     bytes: 3 * 1024 * 1024,
     made_at: '2026-12-30T03:00:00Z',
     automatic: true,
