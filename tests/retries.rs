@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use app::actions::nanos::open_conversation;
-use app::actions::{learning, nano_choices, runs};
+use app::actions::{nano_choices, quiet_chats, runs};
 use app::models::{ModelConnection, Nano, Provider, Run, RunStatus, Trigger, User};
 use app::services::sandbox::Sandbox;
 use app::testing::settle;
@@ -161,7 +161,7 @@ async fn a_message_ends_a_look_back_that_is_under_way(app: Application) -> larav
             refuses(529, "Overloaded")
         }
     });
-    learning::look_back(&nano, &user).await?;
+    quiet_chats::look_back(&nano, &user, Trigger::Learning).await?;
 
     while asked.lock().expect("lock").is_empty() {
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;

@@ -591,6 +591,7 @@ fn rubric(tool: &str) -> Rubric {
         // Neither does what's only saved to memory...
         Reach::Looks
         | Reach::Remembers
+        | Reach::Reports
         | Reach::Acts
         | Reach::Visits(_)
         | Reach::HandsOver

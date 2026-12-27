@@ -29,7 +29,7 @@ pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
     let run = Run::find_or_fail(run_id).await?;
 
     // Nobody waits for it, so the card in the chat has to do...
-    if run.trigger == Trigger::Learning {
+    if run.trigger.looks_back() {
         return Ok(());
     }
 
@@ -138,7 +138,7 @@ pub async fn ended(
     error: Option<&str>,
     news: Option<News>,
 ) -> laravel::Result<()> {
-    if run.trigger == Trigger::Learning {
+    if run.trigger.looks_back() {
         return Ok(());
     }
 

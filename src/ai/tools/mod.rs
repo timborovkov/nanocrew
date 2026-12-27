@@ -8,6 +8,7 @@ pub mod commands;
 pub mod desktop;
 pub mod files;
 pub mod goals;
+pub mod history;
 pub mod keychain;
 pub mod lists;
 pub mod mails;

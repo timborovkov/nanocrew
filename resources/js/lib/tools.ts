@@ -721,6 +721,12 @@ export function describeTool(
                 title: `Offer to connect ${text('app')}`,
                 output: asText(result.note) || plain,
             };
+        case 'report_work':
+            return {
+                title: `Report to your work history: ${text('title')}`,
+                input: [text('subject'), text('text')].filter(Boolean).join('\n\n'),
+                output: asText(result.left_out) || (use.failed ? plain : ''),
+            };
         case 'use_skill':
             return { title: `Load the skill “${text('name')}”`, output: use.failed ? plain : '' };
         case 'save_skill':

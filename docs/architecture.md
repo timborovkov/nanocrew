@@ -93,7 +93,17 @@ A skill is the longest-lasting way to steer a nano, and its files can hold scrip
 
 A nano also writes skills itself. It's told to do that while it works, but a model busy with a task often forgets. So once a chat has gone quiet, `actions::learning` has it look back, in a run with `Trigger::Learning`. The idea is from Hermes Agent, which does the same beside the chat. Here it's an ordinary run in the nano's own chat, so approvals, limits, the marks and Stop need nothing of their own. What it saved stays in the chat, because the owner should see it and can say "undo that". Without anything saved, all of it is `quiet`.
 
-It never keeps anyone waiting: `runs::start` ends it when there's other work. It covers what happened since the last look that wasn't cut off, but only starts after something new, or one that was stopped would be back a minute later.
+`actions::quiet_chats` starts such runs, because [reports](#work-history) come about in the same way. It never keeps anyone waiting: `runs::start` ends it when there's other work. It covers what happened since the last look that wasn't cut off, but only starts after something new, or one that was stopped would be back a minute later.
+
+## Work history
+
+Nanos report what they worked on to a place their owner chose, first The Timeline. An ordinary connected app wasn't enough for that: a nano would only write there when told to, and each note would need a yes.
+
+So once a chat has gone quiet, the nano looks back at it in a run with `Trigger::WorkReport`, before it looks back to learn. That run has `report_work` and the tools to read the chat, and nothing else. A nano that coordinates all others could have done this instead, but it couldn't see their chats with their owner.
+
+`report_work` is our own tool in front of the service's. The service's answer is a stranger's text and would mark every chat that was reported as having seen outside content. So the nano only hears our own words about how it went. It needs no yes, because the owner turned it on for this one place. The connection itself is an ordinary `McpServer`: which nanos may use it is also who reports, and reading there goes through its own tools and their rules.
+
+Another service is a new `HistoryService` with its address, and how it takes a note in `work_history::note`.
 
 ## Artifacts and lists
 

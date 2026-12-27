@@ -857,11 +857,12 @@ async fn a_copy_of_an_event_cannot_pass_for_another(app: Application) -> laravel
     Ok(())
 }
 
-/// Keep a nano busy with a message of its owner's, so whatever comes next waits in the queue.
-async fn occupy(nano: &Nano) -> laravel::Result<()> {
+/// Keep a nano busy with a message of its owner's, so whatever comes next waits in the queue. It has asked its model once
+/// this is over, so it can't take the replies meant for another one.
+async fn occupy(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
     runs::enqueue(nano, owner(nano).await?, Trigger::Message, "Look around").await?;
 
-    while all_runs(nano).await?[0].status != RunStatus::Running {
+    while sandbox.commands().is_empty() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
@@ -877,7 +878,7 @@ async fn a_reminder_takes_only_its_own_work_with_it(app: Application) -> laravel
         (false, "2027-01-08T11:00:05Z", RunStatus::Stopped),
     ] {
         let (user, nano) = nano(&app).await?;
-        app.swap(Sandbox::fake_that_never_finishes());
+        let sandbox = app.swap(Sandbox::fake_that_never_finishes());
         let _fake = NanoAgent::fake()
             .script([Reply::call("run_command", json!({ "command": "ls" }))])
             .prevent_stray_prompts();
@@ -888,7 +889,7 @@ async fn a_reminder_takes_only_its_own_work_with_it(app: Application) -> laravel
             json!([reminder])
         };
         let routine = plan(&app, &user, &nano, when).await?;
-        occupy(&nano).await?;
+        occupy(&nano, &sandbox).await?;
 
         if at_noon {
             app.travel_to(at("2027-01-08T09:00:05Z"));
@@ -1071,13 +1072,13 @@ async fn an_event_whose_run_failed_may_come_again(app: Application) -> laravel::
 #[laravel::test]
 async fn an_event_that_never_got_its_turn_may_come_again(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano(&app).await?;
-    app.swap(Sandbox::fake_that_never_finishes());
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
     let _fake = NanoAgent::fake()
         .script([Reply::call("run_command", json!({ "command": "ls" }))])
         .prevent_stray_prompts();
     let routine = plan(&app, &user, &nano, json!([])).await?;
     let github = Github::open(&app, &user, &routine).await?;
-    occupy(&nano).await?;
+    occupy(&nano, &sandbox).await?;
 
     // The first has its run in the queue, and the second waits for that...
     for id in ["1", "2"] {

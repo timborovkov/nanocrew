@@ -37,6 +37,9 @@ pub enum Reach {
     /// every chat that sees it until its owner looked at it, so nobody has to be asked first. Forgetting
     /// one leaves nothing to mark, so that's `Lasts`.
     Remembers,
+    /// It adds a note where its owner wants to read what their nanos worked on. They chose that place, and turned
+    /// it on for this, so nobody has to be asked each time.
+    Reports,
     /// It looks something up with the words in this argument, which leave for a search service.
     Searches(&'static str),
     /// What it saves is still there in later chats.
@@ -70,7 +73,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 99] = [
+const TOOLS: [&str; 100] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -153,6 +156,7 @@ const TOOLS: [&str; 99] = [
     "save_skill",
     "change_skill",
     "offer_app",
+    "report_work",
     "finish_goal",
     "wait_for",
     "ask_owner",
@@ -288,6 +292,7 @@ impl Declared {
             "request_login" => Self::new(Reach::WantsLogin("site"), false),
             "request_takeover" => Self::new(Reach::HandsOver, false),
             "remember" | "correct_memory" => Self::new(Reach::Remembers, false),
+            "report_work" => Self::new(Reach::Reports, false),
             "forget_memory" => Self::new(Reach::Lasts(Lasting::Memory), false),
             "create_routine" | "change_routine" | "delete_routine" => Self::new(Reach::Lasts(Lasting::Routine), false),
             "save_skill" | "change_skill" => Self::new(Reach::Lasts(Lasting::Skill), false),
@@ -368,6 +373,7 @@ impl Declared {
             // A login keeps its own...
             Reach::Looks
             | Reach::Remembers
+            | Reach::Reports
             | Reach::Lasts(_)
             | Reach::Manages
             | Reach::HandsOver
@@ -707,7 +713,7 @@ impl Standing {
             (Reach::Visits(_), _) if site.as_ref().is_some_and(|site| self.allows(site)) => Verdict::Allow,
             (Reach::Visits(_), _) if site.as_ref().is_some_and(|site| self.asks(site)) => Verdict::Ask,
             _ if has(Effect::Ask) => Verdict::Ask,
-            (Reach::Looks | Reach::Remembers, _) => Verdict::Allow,
+            (Reach::Looks | Reach::Remembers | Reach::Reports, _) => Verdict::Allow,
             // They chose not to be asked, but not for what a stranger may have made up...
             (Reach::Codes(_), _) if !self.outside => Verdict::Allow,
             (Reach::Codes(_), ApprovalMode::Auto) => Verdict::Review,

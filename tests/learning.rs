@@ -2,7 +2,7 @@
 
 use app::actions::approvals::Gate;
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, crew, history, learning, memories, message_queue, nano_choices, runs, skills, spending};
+use app::actions::{chats, crew, history, memories, message_queue, nano_choices, quiet_chats, runs, skills, spending};
 use app::ai::NanoAgent;
 use app::models::{ApprovalMode, ChatId, Nano, PushMessage, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
@@ -299,7 +299,7 @@ async fn what_strangers_said_still_needs_a_yes(app: Application) -> laravel::Res
     assert!(!message_queue::has_any(ChatId::Nano(nano.id), (&user).into()).await?);
 
     // It stays there, however much else goes on...
-    learning::make_way(nano.clone()).await?;
+    quiet_chats::make_way(nano.clone()).await?;
     assert_eq!(looks(&nano).await?[0].status, RunStatus::Waiting);
 
     let cards = &chat(&nano).await?["cards"];
