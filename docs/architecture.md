@@ -96,7 +96,7 @@ About the key:
 - It's a hash with `APP_KEY` of the conversation and the person, so nobody can tell from it who or which install it's for. It's never logged. After a restart it's the same, and a new `APP_KEY` only costs one miss.
 - A summary doesn't change it. The key only says where to look, and a provider compares the beginning itself, so an old one is never used by mistake. The instructions and a nano's own tools are still the same after a summary, and with a new key they'd be paid for in full again. Only connected tools it looked up in the part that's gone may be missing from the next run on, and they come last.
 - Whoever checks whether a goal is reached gets one of its own for each check, because that takes several steps and has nothing to do with the chat.
-- Checks of a call, summaries and trying out a model get none, because nothing follows on them.
+- Checks of a call, summaries, tidying and trying out a model get none, because nothing follows on them.
 
 ## Limits on spending
 
@@ -133,11 +133,13 @@ A nano saves facts one at a time, so after some weeks its memory says things twi
 
 **What nobody checked** gets a request of its own. In one with the rest, a stranger's words could talk the model into dropping a memory that's in their way, and whatever it wrote would need the mark. The model doesn't have to know any of this, because the two never meet.
 
-**Limits are in code:** at most 10 texts, and a fifth of the memories may go, but at least 2 and at most 20. Merging three into one takes two away. Whatever is over that, names a memory it didn't get, or is about one that changed while the model thought, is skipped, and the rest is done. A rewritten memory keeps the date of the newest one in it, or it would look fresher than it is.
+**Limits are in code:** at most 10 texts, and a fifth of the memories may go, but at least 2 and at most 20. Merging three into one takes two away. Whatever is over that, names a memory it didn't get, or is about one that changed while the model thought, is skipped, and the rest is done. Only once anything the model read has changed or gone, no memory is dropped that night: it may have been in the way only because that other one said the same. A rewritten memory keeps the date of the newest one in it, or it would look fresher than it is.
 
 **When.** From three at night by the clock of whoever it's for, or once the server is back. There have to be five memories it may change, and something new among them since the last time. `tidy_next` begins one each minute, so a server full of nanos doesn't ask all at once. It isn't a run, because it needs no tools, no computer and no chat: this way nothing waits for it. The row in `tidyings` comes before the request, so after a crash that night counts as used, and nobody pays twice.
 
-**The way back.** For seven days, anyone in the space can have the memories from before again. Something may have happened to them since: a person corrected a merged one, or said it looks right. Then that one stays, and the ones from before come back beside it, because we can't know which is wanted and a double is easy to delete. If there's no room for all of them, nothing changes and the page says so. What came back is `settled`: no tidying touches it again until the nano rewrites it, or it would be undone the next night.
+**The way back.** For seven days, anyone in the space can have the memories from before again. Something may have happened to them since: a person corrected a merged one, or said it looks right. Then that one stays, and the ones from before come back beside it, because we can't know which is wanted and a double is easy to delete. If there's no room for all of them, nothing changes and the page says so. What came back is `settled`: no tidying touches it again until the nano rewrites it, or it would be undone the next night. Someone who types what the nano remembers already hears that it's saved, so that one is `settled` too, or tidying could change what they typed. What came from an import counts as its owner's.
+
+**In a file.** A [nano as a file](#a-nano-as-a-file) has what its memories say now, and nothing from before a tidying. The mark, and whose a memory is, decide what may leave, and tidying changes neither.
 
 **It starts off.** It spends money while nobody is there, and changes what a nano knows. Looking back at a chat does the first too, but says in the chat what it saved. This has only its journal, so someone should have decided on it. Asking for an OK before each change isn't there: people would have to answer for what they don't remember being saved, and undoing it is one click.
 

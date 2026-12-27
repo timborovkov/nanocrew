@@ -174,10 +174,10 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 ### Tidying memories
 
 - `actions::tidying` is the only thing that changes memories by itself, without a run or a person. One tidying is for one person and one nano, with that person's model, and only once they turned it on (`users.nanos_tidy_since`).
-- It only sees and changes what that nano wrote for that person. What a person wrote and what came back from an earlier tidying (`Memory::settled`) goes along to be read, and never changes. What the nano wrote for others and shared memory don't go to the model at all.
+- It only sees and changes what that nano wrote for that person. What a person wrote goes along to be read, and never changes. Neither does what came back from an earlier tidying, or what a person typed while the nano already had it (`Memory::settled`). What the nano wrote for others and shared memory don't go to the model at all.
 - It gets no chat, so nothing private can reach the space through it. Never give it one.
 - What nobody checked is tidied apart from the rest (`Pile`), and stays `unchecked`. So a stranger's words never steer what happens to the others, and tidying never clears a mark.
-- What the model answers is only a wish. `apply` checks each change against `Limits` and against what the memories say by then, and saves all of it with the journal at once.
+- What the model answers is only a wish. `apply` checks each change against `Limits` and against what the memories say by then, drops nothing once anything it read has changed, and saves all of it with the journal at once.
 - A tidying is saved before the model is asked, so one that failed or was cut off waits for the next night. It's no run: it holds no lane, shows in no chat and tells nobody.
 - `tidying::restore` never loses what changed since: that stays beside what comes back. After seven days `forget_old` deletes what the memories said before.
 

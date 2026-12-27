@@ -465,6 +465,8 @@ async fn work_goes_on_meanwhile_and_what_changed_is_left_alone(app: Application)
     let wanted = answer(&[
         change(&[ids[0], ids[1]], "Facts 0 and 1."),
         change(&[ids[2], ids[3]], "Facts 2 and 3."),
+        // It may only be in the way because of the one that's corrected meanwhile...
+        change(&[ids[4]], None),
     ]);
     let (connection, asked, go_on) = thinking_provider(&user, wanted).await?;
     nano_choices::set_model(&nano, &user, Some((connection.id, "m".to_owned()))).await?;
@@ -486,7 +488,7 @@ async fn work_goes_on_meanwhile_and_what_changed_is_left_alone(app: Application)
     tokio::try_join!(tidying::tidy_next(), meanwhile)?;
 
     let now = texts(&nano).await?;
-    assert_eq!(now[..3], ["Fact 0.", "Corrected.", "Facts 2 and 3."]);
+    assert_eq!(now[..4], ["Fact 0.", "Corrected.", "Facts 2 and 3.", "Fact 4."]);
     assert_eq!(now.len(), 9);
 
     usage::settle().await;
@@ -678,6 +680,75 @@ async fn a_marked_copy_keeps_nothing_from_coming_back(app: Application) -> larav
     };
     assert_eq!(marks("Fact 0."), [false, true]);
     assert_eq!(marks("Fact 1."), [false]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn someone_elses_copy_keeps_nothing_from_coming_back(app: Application) -> laravel::Result<()> {
+    let (user, nano) = someone(&app).await?;
+    let member = colleague(&nano).await?;
+    let ids = fill(&nano, &user, 5).await?;
+    let tidying = tidy(&app, &[change(&ids[..1], None)]).await?;
+    write(&nano, by(&nano, &member, false), "Fact 0.").await?;
+
+    assert_eq!(tidying::restore(&tidying, &user, &login()).await?, Restored::Done);
+    assert_eq!(Memory::find_or_fail(ids[0]).await?.writer_id, user.id);
+    assert_eq!(texts(&nano).await?.len(), 6);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_as_a_file_has_what_its_memory_says_now(app: Application) -> laravel::Result<()> {
+    let (user, nano) = someone(&app).await?;
+    let clean = fill(&nano, &user, 5).await?;
+    let mut marked = Vec::new();
+
+    for number in 0..5 {
+        marked.push(write(&nano, by(&nano, &user, true), &format!("Page {number}.")).await?);
+    }
+
+    tidy(&app, &[change(&clean[..3], "Facts 0, 1 and 2.")]).await?;
+    let tidying = tidy(&app, &[change(&marked[..2], "Pages 0 and 1.")]).await?;
+    let export = async || -> laravel::Result<String> {
+        Ok(app
+            .get(format!("/nanos/{}/export", nano.id))
+            .acting_as(&user)
+            .await
+            .assert_ok()
+            .text()
+            .to_owned())
+    };
+
+    let page = export().await?;
+    assert!(page.contains("Facts 0, 1 and 2."));
+    assert!(!page.contains("Fact 0.") && !page.contains("Pages 0 and 1."));
+
+    // Coming back doesn't let out what nobody checked either...
+    assert_eq!(tidying::restore(&tidying, &user, &login()).await?, Restored::Done);
+    assert!(!export().await?.contains("Page 0."));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn what_someone_types_is_theirs_even_if_the_nano_had_it(app: Application) -> laravel::Result<()> {
+    let (user, nano) = someone(&app).await?;
+    let ids = fill(&nano, &user, 6).await?;
+    app.post(format!("/nanos/{}/memories", nano.id))
+        .acting_as(&user)
+        .json(json!({ "text": "Fact 0." }))
+        .await
+        .assert_invalid(&["text"]);
+
+    tidy(&app, &[change(&ids[..1], None), change(&ids[1..2], None)]).await?;
+    assert_eq!(texts(&nano).await?[..2], ["Fact 0.", "Fact 2."]);
+
+    // Once the nano rewrites it, it's the nano's again...
+    let memory = Memory::find_or_fail(ids[0]).await?;
+    memories::correct(&memory, by(&nano, &user, false), None, "Fact 0, corrected.").await?;
+    assert!(!Memory::find_or_fail(ids[0]).await?.settled);
 
     Ok(())
 }

@@ -65,7 +65,7 @@ impl Limits {
 struct Pile {
     /// What the nano wrote for this person.
     free: Vec<Memory>,
-    /// What the person wrote, or brought back after an earlier tidying. The model only reads it.
+    /// What the person wrote, or wants as it is (`Memory::settled`). The model only reads it.
     fixed: Vec<Memory>,
 }
 
@@ -85,10 +85,20 @@ impl Pile {
         Ok(Self { free, fixed })
     }
 
+    /// Whether everything in an earlier look at it is still there and says the same.
+    fn still_has(&self, earlier: &Self) -> bool {
+        earlier.all().all(|before| {
+            self.all()
+                .any(|memory| memory.id == before.id && memory.text == before.text)
+        })
+    }
+
+    fn all(&self) -> impl Iterator<Item = &Memory> {
+        self.free.iter().chain(&self.fixed)
+    }
+
     fn has_changed(&self, since: Option<Timestamp>, until: Timestamp) -> bool {
-        self.free
-            .iter()
-            .chain(&self.fixed)
+        self.all()
             .any(|memory| since.is_none_or(|since| memory.updated_at > since) && memory.updated_at <= until)
     }
 }
@@ -222,7 +232,7 @@ async fn go_through(nano: &Nano, tidying: Tidying, pile: Pile) -> laravel::Resul
     let limits = Limits::of(pile.free.len());
 
     match tidier::ask(nano, person, &pile.free, &pile.fixed, limits).await? {
-        Some(wanted) => apply(nano, &tidying, pile.free, wanted, limits).await,
+        Some(wanted) => apply(nano, &tidying, pile, wanted, limits).await,
         None => {
             tracing::warn!(
                 nano = nano.id,
@@ -236,13 +246,7 @@ async fn go_through(nano: &Nano, tidying: Tidying, pile: Pile) -> laravel::Resul
 
 /// Do what the model wants, as far as it may. All of it and the journal are one save, so a crash leaves either
 /// nothing or all of it.
-async fn apply(
-    nano: &Nano,
-    tidying: &Tidying,
-    seen: Vec<Memory>,
-    wanted: Vec<Wanted>,
-    limits: Limits,
-) -> laravel::Result<()> {
+async fn apply(nano: &Nano, tidying: &Tidying, seen: Pile, wanted: Vec<Wanted>, limits: Limits) -> laravel::Result<()> {
     let person = Person::from(tidying);
 
     db::transaction(async |_tx| {
@@ -260,12 +264,18 @@ async fn apply(
         }
 
         let mut kept = memories::own(nano).await?;
+        let pile = Pile::of(nano.id, person, tidying.unchecked).await?;
+        // One may only go because another says the same, and that one may be gone or say something else by now...
+        let may_drop = pile.still_has(&seen);
         // Whatever changed since then isn't what the model saw...
-        let mut free: HashMap<u64, Memory> = Pile::of(nano.id, person, tidying.unchecked)
-            .await?
+        let mut free: HashMap<u64, Memory> = pile
             .free
             .into_iter()
-            .filter(|memory| seen.iter().any(|seen| seen.id == memory.id && seen.text == memory.text))
+            .filter(|memory| {
+                seen.free
+                    .iter()
+                    .any(|seen| seen.id == memory.id && seen.text == memory.text)
+            })
             .map(|memory| (memory.id, memory))
             .collect();
         let (mut written, mut retired) = (0, 0);
@@ -277,7 +287,8 @@ async fn apply(
             };
             let goes = if text.is_some() { ids.len() - 1 } else { ids.len() };
 
-            if !ids.iter().all(|id| free.contains_key(id))
+            if (text.is_none() && !may_drop)
+                || !ids.iter().all(|id| free.contains_key(id))
                 || written + usize::from(text.is_some()) > limits.written
                 || retired + goes > limits.retired
             {
@@ -417,10 +428,13 @@ pub async fn restore(tidying: &Tidying, by: &User, login: &Login) -> laravel::Re
                 back.extend(change.before.iter().cloned());
             }
 
-            // Someone may have written the same again. One that nobody checked is no match for one that was fine...
+            // It may be there again already. Someone else's isn't the same, and neither is one that nobody checked...
             back.retain(|memory| {
-                kept.iter()
-                    .all(|kept| kept.text != memory.text || (kept.unchecked && !tidying.unchecked))
+                kept.iter().all(|kept| {
+                    kept.text != memory.text
+                        || kept.writer_id != tidying.user_id
+                        || (kept.unchecked && !tidying.unchecked)
+                })
             });
             let size: usize = back.iter().map(|memory| memory.text.chars().count()).sum();
 

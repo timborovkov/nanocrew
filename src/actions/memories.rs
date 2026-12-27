@@ -110,6 +110,11 @@ pub async fn save(
                 return Ok(Saved::Done);
             }
 
+            // Whoever typed it wants it as it is, also if a nano had it before...
+            if author.nano_id.is_none() && !known.by_owner {
+                update!(known { settled: true }).await?;
+            }
+
             return Ok(Saved::Known);
         }
 
