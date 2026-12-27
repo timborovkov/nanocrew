@@ -9,6 +9,8 @@ Read this before any change. Two more, when they fit:
 
 [docs/README.md](docs/README.md) lists the guides for people who run Nanocrew. Update them in the same change as what they describe, and say each thing in one place.
 
+A change that people who use Nanocrew will notice adds its line to [CHANGELOG.md](CHANGELOG.md) under "Unreleased", in the same pull request. [CONTRIBUTING.md](CONTRIBUTING.md#what-a-good-pull-request-looks-like) says how. If it asks something of whoever updates, that also goes into [docs/updates.md](docs/updates.md).
+
 ## How a run works
 
 1. Anything that wants a nano to work calls `actions::runs::enqueue` with a `Person` and a `Trigger`. That saves a row in `runs` and wakes the `Runner`.

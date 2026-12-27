@@ -9,3 +9,4 @@
 - [ ] I read [AGENTS.md](https://github.com/timborovkov/nanocrew/blob/main/AGENTS.md), and [DESIGN.md](https://github.com/timborovkov/nanocrew/blob/main/DESIGN.md) if it changes a screen
 - [ ] A test fails without this change
 - [ ] The guides in `docs/` still say what's true
+- [ ] [CHANGELOG.md](https://github.com/timborovkov/nanocrew/blob/main/CHANGELOG.md) has a line under "Unreleased", if people will notice this
