@@ -121,6 +121,8 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Declare every new tool in `Declared::of`, and add it to `TOOLS` there. An undeclared one asks in every mode. A tool starts with `agent.check`, because the rules may have changed since its step began.
 - Whatever fails or isn't clear goes to the owner.
 - An approval counts once, for the exact calls the owner saw. It's cleared before the command runs.
+- Someone can change a text on their card before they say yes, but only what `Declared::editable` names for that tool, never what decides where it goes. `runs::record_edited` checks that and keeps the change with the card, for that one answer (`actions::edited_calls`). It never comes with a rule or a yes to more.
+- A changed call runs through `Decision::edit`. The nano's own call stays as it was saved, or providers would refuse it. So the tool asks `Gate::was_edited`, and its result says what it ran with and that the owner changed it. `transcripts::edited` writes that down with the step before it runs, because a step's results are only saved once all of its calls are done.
 - A step's calls are answered together: a no covers all of them, and calls with an empty or repeated ID never run. Calls that need no check have already run by then.
 - One yes to a page covers its whole site, not only that address, until the next card or the end of the run.
 - Subagents can't ask, so they only get tools that `Standing::decide` allows right away. What they and their nano are told about that comes from the same list (`NanoAgent::subagent_tools`).

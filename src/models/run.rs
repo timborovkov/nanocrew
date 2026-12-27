@@ -361,6 +361,9 @@ pub struct Reviewed {
     /// Where it would have a coding agent work.
     #[serde(default)]
     pub workplace: Option<AskedWorkplace>,
+    /// The texts its owner wrote in place of the nano's, by the argument each is in. See `edited_calls`.
+    #[serde(default)]
+    pub edited: BTreeMap<String, String>,
 }
 
 /// Where a coding agent would work, as its owner saw it.

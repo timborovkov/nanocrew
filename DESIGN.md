@@ -171,7 +171,7 @@ A message with answers reads as one text, while it's written and once it's sent:
 
 On a phone there's no room for the face, except above a turn in a group.
 
-A call that waits for an OK and the question about it are one card (`data-asks`). What another nano said has a line on its left, like a quote.
+A call that waits for an OK and the question about it are one card (`data-asks`). A text its owner may correct turns into a field on that card, below what the nano wrote, and the buttons become Send and Cancel (`EditCall`). What another nano said has a line on its left, like a quote.
 
 In a group, a nano's name stands above its turn, close to its own words and well apart from what came before, so it's clear where one ends and the next begins.
 

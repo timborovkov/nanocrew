@@ -573,7 +573,12 @@ export function describeTool(
             return {
                 title: `Answer ${text('to') || 'a mail'}`,
                 input: text('text'),
-                output: result.note === undefined ? plain : 'It’s on its way.',
+                output:
+                    result.note === undefined
+                        ? plain
+                        : result.sent === undefined
+                          ? 'It’s on its way.'
+                          : 'It’s on its way, as you changed it.',
             };
         case 'place_call':
             return {

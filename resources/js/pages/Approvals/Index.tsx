@@ -10,7 +10,7 @@ import { approvalId, askedFor, countText } from '@/lib/approval-queue';
 import type { Approval } from '@/lib/approval-queue';
 import { jumpTo } from '@/lib/jump';
 import type { Service } from '@/lib/types';
-import { Answering } from '@/lib/use-answer';
+import { Answering, GoingOn } from '@/lib/use-answer';
 import { NOTHING_LEFT, useApprovals } from '@/lib/use-approvals';
 import { useWatching } from '@/lib/watching';
 
@@ -22,7 +22,7 @@ interface Props {
 
 /** Everything that waits for someone's OK, from all of their nanos, to go through in one place. */
 export default function Index({ approvals: all, services }: Props) {
-    const { approvals, problem, send, list } = useApprovals(all);
+    const { approvals, problem, send, goOnFrom, list } = useApprovals(all);
     const isGone = useLinkedCard(all);
 
     useWatching('/approvals');
@@ -61,15 +61,17 @@ export default function Index({ approvals: all, services }: Props) {
                     <div ref={list}>
                         {approvals.length > 0 ? (
                             <Answering value={send}>
-                                <ul className="space-y-12">
-                                    {approvals.map((approval) => (
-                                        <ApprovalItem
-                                            key={approval.card.message_id}
-                                            approval={approval}
-                                            services={services}
-                                        />
-                                    ))}
-                                </ul>
+                                <GoingOn value={goOnFrom}>
+                                    <ul className="space-y-12">
+                                        {approvals.map((approval) => (
+                                            <ApprovalItem
+                                                key={approval.card.message_id}
+                                                approval={approval}
+                                                services={services}
+                                            />
+                                        ))}
+                                    </ul>
+                                </GoingOn>
                             </Answering>
                         ) : (
                             <Nothing />
