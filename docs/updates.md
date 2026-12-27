@@ -11,7 +11,7 @@ docker compose exec nanocrew nanocrew backup &&
 
 The second line replaces `compose.yaml`. If you changed that file, make the same changes again, or keep them in a `compose.override.yaml` beside it, which Docker Compose reads too.
 
-To stay on one version, set `NANOCREW_VERSION=0.2.0` in `.env`. Change it there when you want another one.
+To stay on one version, set `NANOCREW_VERSION=0.3.0` in `.env`. Change it there when you want another one.
 
 The new version updates the database when it starts. The page is away for a few moments. Nanos get 20 seconds to finish what they're doing, and what they don't finish goes on after the update.
 
@@ -50,6 +50,18 @@ docker compose exec nanocrew nanocrew backup &&
 To go back, run `git checkout` with that commit and `docker compose build` in place of step 2 above. Once there's a fix, make a backup, and run `git checkout main && git pull && docker compose up --build --detach --wait`.
 
 To move from your own build to releases, take `COMPOSE_FILE` and `COMPOSE_PATH_SEPARATOR` out of `.env`, and update as above. Only do that when the latest release is newer than the last time you ran `git pull`. An older one doesn't know what your database already has.
+
+## From 0.2.0 to 0.3.0
+
+Nothing needs a setting before you update. If you have 0.1.0, read [the part below](#from-010-to-020) too.
+
+These change by themselves:
+
+- **Pull requests.** [Coding agents](coding.md), and nanos that change code themselves, now push a new branch and open a pull request when they're done. Before, they only did if you asked. If you don't want one, say so. Nanocrew looks at GitHub how it stands, with the token you connected, and shows that in the chat.
+- **A key for each chat.** Some model providers now get [a random-looking text](../CHANGELOG.md#030) with each request, so they can find what they still have of a chat. It says nothing about you.
+- **Enter on a phone or tablet** starts a new line. The button sends.
+
+The rest is off until you turn it on: [your own computers](computers.md#your-own-computer), [payment cards](keychain.md#let-a-nano-pay), [pictures](models.md#pictures), [models for certain tasks](models.md#models-for-certain-tasks) and [tidying memories at night](using.md#memory-and-skills). Payment cards never go into a backup, so enter them again after you restore one.
 
 ## From 0.1.0 to 0.2.0
 
