@@ -24,6 +24,7 @@ jobs:
             rust: ${{ steps.sort.outputs.rust }}
             frontend: ${{ steps.sort.outputs.frontend }}
             containers: ${{ steps.sort.outputs.containers }}
+            link: ${{ steps.sort.outputs.link }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -34,9 +35,9 @@ jobs:
             - name: Sort the files
               id: sort
               run: |
-                  rust=false frontend=false containers=false
+                  rust=false frontend=false containers=false link=false
                   if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
-                      rust=true frontend=true containers=true
+                      rust=true frontend=true containers=true link=true
                   else
                       git diff --name-status --no-renames HEAD^1 HEAD > changed
                       cat changed
@@ -47,6 +48,9 @@ jobs:
                               ?' resources/js/'* | ?' resources/css/'* | ?' resources/brand/'* | ?' docs/images/make/'* | ?' telemetry/'*) frontend=true ;;
                               ?' package.json' | ?' bun.lock' | ?' bunfig.toml' | ?' tsconfig.json' | ?' vite.config.ts') frontend=true ;;
                               ?' docs/'* | ?' .agents/'* | ?' .github/ISSUE_TEMPLATE/'* | ?' .github/pull_request_template.md') ;;
+                              # The server compiles that one file too.
+                              ?' link/src/protocol.rs') rust=true ;;
+                              ?' link/'*) ;;
                               ?' LICENSE' | ?' NOTICE') ;;
                               # Those in other folders can be part of the app.
                               ?' '*/*.md) rust=true frontend=true ;;
@@ -54,19 +58,21 @@ jobs:
                               *) rust=true frontend=true ;;
                           esac
                           case "$file" in
-                              docker/computer/* | .github/workflows/ci.yml) containers=true ;;
+                              docker/computer/*) containers=true ;;
+                              .github/workflows/ci.yml) containers=true link=true ;;
                               src/services/sandbox/* | src/services/archive.rs | src/config/services.rs) containers=true ;;
                               src/actions/backups* | src/actions/bringing* | src/actions/coding* | src/actions/computers*) containers=true ;;
                               src/actions/places* | src/actions/recordings* | src/actions/skills*) containers=true ;;
                               src/ai/tools/browser* | src/ai/tools/commands* | src/ai/tools/desktop*) containers=true ;;
                               src/ai/tools/files* | src/ai/tools/recording* | src/ai/tools/seeing*) containers=true ;;
                               src/http/handlers/screens* | src/http/handlers/terminals*) containers=true ;;
+                              link/*) link=true ;;
                               # Those with ignored tests.
                               tests/*.rs) if [[ -f "$file" ]] && grep --quiet '^ *#\[ignore' "$file"; then containers=true; fi ;;
                           esac
                       done < changed
                   fi
-                  printf '%s\n' "rust=$rust" "frontend=$frontend" "containers=$containers" | tee -a "$GITHUB_OUTPUT"
+                  printf '%s\n' "rust=$rust" "frontend=$frontend" "containers=$containers" "link=$link" | tee -a "$GITHUB_OUTPUT"
 
     lint:
         name: Rust lint
@@ -218,6 +224,50 @@ jobs:
             - name: Test
               run: cargo test --locked --no-fail-fast --test sandbox -- --include-ignored
 
+    # The program for people's own computers, on both systems it's for.
+    link:
+        name: Link, ${{ matrix.runner }}
+        needs: changes
+        if: needs.changes.outputs.link == 'true'
+        strategy:
+            fail-fast: false
+            matrix:
+                runner: [ubuntu-latest, macos-latest]
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: 15
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+        defaults:
+            run:
+                working-directory: link
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Install Rust
+              run: rustup toolchain install
+
+            - name: Check formatting
+              run: cargo fmt --check
+
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+              with:
+                  workspaces: link
+                  cache-on-failure: true
+
+            - name: Lint
+              run: cargo clippy --locked --all-targets -- -D warnings
+
+            - name: Test
+              run: cargo test --locked --no-fail-fast
+
+            - name: Check that it refuses to run as root
+              run: |
+                  if sudo target/debug/nanocrew-link status 2> refused; then exit 1; fi
+                  grep "doesn't run as root" refused
+
     # A pull request has to be up to date with main, so main gets exactly what was tested there. Besides the tests with
     # containers, all that's left is to build the dependencies when they changed, because pull requests can only use what
     # main has cached.
@@ -249,7 +299,7 @@ jobs:
     # The one name that main and a release ask for. It passes only if all of the above did, or wasn't needed.
     rust:
         name: Rust
-        needs: [changes, lint, tests, ignored, sandbox]
+        needs: [changes, lint, tests, ignored, sandbox, link]
         if: always()
         runs-on: ubuntu-latest
         timeout-minutes: 5
@@ -261,17 +311,21 @@ jobs:
                   CONTAINERS: ${{ needs.changes.outputs.containers }}
                   LINT: ${{ needs.lint.result }}
                   TESTS: ${{ needs.tests.result }}
+                  HAS_LINK: ${{ needs.changes.outputs.link }}
+                  LINK: ${{ needs.link.result }}
                   WITH_CONTAINERS: ${{ needs.ignored.result }} ${{ needs.sandbox.result }}
               run: |
                   echo "Changes: $CHANGES, Rust: $RUST, containers: $CONTAINERS"
-                  echo "Lint: $LINT, tests: $TESTS, with containers: $WITH_CONTAINERS"
+                  echo "Lint: $LINT, tests: $TESTS, with containers: $WITH_CONTAINERS, link: $LINK"
                   [[ "$CHANGES" == success ]]
-                  lint=success tests=success with_containers='success success'
+                  lint=success tests=success with_containers='success success' link=success
                   if [[ "$RUST" == false ]]; then lint=skipped; fi
                   # On main, they ran in the pull request.
                   if [[ "$RUST" == false || "$GITHUB_EVENT_NAME" == push ]]; then tests=skipped; fi
                   if [[ "$CONTAINERS" == false ]]; then with_containers='skipped skipped'; fi
+                  if [[ "$HAS_LINK" == false ]]; then link=skipped; fi
                   [[ "$LINT" == "$lint" && "$TESTS" == "$tests" && "$WITH_CONTAINERS" == "$with_containers" ]]
+                  [[ "$LINK" == "$link" ]]
 
     frontend:
         name: Frontend
@@ -326,6 +380,10 @@ jobs:
                   persist-credentials: false
 
             - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+
+            - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+              with:
+                  manifest-path: link/Cargo.toml
 
             - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
               with:
