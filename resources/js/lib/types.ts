@@ -645,6 +645,8 @@ export interface OpenedSubagent extends Subagent {
     draft: Draft;
     /** Why its steps aren't there: they were too old, or it's from before they were kept. */
     gone: 'deleted' | 'never_saved' | null;
+    /** Whether you can watch it use a desktop of its own now. */
+    on_desktop: boolean;
 }
 
 export interface Teamwork {

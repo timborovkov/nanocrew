@@ -1,6 +1,6 @@
 # Phone calls
 
-A nano can phone someone for you, such as a restaurant, a doctor's office or a hotline. You can also call your nano and talk with it. Both are off until whoever installed Nanocrew sets them up in Settings, under Apps > Calls.
+A nano can phone someone for you, such as a restaurant, a doctor's office or a hotline. You can also call your nano and talk with it. Both are off until whoever installed Nanocrew sets them up in Settings, under Calls.
 
 ## Set it up
 
@@ -13,7 +13,7 @@ You need:
 Then:
 
 1. In Twilio's console, copy the Account SID and the auth token. Under Voice, in the geo permissions, allow only the countries you want to call.
-2. In Settings, under Apps > Calls, enter both and the number. Nanocrew asks Twilio whether the number can make calls before it saves anything.
+2. In Settings, under Calls, enter both and the number. Nanocrew asks Twilio whether the number can make calls before it saves anything.
 3. Say which numbers may be called, by how they begin: `+49` is all of Germany. No others are. Then list the beginnings that are never called, such as those of expensive numbers in your country. For Germany that's for example `+49900` and `+49137`.
 4. Choose a voice, how long a call may take, and how many calls each person's nanos can make in a day.
 
@@ -37,7 +37,7 @@ It finds its way through phone menus, and stays silent on hold until a person sp
 
 This works once whoever installed Nanocrew turned it on.
 
-1. In Settings, under Apps > Calls, enter your phone's number, pick the nano that answers, and get a code. You see the code only once, so save it with the number in your contacts.
+1. In Settings, under Calls, enter your phone's number, pick the nano that answers, and get a code. You see the code only once, so save it with the number in your contacts.
 2. Call the number, type in the code and talk.
 
 - It's like [talking in real time](voice.md#talk-in-real-time) in the app, with the model you picked there, or else the one for calls. The nano gets what you ask for in your own words, and what comes of it is spoken. That's in the chat too. Small talk isn't.

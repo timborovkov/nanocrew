@@ -45,7 +45,7 @@ const MOST_NEWS: usize = 16;
 
 const NOT_THERE: &str = "The voice model couldn’t be reached. Try again.";
 const LOST: &str = "The connection to the voice model was lost. Start again to go on.";
-const GONE: &str = "The model you picked for voice chat is gone. Pick another one in Settings, under Models > Voice.";
+const GONE: &str = "The model you picked for voice chat is gone. Pick another one in Settings, under Voice.";
 
 /// The model that talks, and who runs it.
 #[derive(Clone, Serialize)]

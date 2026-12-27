@@ -38,7 +38,7 @@ pub const MAX_ERROR_BYTES: usize = 4 * 1024;
 const LOCAL_PART_BYTES: usize = 64 * 1024;
 
 const NOT_INSTALLED: &str = "Docker isn't installed on this machine. Install it as \
-    https://docs.docker.com/engine/install says, or choose another place in Settings, under Server.";
+    https://docs.docker.com/engine/install says, or choose another place in Settings, under Computers.";
 
 /// Marks a container whose commands run as `NANO`, away from the browser.
 const APART: &str = "apart";
@@ -1066,7 +1066,7 @@ impl Docker {
     }
 
     /// End everything with this mark. See `KILL_RUN`.
-    async fn end_marked(&self, name: &str, mark: &str, over: &str) -> laravel::Result<()> {
+    pub(super) async fn end_marked(&self, name: &str, mark: &str, over: &str) -> laravel::Result<()> {
         let (code, _) = self
             .run_script(name, &[], STOP_LIMIT, (KILL_RUN, &[mark, over]), &[], MAX_ERROR_BYTES)
             .await?;
@@ -1212,7 +1212,7 @@ impl Docker {
     }
 
     /// Run a nano's command. One that's part of a run goes on in the background when it takes longer than
-    /// `wait`. Any other is ended then.
+    /// `wait`. Any other is ended then. `options` go to `docker exec`.
     pub async fn execute(
         &self,
         name: &str,
@@ -1220,6 +1220,7 @@ impl Docker {
         run_id: Option<u64>,
         wait: Option<Duration>,
         github: Option<&str>,
+        options: &[&str],
     ) -> laravel::Result<CommandOutput> {
         let limit = wait.unwrap_or(Duration::from_secs(self.config.command_timeout));
         let script = with_umask(RUN_COMMAND);
@@ -1234,7 +1235,7 @@ impl Docker {
             Some(_) => (&["--interactive"], &["github"]),
             None => (&[], &[]),
         };
-        let arguments = [&["exec"], reads, marked, &command, signed_in].concat();
+        let arguments = [&["exec"], reads, marked, options, &command, signed_in].concat();
         let input = github.map(|token| Input::Whole(Box::pin(Cursor::new(format!("{token}\n").into_bytes()))));
         let process = self
             .start(name, &arguments, input, Some(limit), Some(MAX_OUTPUT_BYTES))

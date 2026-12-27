@@ -1,6 +1,7 @@
 import { Deferred } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
+import Setting from '@/components/settings/Setting';
 import { Progress } from '@/components/ui/progress';
 import { Skeleton } from '@/components/ui/skeleton';
 import { CHATGPT_USAGE } from '@/lib/providers';
@@ -21,10 +22,7 @@ export default function Limits({ plans, keys, allowances }: LimitsProps) {
     }
 
     return (
-        <section aria-labelledby="limits" className="space-y-3">
-            <h2 id="limits" className="text-heading3 font-medium">
-                What’s left
-            </h2>
+        <Setting id="limits" title="What’s left" className="space-y-3">
             {plans.map((plan) => (
                 <Card key={plan.id} title="ChatGPT plan" detail={plan.account}>
                     <Amounts
@@ -59,7 +57,7 @@ export default function Limits({ plans, keys, allowances }: LimitsProps) {
                     </Deferred>
                 </Card>
             ))}
-        </section>
+        </Setting>
     );
 }
 

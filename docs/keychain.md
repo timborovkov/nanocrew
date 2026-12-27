@@ -19,7 +19,7 @@ A site that also wants codes from an authenticator app needs a key for them. Add
 
 ## Save a login beforehand
 
-In Settings, under Apps > Keychain. That's good for a routine, which may need the login while you're away.
+In Settings, under Keychain. That's good for a routine, which may need the login while you're away.
 
 - **Site** is the page you type the password on. Some services have an address of their own for that, such as `accounts.example.com`. The login works there and nowhere else, not even on a site under it.
 - **Key for codes** is for sites with a second step. It's the key a site shows when you set up an authenticator app, as text or as an `otpauth://` address, and not one of the codes. With it, a nano can enter the codes too. Then both steps are in one place, so leave it out for accounts where that matters to you.

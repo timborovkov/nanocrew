@@ -20,9 +20,9 @@ interface Props {
 export default function RegisteredApps({ apps, isAlone }: Props) {
     return (
         <section aria-labelledby="registered-apps" className="mt-10">
-            <h3 id="registered-apps" className="mb-1 text-body-lg font-medium">
+            <h2 id="registered-apps" className="mb-1 text-heading3 font-medium">
                 Apps you registered
-            </h3>
+            </h2>
             <p className="mb-3 text-body-sm text-muted-foreground">
                 Nanocrew signs people in with these, at companies that let in no others.
             </p>
@@ -41,7 +41,7 @@ function Row({ app, isAlone }: { app: RegisteredApp; isAlone: boolean }) {
     return (
         <li className="space-y-3 rounded-xl border p-4">
             <div>
-                <h4 className="text-body font-medium">{app.name}</h4>
+                <h3 className="text-body font-medium">{app.name}</h3>
                 <p className="text-body-sm text-muted-foreground">
                     {app.shared ? 'Everyone on this server signs in with it' : 'Only you use it'}
                 </p>

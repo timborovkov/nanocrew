@@ -9,7 +9,9 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use app::config::services::SandboxConfig;
-use app::services::sandbox::{Act, Action, Button, Chord, Desktop, Sandbox, Screen, Sight, Target};
+use app::services::sandbox::{
+    Act, Action, Button, Chord, Desk, Desktop, Halt, Sandbox, Screen, ScreenOf, Sight, Target, Window, With,
+};
 
 fn sandbox() -> (Sandbox, String) {
     let image = std::env::var("TEST_DESKTOP_IMAGE").unwrap_or_else(|_| "nanocrew-desktop".to_owned());
@@ -233,15 +235,15 @@ async fn someone_edits_a_file_on_the_desktop() -> laravel::Result<()> {
 
     let before = (
         sandbox.desktop(&name, true).await?,
-        sandbox.is_desktop_open(&name).await?,
+        sandbox.is_desktop_open(&name, Desk::Nano).await?,
     );
-    let watched = match sandbox.desktop_screen(&name, false).await {
+    let watched = match sandbox.desktop_screen(&name, Desk::Nano, false).await {
         Ok(mut screen) => screen.read().await.is_err(),
         Err(_) => true,
     };
-    let still_closed = !sandbox.is_desktop_open(&name).await?;
+    let still_closed = !sandbox.is_desktop_open(&name, Desk::Nano).await?;
 
-    let mut viewer = Viewer::connect(sandbox.desktop_screen(&name, true).await?).await?;
+    let mut viewer = Viewer::connect(sandbox.desktop_screen(&name, Desk::Nano, true).await?).await?;
     let ready = sandbox
         .run(
             &name,
@@ -262,12 +264,12 @@ async fn someone_edits_a_file_on_the_desktop() -> laravel::Result<()> {
         .await?;
 
     // Whoever watches gets the same screen...
-    let watcher = Viewer::connect(sandbox.desktop_screen(&name, false).await?).await?;
-    let open = sandbox.is_desktop_open(&name).await?;
+    let watcher = Viewer::connect(sandbox.desktop_screen(&name, Desk::Nano, false).await?).await?;
+    let open = sandbox.is_desktop_open(&name, Desk::Nano).await?;
     sandbox.interrupt(&name).await?;
     sandbox.start(&name).await?;
-    let open_after = sandbox.is_desktop_open(&name).await?;
-    let again = Viewer::connect(sandbox.desktop_screen(&name, true).await?).await;
+    let open_after = sandbox.is_desktop_open(&name, Desk::Nano).await?;
+    let again = Viewer::connect(sandbox.desktop_screen(&name, Desk::Nano, true).await?).await;
     sandbox.destroy(&name).await?;
 
     assert_eq!(before, (Desktop::Ready, false));
@@ -295,25 +297,60 @@ fn chords(keys: &[&str]) -> Action {
 
 #[tokio::test]
 #[ignore = "needs Docker and the image with a desktop"]
+async fn a_desktop_is_recorded_from_the_start() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox();
+
+    // It opens for that, and nobody else has to have looked at it...
+    let worked: laravel::Result<_> = async {
+        sandbox.start(&name).await?;
+        sandbox.start_recording(&name, ScreenOf::Desktop, None).await?;
+        sandbox.see_desktop(&name, Desk::Nano).await?;
+        let clip = sandbox.stop_recording(&name, None).await?;
+        // Without one, there's nothing to end.
+        sandbox.end_recording(&name, ScreenOf::Desktop).await?;
+
+        Ok(clip)
+    }
+    .await;
+    sandbox.destroy(&name).await?;
+    let clip = worked?;
+
+    assert!(!clip.ended_early && clip.video.len() > 1000);
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the image with a desktop"]
 async fn a_nano_uses_the_desktop_itself() -> laravel::Result<()> {
     let (sandbox, name) = sandbox();
     sandbox.start(&name).await?;
 
     let worked: laravel::Result<_> = async {
         sandbox.run(&name, "seq 300 >note.txt").await?;
-        let desktop = sandbox.see_desktop(&name).await?;
+        let desktop = sandbox.see_desktop(&name, Desk::Nano).await?;
         keep("1-desktop", &desktop);
-        sandbox.see_desktop(&name).await?;
+        sandbox.see_desktop(&name, Desk::Nano).await?;
 
         let missing = sandbox
-            .use_desktop(&name, &desktop.view, &Action::Open("nothing.txt".into()), None)
+            .use_desktop(
+                (&name, Desk::Nano),
+                &desktop.view,
+                &Action::Open("nothing.txt".into()),
+                None,
+            )
             .await;
         let open = sandbox
-            .use_desktop(&name, &desktop.view, &Action::Open("note.txt".into()), None)
+            .use_desktop(
+                (&name, Desk::Nano),
+                &desktop.view,
+                &Action::Open("note.txt".into()),
+                None,
+            )
             .await?;
         keep("2-open", &open);
 
-        let act = async |view, action| sandbox.use_desktop(&name, view, &action, None).await;
+        let act = async |view, action| sandbox.use_desktop((&name, Desk::Nano), view, &action, None).await;
         let middle = (640, 400);
         let scrolled = act(&open.view, Action::Scroll { at: middle, turns: 10 }).await?;
         keep("3-scrolled", &scrolled);
@@ -331,16 +368,21 @@ async fn a_nano_uses_the_desktop_itself() -> laravel::Result<()> {
 
         // What changed since someone said yes isn't used...
         let stale = sandbox
-            .use_desktop(&name, &open.view, &chords(&["Control+a"]), Some(&desktop.image))
+            .use_desktop(
+                (&name, Desk::Nano),
+                &open.view,
+                &chords(&["Control+a"]),
+                Some(&desktop.image),
+            )
             .await;
-        let fresh = sandbox.see_desktop(&name).await?;
+        let fresh = sandbox.see_desktop(&name, Desk::Nano).await?;
         let menu = Action::Click {
             at: middle,
             button: Button::Right,
             times: 1,
         };
         let allowed = sandbox
-            .use_desktop(&name, &fresh.view, &menu, Some(&fresh.image))
+            .use_desktop((&name, Desk::Nano), &fresh.view, &menu, Some(&fresh.image))
             .await?;
         keep("5-menu", &allowed);
         let outside = act(
@@ -373,12 +415,206 @@ async fn a_nano_uses_the_desktop_itself() -> laravel::Result<()> {
     Ok(())
 }
 
+/// Two windows and one that closes as soon as it's seen, whose program says odd things about them.
+const ODD_WINDOWS: &str = r#"cat >windows.py <<'END'
+import ctypes, time
+x = ctypes.CDLL('libX11.so.6')
+x.XOpenDisplay.restype = ctypes.c_void_p
+x.XDefaultRootWindow.restype = x.XCreateSimpleWindow.restype = ctypes.c_ulong
+display = ctypes.c_void_p(x.XOpenDisplay(None))
+root = ctypes.c_ulong(x.XDefaultRootWindow(display))
+
+def window(title):
+    made = ctypes.c_ulong(x.XCreateSimpleWindow(display, root, 0, 0, 300, 200, 0, 0, 0))
+    name, kind = (ctypes.c_ulong(x.XInternAtom(display, name, 0)) for name in (b'_NET_WM_NAME', b'UTF8_STRING'))
+    x.XChangeProperty(display, made, name, kind, 8, 0, title, len(title))
+    x.XMapWindow(display, made)
+    x.XSync(display, 0)
+    time.sleep(1)
+
+window('Żółw\n"quoted"'.encode() + b'\xff')
+window(b'a' * 3000)
+time.sleep(60)
+END
+python3 windows.py"#;
+
+#[tokio::test]
+#[ignore = "needs Docker and the image with a desktop"]
+async fn a_command_shows_its_windows_on_the_desktop() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox();
+    sandbox.start(&name).await?;
+
+    let worked: laravel::Result<_> = async {
+        let run = async |command: &str, on_desktop: bool| {
+            let with = With {
+                on_desktop: on_desktop.then_some(Desk::Nano),
+                ..With::default()
+            };
+
+            sandbox
+                .run_with(&name, command, Some(7), Some(Duration::from_secs(5)), with)
+                .await
+        };
+        let without = run("echo \"[$DISPLAY]\"", false).await?.output;
+        let was_closed = !sandbox.is_desktop_open(&name, Desk::Nano).await?;
+
+        // Nobody opened the desktop before...
+        let started = run("touch plan.txt; exec mousepad plan.txt", true).await?;
+        let mut editor = sandbox.see_desktop(&name, Desk::Nano).await?;
+        // A window gets the keyboard a moment after it shows...
+        for _ in 0..20 {
+            if editor.windows.iter().flatten().any(|window| window.has_keyboard) {
+                break;
+            }
+            editor = sandbox.see_desktop(&name, Desk::Nano).await?;
+        }
+        keep("6-started", &editor);
+
+        let odd = run(ODD_WINDOWS, true).await?;
+        let several = sandbox.see_desktop(&name, Desk::Nano).await?;
+        keep("7-windows", &several);
+
+        // As someone who presses Stop does...
+        sandbox.interrupt_run(&name, 7, Halt::ForGood).await?;
+        let after = sandbox.see_desktop(&name, Desk::Nano).await?;
+
+        Ok((
+            without,
+            was_closed,
+            [started.running, odd.running],
+            editor.windows,
+            several.windows,
+            after.windows,
+        ))
+    }
+    .await;
+    sandbox.destroy(&name).await?;
+    let (without, was_closed, running, editor, several, after) = worked?;
+    let titles = |windows: &[Window]| windows.iter().map(|window| window.title.clone()).collect::<Vec<_>>();
+
+    assert_eq!((without.as_str(), was_closed), ("[]\n", true));
+    assert!(running.iter().all(Option::is_some));
+    let editor = editor.expect("the windows");
+    let [window] = &editor[..] else {
+        panic!("the panel and the background are no windows: {editor:?}");
+    };
+    assert!(
+        window.title.contains("plan.txt") && window.has_keyboard && !window.minimized,
+        "{window:?}"
+    );
+    assert!(window.width > 100 && window.x >= 0 && window.y >= 0);
+
+    let several = several.expect("the windows");
+    let titles_now = titles(&several);
+    assert_eq!(titles_now.len(), 3, "{titles_now:?}");
+    assert_eq!(titles_now[0], "a".repeat(200));
+    assert_eq!(titles_now[1], "Żółw\n\"quoted\"\u{fffd}");
+    assert_eq!(several.iter().filter(|window| window.has_keyboard).count(), 1);
+    assert_eq!(after, Some(Vec::new()));
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the image with a desktop"]
+async fn each_subagent_has_a_desktop_of_its_own() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox();
+    sandbox.start(&name).await?;
+
+    let worked: laravel::Result<()> = async {
+        let desks = [Desk::Subagent(1), Desk::Subagent(12), Desk::Nano];
+        let run = async |desk, command: &str| {
+            let with = With {
+                on_desktop: Some(desk),
+                ..With::default()
+            };
+
+            sandbox
+                .run_with(&name, command, Some(7), Some(Duration::from_secs(3)), with)
+                .await
+        };
+        let titles = async |desk| -> laravel::Result<String> {
+            let sight = sandbox.see_desktop(&name, desk).await?;
+            let windows = sight.windows.expect("the windows");
+
+            Ok(windows.into_iter().map(|window| window.title + "\n").collect())
+        };
+        sandbox.write_file(&name, "sums.csv", b"1,2\n").await?;
+
+        // The nano's comes last, and still gets all that belongs on a desktop...
+        for (desk, file) in desks.into_iter().zip(["one.txt", "twelve.txt", "own.txt"]) {
+            run(desk, &format!("touch {file}; exec mousepad {file}")).await?;
+        }
+        let wide = sandbox.run(&name, "pgrep -x xfwm4 && pgrep -x xfce4-panel").await?;
+        assert_eq!(wide.exit_code, Some(0));
+
+        // The text editor and LibreOffice would both rather use the copy that runs already...
+        for desk in [Desk::Subagent(1), Desk::Subagent(12)] {
+            let view = sandbox.see_desktop(&name, desk).await?.view;
+            sandbox
+                .use_desktop((&name, desk), &view, &Action::Type(format!("{desk:?}")), None)
+                .await?;
+            sandbox
+                .use_desktop(
+                    (&name, desk),
+                    &view,
+                    &Action::Press(vec![Chord::parse("Control+s").expect("a key")]),
+                    None,
+                )
+                .await?;
+            run(desk, "exec soffice --calc --norestore sums.csv").await?;
+        }
+        tokio::time::sleep(Duration::from_secs(15)).await;
+
+        for (desk, own) in desks.into_iter().zip(["one.txt", "twelve.txt", "own.txt"]) {
+            let sight = sandbox.see_desktop(&name, desk).await?;
+            keep(&format!("8-{}", own.trim_end_matches(".txt")), &sight);
+            let titles = titles(desk).await?;
+            assert!(titles.contains(own), "{desk:?}: {titles}");
+            assert_eq!(titles.matches(".txt").count(), 1, "{desk:?}: {titles}");
+            assert_eq!(titles.contains("sums.csv"), desk != Desk::Nano, "{desk:?}: {titles}");
+        }
+        let typed = sandbox
+            .run(&name, "cat one.txt; echo; cat twelve.txt; echo; cat own.txt")
+            .await?
+            .output;
+        assert_eq!(typed.trim(), "Subagent(1)\nSubagent(12)");
+
+        // There's room for four...
+        sandbox.see_desktop(&name, Desk::Subagent(3)).await?;
+        sandbox.see_desktop(&name, Desk::Subagent(4)).await?;
+        let fifth = sandbox.see_desktop(&name, Desk::Subagent(5)).await;
+        assert_eq!(fifth.expect_err("too many").status(), 409);
+
+        let mut watcher = sandbox.desktop_screen(&name, Desk::Subagent(1), false).await?;
+        assert!(watcher.read().await?.is_some());
+        sandbox.close_desktop(&name, 1).await?;
+        let ended = async { while !matches!(watcher.read().await, Ok(None) | Err(_)) {} };
+        tokio::time::timeout(Duration::from_secs(5), ended)
+            .await
+            .expect("an end");
+
+        let left = "ls -d ~/.desktop-1 /home/screen/subagent-1; grep -lsF 'NANOCREW_SUBAGENT=[1]' /proc/[0-9]*/environ";
+        assert!(!sandbox.run(&name, left).await?.output.contains("/proc/"));
+        assert!(!sandbox.is_desktop_open(&name, Desk::Subagent(1)).await?);
+        assert!(titles(Desk::Subagent(12)).await?.contains("twelve.txt"));
+        assert!(titles(Desk::Nano).await?.contains("own.txt"));
+        sandbox.see_desktop(&name, Desk::Subagent(5)).await?;
+
+        Ok(())
+    }
+    .await;
+    sandbox.destroy(&name).await?;
+
+    worked
+}
+
 #[tokio::test]
 #[ignore = "needs Docker and the image with a desktop"]
 async fn a_new_document_is_saved_with_the_nanos_files() -> laravel::Result<()> {
     let (sandbox, name) = sandbox();
     sandbox.start(&name).await?;
-    let viewer = Viewer::connect(sandbox.desktop_screen(&name, true).await?).await?;
+    let viewer = Viewer::connect(sandbox.desktop_screen(&name, Desk::Nano, true).await?).await?;
     let opened = sandbox
         .run(
             &name,
@@ -437,7 +673,7 @@ async fn nothing_on_the_desktop_gets_to_the_browser() -> laravel::Result<()> {
 
     sandbox.run(&name, SITE).await?;
     sandbox.open_page(&name, "http://127.0.0.1:8000/").await?;
-    let _viewer = Viewer::connect(sandbox.desktop_screen(&name, true).await?).await?;
+    let _viewer = Viewer::connect(sandbox.desktop_screen(&name, Desk::Nano, true).await?).await?;
     let around = sandbox
         .run(
             &name,
@@ -500,7 +736,7 @@ echo "$server""#;
 
     let (sandbox, name) = sandbox();
     sandbox.start(&name).await?;
-    let viewer = Viewer::connect(sandbox.desktop_screen(&name, true).await?).await?;
+    let viewer = Viewer::connect(sandbox.desktop_screen(&name, Desk::Nano, true).await?).await?;
     let attacked = sandbox.run(&name, &on_the_desktop(ATTACK)).await?;
     viewer.press(&[CONTROL, ALT, BACKSPACE]).await?;
 
@@ -517,7 +753,7 @@ echo "$server""#;
             done; ps -eo pid,ppid,stat,comm; exit 1",
         )
         .await?;
-    Viewer::connect(sandbox.desktop_screen(&name, true).await?).await?;
+    Viewer::connect(sandbox.desktop_screen(&name, Desk::Nano, true).await?).await?;
     let after = sandbox
         .run(
             &name,
@@ -542,7 +778,7 @@ for _ in $(seq 300); do [ -e /tmp/taken ] && break; sleep 0.1; done",
         )
         .await?;
     let refused = sandbox
-        .desktop_screen(&name, true)
+        .desktop_screen(&name, Desk::Nano, true)
         .await
         .err()
         .map(|error| error.to_string());
@@ -588,12 +824,12 @@ for name in (b'RANDR', b'MIT-SHM', b'XTEST'): print(name.decode(), bool(x.x.XQue
 
     let (sandbox, name) = sandbox();
     sandbox.start(&name).await?;
-    let mut viewer = Viewer::connect(sandbox.desktop_screen(&name, true).await?).await?;
+    let mut viewer = Viewer::connect(sandbox.desktop_screen(&name, Desk::Nano, true).await?).await?;
     let attacked = sandbox.run(&name, &on_the_desktop(ATTACK)).await?;
 
     // Not for whoever is in control either...
     let answer = viewer.resize(16000, 16000).await?;
-    let after = Viewer::connect(sandbox.desktop_screen(&name, false).await?).await?;
+    let after = Viewer::connect(sandbox.desktop_screen(&name, Desk::Nano, false).await?).await?;
     sandbox.destroy(&name).await?;
 
     assert_eq!(
@@ -613,7 +849,7 @@ async fn what_is_copied_on_the_desktop_stays_there() -> laravel::Result<()> {
     sandbox.start(&name).await?;
     let mut viewers = Vec::new();
     for use_it in [true, false] {
-        viewers.push(Viewer::connect(sandbox.desktop_screen(&name, use_it).await?).await?);
+        viewers.push(Viewer::connect(sandbox.desktop_screen(&name, Desk::Nano, use_it).await?).await?);
     }
 
     let ready = sandbox
@@ -656,7 +892,7 @@ async fn what_is_copied_on_the_desktop_stays_there() -> laravel::Result<()> {
 async fn a_link_on_the_desktop_opens_no_browser() -> laravel::Result<()> {
     let (sandbox, name) = sandbox();
     sandbox.start(&name).await?;
-    let _viewer = Viewer::connect(sandbox.desktop_screen(&name, true).await?).await?;
+    let _viewer = Viewer::connect(sandbox.desktop_screen(&name, Desk::Nano, true).await?).await?;
     let opened = sandbox
         .run(
             &name,
@@ -859,14 +1095,17 @@ async fn a_click_in_the_browser_starts_no_program_and_leaves_the_page() -> larav
 async fn a_program_that_ends_a_connection_does_not_end_the_screen() -> laravel::Result<()> {
     let (sandbox, name) = sandbox();
     sandbox.start(&name).await?;
-    let mut viewer = Viewer::connect(sandbox.desktop_screen(&name, true).await?).await?;
+    let mut viewer = Viewer::connect(sandbox.desktop_screen(&name, Desk::Nano, true).await?).await?;
     sandbox
         .run(&name, &on_the_desktop("wait_for xfce4-panel; vncconfig -disconnect"))
         .await?;
 
     while let Ok(Some(_)) = viewer.screen.read().await {}
-    let on = (sandbox.is_running(&name).await?, sandbox.is_desktop_open(&name).await?);
-    let again = Viewer::connect(sandbox.desktop_screen(&name, false).await?).await;
+    let on = (
+        sandbox.is_running(&name).await?,
+        sandbox.is_desktop_open(&name, Desk::Nano).await?,
+    );
+    let again = Viewer::connect(sandbox.desktop_screen(&name, Desk::Nano, false).await?).await;
     sandbox.destroy(&name).await?;
 
     assert_eq!(on, (true, true));
@@ -880,7 +1119,7 @@ async fn a_program_that_ends_a_connection_does_not_end_the_screen() -> laravel::
 async fn only_its_owner_can_change_what_the_desktop_makes() -> laravel::Result<()> {
     let (sandbox, name) = sandbox();
     sandbox.start(&name).await?;
-    let _viewer = Viewer::connect(sandbox.desktop_screen(&name, true).await?).await?;
+    let _viewer = Viewer::connect(sandbox.desktop_screen(&name, Desk::Nano, true).await?).await?;
     let command = "wait_for xfce4-panel; touch mine
         setsid soffice --writer >/dev/null 2>&1 </dev/null & wait_for Writer; ls /tmp/OSL_PIPE* >/dev/null || echo no office";
     let opened = sandbox.run(&name, &on_the_desktop(command)).await?;

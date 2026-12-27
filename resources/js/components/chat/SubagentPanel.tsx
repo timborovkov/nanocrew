@@ -8,6 +8,7 @@ import Message from '@/components/chat/Message';
 import Speaker from '@/components/chat/Speaker';
 import StopSubagent from '@/components/chat/StopSubagent';
 import Timeline from '@/components/chat/Timeline';
+import WatchedScreen from '@/components/computer/WatchedScreen';
 import SidePanel from '@/components/SidePanel';
 import { Spinner } from '@/components/ui/spinner';
 import { linesOf } from '@/lib/activity';
@@ -15,6 +16,7 @@ import type { Line } from '@/lib/activity';
 import { currentEntries } from '@/lib/chat';
 import { useElapsed } from '@/lib/elapsed';
 import { useSubagentDraft } from '@/lib/feed';
+import { useEnding, usePageVisible } from '@/lib/screen';
 import { isAtWork, stateOf, stepsOf, whyWithoutSteps, workedFor } from '@/lib/subagents';
 import type { Face, Nano, OpenedSubagent, Service } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -48,6 +50,7 @@ export default function SubagentPanel({ subagent, nano, services, onClose }: Pro
                 <div className="shrink-0 space-y-2 px-4 pt-3">
                     <Progress subagent={subagent} />
                     <Task text={task} />
+                    {subagent.on_desktop && <OwnDesktop subagent={subagent} />}
                 </div>
                 <Timeline scroller={scroller}>
                     {lines.map((line) => (
@@ -73,6 +76,26 @@ function Progress({ subagent }: { subagent: OpenedSubagent }) {
             </p>
             {subagent.is_own && isAtWork(subagent) && <StopSubagent subagent={subagent} />}
         </div>
+    );
+}
+
+/** The desktop it uses, which closes once it's done. To step in, its owner stops it. */
+function OwnDesktop({ subagent }: { subagent: OpenedSubagent }) {
+    const visible = usePageVisible();
+    const connection = useEnding(visible);
+
+    return (
+        <figure className="overflow-hidden rounded-xl border bg-muted">
+            <WatchedScreen
+                label={`The desktop of ${subagent.name}`}
+                nanoId={subagent.nano_id}
+                screen="desktop"
+                subagentId={subagent.id}
+                connection={connection}
+                ending={connection.ending}
+                wanted={visible}
+            />
+        </figure>
     );
 }
 

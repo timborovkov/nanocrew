@@ -1,6 +1,8 @@
 import { Head, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
+import Intro from '@/components/settings/Intro';
+import Setting from '@/components/settings/Setting';
 import LastAttempt from '@/components/backups/LastAttempt';
 import SavedBackups from '@/components/backups/SavedBackups';
 import ScheduleForm from '@/components/backups/ScheduleForm';
@@ -21,25 +23,23 @@ export default function Backups({ backups }: { backups: BackupsCard }) {
         : 'There are no automatic backups yet. ';
 
     return (
-        <div className="space-y-8">
+        <>
             <Head title="Backups" />
-            <section aria-labelledby="backups">
-                <h2 id="backups" className="mb-1 text-heading3 font-medium">
-                    Backups
-                </h2>
-                <p className="mb-4 text-body text-muted-foreground">
-                    {!schedule.enabled && off}A backup is one file with everyone’s chats, pages and
-                    sent files, and every saved key.
-                    {backups.files_at &&
-                        ` Nanos’ own files are at ${backups.files_at}, so they aren’t in it.`}
-                </p>
+            <Intro>
+                {!schedule.enabled && off}A backup is one file with everyone’s chats, pages and sent
+                files, and every saved key.
+                {backups.files_at &&
+                    ` Nanos’ own files are at ${backups.files_at}, so they aren’t in it.`}
+            </Intro>
+
+            <Setting id="backups" title="Make a backup" className="space-y-4">
                 <Now making={making} />
                 {last && <LastAttempt last={last} timezone={timezone} />}
-            </section>
+            </Setting>
             <ScheduleForm backups={backups} timezone={timezone} />
             <SavedBackups saved={saved} problem={backups.problem} timezone={timezone} />
             <Elsewhere newest={saved[0]?.name} />
-        </div>
+        </>
     );
 }
 
@@ -95,18 +95,23 @@ function Elsewhere({ newest }: { newest: string | undefined }) {
     const file = `storage/backups/${newest ?? 'FILE'}`;
 
     return (
-        <section aria-labelledby="elsewhere" className="space-y-3">
-            <h2 id="elsewhere" className="text-heading3 font-medium">
-                If something breaks
-            </h2>
-            <p className="text-body text-muted-foreground">
-                Backups are on the same disk as Nanocrew. If that disk breaks, they’re gone too, so
-                copy them to another machine now and then.
-            </p>
-            <p className="text-body text-muted-foreground">
-                To go back to one, Nanocrew has to be stopped, so you can’t do it here. What came
-                after the backup is lost. With Docker Compose, run these on the server:
-            </p>
+        <Setting
+            id="elsewhere"
+            title="If something breaks"
+            about={
+                <>
+                    <p>
+                        Backups are on the same disk as Nanocrew. If that disk breaks, they’re gone
+                        too, so copy them to another machine now and then.
+                    </p>
+                    <p>
+                        To go back to one, Nanocrew has to be stopped, so you can’t do it here. What
+                        came after the backup is lost. With Docker Compose, run these on the server.
+                    </p>
+                </>
+            }
+            className="space-y-3"
+        >
             <CopyLine label="Stop" text="docker compose stop nanocrew" />
             <CopyLine
                 label="Restore"
@@ -116,6 +121,6 @@ function Elsewhere({ newest }: { newest: string | undefined }) {
             <p className="text-body-sm text-muted-foreground">
                 docs/backups.md says how to do it on Railway, from source and on a new machine.
             </p>
-        </section>
+        </Setting>
     );
 }

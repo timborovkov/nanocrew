@@ -176,7 +176,8 @@
         }
     }
 
-    /* What just happened, in a line at the bottom of the page, or above the box where messages are written. */
+    /* What just happened, in a line at the bottom of the page, or above the box where messages are written.
+       On a phone's start page it's above the dock. */
     .toast-place {
         @apply pointer-events-none fixed right-0 left-0 z-40 flex justify-center px-4;
 
@@ -185,13 +186,19 @@
 
         @supports (bottom: anchor(--chat-box top, 0px)) {
             right: anchor(--chat-box right, anchor(--page right, 0px));
-            bottom: calc(1rem + anchor(--chat-box top, var(--bottom)));
+            bottom: calc(1rem + anchor(--chat-box top, anchor(--dock top, var(--bottom))));
             left: anchor(--chat-box left, anchor(--page left, 0px));
         }
     }
 
     .app-page {
         anchor-name: --page;
+    }
+
+    .app-dock {
+        @media (width < 48rem) {
+            anchor-name: --dock;
+        }
     }
 
     .toast {

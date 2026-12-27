@@ -1,6 +1,7 @@
 import { Link, router, usePage } from '@inertiajs/react';
-import { ChevronsUpDownIcon, LogOutIcon, SettingsIcon } from 'lucide-react';
+import { LogOutIcon, SettingsIcon } from 'lucide-react';
 
+import { dockItem } from '@/components/dock-variants';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -11,6 +12,7 @@ import {
 import { forgetDictation } from '@/lib/dictation';
 import { forgetDrafts } from '@/lib/drafts';
 import type { SharedProps } from '@/lib/types';
+import { cn } from '@/lib/utils';
 import { forgetVoiceChat } from '@/lib/voice-chat';
 
 /** Who is logged in, with their settings and the way out. */
@@ -23,18 +25,20 @@ export default function AccountMenu() {
         <DropdownMenu>
             <DropdownMenuTrigger
                 aria-label={`Account: ${userName}`}
-                className="m-2 max-md:my-1 flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-left outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-sidebar-accent pointer-coarse:min-h-11"
+                className={cn(dockItem, 'w-full')}
             >
                 <span
                     aria-hidden="true"
-                    className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary text-label font-medium text-primary-foreground"
+                    className="flex size-5 items-center justify-center rounded-full bg-primary text-label font-medium text-primary-foreground"
                 >
                     {initial}
                 </span>
-                <span className="min-w-0 flex-1 truncate text-body">{userName}</span>
-                <ChevronsUpDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                Account
             </DropdownMenuTrigger>
-            <DropdownMenuContent side="top">
+            <DropdownMenuContent side="top" align="end" className="min-w-52">
+                <p className="truncate px-2 py-1.5 text-body-sm text-muted-foreground">
+                    {userName}
+                </p>
                 <DropdownMenuItem render={<Link href="/settings" />}>
                     <SettingsIcon />
                     Settings

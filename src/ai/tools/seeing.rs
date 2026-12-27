@@ -7,7 +7,7 @@ use super::browser::{browser, tell_downloads};
 use crate::actions::computers;
 use crate::ai::NanoAgent;
 use crate::models::Screenshot;
-use crate::services::sandbox::{DESKTOP, Gesture, Keys, Sandbox, Sight, Spot, UNTRUSTED, View};
+use crate::services::sandbox::{DESKTOP, Gesture, Keys, SUBAGENTS_DESKTOP, Sandbox, Sight, Spot, UNTRUSTED, View};
 
 /// What `press_keys` takes. Nothing that uses the clipboard, which may hold something the owner copied.
 const KEYS: [&str; 14] = [
@@ -223,8 +223,8 @@ pub(super) enum Of {
 /// The picture that a point is on. Only the last one of that screen in this run counts.
 pub(super) async fn seen(agent: &NanoAgent, of: Of, picture: u64) -> laravel::Result<(Screenshot, View)> {
     let is_of = match of {
-        Of::Page => Screenshot::address.ne(DESKTOP),
-        Of::Desktop => Screenshot::address.eq(DESKTOP),
+        Of::Page => Screenshot::address.is_not_in([DESKTOP, SUBAGENTS_DESKTOP]),
+        Of::Desktop => Screenshot::address.eq(agent.desk()?.address()),
     };
     let last = Screenshot::query()
         .filter(Screenshot::nano_id.eq(agent.nano.id))
@@ -267,9 +267,10 @@ pub(super) async fn show(
         image,
         view,
         dismissed,
+        windows,
     } = agent.used(sight)?;
 
-    if address != DESKTOP
+    if ![DESKTOP, SUBAGENTS_DESKTOP].contains(&address.as_str())
         && let Some(reason) = agent.gate.refuses_page(&address)
     {
         return Err(laravel::abort_with(403, reason));
@@ -287,6 +288,10 @@ pub(super) async fn show(
 
     if let Some(dismissed) = dismissed {
         shown["dismissed"] = json!(dismissed);
+    }
+
+    if let Some(windows) = windows {
+        shown["windows"] = json!(windows);
     }
 
     if picture.address != DESKTOP {

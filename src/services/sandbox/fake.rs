@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -65,9 +65,10 @@ pub struct Fake {
     typed: Arc<Mutex<Option<Vec<u8>>>>,
     screen_dropped: Arc<Notify>,
     desktop: Mutex<Desktop>,
-    desktop_open: AtomicBool,
+    desktops_open: Mutex<HashSet<super::Desk>>,
     done_on_desktop: Mutex<Vec<super::Action>>,
     tailnet: Mutex<Option<String>>,
+    recording: Mutex<Option<super::ScreenOf>>,
     typed_in_terminals: Arc<Mutex<Vec<u8>>>,
     terminals: Arc<Mutex<Vec<String>>>,
     terminal_ended: watch::Sender<i32>,
@@ -224,7 +225,7 @@ impl Fake {
 
     fn set_running(&self, running: bool) {
         // Either way, nothing is open on it...
-        self.desktop_open.store(false, Ordering::Relaxed);
+        lock(&self.desktops_open).clear();
         self.running.store(running, Ordering::Relaxed);
     }
 
@@ -466,8 +467,12 @@ impl Fake {
         *lock(&self.desktop)
     }
 
-    pub fn open_desktop(&self) {
-        self.desktop_open.store(true, Ordering::Relaxed);
+    pub fn close_desktop(&self, desk: super::Desk) {
+        lock(&self.desktops_open).remove(&desk);
+    }
+
+    pub fn open_desktop(&self, desk: super::Desk) {
+        lock(&self.desktops_open).insert(desk);
     }
 
     pub fn use_desktop(&self, action: &super::Action) {
@@ -479,8 +484,8 @@ impl Fake {
         lock(&self.done_on_desktop).clone()
     }
 
-    pub fn is_desktop_open(&self) -> bool {
-        self.desktop_open.load(Ordering::Relaxed)
+    pub fn is_desktop_open(&self, desk: super::Desk) -> bool {
+        lock(&self.desktops_open).contains(&desk)
     }
 
     pub fn typed(&self) -> Vec<u8> {
@@ -635,6 +640,25 @@ impl Fake {
 
     pub fn lent(&self) -> Vec<(String, Vec<u8>)> {
         lock(&self.lent).clone()
+    }
+
+    pub fn record(&self, screen: Option<super::ScreenOf>) {
+        *lock(&self.recording) = screen;
+    }
+
+    pub fn recording(&self) -> Option<super::ScreenOf> {
+        *lock(&self.recording)
+    }
+
+    /// Ends it, and answers like the script does.
+    pub fn recorded(&self) -> Vec<u8> {
+        let going = if lock(&self.recording).take().is_some() {
+            "on"
+        } else {
+            "over"
+        };
+
+        [going.as_bytes(), b" 41.5\n\0\0\0\x18ftypisom\0\0\x02\0isomiso2 a video"].concat()
     }
 
     pub fn page(&self) -> Page {

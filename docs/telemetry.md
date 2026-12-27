@@ -8,7 +8,7 @@ Three things can leave your install so that someone sees how Nanocrew does. Only
 | Error reports | Your own Sentry account                | off               | What kind of error, and where in the code              |
 | AI traces     | A service you choose, such as Langfuse | off               | **Everything people and nanos write, and the answers** |
 
-Everyone on an install sees under Settings, General, Privacy which of them are on and where they go. Whoever runs it sees the usage report itself there too.
+Everyone on an install sees in Settings, under Privacy, which of them are on and where they go. Whoever runs it sees the usage report itself there too.
 
 The same page says whether [HTML that nanos make](security.md#html-that-nanos-make) may load libraries and fonts from other sites, and has the switch for that.
 
