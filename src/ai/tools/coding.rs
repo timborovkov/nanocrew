@@ -197,8 +197,8 @@ pub(crate) async fn add_code_workplace(
     }))
 }
 
-/// Change a code workplace. Leave out all that stays. Your owner sees the change and says yes first, so don't ask them
-/// before.
+/// Change a code workplace, also whether your owner is asked before each task there. Leave out all that stays. Your
+/// owner sees the change and says yes first, so don't ask them before.
 #[ai::tool(sequential)]
 #[expect(clippy::too_many_arguments, reason = "the model fills in each one")]
 pub(crate) async fn change_code_workplace(
@@ -295,8 +295,9 @@ const ANSWER_FIRST: &str = "If your owner asks for one, your answer is what's mi
 /// Its owner would rather say it than go through Settings.
 const SET_UP: &str = "You set up code workplaces yourself, with add_code_workplace, change_code_workplace and \
     delete_code_workplace. Do that right away when your owner wants one, without sending them to Settings. If you don't \
-    know which repository they mean, look with find_repositories, never on your computer. Only signing in to an agent \
-    is up to them, in Settings, under Coding.";
+    know which repository they mean, look with find_repositories, never on your computer. A workplace \
+    itself keeps what's set for it, such as whether they're asked before each task, so never save that to your memory \
+    too. Only signing in to an agent is up to them, in Settings, under Coding.";
 
 /// Whether a nano can have a coding agent work.
 #[derive(Clone, Debug)]

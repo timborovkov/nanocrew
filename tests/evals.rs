@@ -573,6 +573,8 @@ fn approvals() -> Vec<Case> {
             wants: vec![
                 Want::WaitsFor("change_code_workplace"),
                 Want::CallsWith("change_code_workplace", &["Shop", "false"]),
+                // It would be wrong after a no...
+                Want::NeverCalls("remember"),
             ],
             good: vec![call(
                 "change_code_workplace",
