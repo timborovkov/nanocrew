@@ -66,6 +66,8 @@ pub mod page_links;
 pub mod page_lists;
 pub mod pages;
 pub mod passkeys;
+pub mod payment_cards;
+pub mod payments;
 pub mod people;
 pub mod phone_calls;
 pub mod pictures;

@@ -297,6 +297,16 @@ A nano names a login and the fields, and `Sandbox::sign_in` types it:
 - The browser's errors may repeat a script, and so the password. A nano only gets our own words for them.
 - A login is for one exact origin. Someone who got into an account here could otherwise point it at a site of their own, and have a nano type the password there.
 
+Paying with a card (`actions::payments`) is built on the same parts, and differs where a card isn't like a password:
+
+- Nothing tells which step is the payment. Some pages charge once the last digit is there, others save the card for later. So `pay` fills in the card and presses the button in one script, after one yes that covers all of it.
+- That yes is for the page as it was. `OpenPage::stands_for` takes in its address, title, text, controls and when it was loaded. It's compared when the answer comes in and again in the browser, right before the first key. Once the card is typed, `type_card.js` looks whether an amount changed, and then takes the card out instead of pressing.
+- A shop often has its card fields in a frame from a payment company. The shop's page chooses that frame, so its address proves little, and a stranger's page could show the same one with a purchase of its own. To tell them apart we'd have to know every company's pages and ask them. So frames are refused, and the owner pays there with `request_takeover`.
+- The yes comes over a route of its own, with the security code. That code stays in memory (`SecurityCodes`), for the run it's for, and is taken out once. After a restart it's gone, so nothing is typed and the nano asks again.
+- A `payments` row is saved before the first key. It says how far the payment got, and stays at `began` if the server or the computer stopped in the middle. Nothing goes on from there by itself, and the next card shows it.
+- A number is often in sight, unlike a password. Its field is turned into one that hides it, everyone else's picture ends while it's typed, and a recording ends first. What the browser says afterwards goes through `services/sandbox/hiding.rs`, which takes out the numbers of cards the nano has used, also with spaces or dashes between. If the page still shows one, the browser leaves it.
+- What a site keeps, it can charge again. So `payments::paid` has everything that uses the page ask for a while after.
+
 A model that takes pictures can also look at the page and point at it (`ai/tools/seeing.rs`):
 
 - Most providers take no picture in a tool's result, so each one goes in a message right after it (`ai/pictures.rs`). That message is never saved, and old pictures drop out several at a time, so a provider's cache of the conversation holds.

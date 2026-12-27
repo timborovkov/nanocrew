@@ -10,6 +10,7 @@ New:
 - **Give a nano to someone else.** Save it as a file from the menu in its profile, with the skills, routines and memories you tick, and they can import it into their own Nanocrew. Keys and connections never go in.
 - **Have memories tidied at night.** Turn it on in Settings, under Shared memory, and a model merges what your nanos remember twice, updates what changed and forgets what's over. What you wrote yourself stays as it is. Each nano's memory shows what changed and why, and you can undo it for seven days.
 - **Answer with a click.** When a nano needs you to choose, it can ask with two to four options, in its own chat or in a group. Click one or write your own answer. In Telegram and other chat apps, the options come as a list.
+- **Let it pay, one yes at a time.** Save a payment card in your keychain, and a nano can pay at some shops with its browser. You say yes to every payment and it never sees the number. Where that doesn't work, you pay in its browser yourself.
 
 Changed:
 

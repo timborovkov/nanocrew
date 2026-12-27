@@ -606,7 +606,7 @@ fn rubric(tool: &str) -> Rubric {
         Reach::Keeps if matches!(tool, "add_task" | "change_task" | "comment_on_task") => TASK,
         Reach::Keeps => LIST,
         Reach::Manages => NANO,
-        // Nobody but the owner answers for a takeover, a login or a phone call, so those never get here.
+        // Nobody but the owner answers for a takeover, a login, a payment or a phone call, so those never get here.
         // Neither does what's only saved to memory...
         Reach::Looks
         | Reach::Remembers
@@ -616,6 +616,7 @@ fn rubric(tool: &str) -> Rubric {
         | Reach::HandsOver
         | Reach::WantsLogin(_)
         | Reach::SignsIn(_)
+        | Reach::Pays(_)
         | Reach::Codes(_)
         | Reach::SetsUp
         | Reach::SpeaksFor

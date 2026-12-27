@@ -1,5 +1,6 @@
 import type { CodingAgent } from '@/lib/coding';
 import type { ScreenKind } from '@/lib/screen';
+import type { AskedPayment } from '@/lib/payments';
 import type { Setup } from '@/lib/setup';
 
 /** What the server shares with every signed-in page. */
@@ -286,6 +287,8 @@ export interface Question {
     nano?: NanoChange | null;
     /** The login it signs in with. When it asks for one, only its site. */
     login?: { site: string; username: string } | null;
+    /** What it wants to pay. */
+    payment?: AskedPayment | null;
     /** Where it has a coding agent work. */
     workplace?: {
         agent: CodingAgent;

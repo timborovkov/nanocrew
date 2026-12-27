@@ -64,6 +64,8 @@ const TOOLS: Record<string, string> = {
     list_logins: 'Look at which logins you saved',
     sign_in: 'Sign in with your saved logins',
     request_login: 'Ask you for a login',
+    list_payment_cards: 'Look at which payment cards you keep here',
+    pay: 'Pay with your cards',
     use_tab: 'Switch and close tabs',
     list_files: 'List files',
     read_file: 'Read files',

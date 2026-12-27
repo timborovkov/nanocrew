@@ -53,6 +53,8 @@ pub enum Reach {
     WantsLogin(&'static str),
     /// It types a login of its owner on the site in this argument. The login itself says whether they're asked.
     SignsIn(&'static str),
+    /// It pays on the site in this argument, with a card of its owner. No rule and no mode lets that go without them.
+    Pays(&'static str),
     /// It has a coding agent work in the workplace in this argument. The workplace itself says whether they're asked.
     Codes(&'static str),
     /// It changes where coding agents may work for its owner, or who may send them there. That says also whether
@@ -73,7 +75,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 101] = [
+const TOOLS: [&str; 103] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -97,6 +99,8 @@ const TOOLS: [&str; 101] = [
     "list_logins",
     "sign_in",
     "request_login",
+    "list_payment_cards",
+    "pay",
     "use_tab",
     "list_files",
     "read_file",
@@ -293,6 +297,9 @@ impl Declared {
             "list_logins" => Self::LOOKS,
             "sign_in" => Self::new(Reach::SignsIn("site"), true),
             "request_login" => Self::new(Reach::WantsLogin("site"), false),
+            // Which cards there are, never their numbers...
+            "list_payment_cards" => Self::LOOKS,
+            "pay" => Self::new(Reach::Pays("site"), true),
             "request_takeover" => Self::new(Reach::HandsOver, false),
             "remember" | "correct_memory" => Self::new(Reach::Remembers, false),
             "report_work" => Self::new(Reach::Reports, false),
@@ -315,7 +322,7 @@ impl Declared {
 
     /// The tools that can leave the browser on another page, or change the one it's on. The owner
     /// can too, when they take over. So can `RUN_COMMANDS`, but only where those get to the browser.
-    pub const MOVE_THE_BROWSER: [&'static str; 14] = [
+    pub const MOVE_THE_BROWSER: [&'static str; 15] = [
         "open_page",
         "click",
         "type_text",
@@ -327,6 +334,7 @@ impl Declared {
         "fill_form",
         "upload_file",
         "sign_in",
+        "pay",
         "use_tab",
         // They may sign in there themselves instead...
         "request_login",
@@ -337,7 +345,14 @@ impl Declared {
 
     /// Whether the owner has something to do for a call, so there's more to it than a yes.
     pub fn needs_their_hands(tool: &str) -> bool {
-        matches!(Self::of(tool).reach, Reach::HandsOver | Reach::WantsLogin(_))
+        matches!(
+            Self::of(tool).reach,
+            Reach::HandsOver | Reach::WantsLogin(_) | Reach::Pays(_)
+        )
+    }
+
+    pub fn pays(tool: &str) -> bool {
+        matches!(Self::of(tool).reach, Reach::Pays(_))
     }
 
     /// The texts in a call that its owner may change on the card before they say yes. Never one that decides
@@ -368,9 +383,10 @@ impl Declared {
     /// The site a call goes to, if it goes to one.
     pub fn site(self, arguments: &Value) -> Option<Site> {
         match self.reach {
-            Reach::Visits(argument) | Reach::SignsIn(argument) | Reach::WantsLogin(argument) => {
-                arguments[argument].as_str().and_then(Site::of)
-            }
+            Reach::Visits(argument)
+            | Reach::SignsIn(argument)
+            | Reach::WantsLogin(argument)
+            | Reach::Pays(argument) => arguments[argument].as_str().and_then(Site::of),
             _ => None,
         }
     }
@@ -391,6 +407,7 @@ impl Declared {
             | Reach::HandsOver
             | Reach::WantsLogin(_)
             | Reach::SignsIn(_)
+            | Reach::Pays(_)
             | Reach::Codes(_)
             | Reach::SetsUp
             | Reach::SpeaksFor
@@ -557,8 +574,11 @@ pub struct Rule {
     pub effect: Effect,
 }
 
-const IN_THEIR_HANDS: &str = "Someone was asked to use your browser, or for a login there, so its page stays as it is until \
+const IN_THEIR_HANDS: &str = "Someone was asked to use your browser, or for a login or a payment there, so its page stays as it is until \
     they answer. Do what you can without it, or say that you're waiting.";
+
+const NOT_SECURE: &str = "You can only pay on a site whose address starts with https://, and never on your own computer. So ask your \
+    owner to pay themselves, with request_takeover.";
 
 const NO_SIGN_INS: &str = "Your owner blocked signing in with saved logins, so there's no use in asking for one. If they have \
     to sign in, use request_takeover.";
@@ -593,6 +613,16 @@ pub struct Standing {
     pub logins: HashMap<u64, UsableLogin>,
     /// Whether its owner wants a say each time, for each workplace it may use, by name.
     pub workplaces: HashMap<String, bool>,
+    pub payments: Payments,
+}
+
+/// What was paid with this nano's browser, whoever it was for, because they all use the same one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Payments {
+    /// Where a card was typed lately, and where that led.
+    pub sites: Vec<Site>,
+    /// Whether one was typed for this request.
+    pub for_this: bool,
 }
 
 /// What the rules need to know of a login someone saved for a nano.
@@ -617,11 +647,34 @@ pub enum Verdict {
 impl Standing {
     /// The one place that says whether a nano may do something. A block goes first, in every mode.
     pub fn decide(&self, tool: &str, arguments: &Value) -> Verdict {
+        match self.by_the_rules(tool, arguments) {
+            // The site may have kept the card, and then one more click can buy something...
+            Verdict::Allow | Verdict::Review if self.may_buy(tool, arguments) => Verdict::Ask,
+            verdict => verdict,
+        }
+    }
+
+    /// Whether a call uses a page where a card was typed. One that doesn't say where it is counts too.
+    pub fn may_buy(&self, tool: &str, arguments: &Value) -> bool {
+        let is_there = || match arguments["site"].as_str().and_then(Site::of) {
+            Some(site) => self
+                .payments
+                .sites
+                .iter()
+                .any(|paid| site.is_within(paid) || paid.is_within(&site)),
+            None => !self.payments.sites.is_empty(),
+        };
+
+        Declared::uses_page(tool) && (self.payments.for_this || is_there())
+    }
+
+    fn by_the_rules(&self, tool: &str, arguments: &Value) -> Verdict {
         let declared = Declared::of(tool);
         let site = match declared.reach {
-            Reach::Visits(argument) | Reach::SignsIn(argument) | Reach::WantsLogin(argument) => {
-                Some(arguments[argument].as_str().and_then(Site::of))
-            }
+            Reach::Visits(argument)
+            | Reach::SignsIn(argument)
+            | Reach::WantsLogin(argument)
+            | Reach::Pays(argument) => Some(arguments[argument].as_str().and_then(Site::of)),
             _ => None,
         };
         // Anyone may read a shared page, wherever it is...
@@ -683,6 +736,18 @@ impl Standing {
             }
         }
 
+        if let Reach::Pays(argument) = declared.reach {
+            let is_public = matches!(&site, Some(Some(site)) if !site.is_loopback());
+            let is_secure = arguments[argument]
+                .as_str()
+                .and_then(|address| Url::parse(address).ok())
+                .is_some_and(|address| address.scheme() == "https");
+
+            if !is_public || !is_secure {
+                return Verdict::Refuse(NOT_SECURE.into());
+            }
+        }
+
         let login = match declared.reach {
             Reach::SignsIn(argument) => match self.login_for(&arguments["login"], &arguments[argument]) {
                 Some(login) => Some(login),
@@ -700,9 +765,15 @@ impl Standing {
         let site = site.flatten();
 
         match (declared.reach, self.mode) {
-            (Reach::Unknown | Reach::HandsOver | Reach::WantsLogin(_) | Reach::SetsUp | Reach::SpeaksFor, _) => {
-                Verdict::Ask
-            }
+            (
+                Reach::Unknown
+                | Reach::HandsOver
+                | Reach::WantsLogin(_)
+                | Reach::Pays(_)
+                | Reach::SetsUp
+                | Reach::SpeaksFor,
+                _,
+            ) => Verdict::Ask,
             // The mark would end with this run, and the other nano would trust what was planted...
             (Reach::Manages, _) if self.outside => Verdict::Ask,
             // Nobody has looked at what it does now, so nothing its owner said before covers it...
@@ -831,7 +902,7 @@ impl Standing {
             "press_keys" | "choose" | "fill_form" => &["type_text", "click", "choose"],
             // Whoever gets the file can read it...
             "upload_file" => &["click", "read_file"],
-            "sign_in" => &["type_text", "click"],
+            "sign_in" | "pay" => &["type_text", "click"],
             "search_files" => &["read_file"],
             "use_desktop" | "start_coding" | "continue_coding" => &["run_command"],
             _ => &[],
@@ -934,6 +1005,7 @@ mod tests {
             offline: false,
             logins: HashMap::new(),
             workplaces: HashMap::new(),
+            payments: Payments::default(),
         }
     }
 

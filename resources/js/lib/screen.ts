@@ -52,6 +52,11 @@ export function wantsLogin(asked: Question[]): boolean {
     return asked.length === 1 && asked.every(isLoginRequest);
 }
 
+/** Whether all it wants is a yes to a payment, which has a card of its own. */
+export function wantsToPay(asked: Question[]): boolean {
+    return asked.length === 1 && asked.every(({ tool }) => tool === 'pay');
+}
+
 /** Whether there's something to do for its owner, rather than something to allow. */
 export function needsHands(asked: Question[]): boolean {
     return (

@@ -61,6 +61,11 @@ pub struct Fake {
     downloads: Mutex<Vec<(String, Vec<u8>)>>,
     lent: Mutex<Vec<(String, Vec<u8>)>>,
     secrets: Mutex<Vec<(super::Secret, String)>>,
+    cards: Mutex<Vec<(String, Option<String>)>>,
+    /// The page after a payment.
+    after_paying: Mutex<Option<Page>>,
+    /// Whether nobody hears how a payment went.
+    loses_payments: AtomicBool,
     /// What was sent to its screen, if it has one.
     typed: Arc<Mutex<Option<Vec<u8>>>>,
     screen_dropped: Arc<Notify>,
@@ -596,6 +601,30 @@ impl Fake {
     /// What was typed of someone's logins.
     pub fn secrets(&self) -> Vec<(super::Secret, String)> {
         lock(&self.secrets).clone()
+    }
+
+    pub fn note_card(&self, card: &super::CardDetails) {
+        lock(&self.cards).push((card.number.clone(), card.security_code.clone()));
+
+        if let Some(page) = lock(&self.after_paying).take() {
+            self.show_page(page);
+        }
+    }
+
+    pub fn show_after_paying(&self, page: Page) {
+        *lock(&self.after_paying) = Some(page);
+    }
+
+    pub fn lose_payments(&self) {
+        self.loses_payments.store(true, Ordering::Relaxed);
+    }
+
+    pub fn loses_payments(&self) -> bool {
+        self.loses_payments.load(Ordering::Relaxed)
+    }
+
+    pub fn cards(&self) -> Vec<(String, Option<String>)> {
+        lock(&self.cards).clone()
     }
 
     pub fn show_page(&self, page: Page) {

@@ -488,6 +488,23 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Another site needs the password again and drops the key for codes, or a copied session could have a nano type them on a site of its own.
 - Nanos never solve or get around a CAPTCHA. That's what `request_takeover` is for.
 
+### Payment cards
+
+- A `PaymentCard` is one person's, never the space's, and `payment_cards::usable` is the one place that says which ones a nano can use, only for the person it works for. People and nanos see its name, brand and last four digits.
+- Its number only leaves through `payment_cards::open`, for `Sandbox::pay`. The security code is never saved. Its owner enters it for one payment, and `SecurityCodes` keeps it in memory until then, so a restart loses it and nothing is typed.
+- `pay` always goes to the owner, in every mode and for every chain (`Reach::Pays`). No rule, "Allow for this request" or checking model says yes to it, and no subagent has it. Only `Answer::Payment`, from `POST /nanos/{nano}/payments`, is a yes to it. Never let the usual approval or a chat app be one.
+- The first payment at a site takes a `Confirmation` for `Purpose::Pay`.
+- It's always alone in its step, and fills in the card and presses the button in one go. A page may charge from the first digit on, so a yes to the fields and another to the button would say something that isn't so.
+- A yes is for one card as it was, and for one page: its address, title, text, controls and when it was loaded (`OpenPage::stands_for`). `Sandbox::pay` looks once more. Never compare less for pages that change by themselves. Those are for `request_takeover`.
+- Only fields on the page itself get a card, over https, in a form that stays on that site. No frame does, because nothing we can ask here says whose frame it is.
+- What the page says and what the nano says about a payment are shown apart, and neither as proof.
+- A `Payment` is saved before anything is typed. One that's still `Began` once it's over is one nobody knows the end of. Never try one again by itself.
+- After a payment, whatever uses that site's page asks in every mode for 30 days, and any page does for the rest of the chain (`payments::paid`), because a site can keep a card.
+- The number can show on a page. So whatever comes from the browser goes through `services::sandbox::hiding`, pictures are refused while a number shows, and nobody else sees the screen while it's typed. A new way to read the browser needs the same.
+- A backup leaves cards out, because it also has the key to them. Anything new with a card's details goes into `backups::leave_out_cards`.
+- A refused form is kept in the session unless its field is in `dont_flash` (`src/app.rs`). A new field for a card goes there too.
+- Never build anything that takes a card's number from a chat.
+
 ### The desktop
 
 - The desktop (`services/sandbox/desktop.rs`) is a second screen, only in an image with the label `nanocrew.desktop`. The label of a container's settings doesn't know of it, or every computer would be replaced.

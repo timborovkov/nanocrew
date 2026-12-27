@@ -15,7 +15,9 @@ mod fake;
 mod files;
 mod from_page;
 mod hands;
+mod hiding;
 mod lines;
+mod paying;
 mod places;
 mod pointing;
 mod railway;
@@ -52,7 +54,9 @@ pub use docker::UNAVAILABLE;
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES, plain_path};
 pub use from_page::FromPage;
 pub use hands::{Action, Button, Chord, DESKTOP, SUBAGENTS_DESKTOP};
+pub use hiding::HIDDEN_CARD;
 pub use lines::LineInput;
+pub use paying::{CardDetails, CardField, CardPart, Checkout, Paid};
 pub use places::{Build, Key};
 pub use pointing::{Gesture, Keys, Sight, Spot, View, Window};
 pub use recording::Clip;
@@ -103,6 +107,8 @@ pub struct Sandbox {
     edits: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// The hosts each nano's browser may not reach.
     blocked: Mutex<HashMap<String, Vec<String>>>,
+    /// The numbers of payment cards that no browser may repeat, for each computer.
+    hidden: Mutex<HashMap<String, Vec<String>>>,
     /// The computers whose browsers have downloads for us.
     downloaded: Mutex<HashSet<String>>,
     /// What nanos record of their screens.
@@ -415,6 +421,7 @@ impl Sandbox {
             running: Mutex::default(),
             edits: Mutex::default(),
             blocked: Mutex::default(),
+            hidden: Mutex::default(),
             downloaded: Mutex::default(),
             recordings: Mutex::default(),
             recorders: Mutex::default(),
@@ -933,6 +940,20 @@ impl Sandbox {
     /// What the fake browser typed of someone's logins.
     pub fn typed_secrets(&self) -> Vec<(Secret, String)> {
         self.with_fake(Fake::secrets).unwrap_or_default()
+    }
+
+    /// The number and the security code of each card the fake browser typed.
+    pub fn typed_cards(&self) -> Vec<(String, Option<String>)> {
+        self.with_fake(Fake::cards).unwrap_or_default()
+    }
+
+    pub fn show_after_paying(&self, page: Page) {
+        self.with_fake(|fake| fake.show_after_paying(page));
+    }
+
+    /// From now on nobody hears how a payment went.
+    pub fn lose_payments(&self) {
+        self.with_fake(Fake::lose_payments);
     }
 
     /// Leave something in the fake browser's folder for downloads.

@@ -69,6 +69,8 @@ pub use coding_computer::CodingComputer;
 pub use coding_session::CodingSession;
 pub use coding_workplace::{CodingWorkplace, CodingWorkplacePolicy};
 mod composio_setting;
+mod payment;
+mod payment_card;
 pub use chat_app::{ChatAccount, ChatApp, ChatCode, ChatKind, ChatOutgoing};
 pub use composio_setting::ComposioSetting;
 pub use computer::{Brought, Computer, ComputerPlace, Place};
@@ -93,6 +95,8 @@ pub use nano::{COLOR, Nano, NanoPicture, NanoPolicy, Notify, PICTURES};
 pub use nano_choice::{Effort, NanoChoice};
 pub use page::{Page, PageKind, PagePicture, PagePolicy, PageRevision};
 pub use passkey::{Passkey, PasskeyPolicy};
+pub use payment::{Payment, PaymentStatus};
+pub use payment_card::{PaymentCard, PaymentCardPolicy};
 pub use person::Person;
 pub use phone_call::{CallLink, CallSetting, CallStatus, Carrier, PhoneCall, PhoneCallPolicy};
 pub use pin::Pin;
@@ -104,8 +108,8 @@ pub use registered_app::{RegisteredApp, RegisteredAppPolicy};
 pub use reply::Reply;
 pub use routine::{OnBehalf, Routine, RoutinePolicy};
 pub use run::{
-    AskedWorkplace, ChatId, Entry, Finding, ListChange, NanoChange, NanoPart, PartName, Reviewed, Run, RunStatus,
-    SkillBefore, Trigger, YesToList,
+    AskedPayment, AskedWorkplace, ChatId, Entry, Finding, ListChange, NanoChange, NanoPart, PartName, Reviewed, Run,
+    RunStatus, SkillBefore, Trigger, YesToList,
 };
 pub use saved_login::{SavedLogin, SavedLoginPolicy};
 pub use schedule::{BadSchedule, Kind, MIN_MINUTES, Schedule, When};

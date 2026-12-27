@@ -118,7 +118,7 @@ Connect services such as Google Calendar, Slack, GitHub and Notion in Settings, 
 
 Most only take a click and a sign-in. Google, Slack, HubSpot and Asana need [a one-time set-up](connections.md#a-one-time-set-up) first.
 
-For a website without any of that, just ask. When a nano needs [a login](keychain.md), it shows you a form for it in the chat, signs in with its browser and never sees the password.
+For a website without any of that, just ask. When a nano needs [a login](keychain.md), it shows you a form for it in the chat, signs in with its browser and never sees the password. With [a payment card you saved](keychain.md#let-a-nano-pay), it can also pay at some shops, after your yes to each payment.
 
 ## Bots from another app
 

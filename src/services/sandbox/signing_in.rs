@@ -15,7 +15,7 @@ use super::{Mode, Sandbox, ScreenOf};
 const TYPE: &str = include_str!("type_secret.js");
 /// Waits until the page took the password, and empties the field if it's still there then. Or a nano could have
 /// the page show it.
-const CLEAR: &str = include_str!("clear_secrets.js");
+pub(super) const CLEAR: &str = include_str!("clear_secrets.js");
 const PATIENCE: Duration = Duration::from_secs(8);
 const HIDDEN: &str = "[hidden]";
 
@@ -140,7 +140,7 @@ impl Sandbox {
     }
 }
 
-fn at(reference: &str) -> String {
+pub(super) fn at(reference: &str) -> String {
     format!("@{}", reference.trim_start_matches('@'))
 }
 
@@ -157,7 +157,7 @@ fn type_in(origin: &str, began: &Value, field: &SecretFilling<'_>) -> String {
 }
 
 /// Have one of the scripts run with this.
-fn call(script: &str, given: &Value) -> String {
+pub(super) fn call(script: &str, given: &Value) -> String {
     let (_, function) = script.split_once('\n').expect("a comment on top");
 
     format!("({})({given})", function.trim_end().trim_end_matches(';'))

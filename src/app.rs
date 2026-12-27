@@ -46,7 +46,8 @@ pub fn configure() -> ApplicationBuilder {
             app.instance(providers::patient(addresses::client()));
             app.instance(error_reports);
         })
-        // A provider's key has no business in the session. People paste them into the address too...
+        // A provider's key or a payment card has no business in the session. People paste keys into the
+        // address too...
         .with_errors(move |errors, config| {
             // Finding out who called whom takes a while, so only when someone gets to see it...
             errors.capture_backtraces(
@@ -58,6 +59,7 @@ pub fn configure() -> ApplicationBuilder {
             );
             errors.report_all(move |error| reporter.take(error));
             errors.dont_flash(["key", "address", "secret", "client_secret", "token", "auth", "password"]);
+            errors.dont_flash(["number", "expiry", "holder", "security_code"]);
 
             // Otherwise a refusal waits in the session for the next page load, which can be another
             // tab's, and the save looks like it worked. `lib/refusals.ts` reads the answer...
