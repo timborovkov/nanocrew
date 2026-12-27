@@ -20,6 +20,12 @@ If a provider is busy or can't be reached, a nano tries again up to three times.
 
 You can also pick a backup model in Settings, under Models. When yours still doesn't answer, has no credit left or turns the key down, your nanos finish what they're doing with the backup. The next task starts with your usual model again. There's no backup until you pick one, because its provider reads the work too and may cost you money.
 
+## The model that checks actions
+
+On Auto, a model checks what a nano wants to do before it does it. That's the same model the nano uses, so there's nothing to set up. It costs a little for each check.
+
+You can pick another one in Settings, under Approvals. Its provider then reads what it checks. If you remove it later, each nano's own model does the checks again.
+
 ## How much a model can read
 
 Each model can only read so much at once. Nanocrew knows how much from the [public list](configure.md) or from your own model server, and learns it when a provider says that something was too long. Without any of that, it goes by 128,000 tokens. It never uses more than 400,000, because everything is read, and paid for, again in each step.

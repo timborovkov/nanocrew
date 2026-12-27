@@ -160,7 +160,7 @@ async fn the_servers_own_model_is_for_whoever_set_it_up(app: Application) -> lar
         .json(json!({ "connection_id": null, "model": app::ai::chosen_model::server_model() }))
         .await
         .assert_status(422);
-    assert!(ChosenModel::for_approvals(&ben).await?.is_none());
+    assert!(ChosenModel::for_approvals(&nano, &ben).await.is_err());
 
     Ok(())
 }
@@ -229,8 +229,10 @@ async fn everyone_pays_with_their_own_key(_app: Application) -> laravel::Result<
         approval_model_name: Some("anns-checker".to_owned())
     })
     .await?;
-    assert!(ChosenModel::for_approvals(&ann).await?.is_some());
-    assert!(ChosenModel::for_approvals(&ben).await?.is_none());
+    for (person, model) in [(&ann, "anns-checker"), (&ben, "bens-choice")] {
+        let checks = ChosenModel::for_approvals(&nano, person).await?;
+        assert_eq!(checks.name().as_deref(), Some(model));
+    }
 
     Ok(())
 }

@@ -124,7 +124,7 @@ For a website without any of that, just ask. When a nano needs [a login](keychai
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/approval-dark.webp"><img src="images/approval-light.webp" alt="An email to a courier, asking for €212 back. Under it: Send this email with Mail? The buttons are Allow once, Always allow and Deny." width="608"></picture>
 
-Nanos ask before they run a command, change a file or open a web page. They [search the web](web-search.md) without asking, unless the words look private. In Settings, under Approvals, you can let a model check instead, or turn asking off. You can also always allow, always ask about or block a tool or a site. Before you do, read [when nanos ask you](security.md#when-nanos-ask-you).
+Nanos get on with what you ask for. Before they run a command, change a file or open a web page, a model checks that it fits, and you're asked when it isn't sure. In Settings, under Approvals, you can have them ask you each time instead, or never. You can also always allow, always ask about or block a tool or a site. Before you do, read [when nanos ask you](security.md#when-nanos-ask-you).
 
 **Approvals**, below the list, has everything that waits for your OK in one place, from all your nanos, groups and spaces. Answer one after the other there, without going to each chat. The number beside it says how many there are, and notifications bring you there too.
 

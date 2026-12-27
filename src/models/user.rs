@@ -33,7 +33,7 @@ pub struct User {
     #[default]
     pub approval_mode: ApprovalMode,
     /// The model that checks actions on Auto. Without a connection it's the server's, by its name.
-    /// Without either there's none, and the owner is asked.
+    /// Without either, it's the one the nano works with.
     pub approval_connection_id: Option<u64>,
     pub approval_model_name: Option<String>,
     /// The model their nanos go on with when theirs doesn't answer.
