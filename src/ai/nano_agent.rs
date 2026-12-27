@@ -539,6 +539,7 @@ impl NanoAgent {
 
         if self.has_screen(ScreenOf::Browser) || self.has_screen(ScreenOf::Desktop) {
             tools.push(recording::record_screen::tool());
+            tools.push(recording::show_video::tool());
         }
 
         if let Some(team) = &self.team {

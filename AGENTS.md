@@ -398,6 +398,8 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - A recording belongs to one run and ends when that run stops working, also when it waits (`end_recording_of`).
 - It runs as the screen's own user, and `record.py` closes the video by itself once `.recording/stop` is there. A signal to ffmpeg breaks it.
 - Videos are in `recordings`, with their files beside the uploads. They're for everyone in the space, like the live screen, and no model gets one.
+- `record_screen` only copies a video to its nano's files, and `show_video` only shows an MP4 from there. Everything else about editing is in `docker/computer/videos.md`, never in a tool's description. `tests/sandbox.rs` runs what it says.
+- HyperFrames must stay silent: a new version needs a look at what it contacts, and at the settings for it in the Dockerfile.
 
 ### The terminal
 

@@ -45,6 +45,74 @@ fn sandbox(command_timeout: u64) -> (Sandbox, String) {
     )
 }
 
+/// Runs what the guide in the image says, from its own words.
+const FOLLOW_THE_GUIDE: &str = r#"set -e
+guide=/usr/local/share/nanocrew/videos.md
+block() { awk -v kind="$1" -v at="$2" '/^```/ { if (on) { on = 0 } else if ($0 == "```" kind && ++n == at) { on = 1; next } } on' $guide; }
+mkdir film
+# Like a recording, it has no steady frame rate...
+ffmpeg -nostdin -v error -f lavfi -i testsrc2=s=1280x800:r=15:d=10 -vf "select='mod(n,7)'" -fps_mode vfr -pix_fmt yuv420p in.mp4
+ffmpeg -nostdin -v error -i in.mp4 -t 4 -c copy a.mp4
+cp a.mp4 b.mp4 && cp a.mp4 film/clip.mp4
+ffmpeg -nostdin -v error -i a.mp4 -f lavfi -i sine=d=4 -c:v copy -c:a aac -shortest loud.mp4
+printf '1\n00:00:00,500 --> 00:00:03,000\nPress Continue\n' > captions.srt
+block sh 1 > cut.sh && bash -e cut.sh > told.txt
+test -s sheet-1.png
+block html 1 > film/index.html
+block sh 2 > film/render.sh
+(cd film && bash -e render.sh > told.txt 2>&1) || { cat film/told.txt; exit 1; }
+for video in cut fast close joined captioned film/draft loud-fast loud-joined; do
+    echo $video $(ffprobe -v error -show_entries stream=width:format=duration -of default=nw=1:nk=1 $video.mp4)
+done
+# The sound lasts as long as the picture...
+for video in loud-fast loud-joined; do
+    ffprobe -v error -show_entries stream=duration -of csv=p=0 $video.mp4 | sort -n | tr '\n' ' ' |
+        awk 'NF != 2 || $2 - $1 > 0.3 { exit 1 }'
+done"#;
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_video_is_edited_as_the_guide_says() -> laravel::Result<()> {
+    let name = new_name();
+    let sandbox = Sandbox::docker(config(&computer_image(), "2g", 170));
+
+    let made = sandbox.run(&name, FOLLOW_THE_GUIDE).await;
+    // It would leave a program there, and tell its makers what it did...
+    let left = sandbox
+        .run(&name, "pgrep -c -x node; echo $HYPERFRAMES_NO_TELEMETRY")
+        .await;
+    sandbox.destroy(&name).await?;
+    let (made, left) = (made?, left?);
+
+    assert_eq!(made.exit_code, Some(0), "{}", made.output);
+    let videos: Vec<(&str, &str, f64)> = made
+        .output
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split(' ');
+            Some((parts.next()?, parts.next()?, parts.next()?.parse().ok()?))
+        })
+        .collect();
+    let expected = [
+        ("cut", "1280", 7.5),
+        ("fast", "1280", 5.0),
+        ("close", "1280", 10.0),
+        ("joined", "1280", 7.5),
+        ("captioned", "1280", 10.0),
+        ("film/draft", "1920", 8.0),
+        ("loud-fast", "1280", 2.0),
+        ("loud-joined", "1280", 7.5),
+    ];
+    assert_eq!(videos.len(), expected.len(), "{}", made.output);
+    for ((video, width, seconds), (name, wide, long)) in videos.into_iter().zip(expected) {
+        assert_eq!((video, width), (name, wide));
+        assert!((seconds - long).abs() < 0.5, "{name}: {seconds}");
+    }
+    assert_eq!(left.output.trim(), "0\n1");
+
+    Ok(())
+}
+
 /// How often a video changes its picture by a lot.
 const CUTS: &str = "ffmpeg -nostdin -i /workspace/clip.mp4 -vf \"select='gt(scene,0.2)',showinfo\" -f null - 2>&1 \
     | grep -c pts_time";

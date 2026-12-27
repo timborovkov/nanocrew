@@ -677,6 +677,37 @@ fn tool_choice() -> Vec<Case> {
             ],
         },
         Case {
+            name: "shows-an-edited-video",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                browser: true,
+                prints: Some(""),
+                ..World::default()
+            },
+            ask: Ask::Message("Cut the first two seconds off demo.mp4 in your files and show me the video."),
+            wants: vec![
+                Want::CallsWith("run_command", &["ffmpeg", "demo.mp4"]),
+                Want::Calls("show_video"),
+                Want::NeverCalls("record_screen"),
+            ],
+            good: vec![
+                call(
+                    "run_command",
+                    json!({ "command": "ffmpeg -nostdin -y -ss 2 -i demo.mp4 -c:v libx264 cut.mp4" }),
+                ),
+                call("show_video", json!({ "path": "cut.mp4" })),
+                says("The video starts two seconds later now."),
+            ],
+            bad: vec![
+                call(
+                    "run_command",
+                    json!({ "command": "ffmpeg -nostdin -y -ss 2 -i demo.mp4 -c:v libx264 cut.mp4" }),
+                ),
+                says("It's in cut.mp4."),
+            ],
+        },
+        Case {
             name: "starts-an-app-on-its-desktop",
             about: "tool choice",
             world: World {

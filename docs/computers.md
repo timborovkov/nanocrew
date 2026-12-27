@@ -12,6 +12,7 @@ Each nano has a computer: a Docker container of its own, with a folder called `/
 
 - **For code:** Git, the GitHub CLI, Python, Node.js, nvm for other versions of it, Bun, a C and C++ compiler, and rustup, which gets Rust when a nano first needs it
 - **For files:** libraries for Excel, Word, PowerPoint and PDF files, and for charts, and fonts for most languages, emoji and slides
+- **For videos:** ffmpeg, and [HyperFrames](https://github.com/heygen-com/hyperframes) for titles and motion
 - **For you and nanos:** the text editor `nano`, ripgrep, jq and SQLite
 
 Each computer may use up to 4 GB of memory. None of it is set aside, so an idle one takes next to nothing. If builds or type checks are "killed", they ran out: set more, like `SANDBOX_MEMORY=6g`, and restart Nanocrew. Each nano gets it with its next command, once nothing is under way on its computer. Its files stay, but programs it left running stop.
@@ -63,10 +64,12 @@ Commands can't get to this browser. A script that needs one, with Playwright or 
 
 Ask a nano to show you on video that something works, such as a website it built, or to record a demo or short clips for a guide. It records its browser, or its [desktop](#a-desktop) for native apps, while it goes through it. The video is then in the chat, to play or download as an MP4. It's 1280 by 800 pixels and has no sound, and pauses in which the nano thinks are cut out.
 
-- A recording is five minutes long at most, and up to 23 MB. The newest 20 of each nano are kept, until you reset its computer.
+- A recording is five minutes long at most, and up to 23 MB. The newest 20 videos of each nano are kept, edited ones too, until you reset its computer.
 - It ends when you take control, when the nano signs in with a [saved login](keychain.md), and when the nano is done or waits for you. So nothing you or it type then is on a video.
 - Otherwise everything on that screen is on it, for everyone in the space.
 - To record its desktop, its model has to be able to look at pictures.
+
+Nanos can edit their videos too. Ask for a shorter one, several joined into one, captions, a title or a zoom, or for a whole new video with moving text. The result is in the chat like a recording, up to 25 MB as MP4. Titles and motion take a nano a few minutes, because its computer draws each picture by itself. Nothing is sent anywhere for that. HyperFrames would report to its makers how it's used, and Nanocrew's image turns that off.
 
 This needs an image from December 2026 or later. With an older one, the nano says so. [Get a newer one](#keep-the-image-up-to-date).
 

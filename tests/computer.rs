@@ -325,6 +325,64 @@ async fn a_nano_shows_a_video_of_its_browser(app: Application) -> laravel::Resul
 }
 
 #[laravel::test]
+async fn a_nano_edits_a_video_and_shows_what_came_of_it(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(true).await?;
+    let (_, other) = self::nano(true).await?;
+    let theirs = recordings::keep(&other, clip()).await?;
+    let recording = recordings::keep(&nano, clip()).await?;
+    let copy = |video: u64| Reply::call("record_screen", json!({ "action": "copy", "video": video }));
+    let show = |path: &str| Reply::call("show_video", json!({ "path": path }));
+    let copied = format!("videos/browser-recording-{}.mp4", recording.id);
+    let _fake = NanoAgent::fake().script([
+        copy(theirs.id),
+        copy(recording.id),
+        show(&copied),
+        Reply::call("write_file", json!({ "path": "page.mp4", "content": "<script>" })),
+        show("page.mp4"),
+        show("nothing.mp4"),
+        Reply::text("Here it is."),
+    ]);
+
+    send(&app, &user, &nano).await?;
+
+    assert_eq!(
+        sandbox.read_file(&nano.sandbox, &copied, 1024).await?,
+        clip().video,
+        "what it gets is the video itself"
+    );
+    let chat = entries(&nano).await?;
+    let outputs: Vec<_> = chat
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter(|entry| entry["tool"] == "record_screen" || entry["tool"] == "show_video")
+        .map(|entry| entry["output"].clone())
+        .collect();
+    assert!(outputs[0].to_string().contains("You have no video"), "{}", outputs[0]);
+    assert_eq!(outputs[1]["value"]["file"], json!(copied));
+    let shown = &outputs[2]["value"]["video"];
+    assert!(outputs[3].to_string().contains("isn't an MP4"), "{}", outputs[3]);
+    assert!(outputs[4]["value"]["video"].is_null(), "{}", outputs[4]);
+
+    app.get(format!("/nanos/{}/recordings/{shown}", nano.id))
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_header("content-type", "video/mp4")
+        .assert_see("ftyp");
+    assert_eq!(
+        Recording::query()
+            .filter(Recording::nano_id.eq(nano.id))
+            .count()
+            .await?,
+        2
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_nano_without_a_desktop_only_records_its_browser(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake_with_browser());
     let (user, nano) = nano(true).await?;
