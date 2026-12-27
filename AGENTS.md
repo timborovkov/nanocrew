@@ -16,7 +16,7 @@ A change that people who use Nanocrew will notice adds its line to [CHANGELOG.md
 
 1. Anything that wants a nano to work calls `actions::runs::enqueue` with a `Person` and a `Trigger`. That saves a row in `runs` and wakes the `Runner`.
 2. `services::runner` works through each nano's queued runs, as background work that outlives the request. A nano has a `Lane` for what it does itself and one for each of its subagents. Each does one run at a time, and they don't wait for each other.
-3. `actions::runs` picks the run's `ChosenModel`, runs `NanoAgent` and follows its events.
+3. `actions::runs` picks the run's `ChosenModel`, puts together what the nano works with (`actions::kit`), runs `NanoAgent` and follows its events.
 4. A call the owner's rules and mode don't let through pauses, and `actions::approvals` settles it: blocked calls are refused, the checking model answers on Auto, and the rest make the run `waiting` until `approvals::store` queues it again.
 5. `actions::begun` saves a step before its tools run, and the framework puts what came of it into the same row. `actions::transcripts` turns those rows into what the page shows. Until a step is saved, it's a `Draft`.
 6. `services::feed` tells the owner's open pages that something changed, and they read their props again. Only drafts carry data.

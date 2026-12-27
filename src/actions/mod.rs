@@ -39,6 +39,7 @@ pub mod imports;
 pub mod incoming_calls;
 pub mod invites;
 pub mod keychain;
+pub mod kit;
 pub mod learning;
 pub mod libraries;
 pub mod list_changes;

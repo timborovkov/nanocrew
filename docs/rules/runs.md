@@ -1,6 +1,6 @@
 ---
 paths:
-    - 'src/actions/{runs,begun,history,transcripts,tries,waiting,message_queue,chats,chat_search,group_chats,groups,people,nano_choices,heard}.rs'
+    - 'src/actions/{runs,kit,begun,history,transcripts,tries,waiting,message_queue,chats,chat_search,group_chats,groups,people,nano_choices,heard}.rs'
     - 'src/services/{runner,feed}.rs'
     - 'src/models/{run,person,nano,nano_choice,group,queued_message}.rs'
     - 'src/ai/{nano_agent,room,summary,thinking,results,repeats}.rs'
@@ -37,6 +37,7 @@ paths:
 - A call without a result makes a provider refuse the whole chat, so none goes to the model without one. `waiting::make_way` settles a step that was cut off before anything comes after it, and `history::complete` repairs what's sent, for chats that are broken already.
 - No tool may run before its step is saved (`begun::save_before_tools`), or a nano would do it again after a crash. The framework only saves a step once its tools are done.
 - What a model can read comes from `ChosenModel::limits`, and what a request takes from `ai::room`, never from a fixed number of characters. The latest messages may only be shortened by `Summarizer`, never dropped.
+- What a nano works with in a run, such as who it can ask and what its person set up for it, is looked up once, in `Kit::for_run`. Something new of that kind gets a field there, and nothing looks it up again between steps.
 - A run asks a model again only through `actions::tries`, which goes on from what's saved. Give a new failure its `Remedy`, and only `TryAgain` if the same request may well work in a moment. A pause, a limit or a refused request never is. A model that doesn't answer is no error of ours: every such failure is a `RunFailure`, which Sentry doesn't get unless we may have caused it (`RunFailure::is_to_be_expected`).
 - A backup model is only ever one that the run's person picked, because its provider reads their work and costs them money. When a run switches, everything that goes by the model switches with it (`With`, `Summarizer::go_on_with`).
 - `read_result` only has what the same run was shown before, so it needs no other check. Never save that anywhere.
