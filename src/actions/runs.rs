@@ -8,12 +8,14 @@ use laravel::db::{self, Json};
 use laravel::http::UploadedFile;
 use laravel::model::{create, update};
 use laravel::task;
+use laravel::validation::invalid;
 use tokio::time::Instant;
 
 use crate::actions::approvals::{self, Gate, Settled, Sight};
 use crate::actions::begun;
 use crate::actions::delegation::Aftermath;
 use crate::actions::deliveries::{self, Delivery, meta};
+use crate::actions::edited_calls::{self, Edit};
 use crate::actions::heard;
 use crate::actions::history;
 use crate::actions::mail::others;
@@ -452,6 +454,18 @@ pub async fn record_answer(
     calls: &[String],
     answer: Answer,
 ) -> laravel::Result<bool> {
+    record_edited(nano, person, message_id, calls, answer, &[]).await
+}
+
+/// The same, for a yes to what the owner made of the calls on the card. It counts for exactly these texts.
+pub async fn record_edited(
+    nano: &Nano,
+    person: Person,
+    message_id: u64,
+    calls: &[String],
+    answer: Answer,
+    edits: &[Edit],
+) -> laravel::Result<bool> {
     db::transaction(async |_tx| {
         let waiting = Run::query()
             .filter(Run::nano_id.eq(nano.id))
@@ -479,6 +493,16 @@ pub async fn record_answer(
 
         if !same_calls {
             return Ok(false);
+        }
+
+        // A rule or a yes to more like it would be about what the nano wrote...
+        laravel::abort_unless(edits.is_empty() || answer == Answer::Once, 422)?;
+
+        let mut review = run.review.take();
+        let reviewed = review.as_mut().map(|items| items.0.as_mut_slice()).unwrap_or_default();
+
+        if let Err(problem) = edited_calls::keep(reviewed, edits) {
+            invalid!(edits => problem.why());
         }
 
         if answer == Answer::Always {
@@ -513,6 +537,7 @@ pub async fn record_answer(
 
         update!(run {
             status: RunStatus::Queued,
+            review: review,
             yes_to_lists: Some(Json(yes_to_lists)),
             given_login: given_login,
             approved: Some(answer != Answer::No),
@@ -1033,7 +1058,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let mut tries = Tries::default();
     let model = tries.first_model(&nano, run).await?;
     let browser = laravel::resolve::<Sandbox>().await?.browser().await;
-    let (approved, reviewed) = (run.approved, run.review.take());
+    // Not taken out of `run`, or `update!` would see no change and leave it there...
+    let (approved, reviewed) = (run.approved, run.review.clone());
     let (shown, thinking, gate) = (Shown::default(), Thinking::default(), Gate::of(run));
     let has_desktop = computers::has_desktop(&nano).await?;
     let has_screen = has_desktop || browser == Browser::Ready && !is_subagents;

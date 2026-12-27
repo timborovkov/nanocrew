@@ -337,6 +337,15 @@ impl Declared {
         matches!(Self::of(tool).reach, Reach::HandsOver | Reach::WantsLogin(_))
     }
 
+    /// The texts in a call that its owner may change on the card before they say yes. Never one that decides
+    /// where it goes. The tool has to tell the nano what they changed (`Gate::was_edited`).
+    pub fn editable(tool: &str) -> &'static [&'static str] {
+        match tool {
+            "answer_mail" => &["text"],
+            _ => &[],
+        }
+    }
+
     /// Whether a call uses something on the page that's open, so it means nothing on another one.
     pub fn uses_page(tool: &str) -> bool {
         matches!(

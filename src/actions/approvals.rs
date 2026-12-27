@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -16,8 +16,8 @@ use crate::actions::skills::{self, Contents, read_name};
 use crate::actions::transcripts::{self, Transcript};
 use crate::actions::waiting::{self, Elsewhere, Moved};
 use crate::actions::{
-    coding_sessions, connections, delegation, keychain, list_changes, managing, nano_choices, pages, people, spaces,
-    tailnets, unread_tools, uploads, web_pages, web_search, workplaces,
+    coding_sessions, connections, delegation, edited_calls, keychain, list_changes, managing, nano_choices, pages,
+    people, spaces, tailnets, unread_tools, uploads, web_pages, web_search, workplaces,
 };
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, Checked, OwnerWords};
@@ -51,6 +51,8 @@ pub struct Gate {
     fields: Arc<Mutex<HashMap<String, Fields>>>,
     /// What such a call would do to another nano, as whoever said yes saw it.
     changes: Arc<Mutex<HashMap<String, NanoChange>>>,
+    /// The calls in which its owner changed something before they said yes.
+    edited: Arc<Mutex<HashSet<String>>>,
     /// The connected tools the model was told about when the run started.
     told: Arc<OnceLock<Versions>>,
     /// Where its owner said yes to going. What a rule or the checking model let through doesn't count,
@@ -92,6 +94,7 @@ impl Gate {
             yes: Arc::default(),
             fields: Arc::default(),
             changes: Arc::default(),
+            edited: Arc::default(),
             visited: Arc::default(),
             told: Arc::default(),
             run_id: None,
@@ -134,6 +137,7 @@ impl Gate {
         self.yes.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.fields.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.changes.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        self.edited.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.refresh(nano).await?;
 
         Ok(())
@@ -185,6 +189,16 @@ impl Gate {
             (Verdict::Ask | Verdict::Review, _) if self.apart => Err(laravel::abort_with(403, NOBODY_TO_ASK)),
             (Verdict::Ask | Verdict::Review, _) => Err(laravel::abort_with(403, ASK_AGAIN)),
         }?;
+
+        let is_edited = self
+            .edited
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&call.tool_call_id);
+
+        if is_edited {
+            transcripts::edited(nano, &call.tool_call_id, arguments).await?;
+        }
 
         // If the server stops now, only this says that it began...
         transcripts::started(nano, &call.tool_call_id).await?;
@@ -239,6 +253,13 @@ impl Gate {
         let mut changes = self.changes.lock().unwrap_or_else(PoisonError::into_inner);
 
         changes.remove(call)
+    }
+
+    /// Whether its owner changed a call on the card, so it isn't what the nano wrote any more.
+    pub fn was_edited(&self, call: &str) -> bool {
+        let mut edited = self.edited.lock().unwrap_or_else(PoisonError::into_inner);
+
+        edited.remove(call)
     }
 
     fn said_yes(&self, call: &str, finding: &Finding, list: Option<&ListChange>, nano: Option<&NanoChange>) {
@@ -794,6 +815,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
             list,
             nano: other,
             workplace: None,
+            edited: BTreeMap::new(),
         });
     }
 
@@ -1193,7 +1215,17 @@ pub async fn resolve(
                     item.and_then(|item| item.list.as_ref()),
                     item.and_then(|item| item.nano.as_ref()),
                 );
-                Decision::approve()
+
+                match item.and_then(edited_calls::arguments) {
+                    Some(arguments) => {
+                        gate.edited
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .insert(call.id.clone());
+                        Decision::edit(arguments)
+                    }
+                    None => Decision::approve(),
+                }
             }
             decision => decision,
         };
@@ -1316,6 +1348,8 @@ pub struct Question {
     pub id: String,
     pub tool: String,
     pub arguments: Value,
+    /// Which of those its owner may change before they say yes.
+    pub editable: &'static [&'static str],
     /// What it asks of an API, as in `DELETE /pets/7`.
     pub request: Option<String>,
     /// Why this one needs them, if there's more to say than that.
@@ -1495,6 +1529,7 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
                 artifact: changed(&call).and_then(|id| artifacts.get(&id).cloned()),
                 list: item.and_then(|item| item.list.clone()),
                 nano: item.and_then(|item| item.nano.clone()),
+                editable: item.map_or(&[], |item| Declared::editable(&item.tool)),
                 id: call.id,
                 tool: call.tool,
                 arguments: call.arguments,
@@ -1734,6 +1769,7 @@ mod tests {
             list: None,
             nano: None,
             workplace: None,
+            edited: BTreeMap::new(),
         }];
 
         for (mode, approves) in [

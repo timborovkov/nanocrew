@@ -128,7 +128,7 @@ For a website without any of that, just ask. When a nano needs [a login](keychai
 
 Nanos get on with what you ask for. Before they run a command, change a file or open a web page, a model checks that it fits, and you're asked when it isn't sure. In Settings, under Approvals, you can have them ask you each time instead, or never. You can also always allow, always ask about or block a tool or a site. Before you do, read [when nanos ask you](security.md#when-nanos-ask-you).
 
-**Approvals**, below the list, has everything that waits for your OK in one place, from all your nanos, groups and spaces. Answer one after the other there, without going to each chat. The number beside it says how many there are, and notifications bring you there too.
+**Approvals**, below the list, has everything that waits for your OK in one place, from all your nanos, groups and spaces. Answer one after the other there, without going to each chat. You can correct a [mail to someone else](mail.md) on its card before it goes out. The number beside it says how many there are, and notifications bring you there too.
 
 ## Logging in
 

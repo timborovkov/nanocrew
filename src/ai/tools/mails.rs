@@ -89,7 +89,7 @@ pub async fn read_mail(
     Ok(json!({ "mails": listed }))
 }
 
-/// Answer a mail from read_mail, from your own address. Your owner sees the text before it goes out and can say no, so
+/// Answer a mail from read_mail, from your own address. Your owner sees the text before it goes out and can change it or say no, so
 /// write the whole answer, as it should be sent, in the language of the mail. Say nothing in it that they wouldn't want
 /// that person to know. You can't write to anyone else with this.
 #[ai::tool(sequential)]
@@ -106,9 +106,21 @@ pub async fn answer_mail(
     agent
         .check(&call, "answer_mail", json!({ "id": id, "to": to, "text": text }))
         .await?;
+    let was_edited = agent.gate.was_edited(&call.tool_call_id);
     others::answer(&agent.nano, inbox(agent)?, id, &to, &text).await?;
 
-    Ok(json!({ "note": "It's on its way. If the mail server doesn't take it, read_mail says so with that mail." }))
+    let mut answer =
+        json!({ "note": "It's on its way. If the mail server doesn't take it, read_mail says so with that mail." });
+
+    if was_edited {
+        answer["edited"] =
+            "Your owner changed your text before they said yes. Only `sent` went out, and nothing of what you wrote \
+             instead. Go by that from here on."
+                .into();
+        answer["sent"] = text.into();
+    }
+
+    Ok(answer)
 }
 
 fn inbox(agent: &NanoAgent) -> laravel::Result<&MailInbox> {

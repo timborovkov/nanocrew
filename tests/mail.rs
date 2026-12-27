@@ -1,13 +1,16 @@
 #[path = "support/mail.rs"]
 mod provider;
 
+use app::actions::edited_calls::Edit;
 use app::actions::mail::{accounts, inbox, mailbox, others};
 use app::actions::nanos::open_conversation;
+use app::actions::runs::Answer;
 use app::actions::{approvals, chats, members, routine_runs, runs, subagents, uploads};
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, FromOthers, IncomingMail, KeptMail, MailAccount, MailCode, MailInbox, Mailbox, MessageRequest, Nano,
-    OutgoingMail, Proven, Routine, Run, RunStatus, Skill, Space, SpaceMember, SubagentKind, Trigger, User, WaitingMail,
+    OutgoingMail, Person, Proven, Routine, Run, RunStatus, Skill, Space, SpaceMember, SubagentKind, Trigger, User,
+    WaitingMail,
 };
 use app::services::mail::message::Mail;
 use app::services::mail::room::Mailroom;
@@ -1829,6 +1832,294 @@ async fn a_strangers_mail_wakes_its_nano(app: Application) -> laravel::Result<()
     assert!(answer.unproven.thread.in_reply_to.is_some());
     assert!(sent[0].raw.contains(&format!("Reply-To: <{to}>")), "{}", sent[0].raw);
     assert!(KeptMail::query().first().await?.expect("a mail").answered_at.is_some());
+
+    Ok(())
+}
+
+/// A nano that wants to send this answer to a stranger's mail, and maybe do something else in the same step.
+async fn wants_to_answer(app: &Application, home: &Home, calls: usize) -> laravel::Result<Value> {
+    let to = address_of(&home.nano).await?;
+    take_from_others(app, &home.user, &home.nano, "wakes").await;
+    let question = from_stranger(&to, "Opening hours", "When do you open?");
+    assert!(home.hear(app, &question.sign(&home.other_key)).await?.is_empty());
+
+    let shown: Value = serde_json::from_str(&chat(&home.nano).await?)?;
+    assert_eq!(shown["cards"][0]["questions"].as_array().map(Vec::len), Some(calls));
+
+    Ok(shown["cards"][0].clone())
+}
+
+const WRITTEN: &str = "We open at noon.";
+
+fn answer_with(text: &str) -> (String, Value) {
+    (
+        "answer_mail".to_owned(),
+        json!({ "id": 1, "to": STRANGER, "text": text }),
+    )
+}
+
+/// The ID of the first call on a card.
+fn first(card: &Value) -> String {
+    card["questions"][0]["id"].as_str().expect("an ID").to_owned()
+}
+
+/// A yes to a card with one text changed.
+fn edited(card: &Value, id: &str, field: &str, text: &str) -> Value {
+    let calls: Vec<_> = card["questions"]
+        .as_array()
+        .expect("questions")
+        .iter()
+        .map(|question| &question["id"])
+        .collect();
+
+    json!({
+        "message_id": card["message_id"],
+        "calls": calls,
+        "approve": true,
+        "edits": [{ "call": id, "field": field, "text": text }],
+    })
+}
+
+/// What came of the nano's calls, as it's saved for its model.
+async fn saved(nano: &Nano, role: &str) -> laravel::Result<String> {
+    let payloads: Vec<String> = db::table("agent_conversation_messages")
+        .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))
+        .filter(db::col("role").eq(role))
+        .pluck("payload")
+        .await?;
+
+    Ok(payloads.join("\n"))
+}
+
+#[laravel::test]
+async fn an_owner_changes_an_answer_before_it_goes(app: Application) -> laravel::Result<()> {
+    let home = home(&app).await?;
+    let _model = NanoAgent::fake()
+        .script([Reply::calls(vec![answer_with(WRITTEN)]), Reply::text("Answered.")])
+        .prevent_stray_prompts();
+    let card = wants_to_answer(&app, &home, 1).await?;
+    assert_eq!(card["questions"][0]["editable"], json!(["text"]));
+    app.get("/approvals")
+        .acting_as(&home.user)
+        .await
+        .assert_inertia()
+        .equals("approvals.0.card.questions.0.editable.0", "text");
+
+    let path = format!("/nanos/{}/approvals", home.nano.id);
+    let yes = edited(&card, &first(&card), "text", " We open at **nine**.\n\nBye\n");
+    let own = &first(&card);
+    let own = own.as_str();
+    let long = "a".repeat(20_001);
+
+    // Only what may be changed, and only to something everyone can see...
+    for (id, field, text) in [
+        (own, "to", "mallory@example.org"),
+        (own, "id", "2"),
+        (own, "subject", "Hi"),
+        ("other", "text", "Hi"),
+        (own, "text", " \n"),
+        (own, "text", "Hi\u{200b}"),
+        (own, "text", long.as_str()),
+    ] {
+        app.post(&path)
+            .acting_as(&home.user)
+            .json(edited(&card, id, field, text))
+            .await
+            .assert_invalid(&["edits"]);
+    }
+
+    // It's a yes to this one text, never a rule or a no...
+    for (name, value) in [("always", true), ("for_request", true), ("approve", false)] {
+        let mut other = yes.clone();
+        other[name] = value.into();
+        app.post(&path)
+            .acting_as(&home.user)
+            .json(other)
+            .await
+            .assert_status(422);
+    }
+
+    // Someone else in the space can't, and a card that was replaced doesn't count...
+    let other = User::factory().create().await?;
+    join(&other, home.nano.space_id).await?;
+    app.post(&path)
+        .acting_as(&other)
+        .json(yes.clone())
+        .await
+        .assert_status(404);
+    let mut stale = yes.clone();
+    stale["message_id"] = json!(card["message_id"].as_u64().expect("an ID") + 1);
+    app.post(&path)
+        .acting_as(&home.user)
+        .json(stale)
+        .await
+        .assert_status(409);
+
+    assert_eq!(runs_of(&home.nano).await?[0].status, RunStatus::Waiting);
+    assert!(home.go_round(&app).await?.is_empty());
+    let asked = saved(&home.nano, "assistant").await?;
+
+    app.post(&path)
+        .acting_as(&home.user)
+        .json(yes.clone())
+        .await
+        .assert_redirect()
+        .assert_valid(&["edits"]);
+    app.post(&path).acting_as(&home.user).json(yes).await.assert_status(409);
+    let sent = home.go_round(&app).await?;
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].to, STRANGER);
+    let text = read(&sent[0]).text;
+    assert!(text.contains("nine") && text.contains("Bye"), "{text}");
+    assert!(!sent[0].raw.contains("noon"), "{}", sent[0].raw);
+
+    // Its own call is still what it wrote, or a provider would refuse it...
+    assert!(saved(&home.nano, "assistant").await?.starts_with(&asked));
+    let result = saved(&home.nano, "tool").await?;
+    assert!(result.contains("Your owner changed your text"), "{result}");
+    assert!(
+        result.contains(r#""sent":" We open at **nine**.\n\nBye\n""#),
+        "{result}"
+    );
+    let shown: Value = serde_json::from_str(&chat(&home.nano).await?)?;
+    let used = shown["entries"].as_array().expect("entries").iter();
+    let used = used
+        .clone()
+        .find(|entry| entry["tool"] == "answer_mail")
+        .expect("a call");
+    assert_eq!(used["arguments"]["text"], " We open at **nine**.\n\nBye\n");
+    assert_eq!(home.go_round(&app).await?.len(), 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_changed_answer_goes_with_the_rest_of_its_step(app: Application) -> laravel::Result<()> {
+    let home = home(&app).await?;
+    let calls = vec![answer_with(WRITTEN), answer_with("See you.")];
+    let _model = NanoAgent::fake()
+        .script([Reply::calls(calls), Reply::text("Answered.")])
+        .prevent_stray_prompts();
+    let card = wants_to_answer(&app, &home, 2).await?;
+
+    app.post(format!("/nanos/{}/approvals", home.nano.id))
+        .acting_as(&home.user)
+        .json(edited(&card, &first(&card), "text", "We open at nine."))
+        .await
+        .assert_redirect();
+    let sent = home.go_round(&app).await?;
+    let texts: Vec<_> = sent.iter().map(|sent| read(sent).text.trim().to_owned()).collect();
+    assert_eq!(texts, ["We open at nine.", "See you."]);
+    assert_eq!(
+        saved(&home.nano, "tool").await?.matches("Your owner changed").count(),
+        1
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_hears_of_a_change_in_a_step_that_was_cut_off(app: Application) -> laravel::Result<()> {
+    let home = home(&app).await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let calls = vec![
+        answer_with(WRITTEN),
+        ("run_command".to_owned(), json!({ "command": "sleep 600" })),
+    ];
+    let _model = NanoAgent::fake()
+        .script([Reply::calls(calls), Reply::text("All right.")])
+        .prevent_stray_prompts();
+    let card = wants_to_answer(&app, &home, 2).await?;
+    app.post(format!("/nanos/{}/approvals", home.nano.id))
+        .acting_as(&home.user)
+        .json(edited(&card, &first(&card), "text", "We open at nine."))
+        .await
+        .assert_redirect();
+
+    // The mail has gone, and nothing is saved of that until the whole step is done...
+    while sandbox.commands().is_empty() {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    runs::stop(&home.nano, Person::from(&home.user)).await?;
+    settle(&home.nano).await?;
+    runs::enqueue(&home.nano, &home.user, Trigger::Message, "What did you write?").await?;
+    let sent = home.go_round(&app).await?;
+    assert!(sent[0].raw.contains("nine"), "{}", sent[0].raw);
+
+    let result = saved(&home.nano, "tool").await?;
+    assert!(result.contains("Interrupted before finishing"), "{result}");
+    assert!(result.contains("Your owner changed"), "{result}");
+    let shown = chat(&home.nano).await?;
+    assert!(
+        shown.contains("We open at nine.") && !shown.contains(WRITTEN),
+        "{shown}"
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_change_never_counts_for_another_answer(app: Application) -> laravel::Result<()> {
+    let home = home(&app).await?;
+    let _model = NanoAgent::fake()
+        .script([Reply::calls(vec![answer_with(WRITTEN)]), Reply::text("Answered.")])
+        .prevent_stray_prompts();
+    let card = wants_to_answer(&app, &home, 1).await?;
+    let message_id = card["message_id"].as_u64().expect("an ID");
+    let calls = [first(&card)];
+    let edit = Edit {
+        call: first(&card),
+        field: "text".into(),
+        text: "We open at nine.".into(),
+    };
+    let person = Person::from(&home.user);
+    assert!(runs::record_edited(&home.nano, person, message_id, &calls, Answer::Once, &[edit]).await?);
+
+    // The server stopped before anything was done with it, too often to try once more. So it asks again...
+    let run = runs_of(&home.nano).await?.remove(0);
+    assert!(run.review.as_ref().is_some_and(|items| !items[0].edited.is_empty()));
+    runs::recover(run, false).await?;
+    assert!(runs::answer(&home.nano, person, message_id, &calls, true).await?);
+    let sent = home.go_round(&app).await?;
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].raw.contains("noon"), "{}", sent[0].raw);
+    assert!(!saved(&home.nano, "tool").await?.contains("Your owner changed"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_change_outlasts_a_restart_once(app: Application) -> laravel::Result<()> {
+    let home = home(&app).await?;
+    let _model = NanoAgent::fake()
+        .script([Reply::calls(vec![answer_with(WRITTEN)]), Reply::text("Answered.")])
+        .prevent_stray_prompts();
+    let card = wants_to_answer(&app, &home, 1).await?;
+    let edit = Edit {
+        call: first(&card),
+        field: "text".into(),
+        text: "We open at nine.".into(),
+    };
+    let message_id = card["message_id"].as_u64().expect("an ID");
+    let person = Person::from(&home.user);
+    assert!(runs::record_edited(&home.nano, person, message_id, &[first(&card)], Answer::Once, &[edit]).await?);
+
+    let run = runs_of(&home.nano).await?.remove(0);
+    runs::recover(run, true).await?;
+    runs::start(&home.nano).await?;
+    let sent = home.go_round(&app).await?;
+    assert_eq!(sent.len(), 1);
+    assert!(
+        sent[0].raw.contains("nine") && !sent[0].raw.contains("noon"),
+        "{}",
+        sent[0].raw
+    );
+
+    // It's used up...
+    let run = runs_of(&home.nano).await?.remove(0);
+    assert_eq!((run.approved, run.waits_in), (None, None));
+    assert!(run.review.is_none(), "{:?} {:?}", run.status, run.review);
+    assert!(home.go_round(&app).await?.is_empty());
 
     Ok(())
 }

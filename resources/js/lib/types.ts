@@ -269,6 +269,8 @@ export interface Question {
     id: string;
     tool: string;
     arguments: Record<string, unknown>;
+    /** Which of those are texts that its owner may change before they say yes. */
+    editable?: string[];
     reason: string | null;
     /** What it asks of an API, as in `DELETE /pets/7`. */
     request?: string | null;

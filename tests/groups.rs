@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use app::actions::delegation::MAX_MENTIONS;
@@ -347,6 +348,7 @@ async fn wait_with(crew: &Crew, nano: &Nano, group_id: Option<u64>, tools: &[&st
         list: None,
         nano: None,
         workplace: None,
+        edited: BTreeMap::new(),
     });
 
     create!(Run {
@@ -423,6 +425,21 @@ async fn an_approval_in_a_group_names_the_nano_and_leaves_its_own_chat_free(app:
     assert_eq!(own["entries"][1]["text"], "Hello.");
     assert_eq!(own["cards"], json!([]));
 
+    // A command is no text for its owner to correct...
+    app.post(format!("/nanos/{}/approvals", crew.scout.id))
+        .acting_as(&crew.user)
+        .json(json!({
+            "message_id": member["cards"][0]["message_id"],
+            "calls": [member["cards"][0]["questions"][0]["id"]],
+            "approve": true,
+            "edits": [{
+                "call": member["cards"][0]["questions"][0]["id"],
+                "field": "command",
+                "text": "ls -a",
+            }],
+        }))
+        .await
+        .assert_invalid(&["edits"]);
     app.post(format!("/nanos/{}/approvals", crew.scout.id))
         .acting_as(&crew.user)
         .json(json!({
