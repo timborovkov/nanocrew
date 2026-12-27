@@ -28,11 +28,17 @@ test('the app draws the same logo as the files', async () => {
     expect(await read('resources/brand/logo.svg')).toContain(WORD);
     expect(PARTS).toHaveLength(2);
 
-    const lit = await read('resources/brand/logo.svg');
-    expect(PARTS.every((part) => lit.includes(part))).toBe(true);
-    expect(lit).toContain(
-        valuesOf('light', await read('resources/css/tokens.css'))[0] ?? 'no light',
-    );
+    const tokens = await read('resources/css/tokens.css');
+    const [doorway = 'none'] = valuesOf('logo-doorway', tokens);
+    const [byDay = 'none', atNight = 'none'] = valuesOf('logo-nano', tokens);
+    const [, small = 'none'] = PARTS;
+
+    const onLight = await read('resources/brand/logo.svg');
+    expect(onLight).toContain(`fill="${doorway}"`);
+    expect(onLight).toContain(`fill="${byDay}" d="${small}"`);
+
+    const onDark = await read('resources/brand/logo-on-dark.svg');
+    expect(onDark).toContain(`fill="${atNight}" d="${small}"`);
 });
 
 test('what can’t use the app’s styles has the same colours', async () => {

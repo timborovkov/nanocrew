@@ -15,13 +15,13 @@ const icons = `${here}/../../public/icons`;
 const [mark, word, tagline, light] = await Promise.all(
     ['mark', 'word', 'tagline', 'light'].map(outlineOf),
 );
-// The big n, and the small one in its doorway, which stands in the light and so is always dark.
+// The big n, and the small one in its doorway.
 const [big, small] = mark?.split(/(?<=z)(?=M)/) ?? [];
 
 /** How the mark is drawn, and the colour of the word, by what the file's name ends in. */
 const versions: Record<string, [mark: (transform?: string) => string, word: string]> = {
-    '': [(transform) => lit(INK, transform), INK],
-    '-on-dark': [(transform) => lit(PAPER, transform), PAPER],
+    '': [byDay, INK],
+    '-on-dark': [atNight, PAPER],
     '-black': [(transform) => path(mark, '#000', transform), '#000'],
     '-white': [(transform) => path(mark, '#fff', transform), '#fff'],
 };
@@ -87,7 +87,7 @@ await Bun.write(
             `<rect width="1280" height="640" fill="${INK}"/>` +
                 path(word, PAPER, 'translate(88 240)') +
                 path(tagline, PAPER, 'translate(90 390) scale(1.1)') +
-                lit(PAPER, 'translate(792 240) scale(2.5)'),
+                atNight('translate(792 240) scale(2.5)'),
             1280,
             640,
         ),
@@ -95,12 +95,19 @@ await Bun.write(
 );
 
 /**
- * The mark with the light on: the big n in a colour, and the small one in front of the light. The light
+ * For light grounds: light falls through the doorway, and the small n stands in front of it. The light
  * goes on a little under the big n, or a thin line would show between them at odd sizes.
  */
-function lit(color: string, transform?: string): string {
-    const drawing = path(light, LIGHT) + path(big, color) + path(small, INK);
+function byDay(transform?: string): string {
+    return moved(path(light, LIGHT) + path(big, INK) + path(small, INK), transform);
+}
 
+/** For dark grounds: the light is on in the small n, because a yellow doorway would run into a pale big n. */
+function atNight(transform?: string): string {
+    return moved(path(big, PAPER) + path(small, LIGHT), transform);
+}
+
+function moved(drawing: string, transform?: string): string {
     return transform ? `<g transform="${transform}">${drawing}</g>` : drawing;
 }
 
