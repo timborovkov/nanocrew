@@ -419,9 +419,10 @@ The changed lines can be a lot, and are someone's code. So they're never saved, 
 
 Many people open Nanocrew on a plain `http` address at home. Browsers have no clipboard, no `crypto.subtle` and no `randomUUID` there. It's also why going back after someone else logged in is kept apart twice: by `encrypt_history` where the browser can encrypt, and by `lib/goingBack.ts` everywhere else.
 
-A long chat has a lot on it, and some people open it on an old phone. Four things keep that quick:
+A long chat has a lot on it, and some people open it on an old phone. Five things keep that quick:
 
 - React Compiler, set up in `vite.config.ts`, has a component drawn again only when something it uses changed. It leaves out what it can't work with, such as a function that calls itself in a component, and React Doctor reports those. Something new made with every key, like the form from `useMessage`, still draws all that uses it, so give a list only what it needs.
+- The feed's connection is in a `SharedWorker` that all tabs join (`lib/feed-line.ts`), because browsers only make about six connections to a server without HTTP/2. Whoever joins one that's already open is told `connected`, so it reads everything again as after connecting itself. Browsers without shared workers, such as Chrome on Android, connect in each tab.
 - Drafts come more often than a slow device can draw them. `lib/feed.ts` shows the newest once per frame, or they would pile up and freeze the page. Where drawing one takes long, it then leaves the page alone for twice that time, so typing gets its turn.
 - A browser skips the words of a nano's messages that are far from the screen (`chat.css`). That cuts off what sticks out, so it's only for the words, never for a whole message with its buttons.
 - Not every proxy in front of Nanocrew compresses, so `http/middleware/compression.rs` does. It names the types it's for, because the feed must go out at once, and pictures, sound and backups are packed already.

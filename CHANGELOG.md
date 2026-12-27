@@ -27,6 +27,7 @@ Changed:
 
 Fixed:
 
+- With about five tabs open and no HTTPS, the next one didn't load any more. Now all tabs share one connection.
 - Pasting a very long text into a message cut off its end without a word. Now all of it stays, and you hear that it's too long to send.
 - A nano that keeps at a goal took its next turn at once, though it was waiting for a command to finish.
 - What you asked for on a voice call could get lost if you hung up right after.

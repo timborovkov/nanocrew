@@ -2,12 +2,12 @@ import type { ReloadOptions } from '@inertiajs/core';
 import { router } from '@inertiajs/react';
 import { useEffect, useSyncExternalStore } from 'react';
 
+import { listen } from '@/lib/feed-line';
 import { checkConnection } from '@/lib/online';
 import { oncePerFrame } from '@/lib/once-per-frame';
 import type { Draft, FeedEvent, Subagent } from '@/lib/types';
 
 const RELOAD_DELAY = 80;
-const RETRY_DELAY = 3000;
 
 /** What nanos and their subagents are writing, by who and where. Replaced on every change, so React sees it. */
 let drafts: ReadonlyMap<string, Draft> = new Map();
@@ -24,7 +24,7 @@ const showArrived = oncePerFrame(() => {
 });
 
 /** What reloads the props that only some pages show, next to the ones that are always live. */
-const extras = new Set<Reloader>();
+const extras = new Map<Reloader, string>();
 
 /** Props that can take a while to read, so they only load again when what they show changes. */
 interface Watch {
@@ -50,12 +50,7 @@ export function useFeed(): void {
 
 /** Connect, and stay connected until the returned function is called. */
 function openFeed(): () => void {
-    let source: EventSource;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-
-    const receive = (message: MessageEvent<string>) => {
-        const event = JSON.parse(message.data) as FeedEvent;
-
+    const receive = (event: FeedEvent) => {
         if (event.type === 'draft') {
             arrived.set(draftKey(event), event.draft);
             showArrived();
@@ -95,20 +90,12 @@ function openFeed(): () => void {
             readWatched();
         }
 
-        live.request(LIVE_PROPS);
-        extras.forEach((extra) => extra.request());
-    };
+        const untouched = untouchedBy(event, location.pathname);
 
-    const connect = () => {
-        source = new EventSource('/feed');
-        source.addEventListener('feed', receive);
-        source.addEventListener('error', () => {
-            void checkConnection();
-
-            // Browsers reconnect after a drop, but give up after an error response...
-            if (source.readyState === EventSource.CLOSED) {
-                retry = setTimeout(connect, RETRY_DELAY);
-                live.request(LIVE_PROPS);
+        live.request(LIVE_PROPS.filter((prop) => !untouched.has(prop)));
+        extras.forEach((prop, extra) => {
+            if (!untouched.has(prop)) {
+                extra.request();
             }
         });
     };
@@ -122,13 +109,26 @@ function openFeed(): () => void {
     };
 
     window.addEventListener('popstate', readAll);
-    connect();
+
+    const stopListening = listen((heard) => {
+        if (heard.kind === 'event') {
+            receive(JSON.parse(heard.data) as FeedEvent);
+
+            return;
+        }
+
+        void checkConnection();
+
+        // They may be logged out...
+        if (heard.refused) {
+            live.request(LIVE_PROPS);
+        }
+    });
 
     return () => {
         window.removeEventListener('popstate', readAll);
-        clearTimeout(retry);
+        stopListening();
         live.stop();
-        source.close();
     };
 }
 
@@ -216,7 +216,7 @@ function createLive() {
 
             if (list !== undefined) {
                 touched?.add(list);
-            } else if (names !== LIVE_PROPS) {
+            } else if (names.some((name) => !LIVE_PROPS.includes(name))) {
                 touched = undefined;
             }
 
@@ -276,7 +276,7 @@ export function useLiveProp(prop: string, query: Record<string, string>): void {
     useEffect(() => {
         const reload = createReloader(() => ({ only: [prop], data: query, preserveUrl: true }));
 
-        extras.add(reload);
+        extras.set(reload, prop);
         reload.request();
 
         return () => {
@@ -373,6 +373,74 @@ const LIVE_PROPS = [
     'places',
     'backups',
 ];
+
+/**
+ * What's about one nano, on its own page. Another nano's work never changes it.
+ *
+ * Whatever does change one of these, or of `ACCOUNT_PROPS`, says so with an event of its own. If you aren't
+ * sure, leave it out.
+ */
+const OWN_PROPS = [
+    'nano',
+    'memories',
+    'nanoUsage',
+    'nanoSpent',
+    'tidyings',
+    'computer',
+    'mayDelete',
+    'isShared',
+];
+
+/** What no nano's work changes, on any page. */
+const ACCOUNT_PROPS = [
+    'members',
+    'invites',
+    'telegramBot',
+    'telegramAccount',
+    'slackApp',
+    'slackAccount',
+    'whatsappApp',
+    'whatsappAccount',
+    'teamsApp',
+    'teamsAccount',
+    'larkApp',
+    'larkAccount',
+    'smsApp',
+    'smsAccount',
+    'mailbox',
+    'pushDevices',
+    'thisDevice',
+    'privateNotifications',
+    'passkeys',
+    'devices',
+    'currentDevice',
+    'hasPassword',
+    'sso',
+    'backups',
+];
+
+/** What an event can't have changed on the page at a path, so it isn't read again. */
+export function untouchedBy(event: FeedEvent, path: string): ReadonlySet<string> {
+    if (event.type !== 'changed') {
+        return NOTHING;
+    }
+
+    const shown = nanoAt(path);
+
+    // Other pages can be about a nano too, but don't say which in their address...
+    return shown === undefined || shown === event.nano_id ? UNTOUCHED : UNTOUCHED_ELSEWHERE;
+}
+
+const NOTHING: ReadonlySet<string> = new Set();
+const UNTOUCHED: ReadonlySet<string> = new Set(ACCOUNT_PROPS);
+const UNTOUCHED_ELSEWHERE: ReadonlySet<string> = new Set([...ACCOUNT_PROPS, ...OWN_PROPS]);
+
+/** Which nano's page an address is, if it's one. */
+function nanoAt(path: string): number | undefined {
+    const [, id] = /^\/nanos\/(\d+)(\/|$)/.exec(path) ?? [];
+
+    return id === undefined ? undefined : Number(id);
+}
 
 function subscribe(listener: () => void): () => void {
     listeners.add(listener);
