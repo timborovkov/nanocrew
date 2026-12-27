@@ -53,7 +53,7 @@ cargo test -- --include-ignored
 Before the tag:
 
 - Merge what goes in, and nothing else until the release is out.
-- In [`CHANGELOG.md`](../CHANGELOG.md), rename "Unreleased" to exactly the version, like `## 0.2.0`. Compare it with every change since the last tag, put what matters most first, and take out empty groups. If someone has to do something when they update, say that before anything else.
+- In [`CHANGELOG.md`](../CHANGELOG.md), rename "Unreleased" to exactly the version, like `## 0.2.0`, and put a new, empty "Unreleased" with its groups above it. What gets merged from then on goes there. Compare it with every change since the last tag, put what matters most first, and take out empty groups. If someone has to do something when they update, say that before anything else.
 - Say in [the update guide](updates.md) what changes for whoever has the last version.
 - Set the version in `Cargo.toml`, and run `cargo check` so that `Cargo.lock` has it too. Look for the old version in the guides and tests.
 - Update a copy of the last release that has some data, and open its pages. Install the new version from nothing too.
@@ -75,7 +75,6 @@ After it:
 - Read the [release on GitHub](https://github.com/timborovkov/nanocrew/releases). It has the notes and `compose.yaml`, and is marked as the latest.
 - Download the image without being logged in, and start it.
 - Publish the post on the website, with the day of the release.
-- Put a new "Unreleased" on top of `CHANGELOG.md`, with its groups: new, changed, fixed and security.
 
 [The release workflow](../.github/workflows/release.yml) checks all of that, builds the image for both kinds of processor, and publishes it. Then it makes the release on GitHub, with what `CHANGELOG.md` says and the `compose.yaml` that [the install guide](install.md) downloads.
 
