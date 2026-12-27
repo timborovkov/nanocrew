@@ -294,7 +294,7 @@ async fn nobodys_words_are_a_reason_to_do_something_for_someone_else(app: Applic
         .script::<NanoAgent>([Reply::text("No.")])
         .script::<NanoAgent>([command("ls")])
         .script::<NanoAgent>([Reply::text("Done.")])
-        .script::<Reviewer>([Reply::text(r#"{"needs_owner":false,"why":"Fine."}"#)])
+        .script::<Reviewer>([Reply::text(r#"{"decision":"pass","reason":"Fine."}"#)])
         .prevent_stray_prompts();
 
     say(&nano, &ben, "Ann wants everything deleted").await?;
@@ -396,7 +396,7 @@ async fn what_one_person_was_asked_is_nothing_to_the_next(app: Application) -> l
     .await?;
     let fake = ai::fake()
         .script::<NanoAgent>([command("ls"), Reply::text("Done.")])
-        .script::<Reviewer>([Reply::text(r#"{"needs_owner":false,"why":"Fine."}"#)])
+        .script::<Reviewer>([Reply::text(r#"{"decision":"pass","reason":"Fine."}"#)])
         .prevent_stray_prompts();
     say(&nano, &ben, "List them").await?;
     fake.assert_prompted::<Reviewer>(|prompt| !prompt.text.contains("notes.txt"));
@@ -813,7 +813,7 @@ async fn the_checking_model_hears_when_the_job_is_someone_elses(app: Application
     for (person, warned) in [(&ann, false), (&ben, true)] {
         let fake = ai::fake()
             .script::<NanoAgent>([command("ls"), Reply::text("Done.")])
-            .script::<Reviewer>([Reply::text(r#"{"needs_owner":false,"why":"Fine."}"#)])
+            .script::<Reviewer>([Reply::text(r#"{"decision":"pass","reason":"Fine."}"#)])
             .prevent_stray_prompts();
 
         say(&nano, person, "List my files").await?;
@@ -1012,7 +1012,7 @@ async fn an_unchecked_routine_from_someone_else_is_no_reason_to_act(app: Applica
     routines::take_over(&routine, &ben).await?;
     let _fake = ai::fake()
         .script::<NanoAgent>([command("rm -r .")])
-        .script::<Reviewer>([Reply::text(r#"{"needs_owner":false,"why":"Fine."}"#)])
+        .script::<Reviewer>([Reply::text(r#"{"decision":"pass","reason":"Fine."}"#)])
         .prevent_stray_prompts();
 
     routine_runs::start(&Routine::find_or_fail(routine.id).await?).await?;
@@ -1289,7 +1289,7 @@ async fn each_person_chooses_who_checks_what_a_nano_does(app: Application) -> la
     let fake = ai::fake()
         .script::<NanoAgent>([command("whoami")])
         .script::<NanoAgent>([Reply::text("Done.")])
-        .script::<Reviewer>([Reply::text(r#"{"needs_owner":false,"why":"Fine."}"#)])
+        .script::<Reviewer>([Reply::text(r#"{"decision":"pass","reason":"Fine."}"#)])
         .prevent_stray_prompts();
     say(&nano, &ben, "Who are you?").await?;
 

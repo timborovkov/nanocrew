@@ -2,7 +2,7 @@
 //! someone picked as their backup.
 //!
 //! Nothing a nano did gets lost or happens twice by that. Each finished step is saved, so only the answer that
-//! never came is asked for again.
+//! never came is asked for again. How long it waits and what it does when is adapted from Rakazo. See NOTICE.
 
 use std::sync::Arc;
 use std::time::Duration;

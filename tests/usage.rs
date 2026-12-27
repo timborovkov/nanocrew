@@ -180,7 +180,7 @@ async fn checking_a_call_counts_too(app: Application) -> laravel::Result<()> {
     .await?;
     let _fake = ai::fake()
         .script::<NanoAgent>([Reply::call("run_command", json!({ "command": "ls" }))])
-        .script::<Reviewer>([Reply::text(r#"{"needs_owner":false,"why":"Fine."}"#)])
+        .script::<Reviewer>([Reply::text(r#"{"decision":"pass","reason":"Fine."}"#)])
         .script::<NanoAgent>([Reply::text("Done.")]);
 
     send(&nano).await?;

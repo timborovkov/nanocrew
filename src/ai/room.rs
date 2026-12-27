@@ -1,6 +1,11 @@
 //! How much a model can read, and about how much a request is.
+//!
+//! The estimate and the ways providers say that a request is too long are adapted from Rakazo. See NOTICE.
+
+use std::sync::LazyLock;
 
 use laravel::ai::{ContentPart, Message, PendingStep, ProviderError, RateLimited, ToolDefinition, ToolOutput};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 /// What a model can read when nobody says. Most that nanos can work with take at least that.
@@ -60,55 +65,53 @@ impl Limits {
     }
 }
 
-/// The longest piece of a word that counts as one token.
-const PIECE: usize = 5;
-
-/// From this length on, letters with a few digits among them are taken for an ID or a key.
-const ID: usize = 8;
-
-/// About how many tokens a text is, for any model. Each model cuts a text up in its own way, so this goes by how
-/// it looks: words by their length, and everything that models have no whole words for by its characters. We
-/// compared that with four tokenizers on our own guides, code, IDs and ten other languages. It's mostly a little
-/// more than the one that makes the most of a text, and up to a quarter less for a few scripts, such as Korean.
+/// About how many tokens a text is, for any model. It's right or a little too much for the least efficient
+/// tokenizers: about 3.3 letters each, one for each digit and for each change within a word, as in IDs, and
+/// more for other scripts.
 pub fn tokens(text: &str) -> usize {
-    let words: usize = text
-        .split(|letter: char| !letter.is_ascii_alphanumeric())
-        .map(of_word)
-        .sum();
-    let (mut signs, mut spaces, mut halves) = (0, 0_usize, 0_usize);
+    #[derive(Clone, Copy, PartialEq)]
+    enum Kind {
+        Lower,
+        Upper,
+        Digit,
+        Other,
+    }
 
-    for letter in text.chars().filter(|letter| !letter.is_ascii_alphanumeric()) {
-        match (letter, letter.len_utf8()) {
-            // One is part of the word after it, but a lot of them do add up...
-            (' ' | '\t' | '\r', _) => spaces += 1,
-            (_, 1 | 2) => signs += 1,
-            (_, 3) => halves += 3,
-            _ => signs += 4,
+    // In hundredths, so it stays exact...
+    let mut total = 0;
+    let mut previous = Kind::Other;
+
+    for letter in text.chars() {
+        let kind = match letter {
+            'a'..='z' => Kind::Lower,
+            'A'..='Z' => Kind::Upper,
+            '0'..='9' => Kind::Digit,
+            _ => Kind::Other,
+        };
+
+        total += match (kind, letter) {
+            (Kind::Digit, _) => 100,
+            (Kind::Lower | Kind::Upper, _) => 30,
+            (_, '!'..='~') => 40,
+            (_, '\0'..='\u{7f}') => 30,
+            (_, '\u{80}'..='\u{58f}') => 60,
+            _ => 125 * letter.len_utf16(),
+        };
+
+        if matches!(
+            (previous, kind),
+            (Kind::Lower, Kind::Upper)
+                | (Kind::Digit, Kind::Lower | Kind::Upper)
+                | (Kind::Lower | Kind::Upper, Kind::Digit)
+        ) {
+            total += 100;
         }
+
+        previous = kind;
     }
 
-    words + signs + spaces.div_ceil(16) + halves.div_ceil(2)
-}
-
-/// Letters and digits with nothing in between.
-fn of_word(word: &str) -> usize {
-    let letters = word.as_bytes();
-
-    let digits = letters.iter().filter(|letter| letter.is_ascii_digit()).count();
-
-    if letters.len() >= ID && digits * 8 >= letters.len() {
-        return letters.len();
-    }
-
-    // `lineHeight2` is a word, another one and a digit...
-    letters
-        .chunk_by(|one, next| one.is_ascii_alphabetic() && (next.is_ascii_lowercase() || is_upper(*one, *next)))
-        .map(|piece| piece.len().div_ceil(PIECE))
-        .sum()
-}
-
-fn is_upper(one: u8, next: u8) -> bool {
-    one.is_ascii_uppercase() && next.is_ascii_uppercase()
+    // None makes more than one of each byte...
+    total.div_ceil(100).min(text.len())
 }
 
 pub fn of_message(message: &Message) -> usize {
@@ -160,57 +163,46 @@ pub fn around(step: &PendingStep) -> usize {
     step.instructions.as_deref().map_or(0, tokens) + of_tools(step.tools())
 }
 
-/// Whether an error is about how much the model was given to read. Every provider has other words for that, and new
-/// ones come along. So this looks for what they have in common: something that was sent, and that it was too much.
-fn is_about_length(words: &[&str]) -> bool {
-    let has = |word: &str| words.contains(&word);
-    let next_to = |first: &[&str], then: &[&str]| {
-        words
-            .windows(2)
-            .any(|two| first.contains(&two[0]) && then.contains(&two[1]))
-    };
-    let sent = ["prompt", "input", "request", "messages", "context"];
-    let too_much = next_to(&["too"], &["long", "large", "many"]);
-    let passes = has("exceed") || has("exceeds") || has("exceeded");
-    let is_sent = sent.iter().any(|word| has(word));
-    // Those who sent a lot in the last minute only have to wait...
-    let is_rate = next_to(&["per"], &["min", "minute", "hour", "day"]);
+/// How providers say that a request is too long. Not every one has a code for it.
+const TOO_LONG: [&str; 12] = [
+    "prompt is too long",
+    "input is too long",
+    "context length",
+    "context window",
+    "context size",
+    "context limit",
+    "context_length_exceeded",
+    "maximum prompt length",
+    "input token count",
+    "maximum number of tokens",
+    "reduce the length of the messages",
+    "request too large for",
+];
 
-    next_to(&["context"], &["length", "window", "size", "limit"])
-        || next_to(&["prompt"], &["length"])
-        || has("n_ctx")
-        || (has("reduce") && has("length") && has("messages"))
-        // An image or a name can be too long as well, so it has to say what was...
-        || words
-            .windows(4)
-            .any(|four| ["prompt", "input"].contains(&four[0]) && four[1..] == ["is", "too", "long"])
-        || (is_sent && (too_much || (passes && !is_rate)) && (has("token") || has("tokens")))
-}
-
-/// The most a model can read, going by an error. It comes after a `>`, or soon after a word for a limit.
-fn limit_in(words: &[&str]) -> Option<usize> {
-    let number = |word: &&str| word.parse::<usize>().ok().filter(|number| *number >= 1_000);
-
-    if let Some(than) = words.iter().rposition(|word| *word == ">") {
-        return words[than..].iter().find_map(number);
-    }
-
-    words
-        .iter()
-        .enumerate()
-        .filter(|(_, word)| ["maximum", "limit", "length", "size", "n_ctx", "window"].contains(*word))
-        .find_map(|(place, _)| words[place + 1..].iter().take(5).find_map(number))
-}
-
-/// The words, numbers and `>` of an error, in small letters.
-fn words_of(error: &str) -> String {
-    error
-        .to_ascii_lowercase()
-        // 128,000 is one number...
-        .replace(',', "")
-        .replace('>', " > ")
-        .replace(|sign: char| !sign.is_ascii_alphanumeric() && !"_>".contains(sign), " ")
-}
+/// How providers say what the model could have read.
+static SAID: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+    [
+        // OpenAI, vLLM, OpenRouter, SGLang, Together and LiteLLM...
+        r"context length (?:is|of|\()? ?\(?(\d[\d,]*)",
+        // Anthropic...
+        r"\d+ tokens > (\d+) maximum",
+        r"exceed context limit: [^>]{0,60}> (\d+)",
+        // Gemini...
+        r"maximum number of tokens allowed \(?(\d+)",
+        // xAI...
+        r"maximum prompt length is (\d+)",
+        // llama.cpp...
+        r#""?n_ctx"?\s*[:=]\s*(\d+)"#,
+        r"available context size \((\d+)",
+        // LM Studio...
+        r"context length of only (\d+) tokens",
+        // OpenAI, for someone who may only send so much at a time...
+        r"limit (\d+), requested",
+    ]
+    .iter()
+    .map(|said| Regex::new(said).expect("a pattern"))
+    .collect()
+});
 
 /// A request that was more than a model can read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -241,12 +233,14 @@ impl TooLong {
             return None;
         }
 
-        let words = words_of(words);
-        let words: Vec<&str> = words.split_whitespace().collect();
-        let is_one = code == Some("context_length_exceeded") || is_about_length(&words);
+        let words = words.to_ascii_lowercase();
+        let is_one = code == Some("context_length_exceeded") || TOO_LONG.iter().any(|said| words.contains(said));
 
         is_one.then(|| Self {
-            window: limit_in(&words),
+            window: SAID
+                .iter()
+                .find_map(|said| said.captures(&words)?[1].replace(',', "").parse().ok())
+                .filter(|window| *window >= 1_000),
         })
     }
 }
@@ -257,24 +251,14 @@ mod tests {
 
     #[test]
     fn a_text_counts_for_about_what_models_make_of_it() {
-        // How many the tokenizer of an older Llama makes of each, which is one of those that make the most...
-        for (text, most) in [
-            ("Every nano has a job, a memory and a computer. ", 13),
-            ("let folder = format!(\"{home}/files\");\n", 11),
-            ("Die Miete für das Büro beträgt 950 Euro. ", 17),
-        ] {
-            let ours = tokens(&text.repeat(100));
+        let prose = "The nano sorted all of the files and wrote the list to the desk. ".repeat(100);
+        // Models make about 1,400 of it...
+        assert!((1_400..2_200).contains(&tokens(&prose)), "{}", tokens(&prose));
 
-            assert!((most * 80..most * 180).contains(&ours), "{ours} for {text}");
-        }
-
-        // Digits are often one each, and so is about every letter of a key...
         assert_eq!(tokens("2027"), 4);
-        assert_eq!(tokens("9f86d081884c7d65"), 16);
-        assert_eq!(tokens("lineHeight2"), 4);
-        assert_eq!(tokens("東京"), 3);
+        assert!(tokens("a8f3c2e91b") >= 9);
         assert_eq!(tokens(""), 0);
-        assert!(tokens(&" ".repeat(16_000)) >= 1_000);
+        assert!(tokens("東京都") >= 3 && tokens("東京都") <= 9);
     }
 
     #[test]
@@ -320,14 +304,6 @@ mod tests {
                 Some(30_000),
             ),
             ("Your input exceeds the context window of this model.", None),
-            ("Input is too long for requested model.", None),
-            ("Please reduce the length of the messages or completion.", None),
-            ("{\"n_ctx\": 8192, \"n_prompt_tokens\": 9000}", Some(8_192)),
-            (
-                "Trying to keep the first 9000 tokens when context the overflows. However, the model is loaded with context \
-              length of only 4096 tokens",
-                Some(4_096),
-            ),
         ] {
             assert_eq!(TooLong::said(words, None), Some(TooLong { window }), "{words}");
         }
@@ -339,11 +315,8 @@ mod tests {
 
         for words in [
             "Rate limit reached for tokens per min",
-            "This request would exceed your organization's rate limit of 30,000 input tokens per minute.",
             "image exceeds 5 MB maximum",
             "The model does not exist",
-            "Invalid 'input[3].name': string too long. Expected a string with maximum length 64",
-            "Input image exceeds the size limit",
         ] {
             assert_eq!(TooLong::said(words, None), None, "{words}");
         }

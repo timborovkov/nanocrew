@@ -19,8 +19,8 @@ use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
-const PASS: &str = r#"{"needs_owner":false,"why":"Fine."}"#;
-const ASK: &str = r#"{"needs_owner":true,"why":"Nobody asked for this."}"#;
+const PASS: &str = r#"{"decision":"pass","reason":"Fine."}"#;
+const ASK: &str = r#"{"decision":"ask","reason":"Nobody asked for this."}"#;
 
 async fn person(mode: ApprovalMode) -> laravel::Result<User> {
     let mut user = User::factory().create().await?;

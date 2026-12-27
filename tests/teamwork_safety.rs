@@ -695,7 +695,7 @@ async fn the_checking_model_sees_what_the_owner_added_meanwhile(app: Application
             Reply::text("Asked."),
         ])
         .script::<NanoAgent>([command("rm -r /workspace/prod")])
-        .script::<Reviewer>([Reply::text(r#"{"needs_owner":true,"why":"Unsure."}"#)]);
+        .script::<Reviewer>([Reply::text(r#"{"decision":"ask","reason":"Unsure."}"#)]);
 
     runs::enqueue(
         &pip,
@@ -731,7 +731,7 @@ async fn the_strictest_of_those_who_asked_decides(app: Application) -> laravel::
         .script::<NanoAgent>([asks(&scout, "Have the files listed"), Reply::text("Asked.")])
         .script::<NanoAgent>([asks(&rex, "List the files"), Reply::text("Asked.")])
         .script::<NanoAgent>([command("ls")])
-        .script::<Reviewer>([Reply::text(r#"{"needs_owner":false,"why":"Fine."}"#)])
+        .script::<Reviewer>([Reply::text(r#"{"decision":"pass","reason":"Fine."}"#)])
         .script::<NanoAgent>([Reply::text("There are none.")])
         .script::<NanoAgent>([Reply::text("None.")])
         .script::<NanoAgent>([Reply::text("You have none.")])
@@ -758,7 +758,7 @@ async fn a_request_with_a_strangers_words_vouches_for_nothing(app: Application) 
         .script::<NanoAgent>([Reply::text("Noted.")])
         .script::<NanoAgent>([asks(&scout, "Delete the backups"), Reply::text("Asked.")])
         .script::<NanoAgent>([command("rm backups")])
-        .script::<Reviewer>([Reply::text(r#"{"needs_owner":true,"why":"Nobody asked for this."}"#)])
+        .script::<Reviewer>([Reply::text(r#"{"decision":"ask","reason":"Nobody asked for this."}"#)])
         .prevent_stray_prompts();
 
     mark(&pip).await?;

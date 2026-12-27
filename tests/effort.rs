@@ -207,7 +207,7 @@ async fn checking_a_call_takes_little_effort(app: Application) -> laravel::Resul
         // The checking model's answer isn't streamed...
         2 => client::response().json(json!({
             "id": "m", "type": "message", "role": "assistant", "model": "claude-b", "stop_reason": "end_turn",
-            "content": [{ "type": "text", "text": r#"{"needs_owner":false,"why":"Fine."}"# }],
+            "content": [{ "type": "text", "text": r#"{"decision":"pass","reason":"Fine."}"# }],
             "usage": { "input_tokens": 1, "output_tokens": 1 }
         })),
         _ => says("Done."),
