@@ -2,7 +2,7 @@
 name = "nanocrew"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.100"
 publish = false
 license = "MIT"
 description = "Self-hosted AI teammates, each with its own memory and sandboxed computer."
@@ -45,12 +45,12 @@ image = { version = "=0.25.10", default-features = false, features = [
 # Recognises files by their contents. Keep it at the version laravel-rust uses.
 infer = { version = "=0.19.0", default-features = false }
 jsonwebtoken = { version = "=12.0.0", default-features = false, features = ["aws_lc_rs"] }
-laravel-rust = { version = "0.5", features = ["ai", "database-sqlite"] }
+laravel-rust = { version = "0.7", features = ["ai", "database-sqlite"] }
 # Puts a mail together. The framework uses it too, but only for its own mails.
-mail-builder = { version = "=2.0.2", default-features = false }
+mail-builder = { version = "=2.1.0", default-features = false }
 # Takes a mail apart. Whether its sender is real is checked in `services/mail/verify.rs`.
-mail-parser = { version = "=1.0.6", default-features = false, features = ["full_encoding"] }
-mimalloc = "0.1"
+mail-parser = { version = "=1.1.2", default-features = false, features = ["full_encoding"] }
+mimalloc = "3"
 # Reads the text of a PDF.
 pdf-inspector = { version = "=1.27.2", default-features = false }
 # Reads the Markdown of a reply, to send it with Telegram's own formatting.
@@ -68,7 +68,7 @@ rustix = { version = "=1.1.7", features = ["fs", "process"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Reads API descriptions in YAML. It has limits of its own on aliases and on how much they make.
-serde-saphyr = { version = "=3.1.0", default-features = false, features = ["deserialize"] }
+serde-saphyr = { version = "=3.2.0", default-features = false, features = ["deserialize"] }
 # Only for how Twilio signs its calls.
 sha1 = "=0.11.0"
 sha2 = "=0.11.3"
