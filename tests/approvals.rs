@@ -912,6 +912,64 @@ async fn a_busy_checking_model_gets_a_second_try(app: Application) -> laravel::R
 }
 
 #[laravel::test]
+async fn the_backup_checks_only_when_the_checking_model_is_silent(app: Application) -> laravel::Result<()> {
+    let unclear = json!({
+        "id": "m", "type": "message", "role": "assistant", "model": "m", "stop_reason": "end_turn",
+        "content": [{ "type": "text", "text": "Sure, why not." }],
+        "usage": { "input_tokens": 1, "output_tokens": 1 }
+    });
+    let pass = json!({ "content": [{ "type": "text", "text": PASS }], "id": "m", "type": "message",
+        "role": "assistant", "model": "m", "stop_reason": "end_turn",
+        "usage": { "input_tokens": 1, "output_tokens": 1 } });
+
+    for (status, first, has_backup, expected, backup_asked) in [
+        (529, json!("overloaded"), true, RunStatus::Completed, 1),
+        (401, json!("bad key"), true, RunStatus::Completed, 1),
+        (529, json!("overloaded"), false, RunStatus::Waiting, 0),
+        // An odd answer may come from what the action says, so that's never asked again elsewhere...
+        (200, unclear, true, RunStatus::Waiting, 0),
+    ] {
+        let sandbox = app.swap(Sandbox::fake());
+        let (mut user, nano) = nano(ApprovalMode::Auto).await?;
+        let connection = ModelConnection::factory()
+            .for_(ModelConnection::user, &user)
+            .create()
+            .await?;
+        update!(user {
+            approval_connection_id: Some(connection.id),
+            approval_model_name: Some("checker".to_owned()),
+            backup_connection_id: has_backup.then_some(connection.id),
+            backup_model_name: has_backup.then(|| "backup".to_owned()),
+        })
+        .await?;
+        let asked = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&asked);
+        let pass = pass.clone();
+        let _checking = client::fake().with("*", move |request: &client::Request| {
+            if request.data()["model"] == "backup" {
+                seen.fetch_add(1, Ordering::Relaxed);
+
+                return client::response().json(pass.clone());
+            }
+
+            client::response().status(status).json(first.clone())
+        });
+        let _fake = NanoAgent::fake()
+            .script([command("ls")])
+            .reply("Done.")
+            .prevent_stray_prompts();
+
+        say(&nano, "Hi").await?;
+
+        assert_eq!(latest_run(&nano).await?.status, expected, "{status}");
+        assert_eq!(asked.load(Ordering::Relaxed), backup_asked, "{status}");
+        assert_eq!(sandbox.commands().len(), backup_asked, "{status}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn the_nanos_own_model_checks_when_none_is_picked_or_it_is_gone(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
 

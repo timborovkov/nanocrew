@@ -26,6 +26,8 @@ On Auto, a model checks what a nano wants to do before it does it. That's the sa
 
 You can pick another one in Settings, under Approvals. Its provider then reads what it checks. If you remove it later, each nano's own model does the checks again.
 
+When the one that checks doesn't answer, your [backup model](#when-a-model-doesnt-answer) does it. Without one, you're asked.
+
 ## How much a model can read
 
 Each model can only read so much at once. Nanocrew knows how much from the [public list](configure.md) or from your own model server, and learns it when a provider says that something was too long. Without any of that, it goes by 128,000 tokens. It never uses more than 400,000, because everything is read, and paid for, again in each step.
