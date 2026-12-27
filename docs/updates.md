@@ -51,11 +51,16 @@ To go back, run `git checkout` with that commit and `docker compose build` in pl
 
 To move from your own build to releases, take `COMPOSE_FILE` and `COMPOSE_PATH_SEPARATOR` out of `.env`, and update as above. Only do that when the latest release is newer than the last time you ran `git pull`. An older one doesn't know what your database already has.
 
-## After 0.1.0
+## From 0.1.0 to 0.2.0
 
 - **One image for their computers.** `nanocrew-computer`, the one without a desktop, is gone. A nano that needs a new computer can't get one with it. If `SANDBOX_IMAGE` in `.env` names it, take that line out. Nanos then move to [the image with everything](computers.md#whats-installed), which is about 1.2 GB to download, and keep their files and tools. If you never set `SANDBOX_IMAGE`, nothing changes.
 - **Memory of their computers.** Without `SANDBOX_MEMORY`, each may now use up to 4 GB instead of 2 GB. Files stay, but programs a nano left running stop once. On a server with 4 GB or less, set `SANDBOX_MEMORY=2g` before you update.
 - **What nanos remember.** They now save to memory without asking, also after reading something from outside. To be asked as before, [add a rule](security.md#when-nanos-ask-you).
+- **The usage report.** Nanocrew now sends [a small one each day](telemetry.md#the-usage-report), without names, content or addresses. Whoever runs the install sees a notice first. To send none, set `TELEMETRY=off`.
+- **Learning.** Nanos now [look back at longer chats](using.md#memory-and-skills) by themselves, which takes a few requests to their model. You can turn that off in Settings, under Skills.
+- **Artifacts in HTML.** They may now load libraries and fonts from [a few well-known sites](security.md#html-that-nanos-make). Whoever runs the install can turn that off in Settings, under Privacy.
+- **Files from calls and meetings.** Only the person they were for can open them now. Copies from before are still on the nano's computer. To get rid of them, have the nano delete them from `uploads`.
+- **Node.js on their computers.** It's version 26 now, with npm 12, which only runs a package's install scripts if they're allowed, for example with `--allow-scripts`.
 
 ## If you built it before 0.1.0
 
