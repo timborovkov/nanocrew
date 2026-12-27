@@ -3,12 +3,13 @@ import { useState } from 'react';
 import { linesOf } from '@/lib/activity';
 import type { Line } from '@/lib/activity';
 import { useFolding } from '@/lib/folding';
-import type { Card, Entry, Work } from '@/lib/types';
+import type { Card, Entry, PullRequest, Work } from '@/lib/types';
 
 interface Parts {
     cards: Card[];
     runs: Record<string, Work>;
     gapsBefore?: ReadonlySet<string>;
+    pulls?: PullRequest[];
 }
 
 interface Lines {

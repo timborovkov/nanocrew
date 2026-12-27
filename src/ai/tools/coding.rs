@@ -26,8 +26,8 @@ pub(crate) async fn start_coding(
     /// What it is in a few words, such as "the login page".
     #[validate(min_length = 1, max_length = 80)]
     name: String,
-    /// All it needs to know: what your owner wants, why, how to tell that it works, and whether to push it or open
-    /// a pull request. Without that, its work stays where it is.
+    /// All it needs to know: what your owner wants, why, and how to tell that it works. It opens a pull request
+    /// with what it changed by itself. Only if your owner doesn't want one, say so here.
     #[validate(min_length = 1, max_length = 10_000)]
     task: String,
 ) -> laravel::Result<Value> {
@@ -45,8 +45,8 @@ pub(crate) async fn start_coding(
     Ok(began(&session))
 }
 
-/// Tell a coding agent more in a session that's over: what to change, what it got wrong, or to open a pull request. It
-/// still knows all it did there.
+/// Tell a coding agent more in a session that's over: what to change, or what it got wrong. It still knows all it did
+/// there, and pushes to the same pull request.
 #[ai::tool(sequential)]
 pub(crate) async fn continue_coding(
     agent: &NanoAgent,
@@ -346,7 +346,8 @@ impl Coding {
                  start_coding right away, which has the workplace's coding agent do it. Always do that when your \
                  owner asks for an agent by name. The agent has the repository and looks around in it itself, so \
                  don't look for it on your computer or write that code yourself. Then tell it more in the same \
-                 session with continue_coding. If the repository or the agent they want isn't listed, add it as a \
+                 session with continue_coding. It opens a pull request with what it changed, and your owner gets a \
+                 card for that by itself. If the repository or the agent they want isn't listed, add it as a \
                  code workplace first. {SET_UP}\n{}",
                 workplaces.iter().map(listed).collect::<Vec<_>>().join("\n")
             ),

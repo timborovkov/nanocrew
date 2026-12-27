@@ -8,7 +8,7 @@ use laravel::model::{create, update};
 use serde::Serialize;
 
 use crate::actions::delegation::{Aftermath, plain};
-use crate::actions::{coding_sessions, runs, spaces};
+use crate::actions::{coding_sessions, pull_requests, runs, spaces};
 use crate::models::{AwaitedCommand, CodingAgent, Nano, Person, Run, Trigger, User};
 use crate::services::runner::Runner;
 use crate::services::sandbox::{CommandOutput, Sandbox};
@@ -266,6 +266,7 @@ async fn wake(nano: &Nano, awaited: &AwaitedCommand, outcome: &str) -> laravel::
             outcome: Some(outcome),
         })
         .await?;
+        pull_requests::notice_later(nano, &run, &awaited.command, outcome).await?;
 
         Ok(true)
     })

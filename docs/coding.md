@@ -42,7 +42,8 @@ Through Composio, nanos can use GitHub, but agents can't, and you type the repos
 
 Ask a nano in its own chat, such as “Have the login in the shop fixed, and a pull request opened.” The nano writes the task and ends its turn. The chat shows what the agent works on, and once it's over, the nano tells you how it went. Ask for changes, and the agent goes on in the same session.
 
-- Each session has a copy of the repository and a branch of its own, so several don't get in each other's way. The agent commits there, and only pushes if the task says so.
+- Each session has a copy of the repository and a branch of its own, so several don't get in each other's way. The agent commits there, pushes that branch and opens a pull request. If you don't want one, say so. It never merges or pushes to another branch by itself.
+- The pull request gets [a card in the chat](using.md#pull-requests).
 - **Stop** in the chat ends it too. What it did so far stays.
 - For you, three can work at once, for up to six hours each. A nano can send them off five times, and then waits for a new message from you.
 - A session stays with its agent. After you pick another one for a code workplace, nanos start new sessions there.
