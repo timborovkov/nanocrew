@@ -285,7 +285,9 @@ async fn a_command_runs_once_and_says_how_it_ended() -> Tested {
 
     // The same number again only brings what's known...
     assert_eq!(line.start("one", "echo ran >> times").await?, ended);
-    assert_eq!(line.look("other").await?.state, State::Never);
+    // One it said it doesn't know never starts, also if it was only late...
+    assert_eq!(line.look("late").await?.state, State::Never);
+    assert_eq!(line.start("late", "echo ran >> times").await?.state, State::Never);
 
     // ...also from a program that started again.
     work.abort();

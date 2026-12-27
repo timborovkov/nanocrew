@@ -102,11 +102,11 @@ pub async fn run(settings: Settings) -> Result<Why, Trouble> {
                             let _ = say.send(FromComputer::Report(report));
                         }
                         ToComputer::Look { number } => {
-                            let _ = say.send(FromComputer::Report(commands.look(&number)));
+                            let _ = say.send(FromComputer::Report(commands.answer(&number)));
                         }
                         ToComputer::Stop { number } => {
                             commands.stop(&number, State::Stopped);
-                            let report = commands.look(&number);
+                            let report = commands.answer(&number);
 
                             // One that runs answers once it's over...
                             if report.state != State::Running {
@@ -158,11 +158,7 @@ pub async fn run(settings: Settings) -> Result<Why, Trouble> {
 
 fn begin(commands: &mut Commands, home: &Home, start: &Start) -> Report {
     if home.is_paused() {
-        return Report {
-            number: start.number.clone(),
-            state: State::Paused,
-            output: String::new(),
-        };
+        return commands.refuse(&start.number, State::Paused);
     }
 
     commands.start(start)

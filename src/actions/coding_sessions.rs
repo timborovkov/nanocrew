@@ -642,6 +642,7 @@ pub async fn shown(nano: &Nano, viewer: Person) -> laravel::Result<Vec<Shown>> {
             what: session.what,
             workplace: Some(session.workplace),
             agent: Some(session.agent),
+            computer: None,
         })
         .collect())
 }

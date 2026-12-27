@@ -14,6 +14,7 @@ pub mod lists;
 pub mod mails;
 pub mod meetings;
 pub mod nanos;
+pub mod own_computers;
 pub mod pages;
 pub mod payments;
 pub mod questions;

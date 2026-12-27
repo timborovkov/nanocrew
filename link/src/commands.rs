@@ -67,15 +67,13 @@ impl Commands {
 
     /// Start one, unless its number was here before.
     pub fn start(&mut self, start: &Start) -> Report {
-        let known = self.look(&start.number);
-
-        if known.state != State::Never {
-            return known;
+        if self.journal.knows(&start.number) {
+            return self.look(&start.number);
         }
 
         let folder = match self.folder(start.folder.as_deref()) {
             Ok(folder) => folder,
-            Err(why) => return without_output(&start.number, State::Failed(why)),
+            Err(why) => return self.refuse(&start.number, State::Failed(why)),
         };
 
         if let Err(error) = self.journal.begins(start) {
@@ -106,6 +104,20 @@ impl Commands {
             .find(|report| report.number == number)
             .cloned()
             .unwrap_or_else(|| without_output(number, self.journal.became_of(number)))
+    }
+
+    /// Say what became of one. If it's not here yet, it never will be: what was told once has to stay true.
+    pub fn answer(&mut self, number: &str) -> Report {
+        if self.journal.knows(number) {
+            self.look(number)
+        } else {
+            self.refuse(number, State::Never)
+        }
+    }
+
+    /// Never run this one, also if it comes later.
+    pub fn refuse(&mut self, number: &str, state: State) -> Report {
+        self.settle(without_output(number, state))
     }
 
     /// Have one end. `next` returns it once it has.

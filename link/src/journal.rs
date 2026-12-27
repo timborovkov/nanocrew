@@ -90,6 +90,10 @@ impl Journal {
         })
     }
 
+    pub fn knows(&self, number: &str) -> bool {
+        self.known.contains_key(number)
+    }
+
     /// What became of a command that doesn't run now.
     pub fn became_of(&self, number: &str) -> State {
         match self.known.get(number) {
