@@ -79,6 +79,8 @@ async fn the_page_says_who_is_signed_in(app: Application) -> laravel::Result<()>
     for (said, signed_in) in [
         ("claude\n", json!(["claude"])),
         ("vibe\ncodex\n", json!(["codex", "vibe"])),
+        // What took too long to tell stays as it was...
+        ("codex?\nclaude?\n", json!(["codex"])),
         ("", json!([])),
         ("claude: not found", json!([])),
         ("grok\n", json!(["grok"])),

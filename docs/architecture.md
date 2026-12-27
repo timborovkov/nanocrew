@@ -269,6 +269,7 @@ Coding agents keep their sign-in in a file that every command of the same user c
 - An agent is installed there the first time, into the home folder, and not in our image. Nobody who doesn't want one has to download it.
 - `CodingComputer::agents` has those that said they're signed in when a terminal closed. Asking each time the page opens would keep the computer on.
 - Vibe has no command for that. Asked with no tokens to spend, it stops at that limit without asking a model, and only gets there with a key.
+- A check that takes longer than 30 seconds says nothing, since the computer may only be busy. The page then keeps what it knew, and a turn starts anyway.
 
 A nano never gets a command there. It picks a workplace by its name and writes a task, and `actions::coding_sessions` puts both into a fixed script as arguments. So what it can reach is what the agent does with the task.
 
@@ -276,7 +277,7 @@ A nano never gets a command there. It picks a workplace by its name and writes a
 - The script prints the session's ID and one word for how it went before anything the agent said. Only the first line like that counts, because the rest can be anyone's.
 - Every session has a git worktree and a branch, over one copy of the repository. A lock lets only one of them get or update that copy at a time.
 - Agents do everything without asking, because nobody can answer them. The computer of their own is what holds them. MCP servers and the apps of the account are off, or a nano could reach them through an agent without any of our rules. Vibe has no way to turn off the servers in its own settings, so it only leaves out those of a repository.
-- Codex names its sessions itself. The script keeps that name beside the result, and the rest of Nanocrew only knows ours.
+- Codex names its sessions itself. The script keeps that name beside the result, and the rest of Nanocrew only knows ours. If Codex was stopped before it said one, that session can't go on, or it would start over without the task.
 - OpenCode isn't one of them. It has free models that need no account, and could send someone's code to one they never picked.
 - Claude Code's cloud sessions can't be started from a script yet, only from its own screen. So all work is on this computer.
 

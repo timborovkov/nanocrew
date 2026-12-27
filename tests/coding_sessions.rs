@@ -416,6 +416,12 @@ async fn a_nano_knows_what_a_coding_agent_still_needs(app: Application) -> larav
         "{nothing}"
     );
 
+    workplace(&user, "Shop", false).await?;
+    app.swap(Sandbox::fake());
+    let offline = told(&run).await?;
+    assert!(offline.contains("computers have no internet access here"), "{offline}");
+    assert!(!offline.contains("start_coding"), "{offline}");
+
     let routine = Run {
         trigger: Trigger::Routine,
         ..run

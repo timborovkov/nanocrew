@@ -103,6 +103,8 @@ fn began(session: &CodingSession) -> Value {
 pub enum Coding {
     /// It wouldn't hear how that went.
     NotHere,
+    /// Computers have no internet access here, so no agent could work.
+    Offline,
     /// It has no workplace. Its owner is signed in to these.
     Nowhere(Vec<CodingAgent>),
     In(Vec<CodingWorkplace>),
@@ -117,6 +119,12 @@ impl Coding {
         match self {
             Self::NotHere => "\n\nYou can only hand code to a coding agent, such as Claude Code or Codex, in your own \
                  chat with your owner. If someone asks for one here, say that."
+                .to_owned(),
+            Self::Offline => "\n\nYou could have a coding agent, such as Claude Code or Codex, do work on code, but \
+                 not on this install yet: computers have no internet access here, and agents need it. Whoever runs \
+                 the install has to turn that on first, with SANDBOX_NETWORK. If your owner asks for one, tell them \
+                 right away exactly that, and never that you have no such thing. Then offer to do it yourself \
+                 meanwhile. No command on your computer starts one, so don't look for it there."
                 .to_owned(),
             Self::Nowhere(agents) => {
                 let missing = if agents.is_empty() {

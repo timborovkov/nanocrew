@@ -85,7 +85,16 @@ pub async fn look_at_sign_in(user: &User, sandbox: &Sandbox) -> laravel::Result<
     let said = sandbox.run(&computer.sandbox, &who_is_signed_in()).await?.output;
     let agents: Vec<_> = CodingAgent::ALL
         .into_iter()
-        .filter(|agent| said.lines().any(|line| line.trim() == agent.slug()))
+        .filter(|agent| {
+            said.lines()
+                .find_map(|line| line.trim().strip_prefix(agent.slug()))
+                .is_some_and(|rest| match rest {
+                    "" => true,
+                    // It took too long to tell, so nothing is known to have changed...
+                    "?" => computer.agents.0.contains(agent),
+                    _ => false,
+                })
+        })
         .collect();
 
     if agents != computer.agents.0 {

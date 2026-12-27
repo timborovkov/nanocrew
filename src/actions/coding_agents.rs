@@ -9,7 +9,7 @@ struct Program {
     /// What that needs on the computer.
     needs: &'static str,
     sign_in: &'static str,
-    /// Succeeds if someone is signed in. It must cost nothing.
+    /// Succeeds if someone is signed in, and ends with 124 if that took too long to tell. It must cost nothing.
     is_signed_in: &'static str,
     /// Who commits if git doesn't know its owner.
     email: &'static str,
@@ -25,7 +25,8 @@ const CLAUDE: Program = Program {
     install: "npm install --global --no-fund --no-audit --loglevel=error @anthropic-ai/claude-code",
     needs: "npm",
     sign_in: "claude auth login",
-    is_signed_in: r#"[ "$(claude auth status | jq -r .loggedIn)" = true ]"#,
+    is_signed_in: r#"( said=$(timeout 30 claude auth status); [ $? != 124 ] || exit 124
+        [ "$(printf '%s' "$said" | jq -r .loggedIn)" = true ] )"#,
     email: "noreply@anthropic.com",
     turn: r#"turn() {
     printf '%s' "$task" | claude -p "$@" --output-format json --permission-mode bypassPermissions \
@@ -42,7 +43,7 @@ const CODEX: Program = Program {
     install: "npm install --global --no-fund --no-audit --loglevel=error @openai/codex",
     needs: "npm",
     sign_in: "codex login --device-auth",
-    is_signed_in: "codex login status",
+    is_signed_in: "timeout 30 codex login status",
     email: "noreply@openai.com",
     turn: r#"turn() {
     local thread="$results/$session.thread" id
@@ -50,6 +51,8 @@ const CODEX: Program = Program {
         jq -r 'select(.type == "thread.started").thread_id' "$out" 2>/dev/null | head -n 1 >"$thread"
     fi
     id=$(cat "$thread")
+    # Without one it would start over, and know nothing of the task...
+    [ -n "$id$is_new" ] || { say never_began; exit; }
     printf '%s\n\n%s' "$about" "$task" | codex exec ${id:+resume} --json --ignore-user-config --disable apps \
         --disable plugins --dangerously-bypass-approvals-and-sandbox ${id:+"$id"} - >"$out" 2>"$log"
 }
@@ -66,7 +69,8 @@ const GROK: Program = Program {
     needs: "npm",
     sign_in: "grok login --device-auth",
     // It succeeds either way, and only says it...
-    is_signed_in: "timeout 30 grok models | grep -Eq '^You are (logged in|authenticated|using) '",
+    is_signed_in: r#"( said=$(timeout 30 grok models); [ $? != 124 ] || exit 124
+        printf '%s\n' "$said" | grep -Eq '^You are (logged in|authenticated|using) ' )"#,
     // The one it uses itself...
     email: "grok@localhost",
     turn: r#"turn() {
@@ -89,7 +93,8 @@ const VIBE: Program = Program {
     sign_in: "vibe --setup",
     // It has no command for this. Without a token to spend it asks no model, and only stops at that limit (3) once
     // it has a key...
-    is_signed_in: "{ VIBE_ENABLE_CONNECTORS=false timeout 30 vibe -p hi --output text --max-tokens 0; [ $? = 3 ]; }",
+    is_signed_in: "( VIBE_ENABLE_CONNECTORS=false timeout 30 vibe -p hi --output text --max-tokens 0
+        ended=$?; [ $ended != 124 ] || exit 124; [ $ended = 3 ] )",
     email: "vibe@mistral.ai",
     turn: r#"turn() {
     export VIBE_ENABLE_CONNECTORS=false
@@ -127,17 +132,26 @@ pub fn sign_in(agent: CodingAgent) -> String {
 fi
 {sign_in}
 echo
-if {is_signed_in} >/dev/null 2>&1 </dev/null; then echo 'You are signed in. Close this window to go on.'
-else echo 'You are not signed in yet.'; fi"
+{is_signed_in} >/dev/null 2>&1 </dev/null
+case $? in
+    0) echo 'You are signed in. Close this window to go on.' ;;
+    124) echo 'This computer is too busy to tell whether you are signed in. Open this again in a while.' ;;
+    *) echo 'You are not signed in yet.' ;;
+esac"
     )
 }
 
-/// Prints the slug of each agent that someone is signed in to. One that isn't there says nothing.
+/// Prints the slug of each agent that someone is signed in to, with a `?` if that took too long to tell. One that
+/// isn't there says nothing.
 pub fn who_is_signed_in() -> String {
     let checks = CodingAgent::ALL.map(|agent| {
         let is_signed_in = program(agent).is_signed_in;
 
-        format!("({is_signed_in}) >/dev/null 2>&1 </dev/null && echo {} &", agent.slug())
+        let slug = agent.slug();
+
+        format!(
+            "{{ {is_signed_in} >/dev/null 2>&1 </dev/null; case $? in 0) echo {slug} ;; 124) echo '{slug}?' ;; esac; }} &"
+        )
     });
 
     format!("{}\nwait", checks.join("\n"))

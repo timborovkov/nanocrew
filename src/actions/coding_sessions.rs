@@ -50,7 +50,10 @@ work="/workspace/work/$session"
 results=/workspace/results
 out="$results/$session.out"
 log="$results/$session.log"
-if ! command -v "$agent" >/dev/null || ! is_signed_in >/dev/null 2>&1 </dev/null; then say signed_out; exit; fi
+command -v "$agent" >/dev/null || { say signed_out; exit; }
+is_signed_in >/dev/null 2>&1 </dev/null
+# If that took too long to tell, the agent finds out by itself...
+case $? in 0 | 124) ;; *) say signed_out; exit ;; esac
 mkdir -p "$main" /workspace/work "$results"
 if [ -n "$is_new" ]; then
     (
@@ -107,6 +110,8 @@ enum Ending<'a> {
     NoRepository,
     /// Its folder was deleted.
     Gone,
+    /// The agent was ended before it had the task, so there's nothing to go on with.
+    NeverBegan,
     Unclear,
 }
 
@@ -134,6 +139,7 @@ impl<'a> Ending<'a> {
             "signed_out" => Self::SignedOut,
             "no_repository" => Self::NoRepository,
             "gone" => Self::Gone,
+            "never_began" => Self::NeverBegan,
             _ => Self::Unclear,
         }
     }
@@ -157,6 +163,10 @@ impl<'a> Ending<'a> {
             Self::Gone => "The files of this session are deleted, because nobody worked there for two weeks or its \
                  computer is another one now. Start a new one."
                 .to_owned(),
+            Self::NeverBegan => format!(
+                "{name} was ended before it began in this session, so it knows nothing of the task. Start a new one, \
+                 with the whole task."
+            ),
             Self::Unclear => {
                 format!("{name} was ended before it said how it went. It may have done part of it.")
             }
@@ -180,6 +190,10 @@ pub fn can_wait(run: &Run) -> bool {
 pub async fn for_run(nano: &Nano, run: &Run) -> laravel::Result<Coding> {
     if !can_wait(run) {
         return Ok(Coding::NotHere);
+    }
+
+    if laravel::resolve::<Sandbox>().await?.is_offline() {
+        return Ok(Coding::Offline);
     }
 
     let person = Person::from(run);
@@ -343,7 +357,14 @@ async fn ready_computer(run: &Run, agent: CodingAgent) -> laravel::Result<Coding
 
     let computer = match coding::state(&user, &sandbox).await? {
         State::Ready => coding::computer_of(&user).await?,
-        State::Offline | State::None => None,
+        State::None => None,
+        State::Offline => {
+            return Err(laravel::abort_with(
+                409,
+                "Computers have no internet access here, so no coding agent can work. Whoever runs this install can \
+                 turn it on. Tell your owner.",
+            ));
+        }
     };
 
     computer
@@ -820,11 +841,15 @@ pub async fn told(run: &Run) -> laravel::Result<Option<String>> {
 /// What the model got with a message, without how a session went. That's only for the person it was for, so
 /// nobody else's model gets to read it.
 pub fn without(told: &str) -> Cow<'_, str> {
-    let found = CodingAgent::ALL.into_iter().find_map(|agent| {
-        let (before, _) = told.split_once(&opening(agent))?;
+    // What an agent said can hold the opening of another one, so only the first counts...
+    let found = CodingAgent::ALL
+        .into_iter()
+        .filter_map(|agent| {
+            let (before, _) = told.split_once(&opening(agent))?;
 
-        Some((before, agent.name()))
-    });
+            Some((before, agent.name()))
+        })
+        .min_by_key(|(before, _)| before.len());
 
     match found {
         Some((before, name)) => format!("{before}{name} is over with something you sent it off for.").into(),
@@ -881,12 +906,27 @@ mod tests {
             ("ID signed_out\n", Ending::SignedOut),
             ("fatal: no\nID no_repository", Ending::NoRepository),
             ("ID gone\n", Ending::Gone),
+            ("ID never_began\n", Ending::NeverBegan),
             ("ID", Ending::Unclear),
             ("Killed", Ending::Unclear),
         ] {
             let output = output.replace("ID", SESSION);
             let words = |ending: &Ending<'_>| ending.told(CodingAgent::Codex).replace(SESSION, "ID");
             assert_eq!(words(&Ending::read(&output, SESSION)), words(&ending), "{output}");
+        }
+    }
+
+    #[test]
+    fn nothing_an_agent_quotes_brings_back_what_it_said() {
+        for agent in CodingAgent::ALL {
+            for quoted in CodingAgent::ALL {
+                let told = format!("Hi. {}7 (x). The secret plan. {}8", opening(agent), opening(quoted));
+
+                assert_eq!(
+                    without(&told),
+                    format!("Hi. {} is over with something you sent it off for.", agent.name())
+                );
+            }
         }
     }
 
@@ -1016,8 +1056,15 @@ git checkout -q main; git config --global url./tmp/origin.insteadOf https://gith
             Ending::read(&more, four),
             Ending::Done("more | resume | its-own - | codex/dddddddd")
         );
-        let broke = codex(four, "", "break").await?;
-        assert_eq!(Ending::read(&broke, four), Ending::Failed("no more usage"));
+        sandbox
+            .run(
+                &name,
+                "cd /workspace/results && rm dddddddd-4.thread && : >dddddddd-4.out",
+            )
+            .await?;
+        assert_eq!(Ending::read(&codex(four, "", "x").await?, four), Ending::NeverBegan);
+        let broke = codex("ffffffff-6", "new", "break").await?;
+        assert_eq!(Ending::read(&broke, "ffffffff-6"), Ending::Failed("no more usage"));
 
         let grok = run_agent(CodingAgent::Grok, ["mara/shop", "", five, "new", "x"]).await?;
         assert_eq!(Ending::read(&grok, five), Ending::SignedOut);
@@ -1027,6 +1074,15 @@ git checkout -q main; git config --global url./tmp/origin.insteadOf https://gith
         let mut signed_in: Vec<_> = signed_in.output.lines().collect();
         signed_in.sort_unstable();
         assert_eq!(signed_in, ["claude", "codex", "vibe"]);
+
+        // One that's too slow to say so isn't signed out...
+        sandbox
+            .run(&name, "sed -i 's/then exit 3;/then exit 124;/' ~/.local/bin/vibe")
+            .await?;
+        let slow = sandbox.run(&name, &coding_agents::who_is_signed_in()).await?;
+        assert!(slow.output.lines().any(|line| line == "vibe?"), "{}", slow.output);
+        let vibe = run_agent(CodingAgent::Vibe, ["mara/shop", "", five, "", "more"]).await?;
+        assert_eq!(Ending::read(&vibe, five), Ending::Done("more | --resume"));
         sandbox.destroy(&name).await?;
         assert_eq!(left.output, "aaaaaaaa-1\ncccccccc-3\n");
 
