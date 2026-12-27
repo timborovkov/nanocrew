@@ -1,5 +1,5 @@
 import { Link, router, usePage } from '@inertiajs/react';
-import { LogOutIcon, SettingsIcon } from 'lucide-react';
+import { LayoutGridIcon, LogOutIcon, SettingsIcon } from 'lucide-react';
 
 import { dockItem } from '@/components/dock-variants';
 import {
@@ -15,7 +15,7 @@ import type { SharedProps } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { forgetVoiceChat } from '@/lib/voice-chat';
 
-/** Who is logged in, with their settings and the way out. */
+/** Who is logged in, with their apps, their settings and the way out. */
 export default function AccountMenu() {
     const userName = usePage<SharedProps>().props.userName ?? '';
     // One letter, also when it takes more than one code unit...
@@ -39,6 +39,10 @@ export default function AccountMenu() {
                 <p className="truncate px-2 py-1.5 text-body-sm text-muted-foreground">
                     {userName}
                 </p>
+                <DropdownMenuItem render={<Link href="/settings/connections" />}>
+                    <LayoutGridIcon />
+                    Apps
+                </DropdownMenuItem>
                 <DropdownMenuItem render={<Link href="/settings" />}>
                     <SettingsIcon />
                     Settings

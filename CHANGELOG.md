@@ -8,6 +8,8 @@ New:
 
 Changed:
 
+- Apps moved from the row below your chats into the Account menu, above Settings.
+
 Fixed:
 
 Security:
