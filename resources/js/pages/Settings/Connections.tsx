@@ -43,7 +43,7 @@ export default function Connections(props: Props) {
     const [atComposio, setAtComposio] = useState(() => askedOfComposio(apps, url));
     // Kept, because the page reads its props again soon after it opens, and these are gone then...
     const [{ problem, nano_ids: picked }] = useState(flash);
-    const access = firstChoice(nanos, url, picked);
+    const access = firstChoice(nanos, picked);
     const sameThere = composio.on ? managedOf(adding?.app) : undefined;
 
     function close() {

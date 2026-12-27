@@ -1,10 +1,9 @@
-import { Link, usePage } from '@inertiajs/react';
+import { Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import PublicList from '@/components/connections/PublicList';
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
-import { newApi } from '@/lib/apis';
 import { CUSTOM } from '@/lib/connections';
 import type { Found, Preset } from '@/lib/connections';
 
@@ -19,8 +18,6 @@ interface Props {
 
 /** How to connect what isn't in our list, each way with what it's for. */
 export default function OtherWays({ search, found, onPick, onComposio }: Props) {
-    const { url } = usePage();
-
     return (
         <section aria-labelledby="other-ways" className="mt-10">
             <h2 id="other-ways" className="mb-1 text-heading3 font-medium">
@@ -60,7 +57,10 @@ export default function OtherWays({ search, found, onPick, onComposio }: Props) 
                     title="Add an API"
                     about="If the service has no MCP server, but an OpenAPI description."
                     action={
-                        <Link href={newApi(url)} className={buttonVariants({ variant: 'outline' })}>
+                        <Link
+                            href="/settings/connections/apis/new"
+                            className={buttonVariants({ variant: 'outline' })}
+                        >
                             Add an API
                         </Link>
                     }

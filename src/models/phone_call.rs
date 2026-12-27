@@ -8,12 +8,39 @@ use serde::{Deserialize, Serialize};
 use super::User;
 use crate::services::calls::talk::Line;
 
+/// The phone company that calls and text messages go through.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Carrier {
+    #[default]
+    Twilio,
+    Telnyx,
+    /// 46elks, which can't begin with a number here.
+    Elks,
+}
+
+impl Carrier {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Twilio => "Twilio",
+            Self::Telnyx => "Telnyx",
+            Self::Elks => "46elks",
+        }
+    }
+}
+
 /// How nanos make phone calls on this install. There's at most one, and none means that it's off.
 #[model]
 pub struct CallSetting {
     pub id: u64,
-    /// The account at Twilio.
+    #[default]
+    pub carrier: Carrier,
+    /// The account there.
     pub account: String,
+    /// What takes our calls there. See `services::calls::Prepared`.
+    pub application: Option<String>,
+    /// What Telnyx signs with has this other half. It isn't secret.
+    pub public_key: Option<String>,
     #[serde(skip)]
     pub encrypted_token: String,
     /// The number that calls come from.
@@ -62,9 +89,11 @@ pub struct PhoneCall {
     pub user_id: Option<u64>,
     /// The run in which the nano heard what came of it.
     pub run_id: Option<u64>,
-    /// The account at Twilio, as the setting was then.
+    /// The phone company and the account there, as the setting was then.
+    #[default]
+    pub carrier: Carrier,
     pub account: String,
-    /// What Twilio calls it. None if it hasn't answered yet.
+    /// What they call it there. None if they haven't answered yet.
     pub sid: Option<String>,
     /// Whoever opens the line has to know the token. It's good for one time.
     #[serde(skip)]

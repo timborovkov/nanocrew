@@ -8,9 +8,9 @@ use tokio::sync::oneshot;
 
 use super::screens::{LOST, close, is_from_here, limited};
 use super::terminals::relay;
-use crate::actions::coding;
 use crate::actions::devices::{self, Login};
-use crate::models::User;
+use crate::actions::{coding, coding_agents};
+use crate::models::{CodingAgent, User};
 use crate::services::sandbox::{Sandbox, Size};
 
 #[laravel::query]
@@ -19,8 +19,8 @@ pub struct Opening {
     pub columns: u16,
     #[default = 24]
     pub rows: u16,
-    /// Have Claude Code sign them in, instead of a shell.
-    pub sign_in: bool,
+    /// Have this agent sign them in, instead of a shell.
+    pub sign_in: Option<CodingAgent>,
 }
 
 /// Connect a page to a terminal on the caller's own coding computer. The first one makes it.
@@ -83,11 +83,11 @@ pub async fn attend(
         return Err(laravel::abort_with(422, "Coding agents need a newer computer image."));
     }
 
-    let command = opening.sign_in.then_some(coding::SIGN_IN);
+    let command = opening.sign_in.map(coding_agents::sign_in);
     let size = Size::new(opening.columns, opening.rows);
 
     let used = async {
-        let terminal = sandbox.terminal(&computer.sandbox, command, size).await?;
+        let terminal = sandbox.terminal(&computer.sandbox, command.as_deref(), size).await?;
 
         relay(socket, sandbox, &computer.sandbox, terminal).await
     };

@@ -22,7 +22,16 @@ export interface Phone {
 }
 
 /** Lets someone call their nano, on the number of whoever installed Nanocrew. */
-export default function CallNano({ number, phone }: { number: string; phone: Phone | null }) {
+export default function CallNano({
+    number,
+    company,
+    phone,
+}: {
+    number: string;
+    /** The phone company that carries it. */
+    company: string | null;
+    phone: Phone | null;
+}) {
     const [code, setCode] = useState<string>();
     const [isChanging, setIsChanging] = useState(false);
 
@@ -52,9 +61,9 @@ export default function CallNano({ number, phone }: { number: string; phone: Pho
                 />
             )}
             <p className="text-body-sm text-muted-foreground">
-                The sound of both of you goes through Twilio, OpenRouter and the company that runs
-                the voice. You pay OpenRouter by the minute. Whatever your nano does because of a
-                call is always checked, because phone lines aren’t safe.
+                The sound of both of you goes through {company ?? 'a phone company'}, OpenRouter and
+                the company that runs the voice. You pay OpenRouter by the minute. Whatever your
+                nano does because of a call is always checked, because phone lines aren’t safe.
             </p>
         </Setting>
     );

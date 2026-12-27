@@ -40,3 +40,18 @@ test('Back hands control back, and Escape is left to the screen', () => {
     });
     expect(change).toHaveBeenCalledTimes(1);
 });
+
+test('Escape closes a screen that is only watched', () => {
+    const change = mock();
+    const dialog = ControlDialog({
+        open: true,
+        onChange: change,
+        closesOnEscape: true,
+        children: null,
+    });
+
+    (dialog.props as { onOpenChange: (open: boolean, why: object) => void }).onOpenChange(false, {
+        reason: 'escape-key',
+    });
+    expect(change.mock.calls).toEqual([[false]]);
+});

@@ -2,10 +2,10 @@ import { useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
-import { SecretField } from '@/components/connections/SecretFields';
+import CarrierFields from '@/components/CarrierFields';
 import SetupButtons from '@/components/messaging/SetupButtons';
-import TextField from '@/components/messaging/TextField';
 import type { ChatApp } from '@/components/messaging/types';
+import type { CarrierAccount } from '@/lib/carriers';
 import { ifOffline } from '@/lib/saves';
 
 const URL = '/settings/messaging/apps/sms';
@@ -13,9 +13,11 @@ const URL = '/settings/messaging/apps/sms';
 /** Only for whoever installed Nanocrew. */
 export default function SmsSetup({ app }: { app: ChatApp | null }) {
     const [offline, setOffline] = useState<string>();
-    const { data, setData, put, processing, errors, reset } = useForm({
-        account_sid: '',
-        auth_token: '',
+    const { data, setData, put, processing, errors, reset } = useForm<CarrierAccount>({
+        carrier: app?.carrier ?? 'twilio',
+        account: '',
+        token: '',
+        public_key: '',
         number: app?.number ?? '',
     });
 
@@ -25,25 +27,15 @@ export default function SmsSetup({ app }: { app: ChatApp | null }) {
         put(URL, {
             preserveScroll: true,
             ...ifOffline(setOffline),
-            onSuccess: () => reset('account_sid', 'auth_token'),
+            onSuccess: () => reset('account', 'token', 'public_key'),
         });
     }
 
     return (
         <>
             <p className="mb-4 text-body text-muted-foreground">
-                Everyone on this install shares one number at{' '}
-                <a
-                    href="https://console.twilio.com"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="font-medium text-link hover:underline"
-                >
-                    Twilio
-                </a>
-                , which charges for each message. Get one there that has SMS in your country. This
-                server asks for new messages itself, so it needs no public address. Only you see
-                this part.
+                Everyone on this install shares one number, and its phone company charges for each
+                message. Get one that has SMS in your country. Only you see this part.
             </p>
             {app && (
                 <p className="mb-4 text-body wrap-anywhere">
@@ -56,28 +48,13 @@ export default function SmsSetup({ app }: { app: ChatApp | null }) {
                 </p>
             )}
             <form autoComplete="off" onSubmit={save} className="space-y-4">
-                <TextField
-                    label="Account SID"
-                    hint="It starts with AC."
-                    value={data.account_sid}
-                    error={errors.account_sid}
-                    onChange={(sid) => setData('account_sid', sid)}
-                />
-                <SecretField
-                    label="Auth token"
-                    saved={app !== null}
-                    hint="Right below the SID at Twilio. You can’t see it again here."
-                    value={data.auth_token}
-                    error={errors.auth_token}
-                    onChange={(token) => setData('auth_token', token)}
-                />
-                <TextField
-                    label="Phone number"
-                    hint="With a plus and its country, such as +4915112345678."
-                    type="tel"
-                    value={data.number}
-                    error={errors.number ?? offline}
-                    onChange={(number) => setData('number', number)}
+                <CarrierFields
+                    values={data}
+                    errors={{ ...errors, number: errors.number ?? offline }}
+                    use="texts"
+                    saved={app !== null && data.carrier === app.carrier}
+                    needsToken
+                    onChange={(changed) => setData({ ...data, ...changed })}
                 />
                 <SetupButtons
                     url={URL}
@@ -87,7 +64,7 @@ export default function SmsSetup({ app }: { app: ChatApp | null }) {
                     onProblem={setOffline}
                 >
                     Nobody on this install can text their nanos any more. The number stays in your
-                    Twilio account, which goes on charging for it.
+                    account there, which goes on charging for it.
                 </SetupButtons>
             </form>
         </>

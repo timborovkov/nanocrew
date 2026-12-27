@@ -113,7 +113,11 @@ pub async fn describe(run: &Run, nano: &Nano, asked: &[Question]) -> laravel::Re
                 .map(|branch| format!(", from {branch}"))
                 .unwrap_or_default();
             parts.push(words("\n"));
-            parts.push(Part::Block(reveal(&format!("{}{session}{branch}", place.repository))));
+            parts.push(Part::Block(reveal(&format!(
+                "{}, in {}{session}{branch}",
+                place.agent.name(),
+                place.repository
+            ))));
         }
 
         if let Some(entry) = &question.entry {
@@ -281,9 +285,17 @@ pub fn name(question: &Question) -> String {
         "upload_file" => "Upload files to a web page",
         "list_logins" => "Look at your saved logins",
         "sign_in" => "Sign in with a login you saved",
-        "start_coding" => "Have Claude Code do this",
-        "continue_coding" => "Have Claude Code go on",
-        "stop_coding" => "Stop Claude Code",
+        "start_coding" => "Have a coding agent do this",
+        "continue_coding" => "Have a coding agent go on",
+        "stop_coding" => "Stop a coding agent",
+        "list_code_workplaces" => "Look at your code workplaces",
+        "find_repositories" => "Look up your repositories on GitHub",
+        // What it's like if the inputs say nothing else...
+        "add_code_workplace" => {
+            "Add a code workplace, for all your nanos and asking you before each task unless it says otherwise"
+        }
+        "change_code_workplace" => "Change a code workplace",
+        "delete_code_workplace" => "Delete a code workplace",
         "request_login" => "Wants a login from you, for its browser",
         "press_keys" => "Type or press keys on a web page",
         "use_desktop" => "Use its desktop",

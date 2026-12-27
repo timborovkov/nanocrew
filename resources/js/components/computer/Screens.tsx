@@ -1,8 +1,11 @@
 import { AppWindowIcon, GlobeIcon } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 
+import EnlargeButton from '@/components/computer/EnlargeButton';
 import LiveScreen from '@/components/computer/LiveScreen';
+import ScreenFrame from '@/components/computer/ScreenFrame';
+import { ControlDialog } from '@/components/computer/TakeControl';
 import Screenshot from '@/components/Screenshot';
 import { Button } from '@/components/ui/button';
 import type { ScreenKind } from '@/lib/screen';
@@ -13,19 +16,49 @@ interface Props {
     computer: Computer;
 }
 
-/**
- * A computer's screen: the one the nano used last, its browser or its desktop, or the one someone asks for. They're two screens
- * underneath, so that what runs on the desktop never sees what someone types in the browser.
- */
+/** A computer's screen, small in its panel or over the whole window. */
 export default function Screens({ nano, computer }: Props) {
     const [wanted, choose] = useWanted(computer);
     // Taking control can start a newer computer, which must not close what it was taken with...
     const [using, setUsing] = useState(false);
+    const [large, setLarge] = useState(false);
+    const enlarge = useRef<HTMLButtonElement>(null);
+    const shared = { nano, computer, wanted, choose, using, onUse: setUsing };
+
+    return (
+        <>
+            {large ? (
+                // Only one of them is connected, and nothing below moves meanwhile...
+                <div className="aspect-8/5 rounded-xl border bg-muted" />
+            ) : (
+                <CurrentScreen
+                    {...shared}
+                    enlarge={<EnlargeButton ref={enlarge} onClick={() => setLarge(true)} />}
+                />
+            )}
+            <ControlDialog open={large} onChange={setLarge} closesOnEscape finalFocus={enlarge}>
+                <CurrentScreen {...shared} onShrink={() => setLarge(false)} />
+            </ControlDialog>
+        </>
+    );
+}
+
+interface CurrentScreenProps extends Omit<ScreenProps, 'children'> {
+    wanted: ScreenKind;
+    choose: (kind: ScreenKind) => void;
+}
+
+/**
+ * The screen the nano used last, its browser or its desktop, or the one someone asks for. They're two screens
+ * underneath, so that what runs on the desktop never sees what someone types in the browser.
+ */
+function CurrentScreen({ wanted, choose, ...props }: CurrentScreenProps) {
+    const { nano, computer, using, onShrink } = props;
     const switched = useRef(false);
 
     if (!using && computer.used_by) {
         return (
-            <Notice>
+            <Notice label={`${nano.name}’s computer`} onShrink={onShrink}>
                 <p className="max-w-full wrap-anywhere">
                     {computer.used_by} is using the computer.
                 </p>
@@ -35,9 +68,9 @@ export default function Screens({ nano, computer }: Props) {
     }
 
     const hasDesktop = computer.desktop !== 'missing';
-    const isLive = using || (computer.state === 'on' && computer.browser === 'ready');
+    const hasPicture = using || hasLiveBrowser(computer) || computer.screenshot;
 
-    if (!hasDesktop && !isLive && !computer.screenshot) {
+    if (!hasDesktop && !hasPicture && !onShrink) {
         return null;
     }
 
@@ -45,9 +78,9 @@ export default function Screens({ nano, computer }: Props) {
     const Shown = kind === 'desktop' ? DesktopScreen : BrowserScreen;
 
     return (
-        <Shown nano={nano} computer={computer} using={using} onUse={setUsing}>
+        <Shown {...props}>
             {hasDesktop && (
-                <Button
+                <SwitchButton
                     ref={(button) => {
                         // It's another button on the other screen, and the focus goes along...
                         if (button && switched.current) {
@@ -55,19 +88,35 @@ export default function Screens({ nano, computer }: Props) {
                             button.focus();
                         }
                     }}
-                    variant="ghost"
-                    aria-label={kind === 'desktop' ? 'Show browser' : 'Show desktop'}
-                    onClick={() => {
+                    to={kind === 'desktop' ? 'browser' : 'desktop'}
+                    onSwitch={(to) => {
                         switched.current = true;
-                        choose(kind === 'desktop' ? 'browser' : 'desktop');
+                        choose(to);
                     }}
-                >
-                    {kind === 'desktop' ? <GlobeIcon /> : <AppWindowIcon />}
-                    {kind === 'desktop' ? 'Browser' : 'Desktop'}
-                </Button>
+                />
             )}
         </Shown>
     );
+}
+
+interface SwitchButtonProps {
+    ref: Ref<HTMLButtonElement>;
+    to: ScreenKind;
+    onSwitch: (to: ScreenKind) => void;
+}
+
+/** The way to the other screen. */
+function SwitchButton({ ref, to, onSwitch }: SwitchButtonProps) {
+    return (
+        <Button ref={ref} variant="ghost" aria-label={`Show ${to}`} onClick={() => onSwitch(to)}>
+            {to === 'browser' ? <GlobeIcon /> : <AppWindowIcon />}
+            {to === 'browser' ? 'Browser' : 'Desktop'}
+        </Button>
+    );
+}
+
+function hasLiveBrowser(computer: Computer) {
+    return computer.state === 'on' && computer.browser === 'ready';
 }
 
 /** The screen the nano used last, unless someone chose one. That counts until the nano goes on with the other. */
@@ -84,15 +133,30 @@ function useWanted(computer: Computer): [ScreenKind, (kind: ScreenKind) => void]
 interface ScreenProps extends Props {
     using: boolean;
     onUse: (using: boolean) => void;
+    /** What makes it larger. */
+    enlarge?: ReactNode;
+    /** Makes it small again, if it fills the window. */
+    onShrink?: () => void;
     /** The way to the other screen. */
     children: ReactNode;
 }
 
 /** The browser while the computer is on, and otherwise the last screenshot of it. */
-function BrowserScreen({ nano, computer, using, onUse, children }: ScreenProps) {
-    if (using || (computer.state === 'on' && computer.browser === 'ready')) {
+function BrowserScreen(props: ScreenProps) {
+    const { nano, computer, using, onUse, enlarge, onShrink, children } = props;
+    const label = `${nano.name}’s browser`;
+
+    if (using || hasLiveBrowser(computer)) {
         return (
-            <LiveScreen nano={nano} screen="browser" on using={using} onUse={onUse}>
+            <LiveScreen
+                nano={nano}
+                screen="browser"
+                on
+                using={using}
+                onUse={onUse}
+                enlarge={enlarge}
+                onShrink={onShrink}
+            >
                 {children}
             </LiveScreen>
         );
@@ -100,17 +164,20 @@ function BrowserScreen({ nano, computer, using, onUse, children }: ScreenProps) 
 
     if (computer.screenshot) {
         return (
-            <figure className="overflow-hidden rounded-xl border bg-muted">
+            <ScreenFrame
+                label={label}
+                about={computer.screenshot.address}
+                actions={children}
+                onShrink={onShrink}
+            >
                 <Screenshot
                     key={computer.screenshot.id}
                     nanoId={nano.id}
                     id={computer.screenshot.id}
+                    className={onShrink && 'absolute inset-0 aspect-auto size-full'}
                 />
-                <figcaption className="flex items-center gap-2 border-t bg-card px-3 py-2 text-label text-muted-foreground">
-                    <span className="min-w-0 flex-1 truncate">{computer.screenshot.address}</span>
-                    {children}
-                </figcaption>
-            </figure>
+                {enlarge}
+            </ScreenFrame>
         );
     }
 
@@ -119,7 +186,7 @@ function BrowserScreen({ nano, computer, using, onUse, children }: ScreenProps) 
         computer.browser === 'offline' && (computer.state === 'on' || computer.state === 'off');
 
     return (
-        <Notice action={children}>
+        <Notice label={label} action={children} onShrink={onShrink}>
             {isOffline ? (
                 <p>The browser needs internet access, which this computer doesn’t have.</p>
             ) : (
@@ -129,10 +196,12 @@ function BrowserScreen({ nano, computer, using, onUse, children }: ScreenProps) 
     );
 }
 
-function DesktopScreen({ nano, computer, using, onUse, children }: ScreenProps) {
+function DesktopScreen(props: ScreenProps) {
+    const { nano, computer, using, onUse, enlarge, onShrink, children } = props;
+
     if (!using && computer.desktop === 'small') {
         return (
-            <Notice action={children}>
+            <Notice label={`${nano.name}’s desktop`} action={children} onShrink={onShrink}>
                 <p>The desktop needs a computer with at least 1.5 GB of memory.</p>
                 <p>Whoever runs this install can set that with SANDBOX_MEMORY.</p>
             </Notice>
@@ -147,18 +216,37 @@ function DesktopScreen({ nano, computer, using, onUse, children }: ScreenProps) 
             on={computer.state === 'on' || computer.state === 'unavailable'}
             using={using}
             onUse={onUse}
+            enlarge={enlarge}
+            onShrink={onShrink}
         >
             {children}
         </LiveScreen>
     );
 }
 
-function Notice({ action, children }: { action?: ReactNode; children: ReactNode }) {
+interface NoticeProps extends Pick<ScreenProps, 'onShrink' | 'children'> {
+    label: string;
+    action?: ReactNode;
+}
+
+function Notice({ label, action, onShrink, children }: NoticeProps) {
+    const text = (
+        <div role="status" className="max-w-full">
+            {children}
+        </div>
+    );
+
+    if (onShrink) {
+        return (
+            <ScreenFrame label={label} actions={action} onShrink={onShrink}>
+                <div className="p-4 text-center text-body-sm text-muted-foreground">{text}</div>
+            </ScreenFrame>
+        );
+    }
+
     return (
         <div className="flex aspect-8/5 flex-col items-center justify-center gap-2 rounded-xl border bg-muted p-4 text-center text-body-sm text-muted-foreground">
-            <div role="status" className="max-w-full">
-                {children}
-            </div>
+            {text}
             {action}
         </div>
     );

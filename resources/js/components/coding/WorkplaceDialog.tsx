@@ -3,6 +3,8 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 
 import NanoChoice from '@/components/connections/NanoChoice';
+import RepositoryPicker from '@/components/coding/RepositoryPicker';
+import Choice from '@/components/Choice';
 import Field from '@/components/Field';
 import Problem from '@/components/Problem';
 import SwitchField from '@/components/SwitchField';
@@ -17,41 +19,53 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import type { Workplace } from '@/lib/coding';
+import { AGENTS, AGENT_KEYS } from '@/lib/coding';
+import type { CodingAgent, Workplace } from '@/lib/coding';
 import { ifOffline } from '@/lib/saves';
 
+const CHOICES = AGENT_KEYS.map((value) => ({ value, label: AGENTS[value].name }));
+
 interface Props {
+    /** Who can work already. */
+    signedIn: CodingAgent[];
     /** Nothing for a new one. */
     workplace?: Workplace;
     onClose: () => void;
 }
 
-/** Adds a workplace, or changes one. */
-export default function WorkplaceDialog({ workplace, onClose }: Props) {
+/** Adds a code workplace, or changes one. */
+export default function WorkplaceDialog({ signedIn, workplace, onClose }: Props) {
     return (
         <Dialog open onOpenChange={(open) => !open && onClose()}>
             <DialogContent size="md">
                 <DialogHeader>
-                    <DialogTitle>{workplace ? 'Change workplace' : 'New workplace'}</DialogTitle>
+                    <DialogTitle>
+                        {workplace ? 'Change code workplace' : 'New code workplace'}
+                    </DialogTitle>
                     <DialogDescription>
-                        Claude Code gets a copy of the repository for each task, with a branch of
-                        its own.
+                        The coding agent gets a copy of the repository for each task, with a branch
+                        of its own.
                     </DialogDescription>
                 </DialogHeader>
-                <WorkplaceForm workplace={workplace} onSaved={onClose} />
+                <WorkplaceForm signedIn={signedIn} workplace={workplace} onSaved={onClose} />
             </DialogContent>
         </Dialog>
     );
 }
 
-function WorkplaceForm({ workplace, onSaved }: { workplace?: Workplace; onSaved: () => void }) {
+interface FormProps extends Omit<Props, 'onClose'> {
+    onSaved: () => void;
+}
+
+function WorkplaceForm({ signedIn, workplace, onSaved }: FormProps) {
     const [offline, setOffline] = useState<string>();
     const { data, setData, post, put, processing, errors } = useForm({
         name: workplace?.name ?? '',
+        agent: workplace?.agent ?? signedIn[0] ?? 'claude',
         repository: workplace?.repository ?? '',
         branch: workplace?.branch ?? '',
         note: workplace?.note ?? '',
-        all_nanos: workplace?.all_nanos ?? false,
+        all_nanos: workplace?.all_nanos ?? true,
         nano_ids: workplace?.nano_ids ?? [],
         asks: workplace?.asks ?? true,
     });
@@ -84,21 +98,29 @@ function WorkplaceForm({ workplace, onSaved }: { workplace?: Workplace; onSaved:
                     />
                 )}
             </Field>
-            <Field label="Repository on GitHub" error={errors.repository}>
+            <Field
+                label="Who works there"
+                hint={
+                    signedIn.includes(data.agent)
+                        ? undefined
+                        : 'Can’t work yet, because you aren’t signed in to it.'
+                }
+                error={errors.agent}
+            >
                 {(control) => (
-                    <Input
+                    <Choice
                         {...control}
-                        value={data.repository}
-                        autoComplete="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        placeholder="mara/shop"
-                        maxLength={300}
-                        required
-                        onChange={(event) => setData('repository', event.target.value)}
+                        value={data.agent}
+                        options={CHOICES}
+                        onChange={(agent) => setData('agent', agent)}
                     />
                 )}
             </Field>
+            <RepositoryPicker
+                value={data.repository}
+                error={errors.repository}
+                onChange={(repository) => setData('repository', repository)}
+            />
             <Field
                 label="Branch to start from (optional)"
                 hint="Leave it empty for the repository’s default."
@@ -139,7 +161,7 @@ function WorkplaceForm({ workplace, onSaved }: { workplace?: Workplace; onSaved:
             </fieldset>
             <SwitchField
                 label="Ask me each time"
-                hint="You see each task and say yes before Claude Code starts, in every mode."
+                hint="You see each task and say yes before the agent starts, in every mode."
                 checked={data.asks}
                 onChange={(asks) => setData('asks', asks)}
             />

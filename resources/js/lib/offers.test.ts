@@ -45,10 +45,8 @@ test('offeredApp only goes by what the tool answered', () => {
 test('an offer leads to the form for that app, until it is connected', () => {
     const service = { id: 3, slug: 'x', name: 'X', needs_sign_in: false, to_review: {} };
 
-    expect(connectAddress('gcal', 'add', 7)).toBe('/settings/connections?add=gcal&nano=7');
-    expect(connectAddress('sentry', 'composio', 7)).toBe(
-        '/settings/connections?composio=sentry&nano=7',
-    );
+    expect(connectAddress('gcal', 'add')).toBe('/settings/connections?add=gcal');
+    expect(connectAddress('sentry', 'composio')).toBe('/settings/connections?composio=sentry');
     expect(connectionTo(offer, [{ ...service, app: null }])).toBeUndefined();
     expect(connectionTo(offer, [{ ...service, app: 'gcal' }])?.id).toBe(3);
 });

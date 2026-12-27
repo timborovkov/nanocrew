@@ -135,7 +135,7 @@ Meta calls this server for WhatsApp, and signs what it sends with the app's secr
 
 Microsoft calls this server for Teams, with a token that it signs for this one bot. The key has to be one for Teams, because others vouch for less. A chat is known by its whole address, and the bot's token only goes to Teams' own hosts. People are known by their ID in the company, and nobody from another company gets in.
 
-For SMS, the server asks Twilio for new messages, because Twilio only calls once and doesn't bring back what was missed. What comes in is treated like a mail: it's from outside, and what it leads to is always checked.
+For SMS, the server asks Twilio or 46elks for new messages, because Twilio only calls once and doesn't bring back what was missed. Telnyx has no list to ask for, so it calls this server at `/api/telnyx`, and signs that. What comes in is treated like a mail: it's from outside, and what it leads to is always checked.
 
 Anyone can write a mail in someone else's name, so only its signature (DKIM) counts. Most providers sign who wrote it, to whom, about what and the text, but not how it's laid out, and they let spaces change. Someone who passes a mail on could use that to have it read in another way. So a mail only counts if every way to read it says the same. It can also come back days later with fewer lines or signatures, which is why everything that was proven of it is remembered until it's too old. One case stays open: if a copy without the line that says a program wrote it comes before the original, it looks like a person's.
 
@@ -151,15 +151,23 @@ When a meeting is over, what was said becomes a file and a run of its own (`Trig
 
 ## Phone calls
 
-Twilio rings the number, and once someone answers it opens a WebSocket to `/api/calls/line`. Anyone can open one there, so Twilio's has to name a call that's ringing, with a token that's good for one time. `services::calls::talk` then carries the sound between that line and a voice model at OpenRouter. It's one loop without a database, so it's tested with both sides made up.
+A phone company (`Carrier`) rings the number, and once someone answers it opens a WebSocket to `/api/calls/line`. Anyone can open one there, so theirs has to name a call that's ringing, with a token that's good for one time. `services::calls::talk` then carries the sound between that line and a voice model at OpenRouter. It's one loop without a database, so it's tested with both sides made up.
 
-What the model said counts once Twilio says that it was played. Until then someone may have spoken over it, and the text says so. On hold nothing is played at all.
+What the model said counts once it was played. Until then someone may have spoken over it, and the text says so. On hold nothing is played at all.
 
-A `PhoneCall` is saved before Twilio is asked. `LiveCalls` knows which ones this server is on, to pass on what their owner writes. `phone_calls::follow` looks after the others every five seconds: those that nobody answered, and those that a restart cut off. Like a meeting, a call that's over becomes a run of its own (`Trigger::Call`) with a file, which is kept in the same way, and counts as from outside.
+A `PhoneCall` is saved before the phone company is asked. `LiveCalls` knows which ones this server is on, to pass on what their owner writes. `phone_calls::follow` looks after the others every five seconds: those that nobody answered, and those that a restart cut off. Like a meeting, a call that's over becomes a run of its own (`Trigger::Call`) with a file, which is kept in the same way, and counts as from outside.
 
 `place_call` and `answer_mail` have `Reach::SpeaksFor`, so its owner answers for each call and each mail, in every approval mode.
 
-When someone calls the number, Twilio asks `/api/calls/incoming` what to do, and signs that. `actions::incoming_calls` asks for a code, and then has Twilio open the same line, with a token that this server keeps in memory. `services::calls::incoming::patch` makes the phone look like a page to `services::voice::live`, so a call is an ordinary talk. What it leads to counts as from outside.
+When someone calls the number, the phone company asks `/api/calls/incoming` what to do, and shows that it's really them. `actions::incoming_calls` asks for a code, and then has the same line opened, with a token that this server keeps in memory. `services::calls::incoming::patch` makes the phone look like a page to `services::voice::live`, so a call is an ordinary talk. What it leads to counts as from outside.
+
+What differs between the phone companies is in `services::calls`: `Api` for what they're asked and told, and `Wire` for how they speak on the line. Everything else only knows `FromPhone` and `ToPhone`.
+
+- **Twilio** gets its XML with each call. It names the call and the token on the line, and signs its requests with the auth token.
+- **Telnyx** reads almost the same XML, but asks for it through an application, which has to exist before anyone can be called. It keeps the line's address as it is, so the call and the token are in there. It signs with a key of its own (Ed25519), and only its owner can look up the other half.
+- **46elks** takes JSON, plays recordings (`public/phone`), and signs nothing. So the addresses it's given hold a secret that follows from the API password. It opens a line by calling a second number, and can't be told what that line is for. So `Openings` remembers which calls it was just told to connect, and `/api/calls/answered` is where it asks once someone picked up. If it can't be told which call a line is for, nobody is connected, because anyone could dial that second number. It doesn't say what was played, so `Clock` works that out.
+
+Only Twilio can press keys. For the others, `tones` makes the sound of them, and nothing is taken back until they were heard, or a menu that goes on speaking would swallow them.
 
 ## Voice
 
@@ -265,17 +273,26 @@ A person's own shell on a computer, as `nano`. It says what it shows, and hears 
 
 Coding agents keep their sign-in in a file that every command of the same user can read. So they don't run on nanos' computers, where a page a nano read could have it send that file away. They run on one more computer for each person, without a nano (`models::CodingComputer`), and signing in once there is enough for all nanos.
 
-- Signing in is `claude auth login` in a terminal, over the same script as a nano's. Anthropic lets others host its program if everyone signs in themselves with Anthropic's own flow, and this way we never touch what's secret.
-- Claude Code is installed there with npm the first time, into the home folder, and not in our image. Nobody who doesn't want it has to download it.
-- `signed_in` is what it said when a terminal closed. Asking each time the page opens would keep the computer on.
+- What's different for each agent is in `actions::coding_agents`: how to get it, sign in, ask whether it's signed in, send it off and read what it said. A new one is a `CodingAgent` with its `Program` there, and its words in `lib/coding.ts`.
+- Signing in is the agent's own command in a terminal, over the same script as a nano's. Anthropic lets others host its program if everyone signs in themselves with Anthropic's own flow, and this way we never touch what's secret. The others sign in with a code for another device, because this computer has no browser.
+- An agent is installed there the first time, into the home folder, and not in our image. Nobody who doesn't want one has to download it.
+- `CodingComputer::agents` has those that said they're signed in when a terminal closed. Asking each time the page opens would keep the computer on.
+- Vibe has no command for that. Asked with no tokens to spend, it stops at that limit without asking a model, and only gets there with a key.
+- A check that takes longer than 30 seconds says nothing, since the computer may only be busy. The page then keeps what it knew, and a turn starts anyway.
 
-A nano never gets a command there. It picks a workplace by its name and writes a task, and `actions::coding_sessions` puts both into a fixed script as arguments. So what it can reach is what Claude Code does with the task.
+Someone's nano sets up code workplaces too (`workplaces::set_up`), because talking to it is easier than a form. A workplace says whether its nanos ask before each task, so a nano that could change one alone could also stop itself from being asked. That's why each change is a card, in every mode and whatever the rules say (`Reach::SetsUp`). The card also names what the nano left out, such as that all nanos may use it.
+
+The list of repositories comes from GitHub with the token of a connection (`github_access::repositories`), and only when someone opens the picker. A sign-in through Composio has no token that we or an agent could use, so it isn't in there.
+
+A nano never gets a command there. It picks a code workplace by its name and writes a task, and `actions::coding_sessions` puts both into a fixed script as arguments. So what it can reach is what the agent does with the task.
 
 - The work goes on after the nano's turn, like a command it waits for: it's saved in `coding_sessions`, the `follow-coding` tick looks for its end, and a `Trigger::Command` run tells the nano in the same chain. That's why it's only for a nano's own chat. Elsewhere someone expects the answer from the turn itself.
-- The script prints the session's ID and one word for how it went before anything Claude Code said. Only the first line like that counts, because the rest can be anyone's.
+- The script prints the session's ID and one word for how it went before anything the agent said. Only the first line like that counts, because the rest can be anyone's.
 - Every session has a git worktree and a branch, over one copy of the repository. A lock lets only one of them get or update that copy at a time.
-- Claude Code runs with `bypassPermissions`, because nobody can answer it. The computer of its own is what holds it. MCP servers and the apps of the Claude account are off, or a nano could reach them through it without any of our rules.
-- Cloud sessions can't be started from a script yet, only from Claude Code's own screen. So all work is on this computer.
+- Agents do everything without asking, because nobody can answer them. The computer of their own is what holds them. MCP servers and the apps of the account are off, or a nano could reach them through an agent without any of our rules.
+- Codex names its sessions itself. The script keeps that name beside the result, and the rest of Nanocrew only knows ours. If Codex was stopped before it said one, that session can't go on, or it would start over without the task.
+- OpenCode isn't one of them. It has free models that need no account, and could send someone's code to one they never picked.
+- Claude Code's cloud sessions can't be started from a script yet, only from its own screen. So all work is on this computer.
 
 ## What leaves an install about itself
 

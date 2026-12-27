@@ -1,133 +1,83 @@
-//! Someone calls the number, to talk with their nano. Twilio asks this server what to do with the call, and then
-//! opens the same line as for one that a nano makes.
+//! Someone calls the number, to talk with their nano. The phone company asks this server what to do with the call, and
+//! then opens the same line as for one that a nano makes.
 
-use std::collections::BTreeMap;
-use std::fmt::Write;
 use std::time::Duration;
 
-use base64::Engine;
-use base64::prelude::BASE64_STANDARD;
-use hmac::{Hmac, KeyInit, Mac};
-use laravel::http::client;
 use laravel::http::client::reqwest::Url;
-use serde_json::Value;
-use sha1::Sha1;
 use tokio::sync::mpsc::{Receiver, Sender};
 use tokio::time::{Instant, sleep_until};
 
-use super::line::{self, FromPhone};
+use super::line::{FromPhone, ToPhone, lasts};
 use super::talk::Phone;
-use super::{escaped, stream};
-use crate::services::chat_apps::Refusal;
-use crate::services::twilio::Api;
 use crate::services::voice::live::{FromPage, ToPage};
 
 /// What a caller types in.
 pub const CODE_DIGITS: usize = 6;
 /// How long they can take for the next digit, in seconds.
-const TYPES_WITHIN: u32 = 10;
-/// One second of the sound on a phone line, in bytes.
-const BYTES_A_SECOND: u32 = 8_000;
+pub(super) const TYPES_WITHIN: u32 = 10;
 /// How long the last words may take to be heard.
 const LAST_WORDS_FOR: Duration = Duration::from_secs(15);
 /// The mark after them.
 const LAST: &str = "last";
 
-impl Api {
-    /// Whether Twilio sent this, to this address with these fields.
-    pub fn signed(&self, address: &str, fields: &BTreeMap<String, String>, signature: &str) -> bool {
-        let Ok(signature) = BASE64_STANDARD.decode(signature) else {
-            return false;
-        };
-        let mut mac = Hmac::<Sha1>::new_from_slice(self.token().as_bytes()).expect("a key of any length works");
-        mac.update(address.as_bytes());
+/// What a caller hears. Whoever can't read it out loud plays it instead, from `public/phone`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Said {
+    AskCode,
+    WrongCode,
+    Goodbye,
+    NotForYou,
+    Nobody,
+    NotYours,
+    NoVoice,
+    /// Why not, in the words of someone else here.
+    Other(String),
+}
 
-        for (name, value) in fields {
-            mac.update(name.as_bytes());
-            mac.update(value.as_bytes());
-        }
-
-        mac.verify_slice(&signature).is_ok()
-    }
-
-    /// Have Twilio ask this address about calls to the number.
-    pub async fn answer_at(&self, address: &str) -> Result<(), Refusal> {
-        match self.entry().await? {
-            Some(number) => self.send_calls_to(&number, address).await,
-            None => Err(Refusal::Rejected("the number isn’t in this account".to_owned())),
-        }
-    }
-
-    /// Don't have it ask this address any more. Whatever else someone set up there stays.
-    pub async fn stop_answering_at(&self, address: &str) -> Result<(), Refusal> {
-        match self.entry().await? {
-            Some(number) if number["voice_url"] == address => self.send_calls_to(&number, "").await,
-            _ => Ok(()),
+impl Said {
+    pub fn words(&self) -> &str {
+        match self {
+            Self::AskCode => "Hello. Please enter your code.",
+            Self::WrongCode => "That code isn't right. Please try again.",
+            Self::Goodbye => "That didn't work. Goodbye.",
+            Self::NotForYou => "This number belongs to an assistant. It can't take calls. Goodbye.",
+            Self::Nobody => "There's nobody to answer. Pick a nano in Nanocrew's settings, under Calls. Goodbye.",
+            Self::NotYours => "You can't use this nano any more. Goodbye.",
+            Self::NoVoice => {
+                "Your nano has no voice. Connect OpenRouter in Nanocrew's settings, under Models. Goodbye."
+            }
+            Self::Other(why) => why,
         }
     }
 
-    async fn send_calls_to(&self, number: &Value, address: &str) -> Result<(), Refusal> {
-        let sid = number["sid"]
-            .as_str()
-            .filter(|sid| is_entry(sid))
-            .ok_or(Refusal::Down)?;
-        let sent = self
-            .ask(client::post(self.to(&format!("IncomingPhoneNumbers/{sid}.json"), &[])?))
-            .form([
-                ("VoiceUrl", address),
-                ("VoiceMethod", "POST"),
-                // Either of these would win over the address...
-                ("VoiceApplicationSid", ""),
-                ("TrunkSid", ""),
-            ])
-            .send()
-            .await;
-
-        crate::services::twilio::read(sent).map(drop)
+    /// The recording of it.
+    pub const fn clip(&self) -> &'static str {
+        match self {
+            Self::AskCode => "ask-code.mp3",
+            Self::WrongCode => "wrong-code.mp3",
+            Self::Goodbye => "goodbye.mp3",
+            Self::NotForYou => "not-for-you.mp3",
+            Self::Nobody => "nobody.mp3",
+            Self::NotYours => "not-yours.mp3",
+            Self::NoVoice => "no-voice.mp3",
+            Self::Other(_) => "not-now.mp3",
+        }
     }
 }
 
-/// It becomes part of an address, so only a real one will do.
-fn is_entry(sid: &str) -> bool {
-    crate::services::twilio::is_sid(sid, "PN")
-}
-
-/// What Twilio does with a call next.
+/// What happens with a call next.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Answer<'a> {
     /// Say this, and hang up.
-    Say(&'a str),
+    Say(Said),
     /// Say this, and send what they type to this address.
-    AskCode { say: &'a str, then: &'a str },
+    AskCode { say: Said, then: &'a str },
     /// Open the line.
     Connect { line: &'a Url, token: &'a str },
 }
 
 /// The call that a line is for, if it isn't one that a nano makes.
 pub const TO_NANO: &str = "nano";
-
-impl Answer<'_> {
-    /// As Twilio reads it.
-    pub fn twiml(&self) -> String {
-        let mut twiml = r#"<?xml version="1.0" encoding="UTF-8"?><Response>"#.to_owned();
-        // It's written into memory, which doesn't fail...
-        let _ = match self {
-            Self::Say(words) => write!(twiml, "<Say>{}</Say><Hangup/>", escaped(words)),
-            Self::AskCode { say, then } => write!(
-                twiml,
-                r#"<Gather input="dtmf" numDigits="{CODE_DIGITS}" timeout="{TYPES_WITHIN}" actionOnEmptyResult="true" method="POST" action="{}"><Say>{}</Say></Gather>"#,
-                escaped(then),
-                escaped(say),
-            ),
-            Self::Connect { line, token } => {
-                write!(twiml, "<Connect>{}</Connect><Hangup/>", stream(line, TO_NANO, token))
-            }
-        };
-        twiml.push_str("</Response>");
-
-        twiml
-    }
-}
 
 /// Something that's being said on the phone.
 struct Item {
@@ -149,7 +99,7 @@ pub async fn patch(mut phone: Phone, hears: Sender<FromPage>, mut said: Receiver
                 Some(FromPhone::Sound(sound)) => drop(hears.try_send(FromPage::Sound(sound))),
                 Some(FromPhone::Played(mark)) if mark == LAST => return,
                 Some(FromPhone::Closed) | None => return,
-                Some(FromPhone::Played(_) | FromPhone::Open { .. }) => {}
+                Some(FromPhone::Played(_) | FromPhone::Open(_)) => {}
             },
             message = said.recv(), if gone_at.is_none() => {
                 let now = Instant::now();
@@ -170,7 +120,7 @@ pub async fn patch(mut phone: Phone, hears: Sender<FromPage>, mut said: Receiver
                         }
 
                         item.ends = free_at + lasts(&sound);
-                        phone.send(line::sound(&phone.stream, &sound)).await;
+                        phone.send(ToPhone::Sound(sound)).await;
                     }
                     Some(ToPage::Hush) => {
                         for item in std::mem::take(&mut items) {
@@ -181,10 +131,10 @@ pub async fn patch(mut phone: Phone, hears: Sender<FromPage>, mut said: Receiver
                             }
                         }
 
-                        phone.send(line::hush(&phone.stream)).await;
+                        phone.send(ToPhone::Hush).await;
                     }
                     Some(ToPage::End { .. }) | None => {
-                        phone.send(line::mark(&phone.stream, LAST)).await;
+                        phone.send(ToPhone::Mark(LAST.to_owned())).await;
                         gone_at = Some(now + LAST_WORDS_FOR);
                     }
                     Some(ToPage::Ready | ToPage::Line { .. }) => {}
@@ -195,60 +145,29 @@ pub async fn patch(mut phone: Phone, hears: Sender<FromPage>, mut said: Receiver
     }
 }
 
-/// How long a piece of sound takes to play.
-fn lasts(sound: &str) -> Duration {
-    let padding = sound.bytes().rev().take_while(|byte| *byte == b'=').count();
-    let bytes = (sound.len() / 4 * 3).saturating_sub(padding);
-
-    Duration::from_secs(1) * u32::try_from(bytes).unwrap_or(u32::MAX) / BYTES_A_SECOND
-}
-
 #[cfg(test)]
 mod tests {
+    use base64::Engine;
+    use base64::prelude::BASE64_STANDARD;
     use tokio::sync::mpsc::channel;
 
     use super::*;
-    use crate::services::twilio::Keys;
 
     #[test]
-    fn only_twilio_signs_like_twilio() {
-        let api = Api::new(Keys {
-            account: String::new(),
-            token: "12345".to_owned(),
-            number: String::new(),
-            since: 0,
-        });
-        // The example that Twilio tests its own libraries with...
-        let address = "https://mycompany.com/myapp.php?foo=1&bar=2";
-        let mut fields: BTreeMap<String, String> = [
-            ("CallSid", "CA1234567890ABCDE"),
-            ("Digits", "1234"),
-            ("From", "+14158675309"),
-            ("To", "+18005551212"),
-            ("Caller", "+14158675309"),
-        ]
-        .map(|(name, value)| (name.to_owned(), value.to_owned()))
-        .into();
-        let signature = "RSOYDt4T1cUTdK1PDd93/VVr8B8=";
-
-        assert!(api.signed(address, &fields, signature));
-        assert!(!api.signed("https://mycompany.com/myapp.php", &fields, signature));
-        assert!(!api.signed(address, &fields, ""));
-
-        fields.insert("From".to_owned(), "+14158675310".to_owned());
-        assert!(!api.signed(address, &fields, signature));
-    }
-
-    #[test]
-    fn what_twilio_does_cannot_be_written_into() {
-        let twiml = Answer::Say("</Say><Dial>1</Dial>").twiml();
-        assert!(twiml.contains("<Say>&lt;/Say&gt;&lt;Dial&gt;1&lt;/Dial&gt;</Say><Hangup/>"));
-
-        let ask = Answer::AskCode {
-            say: "Hello.",
-            then: "https://crew.test/api?a=1&b=2",
-        };
-        assert!(ask.twiml().contains(r#"action="https://crew.test/api?a=1&amp;b=2""#));
+    fn everything_said_has_its_recording() {
+        for said in [
+            Said::AskCode,
+            Said::WrongCode,
+            Said::Goodbye,
+            Said::NotForYou,
+            Said::Nobody,
+            Said::NotYours,
+            Said::NoVoice,
+            Said::Other(String::new()),
+        ] {
+            let clip = format!("{}/public/phone/{}", env!("CARGO_MANIFEST_DIR"), said.clip());
+            assert!(std::path::Path::new(&clip).is_file(), "{clip}");
+        }
     }
 
     /// Half a second of sound.
@@ -262,11 +181,7 @@ mod tests {
         let (says, mut plays) = channel(8);
         let (hears, mut told) = channel(8);
         let (tells, said) = channel(8);
-        let phone = Phone {
-            stream: "MZ1".to_owned(),
-            heard,
-            says,
-        };
+        let phone = Phone { heard, says };
         let patched = tokio::spawn(patch(phone, hears, said));
 
         rings
@@ -287,7 +202,7 @@ mod tests {
         }
 
         for _ in 0..3 {
-            assert!(plays.recv().await.expect("sound").contains("media"));
+            assert_eq!(plays.recv().await, Some(ToPhone::Sound(sound())));
         }
 
         // The second one began half a second in...
@@ -300,11 +215,11 @@ mod tests {
                 ms: 200
             })
         );
-        assert!(plays.recv().await.expect("a word").contains("clear"));
+        assert_eq!(plays.recv().await, Some(ToPhone::Hush));
 
         // Its last words are heard before it hangs up...
         tells.send(ToPage::End { problem: None }).await.expect("it plays");
-        assert!(plays.recv().await.expect("a mark").contains(LAST));
+        assert_eq!(plays.recv().await, Some(ToPhone::Mark(LAST.to_owned())));
         assert!(!patched.is_finished());
         rings
             .send(FromPhone::Played(LAST.to_owned()))

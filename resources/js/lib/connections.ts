@@ -1,7 +1,7 @@
 import { setUpOf } from '@/lib/registrars';
 import type { Registrar } from '@/lib/registrars';
 import { reveal } from '@/lib/reveal';
-import type { Server, ServerSignIn } from '@/lib/types';
+import type { Pickable, Server, ServerSignIn } from '@/lib/types';
 
 /** A well-known service to pick from. The list is in `src/services/apps.rs`. */
 export interface App {
@@ -140,25 +140,29 @@ export const SIGN_IN_OPTIONS = (Object.keys(SIGN_INS) as ServerSignIn[]).map((va
 /** Who may use a server. */
 export type Access = Pick<Server, 'all_nanos' | 'nano_ids'>;
 
-/**
- * The nanos a new connection starts out for: what someone picked before a sign-in failed, or else
- * the nano whose page they came from, or else all of them.
- */
-export function firstChoice(crew: { id: number }[], url: string, picked: unknown): Access {
-    const cameFrom = Number(new URLSearchParams(url.split('?')[1]).get('nano'));
-    const known = (ids: unknown[]) => {
-        const wanted = new Set(ids);
-
-        return crew.flatMap(({ id }) => (wanted.has(id) ? [id] : []));
-    };
-
-    if (Array.isArray(picked)) {
-        return { all_nanos: false, nano_ids: known(picked) };
+/** The nanos a new connection starts out for: what someone picked before a sign-in failed, or else all of them. */
+export function firstChoice(crew: { id: number }[], picked: unknown): Access {
+    if (!Array.isArray(picked)) {
+        return { all_nanos: true, nano_ids: [] };
     }
 
-    const nano_ids = known([cameFrom]);
+    const wanted = new Set<unknown>(picked);
 
-    return { all_nanos: nano_ids.length === 0, nano_ids };
+    return { all_nanos: false, nano_ids: crew.flatMap(({ id }) => (wanted.has(id) ? [id] : [])) };
+}
+
+/** Who is picked, while the list of nanos is folded. */
+export function pickedNanos({ all_nanos, nano_ids }: Access, crew: Pickable[]): string {
+    if (all_nanos) {
+        return 'Pick only some';
+    }
+
+    const chosen = new Set(nano_ids);
+    const names = crew.filter(({ id }) => chosen.has(id)).map(({ name }) => name);
+
+    return names.length > 0
+        ? `${names.length} of ${crew.length}: ${names.join(', ')}`
+        : 'Nobody picked yet';
 }
 
 export function toolCount(count: number): string {

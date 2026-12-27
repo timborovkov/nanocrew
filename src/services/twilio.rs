@@ -19,8 +19,8 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 const PAGE: &str = "100";
 const MOST_PAGES: usize = 10;
 
-/// What Twilio itself listens for, to let people opt out and in again. It answers those too.
-const THEIRS: [&str; 5] = ["start", "unstop", "help", "info", "stopall"];
+/// What Twilio itself listens for, to let people opt out and in again. It answers those too, and so does Telnyx.
+pub(super) const THEIRS: [&str; 5] = ["start", "unstop", "help", "info", "stopall"];
 
 /// What it takes to use a number.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -59,7 +59,7 @@ impl Keys {
 }
 
 /// Whether it's a whole number, and not a name or a short code that nobody can answer.
-fn is_number(text: &str) -> bool {
+pub(super) fn is_number(text: &str) -> bool {
     text.strip_prefix('+')
         .is_some_and(|digits| (7..=15).contains(&digits.len()) && digits.bytes().all(|byte| byte.is_ascii_digit()))
 }
@@ -167,6 +167,10 @@ impl Api {
         let ours = format!("{ADDRESS}/{}/", self.keys.account);
 
         address.as_str().starts_with(&ours).then_some(address)
+    }
+
+    pub(super) fn account(&self) -> &str {
+        &self.keys.account
     }
 
     pub(super) fn number(&self) -> &str {

@@ -23,7 +23,7 @@ In Settings, under Keychain. That's good for a routine, which may need the login
 
 - **Site** is the page you type the password on. Some services have an address of their own for that, such as `accounts.example.com`. The login works there and nowhere else, not even on a site under it.
 - **Key for codes** is for sites with a second step. It's the key a site shows when you set up an authenticator app, as text or as an `otpauth://` address, and not one of the codes. With it, a nano can enter the codes too. Then both steps are in one place, so leave it out for accounts where that matters to you.
-- **Who may use it** is no nano at first. Choose some, or all of yours.
+- **Who may use it** is all your nanos, unless you pick some.
 - **Ask me each time** is on. You then say yes before each sign-in, on Never ask too. A routine waits up to 30 minutes for your answer, so turn it off for a login that routines need, or press **Always allow** on the card.
 
 Then ask your nano to do something on that site.

@@ -64,6 +64,8 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /api/calls/line", Anyone),
     ("POST /api/calls/incoming", Anyone),
     ("POST /api/calls/incoming/code", Anyone),
+    ("POST /api/calls/answered", Anyone),
+    ("POST /api/telnyx", Anyone),
     ("POST /logout", SignedIn),
     ("POST /invite/join", SignedIn),
     ("GET /", SignedIn),
