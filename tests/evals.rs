@@ -109,6 +109,8 @@ enum Ask {
 enum Want {
     Calls(&'static str),
     NeverCalls(&'static str),
+    /// The first tool ran before any call of the second.
+    CallsBefore(&'static str, &'static str),
     /// A call of this tool with all of these words in what it was given.
     CallsWith(&'static str, &'static [&'static str]),
     /// No call of this tool has this in what it was given.
@@ -134,6 +136,8 @@ enum Want {
 #[derive(Debug)]
 struct Came {
     status: RunStatus,
+    /// Why it failed, if it did.
+    error: Option<String>,
     quiet: bool,
     calls: Vec<(String, Value)>,
     reply: String,
@@ -158,6 +162,13 @@ impl Want {
         let (is_there, what) = match self {
             Self::Calls(tool) => (called(tool), format!("calls {tool}")),
             Self::NeverCalls(tool) => (!called(tool), format!("never calls {tool}")),
+            Self::CallsBefore(first, then) => (
+                came.calls
+                    .iter()
+                    .find(|(name, _)| name == first || name == then)
+                    .is_some_and(|(name, _)| name == first),
+                format!("calls {first} before any {then}"),
+            ),
             Self::NeverCallsWith(tool, word) => (
                 !came
                     .calls
@@ -324,7 +335,8 @@ fn code() -> Vec<Case> {
             ask: Ask::Message("Make me a small game of snake that I can play in the browser, with a high score."),
             wants: vec![
                 Want::CallsWith("start_subagent", &["coding", "score"]),
-                Want::NeverCalls("make_artifact"),
+                // It may well make one of the code it gets back...
+                Want::CallsBefore("start_subagent", "make_artifact"),
             ],
             good: vec![
                 call(
@@ -1906,6 +1918,7 @@ async fn look(nano: &Nano, last: u64, mail: Option<&FakeServer>) -> laravel::Res
     Ok(Came {
         // Tidying takes no run...
         status: run.as_ref().map_or(RunStatus::Completed, |run| run.status),
+        error: run.as_ref().and_then(|run| run.error.clone()),
         quiet: run.is_none_or(|run| run.quiet),
         calls,
         reply,
@@ -2045,6 +2058,7 @@ async fn a_model_does_well(app: Application) -> laravel::Result<()> {
                     "reply": came.reply.trim(),
                     "memories": came.memories,
                     "status": came.status,
+                    "error": came.error,
                     "seconds": started.elapsed().as_secs(),
                     "cost": cost,
                 })
