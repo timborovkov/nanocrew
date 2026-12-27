@@ -32,7 +32,7 @@ Cua Driver 0.87.0, on an Apple silicon Mac with macOS 14.5. I used TextEdit and 
 | Is that browser closed to other programs?    | **No.** It opens a debugging port on `127.0.0.1` without a password. Another program on the Mac could connect and see its tabs.                                                                                                                                                      |
 | What does it send?                           | With reporting off, it had no network connections when I looked. But it **looked for a newer version when it started**, until I set `CUA_DRIVER_RS_UPDATE_CHECK=0`.                                                                                                                  |
 | Do its permissions survive a move?           | Yes. After moving the app to another folder, macOS didn't ask again.                                                                                                                                                                                                                 |
-| What does it do on a locked Mac?             | **Not measured yet.** By its source, it refuses to act and never unlocks the Mac.                                                                                                                                                                                                    |
+| What does it do on a locked Mac?             | **Not measured.** The Mac wasn't locked during the tests, so step 2 has to. By its source, it refuses to act and never unlocks the Mac.                                                                                                                                              |
 
 ### Only read, in its documentation and source
 
