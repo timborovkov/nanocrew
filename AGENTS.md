@@ -477,6 +477,20 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - `MAX_PER_MESSAGE` counts since the owner's last message, not for a chain, because each turn of a goal has a chain of its own. Otherwise a nano and an agent could keep each other going for good.
 - How a session went is only for its person. `coding_sessions::without` keeps it from others' models, and finds it by its first words (`opening`), so those of an agent never change.
 
+### People's own computers
+
+- An `OwnComputer` is one person's, never the space's. `own_computers::usable` is the one place that says which ones a nano can use, and only for the person it works for. A new one is for no nano.
+- `own_commands::can_run` says in which runs: a nano's own chat and that person's routines. Never a group, a subagent, another nano's request or a run that looks back.
+- Nobody but its owner runs anything there. So `run_on_computer` asks each time or, once its owner turned that off, goes to the checking model, in every mode (`Reach::OnOwnComputer`). No rule allows it, and what a mail, a webhook or GitHub started always asks.
+- A yes counts once, for the exact command on the computer with the key that was shown (`AskedComputer`). The tool compares that again before it sends.
+- A command is sent once, with a number that's saved first. After a break, only ask what became of it. Never send one again.
+- Whatever ends a nano's work ends its commands there too (`own_commands::stopped`, `stopped_in` and `stopped_all`), and `Aftermath` says it to the computer once that's saved.
+- What's said there is outside content, and only for its person (`PERSONAL_TOOLS`). Never log it.
+- `carry` answers nobody who hasn't shown a code or that they know our key. A code is only in the answer to whoever made it, never in a prop, a session, a log or a command line.
+- A restore keeps only computers that this install still has, with both keys the same.
+- `link/src/protocol.rs` is compiled into both sides, and people update the program late. So a change there has to work with the version before, or raise `VERSION`.
+- `nanocrew-link` runs as its user, never as root, sends nothing to anyone but its Nanocrew, never updates itself, and ends every command after two minutes without the line.
+
 ### The keychain
 
 - A `SavedLogin` is one person's, never the space's. `keychain::usable` is the one place that says which ones a nano can use, and only for the person it works for.
@@ -566,6 +580,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - `database/migrations/` — Database migrations.
 - `resources/js/pages/` — Inertia React page components.
 - `resources/brand/` — The logo, and the script that makes every icon file from it. Never edit those by hand: change the drawing and run `bun run brand`.
+- `link/` — The program for people's own computers, a package of its own. `cargo fmt`, `cargo clippy` and `cargo test` there need `--manifest-path link/Cargo.toml`.
 - `telemetry/` — The server that takes usage reports. Its README says where it runs.
 - `docs/` — Guides for people who run Nanocrew, `architecture.md` for whoever changes it, and pictures in `images/`. Never edit those by hand: `bun run pictures` takes them from the running app.
 - `tests/` — Feature and direct component tests (`#[laravel::test]`).

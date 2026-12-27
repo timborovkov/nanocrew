@@ -47,7 +47,8 @@ export default function MyComputers({ computers, nanos, version }: Props) {
                         </p>
                         <p>
                             Only you can use them, also in a shared space. Nanos use them in their
-                            own chat with you and in your routines, never in a group.
+                            own chat with you and in your routines, never in a group. What a nano
+                            writes about it is for everyone in the space.
                         </p>
                     </>
                 }

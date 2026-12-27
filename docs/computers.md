@@ -110,6 +110,32 @@ It stays connected when the computer slept, stopped or was replaced. It ends whe
 
 If Connect says that the image is too old, download or build it again.
 
+## Your own computer
+
+A nano can run commands on your Mac or Linux computer, as you, with your files and programs. It's off until you connect one, and then only for the nanos you pick. It can't use the screen, the mouse or your browser there.
+
+Connect only a computer you'd trust the nano with, and read [what can go wrong](security.md#your-own-computer) first. For work that runs while you're away, make a user of its own on it.
+
+1. In Settings, under My computers, press Connect a computer. It shows the commands for each step.
+2. On that computer, open a terminal as the user whose files the nano should work with, and download the program. The command only keeps it if its checksum is right.
+3. Run `nanocrew-link connect` with the address you open Nanocrew at, and paste the code from the page. It works once, for ten minutes.
+4. Start it with `nanocrew-link install`, which also starts it with every login, or with `nanocrew-link run` until you close it.
+5. Pick who may use it. The computer's note tells your nanos what's on it.
+
+The program is in the release of your version of Nanocrew, beginning with the first one after 0.2.0. If you run Nanocrew from its source, build it with `cargo build --release --manifest-path link/Cargo.toml`.
+
+**It connects out only.** Your computer opens one connection to Nanocrew, so no port has to be open on it, and it can be anywhere that reaches Nanocrew's address. If that begins with `http://`, connect only in a network you trust. The program refuses such an address on the public internet.
+
+**Who's asked.** You see each command with the computer, its user and the folder, and say yes before it runs, in every mode. If you turn off "Ask me before each command", a model checks each one and asks you when it isn't sure, also on Never ask. On Ask you're still asked each time, and so you are when a mail, a webhook or GitHub started the work. A rule that blocks commands counts there too, and none allows them for good.
+
+**Where it works.** In a nano's own chat with you and in your routines. Not in groups, not for subagents, and not when another nano asks.
+
+**Stop it.** Stop in the chat ends what runs there. On the computer, `nanocrew-link stop` ends everything, and nothing starts again until `nanocrew-link resume`. If the connection is gone for two minutes, the program ends all commands by itself. `nanocrew-link status` says how it is, and the program keeps a log of each command.
+
+**Remove it.** Press Disconnect in Settings, and run `nanocrew-link uninstall` on the computer. It never updates itself: to get a newer one, download it again.
+
+**Backups** have the list of these computers. A restore only keeps those that the same install still has. Connect others again.
+
 ## A desktop
 
 The desktop is for you and the nano: its files, a terminal, a text editor, and LibreOffice for documents, tables and slides. If its model can look at pictures, the nano clicks, types and opens files there by itself, and you can watch. It can also start an app it works on there, such as one built with Electron, and try it out.

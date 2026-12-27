@@ -77,6 +77,8 @@ function Steps({ version }: { version: string }) {
                     />
                     <p className="text-body-sm text-muted-foreground">
                         It has to reach Nanocrew at this address.
+                        {globalThis.location.protocol === 'http:' &&
+                            ' This one isn’t encrypted, so do this only in a network you trust.'}
                     </p>
                     <Code />
                 </Step>
