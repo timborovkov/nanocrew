@@ -343,6 +343,7 @@ fn routine(routine: Cow<Fields>) -> Routine {
         timezone,
         skills: uses(&routine),
         unknown: unknown(&routine, &ROUTINE_FIELDS),
+        only_when: Vec::new(),
     }
 }
 

@@ -23,7 +23,9 @@ function bot(id: string, fields: Partial<NewBot> = {}): NewBot {
         id,
         name: id,
         role: '',
+        introduction: '',
         job: '',
+        look: null,
         memories: [{ id: `${id}.m0`, text: 'Tea 🫖' }],
         skills: [],
         routines: [],
@@ -128,6 +130,7 @@ describe('in words', () => {
         when: [],
         webhook: false,
         github: [],
+        only_when: [],
         skills: [],
         to_do: [],
     };

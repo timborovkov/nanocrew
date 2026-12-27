@@ -1,6 +1,7 @@
 import { HttpResponseError } from '@inertiajs/core';
 
-import type { GithubEvent, When } from '@/lib/types';
+import type { GithubEvent, Look, When } from '@/lib/types';
+import { reveal } from '@/lib/reveal';
 import { listEvents } from '@/lib/routines';
 import { describeSchedules } from '@/lib/schedules';
 
@@ -20,12 +21,13 @@ const MIN_MEMBERS = 2;
 const MAX_MEMBERS = 10;
 
 /** The app an import is from. */
-export type Source = 'grok_bot' | 'openclaw' | 'hermes' | 'assistant';
+export type Source = 'nanocrew' | 'grok_bot' | 'openclaw' | 'hermes' | 'assistant';
 
 export const SOURCES: { value: Source; label: string }[] = [
     { value: 'grok_bot', label: 'Grok Bot' },
     { value: 'openclaw', label: 'OpenClaw' },
     { value: 'hermes', label: 'Hermes' },
+    { value: 'nanocrew', label: 'Another Nanocrew' },
     { value: 'assistant', label: 'ChatGPT, Claude or another assistant' },
 ];
 
@@ -48,6 +50,8 @@ export interface NewRoutine {
     when: When[];
     webhook: boolean;
     github: GithubEvent[];
+    /** What an event has to hold one of. */
+    only_when: string[];
     skills: string[];
     to_do: string[];
 }
@@ -56,7 +60,11 @@ export interface NewBot {
     id: string;
     name: string;
     role: string;
+    /** What other nanos hear about it. */
+    introduction: string;
     job: string;
+    /** Only a nano from another Nanocrew brings one. */
+    look: Look | null;
     memories: NewMemory[];
     skills: NewSkill[];
     routines: NewRoutine[];
@@ -248,11 +256,12 @@ export function whatItHas({ memories, skills, routines }: NewBot): string {
 }
 
 /** Everything that will start a routine once it's on. */
-export function startedBy({ when, webhook, github }: NewRoutine): string {
+export function startedBy({ when, webhook, github, only_when: words }: NewRoutine): string {
     const starts = [
         when.length > 0 && describeSchedules(when).replaceAll('\n', '; '),
         webhook && 'Started by a webhook',
         github.length > 0 && `Started by GitHub: ${listEvents(github)}`,
+        words.length > 0 && `Only when an event contains: ${reveal(words.join(', '))}`,
     ].filter(Boolean);
 
     return starts.length > 0 ? starts.join('; ') : 'Nothing starts it by itself yet';

@@ -184,6 +184,17 @@ impl NanoPolicy {
         )
         .await
     }
+
+    /// A file of it leaves the space for good, with what others there may have written.
+    pub async fn give_away(user: &User, nano: &Nano) -> laravel::Result<Access> {
+        for_maker_or_owners(
+            user,
+            nano.space_id,
+            nano.creator_id,
+            "Only whoever hired this nano, or an owner of the space, can save it as a file.",
+        )
+        .await
+    }
 }
 
 #[factory(Nano)]

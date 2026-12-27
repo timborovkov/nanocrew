@@ -4,11 +4,17 @@ use std::io::{Error, Write};
 
 use serde::Serialize;
 
+use super::Look;
+use crate::models::When;
+
 #[derive(Default, Serialize)]
 pub struct Bot {
     pub id: String,
     pub name: String,
     pub title: String,
+    /// What other nanos hear about it.
+    pub introduction: String,
+    pub look: Option<Look>,
     /// In parts, if there are more of them.
     pub descriptions: Vec<String>,
     pub instructions: Vec<String>,
@@ -42,6 +48,8 @@ pub struct Routine {
     /// For what starts it without saying one. Never copied into each, because there can be thousands.
     pub timezone: String,
     pub skills: Vec<String>,
+    /// What an event has to hold one of to start it.
+    pub only_when: Vec<String>,
     pub unknown: Vec<String>,
 }
 
@@ -52,6 +60,8 @@ pub struct Start {
     pub cron: String,
     /// How many minutes apart it runs, if that's how it's set.
     pub minutes: Option<u32>,
+    /// The schedule itself, if it's from Nanocrew.
+    pub when: Option<When>,
     /// When it runs, in words.
     pub said: String,
     pub timezone: String,

@@ -58,6 +58,7 @@ pub mod message_queue;
 pub mod messaging;
 pub mod models;
 pub mod nano_choices;
+pub mod nano_files;
 pub mod nanos;
 pub mod notices;
 pub mod opened_files;

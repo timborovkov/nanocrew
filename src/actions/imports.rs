@@ -8,16 +8,16 @@ use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::sync::{Mutex, MutexGuard, Semaphore};
+use tokio::sync::{Mutex, MutexGuard, Semaphore, SemaphorePermit};
 
 use crate::actions::devices::Login;
-use crate::actions::nanos::Profile;
+use crate::actions::nanos::{Edit, Profile};
 use crate::actions::routines::{self, Starts};
 use crate::actions::skills::{self, Contents};
 use crate::actions::{groups, memories, nanos, spaces, welcome};
 use crate::models::{Group, Nano, User};
 use crate::services::feed::Feed;
-use crate::services::imports::{self, File, Found, NewBot, NewGroup, NewRoutine, NewSkill, Source, free_name};
+use crate::services::imports::{self, File, Found, Look, NewBot, NewGroup, NewRoutine, NewSkill, Source, free_name};
 
 /// What was said about a nano when it was made, in case the answer got lost.
 #[derive(Deserialize, Serialize)]
@@ -33,8 +33,8 @@ const MAX_INSTRUCTION: usize = 10_000;
 
 const ALREADY: &str = "It was here already, so nothing was added or taken away this time.";
 
-const READ_ROUTINES: &str =
-    "Read its routines and turn on those you want. Turn them off in the other app first, or they run twice.";
+const READ_ROUTINES: &str = "Read its routines and turn on those you want. If they’re still on where they came from, \
+                             turn them off there first, or they run twice.";
 
 /// Reading one can take a lot of memory.
 static READING: Semaphore = Semaphore::const_new(1);
@@ -45,6 +45,11 @@ static MAKING: Mutex<()> = Mutex::const_new(());
 /// Keep everyone from making nanos of an import, for as long as this is kept.
 pub async fn hold() -> MutexGuard<'static, ()> {
     MAKING.lock().await
+}
+
+/// Wait to go through a lot of text. Keep this for as long as that takes.
+pub async fn turn() -> laravel::Result<SemaphorePermit<'static>> {
+    Ok(READING.acquire().await?)
 }
 
 /// What an import comes to, before anything is made of it.
@@ -96,7 +101,7 @@ async fn in_turn(
     zone: TimeZone,
     now: Timestamp,
 ) -> laravel::Result<Result<Found, &'static str>> {
-    let room = READING.acquire().await?;
+    let room = turn().await?;
     let files = files.await?;
 
     // Nothing stops this once it has started, so it keeps its place even if whoever asked is gone...
@@ -261,16 +266,33 @@ async fn make_one(
                 return Ok(Ok((nano, to_do)));
             }
 
-            let (color, glyph) = nanos::look(index);
+            let look = bot.look.clone().unwrap_or_else(|| {
+                let (color, glyph) = nanos::look(index);
+
+                Look {
+                    color: color.to_owned(),
+                    glyph,
+                    picture: None,
+                }
+            });
             let profile = Profile {
                 name: bot.name.clone(),
                 role: bot.role.clone(),
                 job: bot.job.clone(),
-                color: color.to_owned(),
-                glyph,
-                picture: None,
+                color: look.color,
+                glyph: look.glyph,
+                picture: look.picture,
             };
-            let nano = nanos::hire_into(user, space_id, profile, conversation_id).await?;
+            let mut nano = nanos::hire_into(user, space_id, profile, conversation_id).await?;
+
+            if !bot.introduction.is_empty() {
+                let edit = Edit {
+                    introduction: Some(bot.introduction.clone()),
+                    ..Edit::default()
+                };
+                nano = nanos::write(&nano, user.into(), &edit).await?;
+            }
+
             welcome::end(user).await?;
             let mut to_do = bot.to_do.clone();
             let texts: Vec<&str> = bot
@@ -300,6 +322,13 @@ async fn make_one(
                 }
             }
 
+            for (there, here) in renamed(bot, &names, chosen) {
+                to_do.push(format!(
+                    "The skill “{there}” is called “{here}” here, because you had another one with its name. Change \
+                     that where its instructions, skills or routines mention it."
+                ));
+            }
+
             let mut has_routines = false;
 
             for routine in bot.routines.iter().filter(|routine| chosen.contains(&routine.id)) {
@@ -326,6 +355,23 @@ async fn make_one(
             Ok(Ok((nano, earlier.to_do)))
         })
         .await
+}
+
+/// The skills that got another name here, if something that comes over mentions one by its old name.
+fn renamed<'a>(bot: &'a NewBot, names: &'a HashMap<&str, String>, chosen: &HashSet<String>) -> Vec<(&'a str, &'a str)> {
+    let routines = bot.routines.iter().filter(|routine| chosen.contains(&routine.id));
+    let skills = bot.skills.iter().filter(|skill| chosen.contains(&skill.id));
+    let texts: Vec<&str> = routines
+        .map(|routine| routine.instruction.as_str())
+        .chain(skills.map(|skill| skill.steps.as_str()))
+        .chain([bot.job.as_str()])
+        .collect();
+
+    bot.skills
+        .iter()
+        .filter_map(|skill| Some((skill.name.as_str(), names.get(skill.name.as_str())?.as_str())))
+        .filter(|(there, here)| there != here && texts.iter().any(|text| text.contains(there)))
+        .collect()
 }
 
 /// The parts of a bot that come over.
@@ -390,7 +436,7 @@ async fn bring_routine(
     let mut to_do = routine.to_do.clone();
     let starts = Starts {
         when: routine.when.clone().into(),
-        only_when: Vec::new(),
+        only_when: routine.only_when.clone(),
         webhook: routine.webhook,
         github: routine.github.clone(),
     };

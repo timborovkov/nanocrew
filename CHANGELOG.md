@@ -7,6 +7,7 @@ Each release has a heading with its version, and what's below it goes into the r
 New:
 
 - **Correct a mail before it goes out.** When a nano wants to answer someone's mail, press **Edit** on the card, change the text and send it. What you leave there is what goes out, and your nano is told.
+- **Give a nano to someone else.** Save it as a file from the menu in its profile, with the skills, routines and memories you tick, and they can import it into their own Nanocrew. Keys and connections never go in.
 
 Changed:
 

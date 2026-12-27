@@ -56,6 +56,7 @@ pub mod messages;
 pub mod model_choices;
 pub mod model_connections;
 pub mod model_tests;
+pub mod nano_files;
 pub mod nano_pictures;
 pub mod nanos;
 pub mod notifications;

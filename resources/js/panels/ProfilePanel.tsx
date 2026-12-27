@@ -1,5 +1,11 @@
-import { router, usePage } from '@inertiajs/react';
-import { ArchiveIcon, ArchiveRestoreIcon, EllipsisIcon, Trash2Icon } from 'lucide-react';
+import { Link, router, usePage } from '@inertiajs/react';
+import {
+    ArchiveIcon,
+    ArchiveRestoreIcon,
+    EllipsisIcon,
+    FileDownIcon,
+    Trash2Icon,
+} from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 
@@ -449,7 +455,8 @@ function Problem({ id, text, onReload }: { id: string; text: string; onReload: (
 }
 
 function MoreActions({ nano }: { nano: Nano }) {
-    const { mayDelete } = usePage<{ mayDelete: boolean }>().props;
+    const { mayDelete, mayGiveAway } = usePage<{ mayDelete: boolean; mayGiveAway: boolean }>()
+        .props;
     const [deleting, setDeleting] = useState(false);
     const idle = useWhenIdle(nano);
     const { working, refused, setRefused } = idle;
@@ -464,6 +471,12 @@ function MoreActions({ nano }: { nano: Nano }) {
                         <EllipsisIcon />
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-40">
+                        {mayGiveAway && (
+                            <DropdownMenuItem render={<Link href={`/nanos/${nano.id}/export`} />}>
+                                <FileDownIcon />
+                                Save as a file
+                            </DropdownMenuItem>
+                        )}
                         {nano.archived_at ? (
                             <DropdownMenuItem onClick={() => restore(nano)}>
                                 <ArchiveRestoreIcon />

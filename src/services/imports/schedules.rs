@@ -1,8 +1,11 @@
 //! What starts a routine from another app, as far as something here can do the same.
 
+use std::collections::HashSet;
+
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 
+use super::nano_file;
 use super::raw::Start;
 use crate::models::{GithubEvent, Kind, MAX_TIMERS, When};
 
@@ -156,16 +159,22 @@ fn was(details: &str) -> String {
 }
 
 fn scheduled(routine: &Start, zone: &TimeZone, now: Timestamp) -> Starts {
-    let when = match routine.minutes {
-        Some(minutes) => When {
+    let when = match (&routine.when, routine.minutes) {
+        (Some(when), _) => Some(when.clone()),
+        (None, Some(minutes)) => Some(When {
             kind: Kind::Interval,
             minutes: Some(minutes),
             ..When::default()
-        },
-        None => when(&routine.cron),
+        }),
+        (None, None) => (!routine.cron.is_empty()).then(|| when(&routine.cron)),
     };
+    let schedule = when.and_then(|when| {
+        let written = when.read(zone, now).ok()?.written(zone);
 
-    if routine.cron.is_empty() && routine.minutes.is_none() || when.read(zone, now).is_err() {
+        // Such as a weekday for something that runs every day, which would be lost...
+        fields(&when).is_subset(&fields(&written)).then_some(written)
+    });
+    let Some(schedule) = schedule else {
         let said = [&routine.said, &routine.cron].into_iter().find(|said| !said.is_empty());
 
         return Starts {
@@ -175,13 +184,14 @@ fn scheduled(routine: &Start, zone: &TimeZone, now: Timestamp) -> Starts {
             }],
             ..Starts::default()
         };
-    }
+    };
 
     let here = zone.iana_name().unwrap_or("UTC");
     let is_elsewhere = !routine.timezone.is_empty() && !routine.timezone.eq_ignore_ascii_case(here);
 
     Starts {
-        when: vec![when],
+        // Written down anew, so nothing else that was in there comes along...
+        when: vec![schedule],
         to_do: is_elsewhere
             .then(|| {
                 format!(
@@ -193,6 +203,18 @@ fn scheduled(routine: &Start, zone: &TimeZone, now: Timestamp) -> Starts {
             .collect(),
         ..Starts::default()
     }
+}
+
+/// What a schedule says something about.
+fn fields(when: &When) -> HashSet<String> {
+    let written = nano_file::schedule(when);
+
+    written
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, _)| name.clone())
+        .collect()
 }
 
 /// A cron expression as the schedule someone would pick here, if there is one.

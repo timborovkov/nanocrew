@@ -236,6 +236,7 @@ pub async fn show(
     let memories = actions::memories::cards(actions::memories::own(&nano).await?, &user).await?;
     let memory_fits_shared = actions::memories::fits_shared(&nano).await?;
     let may_delete = user.can(NanoPolicy::delete, &nano).await?;
+    let may_give_away = user.can(NanoPolicy::give_away, &nano).await?;
     let services = actions::connections::labels(&user).await?;
     let skills = actions::skills::choices(std::slice::from_ref(&nano), &user).await?;
 
@@ -282,6 +283,7 @@ pub async fn show(
             lists => actions::lists::listed(nano.space_id).await?,
             memoryFitsShared => memory_fits_shared,
             mayDelete => may_delete,
+            mayGiveAway => may_give_away,
             isShared => spaces::is_shared(nano.space_id).await?,
             nanoUsage => actions::usage::of_nano(&nano, &user).await?,
             nanoSpent => actions::spending::spent(&user, Some(nano.id)).await?,
