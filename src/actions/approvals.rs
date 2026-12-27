@@ -20,8 +20,8 @@ use crate::actions::{
     tailnets, unread_tools, uploads, web_pages, web_search, workplaces,
 };
 use crate::ai::memory::Shown;
-use crate::ai::reviewer::{self, Action, OwnerWords};
-use crate::ai::{ChosenModel, RunFailure};
+use crate::ai::reviewer::{self, Action, Checked, OwnerWords};
+use crate::ai::{ChosenModel, Remedy, RunFailure};
 use crate::models::{
     ApprovalMode, ApprovalRule, AskedWorkplace, ChatId, Effect, Entry, Finding, ListChange, McpTool, Memory, Nano,
     NanoChange, Person, Review, Reviewed, RuleKind, Run, SavedLogin, SkillBefore, ToolRule, Trigger, User, YesToList,
@@ -895,15 +895,6 @@ fn needs_owner(item: &Reviewed) -> bool {
 }
 
 async fn check(run: &Run, nano: &Nano, action: &Action<'_>, elsewhere: &[Elsewhere]) -> laravel::Result<Finding> {
-    let model = match ChosenModel::for_approvals(nano, run).await {
-        Ok(model) => model,
-        Err(error) => {
-            let reason = RunFailure::reason(&error).to_owned();
-            laravel::report(error);
-
-            return Ok(Finding::Asked(Some(reason)));
-        }
-    };
     let words = OwnerWords {
         described_by_others: !nano.is_in_words_of(run.into()),
         unanswered: elsewhere
@@ -913,10 +904,51 @@ async fn check(run: &Run, nano: &Nano, action: &Action<'_>, elsewhere: &[Elsewhe
         ..owner_words(run).await?
     };
 
-    Ok(match reviewer::review(&model, nano, &words, action).await {
-        Some(reason) => Finding::Asked(Some(reason)),
-        None => Finding::Passed,
+    let (model, checked) = match ChosenModel::for_approvals(nano, run).await {
+        Ok(model) => {
+            let checked = reviewer::review(&model, nano, &words, action).await;
+
+            (Some(model), checked)
+        }
+        Err(error) => {
+            let reason = RunFailure::reason(&error).to_owned();
+            let remedy = RunFailure::remedy(&error);
+            laravel::report(error);
+
+            match remedy {
+                Remedy::Nothing => (None, Checked::Asked(reason)),
+                _ => (None, Checked::Silent(reason)),
+            }
+        }
+    };
+
+    // Otherwise a nano that goes on with the backup would ask about everything...
+    let checked = match checked {
+        Checked::Silent(reason) => match backup(run, nano, model.as_ref()).await {
+            Some(backup) => match reviewer::review(&backup, nano, &words, action).await {
+                Checked::Silent(_) => Checked::Asked(reason),
+                checked => checked,
+            },
+            None => Checked::Asked(reason),
+        },
+        checked => checked,
+    };
+
+    Ok(match checked {
+        Checked::Passed => Finding::Passed,
+        Checked::Asked(reason) | Checked::Silent(reason) => Finding::Asked(Some(reason)),
     })
+}
+
+/// The backup of whoever the run is for, if it's another one than what didn't answer.
+async fn backup(run: &Run, nano: &Nano, silent: Option<&ChosenModel>) -> Option<ChosenModel> {
+    match ChosenModel::backup_for(nano, run).await {
+        Ok(backup) => backup.filter(|backup| silent.is_none_or(|silent| !backup.is_same(silent))),
+        Err(error) => {
+            laravel::report(error);
+            None
+        }
+    }
 }
 
 /// What the owner wrote for this run, what they wrote since as far as the nano read it, and a little

@@ -295,13 +295,22 @@ pub struct Action<'a> {
     pub on_tailnet: bool,
 }
 
-/// Check an action. Returns why the owner has to look, or nothing if it may go ahead.
+/// What came of a check.
+pub enum Checked {
+    Passed,
+    /// The owner has to look, and why.
+    Asked(String),
+    /// The model never answered, and what to tell the owner if no other one can check it.
+    Silent(String),
+}
+
+/// Check an action.
 ///
-/// Only a clear yes counts as one. A failure, a slow answer or an odd one all go to the owner.
-pub async fn review(model: &ChosenModel, nano: &Nano, words: &OwnerWords, action: &Action<'_>) -> Option<String> {
+/// Only a clear yes counts as one. An odd answer goes to the owner, never to another model for a second opinion.
+pub async fn review(model: &ChosenModel, nano: &Nano, words: &OwnerWords, action: &Action<'_>) -> Checked {
     let prompt = match prompt(nano, words, action) {
         Ok(prompt) => prompt,
-        Err(reason) => return Some(reason.to_owned()),
+        Err(reason) => return Checked::Asked(reason.to_owned()),
     };
 
     // A second try, because small models get the format wrong now and then, and some don't always answer...
@@ -315,27 +324,32 @@ pub async fn review(model: &ChosenModel, nano: &Nano, words: &OwnerWords, action
             Ok(Ok(response)) => response,
             Ok(Err(error)) => {
                 let error = model.explain(error);
-                let may_help = time == 0 && RunFailure::remedy(&error) == Remedy::TryAgain;
+                let remedy = RunFailure::remedy(&error);
                 laravel::report(error);
 
-                if may_help {
+                if time == 0 && remedy == Remedy::TryAgain {
                     continue;
                 }
 
-                return Some("The checking model didn't work, so this one is yours.".to_owned());
+                let reason = "The checking model didn't work, so this one is yours.".to_owned();
+
+                return match remedy {
+                    Remedy::Nothing => Checked::Asked(reason),
+                    _ => Checked::Silent(reason),
+                };
             }
-            Err(_) => return Some("The checking model took too long, so this one is yours.".to_owned()),
+            Err(_) => return Checked::Silent("The checking model took too long, so this one is yours.".to_owned()),
         };
 
         if let Some(answer) = read(model, &response) {
             return match answer.decision {
-                Decision::Pass => None,
-                Decision::Ask => Some(short(&answer.reason)),
+                Decision::Pass => Checked::Passed,
+                Decision::Ask => Checked::Asked(short(&answer.reason)),
             };
         }
     }
 
-    Some("The checking model gave no clear answer, so this one is yours.".to_owned())
+    Checked::Asked("The checking model gave no clear answer, so this one is yours.".to_owned())
 }
 
 #[derive(Debug, Deserialize)]
