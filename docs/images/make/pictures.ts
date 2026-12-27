@@ -241,6 +241,8 @@ async function signUp(): Promise<Person> {
         password_confirmation: password,
     });
     await mara.post('/settings/timezone', { timezone: ZONE }, 'PUT');
+    // The pictures show cards, and a new account is on Auto...
+    await mara.post('/settings/approvals', { mode: 'ask' }, 'PUT');
     // The pictures are of an install that's set up, and until then the start page leads elsewhere...
     await finishSetup(mara);
 
