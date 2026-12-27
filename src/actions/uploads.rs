@@ -204,6 +204,24 @@ pub async fn keep_bytes(nano: &Nano, name: &str, bytes: Vec<u8>) -> laravel::Res
     keep_in(&folder(nano.id), name, bytes).await
 }
 
+/// Keep all of these, or none if one of them fails.
+pub async fn keep_all(nano: &Nano, files: Vec<(&str, Vec<u8>)>) -> laravel::Result<Vec<Kept>> {
+    let mut kept = Vec::with_capacity(files.len());
+
+    for (name, bytes) in files {
+        match keep_bytes(nano, name, bytes).await {
+            Ok(file) => kept.push(file),
+            Err(error) => {
+                discard(&kept).await;
+
+                return Err(error);
+            }
+        }
+    }
+
+    Ok(kept)
+}
+
 pub(super) async fn keep_in(folder: &str, name: &str, bytes: Vec<u8>) -> laravel::Result<Kept> {
     let media_type = infer::get(&bytes).map(|found| found.mime_type());
 

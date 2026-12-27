@@ -300,13 +300,15 @@ fn adds_up(digits: &str) -> bool {
     sum > 0 && sum.is_multiple_of(10)
 }
 
-/// Whether there's a card's number in a text, also with spaces or dashes in between.
+/// Whether there's a card's number in a text, also with spaces or dashes in between, or right after other digits.
 fn holds_a_number(text: &str) -> bool {
-    static NUMBERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d(?:[ -]?\d){11,18}").expect("a pattern"));
+    static DIGITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d(?:[ -]?\d){11,}").expect("a pattern"));
 
-    NUMBERS
-        .find_iter(text)
-        .any(|found| read_number(found.as_str()).is_some())
+    DIGITS.find_iter(text).any(|found| {
+        let digits: String = found.as_str().chars().filter(char::is_ascii_digit).collect();
+
+        (12..=19).any(|length| (length..=digits.len()).any(|end| adds_up(&digits[end - length..end])))
+    })
 }
 
 fn read_expiry(text: &str) -> Option<(u8, u16)> {
@@ -413,6 +415,7 @@ mod tests {
     #[test]
     fn a_name_never_has_the_number_in_it() {
         assert!(holds_a_number("My 4242 4242 4242 4242 card"));
+        assert!(holds_a_number("Visa 2027 4242 4242 4242 4242"));
         assert!(!holds_a_number("Work, since 2024"));
     }
 }

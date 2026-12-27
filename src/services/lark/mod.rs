@@ -26,6 +26,8 @@ const FILE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How much one message holds, as it's sent. Lark takes 30 KB, and counts formatting as more than it is.
 const MOST_BYTES: usize = 28_000;
+/// How long a line that begins code may be to begin it again in the next message, with its language.
+const LONGEST_FENCE: usize = 40;
 
 /// How often to say that we're still there, if Lark doesn't say.
 const USUAL_PING: u64 = 120;
@@ -366,8 +368,10 @@ fn split(text: &str, pieces: &mut Vec<String>) {
 
     // Code that goes on in the next message is code there too...
     if let Some(fence) = fence {
+        // All that's on a long line can't be the language, and would come along for good...
+        let again = if fence.len() <= LONGEST_FENCE { fence } else { "```" };
         split(&format!("{first}\n```"), pieces);
-        split(&format!("{fence}\n{second}"), pieces);
+        split(&format!("{again}\n{second}"), pieces);
     } else {
         split(first, pieces);
         split(second, pieces);
@@ -453,5 +457,19 @@ mod tests {
 
         assert_eq!(pieces.concat().matches("漢字").count(), 9_000);
         assert_eq!(pieces.concat().matches("let é").count(), 2_000);
+    }
+
+    #[test]
+    fn a_line_of_code_can_be_longer_than_a_message() {
+        for text in ["漢".repeat(30_000), "\\\"".repeat(30_000)] {
+            let pieces = pieces(&format!("```{text}\n```"));
+
+            assert!(
+                pieces
+                    .iter()
+                    .all(|piece| json!(content(piece)).to_string().len() <= MOST_BYTES)
+            );
+            assert_eq!(pieces.concat().replace("```", "").replace('\n', ""), text);
+        }
     }
 }

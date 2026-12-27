@@ -194,6 +194,12 @@ pub async fn talk<S: AsyncRead + AsyncWrite + Unpin>(
 
     let end = live.carry(news, way.most.min(MOST)).await;
     live.last_words().await;
+
+    // They asked for something and hung up before it was written down...
+    if live.asks.is_some() && !live.words.is_empty() {
+        live.hand_over().await;
+    }
+
     live.settle_turn();
     live.voice.close().await;
 
@@ -741,6 +747,33 @@ mod tests {
             .await;
 
         assert!(matches!(around.notes.recv().await, Some(Note::Asks { words, .. }) if words == "Call Mum"));
+    }
+
+    #[tokio::test]
+    async fn what_they_asked_for_counts_when_they_hang_up_right_after() {
+        let mut around = begin().await;
+        around
+            .happens(json!({ "type": "input_audio_buffer.speech_started" }))
+            .await;
+        around
+            .happens(json!({ "type": "input_audio_buffer.speech_stopped" }))
+            .await;
+        around.wishes("ask_nano").await;
+        // Until it knows what's wished for...
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        drop(around.page);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        around
+            .model
+            .send(Message::text(
+                json!({ "type": "conversation.item.input_audio_transcription.completed", "transcript": "Call Mum" })
+                    .to_string(),
+            ))
+            .await
+            .expect("it's open");
+
+        assert!(matches!(around.notes.recv().await, Some(Note::Asks { words, .. }) if words == "Call Mum"));
+        assert_eq!(around.talk.await.expect("no panic"), End::Left);
     }
 
     #[tokio::test]

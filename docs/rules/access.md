@@ -1,0 +1,41 @@
+---
+paths:
+    - 'src/actions/{spaces,members,invites,devices,confirmations,challenges,passkeys,sso,welcome}.rs'
+    - 'src/services/{oidc,passkeys}.rs'
+    - 'src/models/{space,device,passkey,sso,user}.rs'
+    - 'src/http/middleware/**'
+    - 'src/http/handlers/{confirmations,devices,invite*,joins,passkey*,passwords,registrations,sessions,space*,sso_*,welcome}.rs'
+    - 'src/routes/**'
+    - 'tests/access.rs'
+---
+
+# Who may do what
+
+- A nano, its memory and a group belong to a space, and everyone in the space may use them. `actions::spaces::role` is the one place that says who is in a space, and every policy asks it.
+- Only an invite lets someone into a space, through `invites::claim`, in one transaction with the membership.
+- An invite's token is in the part of the link after the `#`, and only its hash is saved. Never put it in a path, a prop, a session or a log.
+- `members::remove` is the one way out of a space, and ends what the person had running there.
+- What costs money or opens an account stays with one person, never the space: connections, keys, sign-ins, saved logins, usage, rules and modes. Routines are one person's too.
+- The model in `.env` is only for whoever set the server up, unless `SHARE_SERVER_MODEL` is on. Ask `chosen_model::server_model_for`.
+- What counts for the whole install, like where computers run, is behind `InstallPolicy::manage`. Nothing else decides who runs the install.
+- Every login is a `Device`. `know_device` writes it down after the handler that logged someone in, whichever way, and ends a session whose device is gone. A login from before there were devices gets one with its next request. The cookie that names a device logs nobody in.
+- `devices::end_others` is the one way to log out elsewhere, which changing the password does too. It ends this browser's device too and gives it a new one, or a copy of its cookies would stay logged in. What lets something in from outside later, such as a code for Telegram, is deleted there.
+- What was on its way with the old cookies is answered later than the new ones come, so `keep_new_cookies` lets no late answer touch cookies and has the browser ask again.
+- Only someone who shows who they are pushes out another device when there are too many (`Came`), never a browser that was remembered.
+- Whatever keeps a connection open for someone ends with `devices::until_logged_out`.
+- Sessions are never kept in cookies alone (`config::session`), because a late answer would bring one back after logging out.
+- A request can go on for long after `know_device` let it in, and its sender may be logged out meanwhile. So whatever lets someone or something in, such as an invite, a shared page, a key, a login for a website, a connection or a code for Telegram, says what nanos may do without asking, answers a card, or steers nanos from then on, takes the request's `devices::Login` and saves in `Login::transaction`, which looks again under the lock that logging out takes. Joining a space, hiring a nano, its profile, memories, skills, routines and which nano answers in Telegram all steer them.
+- `watch_body` covers everything else until all of a body is there. The few milliseconds after that are fine for the rest: a message, starting a routine once, lists, pages, and whatever only ends or deletes something. What tells pages about a change waits for the transaction with `db::after_commit`. A handler that waits for another server after that saves in `Login::transaction`. Only what can't be undone and isn't one save, like switching places, calls `Login::ensure` right before it instead. A sign-in somewhere else only ends in the login that began it (`Login::device_id`).
+- Whatever changes how someone logs in takes a `Confirmation` and saves in its `transaction`, which checks it and the `Login` once more. That goes by a cookie only the browser that confirmed gets, never by the session alone, because whoever copied its cookies before is in the same one. It counts for one `Purpose`, and downloading a backup is another.
+- Never keep in a session what someone may do because they showed who they are.
+- Where passkeys work comes from `APP_URL` alone (`Site::here`), never from a request. `passkeys::owner` is the one place that says whose passkey answered.
+- What a device sends is a stranger's until `services::passkeys` has checked all of it. Every refusal says the same, so nobody learns who has an account, also when its count went back, which only warns its owner.
+- A passkey's challenge is for one reason, one session and five minutes, and `challenges::use_up` lets it count once. It isn't kept in the session, because requests at the same time overwrite each other there.
+- The password stays a way in, so nothing may leave someone with only a passkey, which stops working when the address changes.
+- Single sign-on goes through `actions::sso`, and `services::oidc` is the one place that checks what a provider says. A login there belongs to an account only through its `SsoAccount`, by issuer and subject, never by email.
+- Someone connects a provider while logged in, or with their password on the way to it. Only the first of these replaces what they connected before (`Shown`), or a stolen password would shut its owner out. `connect` checks that the login or password still counts when they come back.
+- `sso::join` is the one way single sign-on makes an account, and only with an invite, an allowed domain the provider vouches for, or open sign-up.
+- A sign-in at the provider is for one `Purpose` and one session, for ten minutes, and `sso::finish` lets it count once. Its return address comes from `APP_URL` alone. The provider can hold back its answer until someone changes the setting, so whatever saves something from it, also `sso_at`, asks `sso::still` or compares its `mark` in that transaction.
+- After the welcome's forms and sign-ins, `welcome::back` chooses between two fixed pages of ours. A sign-in remembers in its own attempt whether it began there. Never send anyone to an address from a request.
+- Whether single sign-on is required is read from the database each time (`sso::required`), so `stop-requiring-sso` works beside a running server. While it is, `know_device` ends every login whose `Device::sso_at` is missing or older than `SSO_DAYS`, so a new way to log in needs no check of its own. What notifies someone in a browser asks `devices::that_hear`.
+- While single sign-on is required, nothing may change the provider, or nobody could get in. Whoever came with it may have no password (`User::has_password`), so nothing may leave them without the provider, unless whoever runs the install turns it off. `reset-password` on the server is the way back for anyone.

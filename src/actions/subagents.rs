@@ -49,8 +49,6 @@ const SILENT_AT_LIMIT: &str = "It got stuck, and didn't say what is done and wha
 
 const TOO_MANY: &str = "That's more work than one request can have. Do the rest yourself.";
 
-const UNFINISHED: [RunStatus; 3] = [RunStatus::Queued, RunStatus::Running, RunStatus::Waiting];
-
 /// The subagents that a run may know about: those of its chat, for the same person and the same request
 /// of another nano, if it's for one.
 fn beside(run: &Run) -> db::Builder<Subagent> {
@@ -78,9 +76,8 @@ async fn find(run: &Run, id: u64) -> laravel::Result<Subagent> {
 
 /// Its runs that haven't ended, oldest first.
 async fn unfinished(subagent_id: u64) -> laravel::Result<Vec<Run>> {
-    Run::query()
+    Run::unfinished()
         .filter(Run::subagent_id.eq(subagent_id))
-        .filter(Run::status.is_in(UNFINISHED))
         .order_by(Run::id.asc())
         .get()
         .await
@@ -335,11 +332,10 @@ pub async fn go_on(run: &Run, nano: &Nano) -> laravel::Result<Aftermath> {
 
 /// Whether a nano said that it waits for the rest, and there's no rest any more. `run` is over.
 async fn owes_an_answer(run: &Run) -> laravel::Result<bool> {
-    let goes_on = Run::query()
+    let goes_on = Run::unfinished()
         .filter(Run::nano_id.eq(run.nano_id))
         .filter(Run::chain.eq(run.chain.as_str()))
         .filter(Run::id.ne(run.id))
-        .filter(Run::status.is_in(UNFINISHED))
         .exists()
         .await?;
 

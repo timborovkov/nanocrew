@@ -90,7 +90,7 @@ pub use mail::{
     WaitingMail, WaitingMailPolicy,
 };
 pub use mcp_server::{McpServer, McpServerPolicy, ServerKind, SignIn};
-pub use mcp_tool::{McpTool, Review, ToolRule};
+pub use mcp_tool::{McpTool, Review, ToolFacts, ToolRule};
 pub use meeting::{Meeting, MeetingPolicy, MeetingService, MeetingSetting, MeetingStatus, Platform};
 pub use memory::{Memory, MemoryPolicy};
 pub use message_request::MessageRequest;

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use laravel::db::Json;
+use laravel::db::{self, Json};
 use laravel::model::{BelongsTo, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
@@ -168,6 +168,12 @@ pub struct Run {
 }
 
 impl Run {
+    /// The runs that haven't ended yet. The condition is that of the index `unfinished_runs`, word for word, or
+    /// SQLite goes through every run there ever was.
+    pub fn unfinished() -> db::Builder<Self> {
+        Self::query().filter(db::raw!("runs.status IN ('queued', 'running', 'waiting')"))
+    }
+
     /// Whether all it waits for is that its owner uses the nano's browser, or gives it a login.
     pub fn only_wants_takeover(&self) -> bool {
         let mut asked = self

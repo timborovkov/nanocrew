@@ -23,7 +23,7 @@ export default function Space({ members, invites, can_send }: Props) {
     return (
         // What someone typed or copied in one space means nothing in the next...
         <div key={space.id}>
-            <Head title="People" />
+            <Head title="Name and people" />
             <Intro>
                 Everyone in{' '}
                 <strong className="font-medium wrap-anywhere text-foreground">{space.name}</strong>{' '}

@@ -659,9 +659,8 @@ pub async fn forget_old() -> laravel::Result<()> {
             .order_by(Upload::id.desc())
             .get()
             .await?;
-        let unread: HashSet<u64> = Run::query()
+        let unread: HashSet<u64> = Run::unfinished()
             .filter(Run::nano_id.eq(nano_id))
-            .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running, RunStatus::Waiting]))
             .pluck(Run::id)
             .await?
             .into_iter()

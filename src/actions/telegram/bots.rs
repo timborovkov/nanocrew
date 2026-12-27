@@ -5,6 +5,7 @@ use laravel::time::{SignedDuration, Timestamp};
 use tokio::sync::Mutex;
 
 use crate::actions::devices::Login;
+use crate::actions::messaging::outgoing;
 use crate::models::{TelegramBot, TelegramCard, TelegramCode, TelegramOutgoing, User};
 use crate::services::feed::Feed;
 use crate::services::telegram::{Api, Refusal};
@@ -238,11 +239,9 @@ pub async fn note(refusal: Option<&Refusal>) -> laravel::Result<()> {
 
 /// Send nothing for a while, because Telegram said so.
 pub async fn pause(seconds: u64) -> laravel::Result<()> {
-    let seconds = i64::try_from(seconds).unwrap_or(i64::MAX).clamp(1, 3_600);
-
     TelegramBot::query()
         .update()
-        .send_after(Some(laravel::now().timestamp() + SignedDuration::from_secs(seconds)))
+        .send_after(Some(outgoing::paused_until(seconds)))
         .await?;
 
     Ok(())

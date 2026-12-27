@@ -487,7 +487,8 @@ async fn standing(nano: &Nano, person: Person, run_id: Option<u64>) -> laravel::
         return Err(RunFailure::no_longer_here().into());
     }
 
-    let others = people::others_wrote(&nano, person, &Transcript::load(&nano).await?).await?;
+    let transcript = Transcript::load(&nano).await?;
+    let others = people::others_wrote(&nano, person, &transcript).await?;
     let run = match run_id {
         Some(id) => Run::find(id).await?,
         None => None,
@@ -505,7 +506,7 @@ async fn standing(nano: &Nano, person: Person, run_id: Option<u64>) -> laravel::
                 effect: rule.effect,
             })
             .collect(),
-        outside: others || has_outside_content(&nano).await?,
+        outside: others || has_outside_content_in(&nano, &transcript).await?,
         others: others || spaces::has_been_shared(nano.space_id).await?,
         connected: connected_tools(&nano, person, run.as_ref()).await?,
         // Its browser is everyone's here, so it could be signed in as any of them...
@@ -594,7 +595,11 @@ pub async fn lent(run: &Run, person: Person) -> laravel::Result<Option<Lent>> {
         None => None,
     };
     let own = match first {
-        Some(first) => connections::usable_servers(&first, person).await?,
+        Some(first) => {
+            let servers = connections::servers_for(&first, person).await?;
+
+            servers.into_iter().map(|server| server.id).collect()
+        }
         None => HashSet::new(),
     };
 
@@ -612,10 +617,12 @@ pub async fn lent(run: &Run, person: Person) -> laravel::Result<Option<Lent>> {
 /// messages as the model gets, so by then the replies that were written while the model could
 /// still see it are gone too.
 pub async fn has_outside_content(nano: &Nano) -> laravel::Result<bool> {
-    let transcript = Transcript::load(nano).await?;
+    has_outside_content_in(nano, &Transcript::load(nano).await?).await
+}
 
-    Ok(outside_in(nano, &transcript, None).await?
-        || runs_in_sight(nano, &transcript, None)
+async fn has_outside_content_in(nano: &Nano, transcript: &Transcript) -> laravel::Result<bool> {
+    Ok(outside_in(nano, transcript, None).await?
+        || runs_in_sight(nano, transcript, None)
             .filter(db::raw!("EXISTS (SELECT 1 FROM unread_tools WHERE run_id = runs.id)"))
             .exists()
             .await?)

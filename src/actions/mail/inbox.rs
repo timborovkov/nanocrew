@@ -1122,20 +1122,9 @@ pub(super) fn is_wanted(file: &Attachment) -> bool {
 }
 
 async fn keep_files(nano: &Nano, mail: &Mail, files: &[Attachment]) -> laravel::Result<Vec<uploads::Kept>> {
-    let mut kept = Vec::with_capacity(files.len());
+    let files = files.iter().map(|file| (file.name.as_str(), mail.bytes_of(file)));
 
-    for file in files {
-        match uploads::keep_bytes(nano, &file.name, mail.bytes_of(file)).await {
-            Ok(file) => kept.push(file),
-            Err(error) => {
-                uploads::discard(&kept).await;
-
-                return Err(error);
-            }
-        }
-    }
-
-    Ok(kept)
+    uploads::keep_all(nano, files.collect()).await
 }
 
 /// What a nano gets to read, which is also what the chat shows. A file that could have changed on the way may do

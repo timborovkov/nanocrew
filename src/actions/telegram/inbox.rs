@@ -2,16 +2,19 @@ use std::collections::HashSet;
 
 use laravel::db::{self, values};
 use laravel::model::{create, update};
-use laravel::rate_limit::{self, Limit};
 use laravel::time::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::accounts::{self, Linked};
+use super::accounts;
 use super::cards::{self, Pressed};
 use super::commands::{self, Command, HELP};
 use super::{bots, replies};
-use crate::actions::messaging::{pick, stops};
+use crate::actions::messaging::codes::Linked;
+use crate::actions::messaging::incoming::{
+    self, BAD_CODE, BATCH, FAILED, MAX_FILE_BYTES, MAX_ROUNDS, NO_ROOM, NOT_LINKED, TOO_LARGE, UNLINKED, is_early,
+};
+use crate::actions::messaging::{self, pick, stops};
 use crate::actions::runs::on_heap;
 use crate::actions::voice::{self, Unheard, VoiceModel};
 use crate::actions::{goals, runs, uploads};
@@ -24,9 +27,8 @@ use crate::services::voice::listen::{MAX_SECONDS, Sound};
 
 const UPDATES: &str = "telegram_updates";
 
-/// How long to remember an update. Telegram starts over with its numbers after a quiet week, so this
-/// has to be less.
-const REMEMBERED: SignedDuration = SignedDuration::from_hours(6 * 24);
+/// What limits on guessing and on strangers are kept under.
+const APP: &str = "telegram";
 
 /// Photos sent together arrive one by one. This is how long to wait for the next.
 const ALBUM_GAP: SignedDuration = SignedDuration::from_secs(2);
@@ -34,23 +36,7 @@ const ALBUM_GAP: SignedDuration = SignedDuration::from_secs(2);
 /// How many messages one album has at most.
 const ALBUM: usize = 10;
 
-/// How often to try an update. The pauses in between double, so this is about a minute.
-const MAX_ATTEMPTS: u32 = 6;
-
-/// How many people one round gets to, and how many rounds there are before the next tick.
-const BATCH: u64 = 100;
-const MAX_ROUNDS: usize = 100;
-
-const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
-
-const NOT_LINKED: &str =
-    "This bot only answers people who linked their account. In Nanocrew, open Settings, then Messaging, to get a code.";
-const BAD_CODE: &str = "That code doesn’t work. Get a new one in Nanocrew, under Settings, then Messaging.";
 const TAKEN: &str = "This Telegram account is linked to someone else in Nanocrew. Send /unlink first.";
-const FAILED: &str = "Something went wrong with your last message, so your nano didn’t get it. Send it again.";
-const TOO_LARGE: &str = "I can only take files up to 10 MB, so your nano didn’t get this message.";
-const NO_ROOM: &str = "This chat has no room for more files, so your nano didn’t get this message. All the files in \
-    it can be up to 1 GB together.";
 const UNREADABLE: &str = "I can’t read this kind of message yet. Send text, voice messages, photos or \
     files.";
 const TOO_LONG: &str = "I can only listen to voice messages of up to 10 minutes, so your nano didn’t get this one.";
@@ -204,12 +190,11 @@ async fn work(with_files: bool) -> laravel::Result<()> {
     // People with something that has to be done before anything later of theirs...
     let mut held = HashSet::new();
     let now = laravel::now().timestamp();
-    let is_early = |row: &Row| row.not_before.is_some_and(|after| after > now);
 
     // One thing from each person at a time, so nobody waits for all that someone else sent...
     for _ in 0..MAX_ROUNDS {
         if !with_files {
-            for row in urgent().await?.iter().filter(|row| !is_early(row)) {
+            for row in urgent().await?.iter().filter(|row| !is_early(row.not_before, now)) {
                 attempt(&api, &[row]).await?;
             }
         }
@@ -223,7 +208,7 @@ async fn work(with_files: bool) -> laravel::Result<()> {
         for row in next {
             let sender_id = row.sender_id;
 
-            if is_early(&row) {
+            if is_early(row.not_before, now) {
                 held.insert(sender_id);
                 continue;
             }
@@ -343,15 +328,7 @@ fn to_keep_at<'a>(messages: &[Message], words: &'a str) -> Option<&'a str> {
 /// Try again later. After a few times, tell them it didn't work instead of holding up what comes
 /// after.
 async fn give_up(row: &Row, together: &[&Row]) -> laravel::Result<()> {
-    if row.attempts + 1 < MAX_ATTEMPTS {
-        db::table(UPDATES)
-            .filter(db::col("id").eq(row.id))
-            .update(values! {
-                attempts: row.attempts + 1,
-                not_before: laravel::now().timestamp() + SignedDuration::from_secs(2 << row.attempts),
-            })
-            .await?;
-
+    if incoming::try_again(UPDATES, row.id, row.attempts).await? {
         return Ok(());
     }
 
@@ -368,14 +345,7 @@ async fn give_up(row: &Row, together: &[&Row]) -> laravel::Result<()> {
 /// Mark updates as handled, and forget what they said. It belongs in the transaction that acts on
 /// them, so each counts once. Returns false if they were handled already.
 async fn mark(rows: &[&Row]) -> laravel::Result<bool> {
-    let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
-    let marked = db::table(UPDATES)
-        .filter(db::col("id").is_in(ids))
-        .filter(db::col("handled").eq(false))
-        .update(values! { handled: true, payload: None::<String> })
-        .await?;
-
-    Ok(marked > 0)
+    incoming::mark(UPDATES, rows.iter().map(|row| row.id).collect()).await
 }
 
 async fn take(api: &Api, rows: &[&Row]) -> laravel::Result<()> {
@@ -418,7 +388,7 @@ async fn wrote(api: &Api, rows: &[&Row], messages: &[Message], sender: &Person) 
 
     if account.blocked {
         update!(account { blocked: false }).await?;
-        accounts::tell(&account).await?;
+        messaging::tell(&account).await?;
     }
 
     match command {
@@ -434,11 +404,7 @@ async fn wrote(api: &Api, rows: &[&Row], messages: &[Message], sender: &Person) 
                     Command::Switch(name) => commands::switch(account, name).await,
                     Command::Unlink => {
                         accounts::unlink(account).await?;
-                        replies::tell(
-                            sender.id,
-                            "Unlinked. Your nanos don’t get what you write here any more.",
-                        )
-                        .await
+                        replies::tell(sender.id, UNLINKED).await
                     }
                     Command::Help | Command::Start(_) | Command::Stop | Command::Keep(_) => {
                         replies::tell(sender.id, HELP).await
@@ -522,11 +488,9 @@ fn said(messages: &[Message]) -> String {
     words.join("\n\n")
 }
 
-/// Link someone who sent a code. Guessing is slowed down, and gets no answer after a while.
+/// Link someone who sent a code.
 async fn start(rows: &[&Row], code: &str, sender: &Person) -> laravel::Result<()> {
-    let guesses = format!("telegram-codes:{}", sender.id);
-
-    if rate_limit::attempt(&guesses, Limit::per_hour(10)).await?.is_err() {
+    if !incoming::may_guess(APP, &sender.id.to_string()).await? {
         return mark(rows).await.map(|_| ());
     }
 
@@ -538,7 +502,7 @@ async fn start(rows: &[&Row], code: &str, sender: &Person) -> laravel::Result<()
         let answer = match accounts::link(code, sender.id, &sender.name()).await? {
             Linked::Done(linked) => {
                 let (user, nano) = *linked;
-                accounts::tell(&user).await?;
+                messaging::tell(&user).await?;
 
                 format!(
                     "Linked to {}’s account. {} answers you here from now on.\n\n{HELP}",
@@ -557,12 +521,10 @@ async fn start(rows: &[&Row], code: &str, sender: &Person) -> laravel::Result<()
 
 /// Tell a stranger once why nobody answers. Nothing they write goes any further.
 async fn turn_away(rows: &[&Row], chat_id: i64) -> laravel::Result<()> {
-    let is_first = rate_limit::attempt(&format!("telegram-strangers:{chat_id}"), Limit::per_day(1))
-        .await?
-        .is_ok();
+    let is_new = incoming::is_new(APP, &chat_id.to_string()).await?;
 
     db::transaction(async |_tx| {
-        if mark(rows).await? && is_first {
+        if mark(rows).await? && is_new {
             replies::tell(chat_id, NOT_LINKED).await?;
         }
 
@@ -598,8 +560,7 @@ async fn stop(rows: &[&Row], account: &TelegramAccount) -> laravel::Result<()> {
     .await?;
 
     if let Some(aftermath) = stopped {
-        runs::end_stopped(&nano, aftermath).await?;
-        runs::start(&nano).await?;
+        stops::finish(&nano, aftermath).await?;
     }
 
     Ok(())
@@ -774,8 +735,7 @@ async fn download(api: &Api, id: &str) -> laravel::Result<Option<Vec<u8>>> {
     }
 }
 
-/// Hand a message to the nano. The run and the mark on its update are saved together, so neither a
-/// restart nor Telegram sending it again can start it twice.
+/// Hand a message to the nano.
 async fn deliver(
     api: &Api,
     rows: &[&Row],
@@ -812,29 +772,18 @@ async fn deliver(
         return refuse(rows, account, NO_ROOM).await;
     }
 
-    let mut kept = Vec::with_capacity(read.len());
-
-    for (name, bytes) in read {
-        match uploads::keep_bytes(&nano, name, bytes).await {
-            Ok(file) => kept.push(file),
-            Err(error) => {
-                uploads::discard(&kept).await;
-
-                return Err(error);
-            }
-        }
-    }
-
+    let work = runs::Work {
+        forwarded: how.forwarded,
+        keeps_at: how.keeps_at,
+        ..runs::Work::new(account, Trigger::Message, words)
+    };
+    let kept = uploads::keep_all(&nano, read).await?;
+    // Both are saved together, so neither a restart nor Telegram sending it again can start it twice...
     let saved = db::transaction(async |_tx| {
         if !mark(rows).await? {
             return Ok(false);
         }
 
-        let work = runs::Work {
-            forwarded: how.forwarded,
-            keeps_at: how.keeps_at,
-            ..runs::Work::new(account, Trigger::Message, words)
-        };
         let run = runs::save(&nano, &work, &kept).await?;
 
         create!(MessageRequest {
@@ -995,13 +944,5 @@ async fn kept_by(account: &TelegramAccount, id: &str) -> laravel::Result<Option<
 
 /// Forget updates that Telegram won't send again.
 pub async fn sweep() -> laravel::Result<()> {
-    let before = laravel::now().timestamp() - REMEMBERED;
-
-    db::table(UPDATES)
-        .filter(db::col("handled").eq(true))
-        .filter(db::col("received_at").lt(before))
-        .delete()
-        .await?;
-
-    Ok(())
+    incoming::sweep(UPDATES).await
 }

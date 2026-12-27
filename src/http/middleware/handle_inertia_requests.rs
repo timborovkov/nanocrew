@@ -1,5 +1,9 @@
-use laravel::inertia::{self, Props, props};
+use std::sync::Arc;
+
+use laravel::inertia::{self, Prop, Props, props};
 use laravel::prelude::*;
+use serde::Serialize;
+use tokio::sync::OnceCell;
 
 use crate::actions::spaces::{self, SpaceCard};
 use crate::actions::{approval_queue, crew, groups, models, push, spending, telemetry, voice, welcome};
@@ -18,94 +22,61 @@ impl inertia::Middleware for HandleInertiaRequests {
         }
 
         let user = request.user::<User>().await?;
+        let status = request
+            .session()
+            .ok()
+            .and_then(|session| session.get::<String>("status"));
 
         if let Some(user) = &user {
             own_sites::opened(user.id, &request.origin());
         }
 
-        let spaces = match &user {
-            Some(user) => spaces::of(user).await?,
-            None => Vec::new(),
+        let (user_id, name, timezone) = match &user {
+            Some(user) => (Some(user.id), Some(user.name.clone()), user.timezone.clone()),
+            None => (None, None, None),
         };
-        let space = match &user {
-            Some(user) => Some(shown(request, user).await?),
-            None => None,
-        };
-        let (crew, groups, archived) = match (&space, &user) {
-            (Some(space), Some(user)) => (
-                crew::load(space.id, user).await?,
-                groups::list(space.id, user).await?,
-                crew::archived(space.id).await?,
-            ),
-            _ => (Vec::new(), Vec::new(), Vec::new()),
-        };
+        let shell = user.map(|user| {
+            Arc::new(Shell {
+                user,
+                about: About::of(request),
+                space: OnceCell::new(),
+            })
+        });
 
-        let to_approve = match &user {
-            Some(user) => approval_queue::count(user).await?,
-            None => 0,
-        };
-
-        let main_model = match &user {
-            Some(user) => Some(models::main_model(user).await?),
-            None => None,
-        };
-
-        let voice = match &user {
-            Some(user) => Some(voice::card(user).await?),
-            None => None,
-        };
-
-        let runs_install = match &user {
-            Some(user) => User::runs_install(user.id).await?,
-            None => false,
-        };
-
-        let telemetry_notice = match runs_install {
-            true => telemetry::notice().await?,
-            false => None,
-        };
-
-        let on_hold = match &user {
-            Some(user) => spending::on_hold(user).await?,
-            None => None,
-        };
-
-        let has_model = main_model.as_ref().is_some_and(|model| model.name().is_some());
-        let has_nano = !crew.is_empty();
-        let (settler, answered, is_signed_in) = (user.clone(), user.clone(), user.is_some());
-
-        let timezone = user.as_ref().and_then(|user| user.timezone.clone());
-
+        // This runs before every request, also one that only saves something or gets a picture. So whatever has to be
+        // looked up waits until a page is made that asks for it...
         Ok(props! {
             appName => laravel::config().app.name.clone(),
-            userId => inertia::always(user.as_ref().map(|user| user.id)),
-            userName => user.map(|user| user.name),
-            space => space,
-            spaces => spaces,
-            crew => crew,
-            groups => groups,
-            archived => archived,
-            toApprove => to_approve,
-            mainModel => main_model,
-            voice => voice,
+            userId => inertia::always(user_id),
+            userName => name,
             timezone => timezone,
-            onHold => on_hold,
-            runsInstall => runs_install,
-            telemetryNotice => telemetry_notice,
-            wasAnswered => inertia::lazy(async move || match &answered {
-                Some(user) => welcome::was_answered(user).await,
-                None => Ok(false),
-            }),
-            setup => inertia::lazy(async move || match &settler {
-                Some(user) => welcome::setup(user, has_model, has_nano).await,
-                None => Ok(None),
-            }),
-            // So any page can turn on notifications. The first time makes it, so only when it's asked for...
-            pushKey => inertia::optional(async move || match is_signed_in {
-                true => push::public_key().await.map(Some),
+            status => status,
+            space => prop(&shell, async move |shell: Arc<Shell>| shell.space().await.cloned().map(Some)),
+            spaces => prop(&shell, async move |shell: Arc<Shell>| spaces::of(&shell.user).await),
+            crew => prop(&shell, async move |shell: Arc<Shell>| crew::load(shell.space().await?.id, &shell.user).await),
+            groups => prop(&shell, async move |shell: Arc<Shell>| groups::list(shell.space().await?.id, &shell.user).await),
+            archived => prop(&shell, async move |shell: Arc<Shell>| crew::archived(shell.space().await?.id).await),
+            toApprove => prop(&shell, async move |shell: Arc<Shell>| approval_queue::count(&shell.user).await),
+            mainModel => prop(&shell, async move |shell: Arc<Shell>| models::main_model(&shell.user).await.map(Some)),
+            voice => prop(&shell, async move |shell: Arc<Shell>| voice::card(&shell.user).await.map(Some)),
+            onHold => prop(&shell, async move |shell: Arc<Shell>| spending::on_hold(&shell.user).await),
+            runsInstall => prop(&shell, async move |shell: Arc<Shell>| User::runs_install(shell.user.id).await),
+            telemetryNotice => prop(&shell, async move |shell: Arc<Shell>| match User::runs_install(shell.user.id).await? {
+                true => telemetry::notice().await,
                 false => Ok(None),
             }),
-            status => request.session().ok().and_then(|session| session.get::<String>("status")),
+            wasAnswered => prop(&shell, async move |shell: Arc<Shell>| welcome::was_answered(&shell.user).await),
+            setup => prop(&shell, async move |shell: Arc<Shell>| {
+                let has_model = models::main_model(&shell.user).await?.name().is_some();
+                let has_nano = crew::has_any(shell.space().await?.id).await?;
+
+                welcome::setup(&shell.user, has_model, has_nano).await
+            }),
+            // So any page can turn on notifications. The first time makes it, so only when it's asked for...
+            pushKey => inertia::optional(async move || match user_id {
+                Some(_) => push::public_key().await.map(Some),
+                None => Ok(None),
+            }),
         })
     }
 
@@ -114,23 +85,73 @@ impl inertia::Middleware for HandleInertiaRequests {
     }
 }
 
-/// The space a page is about: the one its nano or group is in, the one in its address, or the one they opened last.
-async fn shown(request: &Request, user: &User) -> laravel::Result<SpaceCard> {
-    let id = |name: &str| request.route(name).and_then(|id| id.parse::<u64>().ok());
-    // Two tabs can show nanos from two spaces...
-    let space_id = if let Some(id) = id("nano") {
-        Nano::find(id).await?.map(|nano| nano.space_id)
-    } else if let Some(id) = id("group") {
-        Group::find(id).await?.map(|group| group.space_id)
-    } else {
-        id("space")
-    };
+/// What the parts around a page are read for.
+struct Shell {
+    user: User,
+    about: About,
+    space: OnceCell<SpaceCard>,
+}
 
-    if let Some(space_id) = space_id
-        && let Some(space) = spaces::of(user).await?.into_iter().find(|space| space.id == space_id)
-    {
-        return Ok(space);
+impl Shell {
+    /// The space a page is about: the one its nano or group is in, the one in its address, or the one they opened
+    /// last.
+    async fn space(&self) -> laravel::Result<&SpaceCard> {
+        self.space
+            .get_or_try_init(async || {
+                // Two tabs can show nanos from two spaces...
+                let space_id = match self.about {
+                    About::Nano(id) => Nano::find(id).await?.map(|nano| nano.space_id),
+                    About::Group(id) => Group::find(id).await?.map(|group| group.space_id),
+                    About::Space(id) => Some(id),
+                    About::Nothing => None,
+                };
+
+                if let Some(space_id) = space_id
+                    && let Some(space) = spaces::of(&self.user)
+                        .await?
+                        .into_iter()
+                        .find(|space| space.id == space_id)
+                {
+                    return Ok(space);
+                }
+
+                spaces::current(&self.user).await
+            })
+            .await
     }
+}
 
-    spaces::current(user).await
+/// What the address of a page names.
+enum About {
+    Nano(u64),
+    Group(u64),
+    Space(u64),
+    Nothing,
+}
+
+impl About {
+    fn of(request: &Request) -> Self {
+        let id = |name: &str| request.route(name).and_then(|id| id.parse::<u64>().ok());
+
+        id("nano")
+            .map(Self::Nano)
+            .or_else(|| id("group").map(Self::Group))
+            .or_else(|| id("space").map(Self::Space))
+            .unwrap_or(Self::Nothing)
+    }
+}
+
+/// Something around the page that's only read when it's asked for. Nobody who's signed out gets any of it.
+fn prop<T, F, Fut>(shell: &Option<Arc<Shell>>, read: F) -> Prop
+where
+    T: Serialize + Default + Send + 'static,
+    F: FnOnce(Arc<Shell>) -> Fut + Send + 'static,
+    Fut: Future<Output = laravel::Result<T>> + Send + 'static,
+{
+    let shell = shell.clone();
+
+    inertia::lazy(async move || match shell {
+        Some(shell) => read(shell).await,
+        None => Ok(T::default()),
+    })
 }

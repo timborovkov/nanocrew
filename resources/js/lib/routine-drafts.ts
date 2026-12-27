@@ -26,6 +26,10 @@ export function keepRoutineDraft(nanoId: number, draft: RoutineDraft): void {
     }
 }
 
+export function forgetRoutineDrafts(): void {
+    drafts.clear();
+}
+
 export function dropRoutineDraft(nanoId: number): void {
     drafts.delete(nanoId);
 }

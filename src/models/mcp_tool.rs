@@ -1,4 +1,4 @@
-use laravel::db::Json;
+use laravel::db::{FromRow, Json};
 use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
@@ -56,17 +56,47 @@ pub enum Review {
     Changed,
 }
 
+impl Review {
+    fn of(fingerprint: &str, approved: Option<&str>) -> Self {
+        match approved {
+            Some(approved) if approved == fingerprint => Self::Seen,
+            Some(_) => Self::Changed,
+            None => Self::New,
+        }
+    }
+}
+
 impl McpTool {
     pub fn review(&self) -> Review {
-        match &self.approved_fingerprint {
-            Some(approved) if *approved == self.fingerprint => Review::Seen,
-            Some(_) => Review::Changed,
-            None => Review::New,
-        }
+        Review::of(&self.fingerprint, self.approved_fingerprint.as_deref())
     }
 
     pub fn is_usable(&self) -> bool {
         self.offered && self.problem.is_none() && self.rule != ToolRule::Block
+    }
+}
+
+/// A tool that its server has, without what models are told about it. That can be a lot, and what a nano may do
+/// is looked up before each of its steps.
+#[derive(FromRow)]
+pub struct ToolFacts {
+    pub id: u64,
+    pub mcp_server_id: u64,
+    pub name: String,
+    pub operation: Option<Json<Operation>>,
+    pub problem: Option<String>,
+    pub fingerprint: String,
+    pub approved_fingerprint: Option<String>,
+    pub rule: ToolRule,
+}
+
+impl ToolFacts {
+    pub fn review(&self) -> Review {
+        Review::of(&self.fingerprint, self.approved_fingerprint.as_deref())
+    }
+
+    pub fn is_usable(&self) -> bool {
+        self.problem.is_none() && self.rule != ToolRule::Block
     }
 }
 

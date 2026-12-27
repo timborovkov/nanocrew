@@ -319,28 +319,21 @@ async fn forget_choices(nanos: &[Nano], person: Person) -> laravel::Result<()> {
         .filter(NanoChoice::nano_id.is_in(ids.clone()))
         .delete()
         .await?;
-    db::table("mcp_server_nano")
-        .filter(db::col("nano_id").is_in(ids.clone()))
-        .filter(db::raw!(
-            "mcp_server_id IN (SELECT id FROM mcp_servers WHERE user_id = {user_id})"
-        ))
-        .delete()
-        .await?;
-    // The cards stay with whoever they belong to, like their logins...
-    db::table("nano_payment_card")
-        .filter(db::col("nano_id").is_in(ids.clone()))
-        .filter(db::raw!(
-            "payment_card_id IN (SELECT id FROM payment_cards WHERE user_id = {user_id})"
-        ))
-        .delete()
-        .await?;
-    db::table("nano_skill")
-        .filter(db::col("nano_id").is_in(ids))
-        .filter(db::raw!(
-            "skill_id IN (SELECT id FROM skills WHERE user_id = {user_id})"
-        ))
-        .delete()
-        .await?;
+
+    // What's theirs stays with them, but not which nanos here may use it...
+    for (choices, of, theirs) in [
+        ("mcp_server_nano", "mcp_server_id", "mcp_servers"),
+        ("nano_payment_card", "payment_card_id", "payment_cards"),
+        ("nano_saved_login", "saved_login_id", "saved_logins"),
+        ("coding_workplace_nano", "coding_workplace_id", "coding_workplaces"),
+        ("nano_skill", "skill_id", "skills"),
+    ] {
+        db::table(choices)
+            .filter(db::col("nano_id").is_in(ids.clone()))
+            .filter(db::col(of).is_in(db::table(theirs).select(["id"]).filter(db::col("user_id").eq(user_id))))
+            .delete()
+            .await?;
+    }
 
     Ok(())
 }

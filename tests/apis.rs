@@ -1137,6 +1137,7 @@ async fn leave(person: &User, nano: &Nano, by: &User) -> laravel::Result<()> {
 #[laravel::test(app = at_home)]
 async fn the_api_of_an_app_that_costs_money_asks_too(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
     let described = json!({
         "openapi": "3.1.0",
         "info": { "title": "Monid", "version": "1" },
@@ -1161,11 +1162,8 @@ async fn the_api_of_an_app_that_costs_money_asks_too(app: Application) -> larave
     .await?;
     look_at_all(&api).await?;
 
-    let tools = connections::tools_of(&api).await?;
-    let rules: Vec<_> = tools
-        .iter()
-        .map(|tool| (tool.name.as_str(), connections::connected_tool(&api, tool).rule))
-        .collect();
+    let tools = connections::connected_tools(&nano, &user).await?;
+    let rules: Vec<_> = tools.values().map(|tool| (tool.tool.as_str(), tool.rule)).collect();
     assert_eq!(rules, [("post_v1_run", ToolRule::Ask)]);
 
     Ok(())

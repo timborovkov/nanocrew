@@ -1,3 +1,4 @@
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use app::actions::chats;
@@ -634,6 +635,44 @@ async fn a_nano_that_could_not_be_deleted_keeps_working(app: Application) -> lar
 
     assert!(Nano::find(nano.id).await?.is_some());
     assert!(sandbox.start(&nano.sandbox).await.is_ok());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nothing_is_read_that_nobody_asked_for(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
+    open_conversation(&nano).await?;
+    let page = app
+        .get(format!("/nanos/{}", nano.id))
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let heard = asked.clone();
+    db::listen(move |query| heard.lock().expect("lock").push(query.sql.to_string()));
+    let reads_chats = || {
+        let asked = std::mem::take(&mut *asked.lock().expect("lock"));
+        assert!(!asked.is_empty());
+
+        asked.iter().any(|sql| sql.contains("agent_conversation_messages"))
+    };
+
+    page.reload_only(&["memories"]).await.has("memories").missing("crew");
+    assert!(!reads_chats());
+
+    // A save doesn't load the page it was sent from...
+    app.put("/settings/timezone")
+        .acting_as(&user)
+        .json(json!({ "timezone": "Europe/Helsinki" }))
+        .await
+        .assert_redirect();
+    assert!(!reads_chats());
+
+    page.reload_only(&["crew"]).await.has_count("crew", 1);
+    assert!(reads_chats());
 
     Ok(())
 }

@@ -1,33 +1,14 @@
-use base64::prelude::{BASE64_STANDARD, Engine};
 use laravel::db;
 use laravel::model::{create, update};
-use laravel::time::{SignedDuration, Timestamp};
-use sha2::{Digest, Sha256};
+use laravel::time::SignedDuration;
 
 use crate::actions::devices::Login;
+use crate::actions::messaging::codes::{self, Linked, Offered, hash};
+use crate::actions::messaging::tell;
 use crate::models::{Nano, Person, TelegramAccount, TelegramCode, TelegramOutgoing, User};
-use crate::services::feed::Feed;
 
 /// How long a code works.
 const CODE_LASTS: SignedDuration = SignedDuration::from_mins(10);
-
-const CODE_CHARS: usize = 10;
-
-/// A new code. This is the only time it can be read.
-pub struct Offered {
-    pub code: String,
-    pub expires_at: Timestamp,
-}
-
-/// How linking went.
-pub enum Linked {
-    /// To this person.
-    Done(Box<(User, Nano)>),
-    /// The code is wrong, used or too old.
-    NoSuchCode,
-    /// This Telegram account belongs to someone else here.
-    Taken,
-}
 
 /// Someone's own Telegram account.
 pub async fn of(user_id: u64) -> laravel::Result<Option<TelegramAccount>> {
@@ -46,7 +27,7 @@ pub async fn by_telegram(telegram_id: i64) -> laravel::Result<Option<TelegramAcc
 
 /// Make a code that links whoever sends it to this user, with this nano to answer them. Any older one stops working.
 pub async fn offer(user: &User, login: &Login, nano: &Nano) -> laravel::Result<Offered> {
-    let code = laravel::str::random(CODE_CHARS).to_uppercase();
+    let code = codes::random();
     let expires_at = laravel::now().timestamp() + CODE_LASTS;
 
     login
@@ -165,19 +146,4 @@ pub async fn switch(mut account: TelegramAccount, nano: &Nano) -> laravel::Resul
     update!(account { nano_id: Some(nano.id) }).await?;
 
     tell(&account).await
-}
-
-pub async fn tell(person: impl Into<Person>) -> laravel::Result<()> {
-    let person = person.into();
-
-    db::after_commit(async move || {
-        laravel::resolve::<Feed>().await?.person_changed(person);
-
-        Ok(())
-    })
-    .await
-}
-
-fn hash(code: &str) -> String {
-    BASE64_STANDARD.encode(Sha256::digest(code))
 }

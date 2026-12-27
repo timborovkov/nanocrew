@@ -589,6 +589,26 @@ async fn a_stop_does_not_wait_for_files(app: Application) -> laravel::Result<()>
 }
 
 #[laravel::test]
+async fn a_stop_that_failed_waits_before_it_tries_again(app: Application) -> laravel::Result<()> {
+    let slack = Slack::start();
+    let _model = NanoAgent::fake().prevent_stray_prompts();
+    let (_, nano) = install(true).await?;
+    link(&nano).await?;
+
+    receive(&slack.text(ADA, "stop")).await?;
+    let later = laravel::now().timestamp() + laravel::time::SignedDuration::from_mins(5);
+    laravel::db::query!("UPDATE chat_incoming SET attempts = 1, not_before = {later}")
+        .statement()
+        .await?;
+    handle(&app).await?;
+    send_all(&app).await?;
+
+    assert_eq!(slack.texts(), Vec::<String>::new());
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_slash_after_a_space_picks_a_skill(app: Application) -> laravel::Result<()> {
     let slack = Slack::start();
     let _model = NanoAgent::fake().reply("Here.").prevent_stray_prompts();

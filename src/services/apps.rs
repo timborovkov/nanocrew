@@ -157,12 +157,12 @@ impl App {
     /// Whether using this tool of a server can cost its owner money, if this app is what's there. One
     /// that's new or has another name does, for all we know.
     pub fn is_costly(&self, address: &str, tool: &str) -> bool {
-        let Some(host_there) = host(address) else {
-            return false;
-        };
+        host(address).is_some_and(|host| self.is_costly_at(&host, tool))
+    }
 
-        self.costly_hosts.contains(&host_there.as_str())
-            || self.free.is_some_and(|free| !free.contains(&tool)) && host(self.address) == Some(host_there)
+    fn is_costly_at(&self, host_there: &str, tool: &str) -> bool {
+        self.costly_hosts.contains(&host_there)
+            || self.free.is_some_and(|free| !free.contains(&tool)) && host(self.address).as_deref() == Some(host_there)
     }
 }
 
@@ -602,7 +602,7 @@ pub fn is_same(one: &str, other: &str) -> bool {
 
 /// Whether using this tool of a saved server can cost its owner money.
 pub fn is_costly(address: &str, tool: &str) -> bool {
-    APPS.iter().any(|app| app.is_costly(address, tool))
+    host(address).is_some_and(|host| APPS.iter().any(|app| app.is_costly_at(&host, tool)))
 }
 
 /// Where an address leads, however it's written.

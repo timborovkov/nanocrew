@@ -888,7 +888,7 @@ async fn the_owner_hears_when_computers_belong_to_others(app: Application) -> la
 #[laravel::test]
 async fn nanos_of_a_shared_space_are_no_strangers(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
-    let (owner, _) = owner().await?;
+    let (owner, nano) = owner().await?;
     let (ben, theirs) = self::owner().await?;
     let runner = laravel::resolve::<Runner>().await?;
     {
@@ -914,6 +914,7 @@ async fn nanos_of_a_shared_space_are_no_strangers(app: Application) -> laravel::
 
     join(&owner, theirs.space_id).await?;
     others(0).await;
+    idle(&runner, &nano).await;
     let refused = choose(&app, &owner, "railway").await;
     assert!(refused.text().contains(&format!("{} is working", theirs.name)));
 
