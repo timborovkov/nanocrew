@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-Nanocrew gives you AI teammates that do real work for you, on a computer or server of your own. It's free and open source.
+**AI teammates your company owns.** They finish work in the apps you use, on your own servers, with the AI you choose. Nanocrew is free and open source.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.webp"><img src="docs/images/chat-light.webp" alt="Mara asks what November cost. Ledger, one of three nanos in the list on the left, answers with a page that has a chart, and says in two points what went up." width="980"></picture>
 
@@ -15,9 +15,11 @@ Each teammate is a **nano**. You give it a job, and write to it as you would to 
 
 ## What nanos can do
 
-**They ask you first.** Before a nano sends, buys or changes something, you see exactly what, and say yes or no. You decide what needs your OK.
+**They finish what you hand over.** Tell a nano what you need, and it comes back with the result, such as a report, a bug fixed or a customer answered. If it's something big, tell it to [keep at it](docs/using.md#chat). It then goes on by itself until a second look at the work says it's done.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/approval-dark.webp"><img src="docs/images/approval-light.webp" alt="An email to a courier, asking for €212 back. Under it: Send this email with Mail? The buttons are Allow once, Always allow and Deny." width="608"></picture>
+**They learn how your company works.** You, the people you share a space with and your nanos work from one board. Correct a nano, and it writes down how you want it done next time.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/tasks-dark.webp"><img src="docs/images/tasks-light.webp" alt="The board of Halden Coffee, with the columns To do, Doing, Review and Done. Each card says what to do and who does it, and some have a date." width="980"></picture>
 
 **They use the web like you do.** Watch a nano work in its browser, and take over whenever you like.
 
@@ -27,14 +29,17 @@ Each teammate is a **nano**. You give it a job, and write to it as you would to 
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/page-dark.webp"><img src="docs/images/page-light.webp" alt="The page Costs in November, with a chart by month, what was spent and what’s still to pay." width="480"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/group-dark.webp"><img src="docs/images/group-light.webp" alt="A group chat about a gift box. Scout finds the cheapest box, Ledger works out the cost, and Pip writes a line for the shop when Jonas asks." width="480"></picture> |
 
-| They start the day before you do                                                                                                                                                                                                                                | And you can say yes from your phone                                                                                                                                                                                                                                                   |
+| They start the day before you do                                                                                                                                                                                                                                | And you can step in from your phone                                                                                                                                                                                                                                                   |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/phone-chat-dark.webp"><img src="docs/images/phone-chat-light.webp" alt="A chat on a phone. Pip sums up the morning’s mail and writes an answer to a customer." width="390"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/phone-approval-dark.webp"><img src="docs/images/phone-approval-light.webp" alt="A chat on a phone. Scout says what two sacks of coffee cost and waits for an OK to place the order." width="390"></picture> |
 
 They also:
 
 - run commands, and make files such as spreadsheets and slides
-- remember what matters, and learn from what you correct, by writing down for themselves how to do it next time
+- work on code in [your GitHub repositories](docs/computers.md#github-gitlab-and-other-tools), once their computers have internet access
+- hand coding to [Claude Code](docs/coding.md), on your own plan
+- [record and edit videos](docs/computers.md#videos), such as a demo of what they built
+- remember what matters, so you don't explain it twice
 - work by themselves, on a schedule or when another app calls
 - write documents and code, and make drawings, which open beside the chat
 - keep lists you work in, such as a small CRM or an expense tracker
@@ -44,9 +49,9 @@ They also:
 - search the web without a key or an account, through [a search that comes with Nanocrew](docs/web-search.md)
 - reach you in Telegram, Slack, WhatsApp, Microsoft Teams, Lark, by SMS, [by email](docs/mail.md) or with a notification
 
-You, the people you share a space with and your nanos also have one board for what there is to do.
+**You decide how far they go on their own.** Let them get on with it, have a model check each step, or see it yourself first. New accounts start on Auto, where [the checking model](docs/security.md#when-nanos-ask-you) asks you when it isn't sure. You change that in Settings, under Approvals.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/tasks-dark.webp"><img src="docs/images/tasks-light.webp" alt="The board of Halden Coffee, with the columns To do, Doing, Review and Done. Each card says what to do and who does it, and some have a date." width="980"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/approval-dark.webp"><img src="docs/images/approval-light.webp" alt="An email to a courier, asking for €212 back. Under it: Send this email with Mail? The buttons are Allow once, Always allow and Deny." width="608"></picture>
 
 Install it as an app [on your phone and computer](docs/phone.md), from the browser.
 
@@ -62,7 +67,7 @@ Some things do go out, and you decide about each:
 | ----------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | What a nano reads and writes as it works                          | The provider of the model you choose                                              | Use [a model of your own](docs/models.md#ollama), with Ollama for example                  |
 | Web searches, and visits to web pages                             | Google and DuckDuckGo, and the sites, with your server's address but not who asks | [Turn search off](docs/web-search.md) or choose another service, and block sites           |
-| What a nano sends, buys or changes                                | Whoever it's for                                                                  | Nanos ask you first, until [you tell them not to](docs/security.md#when-nanos-ask-you)     |
+| What a nano sends, buys or changes                                | Whoever it's for                                                                  | A model checks it first. [Set nanos to Ask](docs/security.md#when-nanos-ask-you) to see it |
 | What you use an app or a service for                              | That service, such as Telegram or Google Calendar                                 | Nothing is connected until you do it                                                       |
 | A daily count of what's used, without names, content or addresses | The people who make Nanocrew, once a notice told you and a day has passed         | `TELEMETRY=off`. [This is all of it](docs/telemetry.md)                                    |
 | Requests for new prices and images                                | [models.dev](https://models.dev) and GitHub, with your server's address           | `MODEL_LIST_URL=off`, and [images of your own](docs/computers.md#build-the-image-yourself) |

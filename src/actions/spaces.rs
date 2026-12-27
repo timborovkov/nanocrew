@@ -5,7 +5,7 @@ use laravel::hash::Password;
 use laravel::model::{create, update};
 use serde::Serialize;
 
-use crate::models::{Nano, Person, Role, Space, SpaceInvite, SpaceMember, User};
+use crate::models::{ApprovalMode, Nano, Person, Role, Space, SpaceInvite, SpaceMember, User};
 use crate::services::feed::{Feed, FeedEvent};
 
 /// What someone is in a space, or nothing if it's not theirs to see. Every check of whether someone
@@ -196,6 +196,8 @@ pub async fn create_account(account: NewAccount<'_>) -> laravel::Result<User> {
         name: account.name,
         email: account.email,
         password: account.password,
+        // The database still says Ask, which accounts from before this keep...
+        approval_mode: ApprovalMode::Auto,
         memberships: [SpaceMember {
             space: Space {
                 name: own_name(account.name)
