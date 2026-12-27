@@ -40,6 +40,8 @@
     --color-code-attribute: var(--code-attribute);
     --color-code-removed: var(--code-removed);
     --color-logo-tile: var(--logo-tile);
+    --color-logo-doorway: var(--logo-doorway);
+    --color-logo-nano: var(--logo-nano);
     --color-link: var(--link);
     --color-destructive: var(--destructive);
     --color-warning: var(--warning);
