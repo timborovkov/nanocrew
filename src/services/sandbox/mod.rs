@@ -46,11 +46,11 @@ use tokio::time::{Instant, sleep, timeout};
 pub use bring::Bringing;
 pub use browser::{Act, BROWSER_MARK, Browser, Filling, OpenPage, Page, PageMark, Tab, Target, UNTRUSTED};
 pub use carrying::{Download, Downloads};
-pub use desktop::Desktop;
+pub use desktop::{Desk, Desktop};
 pub use docker::UNAVAILABLE;
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES, plain_path};
 pub use from_page::FromPage;
-pub use hands::{Action, Button, Chord, DESKTOP};
+pub use hands::{Action, Button, Chord, DESKTOP, SUBAGENTS_DESKTOP};
 pub use lines::LineInput;
 pub use places::{Build, Key};
 pub use pointing::{Gesture, Keys, Sight, Spot, View, Window};
@@ -103,6 +103,9 @@ pub struct Sandbox {
     blocked: Mutex<HashMap<String, Vec<String>>>,
     /// The computers whose browsers have downloads for us.
     downloaded: Mutex<HashSet<String>>,
+    /// The subagents that may have a screen open, with their computer. Whatever cuts off all of these, such as a
+    /// restart, also stops the computers.
+    subagents_screens: Mutex<HashSet<(String, u64)>>,
 }
 
 /// What a command gets besides itself.
@@ -110,8 +113,8 @@ pub struct Sandbox {
 pub struct With<'a> {
     /// A token that signs `git` and `gh` in to GitHub.
     pub github: Option<&'a str>,
-    /// Whether its windows show on the desktop, which opens for that.
-    pub on_desktop: bool,
+    /// Whose desktop its windows show on, if they should. It opens for that.
+    pub on_desktop: Option<Desk>,
 }
 
 /// How computers work in one place.
@@ -407,6 +410,7 @@ impl Sandbox {
             edits: Mutex::default(),
             blocked: Mutex::default(),
             downloaded: Mutex::default(),
+            subagents_screens: Mutex::default(),
         }
     }
 
@@ -438,11 +442,14 @@ impl Sandbox {
         // Before it starts, so whoever turns the computer on for something else knows...
         let running = Running::start(&self.running, name);
         let mode = self.turn_on(name).await?;
-        let display = match with.on_desktop {
-            true => Some(mode.open_desktop_for(name).await?),
-            false => None,
+        let settings = match with.on_desktop {
+            Some(desk) => {
+                self.note_desktop(name, desk);
+                mode.open_desktop_for(name, desk).await?
+            }
+            None => Vec::new(),
         };
-        let options = display.as_deref().map(desktop::on_display).unwrap_or_default();
+        let options = desktop::as_options(&settings);
         let mut done = mode.run(name, command, run_id, wait, with.github, &options).await?;
 
         // Otherwise it looks as if the command had failed by itself...
