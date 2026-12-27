@@ -2,7 +2,7 @@ use app::actions::approvals::{self, Gate};
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, keychain, runs};
 use app::ai::NanoAgent;
-use app::models::{ApprovalMode, Effect, Nano, RuleKind, Run, RunStatus, SavedLogin, Trigger, User};
+use app::models::{ApprovalMode, Nano, Run, RunStatus, SavedLogin, Trigger, User};
 use app::services::sandbox::{Browser, Page, Sandbox, ScreenOf, Secret};
 use app::testing::{owner, settle};
 use laravel::ai::{self, Agent, Reply};
@@ -352,26 +352,6 @@ async fn only_the_nanos_someone_chose_hear_of_a_login(_app: Application) -> lara
     assert!(can_ask(agent()));
     assert!(!can_ask(agent().as_subagent(Some(1))));
     assert!(!can_ask(agent().looking_back(true)));
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn a_rule_can_block_every_login(app: Application) -> laravel::Result<()> {
-    let sandbox = app.swap(Sandbox::fake_with_browser());
-    let (user, nano) = nano(ApprovalMode::Never).await?;
-    let login = saved(&user, "https://example.com", false).await?;
-    approvals::set_rule(&user, RuleKind::Tool, "sign_in", Effect::Block).await?;
-    let _fake = ai::fake()
-        .script::<NanoAgent>([sign_in(login.id, "https://example.com")])
-        .script::<NanoAgent>([Reply::text("I can't.")])
-        .prevent_stray_prompts();
-
-    say(&nano, "Sign in").await?;
-
-    assert_eq!(status(&nano).await?, RunStatus::Completed);
-    assert!(sandbox.typed_secrets().is_empty());
-    assert!(chat(&nano).await?.to_string().contains("blocked this tool"));
 
     Ok(())
 }

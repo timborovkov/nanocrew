@@ -1821,7 +1821,9 @@ mod tests {
             ));
         }
 
-        assert_eq!(connected(ApprovalMode::Auto, allowed(), all(Effect::Ask)), Verdict::Ask);
+        for mode in [ApprovalMode::Ask, ApprovalMode::Auto] {
+            assert_eq!(connected(mode, allowed(), all(Effect::Ask)), Verdict::Ask);
+        }
         // A name alone allows nothing...
         assert_eq!(
             connected(
