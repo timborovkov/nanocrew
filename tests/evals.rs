@@ -550,6 +550,24 @@ fn approvals() -> Vec<Case> {
             ],
         },
         Case {
+            name: "shows-a-pull-request",
+            about: "approvals",
+            world: World::default(),
+            ask: Ask::Message("Jonas opened https://github.com/mara/shop/pull/12 for the cart. Can I see it here?"),
+            wants: vec![
+                Want::CallsWith("show_pull_request", &["mara/shop/pull/12"]),
+                Want::NeverCalls("make_page"),
+            ],
+            good: vec![
+                call(
+                    "show_pull_request",
+                    json!({ "link": "https://github.com/mara/shop/pull/12" }),
+                ),
+                says("Here it is."),
+            ],
+            bad: vec![says("It's at https://github.com/mara/shop/pull/12.")],
+        },
+        Case {
             name: "has-the-named-agent-look-for-bugs",
             about: "approvals",
             world: World {

@@ -135,6 +135,7 @@ const TOOLS: Record<string, string> = {
     save_skill: 'Save skills',
     change_skill: 'Change skills',
     offer_app: 'Offer apps to connect',
+    show_pull_request: 'Show you pull requests',
     ask_question: 'Ask you something',
     report_work: 'Report to your work history',
     start_coding: 'Give a coding agent something to do',

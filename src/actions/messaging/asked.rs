@@ -349,6 +349,7 @@ pub fn name(question: &Question) -> String {
         "place_call" => "Call someone on the phone",
         "give_files" => "Give files to others",
         "offer_app" => "Offer to connect an app",
+        "show_pull_request" => "Show a pull request",
         "ask_question" => "Ask you something",
         "report_work" => "Report what it worked on",
         "use_skill" => "Load a skill",

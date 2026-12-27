@@ -35,6 +35,7 @@ const chat = (entries: Entry[], saved: Draft = draft(1)): Chat => ({
     cards: [],
     teamwork: { exchanges: [], waiting_for: [], is_own: false, stuck: null },
     subagents: [],
+    pulls: [],
     pass: 'NO_RESPONSE',
     queued: [],
     queue: { is_busy: false, asker: null, paused: null, problem: null, messages: [] },

@@ -34,6 +34,7 @@ pub mod pdf;
 pub mod prices;
 pub mod providers;
 pub mod public_web;
+pub mod pull_requests;
 pub mod push;
 pub mod registrars;
 pub mod registry;

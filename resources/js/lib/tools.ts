@@ -771,6 +771,11 @@ export function describeTool(
                 title: `Offer to connect ${text('app')}`,
                 output: asText(result.note) || plain,
             };
+        case 'show_pull_request':
+            return {
+                title: `Show the pull request at ${text('link')}`,
+                output: asText(result.note) || plain,
+            };
         case 'report_work':
             return {
                 title: `Report to your work history: ${text('title')}`,

@@ -1545,6 +1545,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "make_picture" => json!({ "prompt": "Oats" }),
             "web_search" => json!({ "query": "oats" }),
             "offer_app" => json!({ "app": "Notion" }),
+            "show_pull_request" => json!({ "link": "https://git.example.com/ada/tea/pulls/1" }),
             "report_work" => json!({ "title": "Tea", "text": "We made tea." }),
             "make_list" => json!({ "name": "Tea", "fields": [{ "name": "What", "kind": "text" }] }),
             "change_list" => json!({ "id": 1, "name": "Tea" }),

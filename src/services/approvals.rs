@@ -75,7 +75,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 104] = [
+const TOOLS: [&str; 105] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -161,6 +161,7 @@ const TOOLS: [&str; 104] = [
     "save_skill",
     "change_skill",
     "offer_app",
+    "show_pull_request",
     "ask_question",
     "report_work",
     "finish_goal",
@@ -260,6 +261,8 @@ impl Declared {
             "add_task" | "change_task" | "comment_on_task" => Self::new(Reach::Keeps, false),
             // It only shows its owner a card, about an app from our own list...
             "offer_app" => Self::LOOKS,
+            // The same goes for a pull request, and the nano only hears our own words about it...
+            "show_pull_request" => Self::LOOKS,
             // So is this, and a click on it allows nothing...
             "ask_question" => Self::LOOKS,
             // Subagents only get tools that need no yes, and what shows their words hands on their mark...

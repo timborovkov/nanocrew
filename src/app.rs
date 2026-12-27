@@ -14,8 +14,8 @@ use crate::actions::mail;
 use crate::actions::telegram::{inbox, outbox};
 use crate::actions::{
     awaited_commands, backup_schedules, bringing, coding_sessions, github_deliveries, goals, lists, meetings, members,
-    nanos, phone_calls, places, push, quiet_chats, routine_runs, spending, subagents, tasks, telemetry, tidying,
-    uploads, usage,
+    nanos, phone_calls, places, pull_requests, push, quiet_chats, routine_runs, spending, subagents, tasks, telemetry,
+    tidying, uploads, usage,
 };
 use crate::config::services::{Proxies, RailwayConfig, Sentry, TrustedProxies};
 use crate::http::middleware::{
@@ -122,6 +122,10 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(20.seconds(), coding_sessions::follow)
                 .name("follow-coding")
+                .when(|host| host.is_server());
+            ticks
+                .every(15.seconds(), pull_requests::follow)
+                .name("follow-pull-requests")
                 .when(|host| host.is_server());
             ticks
                 .every(5.seconds(), phone_calls::follow)
