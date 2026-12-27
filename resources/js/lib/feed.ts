@@ -334,6 +334,7 @@ const LIVE_PROPS = [
     'coding',
     'signed_in',
     'workplaces',
+    'computers',
     'telegramBot',
     'telegramAccount',
     'slackApp',

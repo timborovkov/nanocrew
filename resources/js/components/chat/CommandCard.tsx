@@ -19,6 +19,11 @@ interface CommandCardProps {
 export default function CommandCard({ command, chat }: CommandCardProps) {
     const [problem, setProblem] = useState<string>();
     const agent = command.agent && AGENTS[command.agent].name;
+    const where = command.workplace
+        ? `${agent} works on it in ${reveal(command.workplace)}. It goes on once that’s over.`
+        : command.computer
+          ? `Runs on ${reveal(command.computer)}.`
+          : 'Runs on its computer. It goes on once that’s over.';
 
     function stop() {
         setProblem(undefined);
@@ -31,7 +36,12 @@ export default function CommandCard({ command, chat }: CommandCardProps) {
     }
 
     return (
-        <section aria-label={`Waits for ${agent ?? 'a command'}`} className="chat-column pb-2">
+        <section
+            aria-label={
+                command.computer ? 'A running command' : `Waits for ${agent ?? 'a command'}`
+            }
+            className="chat-column pb-2"
+        >
             <div className="flex items-center gap-2 rounded-xl border bg-card py-1.5 pr-1.5 pl-3 text-body-sm">
                 <SquareTerminalIcon aria-hidden="true" className="size-4 shrink-0" />
                 <div className="min-w-0 flex-1 py-1">
@@ -39,9 +49,7 @@ export default function CommandCard({ command, chat }: CommandCardProps) {
                         {command.what}
                     </p>
                     <p role="status" className="wrap-anywhere text-muted-foreground">
-                        {command.workplace === null
-                            ? 'Runs on its computer. It goes on once that’s over.'
-                            : `${agent} works on it in ${reveal(command.workplace)}. It goes on once that’s over.`}
+                        {where}
                     </p>
                 </div>
                 <Button variant="secondary" size="sm" onClick={stop}>

@@ -296,6 +296,8 @@ export interface Question {
         branch: string | null;
         session: string | null;
     } | null;
+    /** The computer of its owner's own that it would run a command on. */
+    computer?: { name: string; system: string; runs_as: string } | null;
     /** Its owner's other logins for the site it wants one for. */
     other_logins?: OtherLogin[];
     /** Whether it can't go ahead, whatever the answer is, because its tool changed or is gone. */
@@ -856,6 +858,8 @@ export interface AwaitedCommand {
     /** Where a coding agent works on it. */
     workplace: string | null;
     agent: CodingAgent | null;
+    /** The computer of its owner's own that it runs on. */
+    computer: string | null;
 }
 
 export interface Group {

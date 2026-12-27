@@ -28,6 +28,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         props! {
             computers => own_computers::cards(&user).await?,
             nanos => spaces::choices(&user).await?,
+            version => env!("CARGO_PKG_VERSION"),
         },
     ))
 }
