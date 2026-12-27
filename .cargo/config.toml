@@ -1,1 +1,6 @@
 include = [{ path = "config.local.toml", optional = true }]
+
+# SQLite counts the memory it uses, and nothing here asks for that. All databases of a process share one lock for it, so
+# without this, tests wait for each other as if there was only one processor.
+[env]
+LIBSQLITE3_FLAGS = "-DSQLITE_DEFAULT_MEMSTATUS=0"
