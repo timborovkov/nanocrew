@@ -13,7 +13,9 @@ concurrency:
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-    # What a change can't break isn't tested. Any file that isn't named here runs everything.
+    # What a change can't break isn't tested. Any file that isn't named here runs everything but the tests with real
+    # containers. Those take long, so a pull request only runs them if it changes something they're about, and main
+    # always does.
     changes:
         name: What changed
         runs-on: ubuntu-latest
@@ -21,6 +23,7 @@ jobs:
         outputs:
             rust: ${{ steps.sort.outputs.rust }}
             frontend: ${{ steps.sort.outputs.frontend }}
+            containers: ${{ steps.sort.outputs.containers }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -31,9 +34,9 @@ jobs:
             - name: Sort the files
               id: sort
               run: |
-                  rust=false frontend=false
+                  rust=false frontend=false containers=false
                   if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
-                      rust=true frontend=true
+                      rust=true frontend=true containers=true
                   else
                       git diff --name-status --no-renames HEAD^1 HEAD > changed
                       cat changed
@@ -50,9 +53,20 @@ jobs:
                               ?' '*.md) ;;
                               *) rust=true frontend=true ;;
                           esac
+                          case "$file" in
+                              docker/computer/* | .github/workflows/ci.yml) containers=true ;;
+                              src/services/sandbox/* | src/services/archive.rs | src/config/services.rs) containers=true ;;
+                              src/actions/backups* | src/actions/bringing* | src/actions/coding* | src/actions/computers*) containers=true ;;
+                              src/actions/places* | src/actions/recordings* | src/actions/skills*) containers=true ;;
+                              src/ai/tools/browser* | src/ai/tools/commands* | src/ai/tools/desktop*) containers=true ;;
+                              src/ai/tools/files* | src/ai/tools/recording* | src/ai/tools/seeing*) containers=true ;;
+                              src/http/handlers/screens* | src/http/handlers/terminals*) containers=true ;;
+                              # Those with ignored tests.
+                              tests/*.rs) if [[ -f "$file" ]] && grep --quiet '^ *#\[ignore' "$file"; then containers=true; fi ;;
+                          esac
                       done < changed
                   fi
-                  printf '%s\n' "rust=$rust" "frontend=$frontend" | tee -a "$GITHUB_OUTPUT"
+                  printf '%s\n' "rust=$rust" "frontend=$frontend" "containers=$containers" | tee -a "$GITHUB_OUTPUT"
 
     lint:
         name: Rust lint
@@ -92,7 +106,7 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                part: [1, 2, 3, 4, 5, 6]
+                part: [1, 2, 3]
         env:
             CARGO_TERM_COLOR: always
             CARGO_INCREMENTAL: 0
@@ -136,7 +150,7 @@ jobs:
     ignored:
         name: Rust tests, ignored
         needs: changes
-        if: github.event_name == 'pull_request' && needs.changes.outputs.rust == 'true'
+        if: needs.changes.outputs.containers == 'true'
         runs-on: ubuntu-latest
         timeout-minutes: 30
         env:
@@ -176,7 +190,7 @@ jobs:
     sandbox:
         name: Rust tests, sandbox
         needs: changes
-        if: github.event_name == 'pull_request' && needs.changes.outputs.rust == 'true'
+        if: needs.changes.outputs.containers == 'true'
         runs-on: ubuntu-latest
         timeout-minutes: 30
         env:
@@ -204,8 +218,9 @@ jobs:
             - name: Test
               run: cargo test --locked --no-fail-fast --test sandbox -- --include-ignored
 
-    # A pull request has to be up to date with main, so main gets exactly what was tested there. All that's left is to
-    # build the dependencies when they changed, because pull requests can only use what main has cached.
+    # A pull request has to be up to date with main, so main gets exactly what was tested there. Besides the tests with
+    # containers, all that's left is to build the dependencies when they changed, because pull requests can only use what
+    # main has cached.
     cache:
         name: Cache for the tests
         if: github.event_name == 'push'
@@ -242,17 +257,21 @@ jobs:
             - name: Check that all of it passed
               env:
                   CHANGES: ${{ needs.changes.result }}
-                  NEEDED: ${{ needs.changes.outputs.rust }}
+                  RUST: ${{ needs.changes.outputs.rust }}
+                  CONTAINERS: ${{ needs.changes.outputs.containers }}
                   LINT: ${{ needs.lint.result }}
-                  TESTS: ${{ needs.tests.result }} ${{ needs.ignored.result }} ${{ needs.sandbox.result }}
+                  TESTS: ${{ needs.tests.result }}
+                  WITH_CONTAINERS: ${{ needs.ignored.result }} ${{ needs.sandbox.result }}
               run: |
-                  echo "Changes: $CHANGES, needed: $NEEDED, lint: $LINT, tests: $TESTS"
+                  echo "Changes: $CHANGES, Rust: $RUST, containers: $CONTAINERS"
+                  echo "Lint: $LINT, tests: $TESTS, with containers: $WITH_CONTAINERS"
                   [[ "$CHANGES" == success ]]
-                  lint=success tests='success success success'
-                  if [[ "$NEEDED" == false ]]; then lint=skipped; fi
+                  lint=success tests=success with_containers='success success'
+                  if [[ "$RUST" == false ]]; then lint=skipped; fi
                   # On main, they ran in the pull request.
-                  if [[ "$NEEDED" == false || "$GITHUB_EVENT_NAME" == push ]]; then tests='skipped skipped skipped'; fi
-                  [[ "$LINT" == "$lint" && "$TESTS" == "$tests" ]]
+                  if [[ "$RUST" == false || "$GITHUB_EVENT_NAME" == push ]]; then tests=skipped; fi
+                  if [[ "$CONTAINERS" == false ]]; then with_containers='skipped skipped'; fi
+                  [[ "$LINT" == "$lint" && "$TESTS" == "$tests" && "$WITH_CONTAINERS" == "$with_containers" ]]
 
     frontend:
         name: Frontend
