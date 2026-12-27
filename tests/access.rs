@@ -931,7 +931,7 @@ impl World {
             .replace("{specialty}", "review")
             .replace("{step}", "apps")
             .replace("{chat_app}", "slack")
-            .replace("{backup}", "nanocrew-0.2.0-20261230-030000.tar")
+            .replace("{backup}", "nanocrew-0.3.0-20261230-030000.tar")
             .replace("starters/{name}", "starters/weekly-report");
         let path = if path.contains("/files") {
             path + "?path=a.txt"

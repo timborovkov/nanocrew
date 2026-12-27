@@ -122,7 +122,7 @@ Connect only a computer you'd trust the nano with, and read [what can go wrong](
 4. Start it with `nanocrew-link install`, which also starts it with every login, or with `nanocrew-link run` until you close it.
 5. Pick who may use it. The computer's note tells your nanos what's on it.
 
-The program is in the release of your version of Nanocrew, beginning with the first one after 0.2.0. If you run Nanocrew from its source, build it with `cargo build --release --manifest-path link/Cargo.toml`.
+The program is in the release of your version of Nanocrew, beginning with 0.3.0. If you run Nanocrew from its source, build it with `cargo build --release --manifest-path link/Cargo.toml`.
 
 **It connects out only.** Your computer opens one connection to Nanocrew, so no port has to be open on it, and it can be anywhere that reaches Nanocrew's address. If that begins with `http://`, connect only in a network you trust. The program refuses such an address on the public internet.
 
