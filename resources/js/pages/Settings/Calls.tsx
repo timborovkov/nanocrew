@@ -4,19 +4,24 @@ import type { FormEvent } from 'react';
 
 import Intro from '@/components/settings/Intro';
 import Setting from '@/components/settings/Setting';
+import CarrierFields from '@/components/CarrierFields';
 import CallNano from '@/components/CallNano';
 import type { Phone } from '@/components/CallNano';
 import Choice from '@/components/Choice';
 import ConfirmButton from '@/components/ConfirmButton';
-import { SecretField } from '@/components/connections/SecretFields';
 import Field from '@/components/Field';
 import SwitchField from '@/components/SwitchField';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { CARRIERS, keepsToken } from '@/lib/carriers';
+import type { Carrier } from '@/lib/carriers';
 import { ifOffline } from '@/lib/saves';
 
 interface CallSetting {
+    carrier: Carrier;
     account: string;
+    /** Only Telnyx has one. */
+    public_key: string | null;
     number: string;
     allowed: string;
     refused: string;
@@ -38,7 +43,9 @@ interface Props {
     /** Only for whoever can change it. */
     current: CallSetting | null;
     models: { id: string; name: string }[];
-    /** Whether Twilio can reach this server. */
+    /** The phone company it goes through. */
+    carried_by: string | null;
+    /** Whether a phone company can reach this server. */
     can_be_reached: boolean;
     manages: boolean;
 }
@@ -48,6 +55,7 @@ export default function Calls({
     is_on: isOn,
     can_be_reached: isReachable,
     answers_on: number,
+    carried_by: company,
     phone,
     ...rest
 }: Props) {
@@ -57,10 +65,10 @@ export default function Calls({
             <Intro>
                 A nano can phone someone for you, such as a restaurant or a hotline. It asks you
                 before every call and says that it’s an AI. You read along, answer its questions and
-                can hang up. It takes a number at Twilio and a voice model from OpenRouter, and you
-                pay both by the minute.
+                can hang up. It takes a number at a phone company and a voice model from OpenRouter,
+                and you pay both by the minute.
             </Intro>
-            {number && <CallNano number={number} phone={phone} />}
+            {number && <CallNano number={number} company={company} phone={phone} />}
             {!manages && (
                 <p className="text-body">
                     {isOn ? 'Your nanos can call people.' : 'Calls are off for your nanos.'} Whoever
@@ -69,8 +77,8 @@ export default function Calls({
             )}
             {manages && !isReachable && (
                 <p className="mb-8 rounded-xl border px-4 py-3 text-body">
-                    Twilio can’t reach this server yet. Its address, APP_URL, has to begin with
-                    https:// and work from the internet.
+                    No phone company can reach this server yet. Its address, APP_URL, has to begin
+                    with https:// and work from the internet.
                 </p>
             )}
             {manages && <CallForm {...rest} />}
@@ -79,7 +87,9 @@ export default function Calls({
 }
 
 const NEW: CallSetting = {
+    carrier: 'twilio',
     account: '',
+    public_key: null,
     number: '',
     allowed: '',
     refused: '',
@@ -102,7 +112,13 @@ function CallForm({ current, models }: Pick<Props, 'current' | 'models'>) {
         errors,
         isDirty,
         recentlySuccessful,
-    } = useForm({ ...NEW, model: models[0]?.id ?? '', ...current, token: '' });
+    } = useForm({
+        ...NEW,
+        model: models[0]?.id ?? '',
+        ...current,
+        public_key: current?.public_key ?? '',
+        token: '',
+    });
 
     function save(event: FormEvent) {
         event.preventDefault();
@@ -121,29 +137,13 @@ function CallForm({ current, models }: Pick<Props, 'current' | 'models'>) {
 
     return (
         <form onSubmit={save}>
-            <Setting
-                id="twilio"
-                title="Your Twilio account"
-                about={
-                    <>
-                        Twilio is the phone company that carries the calls. The next three are in{' '}
-                        <a
-                            href="https://console.twilio.com"
-                            target="_blank"
-                            rel="noreferrer"
-                            className="font-medium text-link hover:underline"
-                        >
-                            Twilio’s console
-                        </a>
-                        .
-                    </>
-                }
-                className="space-y-4"
-            >
-                <AccountFields
+            <Setting id="account" title="Your number" className="space-y-4">
+                <CarrierFields
                     values={data}
                     errors={errors}
-                    keepsToken={current !== null && data.account === current.account}
+                    use="calls"
+                    saved={keepsToken(data, current)}
+                    needsToken={!keepsToken(data, current)}
                     onChange={(changed) => setData({ ...data, ...changed })}
                 />
             </Setting>
@@ -192,63 +192,12 @@ function CallForm({ current, models }: Pick<Props, 'current' | 'models'>) {
     );
 }
 
-type Values = CallSetting & { token: string };
+type Values = Omit<CallSetting, 'public_key'> & { public_key: string; token: string };
 
 interface FieldsProps {
     values: Values;
     errors: Partial<Record<keyof Values, string>>;
     onChange: (changed: Partial<Values>) => void;
-}
-
-function AccountFields({
-    values,
-    errors,
-    keepsToken,
-    onChange,
-}: FieldsProps & { keepsToken: boolean }) {
-    return (
-        <>
-            <Field label="Twilio account SID" hint="It starts with AC." error={errors.account}>
-                {(control) => (
-                    <Input
-                        {...control}
-                        value={values.account}
-                        autoComplete="off"
-                        spellCheck={false}
-                        maxLength={100}
-                        required
-                        onChange={(event) => onChange({ account: event.target.value })}
-                    />
-                )}
-            </Field>
-            <SecretField
-                label="Twilio auth token"
-                saved={keepsToken}
-                value={values.token}
-                error={errors.token}
-                required={!keepsToken}
-                onChange={(token) => onChange({ token })}
-            />
-            <Field
-                label="Twilio phone number"
-                hint="It has to be able to make calls. It’s what people see."
-                error={errors.number}
-            >
-                {(control) => (
-                    <Input
-                        {...control}
-                        type="tel"
-                        value={values.number}
-                        placeholder="+4930123456"
-                        autoComplete="off"
-                        maxLength={40}
-                        required
-                        onChange={(event) => onChange({ number: event.target.value })}
-                    />
-                )}
-            </Field>
-        </>
-    );
 }
 
 function LimitFields({ values, errors, onChange }: FieldsProps) {
@@ -309,13 +258,13 @@ function LimitFields({ values, errors, onChange }: FieldsProps) {
             </div>
             <SwitchField
                 label="Other people’s nanos may call too, from your number"
-                hint="You pay Twilio for it. The voice is paid by whoever’s nano calls. While this is off, only yours can."
+                hint="You pay for the line. The voice is paid by whoever’s nano calls. While this is off, only yours can."
                 checked={values.shared}
                 onChange={(shared) => onChange({ shared })}
             />
             <SwitchField
                 label="People can call their nanos on this number"
-                hint="Nanocrew then tells Twilio to send its calls here, in place of what’s set up there. Everyone needs a code of their own, and you pay Twilio for the minutes."
+                hint={`Nanocrew then tells ${CARRIERS[values.carrier].name} to send its calls here, in place of what’s set up there. Everyone needs a code of their own, and you pay for the minutes.`}
                 checked={values.answers}
                 onChange={(answers) => onChange({ answers })}
             />

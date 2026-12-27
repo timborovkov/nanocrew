@@ -10,7 +10,7 @@ use app::actions::nanos::open_conversation;
 use app::actions::{chats, history, phone_calls, runs};
 use app::ai::NanoAgent;
 use app::models::{CallSetting, CallStatus, ModelConnection, Nano, PhoneCall, Provider, Run, Trigger, Upload, User};
-use app::services::calls::line::FromPhone;
+use app::services::calls::line::{FromPhone, ToPhone};
 use app::services::calls::live::LiveCalls;
 use app::services::calls::talk::{Line, Order, Phone, Speaker};
 use app::services::sandbox::Sandbox;
@@ -246,19 +246,11 @@ async fn call(nano: &Nano, user: &User, status: CallStatus, said: Vec<Line>) -> 
     .await
 }
 
-fn phone() -> (mpsc::Sender<FromPhone>, mpsc::Receiver<String>, Phone) {
+fn phone() -> (mpsc::Sender<FromPhone>, mpsc::Receiver<ToPhone>, Phone) {
     let (hears, heard) = mpsc::channel(8);
     let (says, said) = mpsc::channel(8);
 
-    (
-        hears,
-        said,
-        Phone {
-            stream: "MZ1".to_owned(),
-            heard,
-            says,
-        },
-    )
+    (hears, said, Phone { heard, says })
 }
 
 #[laravel::test(app = app)]

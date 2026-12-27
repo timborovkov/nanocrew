@@ -7,17 +7,22 @@ use serde_json::json;
 use crate::actions::call_settings::{self, BadChoice, Choice, Field};
 use crate::actions::devices::Login;
 use crate::actions::incoming_calls;
-use crate::models::{InstallPolicy, Person, User};
+use crate::models::{Carrier, InstallPolicy, Person, User};
 use crate::services::voice::realtime;
 
 #[laravel::input]
 #[validate(authorize(InstallPolicy::manage))]
 pub struct CallChoice {
-    #[validate(required, max_length(100))]
-    pub account: String,
+    /// Twilio, unless it says something else.
+    pub carrier: Option<Carrier>,
+    /// Telnyx tells it by itself.
+    #[validate(max_length(100))]
+    pub account: Option<String>,
     /// Left out to keep the one it has, which nobody can read again.
     #[validate(max_length(200))]
     pub token: Option<String>,
+    #[validate(max_length(200))]
+    pub public_key: Option<String>,
     #[validate(required, max_length(40))]
     pub number: String,
     #[validate(required, max_length(1000))]
@@ -52,6 +57,8 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
             is_on => setting.is_some(),
             // The number to call, if someone can...
             answers_on => setting.as_ref().filter(|setting| setting.answers).map(|setting| setting.number.clone()),
+            // Everyone who speaks there should know who carries it...
+            carried_by => setting.as_ref().map(|setting| setting.carrier.name()),
             phone => incoming_calls::shown(person).await?,
             current => setting.filter(|_| manages),
             models => models,
@@ -63,8 +70,10 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
 
 pub async fn update(session: Session, Valid(input): Valid<CallChoice>) -> laravel::Result<Redirect> {
     let choice = Choice {
-        account: &input.account,
+        carrier: input.carrier.unwrap_or_default(),
+        account: input.account.as_deref().unwrap_or_default(),
         token: input.token.as_deref(),
+        public_key: input.public_key.as_deref().unwrap_or_default(),
         number: &input.number,
         allowed: &input.allowed,
         refused: input.refused.as_deref().unwrap_or_default(),

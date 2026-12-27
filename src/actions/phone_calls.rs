@@ -1,6 +1,6 @@
 //! Phone calls that nanos make for people.
 //!
-//! Twilio rings the number, and once someone answers it opens a line to this server. A voice model speaks
+//! A phone company rings the number, and once someone answers it opens a line to this server. A voice model speaks
 //! there, with what its person allowed it to say. Once the call is over, what was said comes to the nano as a
 //! run with a file. It's words from outside.
 
@@ -17,29 +17,31 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::time::{Instant, timeout};
 
 use crate::actions::runs::{self, Work};
-use crate::actions::{call_settings, models, routines, spaces, spending, uploads};
+use crate::actions::{call_settings, incoming_calls, models, routines, spaces, spending, uploads};
 use crate::ai::chosen_model;
 use crate::models::{
-    CallSetting, CallStatus, ModelConnection, Nano, Person, PhoneCall, Provider, Purpose, Run, Trigger, UsageRecord,
-    User,
+    CallSetting, CallStatus, Carrier, ModelConnection, Nano, Person, PhoneCall, Provider, Purpose, Run, Trigger,
+    UsageRecord, User,
 };
-use crate::services::calls::live::LiveCalls;
+use crate::services::calls::live::{LiveCalls, Opening, Openings};
 use crate::services::calls::talk::{self, Briefing, End, Line, Note, Order, Phone, Speaker};
-use crate::services::calls::{Outgoing, State, numbers};
+use crate::services::calls::{Api, Outgoing, State, numbers};
 use crate::services::chat_apps::{Refusal, hex};
 use crate::services::feed::Feed;
-use crate::services::twilio::Api;
 use crate::services::voice::realtime::{self, Setup, Sound};
+
+/// Where 46elks asks what to do once someone answered, without the `/api` in front.
+pub const ANSWERED_ROUTE: &str = "/calls/answered";
 
 /// How long making a call may take. After that, nobody waits for the answer any more.
 const PLACING: SignedDuration = SignedDuration::from_mins(2);
 /// How long the line may take to open once someone answered.
 const OPENING: SignedDuration = SignedDuration::from_secs(20);
-/// How long to try to hang up on a call that Twilio says nothing about.
+/// How long to try to hang up on a call that the phone company says nothing about.
 const GIVE_UP: SignedDuration = SignedDuration::from_hours(2);
 /// How long the voice model gets to come to the phone.
 const CONNECT_FOR: Duration = Duration::from_secs(15);
-/// Twilio ends a call this long after we would have.
+/// They end a call this long after we would have.
 const SPARE_SECONDS: u32 = 30;
 /// How much of what was said the model reads right away. All of it is in the file.
 const MOST_CHARS: usize = 80_000;
@@ -103,10 +105,10 @@ pub async fn place(nano: &Nano, person: Person, wanted: Wanted<'_>) -> laravel::
         .await?
         .ok_or_else(|| refuse(NOT_SET_UP.to_owned()))?;
     let line = call_settings::line().ok_or_else(|| {
-        refuse(
-            "Twilio can't reach this server, so nobody could speak. Its address, APP_URL, has to begin with https://."
-                .to_owned(),
-        )
+        refuse(format!(
+            "{} can't reach this server, so nobody could speak. Its address, APP_URL, has to begin with https://.",
+            setting.carrier.name()
+        ))
     })?;
     let number = numbers::read(wanted.number).ok_or_else(|| {
         refuse("That isn't a whole phone number. Write it with a plus and its country, such as +4930123456.".to_owned())
@@ -121,11 +123,11 @@ pub async fn place(nano: &Nano, person: Person, wanted: Wanted<'_>) -> laravel::
     }
 
     let api = setting.open().ok_or_else(|| {
-        refuse(
-            "The token for Twilio can't be read any more. Whoever installed Nanocrew can enter it again in Settings, \
-             under Calls."
-                .to_owned(),
-        )
+        refuse(format!(
+            "The key for {} can't be read any more. Whoever installed Nanocrew can enter it again in Settings, under \
+             Calls.",
+            setting.carrier.name()
+        ))
     })?;
 
     if let Err(why) = voice_key(person).await? {
@@ -169,6 +171,7 @@ pub async fn place(nano: &Nano, person: Person, wanted: Wanted<'_>) -> laravel::
         create!(PhoneCall {
             nano_id: nano.id,
             user_id: person.id(),
+            carrier: setting.carrier,
             account: &setting.account,
             token_hash: hash(&token),
             number: &number,
@@ -184,12 +187,14 @@ pub async fn place(nano: &Nano, person: Person, wanted: Wanted<'_>) -> laravel::
     })
     .await?;
 
+    let id = call.id.to_string();
     let rung = api
         .ring(&Outgoing {
             to: &number,
             line: &line,
-            call: &call.id.to_string(),
+            call: &id,
             token: &token,
+            answered: &format!("{}?call={id}&token={token}", incoming_calls::address(ANSWERED_ROUTE)),
             most_seconds: most_seconds + SPARE_SECONDS,
         })
         .await;
@@ -203,10 +208,10 @@ pub async fn place(nano: &Nano, person: Person, wanted: Wanted<'_>) -> laravel::
             Ok(call)
         }
         Err(refusal) => {
-            // If it rings all the same, nobody gets a line without this, and Twilio hangs up...
+            // If it rings all the same, nobody gets a line without this, and they hang up...
             call.delete().await?;
 
-            Err(refuse(explain(&refusal)))
+            Err(refuse(explain(setting.carrier, &refusal)))
         }
     }
 }
@@ -215,19 +220,31 @@ fn hash(token: &str) -> String {
     hex(&Sha256::digest(token))
 }
 
-pub fn explain(refusal: &Refusal) -> String {
+pub fn explain(carrier: Carrier, refusal: &Refusal) -> String {
+    let name = carrier.name();
+
     match refusal {
-        Refusal::BadToken => "Twilio doesn’t take the account and token from Settings.".to_owned(),
-        Refusal::NotAllowed => {
-            "Twilio doesn’t allow this account to do that. In Twilio’s console, see whether it’s a trial, and which \
-             countries it may call (Voice, Geo permissions)."
-                .to_owned()
+        Refusal::BadToken => format!("{name} doesn’t take the account and key from Settings."),
+        Refusal::NotAllowed => match carrier {
+            Carrier::Twilio => {
+                "Twilio doesn’t allow this account to do that. In Twilio’s console, see whether it’s a trial, and which \
+                 countries it may call (Voice, Geo permissions)."
+            }
+            Carrier::Telnyx => {
+                "Telnyx doesn’t allow this account to do that. In its portal, see whether the account is verified, and \
+                 which countries its outbound voice profile may call."
+            }
+            Carrier::Elks => {
+                "46elks doesn’t allow this account to do that. In its dashboard, see whether the account is active and \
+                 may use this number."
+            }
         }
+        .to_owned(),
         Refusal::TooFast { .. } => {
-            "Twilio has too much to do for this account right now. Try again in a minute.".to_owned()
+            format!("{name} has too much to do for this account right now. Try again in a minute.")
         }
-        Refusal::Rejected(why) => format!("Twilio refused: {why}"),
-        Refusal::Down => "Twilio can’t be reached right now.".to_owned(),
+        Refusal::Rejected(why) => format!("{name} refused: {why}"),
+        Refusal::Down => format!("{name} can’t be reached right now."),
     }
 }
 
@@ -250,15 +267,37 @@ pub(super) async fn voice_key(person: Person) -> laravel::Result<Result<(ModelCo
     })
 }
 
-/// Someone answered, and Twilio opened a line. Speak on it, if it's for a call of ours, until that's over.
-pub async fn carry(sid: String, id: &str, token: &str, phone: Phone) -> laravel::Result<()> {
+/// The call that's still ringing, if this is its token.
+async fn ringing(id: &str, token: &str) -> laravel::Result<Option<PhoneCall>> {
     let call = match id.parse::<u64>() {
         Ok(id) => PhoneCall::find(id).await?,
         Err(_) => None,
     };
-    let Some(call) = call.filter(|call| {
+
+    Ok(call.filter(|call| {
         call.status == CallStatus::Ringing && bool::from(call.token_hash.as_bytes().ct_eq(hash(token).as_bytes()))
-    }) else {
+    }))
+}
+
+/// Someone answered, and 46elks asks what to do. Returns whether it may open the line, which it can't say much about
+/// then, so what that's for is remembered. Whoever's owner hung up while it rang isn't spoken to any more.
+pub async fn answered(sid: &str, id: &str, token: &str) -> laravel::Result<bool> {
+    let Some(call) = ringing(id, token).await? else {
+        return Ok(false);
+    };
+    laravel::resolve::<Openings>().await?.add(Opening {
+        sid: sid.to_owned(),
+        number: call.number,
+        call: id.to_owned(),
+        token: token.to_owned(),
+    });
+
+    Ok(true)
+}
+
+/// Someone answered, and the phone company opened a line. Speak on it, if it's for a call of ours, until that's over.
+pub async fn carry(sid: String, id: &str, token: &str, phone: Phone) -> laravel::Result<()> {
+    let Some(call) = ringing(id, token).await? else {
         // Closing the line ends the call too...
         return Ok(());
     };
@@ -295,7 +334,11 @@ pub async fn carry(sid: String, id: &str, token: &str, phone: Phone) -> laravel:
         && let Err(refusal) = api.hang_up(&sid).await
     {
         // The line is closed, which ends it as well...
-        tracing::warn!(call = call.id, why = explain(&refusal), "couldn't hang up");
+        tracing::warn!(
+            call = call.id,
+            why = explain(call.carrier, &refusal),
+            "couldn't hang up"
+        );
     }
 
     finish(call.id, &ending).await
@@ -478,7 +521,7 @@ pub async fn hang_up(call: &PhoneCall) -> laravel::Result<()> {
     if let Some(api) = api_of(call).await? {
         api.hang_up(sid)
             .await
-            .map_err(|refusal| laravel::abort_with(502, explain(&refusal)))?;
+            .map_err(|refusal| laravel::abort_with(502, explain(call.carrier, &refusal)))?;
     }
 
     // If nobody answered, its person knows, because they said so...
@@ -577,17 +620,23 @@ async fn look(call: &PhoneCall, is_live: bool) -> laravel::Result<()> {
         return Ok(());
     }
 
+    let name = call.carrier.name();
     let state = match api.state(sid).await {
         Ok(state) => state,
         // It may be back the next time...
         Err(_) if age < GIVE_UP => return Ok(()),
-        Err(_) => return finish(call.id, "Twilio didn’t say what became of it.").await,
+        Err(_) => return finish(call.id, &format!("{name} didn’t say what became of it.")).await,
     };
     let ending = match state {
-        Some(State::Busy) => "The line was busy.",
-        Some(State::NoAnswer) => "Nobody answered.",
-        Some(State::Canceled) => "It was cancelled before anyone answered.",
-        Some(State::Failed) => "The call didn’t go through. The number may be wrong, or Twilio may not call there.",
+        Some(State::Busy) => "The line was busy.".to_owned(),
+        Some(State::NoAnswer) => "Nobody answered.".to_owned(),
+        Some(State::Canceled) => "It was cancelled before anyone answered.".to_owned(),
+        Some(State::Failed) => {
+            format!("The call didn’t go through. The number may be wrong, or {name} may not call there.")
+        }
+        Some(State::Unreached) => {
+            format!("Nobody was reached. {name} doesn’t say whether nobody answered or the number is wrong.")
+        }
         Some(State::Answered | State::Over) => {
             // The line can take a moment longer than the news that someone answered...
             if now.duration_since(call.updated_at) < OPENING {
@@ -596,12 +645,12 @@ async fn look(call: &PhoneCall, is_live: bool) -> laravel::Result<()> {
 
             let _ = api.hang_up(sid).await;
 
-            "Someone answered, but Twilio couldn’t reach this server, so nobody could speak."
+            format!("Someone answered, but {name} couldn’t reach this server, so nobody could speak.")
         }
         Some(State::Ringing) | None => return Ok(()),
     };
 
-    finish(call.id, ending).await
+    finish(call.id, &ending).await
 }
 
 /// The nano and the person, if they still belong together and it can work.

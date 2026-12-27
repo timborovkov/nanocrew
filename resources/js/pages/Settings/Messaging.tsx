@@ -24,6 +24,7 @@ import type {
 } from '@/components/messaging/types';
 import WaitingMails from '@/components/messaging/WaitingMails';
 import WhatsappSetup from '@/components/messaging/WhatsappSetup';
+import { CARRIERS } from '@/lib/carriers';
 import { mailWaits } from '@/lib/channels';
 
 interface Props {
@@ -267,7 +268,7 @@ function Sms({ smsApp: app, smsAccount, managesBot }: Props) {
     return (
         <Channel
             name="SMS"
-            about="Text a nano when you have no internet. You get the start of its answer and a link to the rest. Your carrier and Twilio can read what you write. A sender can be faked, so a nano never does anything risky for a text message without a check."
+            about={`Text a nano when you have no internet. You get the start of its answer and a link to the rest. Your carrier and ${app?.carrier ? CARRIERS[app.carrier].name : 'the phone company of the number'} can read what you write. A sender can be faked, so a nano never does anything risky for a text message without a check.`}
             isSetUp={app !== null}
             isLinked={smsAccount !== null}
             needsYou={Boolean(app?.problem)}
