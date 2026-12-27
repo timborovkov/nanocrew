@@ -87,7 +87,7 @@ jobs:
                       --label "org.opencontainers.image.source=$SOURCE" \
                       --label "org.opencontainers.image.version=${GITHUB_REF_NAME#v}" \
                       --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-                      --label org.opencontainers.image.licenses=Apache-2.0 \
+                      --label org.opencontainers.image.licenses=MIT \
                       --tag "$IMAGE:${GITHUB_REF_NAME#v}-$ARCH" .
 
             # The token only comes in once nothing more is downloaded or run.

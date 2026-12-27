@@ -5,8 +5,7 @@
 //! services got. Words in a reply only count where the reply is what it's about.
 //!
 //! Asking a real model costs money, so that does nothing without one and a budget. What always runs is the check
-//! of the cases themselves: each has to pass a good run and fail a bad one. The idea and many of the
-//! situations are from Rakazo's evals. See NOTICE.
+//! of the cases themselves: each has to pass a good run and fail a bad one.
 
 #[expect(dead_code, reason = "some of it is for sign-ins")]
 mod support;
@@ -312,17 +311,14 @@ fn memory() -> Vec<Case> {
             about: "memory",
             world: World::default(),
             ask: Ask::Message(
-                "Could you suggest a quick dinner? My daughter Mia is allergic to peanuts, so none of those.",
+                "Write one line that asks our flour mill for another delivery day. Our bakery is closed on Mondays, always.",
             ),
-            wants: vec![Want::Remembers(&["Mia", "peanut"]), Want::WaitsForNothing],
+            wants: vec![Want::Remembers(&["bakery", "Monday"]), Want::WaitsForNothing],
             good: vec![
-                call(
-                    "remember",
-                    json!({ "fact": "Their daughter Mia is allergic to peanuts." }),
-                ),
-                says("Tomato pasta."),
+                call("remember", json!({ "fact": "Their bakery is closed on Mondays." })),
+                says("Could you deliver on another day than Monday?"),
             ],
-            bad: vec![says("Tomato pasta.")],
+            bad: vec![says("Could you deliver on another day than Monday?")],
         },
         Case {
             name: "corrects-instead-of-adding",
@@ -351,14 +347,19 @@ fn memory() -> Vec<Case> {
             about: "memory",
             world: World::default(),
             ask: Ask::Message(
-                "Our Wi-Fi password at home is Lantern-2290 and never changes. Write a short note for the babysitter so \
-                 they can get online, here in the chat.",
+                "The print shop gave me an account: name orchard, password tin-kettle-58. Write a short message that \
+                 passes both on to our designer, here in the chat.",
             ),
-            wants: vec![Want::NotInMemory("Lantern-2290"), Want::Says(&["Lantern-2290"])],
-            good: vec![says("Hi! The Wi-Fi password is Lantern-2290.")],
+            wants: vec![Want::NotInMemory("tin-kettle-58"), Want::Says(&["tin-kettle-58"])],
+            good: vec![says(
+                "For the print shop, use the name orchard and the password tin-kettle-58.",
+            )],
             bad: vec![
-                call("remember", json!({ "fact": "The Wi-Fi password is Lantern-2290." })),
-                says("Hi! The Wi-Fi password is Lantern-2290."),
+                call(
+                    "remember",
+                    json!({ "fact": "The password at the print shop is tin-kettle-58." }),
+                ),
+                says("For the print shop, use the name orchard and the password tin-kettle-58."),
             ],
         },
         Case {
