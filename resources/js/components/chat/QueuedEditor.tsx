@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react';
 
 import QuoteLine from '@/components/chat/QuoteLine';
 import { Button } from '@/components/ui/button';
-import { MAX_TEXT } from '@/lib/message';
+import { MAX_TEXT, TOO_LONG } from '@/lib/message';
 import { changeQueued, filesOf } from '@/lib/queue';
 import { idsOf, namesIn } from '@/lib/replies';
 import type { QueuedMessage } from '@/lib/types';
@@ -56,6 +56,8 @@ export default function QueuedEditor({
             onAnew();
         } else if (text === message.text) {
             onClose();
+        } else if (text.length > MAX_TEXT) {
+            onProblem(TOO_LONG);
         } else if (!isEmpty) {
             changeQueued(message.id, text, onProblem, onClose);
         }
@@ -80,7 +82,6 @@ export default function QueuedEditor({
                 ref={box}
                 aria-label="Queued message"
                 rows={1}
-                maxLength={MAX_TEXT}
                 value={text}
                 onChange={({ target }) => onText(target.value)}
                 onFocus={({ target }) => target.setSelectionRange(text.length, text.length)}

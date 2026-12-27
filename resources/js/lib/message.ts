@@ -25,6 +25,8 @@ import { isSharing, takeFor, watchShares } from '@/lib/share';
 
 /** The server has the same limit, in `messages.rs`. */
 export const MAX_TEXT = 20_000;
+/** The box takes more than that, or it would cut off what someone pastes without a word. */
+export const TOO_LONG = 'That message is too long. Split it up.';
 
 /** The ID of the field it's written in. */
 export const MESSAGE_BOX = 'message-box';
@@ -231,9 +233,7 @@ function whyTooMuch(draft: MessageDraft): string | undefined {
         return `One message can answer up to ${MAX_REPLIES} others.`;
     }
 
-    return wholeText(draft).length > MAX_TEXT
-        ? 'That message is too long. Split it up.'
-        : undefined;
+    return wholeText(draft).length > MAX_TEXT ? TOO_LONG : undefined;
 }
 
 /** Send the draft. It carries on if they open another page, and ends in exactly one way. */

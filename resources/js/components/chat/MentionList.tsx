@@ -27,10 +27,8 @@ export default function MentionList({ id, choices, active, onPick }: Props) {
                     role="option"
                     aria-selected={index === active}
                     // Taking the focus would close the list before the click counts...
-                    onPointerDown={(event) => {
-                        event.preventDefault();
-                        onPick(choice);
-                    }}
+                    onPointerDown={(event) => event.preventDefault()}
+                    onClick={() => onPick(choice)}
                     className={cn(
                         'flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-body hover:bg-accent',
                         index === active && 'bg-accent',

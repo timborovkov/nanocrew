@@ -16,7 +16,7 @@ import { NOT_HERE } from '@/lib/commands';
 import type { Command } from '@/lib/commands';
 import { useMention } from '@/lib/mention-box';
 import type { Choice } from '@/lib/mentions';
-import { MAX_TEXT, MESSAGE_BOX } from '@/lib/message';
+import { MESSAGE_BOX } from '@/lib/message';
 import type { MessageForm } from '@/lib/message';
 import { useSpeaking } from '@/lib/speaking';
 import { cn } from '@/lib/utils';
@@ -133,7 +133,6 @@ export default function Composer({
                     aria-describedby={replies.length > 0 ? chipId : undefined}
                     aria-label={label}
                     placeholder={replies.length > 0 ? 'Your answer' : (placeholder ?? label)}
-                    maxLength={MAX_TEXT}
                     value={text}
                     onChange={({ target }) => write(target.value, target.selectionStart)}
                     onSelect={mention.onSelect}

@@ -3,6 +3,7 @@ import type { Picked } from '@/lib/files';
 import { inOne } from '@/lib/replies';
 import type { Answered, Words } from '@/lib/replies';
 import { forgetEdits } from '@/lib/queue-edits';
+import { forgetRoutineDrafts } from '@/lib/routine-drafts';
 
 interface Written extends Words {
     picks: Picked[];
@@ -222,6 +223,7 @@ function restored(chat: string): MessageDraft {
 /** Nothing someone was writing stays behind for the next person in this tab. */
 export function forgetDrafts(): void {
     forgetEdits();
+    forgetRoutineDrafts();
     for (const { picks } of drafts.values()) {
         picks.forEach(release);
     }

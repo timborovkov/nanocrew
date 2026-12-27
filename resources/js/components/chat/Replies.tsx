@@ -1,7 +1,6 @@
 import { XIcon } from 'lucide-react';
 import type { KeyboardEvent } from 'react';
 
-import { MAX_TEXT } from '@/lib/message';
 import type { MessageForm } from '@/lib/message';
 import { idsOf, namesIn, whoWrote } from '@/lib/replies';
 
@@ -62,7 +61,6 @@ export default function Replies({ id, message, nano, onKeyDown, onDropped }: Pro
                                     aria-label="Your answer"
                                     aria-describedby={quoteId}
                                     placeholder="Add an answer"
-                                    maxLength={MAX_TEXT}
                                     value={reply.said ?? ''}
                                     onChange={({ target }) =>
                                         rewrite(index, target.value, target.selectionStart)
