@@ -1,5 +1,6 @@
 //! Runs that go on for longer than a model can read.
 
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use app::actions::nanos::open_conversation;
@@ -12,6 +13,7 @@ use laravel::http::client::{self, Request};
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
+const EXCERPT: &str = "It couldn't be summed up this time";
 const SUMMARY: &str = "Half of the files are sorted. The list is in /workspace/list.txt.";
 
 async fn nano() -> laravel::Result<(User, Nano)> {
@@ -89,6 +91,15 @@ fn model(
     steps: usize,
     sums_up: impl Fn(usize) -> bool + Send + Sync + 'static,
 ) -> (client::HttpFake, Arc<Mutex<Asked>>) {
+    model_that_works(steps, sums_up, |_| true)
+}
+
+/// The same, but `works` says whether it answers a request for its work.
+fn model_that_works(
+    steps: usize,
+    sums_up: impl Fn(usize) -> bool + Send + Sync + 'static,
+    works: impl Fn(&Value) -> bool + Send + Sync + 'static,
+) -> (client::HttpFake, Arc<Mutex<Asked>>) {
     let asked = Arc::new(Mutex::new(Asked::default()));
     let seen = Arc::clone(&asked);
 
@@ -110,6 +121,8 @@ fn model(
                 }));
             }
             says(SUMMARY)
+        } else if !works(&request) {
+            return client::response().status(529).body("overloaded");
         } else {
             seen.work.push(request);
             let step = seen.work.len();
@@ -265,6 +278,91 @@ async fn a_summary_that_fails_is_tried_again(app: Application) -> laravel::Resul
     let asked = asked.lock().expect("lock");
     assert_eq!(asked.summaries.len(), 2);
     assert!(asked.last().contains(SUMMARY));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_run_goes_on_without_a_summary_if_there_is_none(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    app.swap(Sandbox::fake());
+    let (_model, asked) = model(160, |_| false);
+    let run = runs::enqueue(
+        &nano,
+        &user,
+        Trigger::Message,
+        "Sort my files, but never touch taxes.pdf",
+    )
+    .await?;
+    settle(&nano).await?;
+
+    let run = Run::find_or_fail(run.id).await?;
+    assert_eq!((run.status, run.error), (RunStatus::Completed, None));
+    // An excerpt is only for now, so the next run can still get a real one...
+    assert!(run.summary.is_none());
+
+    let asked = asked.lock().expect("lock");
+    // It costs something each time, so it isn't asked for in every step...
+    assert!((5..=12).contains(&asked.summaries.len()), "{}", asked.summaries.len());
+    assert_eq!(asked.work.len(), 161);
+    let last = asked.last();
+    assert!(last.contains(EXCERPT));
+    assert!(last.contains("never touch taxes.pdf") && last.contains("sort 160.txt"));
+    asked.work.iter().for_each(assert_whole);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn work_without_a_summary_gets_all_its_tries(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    app.swap(Sandbox::fake());
+
+    // The last number is one too many...
+    for (busy, status) in [(3, RunStatus::Completed), (usize::MAX, RunStatus::Failed)] {
+        let refused = Arc::new(AtomicUsize::new(0));
+        let times = Arc::clone(&refused);
+        let (_model, _) = model_that_works(
+            160,
+            |_| false,
+            move |request| {
+                !request["messages"].to_string().contains(EXCERPT) || times.fetch_add(1, Ordering::Relaxed) >= busy
+            },
+        );
+
+        let run = runs::enqueue(&nano, &user, Trigger::Message, "Sort my files").await?;
+        settle(&nano).await?;
+
+        assert_eq!(Run::find_or_fail(run.id).await?.status, status);
+        if status == RunStatus::Failed {
+            assert_eq!(refused.load(Ordering::Relaxed), 4);
+        }
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_summary_of_an_excerpt_is_not_kept(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    app.swap(Sandbox::fake());
+    let has_gaps = Arc::new(AtomicBool::new(false));
+    let sums_up = Arc::clone(&has_gaps);
+    let (_model, asked) = model_that_works(
+        320,
+        move |_| sums_up.load(Ordering::Relaxed),
+        move |request| {
+            has_gaps.fetch_or(request["messages"].to_string().contains(EXCERPT), Ordering::Relaxed);
+            true
+        },
+    );
+    let run = runs::enqueue(&nano, &user, Trigger::Message, "Sort my files").await?;
+    settle(&nano).await?;
+
+    let run = Run::find_or_fail(run.id).await?;
+    assert_eq!((run.status, run.error), (RunStatus::Completed, None));
+    assert!(asked.lock().expect("lock").last().contains(SUMMARY));
+    assert!(run.summary.is_none());
 
     Ok(())
 }

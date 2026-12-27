@@ -25,6 +25,7 @@ use crate::models::User;
 use crate::routes;
 use crate::services::addresses;
 use crate::services::error_reports::ErrorReports;
+use crate::services::providers;
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
 
@@ -41,7 +42,7 @@ pub fn configure() -> ApplicationBuilder {
             auth.session::<model::Users<User>>();
         })
         .with_services(move |app| {
-            app.instance(addresses::client());
+            app.instance(providers::patient(addresses::client()));
             app.instance(error_reports);
         })
         // A provider's key has no business in the session. People paste them into the address too...
