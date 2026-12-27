@@ -156,6 +156,9 @@ pub struct Run {
     /// How many searches and pages this run asked a service for that costs money.
     #[default]
     pub paid_lookups: u32,
+    /// How many pictures it asked a model for.
+    #[default]
+    pub paid_pictures: u32,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[belongs_to]

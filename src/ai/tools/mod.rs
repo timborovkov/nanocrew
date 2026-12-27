@@ -6,6 +6,7 @@ pub mod chats;
 pub mod coding;
 pub mod commands;
 pub mod desktop;
+pub mod drawing;
 pub mod files;
 pub mod goals;
 pub mod history;

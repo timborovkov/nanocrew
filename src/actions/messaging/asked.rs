@@ -294,6 +294,7 @@ pub fn name(question: &Question) -> String {
         "edit_file" => "Edit a file",
         "search_files" => "Search files",
         "web_search" => "Search the web",
+        "make_picture" => "Make a picture, which can cost money",
         "open_page" => "Open a web page",
         "fetch_page" => "Read a web page",
         "click" => "Click on a web page",
