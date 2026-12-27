@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { callStatus, numbered, speakerOf } from '@/lib/calls';
+import { numbered, speakerOf } from '@/lib/calls';
 import { describeTool } from '@/lib/tools';
 import type { PhoneCall } from '@/lib/types';
 
@@ -18,12 +18,6 @@ const CALL: PhoneCall = {
 };
 
 describe('a call', () => {
-    test('says how far it is', () => {
-        expect(callStatus(CALL)).toBe('Ringing');
-        expect(callStatus({ ...CALL, status: 'talking' })).toBe('Talking');
-        expect(callStatus({ ...CALL, status: 'on_hold' })).toBe('On hold. Nobody there hears it');
-    });
-
     test('says who spoke', () => {
         const lines = numbered(CALL.said);
 

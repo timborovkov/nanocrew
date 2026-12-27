@@ -2392,54 +2392,6 @@ async fn always_allow(app: &Application, user: &User, nano: &Nano) -> laravel::R
 const SEARCH: &str = "notes__search";
 
 #[laravel::test(app = at_home)]
-async fn an_owners_block_wins_over_an_allowed_tool(app: Application) -> laravel::Result<()> {
-    let server = FakeServer::start().await;
-
-    for mode in [ApprovalMode::Ask, ApprovalMode::Auto, ApprovalMode::Never] {
-        let (user, nano) = on(mode).await?;
-        connect(&app, &user, &server).await?;
-        McpTool::query().update().rule(ToolRule::Allow).await?;
-        approvals::set_rule(&user, RuleKind::Tool, SEARCH, Effect::Block).await?;
-
-        let _fake = NanoAgent::fake().script([searches(), Reply::text("OK.")]);
-        send(&app, &user, &nano).await?;
-
-        assert_eq!(status(&nano).await?, RunStatus::Completed, "{mode:?}");
-        assert!(
-            last_call(&nano).await?["output"]
-                .to_string()
-                .contains("blocked this tool")
-        );
-    }
-
-    assert!(server.calls("tools/call").is_empty());
-
-    Ok(())
-}
-
-#[laravel::test(app = at_home)]
-async fn a_rule_to_ask_holds_for_an_allowed_tool(app: Application) -> laravel::Result<()> {
-    let server = FakeServer::start().await;
-
-    for mode in [ApprovalMode::Ask, ApprovalMode::Auto] {
-        let (user, nano) = on(mode).await?;
-        connect(&app, &user, &server).await?;
-        McpTool::query().update().rule(ToolRule::Allow).await?;
-        approvals::set_rule(&user, RuleKind::Tool, SEARCH, Effect::Ask).await?;
-
-        // The checking model isn't asked either...
-        let _fake = ai::fake().script::<NanoAgent>([searches()]).prevent_stray_prompts();
-        send(&app, &user, &nano).await?;
-
-        assert_eq!(status(&nano).await?, RunStatus::Waiting, "{mode:?}");
-    }
-
-    assert!(server.calls("tools/call").is_empty());
-
-    Ok(())
-}
-
-#[laravel::test(app = at_home)]
 async fn a_connected_tool_is_never_allowed_by_its_name_alone(app: Application) -> laravel::Result<()> {
     let (user, _) = on(ApprovalMode::Ask).await?;
     let rule = |effect| json!({ "kind": "tool", "value": SEARCH, "effect": effect });

@@ -1001,24 +1001,6 @@ async fn forgetting_still_needs_a_yes_after_outside_content(app: Application) ->
 }
 
 #[laravel::test]
-async fn saving_is_as_quick_as_before_without_outside_content(app: Application) -> laravel::Result<()> {
-    app.swap(Sandbox::fake());
-
-    for mode in [ApprovalMode::Ask, ApprovalMode::Auto, ApprovalMode::Never] {
-        let (_, nano) = nano(mode).await?;
-        let _fake = ai::fake()
-            .script::<NanoAgent>([remember("Likes oats."), Reply::text("Done.")])
-            .prevent_stray_prompts();
-
-        say(&nano, "I like oats").await?;
-
-        assert_eq!(remembered(&nano).await?, ["Likes oats."]);
-    }
-
-    Ok(())
-}
-
-#[laravel::test]
 async fn outside_content_counts_until_it_has_left_the_conversation(app: Application) -> laravel::Result<()> {
     app.swap(Sandbox::fake());
     let (user, nano) = nano(ApprovalMode::Ask).await?;

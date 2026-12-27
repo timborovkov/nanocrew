@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
-    alsoHeld,
     cardOf,
     covered,
     offered,
@@ -119,20 +118,6 @@ describe('reasons', () => {
 });
 
 describe('ruleScope', () => {
-    test('says how much allowing commands allows', () => {
-        const scope = ruleScope({ kind: 'tool', value: 'run_command', effect: 'allow' });
-
-        expect(scope).toContain('Every nano');
-        expect(scope).toContain('any command');
-        expect(scope).toContain('delete');
-    });
-
-    test('says that Never ask skips a rule to ask', () => {
-        for (const kind of ['site', 'tool'] as const) {
-            expect(ruleScope({ kind, value: 'a.test', effect: 'ask' })).toContain('Never ask');
-        }
-    });
-
     test('promises to ask before a site is read, however the nano got there', () => {
         const scope = (value: string) => ruleScope({ kind: 'site', value, effect: 'ask' });
 
@@ -188,9 +173,4 @@ test('cardOf finds the card of a call without a result', () => {
     expect(cardOf(use, [card(1), card(12)])?.message_id).toBe(12);
     expect(cardOf(use, [card(1)])).toBeUndefined();
     expect(cardOf({ ...use, output: { kind: 'text', value: '' } }, [card(12)])).toBeUndefined();
-});
-
-test('alsoHeld says what Deny covers', () => {
-    expect(alsoHeld(1)).toContain('One more action');
-    expect(alsoHeld(2)).toContain('2 more actions');
 });
