@@ -21,7 +21,7 @@ use crate::models::{ModelConnection, Nano, Person, Provider, Purpose, UsageRecor
 use crate::services::ai_traces::Trace;
 use crate::services::feed::Feed;
 use crate::services::prices::{self, Prices};
-use crate::services::providers::Allowance;
+use crate::services::providers::{self, Allowance};
 
 static SAVING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 
@@ -64,7 +64,13 @@ impl Meter {
                 }
 
                 let traced = trace.map(|trace| trace.ask(&step));
-                let answer = match next.run(step).await {
+                let asking = next.run(step);
+                let answer = match provider {
+                    // It sets its own limit, and may have to renew a sign-in on the way...
+                    Some(Provider::ChatGpt) => asking.await,
+                    _ => providers::patiently(asking).await,
+                };
+                let answer = match answer {
                     Ok(answer) => answer,
                     Err(error) => {
                         if let Some(traced) = traced {

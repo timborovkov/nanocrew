@@ -188,7 +188,7 @@ pub async fn test_model(user: &User) -> laravel::Result<String> {
         .map_err(|error| model.explain(error))?;
 
     if response.text.trim().is_empty() || response.finish_reason == FinishReason::ContentFilter {
-        return Err(RunFailure::no_answer().into());
+        return Err(RunFailure::no_answer(response.finish_reason).into());
     }
     if let Some(step) = response.steps.last() {
         model.check_finished(step)?;

@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::ChosenModel;
+use super::{ChosenModel, Remedy, RunFailure};
 use crate::actions::list_changes;
 use crate::models::{Entry, ListChange, Nano, NanoChange, Purpose, SkillBefore};
 use crate::services::approvals::{Connected, Declared, Lasting, Reach};
@@ -313,8 +313,8 @@ pub async fn review(
         Err(reason) => return Some(reason.to_owned()),
     };
 
-    // A second try, because small models get the format wrong now and then...
-    for _ in 0..2 {
+    // A second try, because small models get the format wrong now and then, and some don't always answer...
+    for time in 0..2 {
         let answer = tokio::time::timeout(
             TIME_LIMIT,
             model.apply(Reviewer.prompt(prompt.as_str()), nano, Purpose::Check),
@@ -323,7 +323,14 @@ pub async fn review(
         let response = match answer.await {
             Ok(Ok(response)) => response,
             Ok(Err(error)) => {
-                laravel::report(model.explain(error));
+                let error = model.explain(error);
+                let may_help = time == 0 && RunFailure::remedy(&error) == Remedy::TryAgain;
+                laravel::report(error);
+
+                if may_help {
+                    continue;
+                }
+
                 return Some("The checking model didn't work, so this one is yours.".to_owned());
             }
             Err(_) => return Some("The checking model took too long, so this one is yours.".to_owned()),
