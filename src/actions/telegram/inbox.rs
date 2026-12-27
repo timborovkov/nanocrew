@@ -12,6 +12,7 @@ use super::cards::{self, Pressed};
 use super::commands::{self, Command, HELP};
 use super::{bots, replies};
 use crate::actions::messaging::{pick, stops};
+use crate::actions::runs::on_heap;
 use crate::actions::voice::{self, Unheard, VoiceModel};
 use crate::actions::{goals, runs, uploads};
 use crate::models::{Goal, GoalStatus, MessageRequest, Nano, TelegramAccount, TelegramBot, Trigger, User};
@@ -385,7 +386,7 @@ async fn take(api: &Api, rows: &[&Row]) -> laravel::Result<()> {
             Some(Update {
                 callback_query: Some(press),
                 ..
-            }) => return pressed(api, rows, &press).await,
+            }) => return on_heap(|| pressed(api, rows, &press)).await,
             Some(Update {
                 message: Some(message), ..
             }) if message.sender().is_some() => messages.push(message),
@@ -894,14 +895,16 @@ async fn pressed(api: &Api, rows: &[&Row], press: &Press) -> laravel::Result<()>
         };
 
         Ok(match action {
-            action if cards::ACTIONS.contains(&action) => match cards::press(&account, action, value).await? {
-                Pressed::Answered(nano, label) => {
-                    to_start = Some(nano);
-                    label
+            action if cards::ACTIONS.contains(&action) => {
+                match on_heap(|| cards::press(&account, action, value)).await? {
+                    Pressed::Answered(nano, label) => {
+                        to_start = Some(nano);
+                        label
+                    }
+                    Pressed::Shown => "",
+                    Pressed::Over => "This isn’t waiting any more.",
                 }
-                Pressed::Shown => "",
-                Pressed::Over => "This isn’t waiting any more.",
-            },
+            }
             "n" => match value.parse() {
                 Ok(id) => match pick::usable(&account, id).await? {
                     Some(nano) => {

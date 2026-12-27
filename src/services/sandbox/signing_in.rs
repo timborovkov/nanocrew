@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::browser::{BEGAN, MOVED, Page, moved, or_moved, parse_address, stay_on};
 use super::docker::unavailable;
-use super::{Mode, Sandbox};
+use super::{Mode, Sandbox, ScreenOf};
 
 /// Checks where it is, looks at the field and types, all in one go, so the page can't change in between. The
 /// field is the one that has the keyboard.
@@ -70,6 +70,9 @@ impl Sandbox {
                  typed. Ask your owner to sign in themselves, with request_takeover.",
             ));
         }
+
+        // Some sites show a password or code as it's typed...
+        self.end_recording(name, ScreenOf::Browser).await?;
 
         if let Mode::Fake(fake) = &*self.here()? {
             if !fake.page().address.starts_with(&origin) {

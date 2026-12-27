@@ -219,6 +219,11 @@ async fn use_screen(
     sandbox.block_hosts(&nano.sandbox, approvals::blocked_hosts(nano, user).await?);
     let _on = sandbox.keep_on(&nano.sandbox).await?;
 
+    // What they type is for nobody else's eyes, on either screen...
+    for screen in [ScreenOf::Browser, ScreenOf::Desktop] {
+        sandbox.end_recording(&nano.sandbox, screen).await?;
+    }
+
     match purpose.screen {
         ScreenOf::Browser => {
             if !sandbox.keeps_browser_apart(&nano.sandbox).await? {

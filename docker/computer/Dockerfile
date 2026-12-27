@@ -3,17 +3,19 @@
 #
 #     docker build --tag nanocrew-desktop docker/computer
 
-FROM node:24-trixie-slim AS node
+# Even the newest Node.js comes with an older npm.
+FROM node:26-trixie-slim AS node
+RUN npm install --global --no-fund --no-audit npm@12
 
 FROM oven/bun:1-slim AS bun
 
 FROM scratch AS agent-amd64
-ADD --chmod=755 --checksum=sha256:399c7e9f06bd29aa933fdf25c0bd958eea06927fc0ce6f536ba6347aabd64628 \
-    https://github.com/vercel-labs/agent-browser/releases/download/v0.41.0/agent-browser-linux-x64 /agent-browser
+ADD --chmod=755 --checksum=sha256:02a8212b11c45807eea77cee4dd3cd394f5b7574106d3b7f9d289fc23b934603 \
+    https://github.com/vercel-labs/agent-browser/releases/download/v0.45.1/agent-browser-linux-x64 /agent-browser
 
 FROM scratch AS agent-arm64
-ADD --chmod=755 --checksum=sha256:e196e9cabe6cb1b01bd5912973628361b9f40a332683a12426abad007f0d3589 \
-    https://github.com/vercel-labs/agent-browser/releases/download/v0.41.0/agent-browser-linux-arm64 /agent-browser
+ADD --chmod=755 --checksum=sha256:dfb777dc8730ed24ddbb9f832265307d3027c302660a04bd6c83f60fc7dc78c3 \
+    https://github.com/vercel-labs/agent-browser/releases/download/v0.45.1/agent-browser-linux-arm64 /agent-browser
 
 FROM agent-${TARGETARCH} AS agent
 
@@ -58,6 +60,11 @@ FROM scratch AS pptx
 ADD --checksum=sha256:160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba \
     https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-1.0.2-py3-none-any.whl /
 
+# Makes videos from web pages. Its lock file has the checksum of all it brings.
+FROM node AS hyperframes
+COPY hyperframes/package.json hyperframes/package-lock.json /hyperframes/
+RUN cd /hyperframes && npm ci --ignore-scripts --no-audit --no-fund
+
 FROM debian:trixie-slim AS ports
 RUN apt-get update && apt-get install --yes --no-install-recommends gcc libc6-dev
 COPY no_ports.c /
@@ -71,7 +78,7 @@ LABEL nanocrew.browser="1"
 
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
-        bzip2 ca-certificates chromium curl file fonts-crosextra-caladea \
+        bzip2 ca-certificates chromium curl ffmpeg file fonts-crosextra-caladea \
         fonts-crosextra-carlito fonts-dejavu-core fonts-inter fonts-lato fonts-liberation fonts-noto-cjk \
         fonts-noto-color-emoji fonts-noto-core fonts-open-sans fonts-roboto-unhinted g++ \
         git jq less libatomic1 libssl-dev make matchbox-window-manager nano openssh-client patch pkg-config \
@@ -103,6 +110,19 @@ COPY --from=pptx / /tmp/pptx
 RUN pip install --break-system-packages --no-cache-dir --no-deps --no-index --root-user-action ignore /tmp/pptx/*.whl \
     && rm -r /tmp/pptx
 
+# For videos. It would report what's done with it, look for updates and leave a program running otherwise.
+COPY --from=hyperframes /hyperframes/node_modules /usr/local/lib/hyperframes/node_modules
+RUN ln -s ../lib/hyperframes/node_modules/.bin/hyperframes /usr/local/bin/hyperframes \
+    && install --directory /usr/local/share/nanocrew
+COPY --chmod=644 videos.md /usr/local/share/nanocrew/videos.md
+ENV DO_NOT_TRACK=1 \
+    HYPERFRAMES_BROWSER_PATH=/usr/bin/chromium \
+    HYPERFRAMES_NO_AUTO_INSTALL=1 \
+    HYPERFRAMES_NO_TELEMETRY=1 \
+    HYPERFRAMES_NO_UPDATE_CHECK=1 \
+    HYPERFRAMES_NO_WARM_CHECK=1 \
+    HYPERFRAMES_SKIP_SKILLS=1
+
 # A nano's commands run as a user of their own, so they can't get to the browser or change what it uses.
 # The label lets Nanocrew see that. Only root could change the files below, and nothing runs as root.
 LABEL nanocrew.apart="1"
@@ -131,6 +151,7 @@ ENV LANG=C.UTF-8 \
     BUN_INSTALL=/home/nano/.local \
     CARGO_INSTALL_ROOT=/home/nano/.local \
     NPM_CONFIG_PREFIX=/home/nano/.local \
+    NPM_CONFIG_UPDATE_NOTIFIER=false \
     PIP_BREAK_SYSTEM_PACKAGES=1 \
     PIP_ROOT_USER_ACTION=ignore
 
@@ -143,6 +164,7 @@ ENV AGENT_BROWSER_CONFIG=/etc/agent-browser.json \
     AGENT_BROWSER_HEADED=1 \
     AGENT_BROWSER_ARGS=--no-sandbox,--disable-dev-shm-usage \
     AGENT_BROWSER_IDLE_TIMEOUT_MS=600000 \
+    AGENT_BROWSER_NO_VERSION_CHECK=1 \
     AGENT_BROWSER_NO_WEBMCP=1 \
     AGENT_BROWSER_SCREENSHOT_FORMAT=jpeg \
     AGENT_BROWSER_SCREENSHOT_QUALITY=80

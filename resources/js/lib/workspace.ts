@@ -20,6 +20,11 @@ export function looksLikeImage(path: string): boolean {
     return /\.(png|jpe?g|gif|webp)$/i.test(path);
 }
 
+/** Whether to try playing a file. The server checks what it really is. */
+export function looksLikeVideo(path: string): boolean {
+    return /\.(mp4|m4v|mov|webm)$/i.test(path);
+}
+
 export function fileUrl(nanoId: number, path: string, action = ''): string {
     return `/nanos/${nanoId}/files${action}?path=${encodeURIComponent(path)}`;
 }

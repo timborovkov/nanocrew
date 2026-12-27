@@ -139,8 +139,10 @@ impl Step {
             content: asked,
             ..self.message.clone()
         };
-        // ...but Gemini's has the words in it too, and those stay where they are.
-        asked.replay_blocks.retain(|block| block.data["type"] != "model_output");
+        // ...but Gemini's and Claude's have the words in them too, and those stay where they are.
+        asked
+            .replay_blocks
+            .retain(|block| !matches!(block.data["type"].as_str(), Some("model_output" | "text")));
 
         insert(
             nano,

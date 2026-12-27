@@ -7,6 +7,7 @@ use app::actions::{learning, nano_choices, runs};
 use app::models::{ModelConnection, Nano, Provider, Run, RunStatus, Trigger, User};
 use app::services::sandbox::Sandbox;
 use app::testing::settle;
+use laravel::db;
 use laravel::http::client::{self, FakeResponse, Request};
 use laravel::model::update;
 use laravel::testing::prelude::*;
@@ -213,6 +214,98 @@ async fn an_answer_that_broke_off_is_written_again(app: Application) -> laravel:
     let asked = asked.lock().expect("lock");
     assert_eq!(asked.len(), 2);
     assert_eq!(asked[1]["messages"].to_string().matches("Water the plants").count(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_model_that_says_nothing_is_asked_again(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(false).await?;
+    app.swap(Sandbox::fake());
+    let (_model, asked) = model(|time, _| match time {
+        1 => says("", Some("end_turn")),
+        // A page of some server in between...
+        2 => client::response().body("<html>Please wait</html>"),
+        3 => says(" ", Some("max_tokens")),
+        _ => says("All watered.", Some("end_turn")),
+    });
+
+    let run = work(&user, &nano).await?;
+
+    assert_eq!((run.status, run.error), (RunStatus::Completed, None));
+    let asked = asked.lock().expect("lock");
+    assert_eq!(asked.len(), 4);
+    let messages = asked[3]["messages"].as_array().expect("messages");
+    assert!(
+        messages.iter().all(|message| message["role"] == json!("user")),
+        "{messages:?}"
+    );
+    assert_eq!(asked[3]["messages"].to_string().matches("Water the plants").count(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn one_that_never_says_anything_makes_way_for_the_backup(app: Application) -> laravel::Result<()> {
+    for with_backup in [true, false] {
+        let (user, nano) = nano(with_backup).await?;
+        app.swap(Sandbox::fake());
+        let (_model, asked) = model(|_, request| match request["model"].as_str() {
+            Some("claude-a") => says("", Some("end_turn")),
+            _ => says("All watered.", Some("end_turn")),
+        });
+
+        let run = work(&user, &nano).await?;
+
+        assert_eq!(asked.lock().expect("lock").len(), 4 + usize::from(with_backup));
+        if with_backup {
+            assert_eq!((run.status, run.error), (RunStatus::Completed, None));
+        } else {
+            assert_eq!(run.status, RunStatus::Failed);
+            assert!(run.error.expect("a reason").contains("answered with nothing"));
+        }
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn work_that_ends_without_a_word_is_done(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(false).await?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (_model, asked) = model(|time, _| match time {
+        1 => runs_command("water"),
+        _ => says("", Some("end_turn")),
+    });
+
+    assert_eq!(work(&user, &nano).await?.status, RunStatus::Completed);
+    assert_eq!(sandbox.commands(), ["water"]);
+    assert_eq!(asked.lock().expect("lock").len(), 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn work_from_before_a_restart_counts_too(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(false).await?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (_model, asked) = model(|time, _| match time {
+        1 => runs_command("water"),
+        _ => says("", Some("end_turn")),
+    });
+    let run = work(&user, &nano).await?;
+
+    db::table("runs")
+        .filter(db::col("id").eq(run.id))
+        .update(db::values! { status: "running" })
+        .await?;
+    app.tick("recover-runs").await?;
+    settle(&nano).await?;
+
+    let run = Run::find_or_fail(run.id).await?;
+    assert_eq!((run.status, run.error), (RunStatus::Completed, None));
+    assert_eq!(sandbox.commands(), ["water"]);
+    assert_eq!(asked.lock().expect("lock").len(), 3);
 
     Ok(())
 }

@@ -3,7 +3,7 @@ use std::fmt;
 use std::time::Duration;
 
 use laravel::ai::{
-    Agent, InsufficientCredits, Overloaded, PendingPrompt, ProviderError, ProviderOptions, RateLimited,
+    Agent, FinishReason, InsufficientCredits, Overloaded, PendingPrompt, ProviderError, ProviderOptions, RateLimited,
     ReasoningEffort, Step,
 };
 use laravel::cache;
@@ -29,6 +29,9 @@ const NO_MODEL: &str = "No model is connected yet. Connect one in Settings, unde
 const NO_MODEL_OF_THEIR_OWN: &str = "You need a model of your own here. Connect one in Settings, under Models. The \
     server has one too, but only whoever set the server up may use it. They can share it with SHARE_SERVER_MODEL.";
 const TURNED_DOWN: &str = "The model's provider turned the request down. Try again, or choose another model.";
+/// What the framework says when an answer never came or stopped short. It has no types for these.
+const RAN_OUT_OF_TIME: &str = "AI run exceeded its configured timeout";
+const ENDED_EARLY: &str = "provider stream ended without a finish event";
 const UNKNOWN: &str = "Something went wrong. Check your AI provider settings and the server log.";
 
 fn turned_away(provider: Provider, model: &str) -> String {
@@ -390,11 +393,7 @@ impl ChosenModel {
         );
 
         if self.connected.is_some() && broke_off {
-            return Err(RunFailure::new(
-                "The reply broke off before it was finished. Try again in a minute.",
-                "the reply ended without a normal finish reason",
-            )
-            .that_may_be_brief());
+            return Err(RunFailure::broke_off());
         }
 
         Ok(())
@@ -548,6 +547,8 @@ pub struct RunFailure {
     /// Whether the same thing may well work later, without anyone doing something about it.
     passes: bool,
     remedy: Remedy,
+    /// Whether it may be our own fault, such as a request that no provider would take.
+    may_be_ours: bool,
 }
 
 /// What may help against a failure right away.
@@ -576,11 +577,20 @@ impl RunFailure {
             detail: detail.into(),
             passes: false,
             remedy: Remedy::Nothing,
+            may_be_ours: false,
         }
     }
 
     fn that_passes(self) -> Self {
         Self { passes: true, ..self }
+    }
+
+    /// Whether a reply just stopped coming, instead of failing for a reason its provider gave. The framework
+    /// only says so in words.
+    pub fn is_broken_off(error: &laravel::Error) -> bool {
+        error
+            .downcast_ref::<ProviderError>()
+            .is_some_and(|error| error.status.is_none() && error.message == ENDED_EARLY)
     }
 
     /// Over in a moment, as far as anyone can tell.
@@ -597,6 +607,12 @@ impl RunFailure {
             remedy: Remedy::AnotherModel,
             ..self
         }
+    }
+
+    /// Whether an error is only what models and their providers do now and then, or something about someone's
+    /// account. Nobody can fix that in the code.
+    pub fn is_to_be_expected(error: &laravel::Error) -> bool {
+        error.downcast_ref::<Self>().is_some_and(|failure| !failure.may_be_ours)
     }
 
     /// What may help right away. The error has to be explained already.
@@ -674,19 +690,47 @@ impl RunFailure {
         .that_passes()
     }
 
-    pub fn no_answer() -> Self {
+    pub fn broke_off() -> Self {
+        Self::new(
+            "The reply broke off before it was finished. Try again in a minute.",
+            "the reply ended without a normal finish reason",
+        )
+        .that_may_be_brief()
+    }
+
+    pub fn no_answer(finish: FinishReason) -> Self {
         Self::new(
             "The model answered with nothing. Try again, or choose another model.",
-            "the model gave an empty answer",
+            format!("the model gave no answer, because {}", why_nothing(finish)),
+        )
+        .unless_filtered(finish)
+    }
+
+    /// It was told to stop repeating itself, and called yet another tool.
+    pub fn kept_repeating() -> Self {
+        Self::new(
+            "It got stuck doing the same thing over and over. Write “go on” to let it carry on.",
+            "the model kept repeating itself",
         )
     }
 
-    pub fn no_summary() -> Self {
+    pub fn no_summary(finish: FinishReason) -> Self {
         Self::new(
             "This conversation got too long for the model, and it couldn’t sum it up. Try another model.",
-            "the model gave no summary",
+            format!("the model gave no summary, because {}", why_nothing(finish)),
         )
-        .only_here()
+        .unless_filtered(finish)
+    }
+
+    /// A model that said nothing may well say something the next time, but a filter stops the same thing again.
+    /// One that never says anything won't start to by itself, so this isn't something that passes.
+    fn unless_filtered(self, finish: FinishReason) -> Self {
+        let remedy = match finish {
+            FinishReason::ContentFilter => Remedy::AnotherModel,
+            _ => Remedy::TryAgain,
+        };
+
+        Self { remedy, ..self }
     }
 
     pub fn too_long() -> Self {
@@ -732,6 +776,10 @@ impl RunFailure {
             });
         }
 
+        if Self::is_broken_off(error) {
+            return Some(Self::broke_off());
+        }
+
         if error.is::<InsufficientCredits>() {
             return Some(Self::out_of_credit());
         }
@@ -741,9 +789,28 @@ impl RunFailure {
         }
 
         if let Some(error) = connection_error(error) {
+            if error.is_timeout() {
+                return Some(
+                    Self::new(
+                        "The model's provider took too long to answer. Try again in a minute.",
+                        "the provider took too long to answer",
+                    )
+                    .that_may_be_brief(),
+                );
+            }
+
             return Some(
                 Self::new(providers::unreachable(error), "couldn't connect to the provider").that_may_be_brief(),
             );
+        }
+
+        // A page of some proxy in between, or an answer that's cut off...
+        if let Some(client::Error::Decode(_)) = error.downcast_ref() {
+            return Some(Self::busy("the provider's answer couldn't be read".to_owned()));
+        }
+
+        if error.to_string() == RAN_OUT_OF_TIME {
+            return Some(Self::out_of_time().that_may_be_brief());
         }
 
         error
@@ -757,7 +824,7 @@ impl RunFailure {
         let detail = format!("the provider answered with status {status} and code {code}");
         let words = error.message.to_ascii_lowercase();
 
-        if status == 408 {
+        if matches!(status, 408 | 409 | 425) {
             return Self::busy(detail);
         }
 
@@ -781,7 +848,10 @@ impl RunFailure {
 
         // Another model may well take what this one didn't, unless it was about what's in the request...
         match reason {
-            TURNED_DOWN => Self::new(reason, detail),
+            TURNED_DOWN => Self {
+                may_be_ours: true,
+                ..Self::new(reason, detail)
+            },
             _ => Self::new(reason, detail).only_here(),
         }
     }
@@ -796,6 +866,15 @@ impl RunFailure {
 
     fn busy(detail: String) -> Self {
         Self::new("The model's provider is having trouble. Try again in a minute.", detail).that_may_be_brief()
+    }
+}
+
+fn why_nothing(finish: FinishReason) -> &'static str {
+    match finish {
+        FinishReason::Length => "it ran out of room",
+        FinishReason::ToolCalls => "it called a tool",
+        FinishReason::ContentFilter => "a filter stopped it",
+        _ => "it said nothing",
     }
 }
 
@@ -870,7 +949,7 @@ mod tests {
             remedy(ProviderError::new("connection-1", status, message, false).into())
         };
 
-        for status in [None, Some(408), Some(500), Some(502), Some(504)] {
+        for status in [None, Some(408), Some(409), Some(500), Some(502), Some(504)] {
             assert_eq!(answered(status, "oh no"), Remedy::TryAgain, "{status:?}");
         }
 
@@ -900,6 +979,35 @@ mod tests {
         assert_eq!(
             RunFailure::remedy(&laravel::Error::msg("the database is gone")),
             Remedy::Nothing
+        );
+    }
+
+    #[test]
+    fn an_answer_that_never_came_is_nobodys_fault() {
+        let read = |error: laravel::Error| {
+            let failure = RunFailure::read(&error, Some(Provider::OpenAi)).map(laravel::Error::from);
+
+            failure.map(|failure| (RunFailure::remedy(&failure), RunFailure::is_to_be_expected(&failure)))
+        };
+        let turned_down = ProviderError::new("connection-1", Some(400), "messages: something odd", false);
+
+        let ended_early = ProviderError::new("connection-1", None, ENDED_EARLY, false);
+
+        for error in [laravel::Error::msg(RAN_OUT_OF_TIME), ended_early.into()] {
+            let words = error.to_string();
+            assert_eq!(read(error), Some((Remedy::TryAgain, true)), "{words}");
+        }
+
+        // We may have asked for something odd...
+        assert_eq!(read(turned_down.into()), Some((Remedy::Nothing, false)));
+        assert_eq!(read(laravel::Error::msg("the database is gone")), None);
+        assert!(!RunFailure::is_to_be_expected(&laravel::Error::msg(
+            "the database is gone"
+        )));
+        // The same words would be stopped again...
+        assert_eq!(
+            RunFailure::no_answer(FinishReason::ContentFilter).remedy,
+            Remedy::AnotherModel
         );
     }
 

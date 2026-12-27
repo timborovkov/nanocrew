@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::caching::Caching;
 use super::checker;
+use super::chosen_model::{ChosenModel, RunFailure};
 use super::connections::Connections;
 use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, remember};
 use super::page_pictures::PagePictures;
@@ -24,7 +25,7 @@ use super::thinking::Thinking;
 use super::tool_catalog::{Catalog, find_tools};
 use super::tools::{
     apps, artifacts, browser, calls, chats, coding, commands, desktop, files, goals, keychain, lists, mails, meetings,
-    nanos, pages, routines, seeing, skills, tasks, web,
+    nanos, pages, recording, routines, seeing, skills, tasks, web,
 };
 use crate::actions::approvals::Gate;
 use crate::actions::delegation::{plain, quoted};
@@ -32,7 +33,7 @@ use crate::actions::history::{Slot, complete};
 use crate::actions::steering::{self, Steering};
 use crate::actions::{self, people, places, subagents};
 use crate::models::{ApprovalMode, CodingWorkplace, Goal, GoalStatus, MailInbox, Nano};
-use crate::services::sandbox::{Browser, Desk};
+use crate::services::sandbox::{Browser, Desk, ScreenOf};
 
 /// How long the model may take for one answer. There's no limit on a run.
 pub const ANSWER_TIME: Duration = Duration::from_mins(30);
@@ -346,6 +347,14 @@ impl NanoAgent {
         Self { on_tailnet, ..self }
     }
 
+    /// The model that a run works with now, which can be the backup.
+    pub(super) async fn model(&self) -> laravel::Result<Arc<ChosenModel>> {
+        match &self.summarizer {
+            Some(summarizer) => Ok(summarizer.model()),
+            None => ChosenModel::of(&self.nano, self.gate.person()).await.map(Arc::new),
+        }
+    }
+
     pub fn summed_up_by(self, summarizer: Arc<Summarizer>) -> Self {
         Self {
             summarizer: Some(summarizer),
@@ -403,6 +412,14 @@ impl NanoAgent {
     /// framework only asks at the start of a step. Returns whether its owner said yes to exactly this.
     pub(super) async fn check(&self, call: &ToolContext, tool: &str, arguments: Value) -> laravel::Result<bool> {
         self.gate.check(&self.nano, call, tool, &arguments).await
+    }
+
+    /// Whether it has the tools for one of its screens.
+    pub(super) fn has_screen(&self, screen: ScreenOf) -> bool {
+        match screen {
+            ScreenOf::Browser => self.browser == Browser::Ready,
+            ScreenOf::Desktop => self.has_eyes_on_desktop(),
+        }
     }
 
     /// Everything it can use. Which of these wait for an answer is declared in
@@ -497,7 +514,7 @@ impl NanoAgent {
             tools.push(pages::save_picture::tool());
         }
 
-        if self.browser == Browser::Ready {
+        if self.has_screen(ScreenOf::Browser) {
             tools.push(browser::open_page::tool());
             tools.push(browser::read_page::tool());
             tools.push(browser::click::tool());
@@ -524,9 +541,14 @@ impl NanoAgent {
             }
         }
 
-        if self.has_eyes_on_desktop() {
+        if self.has_screen(ScreenOf::Desktop) {
             tools.push(desktop::see_desktop::tool());
             tools.push(desktop::use_desktop::tool());
+        }
+
+        if self.has_screen(ScreenOf::Browser) || self.has_screen(ScreenOf::Desktop) {
+            tools.push(recording::record_screen::tool());
+            tools.push(recording::show_video::tool());
         }
 
         if let Some(team) = &self.team {
@@ -709,7 +731,7 @@ impl Agent for NanoAgent {
 
         // It had its last turn, and only tried yet another tool...
         if self.on_last_turn.load(Ordering::Relaxed) {
-            return Err(laravel::abort_with(508, "the nano kept repeating itself"));
+            return Err(RunFailure::kept_repeating().into());
         }
 
         let is_last = self.repeats.look(step.messages());
@@ -997,7 +1019,7 @@ fn without_empty_replies(step: PendingStep) -> PendingStep {
 fn is_empty_reply(message: &Message) -> bool {
     message.role == Role::Assistant
         && !message.content.iter().any(|part| match part {
-            ContentPart::Text { text } => !text.is_empty(),
+            ContentPart::Text { text } => !text.trim().is_empty(),
             ContentPart::ToolCall(_) => true,
             _ => false,
         })

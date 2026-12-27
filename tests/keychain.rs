@@ -3,7 +3,7 @@ use app::actions::nanos::open_conversation;
 use app::actions::{chats, keychain, runs};
 use app::ai::NanoAgent;
 use app::models::{ApprovalMode, Effect, Nano, RuleKind, Run, RunStatus, SavedLogin, Trigger, User};
-use app::services::sandbox::{Browser, Page, Sandbox, Secret};
+use app::services::sandbox::{Browser, Page, Sandbox, ScreenOf, Secret};
 use app::testing::{owner, settle};
 use laravel::ai::{self, Agent, Reply};
 use laravel::crypt::{decrypt_string, encrypt_string};
@@ -203,6 +203,7 @@ async fn a_nano_signs_in_after_a_yes_and_never_sees_the_password(app: Applicatio
         let (user, nano) = nano(mode).await?;
         let login = saved(&user, "https://example.com", true).await?;
         // A page that repeats what was typed...
+        sandbox.start_recording(&nano.sandbox, ScreenOf::Browser, None).await?;
         sandbox.show_page(Page {
             address: "https://example.com/?p=hunter2+%26+more".to_owned(),
             text: format!("Wrong password: {PASSWORD}"),
@@ -219,6 +220,7 @@ async fn a_nano_signs_in_after_a_yes_and_never_sees_the_password(app: Applicatio
         say(&nano, "Sign in").await?;
         assert_eq!(status(&nano).await?, RunStatus::Waiting, "{mode:?}");
         assert!(sandbox.typed_secrets().is_empty());
+        assert_eq!(sandbox.recorded_screen(), Some(ScreenOf::Browser));
         let waiting = chat(&nano).await?;
         assert_eq!(
             waiting["cards"][0]["questions"][0]["login"],
@@ -227,6 +229,8 @@ async fn a_nano_signs_in_after_a_yes_and_never_sees_the_password(app: Applicatio
 
         answer(&app, &user, &nano, true, false).await?;
         assert_eq!(status(&nano).await?, RunStatus::Completed);
+        // Nobody gets to see on a video what was typed...
+        assert_eq!(sandbox.recorded_screen(), None);
         assert_eq!(
             sandbox.typed_secrets(),
             [
