@@ -334,6 +334,7 @@ pub fn name(question: &Question) -> String {
         "place_call" => "Call someone on the phone",
         "give_files" => "Give files to others",
         "offer_app" => "Offer to connect an app",
+        "ask_question" => "Ask you something",
         "report_work" => "Report what it worked on",
         "use_skill" => "Load a skill",
         "save_skill" if question.arguments["shared"] == true => "Save a skill for all your nanos",

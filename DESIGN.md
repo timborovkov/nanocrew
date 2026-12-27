@@ -152,6 +152,7 @@ Look here before you make one. Controls are in `components/ui/`, the others besi
 | `Message`      | One message, its parts and its copy button                                         |
 | `ToolLine`     | One line for something done, which opens to show the rest                          |
 | `ChatCard`     | Something that waits for its owner, or an artifact                                 |
+| `QuestionCard` | Something a nano asked, with answers to click. Closed, it shows which one it was   |
 | `SubagentLine` | A subagent, what it does now, and how to stop it. It opens beside the chat         |
 | `Speaker`      | Whose words follow, where more than one nano talks                                 |
 | `MessageQueue` | What waits for its turn, right above the message box, about four rows high at most |

@@ -18,6 +18,7 @@ import {
     PaperclipIcon,
     MailIcon,
     PhoneIcon,
+    MessageCircleQuestionMarkIcon,
     PlugIcon,
     SearchIcon,
     ShapesIcon,
@@ -33,6 +34,7 @@ import type { LucideIcon } from 'lucide-react';
 import ArtifactCard from '@/components/artifacts/ArtifactCard';
 import NanoLine from '@/components/chat/NanoLine';
 import OfferCard from '@/components/chat/OfferCard';
+import QuestionCard from '@/components/chat/QuestionCard';
 import Sources from '@/components/chat/Sources';
 import EmailInput from '@/components/chat/EmailInput';
 import ToolInput from '@/components/chat/ToolInput';
@@ -43,6 +45,7 @@ import { logoOf } from '@/lib/appLogos';
 import { nanoDeed } from '@/lib/managing';
 import { offeredApp } from '@/lib/offers';
 import { MAKING, savedPage } from '@/lib/pages';
+import { askedQuestion } from '@/lib/questions';
 import {
     describeTool,
     lineCount,
@@ -143,6 +146,7 @@ const ICONS: Record<string, LucideIcon> = {
     change_group: UsersIcon,
     post_to_group: UsersIcon,
     offer_app: PlugIcon,
+    ask_question: MessageCircleQuestionMarkIcon,
     report_work: HistoryIcon,
     start_subagent: SplitIcon,
     message_subagent: SplitIcon,
@@ -173,9 +177,14 @@ export default function ToolBlock(props: Props) {
     const page = savedPage(props.use);
     const offer = offeredApp(props.use);
     const deed = nanoDeed(props.use);
+    const question = askedQuestion(props.use);
 
     if (deed) {
         return <NanoLine deed={deed} />;
+    }
+
+    if (question) {
+        return <QuestionCard asked={question} />;
     }
 
     if (offer) {

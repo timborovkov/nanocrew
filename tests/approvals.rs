@@ -1522,6 +1522,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "finish_goal" => json!({ "proof": "There is tea." }),
             "wait_for" => json!({ "minutes": 5, "reason": "Tea" }),
             "ask_owner" => json!({ "question": "Tea?" }),
+            "ask_question" => json!({ "question": "Tea?", "options": [{ "label": "Yes" }, { "label": "No" }] }),
             "join_meeting" => json!({ "link": "https://zoom.us/j/81234567890", "purpose": "" }),
             "read_mail" | "read_transcript" => json!({}),
             "answer_mail" => json!({ "id": 1, "to": "bo@example.com", "text": "Tea" }),

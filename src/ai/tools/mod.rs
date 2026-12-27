@@ -15,6 +15,7 @@ pub mod mails;
 pub mod meetings;
 pub mod nanos;
 pub mod pages;
+pub mod questions;
 pub mod recording;
 pub mod routines;
 pub mod seeing;

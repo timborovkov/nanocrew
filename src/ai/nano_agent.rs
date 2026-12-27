@@ -26,7 +26,7 @@ use super::tool_catalog::{Catalog, find_tools};
 use super::tools::coding::Coding;
 use super::tools::{
     apps, artifacts, browser, calls, chats, coding, commands, desktop, files, goals, history, keychain, lists, mails,
-    meetings, nanos, pages, recording, routines, seeing, skills, tasks, web,
+    meetings, nanos, pages, questions, recording, routines, seeing, skills, tasks, web,
 };
 use crate::actions::approvals::Gate;
 use crate::actions::delegation::{plain, quoted};
@@ -183,6 +183,8 @@ pub struct NanoAgent {
     is_checker: bool,
     /// What it keeps at for whoever it works for. See `actions::goals`.
     pub(crate) goal: Option<Goal>,
+    /// Whether it can ask whoever it works for with options to click.
+    may_ask: bool,
     /// Whether it only looks back at the chat, to learn from it. See `actions::learning`.
     looks_back: bool,
     /// Whether there's a work history to report to, and whether it's here only for that. See `actions::work_history`.
@@ -224,6 +226,7 @@ impl NanoAgent {
             subagent_id: None,
             is_checker: false,
             goal: None,
+            may_ask: false,
             looks_back: false,
             has_history: false,
             only_reports: false,
@@ -306,6 +309,10 @@ impl NanoAgent {
 
     pub fn keeping_at(self, goal: Option<Goal>) -> Self {
         Self { goal, ..self }
+    }
+
+    pub fn asking(self, may_ask: bool) -> Self {
+        Self { may_ask, ..self }
     }
 
     /// One that looks at what this one did, with what this one may do without asking.
@@ -614,8 +621,15 @@ impl NanoAgent {
             }
         }
 
+        // What it keeps at has a question of its own, which also makes that wait...
+        let keeps_at_it = self.goal.as_ref().is_some_and(|goal| goal.status == GoalStatus::Active);
+
+        if self.may_ask && !keeps_at_it {
+            tools.push(questions::ask_question::tool());
+        }
+
         // Whether it's still under way is looked up when it uses one...
-        if self.goal.as_ref().is_some_and(|goal| goal.status == GoalStatus::Active) {
+        if keeps_at_it {
             tools.push(goals::finish_goal::tool());
             tools.push(goals::wait_for::tool());
             tools.push(goals::ask_owner::tool());

@@ -12,7 +12,7 @@ use crate::actions::subagents::{self, Shown};
 use crate::actions::transcripts::{Draft, Entry, ToolUse, Transcript};
 use crate::actions::uploads::{self, Sent};
 use crate::actions::waiting::Step;
-use crate::actions::{awaited_commands, coding_sessions, goals, meetings, phone_calls, runs};
+use crate::actions::{awaited_commands, coding_sessions, goals, meetings, phone_calls, questions, runs};
 use crate::models::{ChatId, Nano, Person, Run, RunStatus, Trigger, User};
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
@@ -71,6 +71,8 @@ struct Queued {
     writer: Option<String>,
     key: String,
     text: String,
+    /// The option of the nano's question they clicked to send it.
+    picked: Option<String>,
     files: Vec<Sent>,
     replies: Vec<Quote>,
 }
@@ -188,15 +190,18 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
     let mut commands = awaited_commands::shown(nano, viewer).await?;
     commands.extend(coding_sessions::shown(nano, viewer).await?);
 
+    let mut entries = transcript.entries(
+        viewer,
+        &writers,
+        &files,
+        &quotes,
+        &prompts,
+        &transcript.hidden(nano).await?,
+    );
+    questions::fill(&mut entries, viewer).await?;
+
     Ok(Chat {
-        entries: transcript.entries(
-            viewer,
-            &writers,
-            &files,
-            &quotes,
-            &prompts,
-            &transcript.hidden(nano).await?,
-        ),
+        entries,
         runs,
         cards,
         teamwork: Teamwork::load(&[nano], None, transcript.exchange_ids(), viewer).await?,
@@ -212,6 +217,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
                 key: replies::key_of_run(run.id),
                 replies: quotes.remove(&run.id).unwrap_or_default(),
                 text: run.prompt,
+                picked: run.picked,
                 files: files.remove(&run.id).unwrap_or_default(),
             })
             .collect(),
@@ -267,10 +273,13 @@ pub async fn around(nano: &Nano, viewer: impl Into<Person>, key: &str) -> larave
     let (runs, quotes, prompts) = runs_of(nano, viewer, &part.transcript, &[]).await?;
     let writers = people::writers(&part.transcript.every_run()).await?;
 
+    let mut entries = part
+        .transcript
+        .entries(viewer, &writers, &files, &quotes, &prompts, &[]);
+    questions::fill(&mut entries, viewer).await?;
+
     Ok(Some(Earlier {
-        entries: part
-            .transcript
-            .entries(viewer, &writers, &files, &quotes, &prompts, &[]),
+        entries,
         runs,
         before: part.before,
         gap_before: part.gap_before,

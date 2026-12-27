@@ -7,12 +7,12 @@ use app::actions::tasks::Change;
 use app::actions::{groups, invites, lists, members, readings, spaces, tasks, voice};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
-    ApprovalRule, Block, CallStatus, Can, ChatAccount, ChatApp, ChatKind, CodingWorkplace, Effect, FieldKind, Goal,
-    GroupMessage, IncomingMail, MailAccount, McpServer, Meeting, MeetingService, MeetingStatus, Memory,
+    ApprovalRule, Block, CallStatus, Can, ChatAccount, ChatApp, ChatKind, Choice, CodingWorkplace, Effect, FieldKind,
+    Goal, GroupMessage, IncomingMail, MailAccount, McpServer, Meeting, MeetingService, MeetingStatus, Memory,
     ModelConnection, Nano, NanoPicture, Page, PagePicture, PageRevision, Passkey, Pause, PhoneCall, Platform, Provider,
-    PushSubscription, QueuedMessage, Recording, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run,
-    SavedLogin, Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange,
-    TaskPart, TaskStatus, TelegramAccount, Tidying, Trigger, Upload, User, WaitingMail,
+    PushSubscription, Question, QueuedMessage, Recording, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind,
+    Run, SavedLogin, Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent,
+    TaskChange, TaskPart, TaskStatus, TelegramAccount, Tidying, Trigger, Upload, User, WaitingMail,
 };
 use app::services::calls::talk::Line;
 use app::services::sandbox::{Sandbox, ScreenOf};
@@ -93,6 +93,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /goals/{goal}/pause", Theirs),
     ("POST /goals/{goal}/resume", Theirs),
     ("DELETE /goals/{goal}", Theirs),
+    ("POST /questions/{question}/answer", Theirs),
     ("DELETE /meetings/{meeting}", Theirs),
     ("POST /calls/{phone_call}/messages", Theirs),
     ("DELETE /calls/{phone_call}", Theirs),
@@ -507,6 +508,23 @@ impl World {
             told_at: laravel::now(),
         })
         .await?;
+        let question = create!(Question {
+            nano_id: nano.id,
+            user_id: holder.id,
+            run_id: run.id,
+            text: "Private question",
+            options: Json(vec![
+                Choice {
+                    label: "Yes".to_owned(),
+                    about: None,
+                },
+                Choice {
+                    label: "No".to_owned(),
+                    about: None,
+                },
+            ]),
+        })
+        .await?;
         let queued = create!(QueuedMessage {
             nano_id: Some(nano.id),
             user_id: holder.id,
@@ -810,6 +828,7 @@ impl World {
                 ("{nano}", nano.id),
                 ("{group}", group.id),
                 ("{goal}", goal.id),
+                ("{question}", question.id),
                 ("{meeting}", meeting.id),
                 ("{phone_call}", call.id),
                 ("{queued_message}", queued.id),

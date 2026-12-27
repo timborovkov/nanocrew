@@ -8,6 +8,7 @@ use laravel::db::{self, Json};
 use laravel::http::UploadedFile;
 use laravel::model::{create, update};
 use laravel::task;
+use laravel::time::Timestamp;
 use laravel::validation::invalid;
 use tokio::time::Instant;
 
@@ -30,8 +31,8 @@ use crate::actions::tries::{Next, Tries, With};
 use crate::actions::waiting::{self, Step};
 use crate::actions::{
     awaited_commands, call_settings, coding_sessions, computers, connections, delegation, goals, groups, keychain,
-    meeting_settings, message_queue, people, quiet_chats, subagents, tailnets, unread_tools, uploads, web_search,
-    work_history,
+    meeting_settings, message_queue, people, questions, quiet_chats, subagents, tailnets, unread_tools, uploads,
+    web_search, work_history,
 };
 use crate::ai::memory::Shown;
 use crate::ai::nano_agent::ANSWER_TIME;
@@ -304,6 +305,8 @@ pub struct Work<'a> {
     pub spoken: bool,
     /// What came before it in a talk with a voice model.
     pub talk: Option<&'a str>,
+    /// When they wrote it, if it waited before it was sent.
+    pub written_at: Option<Timestamp>,
 }
 
 impl<'a> Work<'a> {
@@ -318,6 +321,7 @@ impl<'a> Work<'a> {
             keeps_at: false,
             spoken: false,
             talk: None,
+            written_at: None,
         }
     }
 }
@@ -330,6 +334,11 @@ pub async fn save(nano: &Nano, work: &Work<'_>, kept: &[uploads::Kept]) -> larav
     } else {
         None
     };
+
+    if Trigger::WRITTEN.contains(&work.trigger) {
+        let written_at = work.written_at.unwrap_or_else(|| laravel::now().timestamp());
+        questions::pass_over(ChatId::Nano(nano.id), work.person, written_at).await?;
+    }
 
     let mut run = add(nano, work.person, work.trigger, work.prompt, Place::default()).await?;
 
@@ -1131,6 +1140,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         None => None,
     };
     let run_subagent = run.subagent_id;
+    // Whoever asked for work for another nano waits for an answer from that one, and nobody asked for a look back...
+    let may_ask = run.exchange_id.is_none() && !run.trigger.looks_back();
     let agent = |with: &With| {
         NanoAgent::new(nano.clone(), gate.clone(), browser)
             .connected_to(connections.clone())
@@ -1147,6 +1158,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .working_for(working_for.clone())
             .as_subagent(run_subagent)
             .keeping_at(goal.clone())
+            .asking(may_ask)
             .looking_back(run.trigger == Trigger::Learning)
             .reporting(history.is_some(), run.trigger == Trigger::WorkReport)
             .with_logins(!logins.is_empty())

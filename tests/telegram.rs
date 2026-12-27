@@ -9,8 +9,8 @@ use app::actions::{chats, goals, groups, members, nano_choices, page_links, rout
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, Exchange, ExchangeStatus, FieldKind, McpServer, McpTool, MessageRequest, ModelConnection, Nano, Page,
-    Provider, Record, Run, RunStatus, ServerKind, Skill, SpaceMember, TelegramAccount, TelegramBot, TelegramOutgoing,
-    Trigger, User,
+    Provider, Question, QuestionStatus, Record, Run, RunStatus, ServerKind, Skill, SpaceMember, TelegramAccount,
+    TelegramBot, TelegramOutgoing, Trigger, User,
 };
 use app::services::api::Operation;
 use app::services::runner::Runner;
@@ -1697,6 +1697,37 @@ async fn a_reply_says_where_to_connect_an_app(app: Application) -> laravel::Resu
             "Then I can plan it.".to_owned(),
             format!("Connect Google Calendar:\n{app_url}/settings/connections?add=google-calendar"),
         ]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_question_is_written_out_and_answered_by_writing(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let question = json!({ "question": "Which colour?", "options": [{ "label": "Red" }, { "label": "Blue" }] });
+    let _model = NanoAgent::fake()
+        .script([Reply::call("ask_question", question), Reply::text("Both are in stock.")])
+        .reply("Blue it is.")
+        .prevent_stray_prompts();
+    let (_, nano) = install(false).await?;
+    link(&nano, ADA).await?;
+
+    hear(&app, &nano, telegram.text(ADA, "Paint the door")).await?;
+    let texts = telegram.texts();
+    assert_eq!(
+        texts[texts.len() - 2..],
+        [
+            "Both are in stock.",
+            "Which colour?\n1. Red\n2. Blue\n\nAnswer with a number, or in your own words.",
+        ]
+    );
+
+    hear(&app, &nano, telegram.text(ADA, "2")).await?;
+    assert_eq!(telegram.last_text(), "Blue it is.");
+    assert_eq!(
+        Question::query().first_or_fail().await?.status,
+        QuestionStatus::PassedOver
     );
 
     Ok(())

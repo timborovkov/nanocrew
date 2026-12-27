@@ -12,7 +12,7 @@ use crate::actions::replies::{self, Quote, Within};
 use crate::actions::subagents::{self, Shown};
 use crate::actions::transcripts::{Draft, Entry, SubagentCalls, Transcript};
 use crate::actions::uploads::Sent;
-use crate::actions::{people, runs, shared_files};
+use crate::actions::{people, questions, runs, shared_files};
 use crate::models::{ChatId, Exchange, ExchangeStatus, Group, GroupMessage, Nano, Person, Run, RunStatus, Trigger};
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
@@ -184,6 +184,7 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
 
         said(message, writer, skill, files, replies)
     }));
+    questions::fill(timeline.iter_mut().map(|(_, _, line)| &mut line.entry), viewer).await?;
     timeline.sort_by_key(|(at, order, _)| (*at, *order));
 
     let nano_ids = nanos.iter().map(|nano| nano.id).collect();
@@ -194,9 +195,7 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
         members: seated,
         teamwork: Teamwork::load(&nanos.iter().collect::<Vec<_>>(), Some(group.id), exchange_ids, viewer).await?,
         subagents: subagents::shown(calls, nano_ids, Some(group.id), viewer).await?,
-        asking: groups::asking(group, viewer)
-            .await?
-            .and_then(|question| question.nano_id),
+        asking: groups::asking(group, viewer).await?.and_then(|asked| asked.nano_id()),
         quiet,
         pass: PASS,
         queue,
@@ -230,6 +229,7 @@ fn said(
             routine: None,
             skill,
             forwarded: false,
+            picked: message.picked,
             files,
             replies,
             at: message.created_at,

@@ -3,6 +3,7 @@
 use app::actions::messaging::answers::{self, Answer, Origin};
 use app::actions::messaging::asked::{self, Part};
 use app::actions::nanos::open_conversation;
+use app::actions::questions;
 use app::actions::runs;
 use app::ai::NanoAgent;
 use app::models::{MessageRequest, Nano, Run, RunStatus, TelegramAccount, TelegramOutgoing, Trigger, User};
@@ -184,6 +185,31 @@ async fn an_answer_is_given_once_and_telegram_leaves_it_alone(app: Application) 
 
     assert!(from_elsewhere().await?.is_empty());
     assert!(answer(&run, &nano).await?.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_question_goes_along_as_text_to_answer_by_writing(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let question = json!({
+        "question": "Which co\u{202e}lour?",
+        "options": [{ "label": "Red", "explanation": "Like the logo" }, { "label": "Blue" }],
+    });
+    let _model = NanoAgent::fake()
+        .script([Reply::call("ask_question", question), Reply::text("Tell me.")])
+        .prevent_stray_prompts();
+    let nano = nano().await?;
+    in_telegram(&nano).await?;
+
+    let run = write(&nano, "Paint the door").await?;
+    let given = answer(&run, &nano).await?.expect("an answer");
+    let asked: Vec<_> = given.made.questions.iter().map(questions::in_words).collect();
+
+    assert_eq!(
+        asked,
+        ["Which co⟨U+202E⟩lour?\n1. Red: Like the logo\n2. Blue\n\nAnswer with a number, or in your own words."]
+    );
 
     Ok(())
 }

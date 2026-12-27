@@ -41,7 +41,20 @@ const SOURCES: Partial<Record<Said['trigger'], string>> = { mail: 'By email', sm
 
 /** Something that was said, by a person or the nano. */
 export function Bubble({ entry, author, ...actions }: BubbleProps) {
-    const { key, by, writer, text, files, forwarded, trigger, routine, skill, at, replies } = entry;
+    const {
+        key,
+        by,
+        writer,
+        text,
+        files,
+        forwarded,
+        trigger,
+        routine,
+        skill,
+        picked,
+        at,
+        replies,
+    } = entry;
     const { onReply } = actions;
 
     if (by === 'assistant') {
@@ -83,6 +96,7 @@ export function Bubble({ entry, author, ...actions }: BubbleProps) {
             name={key}
             writer={writer}
             text={text}
+            picked={picked}
             files={files}
             quotes={replies}
             forwarded={forwarded}
@@ -157,6 +171,8 @@ interface UserBubbleProps extends Actions {
     /** Who wrote it, if that's someone else. */
     writer?: string | null;
     text: string;
+    /** The option they clicked instead of writing. */
+    picked?: string | null;
     files: SentFile[];
     quotes: Quote[];
     forwarded?: boolean;
@@ -173,7 +189,8 @@ export function UserBubble({
     first,
     name,
     writer,
-    text,
+    text: typed,
+    picked,
     files,
     quotes,
     forwarded = false,
@@ -183,6 +200,7 @@ export function UserBubble({
     onReply,
     onJump,
 }: UserBubbleProps) {
+    const text = picked ? reveal(picked) : typed;
     const answers = answersIn(text, quotes);
     const notes = [skill && `With the skill ${skill}`, queued && 'Not read yet'].filter(Boolean);
 
@@ -193,7 +211,7 @@ export function UserBubble({
             text={text}
             label={writer ? `Message from ${writer}` : undefined}
             first={first}
-            heading={[first && writer, forwarded && 'Forwarded', source]
+            heading={[first && writer, forwarded && 'Forwarded', picked && 'Picked', source]
                 .filter(Boolean)
                 .join(' · ')}
             note={notes.join(', ')}
