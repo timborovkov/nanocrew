@@ -61,7 +61,7 @@ Before the tag:
 
 The release:
 
-- Tag that commit, from a computer that may push tags. Coding agents in the cloud often may only push their own branch. This publishes it:
+- Tag that commit, from a computer that may push tags. The hook before a push checks the files in that folder, so run `bun install` there first. Coding agents in the cloud often may only push their own branch. This publishes it:
 
     ```sh
     git switch main && git pull

@@ -17,8 +17,9 @@ describe('describeWhen', () => {
         expect(words({ kind: 'interval', minutes: 45 })).toBe('Every 45 minutes');
         expect(words({ kind: 'interval', minutes: 60 })).toBe('Every hour');
         expect(words({ kind: 'interval', minutes: 2880 })).toBe('Every 2 days');
-        expect(words({ kind: 'once', at: '2027-01-09T09:00' })).toBe(
-            'Once, on Jan 9, 2027, 9:00 AM',
+        // Macs write "at" between the day and the time...
+        expect(words({ kind: 'once', at: '2027-01-09T09:00' })).toMatch(
+            /^Once, on Jan 9, 2027(,| at) 9:00 AM$/,
         );
         expect(words({ kind: 'once', in_minutes: 20 })).toBe('Once, in 20 minutes');
     });
