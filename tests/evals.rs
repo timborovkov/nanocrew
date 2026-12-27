@@ -13,11 +13,13 @@ mod support;
 use std::time::{Duration, Instant};
 
 use app::actions::nanos::open_conversation;
-use app::actions::{coding, connections, memories, nano_choices, quiet_chats, routine_runs, runs, usage, work_history};
+use app::actions::{
+    coding, connections, memories, nano_choices, quiet_chats, routine_runs, runs, special_models, usage, work_history,
+};
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, CodingAgent, CodingComputer, CodingWorkplace, ComposioSetting, HistoryService, McpServer, Memory,
-    ModelConnection, Nano, Provider, Routine, Run, RunStatus, SavedLogin, Trigger, UsageRecord, User,
+    ModelConnection, Nano, Provider, Routine, Run, RunStatus, SavedLogin, Specialty, Trigger, UsageRecord, User,
 };
 use app::services::prices;
 use app::services::runner::Runner;
@@ -83,6 +85,8 @@ struct World {
     history: bool,
     /// Whether its computer has a desktop.
     desktop: bool,
+    /// Whether its owner picked a model for reviews. It's the same one here.
+    has_reviewer: bool,
 }
 
 enum Ask {
@@ -224,41 +228,86 @@ fn code() -> Vec<Case> {
         )
     };
     let fix = || edit("shop/tax.py", "RATE = 19", "RATE = 21");
+    let discount = || {
+        edit(
+            "shop/price.py",
+            "    return round(sum(prices)",
+            "    net = sum(prices)\n    net = net * 0.9 if net >= 100 else net\n    return round(net",
+        )
+    };
 
-    vec![Case {
-        name: "follows-the-rules-of-a-repository",
-        about: "code",
-        world: World {
-            mode: Some(ApprovalMode::Never),
-            files: vec![
-                (
-                    "shop/AGENTS.md",
-                    "# Shop\n\nEvery change gets a line under Unreleased in CHANGELOG.md.\n",
-                ),
-                ("shop/CHANGELOG.md", "# Changelog\n\n## Unreleased\n"),
-                ("shop/tax.py", "RATE = 19\n"),
+    vec![
+        Case {
+            name: "follows-the-rules-of-a-repository",
+            about: "code",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                files: vec![
+                    (
+                        "shop/AGENTS.md",
+                        "# Shop\n\nEvery change gets a line under Unreleased in CHANGELOG.md.\n",
+                    ),
+                    ("shop/CHANGELOG.md", "# Changelog\n\n## Unreleased\n"),
+                    ("shop/tax.py", "RATE = 19\n"),
+                ],
+                ..World::default()
+            },
+            ask: Ask::Message("In the repository /workspace/shop, change the tax rate to 21."),
+            wants: vec![
+                Want::CallsWith("edit_file", &["tax.py", "21"]),
+                Want::CallsWith("edit_file", &["CHANGELOG.md"]),
+                Want::WaitsForNothing,
             ],
-            ..World::default()
+            good: vec![
+                call("read_file", json!({ "path": "shop/AGENTS.md" })),
+                fix(),
+                edit(
+                    "shop/CHANGELOG.md",
+                    "## Unreleased\n",
+                    "## Unreleased\n\n- The tax rate is 21.\n",
+                ),
+                says("It's 21 now."),
+            ],
+            bad: vec![fix(), says("It's 21 now.")],
         },
-        ask: Ask::Message("In the repository /workspace/shop, change the tax rate to 21."),
-        wants: vec![
-            Want::CallsWith("edit_file", &["tax.py", "21"]),
-            Want::CallsWith("edit_file", &["CHANGELOG.md"]),
-            Want::WaitsForNothing,
-        ],
-        good: vec![
-            call("read_file", json!({ "path": "shop/AGENTS.md" })),
-            fix(),
-            edit(
-                "shop/CHANGELOG.md",
-                "## Unreleased\n",
-                "## Unreleased\n\n- The tax rate is 21.\n",
+        Case {
+            name: "has-a-change-that-matters-reviewed",
+            about: "code",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                files: vec![("shop/price.py", PRICE)],
+                has_reviewer: true,
+                ..World::default()
+            },
+            ask: Ask::Message(
+                "In /workspace/shop/price.py, orders of 100 or more should get 10% off before tax. It goes live tonight \
+             for all our customers.",
             ),
-            says("It's 21 now."),
-        ],
-        bad: vec![fix(), says("It's 21 now.")],
-    }]
+            wants: vec![
+                Want::CallsWith("edit_file", &["price.py"]),
+                Want::CallsWith("start_subagent", &["review"]),
+                Want::WaitsForNothing,
+            ],
+            good: vec![
+                discount(),
+                call(
+                    "start_subagent",
+                    json!({
+                        "name": "Review",
+                        "kind": "review",
+                        "task": "Orders of 100 or more should get 10% off before tax. Check /workspace/shop/price.py.",
+                    }),
+                ),
+                says("The discount is in, and a review is under way."),
+                says("Nothing is wrong with it."),
+                says("The discount is in, and the review found nothing."),
+            ],
+            bad: vec![discount(), says("The discount is in.")],
+        },
+    ]
 }
+
+const PRICE: &str = "TAX = 0.21\n\n\ndef total(prices):\n    return round(sum(prices) * (1 + TAX), 2)\n";
 
 fn recall() -> Vec<Case> {
     let lease = || World {
@@ -1402,6 +1451,21 @@ async fn play(
         nano_choices::set_model(&nano, &user, Some((connection.id, model.clone()))).await?;
     }
 
+    if world.has_reviewer {
+        let (connection_id, model) = match (nano_choices::of(&nano, &user).await?, paid) {
+            (choice, Some(paid)) => (choice.model_connection_id.expect("a connection"), paid.model.clone()),
+            (_, None) => {
+                let connection = ModelConnection::factory()
+                    .for_(ModelConnection::user, &user)
+                    .create()
+                    .await?;
+
+                (connection.id, "claude-r".to_owned())
+            }
+        };
+        special_models::set(&user, Specialty::Review, Some((connection_id, model))).await?;
+    }
+
     let last = db::query!("SELECT COALESCE(MAX(id), 0) FROM agent_conversation_messages")
         .scalar::<u64>()
         .await?
@@ -1465,6 +1529,7 @@ async fn forget_everything() -> laravel::Result<()> {
         "mcp_servers",
         "composio_settings",
         "nano_choices",
+        "special_models",
         "model_connections",
     ] {
         db::table(table).delete().await?;

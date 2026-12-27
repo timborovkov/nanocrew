@@ -295,6 +295,11 @@ pub async fn called_off(run: &Run) -> laravel::Result<()> {
     Ok(())
 }
 
+/// What kind of subagent a run is for. The nano itself is as general as one gets.
+pub async fn kind_of(run: &Run) -> laravel::Result<SubagentKind> {
+    Ok(of(run).await?.map(|subagent| subagent.kind).unwrap_or_default())
+}
+
 async fn of(run: &Run) -> laravel::Result<Option<Subagent>> {
     match run.subagent_id {
         Some(id) => Subagent::find(id).await,

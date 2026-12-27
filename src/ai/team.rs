@@ -4,14 +4,21 @@ use serde_json::{Value, json};
 use super::NanoAgent;
 use super::tools::nanos::GUIDE as MANAGING;
 use crate::actions::delegation::{self, Peer, plain};
-use crate::actions::{shared_files, spaces, subagents};
-use crate::models::{Group, Nano, Run, SubagentKind};
+use crate::actions::{shared_files, spaces, special_models, subagents};
+use crate::models::{Group, Nano, Run, Specialty, SubagentKind};
 
 const GUIDE: &str = "For a big task, or one with parts that don't depend on each other, start_subagent hands work to a \
     subagent that goes on by itself while you do something else or answer your owner. Use one when that saves time or \
     keeps a lot of reading out of this chat, not for what takes you a few steps. Give each its own files, because they \
     share your computer. When you need what they find, say in a few words what is under way and end your turn: each \
     report arrives as a new message. Never say that their work is done before it is.";
+
+/// Only for someone who picked a model for that, because it costs them another look at everything.
+const REVIEWS: &str = "\n\nYour owner picked a model of its own for reviews. So when you've finished something that \
+    matters, such as a change to code or a long document, have a subagent of the kind review check it before you say \
+    it's done, and when your owner asks for a review. Tell it what was asked for and where the work is, not what you \
+    think of it. Then fix what it's right about. Small things need no review, finish_goal has its own check, and \
+    one review of the same work is usually enough.";
 
 const MENTIONS: &str = "\n\nWhen your owner writes @ and one of those names, they mean that nano. If they want something \
     from it, send it that yourself: with ask_nano if they'd want to hear what comes of it, and otherwise with \
@@ -29,6 +36,8 @@ pub struct Team {
     manages: bool,
     /// Whether another nano waits for its answer.
     pub is_awaited: bool,
+    /// Whether its person picked a model for reviews.
+    has_reviewer: bool,
     room: Option<Room>,
 }
 
@@ -70,6 +79,7 @@ impl Team {
             can_ask: run.depth < delegation::MAX_DEPTH,
             manages: nano.manages,
             is_awaited: delegation::is_awaited(run).await?,
+            has_reviewer: special_models::of(run, Specialty::Review).await?.is_some(),
             run: run.clone(),
             room,
         })
@@ -92,6 +102,10 @@ impl Team {
     /// What the system prompt says about working together, with what a subagent can do.
     pub fn guide(&self, subagents: &str) -> String {
         let mut guide = format!("{GUIDE} {subagents}");
+
+        if self.has_reviewer {
+            guide.push_str(REVIEWS);
+        }
 
         if self.manages {
             guide.push_str("\n\n");
@@ -252,7 +266,8 @@ pub async fn start_subagent(
     /// Everything it needs to know, with what to report back. It can't see this chat.
     #[validate(min_length = 1, max_length = 8_000)]
     task: String,
-    /// What kind of subagent. There's only "general" for now, which is also what you get without this.
+    /// What kind of subagent: review checks work that's done and can't edit files. Leave it out or take general for
+    /// anything else.
     kind: Option<SubagentKind>,
 ) -> laravel::Result<Value> {
     agent.check(&call, "start_subagent", json!({})).await?;

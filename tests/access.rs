@@ -255,6 +255,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /settings/chatgpt/sign-in", SignedIn),
     ("PUT /settings/main-model", SignedIn),
     ("PUT /settings/backup-model", SignedIn),
+    ("PUT /settings/special-models/{specialty}", SignedIn),
     ("PUT /settings/effort", SignedIn),
     ("GET /settings/timezone", SignedIn),
     ("PUT /settings/timezone", SignedIn),
@@ -855,6 +856,7 @@ impl World {
             .replace("{reading}/{piece}", &format!("{}/0", self.reading))
             .replace("{reading}", &self.reading)
             .replace("{place}", "railway")
+            .replace("{specialty}", "review")
             .replace("{step}", "apps")
             .replace("{chat_app}", "slack")
             .replace("{backup}", "nanocrew-0.2.0-20261230-030000.tar")

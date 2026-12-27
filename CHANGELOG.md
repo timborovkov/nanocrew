@@ -6,6 +6,8 @@ Each release has a heading with its version, and what's below it goes into the r
 
 New:
 
+- **Have another model review.** Pick one in Settings, under Models, and it checks whether a nano is done with what it keeps at. Nanos also have it look at bigger work before they call it done. Until you pick one, nothing changes.
+
 Changed:
 
 Fixed:

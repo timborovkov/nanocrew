@@ -5,6 +5,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use super::Specialty;
 use crate::actions::marks::Mark;
 
 /// A copy of a nano that works on one task by itself, in a conversation of its own. The nano goes on
@@ -63,6 +64,18 @@ pub enum SubagentKind {
     /// Any task, with the nano's own model.
     #[default]
     General,
+    /// Checks work that's done, without changing it.
+    Review,
+}
+
+impl SubagentKind {
+    /// What its person may have picked another model for.
+    pub fn specialty(self) -> Option<Specialty> {
+        match self {
+            Self::General => None,
+            Self::Review => Some(Specialty::Review),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]

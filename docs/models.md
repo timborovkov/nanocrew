@@ -28,6 +28,15 @@ You can pick another one in Settings, under Approvals. Its provider then reads w
 
 When the one that checks doesn't answer, your [backup model](#when-a-model-doesnt-answer) does it. Without one, you're asked.
 
+## A model for reviews
+
+A second model often sees what the first one missed. Pick one in Settings, under Models, for certain tasks. It then does these, for all your nanos:
+
+- It checks whether a nano is done with what it [keeps at](using.md).
+- Nanos have it look at bigger work before they say it's done, and whenever you ask for a review. It does that as a subagent that can't edit files. If you always allow commands, it can run those, and it's told to change nothing with them.
+
+Its provider reads that work, and each review costs something. It thinks as much as you chose for the nano. When it doesn't answer, your [backup model](#when-a-model-doesnt-answer) takes over. Until you pick one, or once you remove its provider, the nano's own model does the checks.
+
 ## How much a model can read
 
 Each model can only read so much at once. Nanocrew knows how much from the [public list](configure.md) or from your own model server, and learns it when a provider says that something was too long. Without any of that, it goes by 128,000 tokens. It never uses more than 400,000, because everything is read, and paid for, again in each step.

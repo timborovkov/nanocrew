@@ -38,7 +38,9 @@ use crate::ai::room::TooLong;
 use crate::ai::summary::Summarizer;
 use crate::ai::thinking::Thinking;
 use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure, Team};
-use crate::models::{ChatId, Group, Nano, Pause, Person, Purpose, Reply, Reviewed, Run, RunStatus, Trigger, User};
+use crate::models::{
+    ChatId, Group, Nano, Pause, Person, Purpose, Reply, Reviewed, Run, RunStatus, SubagentKind, Trigger, User,
+};
 use crate::services::approvals::Declared;
 use crate::services::feed::Feed;
 use crate::services::runner::{Progress, Runner};
@@ -1105,6 +1107,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         None => None,
     };
     let run_subagent = run.subagent_id;
+    let reviews = subagents::kind_of(run).await? == SubagentKind::Review;
     let agent = |with: &With| {
         NanoAgent::new(nano.clone(), gate.clone(), browser)
             .connected_to(connections.clone())
@@ -1120,6 +1123,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .working_with(team.clone())
             .working_for(working_for.clone())
             .as_subagent(run_subagent)
+            .reviewing(reviews)
             .keeping_at(goal.clone())
             .looking_back(run.trigger == Trigger::Learning)
             .reporting(history.is_some(), run.trigger == Trigger::WorkReport)

@@ -1,4 +1,4 @@
-import { Head, router, usePage } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 
@@ -24,9 +24,16 @@ import { inBackground, inTurn } from '@/lib/saves';
 import { orToast } from '@/lib/toasts';
 import type { Connection, Effort, MainModel, Provider, SharedProps } from '@/lib/types';
 
+interface PickedModel {
+    connection_id: number;
+    name: string;
+}
+
 interface Props extends LimitsProps {
     connections: Connection[];
-    backupModel: { connection_id: number; name: string } | null;
+    backupModel: PickedModel | null;
+    /** Null for work that each nano's own model does. */
+    specialModels: { review: PickedModel | null };
     /** Why the last ChatGPT sign-in didn't work. */
     chatGptRefusal: string | null;
 }
@@ -34,6 +41,7 @@ interface Props extends LimitsProps {
 export default function Models({
     connections,
     backupModel,
+    specialModels,
     chatGptRefusal,
     plans,
     keys,
@@ -91,6 +99,7 @@ export default function Models({
                     />
                 </Setting>
             )}
+            {connections.length > 0 && <SpecialModels review={specialModels.review} />}
             <Setting
                 id="providers"
                 title="Providers"
@@ -122,6 +131,33 @@ export default function Models({
             </Setting>
             <Limits plans={plans} keys={keys} allowances={allowances} />
         </>
+    );
+}
+
+/** The models that do certain work for all of someone's nanos. */
+function SpecialModels({ review }: { review: PickedModel | null }) {
+    return (
+        <Setting
+            id="special-models"
+            title="For certain tasks"
+            about="Have another model do some of the work, whichever nano it’s from. Its provider then reads that work."
+        >
+            <ModelPicker
+                label="Review"
+                url="/settings/special-models/review"
+                connectionId={review?.connection_id ?? null}
+                model={review?.name ?? null}
+                fallback="Same as the nano’s model"
+            />
+            <p className="mt-1.5 text-body-sm text-muted-foreground">
+                Checks finished work, and whether a nano is done with what it keeps at. The model
+                that checks actions on Auto is in{' '}
+                <Link href="/settings/approvals" className="text-link hover:underline">
+                    Approvals
+                </Link>
+                .
+            </p>
+        </Setting>
     );
 }
 
