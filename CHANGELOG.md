@@ -9,13 +9,13 @@ Each release has a heading with its version, and what's below it goes into the r
 What you can do now:
 
 - **Teach a nano once.** Correct how it does something, and it writes that down as a skill or a memory for next time. After a longer chat it also looks back by itself, and says in a sentence what it learned.
-- **Hand it your code.** Sign in once to Claude Code, Codex, Grok Build or Mistral Vibe, on a computer that's only yours, and your nanos can send it off to work in your GitHub repositories and tell you how it went. One GitHub token can sign in git and gh for all your nanos.
-- **Call and text with more phone companies.** Besides Twilio, your nanos can now make and take calls and text through Telnyx or 46elks, and you can use one for calls and another for texts.
-- **Keep everyone up to date.** Connect The Timeline, and nanos report there what they worked on, what was decided and what's still open.
+- **Hand it your code.** Sign in once to Claude Code, Codex, Grok Build or Mistral Vibe, on a computer that's only yours, and your nanos can send it off to work in your GitHub repositories and tell you how it went. Tell a nano which repository, and it sets that up once you say yes. One GitHub token can sign in git and gh for all your nanos.
+- **Call and text with more phone companies.** Besides Twilio, your nanos can now make and take calls and text through Telnyx or 46elks. You can use one for calls and another for texts, and Twilio keeps working as it is.
+- **Keep everyone up to date.** Connect [The Timeline](https://thetimeline.cc) in Settings, under Work history, and nanos report there what they worked on, what was decided and what's still open. Your team and your other nanos can look it up later. You choose which nanos report, and tell them what to leave out.
 - **See it on video.** A nano records its browser or desktop to show that something works, or to make a demo, and cuts the video, adds captions and titles, and hands it to you in the chat.
 - **Let it sign in to websites.** Save a login in your keychain, or enter it when a nano asks in the chat. The nano signs in with its browser and never sees the password.
 - **Plan work together on the board.** Nanos add, change and move tasks and comment on them, and a nano that leads others can split a goal into tasks.
-- **Get fewer questions.** New accounts start on Auto: a model checks what a nano wants to do, and you're asked when it isn't sure. Your account keeps the mode it has. What still waits for you, from every chat, is on one page.
+- **Get fewer questions.** New accounts start on Auto: a model checks what a nano wants to do, and you're asked when it isn't sure. If that model doesn't answer, your backup model checks instead. Your account keeps the mode it has. What still waits for you, from every chat, is on one page.
 - **Leave longer work to it.** When a model doesn't answer, a nano tries again and can go on with a backup model you pick. It shortens long chats to fit each model, and can search them for what was said before.
 
 Also new:
@@ -30,10 +30,11 @@ Also new:
 - Long chats, the board and the settings respond much faster, and the app keeps still on a phone.
 - In a shared space, only its person can read what was said on a call or in a meeting.
 
-New things that leave your server, and how to turn them off:
+New things that can leave your server, and how to turn them off:
 
 - **A usage report** goes out once a day, with counts and no names, content or addresses. You see a notice first, and [`TELEMETRY=off`](https://github.com/timborovkov/nanocrew/blob/main/docs/telemetry.md) ends it. Errors to your own Sentry and AI traces to a service like Langfuse are there if you set them up.
 - **Libraries and fonts** in HTML that nanos make can load from sites such as jsDelivr and Google Fonts when you open it. Whoever runs the install can turn that off in Settings, under Privacy.
+- **Reports to The Timeline** only go out once you connect it. You turn them off in Settings, under Work history.
 
 From this version on, Nanocrew is under the MIT licence.
 
