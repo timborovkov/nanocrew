@@ -29,4 +29,4 @@ If it's a hole that could hurt someone, don't open an issue. [SECURITY.md](SECUR
 
 You can use a coding agent. You answer for what it wrote, so read it before you send it.
 
-By sending a change you agree that it's under the [Apache 2.0](LICENSE) licence. If it has code from another project, add that to [NOTICE](NOTICE) with its licence.
+By sending a change you agree that it's under the [MIT](LICENSE) licence. If it has code from another project, add that to [NOTICE](NOTICE) with its licence.
