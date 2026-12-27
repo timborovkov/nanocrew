@@ -2,6 +2,9 @@ import { expect, test } from 'bun:test';
 
 import { MARK, WORD } from '@/lib/logo';
 
+/** The big n, and the small one in its doorway, which have a colour each when the light is on. */
+const PARTS = MARK.split(/(?<=z)(?=M)/);
+
 const root = `${import.meta.dir}/../../..`;
 
 function read(name: string): Promise<string> {
@@ -21,9 +24,21 @@ test('the app draws the same logo as the files', async () => {
     expect(await read('public/icons/icon.svg')).toContain(MARK);
     expect(await read('public/sw.js')).toContain(MARK);
 
-    const logo = await read('resources/brand/logo.svg');
-    expect(logo).toContain(MARK);
-    expect(logo).toContain(WORD);
+    expect(await read('resources/brand/logo-black.svg')).toContain(MARK);
+    expect(await read('resources/brand/logo.svg')).toContain(WORD);
+    expect(PARTS).toHaveLength(2);
+
+    const tokens = await read('resources/css/tokens.css');
+    const [doorway = 'none'] = valuesOf('logo-doorway', tokens);
+    const [byDay = 'none', atNight = 'none'] = valuesOf('logo-nano', tokens);
+    const [, small = 'none'] = PARTS;
+
+    const onLight = await read('resources/brand/logo.svg');
+    expect(onLight).toContain(`fill="${doorway}"`);
+    expect(onLight).toContain(`fill="${byDay}" d="${small}"`);
+
+    const onDark = await read('resources/brand/logo-on-dark.svg');
+    expect(onDark).toContain(`fill="${atNight}" d="${small}"`);
 });
 
 test('what can’t use the app’s styles has the same colours', async () => {
