@@ -101,6 +101,18 @@ export function subagentStatus(subagents: Subagent[]): string | undefined {
     return count === 1 ? '1 subagent at work' : `${count} subagents at work`;
 }
 
+const KINDS: Record<Subagent['kind'], string | undefined> = {
+    general: undefined,
+    coding: 'Coding',
+    writing: 'Writing',
+    review: 'Review',
+};
+
+/** What kind of work it's made for, unless it's for any. */
+export function madeFor({ kind }: Pick<Subagent, 'kind'>): string | undefined {
+    return KINDS[kind];
+}
+
 const STATES: Record<Subagent['state'], string> = {
     in_line: 'Waiting for its turn',
     working: 'Working',

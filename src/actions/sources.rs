@@ -52,8 +52,22 @@ pub const PICTURE_KEY: usize = 32;
 /// What to do with a source.
 pub enum Rewrite {
     Same,
-    Whole(String),
+    Whole(Source),
     Edits(Vec<Replacement>),
+}
+
+/// All of a new source.
+pub struct Source {
+    pub text: String,
+    /// Whether it was read from a file on its nano's computer. Nothing says who wrote that, and its nano may not
+    /// have looked, so it counts as a stranger's.
+    pub is_file: bool,
+}
+
+impl From<String> for Source {
+    fn from(text: String) -> Self {
+        Self { text, is_file: false }
+    }
 }
 
 pub struct Replacement {

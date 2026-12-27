@@ -5,10 +5,10 @@ use laravel::session::Session;
 use laravel::validation::invalid;
 
 use crate::actions::devices::Login;
-use crate::actions::{making_pictures, nano_choices};
+use crate::actions::{making_pictures, nano_choices, special_models};
 use crate::ai::chosen_model::server_model_for;
 use crate::http::handlers::{approval_settings, model_connections, nanos};
-use crate::models::{Effort, ModelConnection, ModelConnectionPolicy, Nano, NanoPolicy, Provider, User};
+use crate::models::{Effort, ModelConnection, ModelConnectionPolicy, Nano, NanoPolicy, Provider, Specialty, User};
 use crate::services::feed::Feed;
 use crate::services::image_models;
 use crate::services::providers::is_model_id;
@@ -94,6 +94,18 @@ pub async fn pictures(
     }
 
     making_pictures::pick(&mut user, &Login::of(&session), picked.map(by_id)).await?;
+
+    Ok(redirect!(model_connections::index))
+}
+
+/// Set the model that does one kind of work for someone, whichever nano it's from.
+pub async fn special(
+    Authenticated(user): Authenticated<User>,
+    Params(specialty): Params<Specialty>,
+    Valid(input): Valid<ModelChoice>,
+) -> laravel::Result<Redirect> {
+    let model = read(&user, input).await?.map(by_id);
+    special_models::set(&user, specialty, model).await?;
 
     Ok(redirect!(model_connections::index))
 }

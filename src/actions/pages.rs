@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 use super::page_lists;
 use super::pictures::{self, MAX_BYTES, Redrawn};
-use super::sources::{self, Rewrite};
+use super::sources::{self, Rewrite, Source};
 use crate::models::{
     Block, Checked, Nano, NewBlock, Page, PageKind, PagePicture, PageRevision, PictureSource, Screenshot,
 };
@@ -202,27 +202,44 @@ pub async fn make(
     let drawn = draw(nano, sandbox, None, blocks).await?;
     fit(&drawn)?;
 
-    add(nano, PageKind::Page, None, &title, Body::Blocks(drawn), outside).await
+    add(
+        nano,
+        PageKind::Page,
+        None,
+        &title,
+        (Body::Blocks(drawn), outside),
+        outside,
+    )
+    .await
 }
 
-/// Make anything that isn't a page, from its source.
+/// Make anything that isn't a page, from its source. A title is its nano's own, also when the source is a file.
 pub async fn make_source(
     nano: &Nano,
     sandbox: &Sandbox,
     kind: PageKind,
     language: Option<&str>,
     title: &str,
-    source: String,
+    source: impl Into<Source>,
     outside: bool,
 ) -> laravel::Result<Page> {
     let title = titled(title)?;
     let language = sources::language(kind, language).map_err(refused)?;
-    let source = sources::tidy(kind, source);
+    let Source { text, is_file } = source.into();
+    let source = sources::tidy(kind, text);
     sources::check(kind, &source).map_err(refused)?;
 
     let drawn = draw_named(nano, sandbox, kind, &source).await?;
 
-    add(nano, kind, language, &title, Body::Source(source, drawn), outside).await
+    add(
+        nano,
+        kind,
+        language,
+        &title,
+        (Body::Source(source, drawn), outside || is_file),
+        outside,
+    )
+    .await
 }
 
 async fn add(
@@ -230,7 +247,7 @@ async fn add(
     kind: PageKind,
     language: Option<String>,
     title: &str,
-    body: Body,
+    (body, body_outside): (Body, bool),
     outside: bool,
 ) -> laravel::Result<Page> {
     let page = db::transaction(async |_tx| {
@@ -256,7 +273,7 @@ async fn add(
         })
         .await?;
 
-        save(&mut page, body, outside, None).await?;
+        save(&mut page, body, body_outside, None).await?;
 
         Ok(page)
     })
@@ -294,7 +311,14 @@ pub async fn change(
         fit(drawn)?;
     }
 
-    amend(page, seen, title, drawn.map(Body::Blocks), outside).await
+    amend(
+        page,
+        seen,
+        title,
+        drawn.map(|drawn| (Body::Blocks(drawn), outside)),
+        outside,
+    )
+    .await
 }
 
 /// Change anything that isn't a page. `seen` means the same as for one.
@@ -309,14 +333,16 @@ pub async fn change_source(
 ) -> laravel::Result<Page> {
     let old = seen_last(page, seen).await?;
 
-    let (source, outside) = match rewrite {
-        Rewrite::Same => (None, outside),
-        Rewrite::Whole(source) => (Some(source), outside),
+    let (source, outside, body_outside) = match rewrite {
+        Rewrite::Same => (None, outside, outside),
+        Rewrite::Whole(Source { text, is_file }) => (Some(text), outside, outside || is_file),
         // What stays was written by whoever wrote it...
         Rewrite::Edits(edits) => {
             let source = sources::edit(old.source.unwrap_or_default(), &edits).map_err(refused)?;
 
-            (Some(source), outside || old.outside)
+            let outside = outside || old.outside;
+
+            (Some(source), outside, outside)
         }
     };
 
@@ -327,7 +353,7 @@ pub async fn change_source(
             sources::check(page.kind, &source).map_err(refused)?;
             let drawn = draw_named(nano, sandbox, page.kind, &source).await?;
 
-            Some(Body::Source(source, drawn))
+            Some((Body::Source(source, drawn), body_outside))
         }
         None => None,
     };
@@ -347,7 +373,7 @@ async fn amend(
     page: &Page,
     seen: u32,
     title: Option<&str>,
-    body: Option<Body>,
+    body: Option<(Body, bool)>,
     outside: bool,
 ) -> laravel::Result<Page> {
     let title = title.map(titled).transpose()?;
@@ -367,8 +393,8 @@ async fn amend(
             .await?;
         }
 
-        if let Some(body) = body {
-            save(&mut page, body, outside, None).await?;
+        if let Some((body, body_outside)) = body {
+            save(&mut page, body, body_outside, None).await?;
         }
 
         Ok(page)

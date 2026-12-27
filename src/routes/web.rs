@@ -312,6 +312,7 @@ pub fn routes(route: &mut Router) {
         route.put("/settings/main-model", model_choices::main);
         route.put("/settings/backup-model", model_choices::backup);
         route.put("/settings/picture-model", model_choices::pictures);
+        route.put("/settings/special-models/{specialty}", model_choices::special);
         route.put("/settings/effort", model_choices::effort);
         route.get("/settings/computers", computer_places::index);
         // Every nano's computer is stopped first...

@@ -1,11 +1,13 @@
+use std::collections::HashMap;
+
 use laravel::db;
 use laravel::model::{create, update};
 use serde::Serialize;
 
-use super::chatgpt;
+use super::{chatgpt, special_models};
 use crate::actions::devices::Login;
 use crate::ai::chosen_model::{self, access};
-use crate::models::{Effort, ListedModel, ModelConnection, NanoChoice, Provider, User, VoiceChoice};
+use crate::models::{Effort, ListedModel, ModelConnection, NanoChoice, Provider, Specialty, User, VoiceChoice};
 use crate::services::addresses::Address;
 use crate::services::providers::{Access, Connected, Refusal};
 
@@ -92,18 +94,33 @@ pub async fn approval_model(user: &User) -> laravel::Result<MainModel> {
     })
 }
 
-/// What someone's nanos go on with when their model doesn't answer.
+/// A model someone picked, always from one of their connections.
 #[derive(Serialize)]
-pub struct BackupModel {
+pub struct PickedModel {
     connection_id: u64,
     name: String,
 }
 
-pub fn backup_model(user: &User) -> Option<BackupModel> {
-    Some(BackupModel {
+/// What someone's nanos go on with when their model doesn't answer.
+pub fn backup_model(user: &User) -> Option<PickedModel> {
+    Some(PickedModel {
         connection_id: user.backup_connection_id?,
         name: user.backup_model_name.clone()?,
     })
+}
+
+/// What someone picked for certain kinds of work. The nano's own model does the others.
+pub async fn special_models(user: &User) -> laravel::Result<HashMap<Specialty, PickedModel>> {
+    let picked = special_models::all(user).await?.into_iter().map(|picked| {
+        let model = PickedModel {
+            connection_id: picked.model_connection_id,
+            name: picked.model_name,
+        };
+
+        (picked.specialty, model)
+    });
+
+    Ok(picked.collect())
 }
 
 impl MainModel {

@@ -16,10 +16,10 @@ use super::caching::{Caching, Destination};
 use super::room::Limits;
 use crate::actions::spending::Hold;
 use crate::actions::usage::Meter;
-use crate::actions::{chatgpt, nano_choices};
+use crate::actions::{chatgpt, nano_choices, special_models, subagents};
 use crate::config::ai::has_key;
 use crate::config::services::Registration;
-use crate::models::{Effort, ModelConnection, Nano, Person, Provider, Purpose, User};
+use crate::models::{Effort, ModelConnection, Nano, Person, Provider, Purpose, Run, Specialty, User};
 use crate::services::addresses::Address;
 use crate::services::ai_traces::Trace;
 use crate::services::prices;
@@ -76,6 +76,33 @@ impl ChosenModel {
             .await?
             .told(own.effort.or(user.effort))
             .await
+    }
+
+    /// The one a run begins with: what its person picked for that kind of work, or else what the nano works with.
+    pub async fn for_run(nano: &Nano, run: &Run) -> laravel::Result<Self> {
+        if let Some(specialty) = subagents::kind_of(run).await?.specialty()
+            && let Some(picked) = Self::for_specialty(nano, run, specialty).await?
+        {
+            return Ok(picked);
+        }
+
+        Self::of(nano, run).await
+    }
+
+    /// The model someone picked for this kind of work, or nothing if they haven't. Its provider reads that work,
+    /// so nobody gets one without having picked it.
+    pub async fn for_specialty(
+        nano: &Nano,
+        person: impl Into<Person>,
+        specialty: Specialty,
+    ) -> laravel::Result<Option<Self>> {
+        let person = person.into();
+
+        let Some(picked) = special_models::of(person, specialty).await? else {
+            return Ok(None);
+        };
+
+        Self::picked(nano, person, picked.model_connection_id, picked.model_name).await
     }
 
     /// Someone's main model, which their nanos use unless they have one of their own.
@@ -162,14 +189,21 @@ impl ChosenModel {
             return Ok(None);
         };
 
-        match Self::connected(person, connection_id, model).await? {
-            Some(backup) => {
-                let own = nano_choices::of(nano, person).await?.effort;
+        Self::picked(nano, person, connection_id, model).await
+    }
 
-                backup.told(own.or(user.effort)).await.map(Some)
-            }
-            None => Ok(None),
-        }
+    /// One that does a nano's work instead of its own, and thinks as much as its person wants that nano to.
+    async fn picked(nano: &Nano, person: Person, connection_id: u64, model: String) -> laravel::Result<Option<Self>> {
+        let Some(picked) = Self::connected(person, connection_id, model).await? else {
+            return Ok(None);
+        };
+        let own = nano_choices::of(nano, person).await?.effort;
+        let effort = match own {
+            Some(effort) => Some(effort),
+            None => User::find_or_fail(person.id()).await?.effort,
+        };
+
+        picked.told(effort).await.map(Some)
     }
 
     /// Whether both come from the same place.
