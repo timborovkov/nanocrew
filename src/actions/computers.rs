@@ -288,7 +288,7 @@ pub async fn has_shown(nano_id: u64, run_id: u64) -> laravel::Result<bool> {
         .await
 }
 
-/// Throw the computer away, with its files and screenshots. The next one starts empty.
+/// Throw the computer away, with its files, screenshots and recordings. The next one starts empty.
 pub async fn reset(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
     sandbox.destroy(&nano.sandbox).await?;
     super::bringing::start_over_for(nano).await?;
@@ -298,5 +298,5 @@ pub async fn reset(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
         .delete()
         .await?;
 
-    Ok(())
+    super::recordings::forget_all(nano).await
 }

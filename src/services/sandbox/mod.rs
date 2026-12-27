@@ -19,6 +19,7 @@ mod lines;
 mod places;
 mod pointing;
 mod railway;
+mod recording;
 mod registry;
 mod remote;
 mod screen;
@@ -54,6 +55,7 @@ pub use hands::{Action, Button, Chord, DESKTOP, SUBAGENTS_DESKTOP};
 pub use lines::LineInput;
 pub use places::{Build, Key};
 pub use pointing::{Gesture, Keys, Sight, Spot, View, Window};
+pub use recording::Clip;
 pub use remote::quote;
 pub use screen::{Screen, ScreenOf};
 pub use signing_in::{Secret, SecretFilling};
@@ -103,6 +105,10 @@ pub struct Sandbox {
     blocked: Mutex<HashMap<String, Vec<String>>>,
     /// The computers whose browsers have downloads for us.
     downloaded: Mutex<HashSet<String>>,
+    /// What nanos record of their screens.
+    recordings: Mutex<HashMap<String, recording::Recording>>,
+    /// Locked while a recording starts or ends.
+    recorders: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// The subagents that may have a screen open, with their computer. Whatever cuts off all of these, such as a
     /// restart, also stops the computers.
     subagents_screens: Mutex<HashSet<(String, u64)>>,
@@ -410,6 +416,8 @@ impl Sandbox {
             edits: Mutex::default(),
             blocked: Mutex::default(),
             downloaded: Mutex::default(),
+            recordings: Mutex::default(),
+            recorders: Mutex::default(),
             subagents_screens: Mutex::default(),
         }
     }
@@ -930,6 +938,11 @@ impl Sandbox {
     /// Leave something in the fake browser's folder for downloads.
     pub fn add_download(&self, name: &str, bytes: &[u8]) {
         self.with_fake(|fake| fake.add_download(name, bytes));
+    }
+
+    /// Which screen of a fake computer is being recorded.
+    pub fn recorded_screen(&self) -> Option<ScreenOf> {
+        self.with_fake(Fake::recording).flatten()
     }
 
     /// The token for GitHub that each command on a fake computer got.

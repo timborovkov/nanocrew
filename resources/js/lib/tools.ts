@@ -36,6 +36,8 @@ export interface ToolView {
     goesOn?: boolean;
     /** The ID of the screenshot it took. */
     screenshot?: number;
+    /** The ID of the video it recorded. */
+    video?: number;
     /** The picture of a page that it goes by, and where on it. */
     picture?: Seen;
     /** The pages on the web that this came from. */
@@ -430,6 +432,8 @@ export function describeTool(
                 output: plain,
                 screenshot: typeof result.screenshot === 'number' ? result.screenshot : undefined,
             };
+        case 'record_screen':
+            return recorded(text('action'), result, plain);
         case 'ask_nano':
             return {
                 title: 'Message another nano',
@@ -1016,6 +1020,29 @@ function ofCommand(result: Record<string, unknown>, plain: string) {
     };
 }
 
+/** A recording that starts or ends. The video comes with the end. */
+function recorded(
+    action: string,
+    result: Record<string, unknown>,
+    output: string | undefined,
+): Partial<ToolView> & Pick<ToolView, 'title'> {
+    if (action !== 'stop') {
+        const screen = action === 'start_desktop' ? 'desktop' : 'browser';
+
+        return { title: `Start recording its ${screen}`, output };
+    }
+
+    if (typeof result.video !== 'number') {
+        return { title: 'Stop recording', output };
+    }
+
+    return {
+        title: `Recording of its ${result.screen === 'desktop' ? 'desktop' : 'browser'}`,
+        video: result.video,
+        output: result.ended_early ? 'It ended before the nano stopped it.' : undefined,
+    };
+}
+
 /** Whether a call was cut off. Goes by what the server fills in for one without a result. */
 export function wasStopped(use: ToolUse): boolean {
     return use.failed && asText(use.output?.value).startsWith('Interrupted before finishing.');
@@ -1037,6 +1064,7 @@ const ON_THE_COMPUTER = new Set([
     'fill_form',
     'sign_in',
     'take_screenshot',
+    'record_screen',
     'give_files',
 ]);
 

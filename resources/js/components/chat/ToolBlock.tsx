@@ -24,6 +24,7 @@ import {
     SquareKanbanIcon,
     SquareTerminalIcon,
     UsersIcon,
+    VideoIcon,
     WrenchIcon,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -36,6 +37,7 @@ import EmailInput from '@/components/chat/EmailInput';
 import ToolInput from '@/components/chat/ToolInput';
 import ToolLine, { ToolStatus, ToolText } from '@/components/chat/ToolLine';
 import Screenshot from '@/components/Screenshot';
+import Video from '@/components/Video';
 import { logoOf } from '@/lib/appLogos';
 import { nanoDeed } from '@/lib/managing';
 import { offeredApp } from '@/lib/offers';
@@ -93,6 +95,7 @@ const ICONS: Record<string, LucideIcon> = {
     request_login: KeyRoundIcon,
     use_tab: GlobeIcon,
     take_screenshot: CameraIcon,
+    record_screen: VideoIcon,
     request_takeover: HandIcon,
     remember: BookmarkIcon,
     correct_memory: BookmarkIcon,
@@ -188,8 +191,8 @@ function Call({ nanoId, use, services, asked, held, working, startingComputer, o
         return <ToolLine icon={icon} title={note} onOpen={onOpen} />;
     }
 
-    const { command, input, email, output, screenshot, picture, sources } = view;
-    const hasDetails = [input, email, output, screenshot, picture, sources].some(Boolean);
+    const { command, input, email, output, screenshot, picture, video, sources } = view;
+    const hasDetails = [input, email, output, screenshot, picture, video, sources].some(Boolean);
 
     return (
         <ToolLine
@@ -200,7 +203,7 @@ function Call({ nanoId, use, services, asked, held, working, startingComputer, o
             detail={isWaiting ? view.call : undefined}
             pinned={isWaiting}
             running={working && !use.output && !isWaiting}
-            open={Boolean(screenshot)}
+            open={Boolean(screenshot ?? video)}
             onOpen={onOpen}
             status={
                 isWaiting ? (
@@ -237,7 +240,17 @@ interface DetailsProps {
 
 /** What went in and what came out. */
 function Details({ nanoId, view, waiting }: DetailsProps) {
-    const { call, input, inputLanguage, email, output, outputLanguage, screenshot, sources } = view;
+    const {
+        call,
+        input,
+        inputLanguage,
+        email,
+        output,
+        outputLanguage,
+        screenshot,
+        video,
+        sources,
+    } = view;
     const picture = view.picture ?? (screenshot && { id: screenshot, points: [] });
 
     return (
@@ -260,6 +273,15 @@ function Details({ nanoId, view, waiting }: DetailsProps) {
                     nanoId={nanoId}
                     {...picture}
                     className="max-h-96 rounded-lg border bg-chat-nano"
+                />
+            )}
+            {video !== undefined && (
+                <Video
+                    src={`/nanos/${nanoId}/recordings/${video}`}
+                    label={view.title}
+                    problem="This video isn’t kept any more, or your browser can’t play it."
+                    download
+                    className="aspect-16/10"
                 />
             )}
             {sources && <Sources sources={sources} />}

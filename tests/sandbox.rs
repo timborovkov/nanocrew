@@ -12,8 +12,8 @@ use app::config::services::SandboxConfig;
 use app::models::{ApprovalMode, Effect, Nano, RuleKind, User};
 use app::services::approvals::{Rule, Standing};
 use app::services::sandbox::{
-    Act, BROWSER_MARK, Filling, Gesture, Halt, Keys, Kind, NotJoined, Page, PageMark, Said, Sandbox, Screen, Secret,
-    SecretFilling, Size, Spot, Target, Terminal, With,
+    Act, BROWSER_MARK, Filling, Gesture, Halt, Keys, Kind, NotJoined, Page, PageMark, Said, Sandbox, Screen, ScreenOf,
+    Secret, SecretFilling, Size, Spot, Target, Terminal, With,
 };
 use laravel::stream::{StreamExt, TryStreamExt};
 use laravel::testing::prelude::*;
@@ -43,6 +43,114 @@ fn sandbox(command_timeout: u64) -> (Sandbox, String) {
         Sandbox::docker(config("debian:trixie-slim", "128m", command_timeout)),
         new_name(),
     )
+}
+
+/// How often a video changes its picture by a lot.
+const CUTS: &str = "ffmpeg -nostdin -i /workspace/clip.mp4 -vf \"select='gt(scene,0.2)',showinfo\" -f null - 2>&1 \
+    | grep -c pts_time";
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_browser_is_recorded_without_its_pauses() -> laravel::Result<()> {
+    let name = new_name();
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 60));
+    let page = |color: &str| format!("http://127.0.0.1:8000/{color}.html");
+
+    let worked: laravel::Result<_> = async {
+        sandbox
+            .run(
+                &name,
+                "mkdir /tmp/pages && cd /tmp/pages
+                for color in red lime blue; do echo \"<body style='background: $color'>\" >$color.html; done
+                nohup python3 -m http.server --bind 127.0.0.1 8000 >/dev/null 2>&1 </dev/null &
+                sleep 1",
+            )
+            .await?;
+        sandbox.open_page(&name, &page("red")).await?;
+        sandbox.start_recording(&name, ScreenOf::Browser, Some(1)).await?;
+        let twice = sandbox.start_recording(&name, ScreenOf::Browser, Some(1)).await;
+        sandbox.open_page(&name, &page("lime")).await?;
+        tokio::time::sleep(Duration::from_secs(8)).await;
+        sandbox.open_page(&name, &page("blue")).await?;
+        let clip = sandbox.stop_recording(&name, Some(1)).await?;
+        sandbox.write_file(&name, "clip.mp4", &clip.video).await?;
+        let cuts = sandbox.run(&name, CUTS).await?;
+
+        // Whoever takes control isn't on it, also once the server has forgotten that it records...
+        sandbox.start_recording(&name, ScreenOf::Browser, Some(1)).await?;
+        let restarted = Sandbox::docker(config(&computer_image(), "1g", 60));
+        restarted.end_recording(&name, ScreenOf::Browser).await?;
+        let left = sandbox.run(&name, "pgrep -c -x ffmpeg").await?;
+        let early = sandbox.stop_recording(&name, Some(1)).await?;
+
+        // A command can't get to one.
+        let theirs = sandbox.run(&name, "ls /home/browser/.recording").await?;
+
+        Ok((twice.is_err(), clip, cuts.output, left.output, early, theirs.exit_code))
+    }
+    .await;
+    sandbox.destroy(&name).await?;
+    let (twice, clip, cuts, left, early, theirs) = worked?;
+
+    assert!(twice && !clip.ended_early && early.ended_early);
+    assert!((2..=8).contains(&clip.seconds), "{}", clip.seconds);
+    assert!(cuts.trim().parse::<u32>().is_ok_and(|cuts| cuts >= 2), "{cuts}");
+    assert_eq!(left.trim(), "0");
+    assert_ne!(theirs, Some(0));
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_recording_that_is_cut_off_or_breaks_is_over() -> laravel::Result<()> {
+    let name = new_name();
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 60));
+    let ffmpegs = || sandbox.run(&name, "pgrep -c -x ffmpeg");
+
+    let worked: laravel::Result<_> = async {
+        sandbox
+            .run(
+                &name,
+                "mkdir /tmp/pages && cd /tmp/pages && echo Hello >index.html
+                nohup python3 -m http.server --bind 127.0.0.1 8000 >/dev/null 2>&1 </dev/null &
+                sleep 1",
+            )
+            .await?;
+        sandbox.open_page(&name, "http://127.0.0.1:8000/").await?;
+
+        // Its run is stopped while it starts, at one moment or another...
+        let mut left = Vec::new();
+        for wait in [30, 150, 400] {
+            let start = sandbox.start_recording(&name, ScreenOf::Browser, Some(1));
+            let cut_off = tokio::time::timeout(Duration::from_millis(wait), start).await.is_err();
+            sandbox.end_recording_of(&name, 1).await?;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            left.push((cut_off, ffmpegs().await?.output));
+            let _ = sandbox.stop_recording(&name, Some(1)).await;
+        }
+
+        // One that can't be made a video doesn't keep it from another.
+        sandbox.start_recording(&name, ScreenOf::Browser, Some(1)).await?;
+        sandbox.end_recording(&name, ScreenOf::Browser).await?;
+        let raw = "echo nothing >/home/browser/.recording/raw.mkv";
+        docker(&["exec", "--user", "browser", &name, "sh", "-c", raw]);
+        let broken = sandbox.stop_recording(&name, Some(1)).await.err();
+        sandbox.start_recording(&name, ScreenOf::Browser, Some(1)).await?;
+        let clip = sandbox.stop_recording(&name, Some(1)).await?;
+
+        Ok((left, broken, clip))
+    }
+    .await;
+    sandbox.destroy(&name).await?;
+    let (left, broken, clip) = worked?;
+
+    assert!(left.iter().any(|(cut_off, _)| *cut_off), "{left:?}");
+    assert!(left.iter().all(|(_, left)| left.trim() == "0"), "{left:?}");
+    assert!(broken.is_some_and(|error| error.to_string().contains("broke")));
+    assert!(clip.video.len() > 500);
+
+    Ok(())
 }
 
 #[tokio::test]

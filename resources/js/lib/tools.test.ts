@@ -53,6 +53,22 @@ describe('describeTool', () => {
         expect(describeTool(use('click_at', { ...at, x: 'left' })).picture?.points).toEqual([]);
     });
 
+    test('a recording says which screen it is of, and the video comes at the end', () => {
+        const record = (action: string, value?: unknown) =>
+            describeTool(use('record_screen', { action }, value));
+
+        expect(record('start_browser').title).toBe('Start recording its browser');
+        expect(record('start_desktop').title).toBe('Start recording its desktop');
+        expect(record('stop')).toMatchObject({ title: 'Stop recording' });
+        expect(record('stop', { video: 3, screen: 'desktop' })).toEqual({
+            title: 'Recording of its desktop',
+            video: 3,
+        });
+        expect(record('stop', { video: 3, ended_early: 'It got too long.' }).output).toBe(
+            'It ended before the nano stopped it.',
+        );
+    });
+
     test('what a nano does on its desktop says all that it types, presses or opens', () => {
         const at = { picture: 7, x: 10, y: 20, what: 'Save it' };
         const click = describeTool(use('use_desktop', { ...at, action: 'click', text: 'rm' }));

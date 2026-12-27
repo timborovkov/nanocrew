@@ -1395,6 +1395,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
                 "site": site,
                 "fields": [{ "target": "e1", "label": "More", "what": "password" }],
             }),
+            "record_screen" => json!({ "action": "start_browser" }),
             "read_page" | "take_screenshot" | "see_page" | "see_desktop" => json!({}),
             "use_desktop" => json!({ "picture": 1, "action": "click", "x": 1, "y": 1, "what": "More" }),
             "click_at" => json!({ "site": site, "picture": 1, "x": 1, "y": 1, "what": "More" }),
