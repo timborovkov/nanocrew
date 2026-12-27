@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use futures_util::{StreamExt, stream};
+use laravel::db::Json;
 use laravel::http::client::Client;
 use laravel::model::{create, update};
 use laravel::prelude::Inject;
@@ -580,7 +581,7 @@ pub async fn choose(
     while_nanos_rest(owner, sandbox, runner, feed, async || {
         switch(before, place, sandbox).await?;
         // They start empty there...
-        CodingComputer::query().update().signed_in(false).await?;
+        CodingComputer::query().update().agents(Json(Vec::new())).await?;
 
         Ok(Ok(()))
     })

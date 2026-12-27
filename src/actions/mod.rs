@@ -15,6 +15,7 @@ pub mod chat_search;
 pub mod chatgpt;
 pub mod chats;
 pub mod coding;
+pub mod coding_agents;
 pub mod coding_sessions;
 pub mod computers;
 pub mod confirmations;

@@ -1,50 +1,73 @@
-# Have Claude Code do the coding
+# Have a coding agent do the coding
 
-In Settings, under Coding, you get a computer for Claude Code. It's yours alone, apart from your nanos' computers, and it stays signed in. All your nanos can then hand it their coding.
+In Settings, under Coding, you get a computer for coding agents. It's yours alone, apart from your nanos' computers, and it stays signed in. All your nanos can then hand their coding to these:
 
-You need an account with Anthropic that includes Claude Code, and computers with [internet access](computers.md#internet-access). At a provider they have it. On your own machine, whoever runs Nanocrew turns it on for all computers at once, so read what that means first.
+| Agent        | What you need                              |
+| ------------ | ------------------------------------------ |
+| Claude Code  | An account with Anthropic that includes it |
+| Codex        | A ChatGPT plan that includes it            |
+| Grok Build   | An account with xAI that includes it       |
+| Mistral Vibe | An account with Mistral                    |
+
+They also need computers with [internet access](computers.md#internet-access). At a provider they have it. On your own machine, whoever runs Nanocrew turns it on for all computers at once, so read what that means first.
 
 ## Sign in
 
-1. Press **Sign in**. The first time, the computer starts and gets Claude Code, which takes a moment.
-2. Press the link in the terminal, open it, and sign in at Anthropic.
-3. If the page shows a code, paste it into the terminal.
+1. Press **Sign in** beside an agent. The first time, the computer starts and gets that agent, which takes a moment.
+2. Open the link in the terminal, and sign in there. In Mistral Vibe, choose **Sign in with a device code** to get one.
+3. The terminal or the page shows a code. Enter it where the other one asks for it.
 4. Close the terminal. The page then says that you're signed in.
 
-Nanocrew never gets your password or the code. It only asks Claude Code whether it's signed in.
+For Codex, OpenAI only takes such codes once you turned them on in ChatGPT's security settings. In a company's workspace, its admin does that.
 
-## Say where it works
+Nanocrew never gets your password or the code. It only asks each agent whether it's signed in.
 
-A workplace is a repository on GitHub that nanos can have Claude Code work in. Press **New workplace** on the same page:
+## Say where they work
+
+A workplace is a repository on GitHub that nanos can have an agent work in. Until there's one, they can't use any, and tell you so when you ask. Press **New workplace** on the same page:
 
 - **Name:** what you and your nanos call it.
+- **Who works there:** the agent. To use two of them for one repository, make two workplaces.
 - **Repository** and **branch to start from.** Without a branch, it's the repository's default.
 - **What nanos should know:** what's in it, and when to use it. They read this in every chat.
 - **Who may use it:** all your nanos, or the ones you pick.
-- **Ask me each time:** on by default. You see each task and say yes before Claude Code starts, in every [mode](using.md). With it off, nanos only ask once they've read something from outside, and on Never ask they don't then either.
+- **Ask me each time:** on by default. You see each task and say yes before the agent starts, in every [mode](using.md). With it off, nanos only ask once they've read something from outside, and on Never ask they don't then either.
 
-For a private repository, or to have it push and open pull requests, [connect GitHub](connections.md#github), let those nanos use it, and turn on **Sign in git and gh with this token**. Claude Code then gets that token while it works. The token's permissions say what it may do on GitHub.
+For a private repository, or to have it push and open pull requests, [connect GitHub](connections.md#github), let those nanos use it, and turn on **Sign in git and gh with this token**. The agent then gets that token while it works. The token's permissions say what it may do on GitHub.
 
-## Hand it something
+## Hand over something
 
-Ask a nano in its own chat, such as “Have Claude Code fix the login in the shop, and open a pull request.” The nano writes the task and ends its turn. The chat shows what Claude Code works on, and once it's over, the nano tells you how it went. Ask for changes, and it goes on in the same session.
+Ask a nano in its own chat, such as “Have the login in the shop fixed, and a pull request opened.” The nano writes the task and ends its turn. The chat shows what the agent works on, and once it's over, the nano tells you how it went. Ask for changes, and the agent goes on in the same session.
 
-- Each session has a copy of the repository and a branch of its own, so several don't get in each other's way. Claude Code commits there, and only pushes if the task says so.
+- Each session has a copy of the repository and a branch of its own, so several don't get in each other's way. The agent commits there, and only pushes if the task says so.
 - **Stop** in the chat ends it too. What it did so far stays.
-- For you, three can work at once, for up to six hours each. A nano can send it off five times, and then waits for a new message from you.
+- For you, three can work at once, for up to six hours each. A nano can send them off five times, and then waits for a new message from you.
+- A session stays with its agent. After you pick another one for a workplace, nanos start new sessions there.
 - A session's files are deleted two weeks after it last worked, once a new one starts. What was pushed stays on GitHub.
 - It works in a nano's own chat, not in groups, routines or subagents.
-- It counts towards your Claude plan, not towards [what you may spend](costs.md) in Nanocrew.
+- It counts towards your plan or account with the agent's company, not towards [what you may spend](costs.md) in Nanocrew.
 
 ## Use its terminal
 
 **Terminal** opens a shell there. It works like [one on a nano's computer](computers.md#a-terminal): what you start ends when you close it, or when you type nothing for 30 minutes.
 
+An agent that has become too old may stop working. Update it there:
+
+| Agent        | Command                                                              |
+| ------------ | -------------------------------------------------------------------- |
+| Claude Code  | `claude update`                                                      |
+| Codex        | `npm install --global @openai/codex@latest`                          |
+| Grok Build   | `npm install --global @xai-official/grok@latest`                     |
+| Mistral Vibe | `~/.local/share/mistral-vibe/bin/pip install --upgrade mistral-vibe` |
+
+## Sign out
+
+Run `claude auth logout`, `codex logout`, `grok logout` or `vibe logout` in the terminal. **Delete** removes the computer and everything on it, but doesn't end a sign-in at its company by itself.
+
 ## Good to know
 
 - Nobody else can use it, also in a shared space, and no nano can run anything there or read its files. **Known limit:** whoever runs the server can get into every computer on it.
-- Code that Claude Code runs there can read the sign-in, because it's the same user. It also does everything without asking, because nobody is there to answer it. So only have it work on code you trust.
-- It gets none of the apps you connected to your Claude account, so no nano can reach those through it.
-- To sign out, run `claude auth logout` in its terminal. **Delete** removes the computer and everything on it, but doesn't end the sign-in at Anthropic by itself.
+- All your agents share this computer. Code that one of them runs there can read the sign-ins of all of them, because it's the same user. They also do everything without asking, because nobody is there to answer them. So only have them work on code you trust.
+- They get none of the apps you connected to your accounts, so no nano can reach those through them. MCP servers in a repository aren't started either. **Known limit:** Mistral Vibe does start those you add to its own settings there yourself.
 - Its files aren't in [backups](backups.md). When you switch [where computers run](places.md), sign in again there.
-- Changing your password in Nanocrew closes its terminal elsewhere, but doesn't sign Claude Code out.
+- Changing your password in Nanocrew closes its terminal elsewhere, but doesn't sign the agents out.

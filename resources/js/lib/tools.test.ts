@@ -299,12 +299,12 @@ describe('describeTool', () => {
         });
     });
 
-    test('shows all of what Claude Code gets to do', () => {
+    test('shows all of what a coding agent gets to do', () => {
         const task = 'Fix it.\nThen open a pull request.';
         const started = use('start_coding', { workplace: 'Shop', name: 'the cart', task });
 
         expect(describeTool(started)).toMatchObject({
-            title: 'Claude Code, in Shop: the cart',
+            title: 'Coding in Shop: the cart',
             input: task,
         });
     });

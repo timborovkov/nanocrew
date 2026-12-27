@@ -1,4 +1,4 @@
-//! Where Claude Code may work for someone, and which of their nanos may send it there.
+//! Where coding agents may work for someone, and which of their nanos may send them there.
 
 use laravel::db;
 use laravel::model::create;
@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::actions::devices::Login;
 use crate::actions::keychain::{Access, own_nanos};
-use crate::models::{CodingWorkplace, Nano, Person, User};
+use crate::models::{CodingAgent, CodingWorkplace, Nano, Person, User};
 use crate::services::feed::Feed;
 use crate::services::github;
 
@@ -18,6 +18,7 @@ const MAX_BRANCH_CHARS: usize = 200;
 pub struct WorkplaceCard {
     id: u64,
     name: String,
+    agent: CodingAgent,
     repository: String,
     branch: Option<String>,
     note: String,
@@ -29,6 +30,7 @@ pub struct WorkplaceCard {
 /// What someone typed for a workplace.
 pub struct Typed<'a> {
     pub name: &'a str,
+    pub agent: CodingAgent,
     pub repository: &'a str,
     pub branch: Option<&'a str>,
     pub note: &'a str,
@@ -59,6 +61,7 @@ pub async fn cards(person: impl Into<Person>) -> laravel::Result<Vec<WorkplaceCa
             id: workplace.id,
             nano_ids: workplace.nanos.iter().map(|nano| nano.id).collect(),
             name: workplace.name,
+            agent: workplace.agent,
             repository: workplace.repository,
             branch: workplace.branch,
             note: workplace.note,
@@ -136,6 +139,7 @@ async fn save(
                     .filter(CodingWorkplace::id.eq(id))
                     .update()
                     .name(read.name)
+                    .agent(typed.agent)
                     .repository(read.repository.as_str())
                     .branch(read.branch.map(str::to_owned))
                     .note(read.note)
@@ -152,6 +156,7 @@ async fn save(
                 create!(CodingWorkplace {
                     user_id: user_id,
                     name: read.name,
+                    agent: typed.agent,
                     repository: read.repository.as_str(),
                     branch: read.branch.map(str::to_owned),
                     note: read.note,
@@ -240,6 +245,7 @@ mod tests {
         ] {
             let typed = Typed {
                 name: "Shop",
+                agent: CodingAgent::Claude,
                 repository: typed,
                 branch: Some(" "),
                 note: "",

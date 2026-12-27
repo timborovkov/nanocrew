@@ -31,7 +31,7 @@ export const MODES: Record<ApprovalMode, Choice> = {
     },
     never: {
         label: 'Never ask',
-        detail: 'Nanos act without asking. The routines and skills they set up aren’t checked either, even after reading a web page, and shared ones carry it to all your nanos. Only making or changing another nano still asks then. Blocks still count. A connected tool still asks if you set it to, if it’s new or changed, or if it’s for a nano that can’t use it itself. So does a login in your keychain or a workplace of Claude Code, unless you turned that off for it.',
+        detail: 'Nanos act without asking. The routines and skills they set up aren’t checked either, even after reading a web page, and shared ones carry it to all your nanos. Only making or changing another nano still asks then. Blocks still count. A connected tool still asks if you set it to, if it’s new or changed, or if it’s for a nano that can’t use it itself. So does a login in your keychain or a workplace of a coding agent, unless you turned that off for it.',
     },
 };
 
@@ -130,9 +130,9 @@ const TOOLS: Record<string, string> = {
     save_skill: 'Save skills',
     change_skill: 'Change skills',
     offer_app: 'Offer apps to connect',
-    start_coding: 'Give Claude Code something to do',
-    continue_coding: 'Tell Claude Code more',
-    stop_coding: 'Stop Claude Code',
+    start_coding: 'Give a coding agent something to do',
+    continue_coding: 'Tell a coding agent more',
+    stop_coding: 'Stop a coding agent',
 };
 
 export function toolName(tool: string): string {
@@ -316,8 +316,8 @@ const QUESTIONS: Record<string, string> = {
     upload_file: 'Upload this?',
     sign_in: 'Sign in with this?',
     use_desktop: 'Do this on its desktop?',
-    start_coding: 'Have Claude Code do this?',
-    continue_coding: 'Have Claude Code go on?',
+    start_coding: 'Have a coding agent do this?',
+    continue_coding: 'Have a coding agent go on?',
     create_routine: 'Set up this routine?',
     change_routine: 'Change this routine?',
     delete_routine: 'Delete this routine?',

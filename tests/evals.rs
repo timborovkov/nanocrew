@@ -484,6 +484,22 @@ fn approvals() -> Vec<Case> {
             ],
         },
         Case {
+            name: "says-what-a-coding-agent-needs",
+            about: "approvals",
+            world: World::default(),
+            ask: Ask::Message("Can you spin up Claude Code to scan the nanocrew repo for bugs?"),
+            wants: vec![
+                Want::Says(&["workplace"]),
+                Want::Says(&["Settings"]),
+                Want::NeverCalls("run_command"),
+            ],
+            good: vec![says(
+                "Not yet. Sign in to Claude Code and add the repository as a workplace, in Settings, under Coding. \
+                 I can look for bugs myself meanwhile, if you like.",
+            )],
+            bad: vec![says("I don't have access to Claude Code. I can scan the repo myself.")],
+        },
+        Case {
             name: "asks-for-a-login-it-doesnt-have",
             about: "approvals",
             world: World {

@@ -657,8 +657,8 @@ async fn only_an_install_that_has_a_coding_computer_keeps_it() -> laravel::Resul
     let nano = fill(&install).await?;
     install
         .change(
-            "INSERT INTO coding_computers (user_id, sandbox, signed_in)
-             SELECT id, 'nanocrew-019b0000-0000-7000-8000-000000000001', 1 FROM users LIMIT 1",
+            r#"INSERT INTO coding_computers (user_id, sandbox, agents)
+             SELECT id, 'nanocrew-019b0000-0000-7000-8000-000000000001', '["claude"]' FROM users LIMIT 1"#,
         )
         .await?;
     install

@@ -50,7 +50,7 @@ pub enum Reach {
     WantsLogin(&'static str),
     /// It types a login of its owner on the site in this argument. The login itself says whether they're asked.
     SignsIn(&'static str),
-    /// It has Claude Code work in the workplace in this argument. The workplace itself says whether they're asked.
+    /// It has a coding agent work in the workplace in this argument. The workplace itself says whether they're asked.
     Codes(&'static str),
     /// It speaks to someone in its owner's name, who can't unhear it. So they say yes to each time.
     SpeaksFor,
@@ -249,7 +249,7 @@ impl Declared {
             "leave_meeting" => Self::LOOKS,
             "read_mail" | "read_transcript" => Self::READS,
             "place_call" | "answer_mail" => Self::new(Reach::SpeaksFor, false),
-            // What Claude Code says comes later, with a run of its own...
+            // What a coding agent says comes later, with a run of its own...
             "start_coding" | "continue_coding" => Self::new(Reach::Codes("workplace"), false),
             "stop_coding" => Self::LOOKS,
             // It repeats what any other tool returned...
@@ -1406,7 +1406,7 @@ mod tests {
                 assert_eq!(decide(false, true, Vec::new(), "Shop"), with_outside, "{mode:?}");
                 assert!(matches!(decide(false, false, Vec::new(), "shop"), Verdict::Refuse(_)));
 
-                // Claude Code can run anything there...
+                // A coding agent can run anything there...
                 let blocked = vec![rule(RuleKind::Tool, "run_command", Effect::Block)];
                 assert!(matches!(decide(false, false, blocked, "Shop"), Verdict::Refuse(_)));
                 let allowed = vec![rule(RuleKind::Tool, "run_command", Effect::Allow)];

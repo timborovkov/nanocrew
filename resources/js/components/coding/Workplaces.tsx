@@ -8,18 +8,19 @@ import Problem from '@/components/Problem';
 import Setting from '@/components/settings/Setting';
 import { Button } from '@/components/ui/button';
 import { startsFrom } from '@/lib/coding';
-import type { Workplace } from '@/lib/coding';
+import type { CodingAgent, Workplace } from '@/lib/coding';
 import { whoMayUse } from '@/lib/keychain';
 import { ifOffline } from '@/lib/saves';
 import type { Pickable } from '@/lib/types';
 
 interface Props {
+    signedIn: CodingAgent[];
     workplaces: Workplace[];
     nanos: Pickable[];
 }
 
-/** Where nanos can have Claude Code work. */
-export default function Workplaces({ workplaces, nanos }: Props) {
+/** Where nanos can have a coding agent work. */
+export default function Workplaces({ signedIn, workplaces, nanos }: Props) {
     const [open, setOpen] = useState<Workplace | 'new'>();
     const [problem, setProblem] = useState<string>();
 
@@ -30,11 +31,11 @@ export default function Workplaces({ workplaces, nanos }: Props) {
             about={
                 <>
                     <p>
-                        A workplace is a repository that your nanos can have Claude Code work in.
-                        Ask a nano for a change there, and it tells you how it went.
+                        A workplace is a repository that your nanos can have a coding agent work in.
+                        Ask a nano for a change or a review there, and it tells you how it went.
                     </p>
                     <p>
-                        Claude Code does everything there without asking, with what your{' '}
+                        The agent does everything there without asking, with what your{' '}
                         <Link className="text-link underline" href="/settings/connections">
                             GitHub connection
                         </Link>{' '}
@@ -44,6 +45,11 @@ export default function Workplaces({ workplaces, nanos }: Props) {
             }
         >
             <Problem text={problem} className="mb-4" />
+            {workplaces.length === 0 && (
+                <p className="mb-4 text-body font-medium">
+                    Your nanos can’t use a coding agent yet. Add a repository first.
+                </p>
+            )}
             {workplaces.length > 0 && (
                 <ul className="mb-4 divide-y overflow-hidden rounded-xl border">
                     {workplaces.map((workplace) => (
@@ -62,6 +68,7 @@ export default function Workplaces({ workplaces, nanos }: Props) {
             </Button>
             {open && (
                 <WorkplaceDialog
+                    signedIn={signedIn}
                     workplace={open === 'new' ? undefined : open}
                     onClose={() => setOpen(undefined)}
                 />
@@ -115,8 +122,8 @@ function WorkplaceRow({ workplace, nanos, onChange, onProblem }: RowProps) {
                     action="Delete"
                     onConfirm={remove}
                 >
-                    Nanos can’t have Claude Code work there any more. What it’s doing now goes on,
-                    and nothing changes on GitHub.
+                    Nanos can’t have anything done there any more. What’s under way goes on, and
+                    nothing changes on GitHub.
                 </ConfirmButton>
             </div>
         </li>

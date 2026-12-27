@@ -4,7 +4,7 @@ use app::actions::coding::{self, State};
 use app::actions::nanos::remove_leftover_computers;
 use app::actions::places;
 use app::http::handlers::coding_terminals::{Opening, attend};
-use app::models::{CodingComputer, Computer, Place, User};
+use app::models::{CodingAgent, CodingComputer, Computer, Place, User};
 use app::services::feed::Feed;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -19,7 +19,7 @@ use socket::{BINARY, connection, framed};
 
 const SOON: Duration = Duration::from_secs(10);
 
-fn opening(sign_in: bool) -> Opening {
+fn opening(sign_in: Option<CodingAgent>) -> Opening {
     Opening {
         columns: 100,
         rows: 30,
@@ -42,7 +42,7 @@ async fn someone_signs_in_on_a_computer_of_their_own(app: Application) -> larave
     let user = User::factory().create().await?;
     let login = app::testing::login();
 
-    for sign_in in [true, false] {
+    for sign_in in [Some(CodingAgent::Claude), Some(CodingAgent::Codex), None] {
         let (mut socket, mut page) = connection(true).await;
         let opening = opening(sign_in);
         let use_it = async {
@@ -63,23 +63,25 @@ async fn someone_signs_in_on_a_computer_of_their_own(app: Application) -> larave
 
     let terminals = sandbox.terminals();
     assert!(terminals[0].contains("claude auth login"), "{terminals:?}");
-    assert_eq!(terminals[1..], ["shell 100x30"]);
+    assert!(terminals[1].contains("codex login --device-auth"), "{terminals:?}");
+    assert_eq!(terminals[2..], ["shell 100x30"]);
     assert_eq!(CodingComputer::query().count().await?, 1);
 
     Ok(())
 }
 
 #[laravel::test]
-async fn the_page_says_whether_claude_code_is_signed_in(app: Application) -> laravel::Result<()> {
+async fn the_page_says_who_is_signed_in(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake_with_browser());
     let (user, computer) = set_up(&sandbox).await?;
     let stranger = User::factory().create().await?;
 
-    for (said, state) in [
-        (r#"{ "loggedIn": true, "authMethod": "claude.ai" }"#, "signed_in"),
-        (r#"{ "loggedIn": false }"#, "signed_out"),
-        (r#"{ "loggedIn": true }"#, "signed_in"),
-        ("claude: not found", "signed_out"),
+    for (said, signed_in) in [
+        ("claude\n", json!(["claude"])),
+        ("vibe\ncodex\n", json!(["codex", "vibe"])),
+        ("", json!([])),
+        ("claude: not found", json!([])),
+        ("grok\n", json!(["grok"])),
     ] {
         sandbox.answer_commands(said);
         coding::look_at_sign_in(&user, &sandbox).await?;
@@ -88,7 +90,8 @@ async fn the_page_says_whether_claude_code_is_signed_in(app: Application) -> lar
             .await
             .assert_inertia()
             .component("Settings/Coding")
-            .equals("coding", state);
+            .equals("coding", "ready")
+            .equals("signed_in", signed_in);
     }
 
     app.get("/settings/coding")
@@ -111,7 +114,14 @@ async fn nothing_is_set_up_without_internet_access(app: Application) -> laravel:
     let user = User::factory().create().await?;
     let (mut socket, _page) = connection(true).await;
     let login = app::testing::login();
-    let refused = attend(&mut socket, &user, &login, &sandbox, &opening(true)).await;
+    let refused = attend(
+        &mut socket,
+        &user,
+        &login,
+        &sandbox,
+        &opening(Some(CodingAgent::Claude)),
+    )
+    .await;
 
     assert!(refused.is_err_and(|error| error.to_string().contains("no internet access")));
     assert_eq!(coding::state(&user, &sandbox).await?, State::Offline);
@@ -146,9 +156,9 @@ async fn a_coding_computer_stays_until_its_owner_deletes_it(app: Application) ->
 async fn a_new_place_means_signing_in_again(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake_with_browser());
     let (user, _) = set_up(&sandbox).await?;
-    sandbox.answer_commands(r#"{ "loggedIn": true }"#);
+    sandbox.answer_commands("codex");
     coding::look_at_sign_in(&user, &sandbox).await?;
-    assert_eq!(coding::state(&user, &sandbox).await?, State::SignedIn);
+    assert_eq!(coding::signed_in(&user).await?, [CodingAgent::Codex]);
 
     let switched = places::choose(
         Place::Railway,
@@ -160,7 +170,8 @@ async fn a_new_place_means_signing_in_again(app: Application) -> laravel::Result
     .await?;
 
     assert!(switched.is_ok());
-    assert_eq!(coding::state(&user, &sandbox).await?, State::SignedOut);
+    assert_eq!(coding::state(&user, &sandbox).await?, State::Ready);
+    assert_eq!(coding::signed_in(&user).await?, []);
 
     Ok(())
 }

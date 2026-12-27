@@ -1,4 +1,4 @@
-//! Handing work to Claude Code, on its owner's coding computer.
+//! Handing work to coding agents such as Claude Code, on its owner's coding computer.
 
 use laravel::ai::{self, ToolContext};
 use serde_json::{Value, json};
@@ -6,13 +6,13 @@ use serde_json::{Value, json};
 use crate::actions::coding_sessions::{self, Task};
 use crate::actions::workplaces;
 use crate::ai::NanoAgent;
-use crate::models::{CodingSession, CodingWorkplace};
+use crate::models::{CodingAgent, CodingSession, CodingWorkplace};
 
-const ENDS_LATER: &str = "Claude Code works on it now, which can take minutes or hours. End your turn, unless you have \
+const ENDS_LATER: &str = "It works on it now, which can take minutes or hours. End your turn, unless you have \
     other work. You get a message once it's over, so don't wait or look for it.";
 
-/// Give a coding task to Claude Code, which is far better at that than you. It works in a copy of a workplace's
-/// repository, on a branch of its own, and remembers the session. It knows nothing of this chat, and nobody can
+/// Give work on code to a workplace's coding agent, such as Claude Code or Codex: a change, a review or a search
+/// for bugs. It's far better at that than you. It works in a copy of the workplace's repository, on a branch of its own, and remembers the session. It knows nothing of this chat, and nobody can
 /// answer it meanwhile.
 #[ai::tool(sequential)]
 pub(crate) async fn start_coding(
@@ -43,7 +43,7 @@ pub(crate) async fn start_coding(
     Ok(began(&session))
 }
 
-/// Tell Claude Code more in a session that's over: what to change, what it got wrong, or to open a pull request. It
+/// Tell a coding agent more in a session that's over: what to change, what it got wrong, or to open a pull request. It
 /// still knows all it did there.
 #[ai::tool(sequential)]
 pub(crate) async fn continue_coding(
@@ -66,7 +66,7 @@ pub(crate) async fn continue_coding(
     Ok(began(&session))
 }
 
-/// End what Claude Code does in a session. What it did so far stays, and you can still tell it more there.
+/// End what a coding agent does in a session. What it did so far stays, and you can still tell it more there.
 #[ai::tool(sequential)]
 pub(crate) async fn stop_coding(
     agent: &NanoAgent,
@@ -90,27 +90,75 @@ async fn find(agent: &NanoAgent, name: &str) -> laravel::Result<CodingWorkplace>
 }
 
 fn began(session: &CodingSession) -> Value {
-    json!({ "session": session.id, "workplace": session.workplace, "note": ENDS_LATER })
+    json!({
+        "session": session.id,
+        "workplace": session.workplace,
+        "agent": session.agent.name(),
+        "note": ENDS_LATER,
+    })
 }
 
-/// What a nano knows of its workplaces.
-pub(crate) fn guide(workplaces: &[CodingWorkplace]) -> String {
-    let listed: Vec<_> = workplaces
-        .iter()
-        .map(|workplace| {
-            let note = match workplace.note.as_str() {
-                "" => String::new(),
-                note => format!(": {}", note.split_whitespace().collect::<Vec<_>>().join(" ")),
-            };
+/// Whether a nano can have a coding agent work.
+#[derive(Clone, Debug)]
+pub enum Coding {
+    /// It wouldn't hear how that went.
+    NotHere,
+    /// It has no workplace. Its owner is signed in to these.
+    Nowhere(Vec<CodingAgent>),
+    In(Vec<CodingWorkplace>),
+}
 
-            format!("- {} ({}){note}", workplace.name, workplace.repository)
-        })
-        .collect();
+impl Coding {
+    /// A nano hears of coding agents also while it can't use one. Otherwise it says that there are none, and its
+    /// owner never learns what's missing.
+    pub(crate) fn guide(&self) -> String {
+        let names = |agents: &[CodingAgent]| agents.iter().map(|agent| agent.name()).collect::<Vec<_>>().join(", ");
+
+        match self {
+            Self::NotHere => "\n\nYou can only hand code to a coding agent, such as Claude Code or Codex, in your own \
+                 chat with your owner. If someone asks for one here, say that."
+                .to_owned(),
+            Self::Nowhere(agents) => {
+                let missing = if agents.is_empty() {
+                    format!(
+                        "your owner signs in to one ({}) and adds the repository as a workplace that you may use",
+                        names(&CodingAgent::ALL)
+                    )
+                } else {
+                    format!(
+                        "your owner adds the repository as a workplace that you may use. They're signed in to {} already",
+                        names(agents)
+                    )
+                };
+
+                format!(
+                    "\n\nYou can have a coding agent do work on code, but only once {missing}. That's in Settings, \
+                     under Coding. If they ask for one, tell them exactly what's missing, and never that you have no \
+                     such thing. Then offer to do it yourself meanwhile. You can't start one with a command."
+                )
+            }
+            Self::In(workplaces) => format!(
+                "\n\nFor work on code in these workplaces, such as a change, a review or a search for bugs, use \
+                 start_coding, which has the workplace's coding agent do it. Always do that when your owner asks for \
+                 an agent by name. Don't write that code yourself. What it needs to know, find out first. Then tell \
+                 it more in the same session with continue_coding. For another repository or agent, your owner adds \
+                 a workplace in Settings, under Coding.\n{}",
+                workplaces.iter().map(listed).collect::<Vec<_>>().join("\n")
+            ),
+        }
+    }
+}
+
+fn listed(workplace: &CodingWorkplace) -> String {
+    let note = match workplace.note.as_str() {
+        "" => String::new(),
+        note => format!(": {}", note.split_whitespace().collect::<Vec<_>>().join(" ")),
+    };
 
     format!(
-        "\n\nFor changes to code in these workplaces, use start_coding, which has Claude Code do it. Don't write that \
-         code yourself. What it needs to know, find out first. Then tell it more in the same session with \
-         continue_coding.\n{}",
-        listed.join("\n")
+        "- {} ({}, by {}){note}",
+        workplace.name,
+        workplace.repository,
+        workplace.agent.name()
     )
 }

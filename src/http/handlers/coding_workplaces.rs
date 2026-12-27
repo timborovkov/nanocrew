@@ -6,13 +6,14 @@ use crate::actions::devices::Login;
 use crate::actions::keychain::Access;
 use crate::actions::workplaces::{self, BadWorkplace, Typed};
 use crate::http::handlers::coding_computers;
-use crate::models::{CodingWorkplace, CodingWorkplacePolicy, User};
+use crate::models::{CodingAgent, CodingWorkplace, CodingWorkplacePolicy, User};
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct NewWorkplace {
     #[validate(required, max_length(80))]
     pub name: String,
+    pub agent: CodingAgent,
     #[validate(required, max_length(300))]
     pub repository: String,
     #[validate(max_length(200))]
@@ -30,6 +31,7 @@ pub struct NewWorkplace {
 pub struct EditWorkplace {
     #[validate(required, max_length(80))]
     pub name: String,
+    pub agent: CodingAgent,
     #[validate(required, max_length(300))]
     pub repository: String,
     #[validate(max_length(200))]
@@ -49,6 +51,7 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     let typed = Typed {
         name: &input.name,
+        agent: input.agent,
         repository: &input.repository,
         branch: input.branch.as_deref(),
         note: input.note.as_deref().unwrap_or_default(),
@@ -69,6 +72,7 @@ pub async fn update(
 ) -> laravel::Result<Redirect> {
     let typed = Typed {
         name: &input.name,
+        agent: input.agent,
         repository: &input.repository,
         branch: input.branch.as_deref(),
         note: input.note.as_deref().unwrap_or_default(),

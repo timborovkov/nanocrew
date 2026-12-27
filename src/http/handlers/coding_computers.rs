@@ -10,6 +10,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, sandbox: Inject<San
         "Settings/Coding",
         props! {
             coding => coding::state(&user, &sandbox).await?,
+            signed_in => coding::signed_in(&user).await?,
             workplaces => workplaces::cards(&user).await?,
             nanos => spaces::choices(&user).await?,
         },

@@ -2,10 +2,14 @@ import { expect, test } from 'bun:test';
 
 import { startsFrom } from '@/lib/coding';
 
-test('it says what work starts from', () => {
-    expect(startsFrom({ repository: 'mara/shop', branch: null })).toBe('mara/shop');
-    expect(startsFrom({ repository: 'mara/shop', branch: 'next' })).toBe('mara/shop, from next');
-    expect(startsFrom({ repository: 'mara/shop', branch: null, session: 'the cart' })).toBe(
-        'mara/shop: the cart',
+test('it says who works, and what that starts from', () => {
+    const shop = { agent: 'claude', repository: 'mara/shop', branch: null } as const;
+
+    expect(startsFrom(shop)).toBe('Claude Code, in mara/shop');
+    expect(startsFrom({ ...shop, agent: 'codex', branch: 'next' })).toBe(
+        'Codex, in mara/shop, from next',
+    );
+    expect(startsFrom({ ...shop, session: 'the cart' })).toBe(
+        'Claude Code, in mara/shop: the cart',
     );
 });

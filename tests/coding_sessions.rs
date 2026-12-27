@@ -1,12 +1,15 @@
+use app::actions::approvals::Gate;
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, coding, coding_sessions, groups, history, runs, spending};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, ChatId, CodingComputer, CodingSession, CodingWorkplace, Nano, Run, RunStatus, Trigger, User,
+    ApprovalMode, ChatId, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, Nano, Run, RunStatus, Trigger,
+    User,
 };
-use app::services::sandbox::{Halt, Sandbox};
+use app::services::sandbox::{Browser, Halt, Sandbox};
 use app::testing::{join, settle};
 use laravel::ai::{Agent, Reply};
+use laravel::db::Json;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::Value;
@@ -25,7 +28,7 @@ async fn set_up(sandbox: &Sandbox, asks: bool) -> laravel::Result<(User, Nano)> 
     CodingComputer::query()
         .filter(CodingComputer::id.eq(computer.id))
         .update()
-        .signed_in(true)
+        .agents(Json(vec![CodingAgent::Claude, CodingAgent::Codex]))
         .await?;
     workplace(&user, "Shop", asks).await?;
 
@@ -146,7 +149,7 @@ async fn a_nano_has_claude_code_work_and_tells_it_more(app: Application) -> lara
     assert_eq!(question["tool"], "continue_coding");
     assert_eq!(
         question["workplace"],
-        json!({ "repository": "mara/shop", "branch": null, "session": "the cart" })
+        json!({ "agent": "claude", "repository": "mara/shop", "branch": null, "session": "the cart" })
     );
     answer(&app, &user, &nano, &chat).await?;
 
@@ -305,7 +308,7 @@ async fn what_goes_wrong_is_said_in_our_words(app: Application) -> laravel::Resu
         .acting_as(&user)
         .await
         .assert_inertia()
-        .equals("coding", "signed_out");
+        .equals("signed_in", json!(["codex"]));
 
     // Nothing is started then...
     let before = sandbox.commands().len();
@@ -357,13 +360,114 @@ async fn a_yes_is_for_the_repository_on_the_card(app: Application) -> laravel::R
     let asked = chat(&nano, &user).await?;
     assert_eq!(
         asked["cards"][0]["questions"][0]["workplace"],
-        json!({ "repository": "mara/shop", "branch": "next", "session": null })
+        json!({ "agent": "claude", "repository": "mara/shop", "branch": "next", "session": null })
     );
 
     CodingWorkplace::query().update().repository("mara/blog").await?;
     assert_eq!(chat(&nano, &user).await?["cards"][0]["questions"][0]["outdated"], true);
     answer(&app, &user, &nano, &asked).await?;
     assert_eq!(CodingSession::query().count().await?, 0);
+
+    Ok(())
+}
+
+/// Otherwise it says that there's no such thing, also to someone who is signed in.
+#[laravel::test]
+async fn a_nano_knows_what_a_coding_agent_still_needs(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = set_up(&sandbox, false).await?;
+    let run = create!(Run {
+        nano_id: nano.id,
+        user_id: user.id,
+        trigger: Trigger::Message,
+        prompt: "Have Claude Code look for bugs",
+        prompt_saved: true,
+        attempts: 1_u32,
+        chain: "one",
+        status: RunStatus::Running,
+        ..
+    })
+    .await?;
+    let told = async |run: &Run| {
+        let coding = coding_sessions::for_run(&nano, run).await?;
+        let agent = NanoAgent::new(nano.clone(), Gate::new(&user), Browser::Offline).coding_in(coding);
+
+        Ok::<_, laravel::Error>(agent.instructions())
+    };
+
+    let there = told(&run).await?;
+    assert!(
+        there.contains("- Shop (mara/shop, by Claude Code): The web shop"),
+        "{there}"
+    );
+
+    CodingWorkplace::query().delete().await?;
+    let signed_in = told(&run).await?;
+    assert!(
+        signed_in.contains("signed in to Claude Code, Codex already"),
+        "{signed_in}"
+    );
+    assert!(!signed_in.contains("start_coding"), "{signed_in}");
+
+    CodingComputer::query().delete().await?;
+    let nothing = told(&run).await?;
+    assert!(
+        nothing.contains("signs in to one (Claude Code, Codex, Grok Build, Mistral Vibe)"),
+        "{nothing}"
+    );
+
+    let routine = Run {
+        trigger: Trigger::Routine,
+        ..run
+    };
+    assert!(told(&routine).await?.contains("in your own chat"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn each_workplace_has_its_own_agent(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = set_up(&sandbox, false).await?;
+    CodingWorkplace::query().update().agent(CodingAgent::Codex).await?;
+    sandbox.go_on(true);
+    let fake = NanoAgent::fake()
+        .script([starts("Shop"), Reply::text("It’s on it.")])
+        .reply("It’s fixed.")
+        .script([goes_on(1), Reply::text("I have to start anew.")])
+        .script([starts("Shop"), Reply::text("You have to sign in.")])
+        .reply("Hi.")
+        .prevent_stray_prompts();
+
+    say(&nano, &user, "Fix the cart").await?;
+    assert_eq!(chat(&nano, &user).await?["commands"][0]["agent"], "codex");
+    let command = sandbox.commands().pop().expect("a command");
+    assert!(
+        command.contains("codex exec") && !command.contains("claude -p"),
+        "{command}"
+    );
+    over(&sandbox, &nano, "done\nThe secret plan is in.").await?;
+    fake.assert_prompted(|prompt| prompt.text().contains("Codex is done."));
+
+    // What one began, another can't go on with, and the owner isn't signed in to this one...
+    CodingWorkplace::query().update().agent(CodingAgent::Grok).await?;
+    let before = sandbox.commands().len();
+    say(&nano, &user, "Now the tests").await?;
+    say(&nano, &user, "Then anew").await?;
+    assert_eq!(sandbox.commands().len(), before);
+    assert_eq!(CodingSession::query().count().await?, 1);
+
+    // Nobody else's model reads what any of them said...
+    let other = User::factory().create().await?;
+    join(&other, nano.space_id).await?;
+    let run = say(&nano, &other, "Hi there").await?;
+    let nano = groups::present(&nano, ChatId::Nano(nano.id)).await?.expect("a nano");
+    let earlier = history::before(&nano, &run).await?.expect("what came before");
+    let earlier = serde_json::to_string(&earlier.before(&[]))?;
+    assert!(
+        earlier.contains("Codex is over") && !earlier.contains("secret plan"),
+        "{earlier}"
+    );
 
     Ok(())
 }
@@ -432,6 +536,7 @@ async fn someone_sets_up_a_workplace(app: Application) -> laravel::Result<()> {
     let stranger = Nano::factory().of(&User::factory().create().await?).create().await?;
     let given = json!({
         "name": "Shop",
+        "agent": "codex",
         "repository": "https://github.com/mara/shop",
         "branch": "",
         "note": null,
@@ -453,6 +558,7 @@ async fn someone_sets_up_a_workplace(app: Application) -> laravel::Result<()> {
         json!([{
             "id": 1,
             "name": "Shop",
+            "agent": "codex",
             "repository": "mara/shop",
             "branch": null,
             "note": "",
@@ -464,6 +570,7 @@ async fn someone_sets_up_a_workplace(app: Application) -> laravel::Result<()> {
 
     for (field, value) in [
         ("name", "Shop"),
+        ("agent", "emacs"),
         ("repository", "mara/shop; rm -rf /"),
         ("branch", "--upload-pack=x"),
     ] {

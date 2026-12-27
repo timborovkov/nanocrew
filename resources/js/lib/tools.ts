@@ -215,18 +215,18 @@ export function describeTool(
             };
         case 'start_coding':
             return {
-                title: `Claude Code, in ${reveal(text('workplace'))}: ${reveal(text('name'))}`,
+                title: `Coding in ${reveal(text('workplace'))}: ${reveal(text('name'))}`,
                 input: text('task'),
                 output: plain,
             };
         case 'continue_coding':
             return {
-                title: `Tell Claude Code more, in ${reveal(text('workplace'))}`,
+                title: `Tell the coding agent more, in ${reveal(text('workplace'))}`,
                 input: text('message'),
                 output: plain,
             };
         case 'stop_coding':
-            return { title: 'Stop Claude Code', output: plain };
+            return { title: 'Stop a coding agent', output: plain };
         case 'stop_command':
             return {
                 title: 'Stop a running command',
