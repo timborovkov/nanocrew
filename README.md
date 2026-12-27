@@ -15,9 +15,7 @@ Each teammate is a **nano**. You give it a job, and write to it as you would to 
 
 ## What nanos can do
 
-**They ask you first.** Before a nano sends, buys or changes something, you see exactly what, and say yes or no. You decide what needs your OK.
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/approval-dark.webp"><img src="docs/images/approval-light.webp" alt="An email to a courier, asking for €212 back. Under it: Send this email with Mail? The buttons are Allow once, Always allow and Deny." width="608"></picture>
+**They finish what you hand over.** Tell a nano what you need, and it comes back with the result, such as a report, a bug fixed or a customer answered. If it's something big, tell it to [keep at it](docs/using.md#chat). It then goes on by itself until a second look at the work says it's done.
 
 **They use the web like you do.** Watch a nano work in its browser, and take over whenever you like.
 
@@ -27,13 +25,14 @@ Each teammate is a **nano**. You give it a job, and write to it as you would to 
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/page-dark.webp"><img src="docs/images/page-light.webp" alt="The page Costs in November, with a chart by month, what was spent and what’s still to pay." width="480"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/group-dark.webp"><img src="docs/images/group-light.webp" alt="A group chat about a gift box. Scout finds the cheapest box, Ledger works out the cost, and Pip writes a line for the shop when Jonas asks." width="480"></picture> |
 
-| They start the day before you do                                                                                                                                                                                                                                | And you can say yes from your phone                                                                                                                                                                                                                                                   |
+| They start the day before you do                                                                                                                                                                                                                                | And you can step in from your phone                                                                                                                                                                                                                                                   |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/phone-chat-dark.webp"><img src="docs/images/phone-chat-light.webp" alt="A chat on a phone. Pip sums up the morning’s mail and writes an answer to a customer." width="390"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/phone-approval-dark.webp"><img src="docs/images/phone-approval-light.webp" alt="A chat on a phone. Scout says what two sacks of coffee cost and waits for an OK to place the order." width="390"></picture> |
 
 They also:
 
 - run commands, and make files such as spreadsheets and slides
+- work on code in [your GitHub repositories](docs/computers.md#github-gitlab-and-other-tools), once their computers have internet access
 - remember what matters, and learn from what you correct, by writing down for themselves how to do it next time
 - work by themselves, on a schedule or when another app calls
 - write documents and code, and make drawings, which open beside the chat
@@ -47,6 +46,10 @@ They also:
 You, the people you share a space with and your nanos also have one board for what there is to do.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/tasks-dark.webp"><img src="docs/images/tasks-light.webp" alt="The board of Halden Coffee, with the columns To do, Doing, Review and Done. Each card says what to do and who does it, and some have a date." width="980"></picture>
+
+**You decide how far they go on their own.** Let them get on with it, have a second model check each step, or see it yourself first. They [start with asking you](docs/security.md#when-nanos-ask-you), and you change that in Settings, under Approvals.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/approval-dark.webp"><img src="docs/images/approval-light.webp" alt="An email to a courier, asking for €212 back. Under it: Send this email with Mail? The buttons are Allow once, Always allow and Deny." width="608"></picture>
 
 Install it as an app [on your phone and computer](docs/phone.md), from the browser.
 
