@@ -1,9 +1,20 @@
 name: App image
 
-# Slow, so it only runs when something that can break the image changes.
+# Compiles all of it for a release, which takes a quarter of an hour. So a pull request only does that if it changes how
+# the image is made. What the app needs to compile, like its dependencies, is tried on main, before any release.
 on:
     pull_request:
-        paths: &paths
+        paths:
+            - Dockerfile
+            - .dockerignore
+            - docker/start.sh
+            - docker/search/**
+            - compose.yaml
+            - compose.build.yaml
+            - .github/workflows/image.yml
+    push:
+        branches: [main]
+        paths:
             - Dockerfile
             - .dockerignore
             - docker/start.sh
@@ -16,10 +27,8 @@ on:
             - package.json
             - bun.lock
             - rust-toolchain.toml
+            - .cargo/config.toml
             - .github/workflows/image.yml
-    push:
-        branches: [main]
-        paths: *paths
 
 permissions:
     contents: read
