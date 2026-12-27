@@ -101,6 +101,16 @@ Everything a nano makes for you to look at is an artifact. It opens beside the c
 - Pages are for figures and lists. Nanos make reports, dashboards and status boards, and keep them up to date, also from a routine. Go back to an older version of any artifact, print it, or [share it with a link](sharing.md#artifacts) that you can turn off.
 - Ask for an expense tracker, a small CRM or a trip planner, and a nano makes a page you work in: add, change and search records, move cards on a board, and see totals that keep up. Everyone in the space sees a change at once. What was deleted can come back for 30 days. Lists go out and in as CSV files.
 
+## Pull requests
+
+When nanos work on code, they open a pull request, and it shows as a card in the chat. So does one that a [coding agent](coding.md) opens for them, or whose link you ask a nano to show you.
+
+- For one on GitHub, the card says how it stands and follows it: a draft, checks that run or fail, changes someone asked for, approved, merged or closed. For one elsewhere, such as on GitLab, it has the link.
+- **See changes** opens the changed lines beside the chat. They only load then, and Nanocrew never saves them. What's too big for that opens on GitHub.
+- For private repositories, checks and reviews, [connect GitHub](connections.md#github).
+- If you wrote from Telegram, another chat app or by mail, the answer there brings the link.
+- Only you see the cards for what nanos did for you, because Nanocrew looks with your token.
+
 ## Tasks
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/tasks-dark.webp"><img src="images/tasks-light.webp" alt="The board of Halden Coffee, with the columns To do, Doing, Review and Done. Each card says what to do and who does it, and some have a date." width="980"></picture>

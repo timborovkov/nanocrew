@@ -751,6 +751,7 @@ export interface Earlier {
     /** Whether messages between this part and what's around it are missing. */
     gap_before: boolean;
     gap_after: boolean;
+    pulls: PullRequest[];
 }
 
 /** A message that gets a turn of its own once the work before it is done. */
@@ -826,6 +827,7 @@ export interface Chat {
     teamwork: Teamwork;
     /** The ones that calls in it started, and all that are still at work. */
     subagents: Subagent[];
+    pulls: PullRequest[];
     /** What a nano writes when it has nothing to say. */
     pass: string;
     queued: {
@@ -852,6 +854,51 @@ export interface Chat {
     meetings: Meeting[];
     calls: PhoneCall[];
     commands: AwaitedCommand[];
+}
+
+/** A pull request that has its card in a chat. Someone else may have written its title. */
+export interface PullRequest {
+    id: number;
+    run_id: number | null;
+    /** The call that showed it. None if a coding agent opened it. */
+    call_id: string | null;
+    address: string;
+    repository: string;
+    number: number;
+    title: string;
+    /** None if nobody could look at it, or it isn't on GitHub. */
+    state: 'draft' | 'open' | 'merged' | 'closed' | null;
+    checks: 'passed' | 'running' | 'failed' | null;
+    review: 'approved' | 'changes_requested' | null;
+    conflicts: boolean;
+    additions: number;
+    deletions: number;
+    files: number;
+    /** The commit it's at. */
+    head: string | null;
+    branch: string;
+    into_branch: string;
+    on_github: boolean;
+}
+
+/** What a pull request changes. See `useChanges`. */
+export type Changes =
+    | { kind: 'trouble'; problem: string }
+    | { kind: 'too_big' }
+    | { kind: 'files'; head: string | null; files: ChangedFile[]; left_out: number };
+
+export interface ChangedFile {
+    path: string;
+    /** What it was called, if that changed. */
+    before: string | null;
+    status: string;
+    additions: number;
+    deletions: number;
+    /** Its changed lines, as in a patch. */
+    lines: string | null;
+    /** Whether it has some that aren't here. */
+    is_big: boolean;
+    address: string;
 }
 
 /** A command on its computer that a nano ended its turn for, or something a coding agent does for it. */
@@ -895,6 +942,7 @@ export interface GroupChat {
     members: Seated[];
     teamwork: Teamwork;
     subagents: Subagent[];
+    pulls: PullRequest[];
     /** The nano whose question the next message answers. */
     asking: number | null;
     quiet: boolean;

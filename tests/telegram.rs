@@ -1703,6 +1703,36 @@ async fn a_reply_says_where_to_connect_an_app(app: Application) -> laravel::Resu
 }
 
 #[laravel::test]
+async fn a_reply_says_where_to_find_a_pull_request(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let address = "https://gitlab.com/mara/shop/-/merge_requests/3";
+    let _model = NanoAgent::fake()
+        .script([
+            Reply::call("show_pull_request", json!({ "link": address })),
+            Reply::text("It’s fixed."),
+        ])
+        .reply("Bye.")
+        .prevent_stray_prompts();
+    let (_, nano) = install(false).await?;
+    link(&nano, ADA).await?;
+
+    hear(&app, &nano, telegram.text(ADA, "Fix the cart")).await?;
+    let texts = telegram.texts();
+    assert_eq!(
+        texts[texts.len() - 2..],
+        [
+            "It’s fixed.".to_owned(),
+            format!("Pull request 3 in mara/shop:\n{address}")
+        ]
+    );
+
+    hear(&app, &nano, telegram.text(ADA, "Thanks")).await?;
+    assert_eq!(telegram.last_text(), "Bye.");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_question_is_written_out_and_answered_by_writing(app: Application) -> laravel::Result<()> {
     let telegram = Telegram::start();
     let question = json!({ "question": "Which colour?", "options": [{ "label": "Red" }, { "label": "Blue" }] });

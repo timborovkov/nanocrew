@@ -74,6 +74,7 @@ pub mod pictures;
 pub mod pins;
 pub mod places;
 pub mod previews;
+pub mod pull_requests;
 pub mod push;
 pub mod questions;
 pub mod quiet_chats;

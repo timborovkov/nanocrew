@@ -9,6 +9,7 @@ import type {
     Entry,
     HiddenRuns,
     Line as GroupLine,
+    PullRequest,
     Question,
     Said,
     ToolUse,
@@ -35,6 +36,7 @@ export type Line =
     /** Messages that belong here aren't on the page. */
     | { kind: 'gap'; key: string }
     | { kind: 'card'; key: string; card: Card; held: number }
+    | { kind: 'pull'; key: string; pull: PullRequest }
     | { kind: 'fold'; key: string; runId: number; text: string; open: boolean };
 
 interface Options {
@@ -49,6 +51,8 @@ interface Options {
     kept: ReadonlySet<string>;
     /** The keys of the entries that some are missing before. */
     gapsBefore?: ReadonlySet<string>;
+    /** Each has its card after what showed it. */
+    pulls?: PullRequest[];
 }
 
 /**
@@ -56,12 +60,13 @@ interface Options {
  * Unfolding shows each one in its own place, so what's read out never changes order.
  */
 export function linesOf(entries: Entry[], options: Options): Line[] {
-    const { cards, runs, folds, opened, kept, gapsBefore } = options;
+    const { cards, runs, folds, opened, kept, gapsBefore, pulls = [] } = options;
     const calls = callsOf(entries);
     const latest = latestCalls(entries);
     const lines: Line[] = [];
     const started = new Set<number>();
     const placed = new Set<Card>();
+    const shown = new Set<PullRequest>();
 
     // A step that waits may be older than what the page has...
     for (const card of cards.filter((card) => !entries.some((entry) => isIn(entry, card)))) {
@@ -117,6 +122,11 @@ export function linesOf(entries: Entry[], options: Options): Line[] {
             }
         }
 
+        for (const pull of pulls.filter((pull) => showed(entry, pull) && !shown.has(pull))) {
+            shown.add(pull);
+            lines.push({ kind: 'pull', key: `pull-${pull.id}`, pull });
+        }
+
         // Its last call may have a result already, and the card still comes after it...
         const next = entries[index + 1];
         const card = cards.find((card) => isIn(entry, card) && !(next && isIn(next, card)));
@@ -146,6 +156,13 @@ export function passedCard(lines: Line[]): Card | undefined {
     const line = lines[index];
 
     return line?.kind === 'card' && index < lines.length - 1 ? line.card : undefined;
+}
+
+/** One that a coding agent opened belongs to what began the run after it, and any other to its call. */
+function showed(entry: Entry, { run_id: runId, call_id: callId }: PullRequest): boolean {
+    return callId === null
+        ? entry.key === `run-${runId}`
+        : entry.kind === 'used' && entry.run_id === runId && entry.id === callId;
 }
 
 function keyOf(card: Card): string {

@@ -1,5 +1,6 @@
 /** What can be open beside a chat, as its address says it. */
-export type Beside = { subagent: number } | { upload: number } | { shared: number };
+export type Beside =
+    { subagent: number } | { upload: number } | { shared: number } | { pull: number };
 
 /** The address of the chat that's open, with this beside it. Without anything, only the chat. */
 export function besideAddress(url: string, beside?: Beside): string {
@@ -11,7 +12,7 @@ export function besideAddress(url: string, beside?: Beside): string {
 
 /** Only the panel's part of the page loads, and the chat stays where it is. There's one panel at a time. */
 export const BESIDE = {
-    only: ['subagent', 'openedFile', 'artifact', 'views'],
+    only: ['subagent', 'openedFile', 'pull', 'artifact', 'views'],
     async: true,
     preserveScroll: true,
     preserveState: true,
