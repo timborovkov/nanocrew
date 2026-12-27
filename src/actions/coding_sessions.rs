@@ -12,13 +12,14 @@ use uuid::Uuid;
 use crate::actions::awaited_commands::{self, Shown};
 use crate::actions::coding::{self, State};
 use crate::actions::delegation::{Aftermath, plain};
-use crate::actions::{coding_agents, github_access, runs, workplaces};
+use crate::actions::{coding_agents, github_access, pull_requests, runs, workplaces};
 use crate::ai::tools::coding::Coding;
 use crate::models::{
     AskedWorkplace, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, Nano, Person, Run, RunStatus, Trigger,
     User,
 };
 use crate::services::feed::Feed;
+use crate::services::pull_requests::Link;
 use crate::services::runner::Runner;
 use crate::services::sandbox::{CommandOutput, Halt, Sandbox, With, quote};
 
@@ -34,8 +35,12 @@ const TOO_LONG: &str = "It worked for six hours without getting to its end, so i
     of it.";
 /// What an agent should know besides the task.
 const ABOUT: &str = "Another AI gives you this work for someone, and nobody can answer questions meanwhile. You are \
-    on a branch of your own. Commit what you change. Only push it, open a pull request or change anything outside \
-    this folder if the task says so. End with what you did, what is left or didn't work, and links to what you made.";
+    on a branch of your own. Commit what you change. If you changed something, always end by pushing this branch under \
+    its name and opening a pull request from it with `gh pr create`, unless the task says not to: that's how they get to \
+    see your work. Follow the repository's template for one. Make it a draft if something is left or doesn't work. If \
+    this branch has an open one already, push to that. Never merge one, never push to another branch, and change \
+    nothing else outside this folder unless the task says so. End with what you did, what is left or didn't work, also \
+    if you couldn't push, and the link to the pull request.";
 
 /// Works on a task in a session of a coding agent, and prints the session with how it went, and then what the agent
 /// said last, without the token it had. The arguments are the repository, the branch, the session, whether it's
@@ -171,6 +176,36 @@ impl<'a> Ending<'a> {
             Self::Unclear => {
                 format!("{name} was ended before it said how it went. It may have done part of it.")
             }
+        }
+    }
+}
+
+/// How a turn of an agent went, for its nano.
+struct Over {
+    told: String,
+    /// Whether it got to the work, so something may have come of it.
+    worked: bool,
+}
+
+impl Over {
+    fn from(ending: &Ending<'_>, agent: CodingAgent) -> Self {
+        Self {
+            told: ending.told(agent),
+            worked: matches!(ending, Ending::Done(_) | Ending::Failed(_) | Ending::Unclear),
+        }
+    }
+
+    fn cut_off(told: &str) -> Self {
+        Self {
+            told: told.to_owned(),
+            worked: true,
+        }
+    }
+
+    fn without_work(told: &str) -> Self {
+        Self {
+            worked: false,
+            ..Self::cut_off(told)
         }
     }
 }
@@ -480,7 +515,7 @@ async fn begin(
             // What it said is for a run of its own, which knows that it's from outside...
             if matches!(ending, Ending::Done(_) | Ending::Failed(_)) {
                 // The nano is at work, so it gets to this by itself...
-                hand_over(nano, &session, &ending.told(session.agent)).await?;
+                hand_over(nano, &session, &Over::from(&ending, session.agent)).await?;
 
                 return Ok(session);
             }
@@ -708,11 +743,11 @@ async fn look(session: CodingSession) -> laravel::Result<()> {
 
     match outcome {
         Ok(Some(outcome)) => wake(&nano, &session, &outcome).await,
-        Ok(None) if is_late => wake(&nano, &session, TOO_LONG).await,
+        Ok(None) if is_late => wake(&nano, &session, &Over::cut_off(TOO_LONG)).await,
         Ok(None) => Ok(()),
         Err(error) if is_late => {
             laravel::report(error);
-            wake(&nano, &session, TOO_LONG).await
+            wake(&nano, &session, &Over::cut_off(TOO_LONG)).await
         }
         Err(error) => Err(error),
     }
@@ -731,23 +766,24 @@ async fn look_at_beginning(nano: &Nano, session: &CodingSession) -> laravel::Res
         None | Some(RunStatus::Stopped) => end(session).await,
         Some(_) => {
             halt(session).await;
-            wake(nano, session, "It was cut off as it began, so it didn't do the work.").await
+            let over = Over::without_work("It was cut off as it began, so it didn't do the work.");
+            wake(nano, session, &over).await
         }
     }
 }
 
 /// How it went, or nothing while it works.
-async fn outcome(session: &CodingSession) -> laravel::Result<Option<String>> {
+async fn outcome(session: &CodingSession) -> laravel::Result<Option<Over>> {
     let person = Person::from(&User::find_or_fail(session.user_id).await?);
     let Some(computer) = coding::computer_of(person).await? else {
-        return Ok(Some("Your owner deleted the computer it worked on.".to_owned()));
+        return Ok(Some(Over::cut_off("Your owner deleted the computer it worked on.")));
     };
     let sandbox = laravel::resolve::<Sandbox>().await?;
 
     if !sandbox.is_running(&computer.sandbox).await? {
-        return Ok(Some(
-            "The computer it worked on was turned off meanwhile, so it didn't get to its end.".to_owned(),
-        ));
+        return Ok(Some(Over::cut_off(
+            "The computer it worked on was turned off meanwhile, so it didn't get to its end.",
+        )));
     }
 
     let command = session.command.as_deref().unwrap_or_default();
@@ -761,9 +797,9 @@ async fn outcome(session: &CodingSession) -> laravel::Result<Option<String>> {
             let ending = Ending::read(&output, &session.session);
             note(session, &ending).await?;
 
-            Ok(Some(ending.told(session.agent)))
+            Ok(Some(Over::from(&ending, session.agent)))
         }
-        Err(error) if error.status() == 404 => Ok(Some(Ending::Unclear.told(session.agent))),
+        Err(error) if error.status() == 404 => Ok(Some(Over::from(&Ending::Unclear, session.agent))),
         Err(error) => Err(error),
     }
 }
@@ -778,7 +814,7 @@ async fn note(session: &CodingSession, ending: &Ending<'_>) -> laravel::Result<(
     Ok(())
 }
 
-async fn wake(nano: &Nano, session: &CodingSession, outcome: &str) -> laravel::Result<()> {
+async fn wake(nano: &Nano, session: &CodingSession, outcome: &Over) -> laravel::Result<()> {
     if hand_over(nano, session, outcome).await? {
         runs::start(nano).await?;
     }
@@ -787,10 +823,12 @@ async fn wake(nano: &Nano, session: &CodingSession, outcome: &str) -> laravel::R
 }
 
 /// Queue the run in which the nano hears how it went, unless someone said stop.
-async fn hand_over(nano: &Nano, session: &CodingSession, outcome: &str) -> laravel::Result<bool> {
+async fn hand_over(nano: &Nano, session: &CodingSession, over: &Over) -> laravel::Result<bool> {
     // Everyone in the space reads this...
     let prompt = format!("Going on after {}", session.agent.name());
-    db::transaction(async |_tx| {
+    let (pull, about_it) = pull_of(nano, session, over).await;
+    let outcome = format!("{}{about_it}", over.told);
+    let queued = db::transaction(async |_tx| {
         // Someone may have said stop in the meantime...
         let Some(mut session) = working()
             .filter(CodingSession::id.eq(session.id))
@@ -798,7 +836,7 @@ async fn hand_over(nano: &Nano, session: &CodingSession, outcome: &str) -> larav
             .first()
             .await?
         else {
-            return Ok(false);
+            return Ok(None);
         };
         let place = runs::Place {
             chain: session.chain.clone(),
@@ -814,9 +852,59 @@ async fn hand_over(nano: &Nano, session: &CodingSession, outcome: &str) -> larav
         })
         .await?;
 
-        Ok(true)
+        Ok(Some(match &pull {
+            Some(link) => Some(pull_requests::show(nano, &run, None, link).await?),
+            None => None,
+        }))
     })
-    .await
+    .await?;
+
+    // So the card says how it stands from the start...
+    if let Some(Some(mut pull)) = queued {
+        if let Err(error) = pull_requests::look(&mut pull).await {
+            laravel::report(error);
+        }
+
+        return Ok(true);
+    }
+
+    Ok(queued.is_some())
+}
+
+/// The pull request that came of it, and what the nano hears about that. The agent's own words about one can be
+/// wrong, so this goes by what GitHub says.
+async fn pull_of(nano: &Nano, session: &CodingSession, over: &Over) -> (Option<Link>, String) {
+    if !over.worked {
+        return (None, String::new());
+    }
+
+    match pull_requests::made_in(nano, session).await {
+        Ok(Ok(Some(link))) => {
+            let told = format!(
+                "\n\nIts pull request is {}. Your owner has a card for it in the chat already, with how it stands \
+                 and what it changes.",
+                link.address
+            );
+
+            (Some(link), told)
+        }
+        Ok(Ok(None)) => (
+            None,
+            "\n\nThere's no pull request from its branch. If it changed something and your owner didn't want to go \
+             without one, have it open one with continue_coding, unless it said why that doesn't work."
+                .to_owned(),
+        ),
+        // Nobody knows, so its own link has to do...
+        Ok(Err(_)) => (
+            None,
+            "\n\nIf it opened a pull request, use show_pull_request with its link.".to_owned(),
+        ),
+        Err(error) => {
+            laravel::report(error);
+
+            (None, String::new())
+        }
+    }
 }
 
 /// What the model reads when an agent is over, if that's what the run is about.

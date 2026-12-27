@@ -18,6 +18,7 @@
 
         > :is([data-from='nano'], [data-from='tool']) + :is([data-from='tool'], [data-from='nano']),
         > [data-from='nano'] + [data-from='card'],
+        > [data-from='card'] + [data-from='card'],
         > [data-from='card'] + [data-from='nano'],
         > [data-from='tool'] + [data-from='card'] {
             @apply mt-4;

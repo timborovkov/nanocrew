@@ -491,6 +491,13 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - `link/src/protocol.rs` is compiled into both sides, and people update the program late. So a change there has to work with the version before, or raise `VERSION`.
 - `nanocrew-link` runs as its user, never as root, sends nothing to anyone but its Nanocrew, never updates itself, and ends every command after two minutes without the line.
 
+### Pull requests
+
+- Work on code ends in a pull request that its owner sees as a card: nanos and coding agents are told so (`PULL_REQUESTS` in `ai/nano_agent.rs`, `ABOUT` in `actions::coding_sessions`), and `pull_requests::made_in` and `notice` find those that nobody showed. Whatever else can open one goes through `pull_requests::show`.
+- Changed lines can be huge and are someone's code. Never save, cache or log them, and never send them unasked: only `pull_requests::changes` loads them, for the optional prop `changes`, within its limits. What's over them is a link. In the browser only `useChanges` holds them, and only while the panel is open.
+- A card is only for the run's person (`pull_requests::shown` and `open`), because their token read it. Only tokens that the nano may use for them count (`github_access::readers`).
+- A title, a branch and a file's name are a stranger's words. The page reveals them, and no model gets them from us.
+
 ### The keychain
 
 - A `SavedLogin` is one person's, never the space's. `keychain::usable` is the one place that says which ones a nano can use, and only for the person it works for.

@@ -44,3 +44,12 @@ pub struct CodingSession {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
+
+impl CodingSession {
+    /// The branch it has for itself, as `WORK` in `actions::coding_sessions` makes it.
+    pub fn branch(&self) -> String {
+        let start = self.session.split('-').next().unwrap_or_default();
+
+        format!("{}/{start}", self.agent.slug())
+    }
+}

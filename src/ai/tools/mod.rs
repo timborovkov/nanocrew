@@ -17,6 +17,7 @@ pub mod nanos;
 pub mod own_computers;
 pub mod pages;
 pub mod payments;
+pub mod pull_requests;
 pub mod questions;
 pub mod recording;
 pub mod routines;

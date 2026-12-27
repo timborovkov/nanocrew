@@ -2,7 +2,7 @@ import { router, usePage } from '@inertiajs/react';
 
 import { BESIDE, besideAddress } from '@/lib/beside';
 
-/** Closes the subagent or file beside a chat, if one is open there. */
+/** Closes the subagent, file or pull request beside a chat, if one is open there. */
 export function useBeside(isOpen: boolean): () => void {
     const { url } = usePage();
 
