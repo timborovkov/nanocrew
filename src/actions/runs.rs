@@ -1283,6 +1283,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
                 } else if summarizer.go_without() {
                     // Its work goes on with less to read...
                     laravel::report(error);
+                    tries.start_over();
                 } else {
                     return Err(error);
                 }
@@ -1495,10 +1496,11 @@ async fn follow(
                     return Ok(so_far.reached_limit(response.text, Some(CUT_OFF_AT_LIMIT)));
                 }
 
-                // After some work, that can be all there is to it, such as when it gave files...
-                let did_nothing = so_far.finished == 0 && so_far.calls == 0 && response.text.trim().is_empty();
+                // After some work, that can be all there is to it, such as when it gave files. It may have done that
+                // before the server restarted...
+                let says_nothing = so_far.finished == 0 && so_far.calls == 0 && response.text.trim().is_empty();
 
-                if did_nothing && !is_over && !run.may_pass {
+                if says_nothing && !is_over && !run.may_pass && !goals::has_used_tools(nano, run).await? {
                     return Err(RunFailure::no_answer(response.finish_reason).into());
                 }
 

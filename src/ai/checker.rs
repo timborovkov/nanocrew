@@ -3,6 +3,8 @@
 //! Whoever did the work is the wrong one to say that it's done. So this is a nano of its own that knows only what
 //! was asked for and what is claimed. It looks for itself, with what its nano may do without asking anyone.
 
+use std::sync::Arc;
+
 use futures_util::future::BoxFuture;
 use laravel::ai::{Agent, Response};
 
@@ -14,7 +16,7 @@ use crate::models::{Goal, Nano, Purpose};
 use crate::services::approvals::Declared;
 
 const MAX_SAID: usize = 4_000;
-const NOT_CHECKED: &str = "The model that checks this didn't answer. Look at it yourself.";
+pub const NOT_CHECKED: &str = "The model that checks this didn't answer. Look at it yourself.";
 
 pub const INSTRUCTIONS: &str = "You check whether work is done. Someone was asked for something and says that it's done, \
     and you get both. Don't take their word for it: go through each part of what was asked for and look for yourself \
@@ -34,6 +36,8 @@ pub enum Verdict {
     Done,
     Missing(String),
     Unclear(String),
+    /// Nobody could look, but they may be able to later.
+    NotNow,
 }
 
 /// Boxed, because the one that checks is a nano itself.
@@ -63,19 +67,30 @@ pub fn check<'a>(agent: &'a NanoAgent, goal: &'a Goal, proof: &'a str) -> BoxFut
             "This is what was asked for:\n{asked}\nThis is what they say they did:\n{}",
             quoted("nano", &nano.name, proof, usize::MAX)
         );
-        let model = ChosenModel::of(&nano, agent.gate.person()).await?;
-        let mut tried = 0;
+        let mut model = agent.model().await?;
+        let (mut tried, mut may_pass, mut has_switched) = (0, false, false);
         let answer = loop {
             match ask(agent, &nano, &model, &prompt).await {
                 Err(error) if may_ask_again(&error, tried).await => {
                     laravel::report(error);
                     tried += 1;
                 }
-                // The work may well be done, so that's for a person to say...
                 Err(error) if RunFailure::remedy(&error) != Remedy::Nothing => {
+                    may_pass |= RunFailure::may_pass(&error) == Some(true);
                     laravel::report(error);
 
-                    return Ok(Verdict::Unclear(NOT_CHECKED.to_owned()));
+                    let backup = if has_switched {
+                        None
+                    } else {
+                        backup(agent, &nano, &model).await
+                    };
+
+                    match backup {
+                        Some(backup) => (model, tried, has_switched) = (backup, 0, true),
+                        None if may_pass => return Ok(Verdict::NotNow),
+                        // The work may well be done, so that's for a person to say...
+                        None => return Ok(Verdict::Unclear(NOT_CHECKED.to_owned())),
+                    }
                 }
                 answer => break answer?,
             }
@@ -105,7 +120,22 @@ async fn ask(agent: &NanoAgent, nano: &Nano, model: &ChosenModel, prompt: &str) 
         model.check_finished(step)?;
     }
 
+    if answer.text.trim().is_empty() {
+        return Err(RunFailure::no_answer(answer.finish_reason).into());
+    }
+
     Ok(answer)
+}
+
+/// The backup of whoever the run is for, if it's another one than what didn't answer.
+async fn backup(agent: &NanoAgent, nano: &Nano, now: &ChosenModel) -> Option<Arc<ChosenModel>> {
+    match ChosenModel::backup_for(nano, agent.gate.person()).await {
+        Ok(backup) => backup.filter(|backup| !backup.is_same(now)).map(Arc::new),
+        Err(error) => {
+            laravel::report(error);
+            None
+        }
+    }
 }
 
 /// Only a clear yes counts as one.

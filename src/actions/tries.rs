@@ -91,7 +91,7 @@ impl Tries {
         run: &Run,
     ) -> laravel::Result<Option<Arc<ChosenModel>>> {
         self.is_on_backup = true;
-        (self.again, self.shorter) = (0, 0);
+        self.start_over();
 
         // One that can't be used either doesn't matter, because what went wrong first says more...
         let backup = match ChosenModel::backup_for(nano, run).await {
@@ -142,11 +142,16 @@ impl Tries {
         }
     }
 
+    /// A run does without a summary now, so its own work gets all the tries again.
+    pub fn start_over(&mut self) {
+        (self.again, self.shorter) = (0, 0);
+    }
+
     /// Whatever got further since then starts over.
     fn look(&mut self, so_far: &SoFar) {
         if so_far.finished > self.finished {
             self.finished = so_far.finished;
-            (self.again, self.shorter) = (0, 0);
+            self.start_over();
         }
     }
 }

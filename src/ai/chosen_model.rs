@@ -715,11 +715,14 @@ impl RunFailure {
     }
 
     /// A model that said nothing may well say something the next time, but a filter stops the same thing again.
+    /// One that never says anything won't start to by itself, so this isn't something that passes.
     fn unless_filtered(self, finish: FinishReason) -> Self {
-        match finish {
-            FinishReason::ContentFilter => self.only_here(),
-            _ => self.that_may_be_brief(),
-        }
+        let remedy = match finish {
+            FinishReason::ContentFilter => Remedy::AnotherModel,
+            _ => Remedy::TryAgain,
+        };
+
+        Self { remedy, ..self }
     }
 
     pub fn too_long() -> Self {

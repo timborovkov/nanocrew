@@ -7,6 +7,7 @@ use app::actions::{learning, nano_choices, runs};
 use app::models::{ModelConnection, Nano, Provider, Run, RunStatus, Trigger, User};
 use app::services::sandbox::Sandbox;
 use app::testing::settle;
+use laravel::db;
 use laravel::http::client::{self, FakeResponse, Request};
 use laravel::model::update;
 use laravel::testing::prelude::*;
@@ -280,6 +281,31 @@ async fn work_that_ends_without_a_word_is_done(app: Application) -> laravel::Res
     assert_eq!(work(&user, &nano).await?.status, RunStatus::Completed);
     assert_eq!(sandbox.commands(), ["water"]);
     assert_eq!(asked.lock().expect("lock").len(), 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn work_from_before_a_restart_counts_too(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(false).await?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (_model, asked) = model(|time, _| match time {
+        1 => runs_command("water"),
+        _ => says("", Some("end_turn")),
+    });
+    let run = work(&user, &nano).await?;
+
+    db::table("runs")
+        .filter(db::col("id").eq(run.id))
+        .update(db::values! { status: "running" })
+        .await?;
+    app.tick("recover-runs").await?;
+    settle(&nano).await?;
+
+    let run = Run::find_or_fail(run.id).await?;
+    assert_eq!((run.status, run.error), (RunStatus::Completed, None));
+    assert_eq!(sandbox.commands(), ["water"]);
+    assert_eq!(asked.lock().expect("lock").len(), 3);
 
     Ok(())
 }

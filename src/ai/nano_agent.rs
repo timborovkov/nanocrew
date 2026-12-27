@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::caching::Caching;
 use super::checker;
-use super::chosen_model::RunFailure;
+use super::chosen_model::{ChosenModel, RunFailure};
 use super::connections::Connections;
 use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, remember};
 use super::page_pictures::PagePictures;
@@ -345,6 +345,14 @@ impl NanoAgent {
 
     pub fn on_tailnet(self, on_tailnet: bool) -> Self {
         Self { on_tailnet, ..self }
+    }
+
+    /// The model that a run works with now, which can be the backup.
+    pub(super) async fn model(&self) -> laravel::Result<Arc<ChosenModel>> {
+        match &self.summarizer {
+            Some(summarizer) => Ok(summarizer.model()),
+            None => ChosenModel::of(&self.nano, self.gate.person()).await.map(Arc::new),
+        }
     }
 
     pub fn summed_up_by(self, summarizer: Arc<Summarizer>) -> Self {

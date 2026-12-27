@@ -493,7 +493,7 @@ async fn failed(goal: &mut Goal, run: &Run, ending: &Ending) -> laravel::Result<
 }
 
 /// Whether a run did more than talk.
-async fn has_used_tools(nano: &Nano, run: &Run) -> laravel::Result<bool> {
+pub async fn has_used_tools(nano: &Nano, run: &Run) -> laravel::Result<bool> {
     let (conversation_id, run_id) = (nano.conversation_id.as_str(), run.id);
 
     Ok(db::query!(

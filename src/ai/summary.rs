@@ -105,8 +105,10 @@ struct Now {
     waits: usize,
     /// Whether the last request never went out, because there was no summary.
     is_stuck: bool,
-    /// Whether the next step does without one.
+    /// Whether it does without one until the model has answered.
     goes_without: bool,
+    /// Whether an excerpt took the place of the older part since the conversation was loaded.
+    has_gaps: bool,
 }
 
 /// How much there is room for, by our own count.
@@ -127,6 +129,7 @@ impl Now {
             waits: 0,
             is_stuck: false,
             goes_without: false,
+            has_gaps: false,
         })
     }
 
@@ -206,7 +209,12 @@ impl Summarizer {
         self.now().is_stuck
     }
 
-    /// Have the next step do without a summary, once nobody gave one. Returns whether that's what was missing.
+    /// The model that the run works with now.
+    pub fn model(&self) -> Arc<ChosenModel> {
+        Arc::clone(&self.now().model)
+    }
+
+    /// Do without a summary until the model has answered, once nobody gave one. Returns whether that's what was missing.
     pub fn go_without(&self) -> bool {
         let mut now = self.now();
         now.goes_without = std::mem::take(&mut now.is_stuck);
@@ -273,6 +281,13 @@ impl Summarizer {
             let mut now = self.now();
             now.is_stuck = false;
 
+            // Without a last step, this was just loaded, and with one, the model has answered...
+            if last.is_some() {
+                now.goes_without = false;
+            } else {
+                now.has_gaps = false;
+            }
+
             // Some servers say nothing sensible, or leave out what they had in their cache...
             if let Some(last) = last.filter(|_| now.sent > 0) {
                 let said = ratio(usize::try_from(last.usage.input_tokens)?, now.sent);
@@ -316,7 +331,7 @@ impl Summarizer {
                 return Ok((messages, false));
             }
 
-            std::mem::take(&mut now.goes_without)
+            now.goes_without
         };
         let written = if goes_without {
             None
@@ -342,9 +357,21 @@ impl Summarizer {
         };
         let shortened = summary.messages().into_iter().chain(kept.iter().cloned()).collect();
 
-        // Whoever loads this again may get a real one, so an excerpt never takes its place...
-        if is_summed_up {
-            self.now().failed = 0;
+        // Whoever loads this again may get a real one, so neither an excerpt nor what was made of one takes its
+        // place...
+        let is_whole = {
+            let mut now = self.now();
+
+            if is_summed_up {
+                now.failed = 0;
+            } else {
+                now.has_gaps = true;
+            }
+
+            !now.has_gaps
+        };
+
+        if is_whole {
             self.save(summary, kept).await?;
         }
 
@@ -365,7 +392,7 @@ impl Summarizer {
     }
 
     async fn write(&self, old: &[Message], room: Room) -> laravel::Result<String> {
-        let model = Arc::clone(&self.now().model);
+        let model = self.model();
         let most = room.full * 3 / 4;
         let prompt = format!("The older part of the conversation:\n\n{}", read_out(old, most));
         let response = model
