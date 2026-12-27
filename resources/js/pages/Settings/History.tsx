@@ -20,6 +20,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { toolCount } from '@/lib/connections';
 import { ifOffline, inBackground, inTurn, orSay } from '@/lib/saves';
 import type { Server, SharedProps } from '@/lib/types';
+import { cn } from '@/lib/utils';
 
 const ADDRESS = '/settings/history';
 const TIMELINE = 'https://thetimeline.cc';
@@ -243,7 +244,7 @@ function Connected({ server, takesReports, redirectAddress }: ConnectedProps) {
                     </Button>
                 )}
                 <a
-                    className={buttonVariants({ variant: 'outline' })}
+                    className={cn(buttonVariants({ variant: 'outline' }))}
                     href={new URL(server.address).origin}
                     target="_blank"
                     rel="noopener noreferrer"
