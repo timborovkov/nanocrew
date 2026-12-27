@@ -196,6 +196,10 @@ fn hide_what_is_private(past: &mut [(bool, Message)]) {
             let denied = answers.iter().any(|result| result.denied);
 
             if transcripts::is_public(&call.name, !answers.is_empty(), denied) {
+                for result in &mut answers {
+                    transcripts::keep_costs_private(&call.name, result.failed, &mut result.output);
+                }
+
                 continue;
             }
 

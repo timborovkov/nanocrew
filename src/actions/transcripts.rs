@@ -465,6 +465,20 @@ pub fn is_public(tool: &str, answered: bool, denied: bool) -> bool {
     !is_connected(tool) && !PERSONAL_TOOLS.contains(&tool) && answered && !denied
 }
 
+/// Take out what's only for whoever pays, before others or their models see what came of a call: what a picture
+/// cost, and why there is none, which can be their spending limit.
+pub fn keep_costs_private(tool: &str, failed: bool, output: &mut ToolOutput) {
+    if tool != "make_picture" {
+        return;
+    }
+
+    if failed {
+        *output = ToolOutput::text("That didn't work.");
+    } else if let ToolOutput::Json(Value::Object(told)) = output {
+        told.remove("cost");
+    }
+}
+
 /// What others see a tool called. Which connection it's from is only for whoever has that.
 pub fn name_for_others(tool: &str) -> &str {
     tool.split_once(SEPARATOR).map_or(tool, |(_, name)| name)
@@ -500,8 +514,12 @@ impl ToolUse {
     /// What someone other than its run's person gets to see. What was done on the computer is there for
     /// everyone, but not what was only asked for, and never what went to or came from a connected server.
     /// `person` is who it was for, if there's a name to go by.
-    fn for_others(self, person: Option<&str>) -> Self {
+    fn for_others(mut self, person: Option<&str>) -> Self {
         if is_public(&self.tool, self.output.is_some(), self.denied) {
+            if let Some(output) = &mut self.output {
+                keep_costs_private(&self.tool, self.failed, output);
+            }
+
             return self;
         }
 
@@ -1366,5 +1384,21 @@ pub fn interrupted(call: ToolCall) -> ToolResult {
         result_id: call.result_id,
         failed: true,
         denied: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn why_there_is_no_picture_is_only_for_whoever_pays() {
+        let limit = "You reached your spending limit of $20.00 for this month.";
+
+        for (tool, told) in [("make_picture", "That didn't work."), ("read_file", limit)] {
+            let mut output = ToolOutput::text(limit);
+            keep_costs_private(tool, true, &mut output);
+            assert_eq!(output, ToolOutput::text(told));
+        }
     }
 }

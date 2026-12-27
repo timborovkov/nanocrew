@@ -540,6 +540,33 @@ describe('describeTool', () => {
         });
     });
 
+    test('shows a picture it made, and all that was asked for', () => {
+        const made = use(
+            'make_picture',
+            { prompt: 'A fox\u202E', shape: 'wide' },
+            { path: 'pictures/a.jpg', width: 1600, height: 900, cost: '$0.034' },
+        );
+
+        expect(describeTool(made)).toEqual({
+            title: 'Make a wide picture',
+            input: 'A fox⟨U+202E⟩',
+            output: 'Cost $0.034',
+            made: { path: 'pictures/a.jpg', width: 1600, height: 900 },
+        });
+
+        const change = use(
+            'make_picture',
+            { prompt: 'Red', picture: 'a.png', shape: 'tall' },
+            'No',
+        );
+        expect(describeTool(change)).toMatchObject({
+            title: 'Change the picture /workspace/a.png',
+            input: 'Red\n\nShape: tall',
+            output: 'No',
+            made: undefined,
+        });
+    });
+
     test('says which list it made or read, and shows all of what it saves', () => {
         expect(describeTool(use('make_list', { name: 'Tea\u202E', fields: [] })).title).toBe(
             'Make a list: Tea⟨U+202E⟩',
@@ -674,6 +701,7 @@ describe('describeTool', () => {
             'make_page',
             'look_at_page',
             'save_picture',
+            'make_picture',
             'make_list',
             'read_records',
             'save_records',

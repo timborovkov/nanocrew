@@ -78,7 +78,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 107] = [
+const TOOLS: [&str; 108] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -148,6 +148,7 @@ const TOOLS: [&str; 107] = [
     "list_pages",
     "look_at_page",
     "save_picture",
+    "make_picture",
     "make_list",
     "change_list",
     "list_lists",
@@ -300,6 +301,8 @@ impl Declared {
             "open_page" | "fetch_page" => Self::new(Reach::Visits("address"), true),
             // It only says where the picture is, in our own words...
             "save_picture" => Self::new(Reach::Visits("address"), false),
+            // Its owner picked who gets the words and the picture, but pays for each...
+            "make_picture" => Self::new(Reach::Acts, false),
             "click" | "type_text" | "click_at" | "drag_at" | "press_keys" | "choose" | "fill_form" | "upload_file" => {
                 Self::new(Reach::Visits("site"), true)
             }

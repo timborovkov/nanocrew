@@ -10,6 +10,7 @@ import ConnectionForm from '@/components/models/ConnectionForm';
 import ConnectionRow from '@/components/models/ConnectionRow';
 import EffortField from '@/components/models/EffortField';
 import ModelPicker from '@/components/models/ModelPicker';
+import PictureModel from '@/components/models/PictureModel';
 import { Button } from '@/components/ui/button';
 import {
     DropdownMenu,
@@ -35,6 +36,8 @@ type Specialty = 'coding' | 'writing' | 'review';
 interface Props extends LimitsProps {
     connections: Connection[];
     backupModel: PickedModel | null;
+    /** Without a connection, that one is gone. */
+    pictureModel: { connection_id: number | null; name: string } | null;
     /** Without those that each nano's own model does. */
     specialModels: Partial<Record<Specialty, PickedModel>>;
     /** Why the last ChatGPT sign-in didn't work. */
@@ -44,6 +47,7 @@ interface Props extends LimitsProps {
 export default function Models({
     connections,
     backupModel,
+    pictureModel,
     specialModels,
     chatGptRefusal,
     plans,
@@ -103,6 +107,7 @@ export default function Models({
                 </Setting>
             )}
             {connections.length > 0 && <SpecialModels models={specialModels} />}
+            <PictureModel model={pictureModel} connections={connections} />
             <Setting
                 id="providers"
                 title="Providers"

@@ -436,7 +436,13 @@ impl Fake {
             .keys()
             .any(|kept| kept.strip_prefix(&path).is_some_and(|rest| rest.starts_with('/')));
 
-        if !self.is_running() || is_folder || (!replace && files.contains_key(&path)) {
+        // Like on a real computer, nothing can be in a file...
+        let in_a_file = files.keys().any(|kept| {
+            path.strip_prefix(kept.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+        });
+
+        if !self.is_running() || is_folder || in_a_file || (!replace && files.contains_key(&path)) {
             return false;
         }
 
