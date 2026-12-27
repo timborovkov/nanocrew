@@ -28,6 +28,20 @@ You can pick another one in Settings, under Approvals. Its provider then reads w
 
 When the one that checks doesn't answer, your [backup model](#when-a-model-doesnt-answer) does it. Without one, you're asked.
 
+## Models for certain tasks
+
+Some models are better at code, others at texts, and a second one often sees what the first one missed. In Settings, under Models, you can pick one for each of these. It then does that work for all your nanos, also for those with a model of their own:
+
+- **Coding.** Nanos have it write and change code that takes more than a few lines, also for artifacts. [Coding agents](coding.md) such as Claude Code aren't part of this, and use their own models.
+- **Writing.** Nanos have it write what others will read, such as an article, a newsletter or an important mail. They tell it who it's for, the tone and the facts. The more a nano knows of how you like your texts, the better this gets, so show it a few that you wrote.
+- **Review.** It checks whether a nano is done with what it [keeps at](using.md). Nanos also have it look at bigger work before they say it's done, and whenever you ask for a review. It can't edit files. If you always allow commands, it can run those, and it's told to change nothing with them.
+
+Each of these works as a [subagent](using.md#several-nanos), which only knows what the nano tells it. Subagents can't ask you anything, so on Ask and Auto they can't save files unless you always allow that. The nano then gets the code or text in the subagent's report, up to about 24,000 characters, and saves it itself. That costs a bit more, because the nano writes all of it once more. Once subagents may save files, an artifact is made straight from the file. For more code than that, always allow writing and editing files and running commands, or use a [coding agent](coding.md).
+
+In the chat, the line of a subagent says what it's for and which model did the work. Only you see the model. On a phone, open the line to see which one.
+
+Its provider reads that work, and handing it over costs a bit more than having one model do everything. It thinks as much as you chose for the nano. When it doesn't answer, your [backup model](#when-a-model-doesnt-answer) takes over. Where you picked none, or once you remove its provider, the nano's own model does the work.
+
 ## How much a model can read
 
 Each model can only read so much at once. Nanocrew knows how much from the [public list](configure.md) or from your own model server, and learns it when a provider says that something was too long. Without any of that, it goes by 128,000 tokens. It never uses more than 400,000, because everything is read, and paid for, again in each step.

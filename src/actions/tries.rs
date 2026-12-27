@@ -63,9 +63,9 @@ pub struct Tries {
 }
 
 impl Tries {
-    /// The model a run begins with: the usual one, or the backup if that can't even be asked.
+    /// The model a run begins with: the one for its work, or the backup if that can't even be asked.
     pub async fn first_model(&mut self, nano: &Nano, run: &Run) -> laravel::Result<Arc<ChosenModel>> {
-        let error = match ChosenModel::of(nano, run).await {
+        let error = match ChosenModel::for_run(nano, run).await {
             Ok(model) => return Ok(Arc::new(model)),
             Err(error) => error,
         };

@@ -1211,8 +1211,8 @@ function madeOf(kind: string): string {
 }
 
 /** All that a call writes into an artifact, for whoever decides about it. */
-function sourceChange({ language, source, edits }: Record<string, unknown>): string {
-    const written = Object.entries({ language, source }).filter(([, value]) => asText(value));
+function sourceChange({ language, source, file, edits }: Record<string, unknown>): string {
+    const written = Object.entries({ language, source, file }).filter(([, value]) => asText(value));
     const changes = (Array.isArray(edits) ? edits : [])
         .map(asRecord)
         .map(({ find, replace }) =>

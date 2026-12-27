@@ -49,6 +49,7 @@ pub mod screenshot;
 pub mod search_setting;
 pub mod skill;
 pub mod space;
+pub mod special_model;
 pub mod sso;
 pub mod subagent;
 pub mod task;
@@ -123,6 +124,7 @@ pub use screenshot::Screenshot;
 pub use search_setting::{SearchService, SearchSetting};
 pub use skill::{Skill, SkillFile, SkillPolicy};
 pub use space::{Role, Space, SpaceInvite, SpaceInvitePolicy, SpaceMember, SpaceMemberPolicy, SpacePolicy};
+pub use special_model::{SpecialModel, Specialty};
 pub use sso::{SsoAccount, SsoSetting};
 pub use subagent::{Outcome, Subagent, SubagentKind};
 pub use task::{
