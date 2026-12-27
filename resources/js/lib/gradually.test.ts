@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 
-import { fewerLeft, leftOf } from '@/lib/gradually';
+import { fewerLeft, keepPlace, leftOf } from '@/lib/gradually';
+import { GROWS_ABOVE } from '@/lib/jump';
 
 test('a long chat starts with its latest lines, and a short one with all', () => {
     expect(leftOf(300)).toBe(270);
@@ -25,4 +26,24 @@ test('new lines never push out older ones, and the latest stay when there are fe
     expect(leftOf(301, 100)).toBe(100);
     expect(leftOf(50, 100)).toBe(20);
     expect(leftOf(10, 100)).toBe(0);
+});
+
+test('what someone reads stays in its place when more comes above it', () => {
+    const box = Object.assign(new EventTarget(), {
+        scrollTop: 400,
+        scrollHeight: 1000,
+        style: { overflowAnchor: '' },
+    });
+    const heard: number[] = [];
+
+    box.addEventListener(GROWS_ABOVE, () => heard.push(box.scrollTop));
+    keepPlace(box as unknown as HTMLElement, () => {
+        expect(box.style.overflowAnchor).toBe('none');
+        box.scrollHeight += 300;
+    });
+
+    expect(box.scrollTop).toBe(700);
+    expect(box.style.overflowAnchor).toBe('');
+    // The timeline has to know how it was before, and how it is now...
+    expect(heard).toEqual([400, 700]);
 });

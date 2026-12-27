@@ -30,6 +30,7 @@ import type { Outgoing } from '@/lib/drafts';
 import { useDraft } from '@/lib/feed';
 import { useGradually } from '@/lib/gradually';
 import { newestAnswer, useReadingAloud } from '@/lib/listening';
+import { isDrawn, messageId } from '@/lib/jump';
 import { useLines } from '@/lib/lines';
 import { placesOf } from '@/lib/subagents';
 import { answered } from '@/lib/replies';
@@ -64,7 +65,7 @@ export default function Conversation(props: Props) {
     const places = placesOf(entries, subagents);
     const headings = dayHeadings([...entries.filter(({ key }) => key !== arriving), outgoing]);
     const first = firstOfWriter(lines, queued, headings);
-    const shown = useGradually(lines);
+    const { shown, drawAll } = useGradually(lines, scroller);
     const turns = startsOfTurns(lines);
     const lastTurn = [...turns].at(-1);
     const own = ownCards(cards);
@@ -72,7 +73,13 @@ export default function Conversation(props: Props) {
     const actions = {
         nano,
         place,
-        onJump: jump,
+        onJump: (key: string) => {
+            if (!isDrawn(messageId(key))) {
+                drawAll();
+            }
+
+            jump(key);
+        },
         onReply:
             onReply &&
             ((...[message, part]: Parameters<typeof answered>) => onReply(answered(message, part))),

@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
+import type { RefObject } from 'react';
+import { flushSync } from 'react-dom';
 
+import { GROWS_ABOVE } from '@/lib/jump';
 import { whenQuiet } from '@/lib/typing';
 
 /** About two screens of them. */
@@ -14,6 +17,12 @@ const PAUSE = 500;
 /** A page that's always at something, such as a reply, still gets on with it after this long. */
 const LONGEST_WAIT = 200;
 
+interface Gradual<Line> {
+    shown: Line[];
+    /** Draws what's left at once, for someone who goes to a line that isn't there yet. */
+    drawAll: () => void;
+}
+
 /**
  * The lines of a chat, only the latest at first. The rest follows right after, out of sight, so a long
  * chat opens as fast as a short one. It waits while someone types.
@@ -21,7 +30,10 @@ const LONGEST_WAIT = 200;
  * It's a few lines at a time, each time for good. As one piece of work that React may put off, it would
  * begin anew with every key and every word of a reply, and never be done while one is being written.
  */
-export function useGradually<Line>(lines: Line[]): Line[] {
+export function useGradually<Line>(
+    lines: Line[],
+    scroller: RefObject<HTMLElement | null>,
+): Gradual<Line> {
     const [left, setLeft] = useState(() => leftOf(lines.length));
 
     useEffect(() => {
@@ -30,13 +42,40 @@ export function useGradually<Line>(lines: Line[]): Line[] {
         }
 
         let cancel = whenQuiet(() => {
-            cancel = whenIdle(() => setLeft(fewerLeft));
+            cancel = whenIdle(() =>
+                keepPlace(scroller.current, () => flushSync(() => setLeft(fewerLeft))),
+            );
         }, PAUSE);
 
         return () => cancel();
-    }, [left]);
+    }, [left, scroller]);
 
-    return left > 0 ? lines.slice(leftOf(lines.length, left)) : lines;
+    return {
+        shown: left > 0 ? lines.slice(leftOf(lines.length, left)) : lines,
+        drawAll: () => keepPlace(scroller.current, () => flushSync(() => setLeft(0))),
+    };
+}
+
+/**
+ * Draws something above what someone reads, and keeps that in its place. Browsers can do it too, but not all of
+ * them, and only later, when the timeline can't tell it from someone scrolling any more.
+ */
+export function keepPlace(box: HTMLElement | null, draw: () => void): void {
+    if (!box) {
+        draw();
+
+        return;
+    }
+
+    box.dispatchEvent(new Event(GROWS_ABOVE));
+
+    const below = box.scrollHeight - box.scrollTop;
+
+    box.style.overflowAnchor = 'none';
+    draw();
+    box.scrollTop = box.scrollHeight - below;
+    box.style.overflowAnchor = '';
+    box.dispatchEvent(new Event(GROWS_ABOVE));
 }
 
 /** Not every browser says when it has nothing to do. */
