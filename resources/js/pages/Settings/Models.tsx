@@ -95,15 +95,7 @@ export default function Models({
                     />
                 </Setting>
             )}
-            {(connections.length > 0 || pictureModel) && (
-                <Setting
-                    id="picture-model"
-                    title="Pictures"
-                    about="Pick a model and your nanos can make pictures and change ones you have. They can’t until you do."
-                >
-                    <PictureModel model={pictureModel} connections={connections} />
-                </Setting>
-            )}
+            <PictureModel model={pictureModel} connections={connections} />
             <Setting
                 id="providers"
                 title="Providers"

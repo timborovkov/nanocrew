@@ -1,3 +1,4 @@
+import Setting from '@/components/settings/Setting';
 import ModelPicker from '@/components/models/ModelPicker';
 import { canMakePictures, wherePicturesGo } from '@/lib/picture-models';
 import type { Connection } from '@/lib/types';
@@ -7,8 +8,25 @@ interface Props {
     connections: Connection[];
 }
 
+/** The setting for it. Without any connection, it's only there to say that the model is gone. */
+export default function PictureModel(props: Props) {
+    if (props.connections.length === 0 && !props.model) {
+        return null;
+    }
+
+    return (
+        <Setting
+            id="picture-model"
+            title="Pictures"
+            about="Pick a model and your nanos can make pictures and change ones you have. They can’t until you do."
+        >
+            <Picker {...props} />
+        </Setting>
+    );
+}
+
 /** Picks the model that makes pictures, and says who gets what for it. */
-export default function PictureModel({ model, connections }: Props) {
+function Picker({ model, connections }: Props) {
     const connection = connections.find(({ id }) => id === model?.connection_id);
 
     if (!model && !connections.some(canMakePictures)) {
