@@ -748,7 +748,13 @@ async fn a_reply_that_breaks_off_is_a_failure(app: Application) -> laravel::Resu
         let choice = nano_choices::of(&nano, &user).await?;
         nano_choices::set_model(&own, &user, choice.model_connection_id.zip(choice.model_name)).await?;
         let error = say(&app, &user, &own, message).await?.expect("an error");
-        assert!(error.contains("broke off"), "{message}: {error}");
+        let expected = if message == "empty" {
+            "is having trouble"
+        } else {
+            "broke off"
+        };
+        assert!(error.contains(expected), "{message}: {error}");
+        assert!(!error.contains("leaky"), "{message}: {error}");
     }
 
     let empty = json!({ "role": "assistant", "content": [{ "type": "text", "text": "" }] });

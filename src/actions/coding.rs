@@ -11,12 +11,14 @@ use crate::models::{CodingComputer, Person, User};
 use crate::services::feed::Feed;
 use crate::services::sandbox::Sandbox;
 
-/// Gets Claude Code if it isn't there yet, and has it sign someone in.
+/// Gets Claude Code if it isn't there yet, and has it sign someone in. Its install script fetches the program
+/// itself, and npm only runs one that's named.
 pub const SIGN_IN: &str = "\
     if ! command -v claude >/dev/null; then
         command -v npm >/dev/null || { echo 'This computer has no npm, which Claude Code comes with.'; exit 1; }
         echo 'Getting Claude Code. This takes a moment.'
-        npm install --global --no-fund --no-audit --loglevel=error @anthropic-ai/claude-code || exit 1
+        npm install --global --no-fund --no-audit --loglevel=error \
+            --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code || exit 1
     fi
     claude auth login && echo && echo 'You are signed in. Close this window to go on.'";
 
