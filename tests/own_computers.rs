@@ -1,5 +1,8 @@
 //! People's own computers, with a pretend one on the other end of the real line.
 
+#[path = "support/browser.rs"]
+mod browser;
+
 use std::time::Duration;
 
 use app::actions::own_computers::{self, Wire};
@@ -11,10 +14,12 @@ use app::models::{
 };
 use app::services::own_computers::Lines;
 use app::services::own_computers::protocol::{
-    Broken, Code, FromComputer, Hello, Keys, Meeting, Report, Sealed, Start, State, ToComputer, Why,
+    Broken, Code, FromComputer, Hello, Keys, Meeting, PATH, Report, Sealed, Start, State, ToComputer, Why,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::{ended_login, join, login, settle, space_of};
+use browser::Browser;
+use futures_util::{SinkExt, StreamExt};
 use laravel::ai::{self, Reply};
 use laravel::model::{create, update};
 use laravel::task;
@@ -22,6 +27,9 @@ use laravel::testing::prelude::*;
 use serde_json::Value;
 use tokio::sync::mpsc::{Receiver, Sender, channel};
 use tokio::time::{sleep, timeout};
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::Role;
 
 const PASS: &str = r#"{"decision":"pass","reason":"Fine."}"#;
 const SOON: Duration = Duration::from_secs(10);
@@ -55,6 +63,40 @@ fn open_with(set: impl FnOnce(&mut Wire)) -> (Sender<Vec<u8>>, Receiver<Vec<u8>>
     (says, hears)
 }
 
+/// A line over the real address, as the program opens it.
+async fn open_at_address(app: &Application) -> (Sender<Vec<u8>>, Receiver<Vec<u8>>) {
+    let (says, mut said) = channel::<Vec<u8>>(32);
+    let (back, hears) = channel(32);
+    let line = Browser::new(app)
+        .open(
+            PATH,
+            "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
+        )
+        .await;
+    let mut line = WebSocketStream::from_raw_socket(line, Role::Client, None).await;
+
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                part = said.recv() => match part {
+                    Some(part) => line.send(Message::binary(part)).await.expect("it listens"),
+                    None => break,
+                },
+                message = line.next() => match message {
+                    Some(Ok(Message::Binary(part))) => {
+                        let _ = back.send(part.to_vec()).await;
+                    }
+                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                    _ => break,
+                },
+            }
+        }
+    });
+
+    (says, hears)
+}
+
 async fn next(hears: &mut Receiver<Vec<u8>>) -> laravel::Result<Vec<u8>> {
     Ok(timeout(SOON, hears.recv()).await?.ok_or(Broken)?)
 }
@@ -73,8 +115,11 @@ fn hello(session: &str) -> FromComputer {
 impl Laptop {
     /// Connect with a code, as `nanocrew-link connect` does.
     async fn pair(code: &str) -> laravel::Result<Self> {
+        Self::pair_on(open(), code).await
+    }
+
+    async fn pair_on((says, mut hears): (Sender<Vec<u8>>, Receiver<Vec<u8>>), code: &str) -> laravel::Result<Self> {
         let (keys, code) = (Keys::new()?, Code::read(code).ok_or(Broken)?);
-        let (says, mut hears) = open();
         let (clear, mut meeting) = Meeting::pair(&keys, &code)?;
         says.send([clear, meeting.say()?].concat()).await?;
         meeting.hear(&next(&mut hears).await?)?;
@@ -260,6 +305,24 @@ async fn a_code_connects_one_computer_that_nobody_may_use_yet(app: Application) 
         server: Keys::new()?.public,
     };
     assert!(stranger.line("two").await.is_err());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_computer_connects_and_works_at_the_real_address(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let offered = app
+        .post("/settings/my-computers/codes")
+        .acting_as(&user)
+        .json(json!({}))
+        .await;
+    let code = offered.json()["code"].as_str().expect("a code").to_owned();
+
+    let laptop = Laptop::pair_on(open_at_address(&app).await, &code).await?;
+    let mut line = laptop.line_on(open_at_address(&app).await, "one").await?;
+    assert!(matches!(line.hear().await?, ToComputer::Welcome { .. }));
+    assert!(own_computers::is_connected(&computer(&user).await?).await);
 
     Ok(())
 }

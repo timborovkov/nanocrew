@@ -30,24 +30,24 @@ pub async fn show(upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>) 
         return Err(laravel::abort(503));
     };
 
+    let (hears, heard) = channel(MOST_WAITING);
+    let (says, said) = channel(MOST_WAITING);
+
+    // Its own task, because it still saves something once the line is gone. It begins here, because what comes after the
+    // upgrade is outside the application. Without an upgrade nobody holds `hears`, which ends it...
+    task::spawn(async move {
+        if let Err(error) = own_computers::carry(Wire::new(heard, says)).await {
+            laravel::report(error);
+        }
+
+        drop(place);
+    });
+
     Ok(Response::from_http(
         upgrade
             .max_message_size(MOST_BYTES)
             .max_frame_size(MOST_BYTES)
-            .on_upgrade(async move |socket| {
-                let (hears, heard) = channel(MOST_WAITING);
-                let (says, said) = channel(MOST_WAITING);
-                // Its own task, because it still saves something once the line is gone...
-                task::spawn(async move {
-                    if let Err(error) = own_computers::carry(Wire::new(heard, says)).await {
-                        laravel::report(error);
-                    }
-
-                    drop(place);
-                });
-
-                pass_on(socket, hears, said).await;
-            }),
+            .on_upgrade(async move |socket| pass_on(socket, hears, said).await),
     ))
 }
 
