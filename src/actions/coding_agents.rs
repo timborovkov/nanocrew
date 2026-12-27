@@ -83,8 +83,8 @@ const GROK: Program = Program {
 answer() { jq -r '.result // empty' "$out"; }"#,
 };
 
-/// With `--trust` it would start the MCP servers a repository names. Without it, it leaves out `AGENTS.md` too, so
-/// it's told to read that.
+/// With `--trust` a repository could change its settings. Without it, it leaves out `AGENTS.md` too, so it's told to
+/// read that.
 const VIBE: Program = Program {
     install: "python3 -m venv ~/.local/share/mistral-vibe \
         && ~/.local/share/mistral-vibe/bin/pip install --quiet --disable-pip-version-check mistral-vibe \
@@ -93,11 +93,12 @@ const VIBE: Program = Program {
     sign_in: "vibe --setup",
     // It has no command for this. Without a token to spend it asks no model, and only stops at that limit (3) once
     // it has a key...
-    is_signed_in: "( VIBE_ENABLE_CONNECTORS=false timeout 30 vibe -p hi --output text --max-tokens 0
+    is_signed_in:
+        "( VIBE_ENABLE_MCP=false VIBE_ENABLE_CONNECTORS=false timeout 30 vibe -p hi --output text --max-tokens 0
         ended=$?; [ $ended != 124 ] || exit 124; [ $ended = 3 ] )",
     email: "vibe@mistral.ai",
     turn: r#"turn() {
-    export VIBE_ENABLE_CONNECTORS=false
+    export VIBE_ENABLE_MCP=false VIBE_ENABLE_CONNECTORS=false
     printf '%s Follow AGENTS.md if there is one.\n\n%s' "$about" "$task" |
         vibe -p "$@" --output text --auto-approve >"$out" 2>"$log"
 }

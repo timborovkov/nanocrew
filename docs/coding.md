@@ -68,6 +68,6 @@ Run `claude auth logout`, `codex logout`, `grok logout` or `vibe logout` in the 
 
 - Nobody else can use it, also in a shared space, and no nano can run anything there or read its files. **Known limit:** whoever runs the server can get into every computer on it.
 - All your agents share this computer. Code that one of them runs there can read the sign-ins of all of them, because it's the same user. They also do everything without asking, because nobody is there to answer them. So only have them work on code you trust.
-- They get none of the apps you connected to your accounts, so no nano can reach those through them. MCP servers in a repository aren't started either. **Known limit:** Mistral Vibe does start those you add to its own settings there yourself.
+- They get none of the apps you connected to your accounts, so no nano can reach those through them. MCP servers aren't started either, neither those in a repository nor those you add to an agent's own settings there.
 - Its files aren't in [backups](backups.md). When you switch [where computers run](places.md), sign in again there.
 - Changing your password in Nanocrew closes its terminal elsewhere, but doesn't sign the agents out.

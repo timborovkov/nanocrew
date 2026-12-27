@@ -54,7 +54,8 @@ command -v "$agent" >/dev/null || { say signed_out; exit; }
 is_signed_in >/dev/null 2>&1 </dev/null
 # If that took too long to tell, the agent finds out by itself...
 case $? in 0 | 124) ;; *) say signed_out; exit ;; esac
-mkdir -p "$main" /workspace/work "$results"
+# Not the copy itself, or one that's being made would end up inside it...
+mkdir -p "${main%/*}" /workspace/work "$results"
 if [ -n "$is_new" ]; then
     (
         flock 9
@@ -956,6 +957,7 @@ if [ "$1" = models ]; then echo 'You are not authenticated.'; exit; fi
 END
 cat >~/.local/bin/vibe <<'END'
 #!/bin/bash
+if [ "$VIBE_ENABLE_MCP" != false ]; then echo "It has MCP servers."; exit 1; fi
 if [ "$2" = hi ]; then exit 3; fi
 echo "$(tail -n 1) | $2"
 END

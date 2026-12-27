@@ -98,6 +98,12 @@ fn began(session: &CodingSession) -> Value {
     })
 }
 
+/// Otherwise it looks for the repository or the agent on its own computer first.
+const ANSWER_FIRST: &str = "If your owner asks for one, your answer is what's missing, exactly, and never that you \
+    have no such thing. Give it right away, without a command or any other tool before it: no agent is on your \
+    computer, and where the repository is doesn't change the answer. Offer to do the work yourself meanwhile, and \
+    only begin once they want that.";
+
 /// Whether a nano can have a coding agent work.
 #[derive(Clone, Debug)]
 pub enum Coding {
@@ -120,12 +126,11 @@ impl Coding {
             Self::NotHere => "\n\nYou can only hand code to a coding agent, such as Claude Code or Codex, in your own \
                  chat with your owner. If someone asks for one here, say that."
                 .to_owned(),
-            Self::Offline => "\n\nYou could have a coding agent, such as Claude Code or Codex, do work on code, but \
-                 not on this install yet: computers have no internet access here, and agents need it. Whoever runs \
-                 the install has to turn that on first, with SANDBOX_NETWORK. If your owner asks for one, tell them \
-                 right away exactly that, and never that you have no such thing. Then offer to do it yourself \
-                 meanwhile. No command on your computer starts one, so don't look for it there."
-                .to_owned(),
+            Self::Offline => format!(
+                "\n\nYou could have a coding agent, such as Claude Code or Codex, do work on code, but not on this \
+                 install yet: computers have no internet access here, and agents need it. Whoever runs the install \
+                 has to turn that on first, with SANDBOX_NETWORK. {ANSWER_FIRST}"
+            ),
             Self::Nowhere(agents) => {
                 let missing = if agents.is_empty() {
                     format!(
@@ -141,9 +146,7 @@ impl Coding {
 
                 format!(
                     "\n\nYou can have a coding agent do work on code, but only once {missing}. That's in Settings, \
-                     under Coding. If they ask for one, tell them right away exactly what's missing, and never that \
-                     you have no such thing. Then offer to do it yourself meanwhile. No command on your computer \
-                     starts one, so don't look for it there."
+                     under Coding. {ANSWER_FIRST}"
                 )
             }
             Self::In(workplaces) => format!(
