@@ -9,12 +9,12 @@ use crate::actions::runs::{self, Ending, Place};
 use crate::actions::shared_files::{self, Exchanged};
 use crate::actions::uploads::Sent;
 use crate::actions::{
-    approvals, awaited_commands, coding_sessions, github_deliveries, groups, message_queue, routine_runs, spaces,
-    steering, subagents, unread_tools, waiting,
+    approvals, awaited_commands, coding_sessions, github_deliveries, groups, message_queue, own_commands, routine_runs,
+    spaces, steering, subagents, unread_tools, waiting,
 };
 use crate::models::{
-    ApprovalMode, ChatId, CodingSession, Exchange, ExchangeStatus, Group, GroupMessage, Nano, OnBehalf, Pause, Person,
-    Run, RunStatus, Trigger,
+    ApprovalMode, ChatId, CodingSession, Exchange, ExchangeStatus, Group, GroupMessage, Nano, OnBehalf, OwnCommand,
+    Pause, Person, Run, RunStatus, Trigger,
 };
 use crate::services::feed::Feed;
 use crate::services::runner::Runner;
@@ -53,6 +53,8 @@ pub struct Aftermath {
     end: Vec<(Nano, String)>,
     /// What a coding agent does that has to end, each with whose chat shows it.
     halt: Vec<(Nano, CodingSession)>,
+    /// Commands on people's own computers that have to end.
+    end_elsewhere: Vec<OwnCommand>,
 }
 
 impl Aftermath {
@@ -71,6 +73,10 @@ impl Aftermath {
         for (nano, session) in &self.halt {
             coding_sessions::halt(session).await;
             laravel::resolve::<Feed>().await?.changed(nano);
+        }
+
+        for command in &self.end_elsewhere {
+            own_commands::end(command).await?;
         }
 
         for nano in &self.wake {
@@ -108,8 +114,19 @@ impl Aftermath {
         }
     }
 
+    pub fn ending_elsewhere(commands: Vec<OwnCommand>) -> Self {
+        Self {
+            end_elsewhere: commands,
+            ..Self::default()
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.wake.is_empty() && self.interrupt.is_empty() && self.end.is_empty() && self.halt.is_empty()
+        self.wake.is_empty()
+            && self.interrupt.is_empty()
+            && self.end.is_empty()
+            && self.halt.is_empty()
+            && self.end_elsewhere.is_empty()
     }
 
     pub fn add(&mut self, other: Self) {
@@ -117,6 +134,7 @@ impl Aftermath {
         self.interrupt.extend(other.interrupt);
         self.end.extend(other.end);
         self.halt.extend(other.halt);
+        self.end_elsewhere.extend(other.end_elsewhere);
     }
 }
 
@@ -647,9 +665,12 @@ pub async fn stop(mut chains: Vec<String>) -> laravel::Result<Aftermath> {
         .status(ExchangeStatus::Stopped)
         .await?;
 
-    let runs = Run::unfinished().filter(Run::chain.is_in(chains)).get().await?;
+    let runs = Run::unfinished().filter(Run::chain.is_in(chains.clone())).get().await?;
 
-    end(runs).await
+    let mut aftermath = end(runs).await?;
+    aftermath.add(own_commands::stopped_in(&chains).await?);
+
+    Ok(aftermath)
 }
 
 /// End these runs and these requests, with what the requests led to, and nothing else of their chains.
@@ -727,6 +748,7 @@ pub async fn end_all(nano: &Nano, person: Option<Person>) -> laravel::Result<Aft
     let mut aftermath = stop(chains).await?;
     aftermath.add(end(runs).await?);
     aftermath.add(coding_sessions::stopped_all(Some(nano), person).await?);
+    aftermath.add(own_commands::stopped_all(Some(nano), person).await?);
 
     Ok(aftermath)
 }
@@ -751,6 +773,7 @@ pub async fn end_all_for(person: Person) -> laravel::Result<Aftermath> {
     let mut aftermath = stop(chains).await?;
     aftermath.add(end(runs).await?);
     aftermath.add(coding_sessions::stopped_all(None, Some(person)).await?);
+    aftermath.add(own_commands::stopped_all(None, Some(person)).await?);
 
     Ok(aftermath)
 }

@@ -143,6 +143,13 @@ describe('describeTool', () => {
         expect(describeTool(make, [], { arguments: made }).input).toBe(
             'language: python\nsource: a = 1',
         );
+        const copied = { title: 'Snake', kind: 'html', file: 'out/\u202Ea.html' };
+        expect(
+            describeTool(use('make_artifact', copied), [], { arguments: copied }).input,
+        ).toStartWith('file: out/');
+        expect(
+            describeTool(use('make_artifact', copied), [], { arguments: copied }).input,
+        ).not.toContain('\u202E');
         expect(describeTool(use('make_artifact', { kind: 'constructor' })).title).toBe(
             'Make an artifact',
         );
@@ -276,6 +283,27 @@ describe('describeTool', () => {
             output: 'oops',
             exitCode: 2,
         });
+    });
+
+    test('a command on its owner’s computer says where it runs, and what became of it', () => {
+        const call = { computer: 'Studio', command: 'ls\u202E' };
+        const lost = { output: 'half\n', note: 'It was stopped.' };
+
+        expect(describeTool(use('run_on_computer', call, lost))).toMatchObject({
+            title: 'ls⟨U+202E⟩',
+            command: true,
+            input: 'On Studio, in your home folder',
+            output: 'half\n\nIt was stopped.',
+        });
+        expect(describeTool(use('run_on_computer', { ...call, folder: '/srv' })).input).toBe(
+            'On Studio, in /srv',
+        );
+
+        const over = { output: '', exit_code: 137, note: 'It was stopped.' };
+        expect(describeTool(use('stop_on_computer', call, over)).exitCode).toBeUndefined();
+        expect(describeTool({ ...use('run_on_computer', {}), private: true }).title).toBe(
+            'Run a command on another computer',
+        );
     });
 
     test('shows that a command goes on', () => {

@@ -263,6 +263,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Our own screens never draw a nano's markup. A document goes through `Markdown`, and a drawing is only ever shown as an image (`asImage`), also on a shared page. Nothing serves a source as a file, and nothing a nano wrote runs, except HTML in its frame.
 - HTML only runs in `HtmlFrame`, over `/p/frame`, which has an origin of its own and no way out ([why](docs/architecture.md#html)). Never give either `allow-same-origin`, `allow-popups` or a way to load something from anywhere but `sources::SCRIPTS`, `STYLES` and `FONTS`, never a picture or data, and never take `frame-src` off a page, or a script could send what it knows elsewhere. Whoever runs the install can turn those three off, so ask `libraries::may_load`. What the frame says goes through `readFrame`. It runs once someone opens it, never in a chat.
 - A picture in HTML comes from the nano's computer. `pages::draw_named` redraws it, and the source keeps its key. The browser gets it as `data:` (`pages::inlined`), all of one artifact within `MAX_SOURCE_PICTURES`.
+- A nano can make an artifact of a file on its computer (`Source::is_file`). Nothing says who wrote that, so the version is always marked `outside`, and a rule against `read_file` holds there too. The nano is told nothing of what's in it, except when it's refused, so only that calls `Gate::saw_outside`.
 - A file from a chat opens beside it (`actions::opened_files`, `FilePanel`), for whoever may download it, and is a stranger's too. So it's drawn by the same parts as an artifact, and its own address still only serves plain images and downloads.
 - A chat doesn't get the sources, only how long they are (`ToolUse::new`). The artifact has them.
 - What's on a page is data that our components draw (`models::Block`), never HTML. No part of one may hold markup, a style or an address that loads something. A new kind of block needs its limits in `NewBlock::check`.
@@ -306,6 +307,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 
 - A provider key never leaves the server. Props get `ConnectionCard`, and errors go through `ChosenModel::explain`, which drops the provider's own words.
 - Ask a model only through `ChosenModel::apply`, which writes down what it took in `usage_records` for the run's person. A run never waits for prices, which come later, in the `price-usage` tick. A record keeps its price, and outlives its nano. Use on a ChatGPT plan is never added to what someone spent.
+- A model for one kind of work (`Specialty`, in `special_models`) is only ever one that the run's person picked. `ChosenModel::for_run` is the one place that decides what a run begins with, by the kind of its subagent. Only its person sees its name (`Shown::of`). A task never changes the model in the middle of a chat, because the new one would have to read all of it again.
 - How much a model thinks is its person's choice (`Effort`), and only `ChosenModel::apply` tells it. Checks and summaries take low effort. A model only gets a level that the public list names for it, because others refuse the whole request, and Claude's thinking is never turned on or off with it.
 - What a provider needs to keep the start of a chat is up to `ai::caching`, by the provider of the model that's asked. Only providers whose documentation says so get a key for each conversation (`fields_for`), because others may refuse the whole request for it. It's a hash for one conversation and one person. Never log it or put anything readable in it.
 - What goes to a model starts the same in each step and run, unless something about it changed. So anything that changes by itself, such as a time or what a nano remembers, goes with the latest message, and lists have a fixed order.
@@ -477,6 +479,20 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - `MAX_PER_MESSAGE` counts since the owner's last message, not for a chain, because each turn of a goal has a chain of its own. Otherwise a nano and an agent could keep each other going for good.
 - How a session went is only for its person. `coding_sessions::without` keeps it from others' models, and finds it by its first words (`opening`), so those of an agent never change.
 
+### People's own computers
+
+- An `OwnComputer` is one person's, never the space's. `own_computers::usable` is the one place that says which ones a nano can use, and only for the person it works for. A new one is for no nano.
+- `own_commands::can_run` says in which runs: a nano's own chat and that person's routines. Never a group, a subagent, another nano's request or a run that looks back.
+- Nobody but its owner runs anything there. So `run_on_computer` asks each time or, once its owner turned that off, goes to the checking model, in every mode (`Reach::OnOwnComputer`). No rule allows it, and what a mail, a webhook or GitHub started always asks.
+- A yes counts once, for the exact command on the computer with the key that was shown (`AskedComputer`). The tool compares that again before it sends.
+- A command is sent once, with a number that's saved first. After a break, only ask what became of it. Never send one again.
+- Whatever ends a nano's work ends its commands there too (`own_commands::stopped`, `stopped_in` and `stopped_all`), and `Aftermath` says it to the computer once that's saved.
+- What's said there is outside content, and only for its person (`PERSONAL_TOOLS`). Never log it.
+- `carry` answers nobody who hasn't shown a code or that they know our key. A code is only in the answer to whoever made it, never in a prop, a session, a log or a command line.
+- A restore keeps only computers that this install still has, with both keys the same.
+- `link/src/protocol.rs` is compiled into both sides, and people update the program late. So a change there has to work with the version before, or raise `VERSION`.
+- `nanocrew-link` runs as its user, never as root, sends nothing to anyone but its Nanocrew, never updates itself, and ends every command after two minutes without the line.
+
 ### Pull requests
 
 - Work on code ends in a pull request that its owner sees as a card: nanos and coding agents are told so (`PULL_REQUESTS` in `ai/nano_agent.rs`, `ABOUT` in `actions::coding_sessions`), and `pull_requests::made_in` and `notice` find those that nobody showed. Whatever else can open one goes through `pull_requests::show`.
@@ -574,6 +590,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - `database/migrations/` — Database migrations.
 - `resources/js/pages/` — Inertia React page components.
 - `resources/brand/` — The logo, and the script that makes every icon file from it. Never edit those by hand: change the drawing and run `bun run brand`.
+- `link/` — The program for people's own computers, a package of its own. `cargo fmt`, `cargo clippy` and `cargo test` there need `--manifest-path link/Cargo.toml`.
 - `telemetry/` — The server that takes usage reports. Its README says where it runs.
 - `docs/` — Guides for people who run Nanocrew, `architecture.md` for whoever changes it, and pictures in `images/`. Never edit those by hand: `bun run pictures` takes them from the running app.
 - `tests/` — Feature and direct component tests (`#[laravel::test]`).

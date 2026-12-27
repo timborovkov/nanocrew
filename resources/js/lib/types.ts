@@ -296,6 +296,8 @@ export interface Question {
         branch: string | null;
         session: string | null;
     } | null;
+    /** The computer of its owner's own that it would run a command on. */
+    computer?: { name: string; system: string; runs_as: string } | null;
     /** Its owner's other logins for the site it wants one for. */
     other_logins?: OtherLogin[];
     /** Whether it can't go ahead, whatever the answer is, because its tool changed or is gone. */
@@ -665,6 +667,8 @@ export interface Exchange {
 }
 
 /** A copy of a nano that works on one task by itself. */
+export type SubagentKind = 'general' | 'coding' | 'writing' | 'review';
+
 export interface Subagent {
     id: number;
     nano_id: number;
@@ -672,6 +676,9 @@ export interface Subagent {
     run_id: number | null;
     call_id: string;
     name: string;
+    kind: SubagentKind;
+    /** The model that did it, if it's theirs and made for a certain kind of work. */
+    model: string | null;
     task: string;
     state: 'in_line' | 'working' | 'done' | 'unfinished' | 'failed' | 'stopped';
     result: string | null;
@@ -903,6 +910,8 @@ export interface AwaitedCommand {
     /** Where a coding agent works on it. */
     workplace: string | null;
     agent: CodingAgent | null;
+    /** The computer of its owner's own that it runs on. */
+    computer: string | null;
 }
 
 export interface Group {

@@ -4,9 +4,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, goals, nano_choices, nanos, runs};
+use app::actions::{chats, goals, nano_choices, nanos, runs, special_models};
 use app::ai::NanoAgent;
-use app::models::{Goal, GoalStatus, ModelConnection, Nano, PushMessage, Run, RunStatus, SpaceMember, Trigger, User};
+use app::models::{
+    Goal, GoalStatus, ModelConnection, Nano, PushMessage, Run, RunStatus, SpaceMember, Specialty, Trigger, User,
+};
 use app::services::sandbox::Sandbox;
 use app::testing::{join, settle};
 use laravel::ai::{Agent, Reply};
@@ -388,6 +390,36 @@ async fn the_backup_checks_what_the_model_cannot(app: Application) -> laravel::R
         let checks = checks.lock().expect("lock");
         assert_eq!(checks.iter().filter(|model| *model == "claude-a").count(), failed);
         assert_eq!(checks.len(), failed + 1);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_model_for_reviews_checks_before_the_backup(app: Application) -> laravel::Result<()> {
+    for answers in [true, false] {
+        let (mut user, nano) = nano().await?;
+        app.swap(Sandbox::fake());
+        connect(&mut user, &nano).await?;
+        let connection = ModelConnection::query()
+            .filter(ModelConnection::user_id.eq(user.id))
+            .first_or_fail()
+            .await?;
+        special_models::set(&user, Specialty::Review, Some((connection.id, "claude-r".to_owned()))).await?;
+        let (_model, checks) = that_checks("claude-a", move |model| match model {
+            "claude-r" if !answers => overloaded(),
+            _ => checked("All there.\n\nVERDICT: done"),
+        });
+
+        keep_at(&app, &user, &nano).await?;
+
+        assert_eq!(latest().await?.status, GoalStatus::Done);
+        let expected: &[&str] = if answers {
+            &["claude-r"]
+        } else {
+            &["claude-r", "claude-r", "claude-r", "claude-r", "claude-b"]
+        };
+        assert_eq!(*checks.lock().expect("lock"), expected);
     }
 
     Ok(())

@@ -57,6 +57,9 @@ pub enum Reach {
     Pays(&'static str),
     /// It has a coding agent work in the workplace in this argument. The workplace itself says whether they're asked.
     Codes(&'static str),
+    /// It runs a command on the computer of its owner's own that's in this argument. Those are their real files, so
+    /// no mode lets it go unchecked, and the computer itself says whether they're asked each time.
+    OnOwnComputer(&'static str),
     /// It changes where coding agents may work for its owner, or who may send them there. That says also whether
     /// they're asked before each task, so they say yes to each change, in every mode.
     SetsUp,
@@ -75,7 +78,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 104] = [
+const TOOLS: [&str; 107] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -180,6 +183,9 @@ const TOOLS: [&str; 104] = [
     "add_code_workplace",
     "change_code_workplace",
     "delete_code_workplace",
+    "run_on_computer",
+    "check_on_computer",
+    "stop_on_computer",
 ];
 
 #[derive(Serialize)]
@@ -279,10 +285,11 @@ impl Declared {
             // Others can name a repository that its owner sees...
             "find_repositories" => Self::READS,
             "add_code_workplace" | "change_code_workplace" | "delete_code_workplace" => Self::new(Reach::SetsUp, false),
+            "run_on_computer" => Self::new(Reach::OnOwnComputer("computer"), true),
             // It repeats what any other tool returned...
             "read_result" => Self::READS,
             // They only see to what had its yes...
-            "check_command" | "stop_command" => Self::READS,
+            "check_command" | "stop_command" | "check_on_computer" | "stop_on_computer" => Self::READS,
             // The last one is in chats from before there were subagents...
             "list_files" | "read_file" | "search_files" | "read_page" | "see_page" | "scroll_page" | "use_tab" | "see_desktop"
             | "split_off" => Self::READS,
@@ -412,6 +419,7 @@ impl Declared {
             | Reach::SignsIn(_)
             | Reach::Pays(_)
             | Reach::Codes(_)
+            | Reach::OnOwnComputer(_)
             | Reach::SetsUp
             | Reach::SpeaksFor
             | Reach::Unknown => None,
@@ -616,6 +624,8 @@ pub struct Standing {
     pub logins: HashMap<u64, UsableLogin>,
     /// Whether its owner wants a say each time, for each workplace it may use, by name.
     pub workplaces: HashMap<String, bool>,
+    /// The same for each computer of its owner's own that it may use in this run.
+    pub computers: HashMap<String, bool>,
     pub payments: Payments,
 }
 
@@ -688,9 +698,14 @@ impl Standing {
         let connected = self.connected.get(tool);
         let rule = connected.map(|tool| tool.rule);
 
-        // Its window is of use only with that tool, so a rule against one is against both...
-        let shows = tool == "run_command" && arguments["on_desktop"] == true;
-        let has = |effect| self.has_for(tool, effect) || shows && self.has(RuleKind::Tool, "use_desktop", effect);
+        // Some calls do what another tool is for, so a rule against that one is against both...
+        let also = match tool {
+            "run_command" if arguments["on_desktop"] == true => Some("use_desktop"),
+            "make_artifact" | "change_artifact" if arguments["file"].is_string() => Some("read_file"),
+            _ => None,
+        };
+        let has =
+            |effect| self.has_for(tool, effect) || also.is_some_and(|also| self.has(RuleKind::Tool, also, effect));
 
         if has(Effect::Block) || rule == Some(ToolRule::Block) {
             return Verdict::Refuse(
@@ -765,11 +780,24 @@ impl Standing {
             },
             _ => false,
         };
+
+        // Before the mode, because even with Never ask someone has to look at what happens to their own files...
+        if let Reach::OnOwnComputer(argument) = declared.reach {
+            return match arguments[argument].as_str().and_then(|name| self.computers.get(name)) {
+                None => Verdict::Refuse(OTHER_COMPUTER.into()),
+                Some(true) => Verdict::Ask,
+                Some(false) if self.mode == ApprovalMode::Ask || has(Effect::Ask) => Verdict::Ask,
+                Some(false) => Verdict::Review,
+            };
+        }
+
         let site = site.flatten();
 
         match (declared.reach, self.mode) {
             (
                 Reach::Unknown
+                // Decided above...
+                | Reach::OnOwnComputer(_)
                 | Reach::HandsOver
                 | Reach::WantsLogin(_)
                 | Reach::Pays(_)
@@ -907,7 +935,7 @@ impl Standing {
             "upload_file" => &["click", "read_file"],
             "sign_in" | "pay" => &["type_text", "click"],
             "search_files" => &["read_file"],
-            "use_desktop" | "start_coding" | "continue_coding" => &["run_command"],
+            "use_desktop" | "start_coding" | "continue_coding" | "run_on_computer" => &["run_command"],
             _ => &[],
         };
 
@@ -972,6 +1000,9 @@ const OTHER_LOGIN: &str =
 const OTHER_WORKPLACE: &str =
     "You may use no code workplace with that name. See which ones there are with list_code_workplaces.";
 
+const OTHER_COMPUTER: &str =
+    "Your owner lets you use no computer of theirs with that name here. Don't try another way to get to it.";
+
 const OWN_APP: &str = "This is Nanocrew itself, which only your owner uses. Don't try to reach it another way. Ask them \
                        in the chat for what you need.";
 
@@ -1008,6 +1039,7 @@ mod tests {
             offline: false,
             logins: HashMap::new(),
             workplaces: HashMap::new(),
+            computers: HashMap::new(),
             payments: Payments::default(),
         }
     }
@@ -1101,6 +1133,22 @@ mod tests {
                 (Effect::Block, _) => assert!(matches!(decided, Verdict::Refuse(_))),
                 _ => assert_eq!(decided, Verdict::Ask),
             }
+        }
+    }
+
+    #[test]
+    fn a_no_to_reading_files_is_one_to_making_an_artifact_of_one() {
+        for tool in ["make_artifact", "change_artifact"] {
+            let decide = |effect, arguments| {
+                let rules = vec![rule(RuleKind::Tool, "read_file", effect)];
+
+                standing(ApprovalMode::Auto, false, rules).decide(tool, &arguments)
+            };
+            let file = json!({ "file": "a.html" });
+
+            assert!(matches!(decide(Effect::Block, file.clone()), Verdict::Refuse(_)));
+            assert_eq!(decide(Effect::Ask, file), Verdict::Ask);
+            assert_eq!(decide(Effect::Block, json!({ "source": "Tea" })), Verdict::Allow);
         }
     }
 
@@ -1539,6 +1587,47 @@ mod tests {
                 assert_eq!(decide(true, false, allowed, "Shop"), Verdict::Ask, "{mode:?}");
             }
         }
+    }
+
+    #[test]
+    fn someone_always_looks_at_a_command_for_a_computer_of_its_owners() {
+        for mode in MODES {
+            let decide = |asks, rules, name| {
+                let standing = Standing {
+                    computers: HashMap::from([("Studio".to_owned(), asks)]),
+                    ..standing(mode, false, rules)
+                };
+
+                standing.decide("run_on_computer", &json!({ "computer": name, "command": "ls" }))
+            };
+            let checked = match mode {
+                ApprovalMode::Ask => Verdict::Ask,
+                ApprovalMode::Auto | ApprovalMode::Never => Verdict::Review,
+            };
+
+            assert_eq!(decide(true, Vec::new(), "Studio"), Verdict::Ask, "{mode:?}");
+            assert_eq!(decide(false, Vec::new(), "Studio"), checked, "{mode:?}");
+            assert!(matches!(decide(false, Vec::new(), "studio"), Verdict::Refuse(_)));
+
+            for tool in ["run_command", "run_on_computer"] {
+                let with = |effect| vec![rule(RuleKind::Tool, tool, effect)];
+
+                assert!(matches!(
+                    decide(true, with(Effect::Block), "Studio"),
+                    Verdict::Refuse(_)
+                ));
+                assert_eq!(decide(false, with(Effect::Ask), "Studio"), Verdict::Ask, "{mode:?}");
+                // No rule lets one go unseen...
+                assert_eq!(decide(true, with(Effect::Allow), "Studio"), Verdict::Ask, "{mode:?}");
+                assert_eq!(decide(false, with(Effect::Allow), "Studio"), checked, "{mode:?}");
+            }
+        }
+
+        let arguments = json!({ "computer": "Studio" });
+        assert_eq!(
+            Declared::of("run_on_computer").lasting_yes("run_on_computer", &arguments),
+            None
+        );
     }
 
     #[test]

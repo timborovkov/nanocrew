@@ -27,6 +27,8 @@ pub mod message_request;
 pub mod model_connection;
 pub mod nano;
 pub mod nano_choice;
+mod own_command;
+mod own_computer;
 pub mod page;
 pub mod passkey;
 pub mod person;
@@ -47,6 +49,7 @@ pub mod screenshot;
 pub mod search_setting;
 pub mod skill;
 pub mod space;
+pub mod special_model;
 pub mod sso;
 pub mod subagent;
 pub mod task;
@@ -94,6 +97,8 @@ pub use message_request::MessageRequest;
 pub use model_connection::{ListedModel, ModelConnection, ModelConnectionPolicy, Provider};
 pub use nano::{COLOR, Nano, NanoPicture, NanoPolicy, Notify, PICTURES};
 pub use nano_choice::{Effort, NanoChoice};
+pub use own_command::{OwnCommand, OwnCommandState};
+pub use own_computer::{OwnComputer, OwnComputerCode, OwnComputerKey, OwnComputerPolicy};
 pub use page::{Page, PageKind, PagePicture, PagePolicy, PageRevision};
 pub use passkey::{Passkey, PasskeyPolicy};
 pub use payment::{Payment, PaymentStatus};
@@ -110,8 +115,8 @@ pub use registered_app::{RegisteredApp, RegisteredAppPolicy};
 pub use reply::Reply;
 pub use routine::{OnBehalf, Routine, RoutinePolicy};
 pub use run::{
-    AskedPayment, AskedWorkplace, ChatId, Entry, Finding, ListChange, NanoChange, NanoPart, PartName, Reviewed, Run,
-    RunStatus, SkillBefore, Trigger, YesToList,
+    AskedComputer, AskedPayment, AskedWorkplace, ChatId, Entry, Finding, ListChange, NanoChange, NanoPart, PartName,
+    Reviewed, Run, RunStatus, SkillBefore, Trigger, YesToList,
 };
 pub use saved_login::{SavedLogin, SavedLoginPolicy};
 pub use schedule::{BadSchedule, Kind, MIN_MINUTES, Schedule, When};
@@ -119,6 +124,7 @@ pub use screenshot::Screenshot;
 pub use search_setting::{SearchService, SearchSetting};
 pub use skill::{Skill, SkillFile, SkillPolicy};
 pub use space::{Role, Space, SpaceInvite, SpaceInvitePolicy, SpaceMember, SpaceMemberPolicy, SpacePolicy};
+pub use special_model::{SpecialModel, Specialty};
 pub use sso::{SsoAccount, SsoSetting};
 pub use subagent::{Outcome, Subagent, SubagentKind};
 pub use task::{

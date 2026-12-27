@@ -31,8 +31,8 @@ use crate::actions::tries::{Next, Tries, With};
 use crate::actions::waiting::{self, Step};
 use crate::actions::{
     awaited_commands, call_settings, coding_sessions, computers, connections, delegation, goals, groups, keychain,
-    meeting_settings, message_queue, payment_cards, people, pull_requests, questions, quiet_chats, subagents, tailnets,
-    unread_tools, uploads, web_search, work_history,
+    meeting_settings, message_queue, own_commands, own_computers, payment_cards, people, pull_requests, questions,
+    quiet_chats, subagents, tailnets, unread_tools, uploads, web_search, work_history,
 };
 use crate::ai::memory::Shown;
 use crate::ai::nano_agent::ANSWER_TIME;
@@ -620,6 +620,7 @@ pub async fn record_stop(nano: &Nano, person: Person, spared: Option<&str>) -> l
         goals::stopped(nano, person).await?;
         let mut aftermath = awaited_commands::stopped(nano, person, spared).await?;
         aftermath.add(coding_sessions::stopped(nano, person, spared).await?);
+        aftermath.add(own_commands::stopped(nano, person, spared).await?);
 
         for run in unfinished(vec![nano.id]).await? {
             if Person::from(&run) == person && is_message(&run) && run.status != RunStatus::Running {
@@ -1137,6 +1138,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
 
     let earlier = history::Slot::default();
     let mut with = With::new(model, has_screen).await?;
+    subagents::works_with(run, with.model.name()).await?;
     let team = Team::of(&nano, run).await?;
     let in_routine = routine_runs::is_behind(run).await?;
     let logins = on_heap(|| keychain::usable(&nano, (&*run).into())).await?;
@@ -1144,6 +1146,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         .await?
         .is_empty();
     let coding = on_heap(|| coding_sessions::for_run(&nano, run)).await?;
+    let theirs = on_heap(|| own_computers::for_run(&nano, run)).await?;
     let can_search = web_search::is_on_for((&*run).into()).await?;
     let loads_libraries = super::libraries::may_load().await?;
     let joins_meetings = meeting_settings::for_person((&*run).into()).await?.is_some();
@@ -1159,6 +1162,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         None => None,
     };
     let run_subagent = run.subagent_id;
+    let kind = subagents::kind_of(run).await?;
     // Whoever asked for work for another nano waits for an answer from that one, and nobody asked for a look back...
     let may_ask = run.exchange_id.is_none() && !run.trigger.looks_back();
     let agent = |with: &With| {
@@ -1176,6 +1180,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .working_with(team.clone())
             .working_for(working_for.clone())
             .as_subagent(run_subagent)
+            .made_for(kind)
             .keeping_at(goal.clone())
             .asking(may_ask)
             .looking_back(run.trigger == Trigger::Learning)
@@ -1183,6 +1188,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .with_logins(!logins.is_empty())
             .with_cards(has_cards)
             .coding_in(coding.clone())
+            .on_computers(theirs.clone())
             .searching(can_search)
             .loading_libraries(loads_libraries)
             .joining_meetings(joins_meetings)
@@ -1343,6 +1349,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
                     laravel::report(error);
                     summarizer.go_on_with(Arc::clone(&backup)).await?;
                     with = With::new(backup, has_screen).await?;
+                    subagents::works_with(run, with.model.name()).await?;
                 } else if summarizer.go_without() {
                     // Its work goes on with less to read...
                     laravel::report(error);

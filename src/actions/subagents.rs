@@ -37,7 +37,6 @@ const KEPT_STEPS: SignedDuration = SignedDuration::from_hours(30 * 24);
 /// What the conversation of one begins with that was moved here from before there were subagents.
 const OLD_HELPER: &str = "helper-";
 
-const MAX_RESULT_CHARS: usize = 8_000;
 const MAX_LISTED: u64 = 20;
 const STEPS_SHOWN: usize = 12;
 const MAX_INPUT_CHARS: usize = 300;
@@ -254,7 +253,7 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, ending: &Ending) -
         None => mark,
     };
     // Each by itself, or a long one would leave no room for what came after it...
-    let said = said.map(|said| delegation::shortened(said, MAX_RESULT_CHARS));
+    let said = said.map(|said| delegation::shortened(said, subagent.kind.max_result()));
     let result = [subagent.result.take(), said]
         .into_iter()
         .flatten()
@@ -290,6 +289,11 @@ pub async fn called_off(run: &Run) -> laravel::Result<()> {
     }
 
     Ok(())
+}
+
+/// What kind of subagent a run is for. The nano itself is as general as one gets.
+pub async fn kind_of(run: &Run) -> laravel::Result<SubagentKind> {
+    Ok(of(run).await?.map(|subagent| subagent.kind).unwrap_or_default())
 }
 
 async fn of(run: &Run) -> laravel::Result<Option<Subagent>> {
@@ -746,7 +750,10 @@ pub async fn look(nano: &Nano, run_id: u64, id: u64) -> laravel::Result<Value> {
     add("last_steps", json!(steps));
 
     if !draft.text.trim().is_empty() && subagent.outcome.is_none() {
-        add("says_now", json!(delegation::shortened(&draft.text, MAX_RESULT_CHARS)));
+        add(
+            "says_now",
+            json!(delegation::shortened(&draft.text, subagent.kind.max_result())),
+        );
     }
 
     if let Some(result) = &subagent.result {
@@ -866,6 +873,17 @@ pub async fn begins(run: &Run) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Write down which model does a subagent's work, also when the backup takes over.
+pub async fn works_with(run: &Run, model: Option<String>) -> laravel::Result<()> {
+    Subagent::query()
+        .filter(Subagent::id.is_in(run.subagent_id))
+        .update()
+        .model_name(model)
+        .await?;
+
+    Ok(())
+}
+
 async fn pace(subagent: &Subagent) -> laravel::Result<Pace> {
     let runs = Run::query().filter(Run::subagent_id.eq(subagent.id)).get().await?;
 
@@ -891,6 +909,9 @@ pub struct Shown {
     run_id: Option<u64>,
     call_id: String,
     name: String,
+    kind: SubagentKind,
+    /// The model that did it, if it was made for a certain kind of work.
+    model: Option<String>,
     task: String,
     state: State,
     result: Option<String>,
@@ -924,6 +945,11 @@ impl Shown {
             run_id: subagent.run_id,
             call_id: subagent.call_id,
             name: subagent.name,
+            kind: subagent.kind,
+            // What someone picked is theirs to know...
+            model: subagent
+                .model_name
+                .filter(|_| is_own && subagent.kind != SubagentKind::General),
             task: subagent.task,
             state,
             result: subagent.result,

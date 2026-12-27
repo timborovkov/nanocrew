@@ -6,12 +6,15 @@ Each release has a heading with its version, and what's below it goes into the r
 
 New:
 
+- **Models for coding, writing and reviews.** Pick one for each in Settings, under Models, and your nanos hand it that work. The one for reviews also checks whether a nano is done with what it keeps at. The chat shows which model did what. Until you pick one, nothing changes.
+- **Artifacts from files.** A nano can make an artifact of a file on its computer as it is, up to 200 KB, instead of writing all of it out again.
 - **See pull requests in the chat.** When a coding agent or a nano opens one, it gets a card in the chat that says how it stands: draft, checks, review, merged. Look at the changed lines beside the chat, or go to GitHub from there. Coding agents now push their work and open a pull request by themselves, unless you say not to.
 - **Correct a mail before it goes out.** When a nano wants to answer someone's mail, press **Edit** on the card, change the text and send it. What you leave there is what goes out, and your nano is told.
 - **Give a nano to someone else.** Save it as a file from the menu in its profile, with the skills, routines and memories you tick, and they can import it into their own Nanocrew. Keys and connections never go in.
 - **Have memories tidied at night.** Turn it on in Settings, under Shared memory, and a model merges what your nanos remember twice, updates what changed and forgets what's over. What you wrote yourself stays as it is. Each nano's memory shows what changed and why, and you can undo it for seven days.
 - **Answer with a click.** When a nano needs you to choose, it can ask with two to four options, in its own chat or in a group. Click one or write your own answer. In Telegram and other chat apps, the options come as a list.
 - **Let it pay, one yes at a time.** Save a payment card in your keychain, and a nano can pay at some shops with its browser. You say yes to every payment and it never sees the number. Where that doesn't work, you pay in its browser yourself.
+- **Let it work on your own computer.** Connect your Mac or Linux computer in Settings, under My computers, and the nanos you pick can run commands there. You see each command and say yes first, unless you turn that off. The program connects out only, and one command there stops everything.
 
 Changed:
 

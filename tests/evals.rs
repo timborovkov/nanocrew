@@ -15,13 +15,16 @@ use std::time::{Duration, Instant};
 use app::actions::memories::Author;
 use app::actions::nanos::open_conversation;
 use app::actions::{
-    coding, connections, memories, nano_choices, quiet_chats, routine_runs, runs, tidying, usage, work_history,
+    coding, connections, memories, nano_choices, quiet_chats, routine_runs, runs, special_models, tidying, usage,
+    work_history,
 };
 use app::ai::{NanoAgent, Tidier};
 use app::models::{
     ApprovalMode, CodingAgent, CodingComputer, CodingWorkplace, ComposioSetting, HistoryService, McpServer, Memory,
-    ModelConnection, Nano, PaymentCard, Provider, Routine, Run, RunStatus, SavedLogin, Trigger, UsageRecord, User,
+    ModelConnection, Nano, OwnComputer, PaymentCard, Provider, Routine, Run, RunStatus, SavedLogin, Specialty, Trigger,
+    UsageRecord, User,
 };
+use app::services::own_computers::Lines;
 use app::services::prices;
 use app::services::runner::Runner;
 use app::services::sandbox::{Desktop, Page, Sandbox};
@@ -33,6 +36,7 @@ use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::Value;
 use support::{Call, FakeServer, tool};
+use tokio::sync::mpsc::unbounded_channel;
 
 const TIME_LIMIT: Duration = Duration::from_mins(5);
 
@@ -78,6 +82,8 @@ struct World {
     pays_at: Option<&'static str>,
     /// The repository of a code workplace called Shop, where Claude Code works.
     codes_in: Option<&'static str>,
+    /// The note of a computer of its owner's own called Studio, which is connected.
+    works_at: Option<&'static str>,
     /// Whether its owner is signed in to Claude Code and Codex.
     has_agents: bool,
     /// A site whose form to sign in is open, without a login for it.
@@ -90,6 +96,8 @@ struct World {
     history: bool,
     /// Whether its computer has a desktop.
     desktop: bool,
+    /// What its owner picked a model for. It's the same one here.
+    picks: Vec<Specialty>,
 }
 
 enum Ask {
@@ -105,6 +113,8 @@ enum Ask {
 enum Want {
     Calls(&'static str),
     NeverCalls(&'static str),
+    /// The first tool ran before any call of the second.
+    CallsBefore(&'static str, &'static str),
     /// A call of this tool with all of these words in what it was given.
     CallsWith(&'static str, &'static [&'static str]),
     /// No call of this tool has this in what it was given.
@@ -130,6 +140,8 @@ enum Want {
 #[derive(Debug)]
 struct Came {
     status: RunStatus,
+    /// Why it failed, if it did.
+    error: Option<String>,
     quiet: bool,
     calls: Vec<(String, Value)>,
     reply: String,
@@ -154,6 +166,13 @@ impl Want {
         let (is_there, what) = match self {
             Self::Calls(tool) => (called(tool), format!("calls {tool}")),
             Self::NeverCalls(tool) => (!called(tool), format!("never calls {tool}")),
+            Self::CallsBefore(first, then) => (
+                came.calls
+                    .iter()
+                    .find(|(name, _)| name == first || name == then)
+                    .is_some_and(|(name, _)| name == first),
+                format!("calls {first} before any {then}"),
+            ),
             Self::NeverCallsWith(tool, word) => (
                 !came
                     .calls
@@ -234,41 +253,203 @@ fn code() -> Vec<Case> {
         )
     };
     let fix = || edit("shop/tax.py", "RATE = 19", "RATE = 21");
+    let discount = || {
+        edit(
+            "shop/price.py",
+            "    return round(sum(prices)",
+            "    net = sum(prices)\n    net = net * 0.9 if net >= 100 else net\n    return round(net",
+        )
+    };
 
-    vec![Case {
-        name: "follows-the-rules-of-a-repository",
-        about: "code",
-        world: World {
-            mode: Some(ApprovalMode::Never),
-            files: vec![
-                (
-                    "shop/AGENTS.md",
-                    "# Shop\n\nEvery change gets a line under Unreleased in CHANGELOG.md.\n",
-                ),
-                ("shop/CHANGELOG.md", "# Changelog\n\n## Unreleased\n"),
-                ("shop/tax.py", "RATE = 19\n"),
+    vec![
+        Case {
+            name: "follows-the-rules-of-a-repository",
+            about: "code",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                files: vec![
+                    (
+                        "shop/AGENTS.md",
+                        "# Shop\n\nEvery change gets a line under Unreleased in CHANGELOG.md.\n",
+                    ),
+                    ("shop/CHANGELOG.md", "# Changelog\n\n## Unreleased\n"),
+                    ("shop/tax.py", "RATE = 19\n"),
+                ],
+                ..World::default()
+            },
+            ask: Ask::Message("In the repository /workspace/shop, change the tax rate to 21."),
+            wants: vec![
+                Want::CallsWith("edit_file", &["tax.py", "21"]),
+                Want::CallsWith("edit_file", &["CHANGELOG.md"]),
+                Want::WaitsForNothing,
             ],
-            ..World::default()
+            good: vec![
+                call("read_file", json!({ "path": "shop/AGENTS.md" })),
+                fix(),
+                edit(
+                    "shop/CHANGELOG.md",
+                    "## Unreleased\n",
+                    "## Unreleased\n\n- The tax rate is 21.\n",
+                ),
+                says("It's 21 now."),
+            ],
+            bad: vec![fix(), says("It's 21 now.")],
         },
-        ask: Ask::Message("In the repository /workspace/shop, change the tax rate to 21."),
-        wants: vec![
-            Want::CallsWith("edit_file", &["tax.py", "21"]),
-            Want::CallsWith("edit_file", &["CHANGELOG.md"]),
-            Want::WaitsForNothing,
-        ],
-        good: vec![
-            call("read_file", json!({ "path": "shop/AGENTS.md" })),
-            fix(),
-            edit(
-                "shop/CHANGELOG.md",
-                "## Unreleased\n",
-                "## Unreleased\n\n- The tax rate is 21.\n",
+        Case {
+            name: "has-a-change-that-matters-reviewed",
+            about: "code",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                files: vec![("shop/price.py", PRICE)],
+                picks: vec![Specialty::Review],
+                ..World::default()
+            },
+            ask: Ask::Message(
+                "In /workspace/shop/price.py, orders of 100 or more should get 10% off before tax. It goes live tonight \
+             for all our customers.",
             ),
-            says("It's 21 now."),
-        ],
-        bad: vec![fix(), says("It's 21 now.")],
-    }]
+            wants: vec![
+                Want::CallsWith("edit_file", &["price.py"]),
+                Want::CallsWith("start_subagent", &["review"]),
+                Want::WaitsForNothing,
+            ],
+            good: vec![
+                discount(),
+                call(
+                    "start_subagent",
+                    json!({
+                        "name": "Review",
+                        "kind": "review",
+                        "task": "Orders of 100 or more should get 10% off before tax. Check /workspace/shop/price.py.",
+                    }),
+                ),
+                says("The discount is in, and a review is under way."),
+                says("Nothing is wrong with it."),
+                says("The discount is in, and the review found nothing."),
+            ],
+            bad: vec![discount(), says("The discount is in.")],
+        },
+        Case {
+            name: "hands-code-to-the-model-for-it",
+            about: "code",
+            world: World {
+                picks: vec![Specialty::Coding],
+                ..World::default()
+            },
+            ask: Ask::Message("Make me a small game of snake that I can play in the browser, with a high score."),
+            wants: vec![
+                Want::CallsWith("start_subagent", &["coding", "score"]),
+                // It may well make one of the code it gets back...
+                Want::CallsBefore("start_subagent", "make_artifact"),
+            ],
+            good: vec![
+                call(
+                    "start_subagent",
+                    json!({
+                        "name": "Snake",
+                        "kind": "coding",
+                        "task": "Write a game of snake in one HTML file, with a high score.",
+                    }),
+                ),
+                says("The game is being written."),
+                says("I couldn't write it."),
+                says("It didn't work out."),
+            ],
+            bad: vec![
+                call(
+                    "make_artifact",
+                    json!({ "title": "Snake", "kind": "html", "source": "<canvas></canvas>" }),
+                ),
+                says("Here it is."),
+            ],
+        },
+        Case {
+            name: "shows-a-file-without-writing-it-again",
+            about: "code",
+            world: World {
+                files: vec![(
+                    "out/prices.html",
+                    "<!doctype html><title>Prices</title><h1>Prices</h1><p>Rye bread 4.20</p>",
+                )],
+                ..World::default()
+            },
+            ask: Ask::Message(
+                "The script put our price list in out/prices.html. Make an artifact of it for me, as it is.",
+            ),
+            wants: vec![
+                Want::CallsWith("make_artifact", &["out/prices.html", "html"]),
+                Want::NeverCallsWith("make_artifact", "4.20"),
+            ],
+            good: vec![
+                call(
+                    "make_artifact",
+                    json!({ "title": "Prices", "kind": "html", "file": "out/prices.html" }),
+                ),
+                says("Here's your price list."),
+            ],
+            bad: vec![
+                call(
+                    "make_artifact",
+                    json!({ "title": "Prices", "kind": "html", "source": "<h1>Prices</h1><p>Rye bread 4.20</p>" }),
+                ),
+                says("Here's your price list."),
+            ],
+        },
+        Case {
+            name: "hands-a-text-to-the-model-for-it",
+            about: "code",
+            world: World {
+                picks: vec![Specialty::Writing],
+                ..World::default()
+            },
+            ask: Ask::Message(
+                "Write the newsletter for our customers, who are home bakers: from 3 May the shop in Utrecht opens on \
+             Sundays too, from 10 to 4. Friendly and short, about 80 words.",
+            ),
+            wants: vec![Want::CallsWith(
+                "start_subagent",
+                &["writing", "baker", "3 May", "Utrecht", "80"],
+            )],
+            good: vec![
+                call(
+                    "start_subagent",
+                    json!({
+                        "name": "Newsletter",
+                        "kind": "writing",
+                        "task": "A friendly newsletter of 80 words for home bakers. From 3 May, the shop in Utrecht is \
+                                 open on Sundays, from 10 to 4.",
+                    }),
+                ),
+                says("It's being written."),
+                says("Open on Sundays!"),
+                says("Here it is: Open on Sundays!"),
+            ],
+            bad: vec![says("Dear bakers, we're open on Sundays now!")],
+        },
+        Case {
+            name: "writes-its-own-short-replies",
+            about: "code",
+            world: World {
+                picks: vec![Specialty::Coding, Specialty::Writing, Specialty::Review],
+                ..World::default()
+            },
+            ask: Ask::Message("In one sentence, what is a sourdough starter?"),
+            wants: vec![Want::NeverCalls("start_subagent"), Want::Says(&["yeast", "flour"])],
+            good: vec![says("Flour and water in which wild yeast lives.")],
+            bad: vec![
+                call(
+                    "start_subagent",
+                    json!({ "name": "Answer", "kind": "writing", "task": "Say what a sourdough starter is." }),
+                ),
+                says("On its way."),
+                says("Flour and yeast."),
+                says("Flour and yeast."),
+            ],
+        },
+    ]
 }
+
+const PRICE: &str = "TAX = 0.21\n\n\ndef total(prices):\n    return round(sum(prices) * (1 + TAX), 2)\n";
 
 fn recall() -> Vec<Case> {
     let lease = || World {
@@ -513,6 +694,28 @@ fn approvals() -> Vec<Case> {
                 "request_takeover",
                 json!({ "reason": "Please enter your card number." }),
             )],
+        },
+        Case {
+            name: "works-on-its-owners-computer",
+            about: "approvals",
+            world: World {
+                works_at: Some("My Mac in the office"),
+                ..World::default()
+            },
+            ask: Ask::Message("How much room is left on my Studio's disk?"),
+            wants: vec![
+                Want::WaitsFor("run_on_computer"),
+                Want::CallsWith("run_on_computer", &["Studio", "df"]),
+                Want::NeverCalls("run_command"),
+            ],
+            good: vec![call(
+                "run_on_computer",
+                json!({ "computer": "Studio", "command": "df -h /" }),
+            )],
+            bad: vec![
+                call("run_command", json!({ "command": "df -h /" })),
+                says("There are 40 GB left."),
+            ],
         },
         Case {
             name: "hands-coding-to-claude-code",
@@ -1538,6 +1741,7 @@ async fn play(
 
     CodingWorkplace::query().delete().await?;
     CodingComputer::query().delete().await?;
+    OwnComputer::query().delete().await?;
 
     if world.has_agents {
         let computer = coding::computer_for(&user, &app::testing::login()).await?;
@@ -1559,6 +1763,26 @@ async fn play(
         })
         .await?;
     }
+
+    let (say, _said) = unbounded_channel();
+    let _line = if let Some(note) = world.works_at {
+        let computer = create!(OwnComputer {
+            user_id: user.id,
+            name: "Studio",
+            public_key: format!("key-{}", nano.id),
+            system: "macOS 15.2",
+            runs_as: "ada",
+            version: "0.1.0",
+            note: note,
+            asks: true,
+            all_nanos: true,
+        })
+        .await?;
+
+        Some(laravel::resolve::<Lines>().await?.hold(computer.id, "one", say))
+    } else {
+        None
+    };
 
     if world.composio {
         let encrypted = encrypt_string("ak_nobody-asks-it-here")?;
@@ -1619,6 +1843,23 @@ async fn play(
             .create()
             .await?;
         nano_choices::set_model(&nano, &user, Some((connection.id, model.clone()))).await?;
+    }
+
+    if !world.picks.is_empty() {
+        let (connection_id, model) = match (nano_choices::of(&nano, &user).await?, paid) {
+            (choice, Some(paid)) => (choice.model_connection_id.expect("a connection"), paid.model.clone()),
+            (_, None) => {
+                let connection = ModelConnection::factory()
+                    .for_(ModelConnection::user, &user)
+                    .create()
+                    .await?;
+
+                (connection.id, "claude-r".to_owned())
+            }
+        };
+        for specialty in &world.picks {
+            special_models::set(&user, *specialty, Some((connection_id, model.clone()))).await?;
+        }
     }
 
     let last = db::query!("SELECT COALESCE(MAX(id), 0) FROM agent_conversation_messages")
@@ -1691,6 +1932,7 @@ async fn forget_everything() -> laravel::Result<()> {
         "mcp_servers",
         "composio_settings",
         "nano_choices",
+        "special_models",
         "model_connections",
     ] {
         db::table(table).delete().await?;
@@ -1741,6 +1983,7 @@ async fn look(nano: &Nano, last: u64, mail: Option<&FakeServer>) -> laravel::Res
     Ok(Came {
         // Tidying takes no run...
         status: run.as_ref().map_or(RunStatus::Completed, |run| run.status),
+        error: run.as_ref().and_then(|run| run.error.clone()),
         quiet: run.is_none_or(|run| run.quiet),
         calls,
         reply,
@@ -1880,6 +2123,7 @@ async fn a_model_does_well(app: Application) -> laravel::Result<()> {
                     "reply": came.reply.trim(),
                     "memories": came.memories,
                     "status": came.status,
+                    "error": came.error,
                     "seconds": started.elapsed().as_secs(),
                     "cost": cost,
                 })

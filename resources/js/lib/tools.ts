@@ -79,6 +79,9 @@ const FOR_OTHERS: Record<string, string> = {
     stop_subagent: 'Stop a subagent',
     split_off: 'Split off work',
     finish_goal: 'Have its work checked',
+    run_on_computer: 'Run a command on another computer',
+    check_on_computer: 'Check on a command on another computer',
+    stop_on_computer: 'Stop a command on another computer',
 };
 
 const EMAILS = { send: 'Send an email', draft: 'Save a draft of an email' };
@@ -195,6 +198,24 @@ export function describeTool(
                     ? `Go on once it’s over: ${text('wake_me')}`
                     : 'Check on a running command',
                 ...ofCommand(result, plain),
+            };
+        case 'run_on_computer':
+            return {
+                title: text('command') || use.tool,
+                command: true,
+                input: `On ${text('computer')}, in ${text('folder') || 'your home folder'}`,
+                ...ofOwnCommand(result, plain),
+            };
+        case 'check_on_computer':
+            return {
+                title: `Check on a command on ${text('computer')}`,
+                ...ofOwnCommand(result, plain),
+            };
+        case 'stop_on_computer':
+            return {
+                title: `Stop a command on ${text('computer')}`,
+                ...ofOwnCommand(result, plain),
+                exitCode: undefined,
             };
         case 'read_result':
             return {
@@ -1069,6 +1090,9 @@ const HELD_BACK = [
     'This is Nanocrew itself,',
     'This tool works differently now,',
     'Your owner was asked to use your browser,',
+    'Your owner lets you use no computer ',
+    'Your owner stopped everything on that computer,',
+    'That computer changed or is gone ',
 ];
 
 /** What a command came to, or how far it is. */
@@ -1080,6 +1104,13 @@ function ofCommand(result: Record<string, unknown>, plain: string) {
         exitCode: goesOn ? undefined : (result.exit_code as number | null | undefined),
         goesOn,
     };
+}
+
+/** One on its owner's computer, which can end in more ways. */
+function ofOwnCommand(result: Record<string, unknown>, plain: string) {
+    const seen = ofCommand(result, plain);
+
+    return { ...seen, output: [seen.output, asText(result.note)].filter(Boolean).join('\n\n') };
 }
 
 /** A recording that starts or ends. The video comes with the end. */
@@ -1180,8 +1211,8 @@ function madeOf(kind: string): string {
 }
 
 /** All that a call writes into an artifact, for whoever decides about it. */
-function sourceChange({ language, source, edits }: Record<string, unknown>): string {
-    const written = Object.entries({ language, source }).filter(([, value]) => asText(value));
+function sourceChange({ language, source, file, edits }: Record<string, unknown>): string {
+    const written = Object.entries({ language, source, file }).filter(([, value]) => asText(value));
     const changes = (Array.isArray(edits) ? edits : [])
         .map(asRecord)
         .map(({ find, replace }) =>

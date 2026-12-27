@@ -12,10 +12,11 @@ use app::actions::{
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
     ApprovalMode, ApprovalRule, CallSetting, ChatId, CodingWorkplace, Effect, FromOthers, HistoryService, MailInbox,
-    McpServer, McpTool, MeetingService, MeetingSetting, Memory, ModelConnection, Nano, PageKind, PaymentCard, Person,
-    Provider, Routine, RuleKind, Run, RunStatus, SavedLogin, Trigger, User, When, WorkHistory,
+    McpServer, McpTool, MeetingService, MeetingSetting, Memory, ModelConnection, Nano, OwnComputer, PageKind,
+    PaymentCard, Person, Provider, Routine, RuleKind, Run, RunStatus, SavedLogin, Trigger, User, When, WorkHistory,
 };
 use app::services::approvals::{Declared, Reach, tools};
+use app::services::own_computers::Lines;
 use app::services::sandbox::{Browser, Desktop, Sandbox};
 use app::testing::{hand_off, owner, settle, space_of};
 use laravel::ai::{self, Agent, Reply};
@@ -26,6 +27,7 @@ use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::mpsc::unbounded_channel;
 
 #[path = "../database/migrations/2026_12_24_110000_add_approval_modes.rs"]
 mod add_approval_modes;
@@ -1566,6 +1568,8 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "list_code_workplaces" | "find_repositories" => json!({}),
             "add_code_workplace" => json!({ "name": "Tea", "coding_agent": "codex", "repository": "ada/tea" }),
             "change_code_workplace" | "delete_code_workplace" => json!({ "workplace": "Tea" }),
+            "run_on_computer" => json!({ "computer": "Tea", "command": "ls" }),
+            "check_on_computer" | "stop_on_computer" => json!({ "computer": "Tea", "running": "1" }),
             other => panic!("say what to call {other} with, so it's checked here too"),
         };
         let sandbox = app.swap(Sandbox::fake_that_never_finishes());
@@ -1640,6 +1644,26 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             .await?;
         }
 
+        // It's only asked about while it's connected...
+        let (say, _said) = unbounded_channel();
+        let _line = if tool.ends_with("_on_computer") {
+            let computer = create!(OwnComputer {
+                user_id: user.id,
+                name: "Tea",
+                public_key: tool,
+                system: "Linux",
+                runs_as: "ada",
+                version: "0.1.0",
+                asks: false,
+                all_nanos: true,
+            })
+            .await?;
+
+            Some(laravel::resolve::<Lines>().await?.hold(computer.id, "one", say))
+        } else {
+            None
+        };
+
         if tool == "place_call" {
             create!(CallSetting {
                 account: format!("AC{}", "0".repeat(32)),
@@ -1700,6 +1724,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
                 | "add_code_workplace"
                 | "change_code_workplace"
                 | "delete_code_workplace"
+                | "run_on_computer"
         ) {
             ai::fake()
                 .script::<NanoAgent>([step])

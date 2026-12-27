@@ -17,15 +17,17 @@ use crate::actions::skills::{self, Contents, read_name};
 use crate::actions::transcripts::{self, Transcript};
 use crate::actions::waiting::{self, Elsewhere, Moved};
 use crate::actions::{
-    coding_sessions, connections, delegation, edited_calls, keychain, list_changes, managing, nano_choices, pages,
-    payments, people, questions, spaces, tailnets, unread_tools, uploads, web_pages, web_search, workplaces,
+    coding_sessions, connections, delegation, edited_calls, keychain, list_changes, managing, nano_choices,
+    own_commands, pages, payments, people, questions, spaces, tailnets, unread_tools, uploads, web_pages, web_search,
+    workplaces,
 };
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, Checked, OwnerWords};
 use crate::ai::{ChosenModel, Remedy, RunFailure};
 use crate::models::{
-    ApprovalMode, ApprovalRule, AskedWorkplace, ChatId, Effect, Entry, Finding, ListChange, McpTool, Memory, Nano,
-    NanoChange, Person, Review, Reviewed, RuleKind, Run, SavedLogin, SkillBefore, ToolRule, Trigger, User, YesToList,
+    ApprovalMode, ApprovalRule, AskedComputer, AskedWorkplace, ChatId, Effect, Entry, Finding, ListChange, McpTool,
+    Memory, Nano, NanoChange, Person, Review, Reviewed, RuleKind, Run, SavedLogin, SkillBefore, ToolRule, Trigger,
+    User, YesToList,
 };
 use crate::services::approvals::{
     Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, UsableLogin, Verdict, Versions, is_connected,
@@ -54,6 +56,8 @@ pub struct Gate {
     changes: Arc<Mutex<HashMap<String, NanoChange>>>,
     /// The calls in which its owner changed something before they said yes.
     edited: Arc<Mutex<HashSet<String>>>,
+    /// The computer of its owner's own that such a call was for, as whoever said yes saw it.
+    computers: Arc<Mutex<HashMap<String, AskedComputer>>>,
     /// The payment its owner said yes to.
     agreed: Arc<Mutex<HashMap<String, Agreed>>>,
     /// The connected tools the model was told about when the run started.
@@ -98,6 +102,7 @@ impl Gate {
             fields: Arc::default(),
             changes: Arc::default(),
             edited: Arc::default(),
+            computers: Arc::default(),
             agreed: Arc::default(),
             visited: Arc::default(),
             told: Arc::default(),
@@ -142,6 +147,7 @@ impl Gate {
         self.fields.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.changes.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.edited.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        self.computers.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.agreed.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.refresh(nano).await?;
 
@@ -267,6 +273,13 @@ impl Gate {
         changes.remove(call)
     }
 
+    /// The computer that a command is for, as it was on the card or as the checking model saw it.
+    pub fn computer_shown(&self, call: &str) -> Option<AskedComputer> {
+        let mut computers = self.computers.lock().unwrap_or_else(PoisonError::into_inner);
+
+        computers.remove(call)
+    }
+
     /// Whether its owner changed a call on the card, so it isn't what the nano wrote any more.
     pub fn was_edited(&self, call: &str) -> bool {
         let mut edited = self.edited.lock().unwrap_or_else(PoisonError::into_inner);
@@ -274,7 +287,14 @@ impl Gate {
         edited.remove(call)
     }
 
-    fn said_yes(&self, call: &str, finding: &Finding, list: Option<&ListChange>, nano: Option<&NanoChange>) {
+    fn said_yes(
+        &self,
+        call: &str,
+        finding: &Finding,
+        list: Option<&ListChange>,
+        nano: Option<&NanoChange>,
+        computer: Option<&AskedComputer>,
+    ) {
         let yes = match finding {
             Finding::Asked(_) => Yes::Owner,
             Finding::Passed => Yes::Model,
@@ -299,6 +319,13 @@ impl Gate {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(call.to_owned(), nano.clone());
+        }
+
+        if let Some(computer) = computer {
+            self.computers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(call.to_owned(), computer.clone());
         }
     }
 
@@ -512,6 +539,10 @@ async fn standing(nano: &Nano, person: Person, run_id: Option<u64>) -> laravel::
             .into_iter()
             .map(|workplace| (workplace.name, workplace.asks))
             .collect(),
+        computers: match &run {
+            Some(run) => own_commands::whether_asked(&nano, run).await?,
+            None => HashMap::new(),
+        },
         payments,
     })
 }
@@ -807,6 +838,16 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
             }
             why_not => (None, why_not),
         };
+        let is_elsewhere = on_own_computer(&call.tool) && matches!(verdict, Verdict::Ask | Verdict::Review);
+        let computer = if is_elsewhere {
+            own_commands::shown_on_card(nano, gate.person(), &call.arguments).await?
+        } else {
+            None
+        };
+        let why_not = match why_not {
+            None if is_elsewhere => own_commands::why_not(nano, gate.person(), &call.arguments).await?,
+            why_not => why_not,
+        };
         let for_owner = other.as_ref().and_then(|change| change.for_owner.clone());
         let finding = match verdict {
             Verdict::Allow => Finding::Allowed,
@@ -834,6 +875,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
                     connected: standing.connected.get(&call.tool),
                     changed: standing.changed,
                     on_tailnet,
+                    computer: computer.as_ref(),
                 };
 
                 check(run, nano, &action, &elsewhere).await?
@@ -852,6 +894,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
             list,
             nano: other,
             workplace: None,
+            computer,
             edited: BTreeMap::new(),
             payment,
         });
@@ -883,7 +926,13 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
     Ok(Settled::Resume(reviewed.into_iter().fold(
         Decisions::new(),
         |decisions, item| {
-            gate.said_yes(&item.call, &item.finding, item.list.as_ref(), item.nano.as_ref());
+            gate.said_yes(
+                &item.call,
+                &item.finding,
+                item.list.as_ref(),
+                item.nano.as_ref(),
+                item.computer.as_ref(),
+            );
             let decision = match item.finding {
                 Finding::Allowed | Finding::Passed => Decision::approve(),
                 Finding::Refused(reason) => Decision::reject(reason),
@@ -1250,6 +1299,7 @@ pub async fn resolve(
     };
 
     let workplaces = workplaces_of(nano, gate.person(), pending).await?;
+    let computers = computers_of(nano, gate.person(), pending).await?;
     let payment = agreed_payment(nano, approved, reviewed, pending, gate).await?;
 
     Ok(pending.iter().fold(Decisions::new(), |decisions, call| {
@@ -1269,6 +1319,15 @@ pub async fn resolve(
             {
                 Decision::reject(ANOTHER_WORKPLACE)
             }
+            Decision::Approve
+                if on_own_computer(&call.tool) && {
+                    let item = reviewed.and_then(|reviewed| reviewed.iter().find(|item| item.call == call.id));
+
+                    !is_same_computer(&computers, item, call)
+                } =>
+            {
+                Decision::reject(own_commands::ANOTHER_COMPUTER)
+            }
             Decision::Approve if Declared::pays(&call.tool) && payment.is_err() => {
                 Decision::reject(payment.as_ref().err().copied().unwrap_or(payments::CHANGED))
             }
@@ -1285,6 +1344,7 @@ pub async fn resolve(
                     &finding,
                     item.and_then(|item| item.list.as_ref()),
                     item.and_then(|item| item.nano.as_ref()),
+                    item.and_then(|item| item.computer.as_ref()),
                 );
 
                 match item.and_then(edited_calls::arguments) {
@@ -1364,6 +1424,34 @@ async fn workplaces_of(
 /// Whether a card still says where a coding agent would work.
 fn is_same_workplace(now: &HashMap<String, AskedWorkplace>, shown: Option<&Reviewed>, call: &PendingApproval) -> bool {
     let shown = shown.and_then(|shown| shown.workplace.as_ref());
+
+    shown.is_some_and(|shown| now.get(&call.id) == Some(shown))
+}
+
+fn on_own_computer(tool: &str) -> bool {
+    matches!(Declared::of(tool).reach, Reach::OnOwnComputer(_))
+}
+
+/// The computer of its owner's own that each call is for now, by the call.
+async fn computers_of(
+    nano: &Nano,
+    person: Person,
+    pending: &[PendingApproval],
+) -> laravel::Result<HashMap<String, AskedComputer>> {
+    let mut computers = HashMap::new();
+
+    for call in pending.iter().filter(|call| on_own_computer(&call.tool)) {
+        if let Some(computer) = own_commands::shown_on_card(nano, person, &call.arguments).await? {
+            computers.insert(call.id.clone(), computer);
+        }
+    }
+
+    Ok(computers)
+}
+
+/// Whether the computer a card named is still the one with that name.
+fn is_same_computer(now: &HashMap<String, AskedComputer>, shown: Option<&Reviewed>, call: &PendingApproval) -> bool {
+    let shown = shown.and_then(|shown| shown.computer.as_ref());
 
     shown.is_some_and(|shown| now.get(&call.id) == Some(shown))
 }
@@ -1474,6 +1562,8 @@ pub struct Question {
     pub login: Option<AskedLogin>,
     /// Where it has a coding agent work.
     pub workplace: Option<AskedWorkplace>,
+    /// The computer of its owner's own that it would run a command on.
+    pub computer: Option<AskedComputer>,
     /// What it would pay.
     pub payment: Option<payments::Asked>,
     /// Whether nothing lets this go without asking, for a reason that isn't about the tool.
@@ -1576,6 +1666,7 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
         })
     };
     let workplaces = workplaces_of(nano, run.into(), &pending).await?;
+    let computers = computers_of(nano, run.into(), &pending).await?;
     let changed = |call: &PendingApproval| {
         let changes = matches!(call.tool.as_str(), "change_page" | "change_artifact");
 
@@ -1640,13 +1731,15 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
                 outdated: is_connected(&call.tool) && now.is_none()
                     || call.tool == "sign_in" && login.is_none()
                     || Declared::pays(&call.tool) && payment.as_ref().is_none_or(|payment| payment.is_outdated)
-                    || codes(&call.tool) && !is_same_workplace(&workplaces, item, &call),
+                    || codes(&call.tool) && !is_same_workplace(&workplaces, item, &call)
+                    || on_own_computer(&call.tool) && !is_same_computer(&computers, item, &call),
                 other_logins: match &login {
                     Some(login) if call.tool == "request_login" => others_at(&login.site),
                     _ => Vec::new(),
                 },
                 login,
                 workplace,
+                computer: item.and_then(|item| item.computer.clone()),
                 payment,
                 always_asks,
                 lent: lent.is_some(),
@@ -1905,6 +1998,7 @@ mod tests {
             list: None,
             nano: None,
             workplace: None,
+            computer: None,
             edited: BTreeMap::new(),
             payment: None,
         }];
@@ -1927,6 +2021,7 @@ mod tests {
                 offline: false,
                 logins: HashMap::new(),
                 workplaces: HashMap::new(),
+                computers: HashMap::new(),
                 payments: crate::services::approvals::Payments::default(),
             };
             let decision = answer(&standing, true, Some(&reviewed), &call, true);
