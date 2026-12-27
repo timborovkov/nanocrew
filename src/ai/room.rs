@@ -1,6 +1,4 @@
 //! How much a model can read, and about how much a request is.
-//!
-//! The estimate and the ways providers say that a request is too long are adapted from Rakazo. See NOTICE.
 
 use std::sync::LazyLock;
 
@@ -65,53 +63,100 @@ impl Limits {
     }
 }
 
-/// About how many tokens a text is, for any model. It's right or a little too much for the least efficient
-/// tokenizers: about 3.3 letters each, one for each digit and for each change within a word, as in IDs, and
-/// more for other scripts.
+/// About how many tokens a text is, for any model. Each cuts a text up in its own way, so this goes by words, as
+/// they do: most short ones are one token, and longer ones a token for every four letters or so. Digits, IDs and
+/// the letters of many scripts count one by one, as some models have nothing longer for them.
+///
+/// It decides when a chat gets shorter, so it's better a little too much than too little.
 pub fn tokens(text: &str) -> usize {
-    #[derive(Clone, Copy, PartialEq)]
-    enum Kind {
-        Lower,
-        Upper,
-        Digit,
-        Other,
+    let mut whole = 0;
+    // What only makes a token together with others, in sixteenths...
+    let mut parts = 0_usize;
+
+    for run in text.split_inclusive(is_sign) {
+        let word = run.trim_end_matches(is_sign);
+
+        whole += of_word(word);
+        parts += run[word.len()..].chars().map(of_sign).sum::<usize>();
     }
 
-    // In hundredths, so it stays exact...
-    let mut total = 0;
-    let mut previous = Kind::Other;
+    whole + parts.div_ceil(16)
+}
 
-    for letter in text.chars() {
-        let kind = match letter {
-            'a'..='z' => Kind::Lower,
-            'A'..='Z' => Kind::Upper,
-            '0'..='9' => Kind::Digit,
-            _ => Kind::Other,
-        };
+fn is_sign(letter: char) -> bool {
+    // Some accents come after their letter, and don't end the word...
+    !letter.is_alphanumeric() && !matches!(letter, '\u{300}'..='\u{36f}')
+}
 
-        total += match (kind, letter) {
-            (Kind::Digit, _) => 100,
-            (Kind::Lower | Kind::Upper, _) => 30,
-            (_, '!'..='~') => 40,
-            (_, '\0'..='\u{7f}') => 30,
-            (_, '\u{80}'..='\u{58f}') => 60,
-            _ => 125 * letter.len_utf16(),
-        };
+/// In sixteenths of a token.
+fn of_sign(sign: char) -> usize {
+    match sign.len_utf8() {
+        // One mostly belongs to the word after it...
+        1 if sign == ' ' || sign == '\t' => 4,
+        // Emojis are rarely one of their own...
+        4 => 48,
+        bytes => 7 * bytes,
+    }
+}
 
-        if matches!(
-            (previous, kind),
-            (Kind::Lower, Kind::Upper)
-                | (Kind::Digit, Kind::Lower | Kind::Upper)
-                | (Kind::Lower | Kind::Upper, Kind::Digit)
-        ) {
-            total += 100;
+/// Letters and digits with nothing in between.
+fn of_word(word: &str) -> usize {
+    let digits = word.bytes().filter(u8::is_ascii_digit).count();
+
+    if digits == word.len() {
+        return digits;
+    }
+
+    // `7f3a` is part of an ID, and `sha256` a word and its number...
+    let is_id = word
+        .as_bytes()
+        .windows(2)
+        .any(|two| two[0].is_ascii_digit() && two[1].is_ascii_alphabetic());
+
+    if is_id {
+        return word.len() + 1;
+    }
+
+    let letters = word.trim_end_matches(|letter: char| letter.is_ascii_digit());
+    // `lineHeight` is two words...
+    let mut starts: Vec<_> = letters
+        .char_indices()
+        .zip(letters.chars().skip(1))
+        .filter(|((_, one), next)| one.is_lowercase() && next.is_uppercase())
+        .map(|((at, one), _)| at + one.len_utf8())
+        .collect();
+    starts.push(letters.len());
+
+    let mut from = 0;
+    let mut total = digits + usize::from(digits > 0);
+
+    for to in starts {
+        total += of_letters(&letters[from..to]);
+        from = to;
+    }
+
+    total
+}
+
+/// A word, or a part of one that starts with a capital.
+fn of_letters(letters: &str) -> usize {
+    let mut whole = 0;
+    // In sixteenths again...
+    let mut parts = 0_usize;
+
+    for letter in letters.chars() {
+        match letter {
+            '\0'..='\u{7f}' => parts += 4,
+            // With accents, Greek, Cyrillic and Armenian...
+            '\u{80}'..='\u{58f}' | '\u{1e00}'..='\u{1fff}' => parts += 9,
+            _ => {
+                whole += letter.len_utf16();
+                parts += 4 * letter.len_utf16();
+            }
         }
-
-        previous = kind;
     }
 
-    // None makes more than one of each byte...
-    total.div_ceil(100).min(text.len())
+    whole + parts.div_ceil(16)
 }
 
 pub fn of_message(message: &Message) -> usize {
@@ -261,6 +306,13 @@ mod tests {
         assert!(tokens("a8f3c2e91b") >= 9);
         assert_eq!(tokens(""), 0);
         assert!(tokens("東京都") >= 3 && tokens("東京都") <= 9);
+
+        assert_eq!(tokens("lineHeight"), 3);
+        assert_eq!(tokens("sha256"), 5);
+        assert_eq!(tokens("🎉"), 3);
+        assert_eq!(tokens(" "), 1);
+        // An accent that comes after its letter doesn't end the word...
+        assert_eq!(tokens("Vie\u{302}\u{323}t"), 3);
     }
 
     #[test]
