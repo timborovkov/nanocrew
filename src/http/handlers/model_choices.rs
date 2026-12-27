@@ -69,7 +69,7 @@ pub async fn backup(
 }
 
 /// Set the model that checks actions on Auto. The server's own goes by its name, without a
-/// connection, so it's always something the person picked.
+/// connection, because neither field means the model the nano works with.
 pub async fn approvals(
     Authenticated(mut user): Authenticated<User>,
     feed: Inject<Feed>,
