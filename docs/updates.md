@@ -64,6 +64,7 @@ These change by themselves:
 - **Looking back.** Ten minutes after a longer chat went quiet, its nano looks back at it to learn from it. That takes [a request to its model or a few](costs.md). Turn it off in Settings, under Skills.
 - **HTML that nanos make.** It can now load libraries and fonts from [a few well-known sites](security.md#html-that-nanos-make), which then see the address of whoever opens it. Turn that off in Settings, under Privacy.
 - **What nanos remember.** They now save to memory without asking, also after reading something from outside. To be asked as before, [add a rule](security.md#when-nanos-ask-you).
+- **When nanos ask.** New accounts start on Auto, where a model checks what a nano does and asks you when it isn't sure. Yours keeps the mode it has. If you're on Auto and never picked a checking model, you were asked about everything. Now [the model the nano uses](models.md#the-model-that-checks-actions) checks it. To be asked each time, choose Ask in Settings, under Approvals.
 
 ## If you built it before 0.1.0
 
