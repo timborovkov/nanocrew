@@ -22,7 +22,9 @@ struct Program {
 }
 
 const CLAUDE: Program = Program {
-    install: "npm install --global --no-fund --no-audit --loglevel=error @anthropic-ai/claude-code",
+    // Its install script fetches the program itself, and npm only runs one that's named...
+    install: "npm install --global --no-fund --no-audit --loglevel=error \
+        --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code",
     needs: "npm",
     sign_in: "claude auth login",
     is_signed_in: r#"( said=$(timeout 30 claude auth status); [ $? != 124 ] || exit 124

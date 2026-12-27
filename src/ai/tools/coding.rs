@@ -151,6 +151,7 @@ pub(crate) async fn find_repositories(
 /// Add a code workplace: a repository on GitHub that a coding agent works in when you or other nanos ask it to. Your
 /// owner sees all of it and says yes first, so don't ask them before.
 #[ai::tool(sequential)]
+#[expect(clippy::too_many_arguments, reason = "the model fills in each one")]
 pub(crate) async fn add_code_workplace(
     agent: &NanoAgent,
     call: ToolContext,
@@ -199,6 +200,7 @@ pub(crate) async fn add_code_workplace(
 /// Change a code workplace. Leave out all that stays. Your owner sees the change and says yes first, so don't ask them
 /// before.
 #[ai::tool(sequential)]
+#[expect(clippy::too_many_arguments, reason = "the model fills in each one")]
 pub(crate) async fn change_code_workplace(
     agent: &NanoAgent,
     call: ToolContext,

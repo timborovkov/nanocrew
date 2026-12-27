@@ -1148,7 +1148,11 @@ async fn another_connection_does_not_cancel_a_question(app: Application) -> lara
     connect(&app, &user, &first).await?;
     connect_as(&app, &user, &third, "Tasks").await?;
     let last = format!("notes__t{}", MAX_TOOLS - 1);
-    let fake = NanoAgent::fake().script([Reply::call(&last, json!({ "query": "milk" }))]);
+    // There are too many to send along, so it looks up the one it needs...
+    let fake = NanoAgent::fake().script([
+        Reply::call("find_tools", json!({ "query": last })),
+        Reply::call(&last, json!({ "query": "milk" })),
+    ]);
     send(&app, &user, &nano).await?;
     drop(fake);
 

@@ -210,7 +210,10 @@ pub async fn press(account: &TelegramAccount, action: &str, token: &str) -> lara
         (_, false) => (Answer::No, "Denied"),
     };
 
-    if !runs::record_answer(&nano, account.into(), card.message_id, &card.calls, answer).await? {
+    let is_answered =
+        runs::on_heap(|| runs::record_answer(&nano, account.into(), card.message_id, &card.calls, answer)).await?;
+
+    if !is_answered {
         settle(card, account.telegram_id, "No longer waiting").await?;
 
         return Ok(Pressed::Over);

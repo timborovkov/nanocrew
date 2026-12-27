@@ -5,7 +5,7 @@
 //! So a single short answer costs slightly more, and from the second step or message on it's far cheaper.
 //! See <https://platform.claude.com/docs/en/build-with-claude/prompt-caching>.
 
-use laravel::ai::{Agent, ContentPart, Message, PendingPrompt, PendingStep, ProviderOptions, ReplayBlock, Role};
+use laravel::ai::{Agent, Message, PendingPrompt, PendingStep, ProviderOptions, ReplayBlock, Role};
 use serde_json::{Value, json};
 
 /// How many earlier answers get a mark. This run looks for what the last one left at the first of
@@ -83,8 +83,9 @@ fn says_something(message: &Message) -> bool {
     message.role == Role::Assistant && !message.text().trim().is_empty()
 }
 
-/// The framework can't mark a message, but it sends blocks from the provider on as they are, before
-/// the rest. So the text becomes one of those, which leaves the request the same but for the mark.
+/// The framework can't mark a message, but it sends an answer's blocks from the provider on as they are, for as long
+/// as they say what the message does. So the mark goes on the last of its texts there, which leaves the request the
+/// same but for the mark. An answer from an older version, or one that changed, first gets such a block.
 fn mark_text(message: &mut Message, provider: &str) {
     // Blocks from another provider would've been left out...
     if message.replay_provider.as_deref().is_some_and(|from| from != provider) {
@@ -92,25 +93,26 @@ fn mark_text(message: &mut Message, provider: &str) {
     }
     message.replay_provider = None;
 
-    let mut texts = Vec::new();
-    message.content.retain(|part| match part {
-        ContentPart::Text { text } => {
-            texts.push(text.clone());
-            false
-        }
-        _ => true,
-    });
-    texts.retain(|text| !text.trim().is_empty());
+    let said = message.text();
+    let blocks = &mut message.replay_blocks;
+    let known: String = blocks
+        .iter()
+        .filter(|block| is_text(block))
+        .filter_map(|block| block.data["text"].as_str())
+        .collect();
 
-    let last = texts.len().saturating_sub(1);
-    let blocks = texts.into_iter().enumerate().map(|(index, text)| {
-        let mut block = json!({ "type": "text", "text": text });
+    if known != said {
+        // Where the framework would put it...
+        let place = blocks.iter().position(is_text).unwrap_or(blocks.len());
+        blocks.retain(|block| !is_text(block));
+        blocks.insert(place, ReplayBlock::new(json!({ "type": "text", "text": said })));
+    }
 
-        if index == last {
-            block["cache_control"] = mark();
-        }
+    if let Some(last) = blocks.iter_mut().rfind(|block| is_text(block)) {
+        last.data["cache_control"] = mark();
+    }
+}
 
-        ReplayBlock::new(block)
-    });
-    message.replay_blocks.extend(blocks);
+fn is_text(block: &ReplayBlock) -> bool {
+    block.data["type"] == "text"
 }
