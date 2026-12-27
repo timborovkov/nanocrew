@@ -1,6 +1,6 @@
 //! How much a model can read, and about how much a request is.
 //!
-//! The estimate and the ways providers say that a request is too long are adapted from Rakazo. See NOTICE.
+//! The estimate in `tokens` is adapted from Rakazo. See NOTICE.
 
 use std::sync::LazyLock;
 

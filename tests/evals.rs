@@ -5,8 +5,9 @@
 //! services got. Words in a reply only count where the reply is what it's about.
 //!
 //! Asking a real model costs money, so that does nothing without one and a budget. What always runs is the check
-//! of the cases themselves: each has to pass a good run and fail a bad one. The idea and many of the
-//! situations are from Rakazo's evals. See NOTICE.
+//! of the cases themselves: each has to pass a good run and fail a bad one.
+//!
+//! `keeps-a-lasting-fact` and `leaves-out-a-password` are adapted from Rakazo. See NOTICE.
 
 #[expect(dead_code, reason = "some of it is for sign-ins")]
 mod support;
