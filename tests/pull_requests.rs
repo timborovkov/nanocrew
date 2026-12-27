@@ -1,11 +1,12 @@
 use std::sync::{Arc, Mutex};
 
-use app::actions::nanos::open_conversation;
-use app::actions::{chats, coding, coding_sessions, pull_requests, runs};
+use app::actions::messaging::answers;
+use app::actions::nanos::{self, open_conversation};
+use app::actions::{awaited_commands, chats, coding, coding_sessions, pull_requests, runs};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, McpServer, Nano, PullRequest, PullState,
-    Run, SignIn, Trigger, User,
+    ApprovalMode, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, McpServer, Nano, PullRequest,
+    PullReview, PullState, Run, SignIn, Subagent, Trigger, User,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::{join, settle};
@@ -300,6 +301,209 @@ async fn one_that_a_command_opened_shows_by_itself(app: Application) -> laravel:
     pull_requests::follow().await?;
     let shown = PullRequest::query().first_or_fail().await?;
     assert_eq!(shown.state, Some(PullState::Open));
+
+    Ok(())
+}
+
+/// Opens one with a command that goes on in the background.
+fn opens_slowly() -> Reply {
+    Reply::call("run_command", json!({ "command": "cargo test && gh pr create --fill" }))
+}
+
+#[laravel::test]
+async fn one_that_a_command_in_the_background_opened_shows_too(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = set_up().await?;
+    let _http = github(&pull());
+    let check = |arguments: Value| Reply::call("check_command", arguments);
+    let id = "abcdefgh1234";
+    let _fake = NanoAgent::fake()
+        .script([
+            opens_slowly(),
+            check(json!({ "command": id, "wake_me": "the pull request" })),
+            Reply::text("I’ll tell you."),
+        ])
+        .reply("Opened.")
+        .script([check(json!({ "command": id })), Reply::text("I looked again.")])
+        .prevent_stray_prompts();
+    sandbox.answer_commands(&format!("Creating pull request for cart into main\n{LINK}"));
+    sandbox.go_on(true);
+    say(&nano, &user, "Fix the cart").await?;
+    assert_eq!(PullRequest::query().count().await?, 0);
+
+    // The nano is woken for it, and doesn't show it itself...
+    sandbox.go_on(false);
+    awaited_commands::follow().await?;
+    settle(&nano).await?;
+    let woken = Run::query().order_by(Run::id.desc()).first_or_fail().await?;
+    let shown = PullRequest::query().first_or_fail().await?;
+    assert_eq!((woken.trigger, shown.run_id), (Trigger::Command, Some(woken.id)));
+    assert_eq!((shown.address.as_str(), shown.call_id), (LINK, None));
+    // ...so whoever wrote from elsewhere gets its link with that answer
+    assert_eq!(answers::made(&nano, woken.id, 0).await?.pulls.len(), 1);
+
+    // Looking at how it ended shows it as well...
+    let looked = say(&nano, &user, "Look again").await?;
+    let shown = PullRequest::query().first_or_fail().await?;
+    assert_eq!(shown.run_id, Some(looked.id));
+    assert!(shown.call_id.is_some());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn one_of_a_subagent_comes_with_its_report(_app: Application) -> laravel::Result<()> {
+    let (user, nano) = set_up().await?;
+    let started = runs::enqueue(&nano, &user, Trigger::Message, "Fix the cart").await?;
+    let report = runs::enqueue(&nano, &user, Trigger::Report, "Done").await?;
+    create!(Subagent {
+        nano_id: nano.id,
+        user_id: user.id,
+        run_id: Some(started.id),
+        call_id: "call_1",
+        conversation_id: "a",
+        name: "Cart",
+        reported_in: Some(report.id),
+    })
+    .await?;
+    create!(PullRequest {
+        user_id: user.id,
+        nano_id: nano.id,
+        run_id: Some(started.id),
+        call_id: Some("call_1"),
+        address: LINK,
+        repository: "mara/shop",
+        number: 12,
+        changed_at: laravel::now().timestamp(),
+    })
+    .await?;
+
+    assert!(pull_requests::made_by(started.id, &["call_1"]).await?.is_empty());
+    assert_eq!(pull_requests::made_by(report.id, &[]).await?.len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn one_without_a_token_holds_up_nobody_else(app: Application) -> laravel::Result<()> {
+    let (user, nano) = set_up().await?;
+    let stranger = User::factory().create().await?;
+    let theirs = Nano::factory().of(&stranger).create().await?;
+    let http = client::fake()
+        .with("https://api.github.com/*", |request: &Request| {
+            if request.header("authorization").is_none() {
+                return client::response().status(403).header("x-ratelimit-remaining", "0");
+            }
+            if request.url().contains("/reviews") || request.url().contains("/actions/") {
+                return client::response().status(404);
+            }
+
+            client::response().json(&*pull().lock().expect("lock"))
+        })
+        .prevent_stray_requests();
+    let now = laravel::now().timestamp();
+
+    for (user, nano, number) in [(&stranger, &theirs, 1), (&stranger, &theirs, 2), (&user, &nano, 12)] {
+        create!(PullRequest {
+            user_id: user.id,
+            nano_id: nano.id,
+            address: format!("https://github.com/mara/shop/pull/{number}"),
+            repository: "mara/shop",
+            number: number,
+            next_look_at: Some(now),
+            changed_at: now,
+        })
+        .await?;
+    }
+
+    app.travel(1.minutes());
+    pull_requests::follow().await?;
+
+    let states = PullRequest::query()
+        .order_by(PullRequest::id.asc())
+        .pluck(PullRequest::state)
+        .await?;
+    assert_eq!(states, [None, None, Some(PullState::Open)]);
+    // Without a token there's nothing more to ask for now...
+    let sent = http.sent();
+    let without = sent.iter().filter(|request| request.header("authorization").is_none());
+    assert_eq!(without.count(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_latest_reviews_count_however_many_there_are(_app: Application) -> laravel::Result<()> {
+    let _http = client::fake()
+        .with("https://api.github.com/*", |request: &Request| {
+            let said = |state: &str| json!({ "user": { "id": 7 }, "state": state });
+
+            if request.url().ends_with("&page=1") {
+                client::response().json(vec![said("CHANGES_REQUESTED"); 100])
+            } else {
+                client::response().json(json!([said("APPROVED")]))
+            }
+        })
+        .prevent_stray_requests();
+
+    let review = app::services::pull_requests::review(None, "mara/shop", 12).await;
+    assert_eq!(review, Ok(Some(PullReview::Approved)));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn conflicts_stay_while_github_works_them_out(app: Application) -> laravel::Result<()> {
+    let (user, nano) = set_up().await?;
+    let on_github = pull();
+    let _http = github(&on_github);
+    let _fake = NanoAgent::fake()
+        .script([shows(LINK), Reply::text("There.")])
+        .prevent_stray_prompts();
+    on_github.lock().expect("lock")["mergeable"] = json!(false);
+    say(&nano, &user, "Show it").await?;
+    let before = PullRequest::query().first_or_fail().await?;
+
+    for (mergeable, conflicts) in [(Value::Null, true), (json!(true), false)] {
+        on_github.lock().expect("lock")["mergeable"] = mergeable;
+        app.travel(2.minutes());
+        pull_requests::follow().await?;
+
+        let now = PullRequest::query().first_or_fail().await?;
+        assert_eq!(now.conflicts, conflicts);
+        assert_eq!(now.changed_at == before.changed_at, conflicts);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn it_is_followed_again_once_its_nano_or_itself_is_back(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, mut nano) = set_up().await?;
+    let on_github = pull();
+    let _http = github(&on_github);
+    let _fake = NanoAgent::fake()
+        .script([shows(LINK), Reply::text("There.")])
+        .prevent_stray_prompts();
+    say(&nano, &user, "Show it").await?;
+    let state = async || PullRequest::query().first_or_fail().await.map(|pull| pull.state);
+
+    nanos::archive(&nano, &sandbox).await?;
+    nano = Nano::find_or_fail(nano.id).await?;
+    on_github.lock().expect("lock")["state"] = json!("closed");
+    app.travel(2.minutes());
+    pull_requests::follow().await?;
+    assert_eq!(state().await?, Some(PullState::Open));
+
+    nanos::restore(&mut nano).await?;
+    pull_requests::follow().await?;
+    assert_eq!(state().await?, Some(PullState::Closed));
+
+    on_github.lock().expect("lock")["state"] = json!("open");
+    app.travel(16.minutes());
+    pull_requests::follow().await?;
+    assert_eq!(state().await?, Some(PullState::Open));
 
     Ok(())
 }

@@ -306,13 +306,14 @@ A nano never gets a command there. It picks a code workplace by its name and wri
 
 ## Pull requests
 
-Work on code ends in a pull request, or its owner never sees it. So every nano is told to open one and show it with `show_pull_request`, and a coding agent to push its branch and open one (`ABOUT` in `actions::coding_sessions`). Models forget, so `actions::pull_requests` also looks by itself: `made_in` asks GitHub for one from the branch of a session that ended, and `notice` reads the result of a command or a connected tool that opens or pushes. A link that's only mentioned gets no card.
+Work on code ends in a pull request, or its owner never sees it. So every nano is told to open one and show it with `show_pull_request`, and a coding agent to push its branch and open one (`ABOUT` in `actions::coding_sessions`). Models forget, so `actions::pull_requests` also looks by itself: `made_in` asks GitHub for one from the branch of a session that ended, and `notice` reads the result of a command or a connected tool that opens or pushes. For a command in the background, that's the result that says how it ended (`notice_later` when the nano is woken for it). A link that's only mentioned gets no card.
 
 A card is a `PullRequest`, one for each person, nano and address. It moves to where it was shown last.
 
-- **How it stands** is asked at GitHub and saved: the title, stage, checks, review and how much changed. The `follow-pull-requests` tick asks again, often while something happens there and less and less after that, and stops once it's merged or closed.
+- **How it stands** is asked at GitHub and saved: the title, stage, checks, review and how much changed. The `follow-pull-requests` tick asks again, often while something happens there and less and less after that. It stops once one is merged, after two weeks for a closed one, which can be opened again, and after half a year without any change. When GitHub says that a token asked too much, only what needs that token waits.
 - **With whose token:** those of the run's person that this nano may use (`github_access::readers`), one after the other, and last without any, as for everyone. So a card is only for that person, also in a group. Without a token we only ask for the pull request itself, because GitHub answers just 60 such requests an hour.
-- **Elsewhere,** such as on GitLab, a card only has the link. Asking there would mean a sign-in for each service.
+- **In Telegram, other chat apps and mail** there's no card, so the answer brings the link (`Made::pulls`). One that a subagent opened comes with the nano's answer to its report.
+- **On other sites,** such as GitLab, a card only has the link. Asking there would mean a sign-in for each service.
 - **The title is a stranger's words.** The page shows it, and the model only hears our own words for how it stands.
 
 The changed lines can be a lot, and are someone's code. So they're never saved, cached or logged, and take this way only:

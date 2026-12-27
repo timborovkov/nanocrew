@@ -55,6 +55,13 @@ pub fn answer(answer: &Answer, chat: &str, max_chars: usize) -> String {
             .iter()
             .map(|app| format!("Connect {}:\n{}", app.name(), link(&connect_address(*app)))),
     );
+    parts.extend(
+        answer
+            .made
+            .pulls
+            .iter()
+            .map(|pull| format!("{}:\n{}", escaped(&pull.name()), link(&pull.address))),
+    );
     parts.extend(answer.error.as_deref().map(escaped));
 
     parts.retain(|part| !part.is_empty());

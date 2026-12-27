@@ -95,6 +95,12 @@ describe('changedLinesOf', () => {
         ]);
     });
 
+    test('takes Windows line endings off', () => {
+        const lines = changedLinesOf('@@ -1,2 +1,2 @@\r\n-old\r\n+a\rb\r\n same\r');
+
+        expect(lines.map(({ text }) => text)).toEqual(['old', 'a\rb', 'same']);
+    });
+
     test('has no gap before a new file', () => {
         expect(changedLinesOf('@@ -0,0 +1,2 @@\n+a\n+\n')).toEqual([
             { at: 0, kind: 'added', number: 1, text: 'a' },

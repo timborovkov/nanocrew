@@ -1,11 +1,13 @@
 //! The pull requests that nanos and coding agents open. Each has a card in the chat, which follows how it stands on
 //! GitHub. What it changes is only ever loaded for someone who looks at it, and nothing keeps that.
 
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
-use laravel::ai::{ToolOutput, ToolResult};
+use laravel::ai::{ContentPart, Message, ToolOutput, ToolResult};
+use laravel::db;
 use laravel::model::{create, update};
-use laravel::time::{SignedDuration, Timestamp};
+use laravel::time::SignedDuration;
 use regex::Regex;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -22,8 +24,14 @@ const AT_ONCE: u64 = 20;
 /// Without a token, GitHub only answers 60 questions an hour, for the whole install.
 const WITHOUT_TOKEN: SignedDuration = SignedDuration::from_mins(30);
 const AFTER_TROUBLE: SignedDuration = SignedDuration::from_mins(30);
-/// One that nothing happens to for this long is only looked at when someone opens it.
-const FOLLOWED_FOR: SignedDuration = SignedDuration::from_hours(14 * 24);
+const A_DAY: SignedDuration = SignedDuration::from_hours(24);
+/// One that nothing happens to for this long is only looked at once a day. A closed one could have been opened again
+/// by then, so nobody looks at that any more.
+const LIVELY_FOR: SignedDuration = SignedDuration::from_hours(14 * 24);
+/// After this long, one is only looked at when someone opens it.
+const FOLLOWED_FOR: SignedDuration = SignedDuration::from_hours(180 * 24);
+/// How soon someone sees that a closed one was opened again.
+const WHILE_CLOSED: SignedDuration = SignedDuration::from_mins(15);
 /// Something that names more than this only lists them.
 const MOST_AT_ONCE: usize = 2;
 const MAX_TITLE: usize = 300;
@@ -119,6 +127,50 @@ pub async fn has_any(run_id: u64) -> laravel::Result<bool> {
         .await
 }
 
+/// The ones that came of a run, for whoever hears about it elsewhere: those of its calls among these, those of a coding
+/// agent or a command that it brings, and those of the subagents it reports on.
+pub async fn made_by(run_id: u64, calls: &[&str]) -> laravel::Result<Vec<PullRequest>> {
+    let mut made = PullRequest::query()
+        .filter(PullRequest::run_id.eq(run_id))
+        .order_by(PullRequest::id.asc())
+        .get()
+        .await?;
+    // Those of a subagent are where it was started, and come with its report...
+    let started = Subagent::query()
+        .filter(Subagent::run_id.eq(run_id))
+        .pluck(Subagent::call_id)
+        .await?;
+    made.retain(|pull| {
+        pull.call_id
+            .as_deref()
+            .is_none_or(|call| calls.contains(&call) && !started.iter().any(|started| started == call))
+    });
+
+    let reported = Subagent::query()
+        .filter(Subagent::reported_in.eq(run_id))
+        .order_by(Subagent::id.asc())
+        .get()
+        .await?;
+
+    for subagent in reported {
+        let theirs = PullRequest::query()
+            .filter(PullRequest::run_id.eq(subagent.run_id))
+            .filter(PullRequest::call_id.eq(subagent.call_id))
+            .order_by(PullRequest::id.asc())
+            .get()
+            .await?;
+
+        // It may have worked before, and reported on that...
+        made.extend(
+            theirs
+                .into_iter()
+                .filter(|pull| subagent.began_at.is_none_or(|began_at| pull.changed_at >= began_at)),
+        );
+    }
+
+    Ok(made)
+}
+
 /// Give one its card, in this run. There's only one card for each, so an older one moves here.
 pub async fn show(nano: &Nano, run: &Run, call_id: Option<&str>, link: &Link) -> laravel::Result<PullRequest> {
     let (run_id, call_id) = place(run, call_id).await?;
@@ -160,7 +212,16 @@ static OPENS_ONE: LazyLock<Regex> = LazyLock::new(|| {
 /// Show what a call just opened, also when the nano forgets to. It only goes by calls that open one, because many
 /// others name some.
 pub async fn notice(nano: &Nano, run: &Run, result: &ToolResult) -> laravel::Result<()> {
-    if result.denied || result.failed || !opens_one(result) {
+    if result.denied || result.failed {
+        return Ok(());
+    }
+
+    let opens = match went_on(result) {
+        Some(command) => began_to_open(nano, command).await?,
+        None => opens_one(result),
+    };
+
+    if !opens {
         return Ok(());
     }
 
@@ -168,15 +229,75 @@ pub async fn notice(nano: &Nano, run: &Run, result: &ToolResult) -> laravel::Res
         ToolOutput::Text(text) => text.clone(),
         output => serde_json::to_string(output)?,
     };
-    let links = pull_requests::links_in(&said);
+
+    show_all(nano, run, Some(&result.id), &said).await
+}
+
+/// The same for a command in the background that nobody waited for, in the run that hears how it ended.
+pub async fn notice_later(nano: &Nano, run: &Run, command: &str, said: &str) -> laravel::Result<()> {
+    if began_to_open(nano, command).await? {
+        show_all(nano, run, None, said).await?;
+    }
+
+    Ok(())
+}
+
+async fn show_all(nano: &Nano, run: &Run, call_id: Option<&str>, said: &str) -> laravel::Result<()> {
+    let links = pull_requests::links_in(said);
 
     if links.len() <= MOST_AT_ONCE {
         for link in links {
-            show(nano, run, Some(&result.id), &link).await?;
+            show(nano, run, call_id, &link).await?;
         }
     }
 
     Ok(())
+}
+
+/// The command in the background that a call says more about.
+fn went_on(result: &ToolResult) -> Option<&str> {
+    ["check_command", "stop_command"]
+        .contains(&result.name.as_str())
+        .then(|| result.arguments["command"].as_str())
+        .flatten()
+}
+
+/// Whether a command in the background is one that opens a pull request. What it was only stands in the step that
+/// began it.
+async fn began_to_open(nano: &Nano, command: &str) -> laravel::Result<bool> {
+    #[derive(db::FromRow)]
+    struct Step {
+        payload: String,
+    }
+
+    let conversation_id = nano.conversation_id.as_str();
+    let steps: Vec<Step> = db::query!(
+        "SELECT payload FROM agent_conversation_messages
+        WHERE conversation_id = {conversation_id} AND role = 'tool' AND instr(payload, {command}) > 0
+        ORDER BY id DESC"
+    )
+    .select_as()
+    .await?;
+
+    for step in steps {
+        let step: Message = serde_json::from_str(&step.payload)?;
+        let began = step.content.iter().find_map(|part| match part {
+            ContentPart::ToolResult(result) if result.name == "run_command" && goes_on_as(result, command) => {
+                Some(opens_one(result))
+            }
+            _ => None,
+        });
+
+        if let Some(opens) = began {
+            return Ok(opens);
+        }
+    }
+
+    Ok(false)
+}
+
+fn goes_on_as(result: &ToolResult, command: &str) -> bool {
+    matches!(&result.output, ToolOutput::Json(said) if said["running"] == command)
 }
 
 fn opens_one(result: &ToolResult) -> bool {
@@ -200,7 +321,7 @@ pub async fn made_in(nano: &Nano, session: &CodingSession) -> laravel::Result<Re
     let person = Person::from(&User::find_or_fail(session.user_id).await?);
     let tokens = github_access::readers(nano, person, session.begun_by).await?;
     let branch = session.branch();
-    let found = first_that_can(&tokens, |token| {
+    let found = first_that_can(&tokens, &mut Spent::default(), |token| {
         let (repository, branch) = (session.repository.clone(), branch.clone());
 
         async move { pull_requests::from_branch(token.as_deref(), &repository, &branch).await }
@@ -210,9 +331,13 @@ pub async fn made_in(nano: &Nano, session: &CodingSession) -> laravel::Result<Re
     Ok(found.map(|(_, link)| link))
 }
 
+/// The tokens that may ask nothing more for now, where None is without one. GitHub counts for each by itself.
+type Spent = HashSet<Option<String>>;
+
 /// Ask with each token until GitHub answers, and then without one, which is enough for what's public.
 async fn first_that_can<T, Asked>(
     tokens: &[String],
+    spent: &mut Spent,
     ask: impl Fn(Option<String>) -> Asked,
 ) -> Result<(Option<String>, T), Trouble>
 where
@@ -221,10 +346,20 @@ where
     let mut trouble = None;
 
     for token in tokens.iter().cloned().map(Some).chain([None]) {
-        match ask(token.clone()).await {
-            Ok(answer) => return Ok((token, answer)),
-            // What a token says about it is worth more than that it isn't public...
-            Err(why) => trouble = trouble.or(Some(why)),
+        let why = if spent.contains(&token) {
+            Trouble::Busy
+        } else {
+            match ask(token.clone()).await {
+                Ok(answer) => return Ok((token, answer)),
+                Err(why) => why,
+            }
+        };
+
+        // What a token says about it is worth more than that it isn't public...
+        trouble = trouble.or(Some(why));
+
+        if why == Trouble::Busy {
+            spent.insert(token);
         }
     }
 
@@ -240,10 +375,12 @@ pub async fn follow() -> laravel::Result<()> {
         .get()
         .await?;
 
+    let mut spent = Spent::default();
+
     for mut pull in due {
-        match look(&mut pull).await {
+        match look_with(&mut pull, &mut spent).await {
             // The others would only wait for nothing too...
-            Ok(Err(Trouble::Unreachable | Trouble::Busy)) => break,
+            Ok(Err(Trouble::Unreachable)) => break,
             Ok(_) => {}
             // One that fails is no reason to hold up the others...
             Err(error) => laravel::report(error),
@@ -255,25 +392,25 @@ pub async fn follow() -> laravel::Result<()> {
 
 /// See how it stands now, save that, and say when to look again.
 pub async fn look(pull: &mut PullRequest) -> laravel::Result<Result<(), Trouble>> {
+    look_with(pull, &mut Spent::default()).await
+}
+
+async fn look_with(pull: &mut PullRequest, spent: &mut Spent) -> laravel::Result<Result<(), Trouble>> {
     let now = laravel::now().timestamp();
-    // One it can't be read for is given up, and never comes up first again and again...
+    // One that can't be read now waits for its next turn, and never comes up first again and again...
     update!(pull {
         next_look_at: Some(now + AFTER_TROUBLE)
     })
     .await?;
 
+    // The nano may be taken up again, and whoever left the space may come back...
     let Some(nano) = awaited_commands::whose(pull.user_id, pull.nano_id).await? else {
-        update!(pull {
-            next_look_at: None::<Timestamp>
-        })
-        .await?;
-
         return Ok(Err(Trouble::NotFound));
     };
     let person = Person::from(&User::find_or_fail(pull.user_id).await?);
     let tokens = github_access::readers(&nano, person, pull.run_id).await?;
     let number = pull.number;
-    let found = first_that_can(&tokens, |token| {
+    let found = first_that_can(&tokens, spent, |token| {
         let repository = pull.repository.clone();
 
         async move { pull_requests::read(token.as_deref(), &repository, number).await }
@@ -282,10 +419,12 @@ pub async fn look(pull: &mut PullRequest) -> laravel::Result<Result<(), Trouble>
     let (token, seen) = match found {
         Ok(found) => found,
         Err(trouble) => {
+            let unchanged = now.duration_since(pull.changed_at);
+
             // Without a token or a permission that stays as it is...
-            if now.duration_since(pull.changed_at) > FOLLOWED_FOR {
+            if unchanged > LIVELY_FOR {
                 update!(pull {
-                    next_look_at: None::<Timestamp>
+                    next_look_at: (unchanged <= FOLLOWED_FOR).then(|| now + A_DAY)
                 })
                 .await?;
             }
@@ -298,7 +437,8 @@ pub async fn look(pull: &mut PullRequest) -> laravel::Result<Result<(), Trouble>
         ..seen
     };
     let (review, checks) = more(token.as_deref(), pull, &seen).await;
-    let is_new = is_different(pull, &seen, review, checks);
+    let conflicts = !seen.state.is_over() && seen.conflicts.unwrap_or(pull.conflicts);
+    let is_new = is_different(pull, &seen, conflicts, review, checks);
     let changed_at = if is_new { now } else { pull.changed_at };
     let next = next_look(seen.state, checks, now.duration_since(changed_at), token.is_some());
 
@@ -307,7 +447,7 @@ pub async fn look(pull: &mut PullRequest) -> laravel::Result<Result<(), Trouble>
         state: Some(seen.state),
         checks: checks,
         review: review,
-        conflicts: seen.conflicts && !seen.state.is_over(),
+        conflicts: conflicts,
         additions: seen.additions,
         deletions: seen.deletions,
         files: seen.files,
@@ -348,26 +488,51 @@ async fn more(token: Option<&str>, pull: &PullRequest, seen: &Seen) -> (Option<P
     (review, checks)
 }
 
-fn is_different(pull: &PullRequest, seen: &Seen, review: Option<PullReview>, checks: Option<Checks>) -> bool {
+fn is_different(
+    pull: &PullRequest,
+    seen: &Seen,
+    conflicts: bool,
+    review: Option<PullReview>,
+    checks: Option<Checks>,
+) -> bool {
     pull.state != Some(seen.state)
         || pull.checks != checks
         || pull.review != review
-        || pull.conflicts != (seen.conflicts && !seen.state.is_over())
+        || pull.conflicts != conflicts
         || pull.head.as_ref() != Some(&seen.head)
         || (pull.additions, pull.deletions, pull.files) != (seen.additions, seen.deletions, seen.files)
         || pull.title != seen.title
         || pull.into_branch != seen.into_branch
 }
 
-/// Less and less often while nothing happens, and never again once it's merged or closed.
+/// Look at a nano's open ones again right away, because nobody did while it was archived.
+pub async fn take_up(nano: &Nano) -> laravel::Result<()> {
+    PullRequest::query()
+        .filter(PullRequest::nano_id.eq(nano.id))
+        .filter(PullRequest::next_look_at.is_not_null())
+        .update()
+        .next_look_at(Some(laravel::now().timestamp()))
+        .await?;
+
+    Ok(())
+}
+
+/// Less and less often while nothing happens, and never again once it's merged. A closed one can be opened again.
 fn next_look(
     state: PullState,
     checks: Option<Checks>,
     unchanged: SignedDuration,
     has_token: bool,
 ) -> Option<SignedDuration> {
-    if state.is_over() || unchanged > FOLLOWED_FOR {
+    let is_closed = state == PullState::Closed;
+    let limit = if is_closed { LIVELY_FOR } else { FOLLOWED_FOR };
+
+    if state == PullState::Merged || unchanged > limit {
         return None;
+    }
+
+    if unchanged > LIVELY_FOR {
+        return Some(A_DAY);
     }
 
     let is_running = checks == Some(Checks::Running);
@@ -379,6 +544,7 @@ fn next_look(
         _ => 120,
     };
     let wait = SignedDuration::from_mins(wait);
+    let wait = if is_closed { wait.max(WHILE_CLOSED) } else { wait };
 
     Some(if has_token { wait } else { wait.max(WITHOUT_TOKEN) })
 }
@@ -438,7 +604,7 @@ pub async fn changes(mut pull: PullRequest) -> laravel::Result<Option<Changes>> 
     let person = Person::from(&User::find_or_fail(pull.user_id).await?);
     let tokens = github_access::readers(&nano, person, pull.run_id).await?;
     let number = pull.number;
-    let changed = first_that_can(&tokens, |token| {
+    let changed = first_that_can(&tokens, &mut Spent::default(), |token| {
         let repository = pull.repository.clone();
 
         async move { pull_requests::changed(token.as_deref(), &repository, number).await }
@@ -568,8 +734,13 @@ mod tests {
         assert_eq!(wait(Some(Checks::Running), 30, true), Some(2));
         assert_eq!(wait(None, 600, true), Some(15));
         assert_eq!(wait(None, 3 * 1440, true), Some(120));
-        assert_eq!(wait(None, 15 * 1440, true), None);
+        assert_eq!(wait(None, 15 * 1440, true), Some(1440));
+        assert_eq!(wait(None, 181 * 1440, true), None);
         assert_eq!(wait(None, 0, false), Some(30));
+
+        let closed = |days: i64| next_look(PullState::Closed, None, SignedDuration::from_hours(days * 24), true);
+        assert_eq!(closed(0), Some(WHILE_CLOSED));
+        assert_eq!(closed(15), None);
         assert_eq!(next_look(PullState::Merged, None, SignedDuration::ZERO, true), None);
     }
 

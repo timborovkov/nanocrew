@@ -8,7 +8,8 @@ use laravel::time::Timestamp;
 use crate::actions::delegation::Aftermath;
 use crate::actions::pictures::Redrawn;
 use crate::actions::{
-    delegation, groups, message_queue, routine_runs, routines, runs, steering, subagents, tasks, uploads, waiting,
+    delegation, groups, message_queue, pull_requests, routine_runs, routines, runs, steering, subagents, tasks,
+    uploads, waiting,
 };
 use crate::models::{ChatId, Computer, Memory, Nano, NanoPicture, Pause, Person, Run, RunStatus, UsageRecord, User};
 use crate::services::sandbox::Sandbox;
@@ -306,6 +307,7 @@ pub async fn restore(nano: &mut Nano) -> laravel::Result<()> {
         })
         .await?;
 
+        pull_requests::take_up(nano).await?;
         routines::take_up(nano).await
     })
     .await

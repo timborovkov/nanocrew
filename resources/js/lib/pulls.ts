@@ -88,7 +88,9 @@ export function changedLinesOf(patch: string): ChangedLine[] {
     let [before, after] = [1, 1];
     const add = (line: Omit<ChangedLine, 'at'>) => lines.push({ at: lines.length, ...line });
 
-    for (const line of patch.replace(/\n$/, '').split('\n')) {
+    for (const whole of patch.replace(/\n$/, '').split('\n')) {
+        // Windows ends its lines with one more character, which would show as a hidden one...
+        const line = whole.replace(/\r$/, '');
         const [, from, to, heading = ''] = PART.exec(line) ?? [];
         const text = line.slice(1);
 

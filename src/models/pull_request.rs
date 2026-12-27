@@ -48,6 +48,13 @@ pub struct PullRequest {
     pub updated_at: Timestamp,
 }
 
+impl PullRequest {
+    /// What it's called where there's no card. Its title is someone else's words, and often not known yet.
+    pub fn name(&self) -> String {
+        format!("Pull request {} in {}", self.number, self.repository)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum PullState {

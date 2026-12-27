@@ -4,8 +4,8 @@ use laravel::model::update;
 
 use crate::actions::app_offers::{Offer, offered};
 use crate::actions::transcripts::{self, page_in};
-use crate::actions::{delegation, groups};
-use crate::models::{ChatId, IncomingMail, MessageRequest, Nano, Page, Run, RunStatus};
+use crate::actions::{delegation, groups, pull_requests};
+use crate::models::{ChatId, IncomingMail, MessageRequest, Nano, Page, PullRequest, Run, RunStatus};
 
 /// Something the nano said, exactly as it is. Whoever shows it spells out hidden characters
 /// (`hidden::reveal`).
@@ -84,11 +84,13 @@ pub struct Made {
     pub pages: Vec<Page>,
     /// The apps it offered to connect.
     pub apps: Vec<Offer>,
+    /// The pull requests that came of it.
+    pub pulls: Vec<PullRequest>,
 }
 
 impl Made {
     pub fn is_empty(&self) -> bool {
-        self.pages.is_empty() && self.apps.is_empty()
+        self.pages.is_empty() && self.apps.is_empty() && self.pulls.is_empty()
     }
 }
 
@@ -118,7 +120,10 @@ pub async fn made(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<Made>
         }
     }
 
-    Ok(Made { pages, apps })
+    let calls: Vec<_> = results.iter().map(|result| result.id.as_str()).collect();
+    let pulls = pull_requests::made_by(run_id, &calls).await?;
+
+    Ok(Made { pages, apps, pulls })
 }
 
 /// Where a message came from: whatever a channel links its messages to.

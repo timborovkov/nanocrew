@@ -19,6 +19,10 @@ const MAX_CHANGES_BYTES: usize = 3_000_000;
 /// GitHub gives this many files at once. Nobody reads more of them beside a chat.
 pub const MAX_FILES: usize = 100;
 
+/// The most GitHub gives at once.
+const REVIEWS_AT_ONCE: usize = 100;
+const MAX_REVIEW_PAGES: usize = 10;
+
 /// Where a pull request is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
@@ -39,6 +43,12 @@ impl Link {
         }
 
         let parts: Vec<&str> = url.path_segments()?.filter(|part| !part.is_empty()).collect();
+
+        // What a tool returns often has the address for programs too, and people can't read that...
+        if host.starts_with("api.") || host != GITHUB && parts.first() == Some(&"api") {
+            return None;
+        }
+
         let at = (1..parts.len()).find(|&at| is_kind(host, parts[at - 1]) && number(parts[at]).is_some())?;
         let before = &parts[..at - 1];
         let repository = match before {
@@ -121,7 +131,8 @@ pub fn links_in(text: &str) -> Vec<Link> {
 pub struct Seen {
     pub title: String,
     pub state: PullState,
-    pub conflicts: bool,
+    /// None while GitHub works that out.
+    pub conflicts: Option<bool>,
     pub additions: u32,
     pub deletions: u32,
     pub files: u32,
@@ -168,8 +179,7 @@ pub async fn read(token: Option<&str>, repository: &str, number: u32) -> Result<
             "open" => PullState::Open,
             _ => PullState::Closed,
         },
-        // None while GitHub works that out...
-        conflicts: pull.mergeable == Some(false),
+        conflicts: pull.mergeable.map(|mergeable| !mergeable),
         additions: pull.additions,
         deletions: pull.deletions,
         files: pull.changed_files,
@@ -181,13 +191,24 @@ pub async fn read(token: Option<&str>, repository: &str, number: u32) -> Result<
 
 /// What people said about it, where the last word of each one counts.
 pub async fn review(token: Option<&str>, repository: &str, number: u32) -> Result<Option<PullReview>, Trouble> {
-    let said: Vec<Said> = ask(
-        token,
-        &format!("repos/{repository}/pulls/{number}/reviews"),
-        &[("per_page", "100")],
-        MAX_BYTES,
-    )
-    .await?;
+    let mut said: Vec<Said> = Vec::new();
+
+    // GitHub names the oldest first, and the latest count most...
+    for page in 1..=MAX_REVIEW_PAGES {
+        let more: Vec<Said> = ask(
+            token,
+            &format!("repos/{repository}/pulls/{number}/reviews"),
+            &[("per_page", &REVIEWS_AT_ONCE.to_string()), ("page", &page.to_string())],
+            MAX_BYTES,
+        )
+        .await?;
+        let is_last = more.len() < REVIEWS_AT_ONCE;
+        said.extend(more);
+
+        if is_last {
+            break;
+        }
+    }
 
     Ok(settled(&said))
 }
@@ -250,21 +271,27 @@ pub async fn checks(token: Option<&str>, repository: &str, head: &str) -> Result
 #[derive(Deserialize)]
 struct Workflow {
     workflow_id: u64,
+    /// What started it, such as `push`.
+    #[serde(default)]
+    event: String,
     status: Option<String>,
     conclusion: Option<String>,
 }
 
-/// GitHub names the latest first, and only that one counts for each workflow.
+/// GitHub names the latest first, and only that one counts for each workflow. One that runs for a push and for the
+/// pull request counts twice, as on GitHub.
 fn summed_up(runs: &[Workflow]) -> Option<Checks> {
     let mut counted = Vec::new();
     let mut checks = None;
 
     for run in runs {
-        if counted.contains(&run.workflow_id) {
+        let which = (run.workflow_id, run.event.as_str());
+
+        if counted.contains(&which) {
             continue;
         }
 
-        counted.push(run.workflow_id);
+        counted.push(which);
         let one = match (run.status.as_deref(), run.conclusion.as_deref()) {
             (Some("completed"), Some("failure" | "timed_out" | "startup_failure")) => Checks::Failed,
             (Some("completed"), Some("success")) => Checks::Passed,
@@ -403,6 +430,8 @@ mod tests {
             "http://github.com/mara/shop/pull/12",
             "https://mara@github.com/mara/shop/pull/12",
             "javascript:alert(1)//mara/shop/pull/12",
+            "https://api.github.com/repos/mara/shop/pulls/12",
+            "https://git.example.com/api/v1/repos/mara/shop/pulls/12",
         ] {
             assert_eq!(Link::parse(text), None, "{text}");
         }
@@ -454,14 +483,16 @@ mod tests {
 
     #[test]
     fn one_failed_workflow_is_enough_and_only_the_latest_counts() {
+        let run = |workflow_id, event: &str, status: &str, conclusion: Option<&str>| Workflow {
+            workflow_id,
+            event: event.to_owned(),
+            status: Some(status.to_owned()),
+            conclusion: conclusion.map(str::to_owned),
+        };
         let sum = |runs: &[(u64, &str, Option<&str>)]| {
             let runs: Vec<_> = runs
                 .iter()
-                .map(|&(workflow_id, status, conclusion)| Workflow {
-                    workflow_id,
-                    status: Some(status.to_owned()),
-                    conclusion: conclusion.map(str::to_owned),
-                })
+                .map(|&(workflow_id, status, conclusion)| run(workflow_id, "push", status, conclusion))
                 .collect();
 
             summed_up(&runs)
@@ -476,5 +507,9 @@ mod tests {
             sum(&[(1, "in_progress", None), (2, done, failed), (3, done, passed)]),
             Some(Checks::Failed)
         );
+
+        // Its run for the pull request takes nothing back that the one for the push said...
+        let both = [run(1, "pull_request", done, passed), run(1, "push", done, failed)];
+        assert_eq!(summed_up(&both), Some(Checks::Failed));
     }
 }
