@@ -1,11 +1,13 @@
 use laravel::ai::{self, ToolContext};
+use laravel::db;
 use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
 use super::super::NanoAgent;
 use super::super::checker::{self, Verdict};
-use crate::actions::{goals, routines};
-use crate::models::Goal;
+use super::questions::{OptionInput, ask};
+use crate::actions::{goals, questions, routines};
+use crate::models::{Goal, Run};
 
 /// For the longest wait, so nothing sleeps for good.
 const MAX_WAIT_MINUTES: u32 = 7 * 24 * 60;
@@ -114,12 +116,37 @@ pub async fn ask_owner(
     /// What you need from them, in one or two sentences, in the language they write in.
     #[validate(min_length = 1, max_length = 500)]
     question: String,
+    /// If they only have to choose, 2 to 4 answers to click. Leave it out for anything else. They can always type
+    /// something else.
+    options: Option<Vec<OptionInput>>,
 ) -> laravel::Result<Value> {
     agent.check(&call, "ask_owner", json!({})).await?;
 
-    goals::ask(goal(agent)?.id, agent.gate.run_id(), &question).await?;
+    let (goal_id, run_id) = (goal(agent)?.id, agent.gate.run_id());
 
-    Ok(json!({ "note": "Ask them in your reply too, with all they need to know, and end your turn." }))
+    let Some(options) = options.filter(|options| !options.is_empty()) else {
+        goals::ask(goal_id, run_id, &question).await?;
+
+        if let Some(run_id) = run_id {
+            questions::replace(&Run::find_or_fail(run_id).await?).await?;
+        }
+
+        return Ok(json!({ "note": "Ask them in your reply too, with all they need to know, and end your turn." }));
+    };
+
+    // It only waits once there's something to click...
+    let asked = db::transaction(async |_tx| {
+        goals::ask(goal_id, run_id, &question).await?;
+
+        ask(agent, &question, options).await
+    })
+    .await?;
+
+    Ok(json!({
+        "question": asked.id,
+        "note": "They see the question with its options, so don't repeat it. Tell them in your reply what they need \
+            to know to choose, and end your turn.",
+    }))
 }
 
 fn goal(agent: &NanoAgent) -> laravel::Result<&Goal> {

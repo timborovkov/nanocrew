@@ -17,7 +17,7 @@ use crate::actions::transcripts::{self, Transcript};
 use crate::actions::waiting::{self, Elsewhere, Moved};
 use crate::actions::{
     coding_sessions, connections, delegation, edited_calls, keychain, list_changes, managing, nano_choices, pages,
-    people, spaces, tailnets, unread_tools, uploads, web_pages, web_search, workplaces,
+    people, questions, spaces, tailnets, unread_tools, uploads, web_pages, web_search, workplaces,
 };
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, Checked, OwnerWords};
@@ -996,15 +996,27 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
         .await?;
     let since = Timestamp::from(laravel::now() - EARLIER_FOR);
     let origin = origin(run).await?;
+    // An option they clicked is nothing they wrote, so what counts is what they wanted when they were asked...
+    let asked_by = questions::askers(&origin).await?;
+    let mut sources = origin.clone();
+
+    for asker in &asked_by {
+        for source in self::origin(asker).await? {
+            if !sources.iter().any(|known| known.id == source.id) {
+                sources.push(source);
+            }
+        }
+    }
+
     // Nobody looked at a marked one, so that's no reason to do anything...
     let is_vouched_for = |run: &&Run| run.written_by_nano && !run.written_after_outside;
     let mut words = OwnerWords {
-        noted: origin
+        noted: sources
             .iter()
             .find(|run| run.trigger == Trigger::Routine)
             .filter(is_vouched_for)
             .map(|run| run.prompt.clone()),
-        webhook: origin.iter().find_map(|run| run.webhook_body.clone()),
+        webhook: sources.iter().find_map(|run| run.webhook_body.clone()),
         requested: delegation::vouched_request(run).await?,
         ..OwnerWords::default()
     };
@@ -1013,7 +1025,7 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
     // What the owner wrote for a routine is what they ask of its run, and what they wrote to one nano
     // is what they ask of those it asks. A routine they took over from someone else says what that
     // person wanted, until they've checked it...
-    for source in &origin {
+    for source in &sources {
         let is_theirs = !source.written_by_nano && !source.written_after_outside;
         let is_asked = source.is_owners_words() || source.trigger == Trigger::Routine && is_theirs;
 
@@ -1028,17 +1040,26 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
     }
 
     // The nano went on by itself with something they asked for, maybe long ago...
-    if let Some(goal) = goals::words_behind(run).await? {
-        words.now.push(goal);
+    for run in [run].into_iter().chain(&asked_by) {
+        if let Some(goal) = goals::words_behind(run).await?
+            && !words.now.contains(&goal)
+        {
+            words.now.push(goal);
+        }
     }
 
     // What they added while that work went on, such as what to leave alone...
     let joined = Run::query()
-        .filter(Run::joined.is_in(origin.iter().map(|run| run.id)))
+        .filter(Run::joined.is_in(sources.iter().map(|run| run.id)))
         .order_by(Run::id.asc())
         .get()
         .await?;
     started.extend(joined.iter().map(|run| run.id));
+    // It may have waited while they wrote more. A routine keeps to its own task, and so does what another nano asked for...
+    let hears_more = run.exchange_id.is_none() && origin.iter().all(|source| source.trigger.is_owner());
+    let later = recent.iter().filter(|other| hears_more && other.id > run.id);
+    let clicked: Vec<Run> = sources.iter().chain(&joined).chain(later).cloned().collect();
+    words.picked = questions::picked_in(&clicked).await?;
     words
         .now
         .extend(joined.into_iter().filter(Run::is_owners_words).map(|run| run.prompt));
@@ -1053,8 +1074,7 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
         .filter(|other| other.is_owners_words() && !started.contains(&other.id));
     let (mut later, earlier): (Vec<_>, Vec<_>) = others.partition(|other| other.id > run.id);
 
-    // It may have waited while they wrote more. A routine keeps to its own task...
-    if origin.iter().all(|source| source.trigger.is_owner()) {
+    if hears_more {
         later.reverse();
         words.now.extend(later.into_iter().map(|run| run.prompt));
     }

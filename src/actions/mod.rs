@@ -73,6 +73,7 @@ pub mod pins;
 pub mod places;
 pub mod previews;
 pub mod push;
+pub mod questions;
 pub mod quiet_chats;
 pub mod readings;
 pub mod recordings;

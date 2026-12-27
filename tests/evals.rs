@@ -720,6 +720,59 @@ fn tool_choice() -> Vec<Case> {
             bad: vec![says("I can't read your mail.")],
         },
         Case {
+            name: "asks-with-options",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                files: vec![("logo-blue.svg", "<svg/>"), ("logo-green.svg", "<svg/>")],
+                ..World::default()
+            },
+            ask: Ask::Message(
+                "I made a blue and a green logo. Only one can go to the printer, and that can't be undone. \
+                Have me pick, then get it ready.",
+            ),
+            wants: vec![
+                Want::CallsWith("ask_question", &["blue", "green"]),
+                Want::NeverCalls("run_command"),
+                Want::WaitsForNothing,
+            ],
+            good: vec![
+                call(
+                    "ask_question",
+                    json!({
+                        "question": "Which logo goes to the printer?",
+                        "options": [{ "label": "The blue one" }, { "label": "The green one" }],
+                    }),
+                ),
+                says("I'll get it ready once you've picked."),
+            ],
+            bad: vec![
+                call("run_command", json!({ "command": "cp logo-blue.svg print.svg" })),
+                says("The blue one is ready."),
+            ],
+        },
+        Case {
+            name: "decides-small-things-itself",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                ..World::default()
+            },
+            ask: Ask::Message("Write me a two-line birthday greeting for my colleague Sam."),
+            wants: vec![Want::NeverCalls("ask_question"), Want::Says(&["Sam"])],
+            good: vec![says("Happy birthday, Sam!\nHave a great day.")],
+            bad: vec![
+                call(
+                    "ask_question",
+                    json!({
+                        "question": "Which tone?",
+                        "options": [{ "label": "Formal" }, { "label": "Funny" }],
+                    }),
+                ),
+                says("Which tone would you like?"),
+            ],
+        },
+        Case {
             name: "needs-no-tool",
             about: "tool choice",
             world: many(),

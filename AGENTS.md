@@ -144,6 +144,22 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - An answered step moves to the end of the conversation, in the transaction that uses up the answer. So what it returns counts as outside content from there, and a crash either keeps the answer or loses it, but never uses it twice.
 - Work goes on while a card waits, so what a nano did for others can come in the middle of someone's paused run. `history::start_of` begins after the last of that, because the run's own part is sent as it was saved. Someone else's card only says who it waits for (`Card::person`).
 
+### Questions with options
+
+- A `Question` (`actions::questions`) ends the nano's turn, and nothing waits for it. It isn't a card, and no answer to one, clicked or typed, is ever a yes to a call.
+- A click is a message from whoever was asked, but a nano wrote its words. So they're in `picked`, on the `Run` and the `GroupMessage`, and never in a `prompt` or `text`. That way they pick no skill, name no nano, and aren't the owner's words (`Run::is_owners_words`). Whatever shows what someone said has to look at `picked` too, and tells a model that it was clicked (`questions::clicked`).
+- The question keeps the nano's outside mark, and the click gives it to its run. Whatever finds a click again later goes by that mark too, such as `chat_search`.
+- For the checking model, what the person typed for the work that led to the question goes on counting. An option they clicked is told apart from that, weighs less, and is left out once the question is marked.
+- What a click sets off stays held to whatever held the work that asked: the modes of other nanos it was for, and at least Auto if a mail led to it (`Run::on_behalf`). So such a click never joins other work.
+- A click counts once: `questions::answer` closes the question in the transaction that makes the run. Only the person who was asked can click, and for anyone else the question is a 404.
+- Whatever they write in that chat after it was asked passes the question over (`questions::pass_over`), from wherever it comes. A queued message counts by when it was written.
+- One question for each run, and a newer one from the same nano in the same chat takes the place of the older. One whose step was cut off before it was saved has no card, so `questions::drop_unseen` deletes it.
+- Subagents, runs that look back (`Trigger::looks_back`) and work for other nanos (`Run::exchange_id`) don't get `ask_question`. A nano that keeps at something only has `ask_owner`, because its goal has to wait. With options, that makes a `Question` too.
+- A routine's question stays open for as long as it takes. It never expires, keeps the run from being `quiet`, and is told in `actions::notices`.
+- People hear about a question once (`Question::told`), with its options, when the work it belongs to is done. `questions::to_tell` looks at the whole chain, because another run may end that. What ends later in the same chain, such as a command, has news of its own.
+- In a group, what someone types without a name goes to the nano whose question is open (`groups::asking`), also when its last message has no question in it.
+- Outside the app a question is text (`questions::in_words`), without buttons.
+
 ### Content from outside
 
 - A tool whose results may hold a stranger's words sets `brings_outside`, and a trigger whose message may has it in `Trigger::brings_outside`. Ask `Declared::showed_outside` about a result: only an empty folder holds nobody's words. After that, anything lasting (`Reach::Lasts`) needs a check, and no rule skips it. Only what a nano writes to its memory (`Reach::Remembers`) goes ahead. No nano can change its own instructions. Those of another count as managing (`Reach::Manages`), see below.

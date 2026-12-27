@@ -585,6 +585,8 @@ export interface Said {
     skill?: string | null;
     /** Someone else wrote it, and its owner passed it on. */
     forwarded?: boolean;
+    /** The option of the nano's question they clicked to send this. `text` is empty then. */
+    picked?: string | null;
     files: SentFile[];
     /** The messages this one answers. */
     replies: Quote[];
@@ -606,6 +608,15 @@ export interface ToolUse {
     private?: boolean;
     /** An app that this other person can connect. */
     offered?: { name: string; person: string };
+    /** How the question it asked stands. Only whoever was asked gets it. */
+    question?: AskedQuestion;
+}
+
+export interface AskedQuestion {
+    id: number;
+    status: 'open' | 'answered' | 'passed_over' | 'replaced';
+    /** Which option they clicked, counted from zero. */
+    picked: number | null;
 }
 
 interface ToolOutput {
@@ -815,6 +826,8 @@ export interface Chat {
         /** Who wrote it, if that's someone else. */
         writer: string | null;
         text: string;
+        /** The option they clicked to send it. */
+        picked: string | null;
         files: SentFile[];
         replies: Quote[];
     }[];

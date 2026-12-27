@@ -77,6 +77,10 @@ pub struct Run {
     /// The messages this one answers. In a group, the `GroupMessage` has them.
     #[default]
     pub replies: Json<Vec<Reply>>,
+    /// The nano's question whose option they clicked to send this, and what that option says. The nano wrote both,
+    /// so they're never in `prompt`.
+    pub question_id: Option<u64>,
+    pub picked: Option<String>,
     /// How long the nano worked on it. Waiting for an answer doesn't count.
     #[default]
     pub worked_ms: u64,
@@ -112,7 +116,8 @@ pub struct Run {
     pub written_by_nano: bool,
     #[default]
     pub written_after_outside: bool,
-    /// The nano its routine was set up for, if it wasn't its own idea or its owner's.
+    /// The nano its routine was set up for, if it wasn't its own idea or its owner's. If someone clicked an option,
+    /// what the work that asked was held to.
     #[serde(skip)]
     pub on_behalf: Option<Json<OnBehalf>>,
     /// The start of what a webhook sent along, until the run ends. Strangers can write it.
@@ -184,7 +189,7 @@ impl Run {
 
     /// Whether its message is what the owner wrote. One they passed on is a stranger's.
     pub fn is_owners_words(&self) -> bool {
-        self.trigger.is_owner() && !self.forwarded
+        self.trigger.is_owner() && !self.forwarded && self.picked.is_none()
     }
 
     /// Where people see it. What a subagent does shows in the chat it was started in.

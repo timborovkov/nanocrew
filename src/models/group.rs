@@ -51,6 +51,8 @@ pub struct GroupMessage {
     /// The nano's name when it said this. None for a person.
     pub author: Option<String>,
     pub text: String,
+    /// The option of a nano's question they clicked to send this. The nano wrote it, so it's never in `text`.
+    pub picked: Option<String>,
     /// The nanos it went to: those a person wrote to, or those a nano named and got a turn for.
     pub recipients: Json<Vec<u64>>,
     /// The messages it answers, if a person wrote it.
@@ -64,6 +66,11 @@ pub struct GroupMessage {
 }
 
 impl GroupMessage {
+    /// What a page shows of it: what they typed, or the option they clicked.
+    pub fn words(&self) -> &str {
+        self.picked.as_deref().unwrap_or(&self.text)
+    }
+
     /// Whether it's for this person: they wrote it, or a nano wrote it when it worked for them.
     pub fn is_theirs(&self, person: Person) -> bool {
         self.user_id == Some(person.id())

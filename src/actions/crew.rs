@@ -126,7 +126,8 @@ pub async fn load(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
 
     // Looks back from the end of each chat, because a chat can hold years of messages...
     let latest: Vec<Latest> = db::query!(
-        "SELECT latest.conversation_id, latest.role, latest.content, latest.created_at,
+        "SELECT latest.conversation_id, latest.role, latest.created_at,
+            COALESCE(json_extract(latest.meta, '$.picked'), latest.content) AS content,
             json_extract(latest.meta, '$.routine') AS routine,
             CASE json_extract(latest.meta, '$.trigger') WHEN 'answer' THEN exchanges.asked_name ELSE exchanges.asker_name END AS sender
         FROM agent_conversation_messages AS latest
@@ -138,7 +139,7 @@ pub async fn load(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
                     AND json_extract(messages.meta, '$.quiet') IS NULL
                     AND messages.role IN ('user', 'assistant')
                     AND NOT (messages.role = 'user' AND json_extract(messages.meta, '$.trigger') IS 'learning')
-                    AND TRIM(messages.content, ' .*_`~#>' || char(10)) NOT IN ('', 'NO_RESPONSE')
+                    AND TRIM(COALESCE(json_extract(messages.meta, '$.picked'), messages.content), ' .*_`~#>' || char(10)) NOT IN ('', 'NO_RESPONSE')
                 ORDER BY messages.id DESC LIMIT 1
             ) FROM nanos WHERE nanos.space_id = {space_id}
         )"

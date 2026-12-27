@@ -597,6 +597,12 @@ export function describeTool(
                 title: 'Leave a meeting',
                 output: result.meeting === undefined ? plain : 'Leaving.',
             };
+        case 'ask_question':
+            return {
+                title: 'Ask you something',
+                input: text('question'),
+                output: use.failed ? plain : '',
+            };
         case 'ask_owner':
             return { title: 'Say that it needs you', input: text('question'), output: '' };
         case 'split_off':
