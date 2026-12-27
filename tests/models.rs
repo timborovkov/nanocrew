@@ -1,13 +1,14 @@
+use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, models, nano_choices};
-use app::ai::chosen_model::server_model;
+use app::ai::chosen_model::{ChosenModel, server_model};
 use app::config::ai::reason_without_model;
-use app::models::{ModelConnection, Nano, Provider, User};
-use app::services::addresses;
+use app::models::{ModelConnection, Nano, Provider, Purpose, User};
 use app::services::sandbox::Sandbox;
+use app::services::{addresses, providers};
 use app::testing::{owner, settle};
 use laravel::db;
 use laravel::http::client;
@@ -788,6 +789,52 @@ async fn a_slow_server_gets_longer_than_other_requests(app: Application) -> lara
     app.swap(addresses::guarded(client::Client::new().timeout(100.milliseconds())));
 
     assert_eq!(send(&app, &user, &nano).await?, None);
+
+    Ok(())
+}
+
+fn with_a_slow_provider() -> Application {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+    let address = format!("http://{}/v1", listener.local_addr().expect("an address"));
+
+    std::thread::spawn(move || {
+        for socket in listener.incoming() {
+            let mut socket = socket.expect("a connection");
+            let _ = socket.read(&mut [0; 65_536]);
+            std::thread::sleep(Duration::from_millis(600));
+
+            let answer = json!({
+                "id": "m", "type": "message", "role": "assistant", "stop_reason": "end_turn",
+                "content": [{ "type": "text", "text": "Fine." }],
+                "usage": { "input_tokens": 1, "output_tokens": 1 }
+            });
+            let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n";
+            let _ = socket.write_all(format!("{head}{answer}").as_bytes());
+        }
+    });
+
+    with_env(&[
+        ("ANTHROPIC_API_KEY", "sk-ant-only"),
+        ("ANTHROPIC_BASE_URL", address.leak()),
+    ])
+}
+
+#[laravel::test(app = with_a_slow_provider)]
+async fn every_provider_gets_longer_than_other_requests(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user).await?;
+    let model = ChosenModel::of(&nano, &user).await?;
+    let impatient = || client::Client::new().timeout(100.milliseconds());
+    // It has no limit of its own, like the check of a goal...
+    let ask = || model.apply(laravel::ai::agent("Be brief.").prompt("Hello"), &nano, Purpose::Work);
+
+    app.swap(impatient());
+    let error = ask().await.expect_err("the usual limit");
+    let error = model.explain(error).to_string();
+    assert!(error.contains("took too long"), "{error}");
+
+    app.swap(providers::patient(impatient()));
+    assert_eq!(ask().await?.text, "Fine.");
 
     Ok(())
 }

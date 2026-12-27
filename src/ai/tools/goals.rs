@@ -10,6 +10,10 @@ use crate::models::Goal;
 /// For the longest wait, so nothing sleeps for good.
 const MAX_WAIT_MINUTES: u32 = 7 * 24 * 60;
 
+/// How many minutes a check waits if the model for it doesn't answer.
+const CHECK_AGAIN_AFTER: u32 = 15;
+const NO_CHECK_YET: &str = "The model that checks this didn't answer, so it's tried again";
+
 /// Say that all of what you keep at is done. Someone who hasn't seen your work checks it on your computer, and
 /// tells you if something is missing. So say how you know that each part is done, and where to look. It can take a few minutes.
 #[ai::tool(sequential)]
@@ -52,6 +56,20 @@ pub async fn finish_goal(
                 "note": "The check can't tell, so your owner has to look at it. Tell them what's done and how they \
                     can see that, and end your turn.",
             })
+        }
+        Verdict::NotNow => {
+            // It counts like a check that found something, or this could go on for good...
+            let may_try_again = goals::reject(goal.id, run_id, checker::NOT_CHECKED).await?;
+            let note = if may_try_again {
+                goals::wait(goal.id, CHECK_AGAIN_AFTER, NO_CHECK_YET).await?;
+
+                "Nobody could check it now. You'll go on in a while, so end your turn, and use finish_goal again then."
+            } else {
+                "Nobody could check it, so your owner has to look at it. Tell them what's done and how they can see \
+                 that, and end your turn."
+            };
+
+            json!({ "done": false, "note": note })
         }
     })
 }

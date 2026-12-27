@@ -62,7 +62,7 @@ A service that understands Sentry's format works too, such as [GlitchTip](https:
 
 Sentry gets the kind of error, the way through the code that led to it, and the version. An error's message is only there if Nanocrew wrote it itself, with keys left out as far as they can be recognised, because the others can quote what someone wrote. It isn't told who it happened to, what they asked for or what your server is called. Like any service, it sees the address your server sends from. Such a message can still name something of yours, such as an app you connected.
 
-The same error goes there at most once in ten minutes. What goes wrong with a model is told apart by what it was, such as a key that didn't work or a provider that didn't answer. The log always has all of them. Errors in people's browsers aren't sent.
+The same error goes there at most once in ten minutes. A model that doesn't answer isn't sent, nor is a key that doesn't work or an empty account, because nanos handle that themselves. Only a request that a provider turned down is, because that can be a mistake in Nanocrew. The log always has all of them. Errors in people's browsers aren't sent.
 
 ## AI traces
 
