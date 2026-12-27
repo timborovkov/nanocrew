@@ -1,5 +1,5 @@
-//! Going on when a model doesn't answer: asking again after a while, sending less, or asking the model that
-//! someone picked as their backup.
+//! Going on when a model doesn't answer: asking again after a while, sending less, asking the model that
+//! someone picked as their backup, or doing without a summary.
 //!
 //! Nothing a nano did gets lost or happens twice by that. Each finished step is saved, so only the answer that
 //! never came is asked for again. How long it waits and what it does when is adapted from Rakazo. See NOTICE.
@@ -91,7 +91,7 @@ impl Tries {
         run: &Run,
     ) -> laravel::Result<Option<Arc<ChosenModel>>> {
         self.is_on_backup = true;
-        (self.again, self.shorter) = (0, 0);
+        self.start_over();
 
         // One that can't be used either doesn't matter, because what went wrong first says more...
         let backup = match ChosenModel::backup_for(nano, run).await {
@@ -142,13 +142,33 @@ impl Tries {
         }
     }
 
+    /// A run does without a summary now, so its own work gets all the tries again.
+    pub fn start_over(&mut self) {
+        (self.again, self.shorter) = (0, 0);
+    }
+
     /// Whatever got further since then starts over.
     fn look(&mut self, so_far: &SoFar) {
         if so_far.finished > self.finished {
             self.finished = so_far.finished;
-            (self.again, self.shorter) = (0, 0);
+            self.start_over();
         }
     }
+}
+
+/// Whether something beside the run's own work is worth asking for again after an explained error, once it's been
+/// tried this often. Waits until then.
+pub async fn may_ask_again(error: &laravel::Error, tried: usize) -> bool {
+    let Some(times) = PAUSES
+        .get(tried)
+        .filter(|_| RunFailure::remedy(error) == Remedy::TryAgain)
+    else {
+        return false;
+    };
+
+    tokio::time::sleep(first_pause() * *times).await;
+
+    true
 }
 
 fn first_pause() -> Duration {
