@@ -215,6 +215,7 @@ pub async fn show(
         place.subagent.is_some() && subagent.is_none() && request.header("x-inertia-partial-data").is_none(),
         404,
     )?;
+    let (tidied, tidier) = (nano.clone(), user.clone());
     let (looked_at, scrolled, planned) = (nano.clone(), nano.clone(), nano.clone());
     let hearer = user.clone();
     let (viewer, reader, looker) = (user.clone(), user.clone(), user.clone());
@@ -257,6 +258,8 @@ pub async fn show(
             }),
             routines => inertia::optional(async move || actions::routine_cards::load(&planned, &viewer).await),
             memories => memories,
+            tidyings => inertia::optional(async move || actions::tidying::journal(&tidied, &tidier).await),
+            nanosTidy => user.nanos_tidy_since.is_some(),
             pages => actions::pages::list(nano.id, &carded).await?,
             artifact => inertia::lazy(async move || {
                 Ok::<_, laravel::Error>(match beside(&opened_by, &opener, &open).await? {

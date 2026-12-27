@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { listMemories, searchMemories } from '@/lib/memory';
+import { listMemories, searchMemories, whatChanged } from '@/lib/memory';
 import type { Memory } from '@/lib/types';
 
 const memory = (id: number, text: string): Memory => ({
@@ -35,4 +35,17 @@ test('an entry being edited stays listed, whatever they search for and even if i
         ['Spelt', false],
         ['Oats', false],
     ]);
+});
+
+test('says what a tidying did', () => {
+    const change = (count: number, after: string | null) => ({
+        why: 'Said twice.',
+        before: Array.from({ length: count }, (_, id) => ({ id, text: `Fact ${id}` })),
+        after,
+    });
+
+    expect(
+        whatChanged([change(3, 'One'), change(1, 'New'), change(2, null), change(1, null)]),
+    ).toBe('1 merged, 1 rewritten, 3 forgotten');
+    expect(whatChanged([change(1, null)])).toBe('1 forgotten');
 });

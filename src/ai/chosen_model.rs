@@ -256,6 +256,7 @@ impl ChosenModel {
             // These are single requests that nothing follows, so there's nothing to gain...
             Purpose::Check
             | Purpose::Summary
+            | Purpose::Tidy
             | Purpose::Listen
             | Purpose::Speak
             | Purpose::Call
@@ -279,11 +280,11 @@ impl ChosenModel {
         }
     }
 
-    /// How much it's told to think. Checking a call and summing up are small tasks, whatever the person chose.
+    /// How much it's told to think. Checking a call, summing up and tidying are small tasks, whatever the person chose.
     fn effort_for(&self, purpose: Purpose) -> Option<Effort> {
         let effort = match purpose {
             Purpose::Work => self.effort,
-            Purpose::Check | Purpose::Summary => Some(Effort::Low),
+            Purpose::Check | Purpose::Summary | Purpose::Tidy => Some(Effort::Low),
             Purpose::Listen | Purpose::Speak | Purpose::Call | Purpose::Talk | Purpose::Test => None,
         };
 

@@ -14,7 +14,8 @@ use crate::actions::mail;
 use crate::actions::telegram::{inbox, outbox};
 use crate::actions::{
     awaited_commands, backup_schedules, bringing, coding_sessions, github_deliveries, goals, lists, meetings, members,
-    nanos, phone_calls, places, push, quiet_chats, routine_runs, spending, subagents, tasks, telemetry, uploads, usage,
+    nanos, phone_calls, places, push, quiet_chats, routine_runs, spending, subagents, tasks, telemetry, tidying,
+    uploads, usage,
 };
 use crate::config::services::{Proxies, RailwayConfig, Sentry, TrustedProxies};
 use crate::http::middleware::{
@@ -93,6 +94,15 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(1.minute(), quiet_chats::look_back_due)
                 .name("look-back-at-chats")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.minute(), tidy_memories)
+                .name("tidy-memories")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.hour(), tidying::forget_old)
+                .name("forget-old-tidyings")
+                .immediately()
                 .when(|host| host.is_server());
             ticks
                 .every(15.seconds(), goals::go_on_due)
@@ -277,6 +287,15 @@ async fn recover_runs(runner: Inject<Runner>) -> laravel::Result<()> {
 /// On its own, because the server would wait for a tick when it stops.
 async fn prepare_computers(sandbox: Inject<Sandbox>, config: Section<RailwayConfig>) {
     task::spawn(async move { sandbox.prepare(config.prepared_disks).await });
+}
+
+/// On its own too. One that's cut off changed nothing, and isn't asked for again that night.
+async fn tidy_memories() {
+    task::spawn(async {
+        if let Err(error) = tidying::tidy_next().await {
+            laravel::report(error);
+        }
+    });
 }
 
 pub fn create() -> Application {

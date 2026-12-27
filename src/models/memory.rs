@@ -22,6 +22,9 @@ pub struct Memory {
     /// checking model said yes. It may hold a stranger's words, so it counts as outside content.
     #[default]
     pub unchecked: bool,
+    /// Someone brought it back after a tidying, so none touches it again until the nano rewrites it.
+    #[default]
+    pub settled: bool,
     pub text: String,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

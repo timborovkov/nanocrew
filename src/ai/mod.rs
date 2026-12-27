@@ -15,6 +15,7 @@ pub(crate) mod skills;
 pub mod summary;
 pub mod team;
 pub(crate) mod thinking;
+pub(crate) mod tidier;
 pub mod tool_catalog;
 pub mod tools;
 
@@ -24,3 +25,4 @@ pub use nano_agent::NanoAgent;
 pub use repeats::SAME_STEPS;
 pub use reviewer::Reviewer;
 pub use team::Team;
+pub use tidier::Tidier;

@@ -123,6 +123,24 @@ Someone can save a nano as a file and give it away, and `docs/nano-files.md` des
 - **Only when asked.** Looking for keys takes a while and happens one at a time. The page also reads itself again whenever a nano does something, so what could go in is a lazy prop. Someone may have waited long for it, so both answers check at the end whether they still may.
 - **Schedules** are written as a `When`, not as a cron expression, which can't say the 31st of a month that has none, or one time only.
 
+## Tidying memories
+
+A nano saves facts one at a time, so after some weeks its memory says things twice, or says what was true in spring. All of it goes into every chat and has a limit. So at night `actions::tidying` has a model go through it.
+
+**Whose model.** Memories belong to the space, but a model belongs to one person: they pay for it, and their provider reads what it gets. A memory has the person it was written for, so that's who tidies it. Each person's part is tidied apart, with their model, and only if they turned it on. The nano's owner doesn't tidy for the others, because then they'd pay for them, and send what those said to a provider nobody asked them about. The price is that the same fact saved for two people stays twice.
+
+**Why it reads no chats.** The [look back](#skills) at a quiet chat already saves what's worth keeping. A chat can hold what only its person may see, such as a call, and a memory is for the whole space. With only memories to go by, there's nothing private that could get out.
+
+**What nobody checked** gets a request of its own. In one with the rest, a stranger's words could talk the model into dropping a memory that's in their way, and whatever it wrote would need the mark. The model doesn't have to know any of this, because the two never meet.
+
+**Limits are in code:** at most 10 texts, and a fifth of the memories may go, but at least 2 and at most 20. Merging three into one takes two away. Whatever is over that, names a memory it didn't get, or is about one that changed while the model thought, is skipped, and the rest is done. A rewritten memory keeps the date of the newest one in it, or it would look fresher than it is.
+
+**When.** From three at night by the clock of whoever it's for, or once the server is back. There have to be five memories it may change, and something new among them since the last time. `tidy_next` begins one each minute, so a server full of nanos doesn't ask all at once. It isn't a run, because it needs no tools, no computer and no chat: this way nothing waits for it. The row in `tidyings` comes before the request, so after a crash that night counts as used, and nobody pays twice.
+
+**The way back.** For seven days, anyone in the space can have the memories from before again. Something may have happened to them since: a person corrected a merged one, or said it looks right. Then that one stays, and the ones from before come back beside it, because we can't know which is wanted and a double is easy to delete. If there's no room for all of them, nothing changes and the page says so. What came back is `settled`: no tidying touches it again until the nano rewrites it, or it would be undone the next night.
+
+**It starts off.** It spends money while nobody is there, and changes what a nano knows. Looking back at a chat does the first too, but says in the chat what it saved. This has only its journal, so someone should have decided on it. Asking for an OK before each change isn't there: people would have to answer for what they don't remember being saved, and undoing it is one click.
+
 ## Skills
 
 A skill is the longest-lasting way to steer a nano, and its files can hold scripts. That's why its owner reads all of one from GitHub first, and why what's saved has to match exactly what they read.

@@ -12,7 +12,7 @@ use app::models::{
     ModelConnection, Nano, NanoPicture, Page, PagePicture, PageRevision, Passkey, Pause, PhoneCall, Platform, Provider,
     PushSubscription, QueuedMessage, Recording, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run,
     SavedLogin, Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange,
-    TaskPart, TaskStatus, TelegramAccount, Trigger, Upload, User, WaitingMail,
+    TaskPart, TaskStatus, TelegramAccount, Tidying, Trigger, Upload, User, WaitingMail,
 };
 use app::services::calls::talk::Line;
 use app::services::sandbox::{Sandbox, ScreenOf};
@@ -129,6 +129,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /nanos/{nano}/memories", Members),
     ("PATCH /memories/{memory}", Members),
     ("DELETE /memories/{memory}", Members),
+    ("POST /tidyings/{tidying}/restore", Members),
     ("POST /nanos/{nano}/routines", Members),
     ("PATCH /routines/{routine}", Members),
     ("POST /routines/{routine}/owner", Members),
@@ -333,6 +334,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("PATCH /settings/passkeys/{passkey}", Theirs),
     ("DELETE /settings/passkeys/{passkey}", Theirs),
     ("PUT /settings/learning", SignedIn),
+    ("PUT /settings/tidying", SignedIn),
     ("GET /settings/notifications", SignedIn),
     ("PUT /settings/notifications", SignedIn),
     ("POST /settings/notifications/devices", SignedIn),
@@ -639,6 +641,14 @@ impl World {
             text: "Likes tea.",
         })
         .await?;
+        let tidying = create!(Tidying {
+            nano_id: nano.id,
+            user_id: holder.id,
+            unchecked: false,
+            began_at: laravel::now(),
+            changes: Json(Vec::new()),
+        })
+        .await?;
         let routine = Routine::factory()
             .state(move |made, _| made.user_id(holder_id).nano_id(nano_id))
             .create()
@@ -815,6 +825,7 @@ impl World {
                 ("{task_comment}", comment.id),
                 ("{task_change}", moved.id),
                 ("{memory}", memory.id),
+                ("{tidying}", tidying.id),
                 ("{routine}", routine.id),
                 ("{model_connection}", connection.id),
                 ("{mcp_server}", server.id),

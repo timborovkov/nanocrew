@@ -51,6 +51,8 @@ pub enum Purpose {
     Check,
     /// Summing up the older part of a long conversation.
     Summary,
+    /// Tidying what a nano remembers.
+    Tidy,
     /// Writing down what someone said.
     Listen,
     /// Reading something aloud.
