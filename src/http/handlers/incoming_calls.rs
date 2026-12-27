@@ -9,29 +9,59 @@ use serde_json::{Value, json};
 
 use crate::actions::call_settings;
 use crate::actions::devices::Login;
-use crate::actions::incoming_calls::{self, CODE_ROUTE, ROUTE, Ringing, address};
+use crate::actions::incoming_calls::{self, CODE_ROUTE, ROUTE, Reply, address};
+use crate::actions::phone_calls::{self, ANSWERED_ROUTE};
 use crate::http::handlers::telegram_accounts::usable;
 use crate::http::handlers::telegram_codes::NewCode;
-use crate::models::{Person, User};
-use crate::services::calls::numbers;
+use crate::models::{CallSetting, Carrier, Person, User};
+use crate::services::calls::{Api, Asked, numbers};
 
-/// Twilio tells about a call in about a kilobyte.
+/// They tell about a call in about a kilobyte.
 pub const MAX_BODY_BYTES: usize = 32 * 1024;
 
-/// What Twilio says about a call, if it's really Twilio.
-async fn read(request: &Request, signed_for: &str) -> laravel::Result<Option<BTreeMap<String, String>>> {
-    let fields: BTreeMap<String, String> = request
-        .content()
-        .map(|body| url::form_urlencoded::parse(body).into_owned().collect())
-        .unwrap_or_default();
+type Fields = BTreeMap<String, String>;
+
+fn inputs(text: &[u8]) -> Fields {
+    url::form_urlencoded::parse(text).into_owned().collect()
+}
+
+/// What the phone company says about a call, if it's really that. `if_on` says which settings let it.
+async fn read(
+    request: &Request,
+    path: &str,
+    if_on: impl Fn(&CallSetting) -> bool,
+) -> laravel::Result<Option<(Api, Fields)>> {
+    let body = request.content().map(AsRef::as_ref).unwrap_or_default();
+    let fields = inputs(body);
+    // Twilio signs all of it, so nobody can start over...
+    let query = request.uri().query().unwrap_or_default();
+    let and = if query.is_empty() { "" } else { "?" };
     let api = call_settings::saved()
         .await?
-        .filter(|setting| setting.answers)
+        .filter(if_on)
         .and_then(|setting| setting.open());
-    let signature = request.header("x-twilio-signature").unwrap_or_default();
 
-    if api.is_some_and(|api| api.signed(signed_for, &fields, signature)) {
-        return Ok(Some(fields));
+    let is_theirs = |api: &Api| {
+        let signature = match api {
+            Api::Telnyx(_) => request.header("telnyx-signature-ed25519"),
+            Api::Twilio(_) | Api::Elks(_) => request.header("x-twilio-signature"),
+        };
+
+        api.sent(&Asked {
+            address: &format!("{}{and}{query}", address(path)),
+            body,
+            fields: &fields,
+            signature: signature.unwrap_or_default(),
+            timestamp: request.header("telnyx-timestamp").unwrap_or_default(),
+            key: inputs(query.as_bytes())
+                .get("key")
+                .map(String::as_str)
+                .unwrap_or_default(),
+        })
+    };
+
+    if let Some(api) = api.filter(is_theirs) {
+        return Ok(Some((api, fields)));
     }
 
     // Slow down someone who keeps guessing...
@@ -41,46 +71,50 @@ async fn read(request: &Request, signed_for: &str) -> laravel::Result<Option<BTr
     Ok(None)
 }
 
-fn answer(twiml: String) -> Response {
-    ([(header::CONTENT_TYPE, "text/xml; charset=utf-8")], twiml).into_response()
+fn answer((kind, answer): Reply) -> Response {
+    ([(header::CONTENT_TYPE, kind)], answer).into_response()
 }
 
 fn refuse() -> Response {
     (StatusCode::FORBIDDEN, "Wrong signature.").into_response()
 }
 
-fn ringing(fields: &BTreeMap<String, String>) -> Ringing<'_> {
-    let read = |name: &str| fields.get(name).map(String::as_str).unwrap_or_default();
-
-    Ringing {
-        sid: read("CallSid"),
-        from: read("From"),
-    }
-}
-
-/// Someone calls the number, and Twilio asks what to do.
+/// Someone calls the number, and the phone company asks what to do.
 pub async fn store(request: Request) -> laravel::Result<Response> {
-    let Some(fields) = read(&request, &address(ROUTE)).await? else {
+    let Some((api, fields)) = read(&request, ROUTE, |setting| setting.answers).await? else {
         return Ok(refuse());
     };
 
-    Ok(answer(incoming_calls::greet(&ringing(&fields)).await?))
+    Ok(answer(incoming_calls::greet(&api, &api.told(&fields)).await?))
 }
 
 /// They typed in a code.
 pub async fn code(request: Request) -> laravel::Result<Response> {
-    // It's signed too, so nobody can start over...
-    let query = request.uri().query().unwrap_or_default().to_owned();
-    let Some(fields) = read(&request, &format!("{}?{query}", address(CODE_ROUTE))).await? else {
+    let Some((api, fields)) = read(&request, CODE_ROUTE, |setting| setting.answers).await? else {
         return Ok(refuse());
     };
-    let tries = query
-        .strip_prefix("try=")
+    let tries = inputs(request.uri().query().unwrap_or_default().as_bytes())
+        .get("try")
         .and_then(|tries| tries.parse().ok())
         .unwrap_or(u32::MAX);
-    let digits = fields.get("Digits").map(String::as_str).unwrap_or_default();
 
-    Ok(answer(incoming_calls::check(&ringing(&fields), digits, tries).await?))
+    Ok(answer(incoming_calls::check(&api, &api.told(&fields), tries).await?))
+}
+
+/// Someone answered a call that a nano makes, and 46elks asks what to do.
+pub async fn answered(request: Request) -> laravel::Result<Json<Value>> {
+    let query = inputs(request.uri().query().unwrap_or_default().as_bytes());
+    let input = |name: &str| query.get(name).map(String::as_str).unwrap_or_default();
+
+    if let Some((api, fields)) = read(&request, ANSWERED_ROUTE, |setting| setting.carrier == Carrier::Elks).await?
+        && let Api::Elks(line) = &api
+        && phone_calls::answered(api.told(&fields).sid, input("call"), input("token")).await?
+    {
+        return Ok(Json(line.open()));
+    }
+
+    // Anything but an answer would make it ask again for hours...
+    Ok(Json(json!({ "hangup": "reject" })))
 }
 
 #[laravel::input]

@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::ai::summary::Summary;
 
-use super::{GithubEvent, Nano, OnBehalf, Reply, User};
+use super::{CodingAgent, GithubEvent, Nano, OnBehalf, Reply, User};
 
 /// One piece of work for a nano, from the message that asked for it to the final reply.
 use crate::services::approvals::Declared;
@@ -77,6 +77,10 @@ pub struct Run {
     /// The messages this one answers. In a group, the `GroupMessage` has them.
     #[default]
     pub replies: Json<Vec<Reply>>,
+    /// The nano's question whose option they clicked to send this, and what that option says. The nano wrote both,
+    /// so they're never in `prompt`.
+    pub question_id: Option<u64>,
+    pub picked: Option<String>,
     /// How long the nano worked on it. Waiting for an answer doesn't count.
     #[default]
     pub worked_ms: u64,
@@ -112,7 +116,8 @@ pub struct Run {
     pub written_by_nano: bool,
     #[default]
     pub written_after_outside: bool,
-    /// The nano its routine was set up for, if it wasn't its own idea or its owner's.
+    /// The nano its routine was set up for, if it wasn't its own idea or its owner's. If someone clicked an option,
+    /// what the work that asked was held to.
     #[serde(skip)]
     pub on_behalf: Option<Json<OnBehalf>>,
     /// The start of what a webhook sent along, until the run ends. Strangers can write it.
@@ -151,6 +156,9 @@ pub struct Run {
     /// How many searches and pages this run asked a service for that costs money.
     #[default]
     pub paid_lookups: u32,
+    /// How many pictures it asked a model for.
+    #[default]
+    pub paid_pictures: u32,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[belongs_to]
@@ -169,7 +177,8 @@ impl Run {
             .filter(|item| matches!(item.finding, Finding::Asked(_)))
             .peekable();
 
-        asked.peek().is_some() && asked.all(|item| Declared::needs_their_hands(&item.tool))
+        asked.peek().is_some()
+            && asked.all(|item| Declared::needs_their_hands(&item.tool) && !Declared::pays(&item.tool))
     }
 
     /// When the words from outside that it brought in were first read.
@@ -184,7 +193,7 @@ impl Run {
 
     /// Whether its message is what the owner wrote. One they passed on is a stranger's.
     pub fn is_owners_words(&self) -> bool {
-        self.trigger.is_owner() && !self.forwarded
+        self.trigger.is_owner() && !self.forwarded && self.picked.is_none()
     }
 
     /// Where people see it. What a subagent does shows in the chat it was started in.
@@ -261,6 +270,8 @@ pub enum Trigger {
     Command,
     /// The chat went quiet, and the nano looks back at what it can learn. See `actions::learning`.
     Learning,
+    /// The chat went quiet, and the nano reports what it worked on there. See `actions::work_history`.
+    WorkReport,
 }
 
 impl Trigger {
@@ -270,6 +281,13 @@ impl Trigger {
     /// What others only get to know the end of. What was said there is just for the run's person, and so is
     /// the file it's in.
     pub const PRIVATE: [Self; 2] = [Self::Meeting, Self::Call];
+
+    /// What a nano does by itself once a chat is quiet, in this order. See `actions::quiet_chats`.
+    pub const LOOKS_BACK: [Self; 2] = [Self::WorkReport, Self::Learning];
+
+    pub fn looks_back(self) -> bool {
+        Self::LOOKS_BACK.contains(&self)
+    }
 
     pub fn is_private(self) -> bool {
         Self::PRIVATE.contains(&self)
@@ -299,7 +317,8 @@ impl Trigger {
             | Self::Meeting
             | Self::Call
             | Self::Command
-            | Self::Learning => false,
+            | Self::Learning
+            | Self::WorkReport => false,
         }
     }
 
@@ -318,7 +337,8 @@ impl Trigger {
             | Self::Subagent
             | Self::Report
             | Self::Goal
-            | Self::Learning => false,
+            | Self::Learning
+            | Self::WorkReport => false,
         }
     }
 }
@@ -347,18 +367,58 @@ pub struct Reviewed {
     /// What it would do to another nano.
     #[serde(default)]
     pub nano: Option<NanoChange>,
-    /// Where it would have Claude Code work.
+    /// Where it would have a coding agent work.
     #[serde(default)]
     pub workplace: Option<AskedWorkplace>,
+    /// The computer of its owner's own that it would run a command on.
+    #[serde(default)]
+    pub computer: Option<AskedComputer>,
+    /// The texts its owner wrote in place of the nano's, by the argument each is in. See `edited_calls`.
+    #[serde(default)]
+    pub edited: BTreeMap<String, String>,
+    /// What it would pay, and on which page.
+    #[serde(default)]
+    pub payment: Option<AskedPayment>,
 }
 
-/// Where Claude Code would work, as its owner saw it.
+/// A payment, as its owner saw it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskedPayment {
+    pub card: u64,
+    pub name: String,
+    pub brand: String,
+    pub last_four: String,
+    /// Stands for what's saved in the card, so a yes doesn't count for another number.
+    pub version: String,
+    /// Where the page is, such as `https://shop.example`.
+    pub site: String,
+    pub title: String,
+    /// The last lines of the page with an amount in them, and how many there are before those.
+    pub amounts: Vec<String>,
+    pub more_amounts: usize,
+    /// Stands for the whole page.
+    pub page: String,
+}
+
+/// Where a coding agent would work, as its owner saw it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskedWorkplace {
+    /// Cards from before there were others have none, and mean Claude Code.
+    #[serde(default)]
+    pub agent: CodingAgent,
     pub repository: String,
     pub branch: Option<String>,
     /// What the nano called the session, for one it goes on in.
     pub session: Option<String>,
+}
+
+/// A computer of someone's own, as they saw it. A yes to a command is only for the one with this key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskedComputer {
+    pub name: String,
+    pub system: String,
+    pub runs_as: String,
+    pub key: String,
 }
 
 /// What a call would do to another nano, as it's shown to whoever says yes to it.

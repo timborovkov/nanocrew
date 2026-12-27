@@ -8,14 +8,17 @@ use std::collections::HashSet;
 use laravel::db::{self, Json};
 use laravel::http::UploadedFile;
 use laravel::model::create;
+use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::devices::Login;
-use crate::actions::groups::Refusal;
+use crate::actions::groups::{Asked, Refusal};
 use crate::actions::replies::{self, Quote, Within};
 use crate::actions::runs::Work;
 use crate::actions::{delegation, groups, routine_runs, runs, spaces, uploads};
-use crate::models::{ChatId, Group, GroupMessage, Nano, Pause, Person, QueuedMessage, Reply, Run, RunStatus, Trigger};
+use crate::models::{
+    ChatId, Group, GroupMessage, Nano, Pause, Person, Question, QueuedMessage, Reply, Run, RunStatus, Trigger,
+};
 use crate::services::feed::Feed;
 
 /// How many messages one person can queue in a chat.
@@ -55,6 +58,8 @@ pub struct Words<'a> {
     pub files: &'a [UploadedFile],
     pub mentions: &'a [u64],
     pub replies: &'a [Reply],
+    /// When they wrote it, if it waited before it was sent.
+    pub written_at: Option<Timestamp>,
 }
 
 /// Who has a new run.
@@ -153,9 +158,14 @@ pub async fn add(
                 ChatId::Subagent(_) => (None, None),
             };
             // Settled now, because a nano may ask something else before this goes...
-            let question = match chat {
+            let asked = match chat {
                 ChatId::Group(id) => groups::asking(&Group::find_or_fail(id).await?, person).await?,
                 _ => None,
+            };
+            let (question_id, open_question_id) = match asked {
+                Some(Asked::InWords(message)) => (Some(message.id), None),
+                Some(Asked::WithOptions(question)) => (None, Some(question.id)),
+                None => (None, None),
             };
             let last = queued.last();
 
@@ -167,7 +177,8 @@ pub async fn add(
                 files: kept.clone(),
                 mentions: words.mentions.to_vec(),
                 replies: words.replies.to_vec(),
-                question_id: question.map(|question| question.id),
+                question_id: question_id,
+                open_question_id: open_question_id,
                 position: last.map_or(0, |message| message.position + 1),
                 paused: last.and_then(|message| message.paused),
             })
@@ -321,7 +332,7 @@ pub async fn ended(run: &Run, status: RunStatus) -> laravel::Result<()> {
     };
 
     // It wasn't what they asked for...
-    if run.trigger == Trigger::Learning {
+    if run.trigger.looks_back() {
         return Ok(());
     }
 
@@ -493,6 +504,7 @@ async fn take(message: &QueuedMessage) -> laravel::Result<Result<Sent, Refusal>>
                 replies: &message.replies,
                 // Some of what it answers may be gone by now, and what they say still counts...
                 seen: replies::sight_of(&nano, person, &message.replies).await?,
+                written_at: Some(message.created_at),
                 ..Work::new(person, Trigger::Message, &message.text)
             };
 
@@ -503,16 +515,18 @@ async fn take(message: &QueuedMessage) -> laravel::Result<Result<Sent, Refusal>>
         Some(ChatId::Group(id)) => {
             let group = Group::find_or_fail(id).await?;
 
-            let question = match message.question_id {
-                Some(id) => GroupMessage::find(id).await?,
-                None => None,
+            let asked = match (message.question_id, message.open_question_id) {
+                (Some(id), _) => GroupMessage::find(id).await?.map(Asked::InWords),
+                (None, Some(id)) => Question::find(id).await?.map(Asked::WithOptions),
+                (None, None) => None,
             };
-            let asked_by = question.and_then(|question| question.nano_id);
+            let asked_by = asked.and_then(|asked| asked.nano_id());
 
             let words = Words {
                 text: &message.text,
                 mentions: &message.mentions,
                 replies: &message.replies,
+                written_at: Some(message.created_at),
                 ..Words::default()
             };
 
@@ -557,7 +571,7 @@ async fn hold(chat: ChatId, person: Person) -> laravel::Result<Hold> {
         ChatId::Nano(id) => {
             let mut unfinished = runs::unfinished(vec![id]).await?;
             // It stops looking back once there's something to do...
-            unfinished.retain(|run| run.conversation() == chat && run.trigger != Trigger::Learning);
+            unfinished.retain(|run| run.conversation() == chat && !run.trigger.looks_back());
 
             (unfinished, vec![Nano::find_or_fail(id).await?], None)
         }
@@ -605,10 +619,15 @@ pub async fn has_next(chat: ChatId, person: Person) -> laravel::Result<bool> {
 }
 
 /// Whether what this person queued has an answer to a question in a group.
-pub async fn has_answer(person: Person, question_id: u64) -> laravel::Result<bool> {
+pub async fn has_answer(person: Person, asked: &Asked) -> laravel::Result<bool> {
+    let answers = match asked {
+        Asked::InWords(message) => QueuedMessage::question_id.eq(message.id),
+        Asked::WithOptions(question) => QueuedMessage::open_question_id.eq(question.id),
+    };
+
     QueuedMessage::query()
         .filter(QueuedMessage::user_id.eq(person.id()))
-        .filter(QueuedMessage::question_id.eq(question_id))
+        .filter(answers)
         .exists()
         .await
 }

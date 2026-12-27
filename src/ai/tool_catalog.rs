@@ -237,7 +237,8 @@ impl Entry {
     }
 }
 
-/// The connected tools that a conversation looked up or used, from the oldest on.
+/// The connected tools that a conversation looked up or used, in the order they first came up. Using one again
+/// moves nothing, or the next run would send them in another order and miss the provider's cache.
 fn needed(messages: &[Message]) -> Vec<String> {
     let mut names = Vec::new();
 
@@ -254,17 +255,18 @@ fn needed(messages: &[Message]) -> Vec<String> {
         }
     }
 
-    // The latest use counts, or one that's used all the time could go first...
-    let mut seen = HashSet::new();
-    let mut latest: Vec<_> = names
-        .into_iter()
-        .rev()
-        .filter(|name| seen.insert(name.clone()))
-        .collect();
-    latest.truncate(MAX_LOADED);
-    latest.reverse();
+    // When there are too many, the latest use counts, or one that's used all the time could go first...
+    let mut latest = HashSet::new();
 
-    latest
+    for name in names.iter().rev() {
+        if latest.len() == MAX_LOADED {
+            break;
+        }
+
+        latest.insert(name.clone());
+    }
+
+    names.into_iter().filter(|name| latest.remove(name)).collect()
 }
 
 /// The words of a text, also those in names such as `createIssue`.
@@ -424,6 +426,13 @@ mod tests {
         };
         let messages = [calls("a__one"), calls("run_command"), calls("a__two"), calls("a__one")];
 
-        assert_eq!(needed(&messages), ["a__two", "a__one"]);
+        assert_eq!(needed(&messages), ["a__one", "a__two"]);
+
+        // The one that wasn't used for the longest time goes, not the one that came up first...
+        let mut messages = messages.to_vec();
+        messages.extend((0..MAX_LOADED - 1).map(|at| calls(&format!("b__t{at}"))));
+        let names = needed(&messages);
+        assert_eq!(names.len(), MAX_LOADED);
+        assert_eq!(names[..2], ["a__one", "b__t0"]);
     }
 }

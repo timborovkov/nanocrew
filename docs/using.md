@@ -7,6 +7,7 @@
 - A new nano's chat starts with a few ideas for a first message. Pick one, and it's in the message box for you to change and send.
 - Send messages while a nano works, and it reads them at its next step. Or stop it. You can go on chatting while it waits for your OK.
 - Or queue a message, with Queue or Ctrl+Enter (⌘+Enter on a Mac). It gets a turn of its own when the work is done, in a group once everyone is done. Until then you can edit, move or delete it, or send it after all, and only you see it. After a stop or a problem, the queue waits until you press Resume. Up to 20 can wait in each chat.
+- **A question with options.** When your choice changes what a nano does next, it can ask with two to four answers to click. You can always write something else instead, which closes the question. So does a newer question from that nano. Only the person who was asked can click. An answer is no OK for anything: what needs your OK still asks for it.
 - **Keep at it.** For something big, press ∞ in the message box before you send. The nano goes on by itself until it's done, for days or weeks if it takes that.
     - A line above the message box says how it's going, since when, and what it used if the prices are known. There's no limit on what it may use, so pause or end it there when you want. You can go on chatting meanwhile.
     - It can wait for things, such as a build or a reply, and it tries again by itself when its model can't be reached.
@@ -69,10 +70,13 @@ Browse, preview, upload, download and delete the files on a nano's computer, or 
 ## Memory and skills
 
 - Nanos remember facts between chats, on their own or shared by the whole crew. They save without asking, and you can edit what they remember. What one saved after reading something from outside is [marked](security.md#when-nanos-ask-you) until you say it looks right.
+- Over time a memory gets things twice, or out of date. In Settings, under Shared memory, you can have your nanos tidy theirs at night. It's off until you turn it on, because it [costs a little](costs.md). They only touch what they wrote for you, never what you wrote yourself, what they saved for others, or shared memory. At most 10 memories are rewritten and about a fifth go each time. A nano's memory shows what changed and why, under Tidied lately, and anyone in the space can undo it for seven days. What someone changed since then stays beside what comes back.
 - A skill is a set of steps for a kind of task, with files if you like. Nanos load one when it fits, or you pick one with `/`.
 - Start with one of the five that come along, write your own, or ask a nano to save what it just did. You can also add one from a public GitHub repository, after reading all of it.
 
 - Nanos learn by themselves. When you correct how a nano does something, or it finds a way that works, it changes or writes the skill for that. Ten minutes after a longer chat went quiet, it also looks back at it, saves what it missed, and says in a sentence what it learned. If there was nothing, you don't see anything. What it learns this way is only for itself, or for whoever has the skill it improved. If it read something from outside in that chat, its skills are checked like anything else that lasts, and its memories are marked. Tell it to undo what you don't like, or turn this off in Settings, under Skills.
+
+Your nanos can also [report what they worked on](work-history.md) to a history your team can read.
 
 ## Routines
 
@@ -93,9 +97,20 @@ Everything a nano makes for you to look at is an artifact. It opens beside the c
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/page-dark.webp"><img src="images/page-light.webp" alt="The page Costs in November, with a chart by month, what was spent and what’s still to pay." width="480"></picture>
 
 - Ask for slides, an infographic, a small app, a game or anything else in HTML, and you see it working, not its code. **Show the code** in its menu has that. It runs [apart from everything else](security.md#html-that-nanos-make), so it can't get or send data, or remember anything for the next time. It can use pictures from the nano's computer, and [libraries and fonts from a few well-known sites](security.md#html-that-nanos-make).
-- Nanos also write documents and code, and make drawings. Copy one, download it, or ask for a change. Code only shows, and doesn't run.
+- Nanos also write documents and code, and make drawings. A nano can also make one straight from a file on its computer. Copy one, download it, or ask for a change. Code only shows, and doesn't run.
+- Ask for a picture, or send one and say what to change, once you [picked a model for that](models.md#pictures). You see it in the chat, and it can go on an artifact.
 - Pages are for figures and lists. Nanos make reports, dashboards and status boards, and keep them up to date, also from a routine. Go back to an older version of any artifact, print it, or [share it with a link](sharing.md#artifacts) that you can turn off.
 - Ask for an expense tracker, a small CRM or a trip planner, and a nano makes a page you work in: add, change and search records, move cards on a board, and see totals that keep up. Everyone in the space sees a change at once. What was deleted can come back for 30 days. Lists go out and in as CSV files.
+
+## Pull requests
+
+When nanos work on code, they open a pull request, and it shows as a card in the chat. So does one that a [coding agent](coding.md) opens for them, or whose link you ask a nano to show you.
+
+- For one on GitHub, the card says how it stands and follows it: a draft, checks that run or fail, changes someone asked for, approved, merged or closed. For one elsewhere, such as on GitLab, it has the link.
+- **See changes** opens the changed lines beside the chat. They only load then, and Nanocrew never saves them. What's too big for that opens on GitHub.
+- For private repositories, checks and reviews, [connect GitHub](connections.md#github).
+- If you wrote from Telegram, another chat app or by mail, the answer there brings the link.
+- Only you see the cards for what nanos did for you, because Nanocrew looks with your token.
 
 ## Tasks
 
@@ -114,11 +129,13 @@ Connect services such as Google Calendar, Slack, GitHub and Notion in Settings, 
 
 Most only take a click and a sign-in. Google, Slack, HubSpot and Asana need [a one-time set-up](connections.md#a-one-time-set-up) first.
 
-For a website without any of that, just ask. When a nano needs [a login](keychain.md), it shows you a form for it in the chat, signs in with its browser and never sees the password.
+For a website without any of that, just ask. When a nano needs [a login](keychain.md), it shows you a form for it in the chat, signs in with its browser and never sees the password. With [a payment card you saved](keychain.md#let-a-nano-pay), it can also pay at some shops, after your yes to each payment.
 
 ## Bots from another app
 
 [Bring your bots over](import.md) from Grok Bot, OpenClaw, Hermes, or an assistant such as ChatGPT or Claude, with their instructions, memory, skills and routines. Look at everything that was found, and choose what comes along.
+
+You can also [save a nano as a file](nano-files.md) and give it to someone with a Nanocrew of their own.
 
 ## What they may do without asking
 
@@ -126,7 +143,7 @@ For a website without any of that, just ask. When a nano needs [a login](keychai
 
 Nanos get on with what you ask for. Before they run a command, change a file or open a web page, a model checks that it fits, and you're asked when it isn't sure. In Settings, under Approvals, you can have them ask you each time instead, or never. You can also always allow, always ask about or block a tool or a site. Before you do, read [when nanos ask you](security.md#when-nanos-ask-you).
 
-**Approvals**, below the list, has everything that waits for your OK in one place, from all your nanos, groups and spaces. Answer one after the other there, without going to each chat. The number beside it says how many there are, and notifications bring you there too.
+**Approvals**, below the list, has everything that waits for your OK in one place, from all your nanos, groups and spaces. Answer one after the other there, without going to each chat. You can correct a [mail to someone else](mail.md) on its card before it goes out. The number beside it says how many there are, and notifications bring you there too.
 
 ## Logging in
 

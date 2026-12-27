@@ -45,6 +45,6 @@ export function connectionTo({ app }: Offer, services: Service[]): Service | und
 }
 
 /** Opens the form for the app, with nothing sent before its owner says so. */
-export function connectAddress(app: string, way: 'add' | 'composio', nanoId: number): string {
-    return `/settings/connections?${new URLSearchParams({ [way]: app, nano: String(nanoId) })}`;
+export function connectAddress(app: string, way: 'add' | 'composio'): string {
+    return `/settings/connections?${new URLSearchParams({ [way]: app })}`;
 }

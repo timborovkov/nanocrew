@@ -151,7 +151,8 @@ Look here before you make one. Controls are in `components/ui/`, the others besi
 | -------------- | ---------------------------------------------------------------------------------- |
 | `Message`      | One message, its parts and its copy button                                         |
 | `ToolLine`     | One line for something done, which opens to show the rest                          |
-| `ChatCard`     | Something that waits for its owner, or an artifact                                 |
+| `ChatCard`     | Something that waits for its owner, an artifact or a pull request                  |
+| `QuestionCard` | Something a nano asked, with answers to click. Closed, it shows which one it was   |
 | `SubagentLine` | A subagent, what it does now, and how to stop it. It opens beside the chat         |
 | `Speaker`      | Whose words follow, where more than one nano talks                                 |
 | `MessageQueue` | What waits for its turn, right above the message box, about four rows high at most |
@@ -171,7 +172,7 @@ A message with answers reads as one text, while it's written and once it's sent:
 
 On a phone there's no room for the face, except above a turn in a group.
 
-A call that waits for an OK and the question about it are one card (`data-asks`). What another nano said has a line on its left, like a quote.
+A call that waits for an OK and the question about it are one card (`data-asks`). A text its owner may correct turns into a field on that card, below what the nano wrote, and the buttons become Send and Cancel (`EditCall`). What another nano said has a line on its left, like a quote.
 
 In a group, a nano's name stands above its turn, close to its own words and well apart from what came before, so it's clear where one ends and the next begins.
 
@@ -208,13 +209,13 @@ On a phone the space is the title beside the logo, so more of the nanos are in s
 
 What someone pinned is on top, in the order they put it, with a little space below it instead of a title. Below that, the nano or group used last comes first. The pin is under the time of its row. With several, dragging a row moves it, with a finger after a long press, and so does the menu that its pin opens. From six chats on there's a search, because a field above three rows would only be in the way.
 
-The sidebar is for chats, so they begin right under the search. All other places are in one row at its bottom, the `Dock`, on a phone and on a computer alike: an icon over a word for each, and last whoever is logged in, with a menu for their settings and the way out. It has room for four, so a new place goes in a page that's there. What's left to set up is a card above it.
+The sidebar is for chats, so they begin right under the search. All other places are in one row at its bottom, the `Dock`, on a phone and on a computer alike: an icon over a word for each, and last whoever is logged in, with a menu for their apps, their settings and the way out. It's for places people come back to all the time, and has room for four. What they set up once, like apps, goes in that menu or in the settings, and any other new place in a page that's there. What's left to set up is a card above it.
 
 The settings are one list, where every page is in sight with an icon. Its groups say who or what something is for: you, your nanos, what they can use, the space or the whole install. A group has at least two pages, because a title above a single one says the same thing twice. Something new goes on a page that's there, as a `Setting`. Only what fits in none gets a page. From 1024 px the list is beside the page, and below that it's a page of its own.
 
 A settings page has its title once, an `Intro`, and a `Setting` for each thing. Where there's room, what a `Setting` is about is on the left and its controls on the right. It goes by the width of the page, not the screen (`@3xl/settings`), because the sidebar takes some of that. A page inside another, such as one skill, begins with `BackTo`, which hides where the bar at the top leads back already.
 
-A wide panel (`SidePanel` with `wide`) is for something to read or work on, like an artifact or a file from the chat, and takes 55 % of the room beside the sidebar. Its bar has the title and one line under it, a few buttons, and a menu with the rest. On a phone the title comes first, so all but the menu and the way out goes in there.
+A wide panel (`SidePanel` with `wide`) is for something to read or work on, like an artifact, a file from the chat or what a pull request changes, and takes 55 % of the room beside the sidebar. Its bar has the title and one line under it, a few buttons, and a menu with the rest. On a phone the title comes first, so all but the menu and the way out goes in there.
 
 The app also runs in a window of its own, up to the edges of a phone. What reaches an edge uses `app-bar`, `app-cover` or the `--safe-*` values, which keep clear of a notch and the bar at the bottom. What fills the screen uses `--visible`, which leaves out the keyboard. A line about the app itself goes in `AppNotice`, above everything, and never covers a page.
 

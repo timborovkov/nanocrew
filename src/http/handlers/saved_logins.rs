@@ -5,7 +5,7 @@ use laravel::validation::invalid;
 
 use crate::actions::devices::Login;
 use crate::actions::keychain::{self, Access, BadLogin, Typed};
-use crate::actions::spaces;
+use crate::actions::{payment_cards, spaces};
 use crate::models::{SavedLogin, SavedLoginPolicy, User};
 
 #[laravel::input]
@@ -49,6 +49,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         "Settings/Keychain",
         props! {
             logins => keychain::cards(&user).await?,
+            paymentCards => payment_cards::cards(&user).await?,
             nanos => spaces::choices(&user).await?,
         },
     ))

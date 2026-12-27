@@ -37,15 +37,17 @@ They also:
 
 - run commands, and make files such as spreadsheets and slides
 - work on code in [your GitHub repositories](docs/computers.md#github-gitlab-and-other-tools), once their computers have internet access
-- hand coding to [Claude Code](docs/coding.md), on your own plan
+- hand coding to [Claude Code, Codex, Grok Build or Mistral Vibe](docs/coding.md), on your own plan
+- run commands on [your own Mac or Linux computer](docs/computers.md#your-own-computer), if you connect it and say yes
 - [record and edit videos](docs/computers.md#videos), such as a demo of what they built
 - remember what matters, so you don't explain it twice
 - work by themselves, on a schedule or when another app calls
 - write documents and code, and make drawings, which open beside the chat
 - keep lists you work in, such as a small CRM or an expense tracker
 - use your other services, such as Google Calendar, Slack, GitHub and Notion
+- [report what they worked on](docs/work-history.md), what was decided and what's still open, to a history your team and other nanos can read, once you connect The Timeline
 - [join a Zoom, Google Meet or Microsoft Teams meeting](docs/meetings.md) and write it up, once you connect a service for it
-- [phone someone for you](docs/calls.md), such as a restaurant, after you said yes, once you connect Twilio
+- [phone someone for you](docs/calls.md), such as a restaurant, after you said yes, once you connect Twilio, Telnyx or 46elks
 - search the web without a key or an account, through [a search that comes with Nanocrew](docs/web-search.md)
 - reach you in Telegram, Slack, WhatsApp, Microsoft Teams, Lark, by SMS, [by email](docs/mail.md) or with a notification
 
@@ -111,7 +113,7 @@ It's early, so expect rough edges, and [make backups](docs/backups.md). [The cha
 - [What you can do with your nanos](docs/using.md)
 - [Settings](docs/configure.md), [models](docs/models.md) and [costs](docs/costs.md)
 - [Computers, browser and desktop](docs/computers.md), and [where they run](docs/places.md)
-- [Web search](docs/web-search.md), [meetings](docs/meetings.md), [phone calls](docs/calls.md), and [routines from other apps](docs/routines.md)
+- [Work history](docs/work-history.md), [web search](docs/web-search.md), [meetings](docs/meetings.md), [phone calls](docs/calls.md), and [routines from other apps](docs/routines.md)
 - [Telegram](docs/telegram.md), [Slack](docs/slack.md), [WhatsApp](docs/whatsapp.md), [Microsoft Teams](docs/teams.md), [Lark and Feishu](docs/lark.md), [SMS](docs/sms.md), [email](docs/mail.md), [notifications](docs/notifications.md) and [sharing](docs/sharing.md)
 - [Backups](docs/backups.md) and [updates](docs/updates.md)
 

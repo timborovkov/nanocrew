@@ -4,8 +4,8 @@ use app::actions::history::recent_runs;
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, crew, routine_cards, routine_runs, routines};
 use app::ai::NanoAgent;
-use app::models::{Nano, PushMessage, Routine, Run, TelegramAccount, TelegramOutgoing, User};
-use app::testing::{owner, settle};
+use app::models::{Nano, PushMessage, Question, QuestionStatus, Routine, Run, TelegramAccount, TelegramOutgoing, User};
+use app::testing::{owner, settle, settle_all};
 use laravel::ai::{Agent, Reply};
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -168,6 +168,75 @@ async fn what_a_run_made_is_never_kept_quiet(app: Application) -> laravel::Resul
     let entries = chat["entries"].as_array().expect("entries");
     assert!(entries.iter().any(|entry| entry["tool"] == "make_page"), "{entries:#?}");
     assert!(!chat["entries"].to_string().contains(NOTHING));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_question_of_a_routine_reaches_its_owner(app: Application) -> laravel::Result<()> {
+    let (user, nano, _) = watching(&app).await?;
+    let question = json!({ "question": "Close the roof?", "options": [{ "label": "Yes" }, { "label": "No" }] });
+    let _model = NanoAgent::fake()
+        .script([Reply::call("ask_question", question), Reply::text(NOTHING)])
+        .reply(NOTHING)
+        .prevent_stray_prompts();
+
+    an_hour_later(&app, &nano).await?;
+    // On Telegram, that's what it's about and then the question...
+    assert_eq!(heard().await?, (1, 2));
+    assert!(!Run::query().first_or_fail().await?.quiet);
+
+    // Nobody has to be there. It's still open long after...
+    an_hour_later(&app, &nano).await?;
+    app.travel(30.days());
+    let asked = Question::query().first_or_fail().await?;
+    assert_eq!((asked.user_id, asked.status), (user.id, QuestionStatus::Open));
+    assert_eq!(heard().await?, (1, 2));
+
+    Ok(())
+}
+
+/// What reaches a phone and Telegram when a routine asked something, and what its subagent did ended the work with this.
+async fn told_after_a_question(app: &Application, last: &str) -> laravel::Result<(u64, String)> {
+    let (_, nano, _) = watching(app).await?;
+    let start = json!({ "name": "Look", "task": "Look at the sky" });
+    let question = json!({ "question": "Close the roof?", "options": [{ "label": "Yes" }, { "label": "No" }] });
+    let _model = NanoAgent::fake()
+        .script([
+            Reply::call("start_subagent", start),
+            Reply::call("ask_question", question),
+            Reply::text("Someone looks."),
+        ])
+        .reply("Not a cloud.")
+        .reply(last)
+        .prevent_stray_prompts();
+
+    an_hour_later(app, &nano).await?;
+    settle_all().await?;
+
+    let sent = TelegramOutgoing::query().pluck(TelegramOutgoing::body).await?;
+
+    Ok((PushMessage::query().count().await?, sent.join("\n")))
+}
+
+#[laravel::test]
+async fn a_question_is_told_when_a_later_run_has_nothing_to_report(app: Application) -> laravel::Result<()> {
+    let (on_phone, sent) = told_after_a_question(&app, NOTHING).await?;
+
+    assert_eq!(on_phone, 1);
+    assert_eq!(sent.matches("Close the roof?").count(), 1, "{sent}");
+    assert!(!sent.contains(NOTHING), "{sent}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_question_goes_along_with_what_a_later_run_reports(app: Application) -> laravel::Result<()> {
+    let (on_phone, sent) = told_after_a_question(&app, "It stays dry.").await?;
+
+    assert_eq!(on_phone, 1);
+    assert_eq!(sent.matches("Close the roof?").count(), 1, "{sent}");
+    assert!(sent.contains("It stays dry.") && sent.contains("1. Yes"), "{sent}");
 
     Ok(())
 }

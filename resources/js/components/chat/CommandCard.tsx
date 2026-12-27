@@ -4,6 +4,7 @@ import { useState } from 'react';
 
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
+import { AGENTS } from '@/lib/coding';
 import { reveal } from '@/lib/reveal';
 import { orSay } from '@/lib/saves';
 import type { AwaitedCommand } from '@/lib/types';
@@ -14,9 +15,15 @@ interface CommandCardProps {
     chat: string;
 }
 
-/** A command or work of Claude Code that the nano goes on after, right above where its owner writes. */
+/** A command or work of a coding agent that the nano goes on after, right above where its owner writes. */
 export default function CommandCard({ command, chat }: CommandCardProps) {
     const [problem, setProblem] = useState<string>();
+    const agent = command.agent && AGENTS[command.agent].name;
+    const where = command.workplace
+        ? `${agent} works on it in ${reveal(command.workplace)}. It goes on once that’s over.`
+        : command.computer
+          ? `Runs on ${reveal(command.computer)}.`
+          : 'Runs on its computer. It goes on once that’s over.';
 
     function stop() {
         setProblem(undefined);
@@ -31,7 +38,7 @@ export default function CommandCard({ command, chat }: CommandCardProps) {
     return (
         <section
             aria-label={
-                command.workplace === null ? 'Waits for a command' : 'Waits for Claude Code'
+                command.computer ? 'A running command' : `Waits for ${agent ?? 'a command'}`
             }
             className="chat-column pb-2"
         >
@@ -42,9 +49,7 @@ export default function CommandCard({ command, chat }: CommandCardProps) {
                         {command.what}
                     </p>
                     <p role="status" className="wrap-anywhere text-muted-foreground">
-                        {command.workplace === null
-                            ? 'Runs on its computer. It goes on once that’s over.'
-                            : `Claude Code works on it in ${reveal(command.workplace)}. It goes on once that’s over.`}
+                        {where}
                     </p>
                 </div>
                 <Button variant="secondary" size="sm" onClick={stop}>

@@ -66,18 +66,29 @@ export default function TakeControl({
 interface ControlDialogProps {
     open: boolean;
     onChange: (open: boolean) => void;
-    trigger: ReactNode;
+    trigger?: ReactNode;
+    /** Whether nothing in it needs Escape, so that closes it too. */
+    closesOnEscape?: boolean;
+    /** What gets the focus once it's closed, if that isn't its trigger. */
+    finalFocus?: ComponentProps<typeof DialogContent>['finalFocus'];
     children: ReactNode;
 }
 
-/** It covers everything. Only its own buttons and Back on a phone close it. */
-export function ControlDialog({ open, onChange, trigger, children }: ControlDialogProps) {
+/** It covers everything. Only its own buttons and Back on a phone close it, and Escape where that's free. */
+export function ControlDialog({
+    open,
+    onChange,
+    trigger,
+    closesOnEscape = false,
+    finalFocus,
+    children,
+}: ControlDialogProps) {
     return (
         <Dialog
             open={open}
             onOpenChange={(next, { reason }) => {
                 // Escape and clicks belong to the page on the screen...
-                if (reason === 'trigger-press') {
+                if (reason === 'trigger-press' || (closesOnEscape && reason === 'escape-key')) {
                     onChange(next);
                 }
             }}
@@ -86,6 +97,7 @@ export function ControlDialog({ open, onChange, trigger, children }: ControlDial
             <DialogContent
                 showCloseButton={false}
                 onBack={() => onChange(false)}
+                finalFocus={finalFocus}
                 className="inset-0 flex h-(--visible) max-h-none max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 pt-(--safe-top) transition-none pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) sm:max-w-none"
             >
                 {children}

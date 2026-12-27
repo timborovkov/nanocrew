@@ -18,7 +18,9 @@ use tokio::time::timeout;
 use crate::actions::confirmations::Confirmation;
 use crate::actions::invites::hash;
 use crate::actions::sso;
-use crate::models::{ChatCode, Device, MailCode, Person, PushSubscription, SsoSetting, TelegramCode, User};
+use crate::models::{
+    ChatCode, Device, MailCode, OwnComputerCode, Person, PushSubscription, SsoSetting, TelegramCode, User,
+};
 use crate::services::feed::{Audience, Feed, FeedEvent};
 
 /// Which device a session belongs to.
@@ -512,6 +514,11 @@ pub async fn end_logins(
         .await?;
     MailCode::query().filter(MailCode::user_id.eq(user_id)).delete().await?;
     ChatCode::query().filter(ChatCode::user_id.eq(user_id)).delete().await?;
+    // ...or a computer connected.
+    OwnComputerCode::query()
+        .filter(OwnComputerCode::user_id.eq(user_id))
+        .delete()
+        .await?;
 
     let remember_token = laravel::str::random(60);
     db::query!(

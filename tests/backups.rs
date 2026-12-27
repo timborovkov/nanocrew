@@ -13,8 +13,8 @@ use app::actions::{group_chats, groups, invites, page_links, pages};
 use app::ai::NanoAgent;
 use app::models::{
     Block, Byline, Exchange, ExchangeStatus, FieldKind, Group, IncomingMail, MailAccount, Mailbox, Nano, OutgoingMail,
-    Page, PagePicture, PageRevision, Recording, Routine, Run, RunStatus, SharedFile, Space, Task, TaskChange,
-    TaskComment, TaskStatus, Trigger, Upload, User,
+    Page, PagePicture, PageRevision, Payment, PaymentCard, PaymentStatus, Recording, Routine, Run, RunStatus,
+    SharedFile, Space, Task, TaskChange, TaskComment, TaskStatus, Trigger, Upload, User,
 };
 use app::services::archive::{self, About, Writer};
 use app::services::runner::Runner;
@@ -253,6 +253,71 @@ async fn a_backup_comes_back_on_an_empty_machine() -> laravel::Result<()> {
 
     // Nothing private is left lying around...
     assert!(is_tidy(&new));
+
+    Ok(())
+}
+
+/// Whoever has a backup has its key too.
+#[tokio::test]
+async fn payment_cards_are_in_no_backup() -> laravel::Result<()> {
+    let old = Install::new().await?;
+    let nano = fill(&old).await?;
+    let secret = old
+        .app
+        .scope(async || {
+            let secret = laravel::crypt::encrypt_string("4242424242424242")?;
+            let card = create!(PaymentCard {
+                user_id: nano.creator_id,
+                name: "Left out of it",
+                brand: "Visa",
+                last_four: "4242",
+                encrypted_details: secret.clone(),
+                all_nanos: false,
+            })
+            .await?;
+            card.nanos().attach(nano.id).await?;
+            create!(Payment {
+                user_id: nano.creator_id,
+                nano_id: Some(nano.id),
+                payment_card_id: Some(card.id),
+                chain: "a",
+                site: "https://shop.example",
+                card: "Visa 4242",
+                amount: "€5",
+                purchase: "Tea",
+                status: PaymentStatus::Began,
+            })
+            .await?;
+
+            Ok::<_, laravel::Error>(secret)
+        })
+        .await?;
+
+    old.app.command("backup --without-workspaces").await.assert_successful();
+    let backup = old.only_backup();
+    let bytes = fs::read(&backup)?;
+    let has = |words: &str| bytes.windows(words.len()).any(|part| part == words.as_bytes());
+    assert!(!has(&secret) && !has("Left out of it"));
+
+    // It's still there, and what was paid is known on the other side...
+    old.app
+        .scope(async || {
+            assert_eq!(PaymentCard::query().count().await?, 1);
+
+            Ok::<_, laravel::Error>(())
+        })
+        .await?;
+    let new = Install::new().await?;
+    new.app
+        .command_args(["restore", &backup.to_string_lossy()])
+        .await
+        .assert_successful();
+    let count = async |query: &'static str| -> laravel::Result<Option<i64>> {
+        new.database().await?.query(query).scalar().await
+    };
+    assert_eq!(count("SELECT COUNT(*) FROM payment_cards").await?, Some(0));
+    assert_eq!(count("SELECT COUNT(*) FROM nano_payment_card").await?, Some(0));
+    assert_eq!(count("SELECT COUNT(*) FROM payments").await?, Some(1));
 
     Ok(())
 }
@@ -671,8 +736,8 @@ async fn only_an_install_that_has_a_coding_computer_keeps_it() -> laravel::Resul
     let nano = fill(&install).await?;
     install
         .change(
-            "INSERT INTO coding_computers (user_id, sandbox, signed_in)
-             SELECT id, 'nanocrew-019b0000-0000-7000-8000-000000000001', 1 FROM users LIMIT 1",
+            r#"INSERT INTO coding_computers (user_id, sandbox, agents)
+             SELECT id, 'nanocrew-019b0000-0000-7000-8000-000000000001', '["claude"]' FROM users LIMIT 1"#,
         )
         .await?;
     install
@@ -698,6 +763,60 @@ async fn only_an_install_that_has_a_coding_computer_keeps_it() -> laravel::Resul
             .assert_successful();
         let left = db::query!(install.database().await?, "SELECT COUNT(*) FROM coding_computers");
         assert_eq!(left.scalar::<i64>().await?, Some(kept));
+    }
+
+    Ok(())
+}
+
+/// Someone could have disconnected it since, and a copy of an install must never get into it.
+#[tokio::test]
+async fn only_an_install_that_has_someones_computer_keeps_it() -> laravel::Result<()> {
+    let install = Install::new().await?;
+    let nano = fill(&install).await?;
+    install
+        .change("INSERT INTO own_computer_keys (public_key, encrypted_private_key) VALUES ('ours', 'secret')")
+        .await?;
+    install
+        .change(
+            "INSERT INTO own_computers (user_id, name, public_key, system, runs_as, version)
+             SELECT users.id, keys.name, keys.name, 'Linux', 'ada', '0.1.0'
+             FROM (SELECT id FROM users LIMIT 1) AS users, (SELECT 'kept' AS name UNION SELECT 'gone') AS keys",
+        )
+        .await?;
+    install
+        .change(
+            "INSERT INTO own_computer_codes (user_id, code, encrypted_secret, expires_at)
+             SELECT id, 'code', 'secret', '2099-01-01 00:00:00' FROM users LIMIT 1",
+        )
+        .await?;
+    install.write_down(&[(&nano.sandbox, "local")]).await?;
+    install
+        .app
+        .command("backup --without-workspaces")
+        .await
+        .assert_successful();
+    let backup = install.only_backup().to_string_lossy().into_owned();
+    install.change("DELETE FROM own_computers WHERE name = 'gone'").await?;
+    let copy = Install::new().await?;
+
+    for (install, options, kept) in [
+        (&install, vec!["--replace", "--without-workspaces"], 1),
+        (&copy, vec!["--without-workspaces"], 0),
+    ] {
+        install
+            .app
+            .command_args([vec!["restore", &backup], options].concat())
+            .await
+            .assert_successful();
+        let database = install.database().await?;
+        let names = db::query!(database, "SELECT COUNT(*) FROM own_computers WHERE name = 'kept'");
+        assert_eq!(names.scalar::<i64>().await?, Some(kept));
+        let all = db::query!(database, "SELECT COUNT(*) FROM own_computers");
+        assert_eq!(all.scalar::<i64>().await?, Some(kept));
+        let keys = db::query!(database, "SELECT COUNT(*) FROM own_computer_keys");
+        assert_eq!(keys.scalar::<i64>().await?, Some(kept));
+        let codes = db::query!(database, "SELECT COUNT(*) FROM own_computer_codes");
+        assert_eq!(codes.scalar::<i64>().await?, Some(0));
     }
 
     Ok(())

@@ -35,10 +35,11 @@ A run is one piece of work for one nano and one person. A message starts one, an
 - **Long conversations.** How much goes to a model depends on the model. `ChosenModel::limits` takes what it turned down before, then what its provider says, then the public list. Instructions and tools count too, and `ai::room` estimates all of it, corrected by what the provider counted for the last step. Once there's a lot, `ai::results` shortens what tools returned a while ago, and the nano can get it back with `read_result` in the same run. If that isn't enough, `ai::summary` has the model write down what the older part came to. What people wrote stays word for word. The run keeps the summary, only for its own person, and later runs start from it. While there's still room, a failed summary is put off, for more steps each time. Once there's none, it's tried like any request. If nobody gives one, the run goes on with an excerpt of the older part, which is never saved, and neither is a summary made from one, so a later run can still get a real one. Nothing in the chat is deleted.
 - **Slow models.** A model that thinks, or sums up a long chat, can be silent for minutes. The HTTP client's usual 30 seconds would be too short for that, and the half hour a nano's request may take too long to wait for a dead connection. `providers::patiently` lets every request to a model be silent for five minutes, unless its own limit is shorter, so ask one only through `ChosenModel::apply`.
 - **What was said before that.** A nano gets the last hundred messages or so, and finds the rest with `search_chat` and `read_chat`. The chat isn't summed up as a whole. A summary that goes on for good would keep every outside mark for good too, so each nano that ever read a web page would ask before everything. A search only brings back the marks of what it found.
-- **A model that doesn't answer.** `actions::tries` decides what's next, by the `Remedy` of the error. What may be over soon is tried again up to three times: a busy provider, a timeout, an answer that broke off or can't be read, and one that says nothing before anything was done. After that, or at once when the account is empty or the key is refused, the run goes on with the backup model its person picked, until it ends. A request that was too long is sent again shorter. The run goes on from what's saved, so no tool runs twice and no message is there twice. What a provider turned down for another reason isn't sent again. The check of a goal is tried the same way, with the model the run works with and then the backup. If neither answers but may later, the goal waits a while, and after a few times its owner has to look. The checking model gets one more try right away.
+- **A model that doesn't answer.** `actions::tries` decides what's next, by the `Remedy` of the error. What may be over soon is tried again up to three times: a busy provider, a timeout, an answer that broke off or can't be read, and one that says nothing before anything was done. After that, or at once when the account is empty or the key is refused, the run goes on with the backup model its person picked, until it ends. A request that was too long is sent again shorter. The run goes on from what's saved, so no tool runs twice and no message is there twice. What a provider turned down for another reason isn't sent again. The check of a goal is tried the same way, with the model for reviews if its person picked one, or else the one the run works with, and then the backup. If neither answers but may later, the goal waits a while, and after a few times its owner has to look. The checking model gets one more try right away, and then the backup checks.
 - **Work for others.** `actions::delegation` carries requests and answers between nanos, as runs of their own, so nobody waits inside a run. In a group, a nano that names another one with an `@` gives it a turn in that chat, as a run with `Trigger::Mention`. Only being named does that: if every message woke everyone, one hello could set off dozens of turns. Every run remembers its `chain`: all that one message from the owner, or one run of a routine, set off.
 - **Keep at it.** A `Goal` says that a message isn't over when the nano stops talking. The work stays ordinary runs in the nano's own chat. When one ends, `goals::run_ended` decides in the same transaction what's next: another run (`Trigger::Goal`), a wait, a retry or its person. A timer starts what waited and picks up what a crash left. Only `finish_goal` ends one, after `ai/checker.rs` had a nano with no memory of the work look at it, with the tools that need no yes. The words the goal began with count as its owner's for the checking model on Auto.
-- **Subagents.** A nano starts them with its tools in `ai/team.rs`, and `actions::subagents` does the rest. Each works in the background, as a run with `Trigger::Subagent`. What it found comes back in a run with `Trigger::Report`. If the nano needs a result first, it ends its turn and goes on then. A subagent can't ask anyone, so it isn't offered a tool that would ask. On Auto that means the checking model never sees its calls. So on Ask and Auto it can search the web and look at files, and the rest needs a rule that always allows the tool. A search with an address, a number, a key or a long passage in it is turned down. Its nano is told what a subagent can use, so it doesn't hand out work that can't be done.
+- **A question with options.** `ask_question` saves a `Question`, and the nano's turn ends as always. No run waits, so a restart, a queue or other work can't get in its way, and typing an answer needs nothing of its own. A click makes the next run in the transaction that closes the question, so two tabs can't send two. What was clicked is in `picked` instead of `prompt`, because the nano chose those words: a page it read could have put them there. The model gets the question and the option as data, and hears that neither allows anything. What comes of a click also keeps the limits of the work that asked, such as the stricter mode of a nano it was for, because otherwise a question would be a way around them. Later clicks in a chat say nothing about a routine's work or another nano's request, so the checking model doesn't get them there, just as it doesn't get what was typed. While a nano keeps at something, `ask_owner` takes options too, and a click wakes the goal like a message does. A nano that works for another one can't ask, because its answer goes to that nano, and the person may not even know that it's at work.
+- **Subagents.** A nano starts them with its tools in `ai/team.rs`, and `actions::subagents` does the rest. Each works in the background, as a run with `Trigger::Subagent`. What it found comes back in a run with `Trigger::Report`. If the nano needs a result first, it ends its turn and goes on then. A subagent can't ask anyone, so it isn't offered a tool that would ask. On Auto that means the checking model never sees its calls. So on Ask and Auto it can search the web and look at files, and the rest needs a rule that always allows the tool. A search with an address, a number, a key or a long passage in it is turned down. Its nano is told what a subagent can use, so it doesn't hand out work that can't be done. One of the kind `Coding`, `Writing` or `Review` works with the model its person picked for that (`Specialty`), and has instructions of its own. A nano only hears that it should hand over such work if they picked one. A reviewer gets no tools that change files. A coder without them ends with all of its code, and its nano saves it, so what coders and writers say at the end may be longer (`SubagentKind::max_result`). The subagent keeps the name of the model that did its latest work, and only its person sees that.
 - **After a crash.** The `recover-runs` tick queues whatever was cut off. The nano has to know what it had begun, but the framework only saves a step once its tools are done. So `actions::begun` saves it before the first one runs, and a trigger in the database puts the framework's version into that row, in one transaction. The step's ID stays the same. It also drops a reply whose connection broke, so `runs::follow` saves the words that did arrive, and the nano goes on from them. `services::server_lock` keeps a second server out when `serve` starts, and any server while `restore` runs.
 
 A provider refuses a whole chat when a call in it has no result. Anthropic also refuses thinking that comes back after something before it changed. Both would leave a chat broken for good, so the rules about unfinished steps and `Thinking::keep_valid` have no exceptions.
@@ -63,6 +64,9 @@ The owner chooses Ask, Auto or Never ask, and rules for single tools and sites. 
 
 - Every tool checks again when it starts, because the rules may have changed since its step began.
 - A click is bound to what the owner saw. A page can change between the question and the answer, and then the same button may do something else.
+- The owner can correct a mail on its card instead of refusing it and explaining. `Declared::editable` names the texts that may change, for now only that of `answer_mail`, and everything else on the card is locked: who gets it was checked, and a new recipient would need a check of its own. The change is saved with the answer, in `Reviewed::edited`, and used up with it. So a restart in between sends the changed text, and one after that sends nothing, because the nano has to ask again. If the step is cut off while or after the mail goes out, the nano hears that it may have been sent, and with which text. That's written down with the step right before (`transcripts::edited`), because the results of a step are saved together, once all of its calls are done. Until then, the chat shows the changed text from there.
+- What was changed never goes into the call the nano made. Claude signs its thinking for exactly what follows it, and the nano would take the owner's words for its own. The framework runs the call with the new text (`Decision::edit`) and keeps that only with the result, where the chat reads it. The result also has the text for the model.
+- When a card has several calls, one yes still answers all of them, with whatever was changed in any. Telegram shows the nano's text and only takes a yes or a no to that. Someone who wants to change it opens the app.
 - `/approvals` gathers the cards of all chats for whoever they ask (`actions::approval_queue`), and answers them the way a chat does. Notices link there, because someone with many to answer shouldn't have to find each chat. There's no yes for all of them, since one only counts for what they saw. When a card goes or comes back, others slide under the pointer, so the page ignores a click right after that.
 - While a nano waits for its owner to take over the browser, the page stays as it is, so they never type a password on a page they didn't expect.
 - Work for another nano follows the strictest mode of everyone who asked. Otherwise a nano that must ask first could get around that by asking a trusted one.
@@ -75,9 +79,41 @@ A few connected tools go along with each step. Once there are more than 20, or t
 - No second model picks tools before each step. It would only see part of the work, cost a request each time, and empty the cache whenever it changed its mind.
 - All of them are still there under their own names, each with its rule, its version and its card. There's no tool that calls others by name, because nobody could see on a card or set in a rule what that does.
 
+## What a provider keeps of a chat
+
+Each step sends the whole chat again, and a provider charges less for a beginning it still has. So the instructions, the tools and their order, and the earlier messages stay the same wherever nothing about them changed. What does change goes with the latest message: memories, skills, what subagents do. `tests/caching.rs` compares what's sent between steps and between runs.
+
+`ai::caching` does what each provider needs for that:
+
+- **Anthropic** only keeps what a request marks, also through OpenRouter.
+- **OpenAI** gets a `prompt_cache_key`. Models before GPT-5.6 keep the beginning on single machines, and the key helps requests find the same one. Newer ones find it by themselves. For those, the key only keeps apart what people and chats have cached. So subagents of one nano don't share their instructions there.
+- **xAI, Mistral, Fireworks, Kimi and Together** ask for the same field, to have a conversation's requests end up at the same place. Most of them are connected by their address, so that's what decides.
+- **OpenRouter** gets the key as `session_id`, for every model. It stays with one provider for each conversation, because another one has nothing cached. Without a key it goes by the first message, and that one changes when the memories move on to the next. For OpenAI's models it also gets a `prompt_cache_key`, which it passes on. OpenRouter also groups the account's own log by it.
+- **Everyone else** gets neither. Gemini, DeepSeek and Groq do it by themselves, and their guides name no key. Cerebras only takes one for some of its models. Another server may refuse a whole request for a field it doesn't know, and that includes another address in `OPENAI_BASE_URL`. OpenAI's list for ChatGPT plans doesn't say whether they take the key, so it's left out there too.
+
+About the key:
+
+- There's one for each conversation and person: a nano's own chat, each group, each subagent. What they send begins differently anyway, and OpenAI asks for no more than about 15 requests a minute with one key. A conversation does one run at a time, so it seldom gets there.
+- It's a hash with `APP_KEY` of the conversation and the person, so nobody can tell from it who or which install it's for. It's never logged. After a restart it's the same, and a new `APP_KEY` only costs one miss.
+- A summary doesn't change it. The key only says where to look, and a provider compares the beginning itself, so an old one is never used by mistake. The instructions and a nano's own tools are still the same after a summary, and with a new key they'd be paid for in full again. Only connected tools it looked up in the part that's gone may be missing from the next run on, and they come last.
+- Whoever checks whether a goal is reached gets one of its own for each check, because that takes several steps and has nothing to do with the chat.
+- Checks of a call, summaries, tidying and trying out a model get none, because nothing follows on them.
+
 ## Limits on spending
 
 `actions::spending` keeps what one person lets their nanos spend, and the switch that pauses them. Every model request goes through the `Meter`, so that's where both are checked, right before the request. Nothing that asks a model can forget it.
+
+Sound and pictures don't go through the framework, so `voice::hear`, `readings::read` and `making_pictures::make` ask `before_asking` themselves.
+
+### Pictures
+
+`actions::making_pictures` has the model someone picked, and `services::image_models` knows how each provider wants to be asked.
+
+- **Counted first.** `runs.paid_pictures` goes up before the request, in one statement that adds up the whole chain, like paid searches. So nanos that work at once can't both get the last one, and a failed one stays counted.
+- **Asked once.** After a timeout nobody can tell whether the provider made it and charged. So the error says that, and tells the nano not to try again.
+- **A task of its own** asks and writes down the cost, because Stop drops the run but not what the provider charges. The record is there before the request, without a cost, so a restart can't lose it. It goes again if nothing was charged.
+- **What it cost** comes from OpenRouter and xAI with each picture. OpenAI and Google only say how many tokens it took, so their prices are in the code, and only models with one can be picked. Otherwise a limit wouldn't count them.
+- The computer is turned on before that, because a picture that can't be saved is paid for all the same.
 
 A run never waits for the price list. When it's slow, runs go on without it for ten minutes, but what works out the costs still gets it, or a limit would count too late. Before each request with a limit, `before_asking` prices what's already written down with the list the server has. `tell_reached` finds who reached a limit in a tick of its own, because their routines stop without a run that could say so.
 
@@ -87,17 +123,62 @@ A stranger can write words that read like orders: on a web page, in a file, in w
 
 The mark goes along when a nano tells another what it read. A copy keeps the time of the first reading. If a repeat renewed it, two nanos would keep each other marked forever.
 
+### A nano as a file
+
+Someone can save a nano as a file and give it away, and `docs/nano-files.md` describes what's in one. `actions::nano_files` collects it, `services::imports::nano_file` writes and reads it, and from there it's an import like any other.
+
+- **From a list, not by taking things out.** `NanoFile` has a field for each thing that may leave, so a new column on a nano or a routine stays here until someone adds it on purpose.
+- **Who may.** A file goes to people outside the space, like a shared page. So it's for whoever hired the nano and the space's owners. The others can read the nano's profile, but not give it away in the name of all.
+- **Whose things.** A skill and a routine are one person's, so nobody else can give them away, and the page only counts those of others. The space sees all memories of a nano, but one that was saved for someone may be about them, so only that person can let it go. That goes by who changed it last, because nothing else is saved. The profile is the space's: it goes in whoever wrote it, and the page says so if that was someone else, or a nano and nobody said yet that it looks right.
+- **What's still marked stays.** Its owner hasn't read it, and in a file it would look like their words. That includes a routine that a mail or another nano led to (`on_behalf`).
+- **Private runs** need no rule of their own, because nothing of a chat goes in. What a nano remembers from one is a memory for that person, and they see its text before they tick it.
+- **What was seen.** The parts have IDs by their order, and `seen` is a hash of all of them after cleaning. If a nano saves a memory meanwhile, the page shows everything again and nothing is ticked.
+- **Only when asked.** Looking for keys takes a while and happens one at a time. The page also reads itself again whenever a nano does something, so what could go in is a lazy prop. Someone may have waited long for it, so both answers check at the end whether they still may.
+- **Schedules** are written as a `When`, not as a cron expression, which can't say the 31st of a month that has none, or one time only.
+
+## Tidying memories
+
+A nano saves facts one at a time, so after some weeks its memory says things twice, or says what was true in spring. All of it goes into every chat and has a limit. So at night `actions::tidying` has a model go through it.
+
+**Whose model.** Memories belong to the space, but a model belongs to one person: they pay for it, and their provider reads what it gets. A memory has the person it was written for, so that's who tidies it. Each person's part is tidied apart, with their model, and only if they turned it on. The nano's owner doesn't tidy for the others, because then they'd pay for them, and send what those said to a provider nobody asked them about. The price is that the same fact saved for two people stays twice.
+
+**Why it reads no chats.** The [look back](#skills) at a quiet chat already saves what's worth keeping. A chat can hold what only its person may see, such as a call, and a memory is for the whole space. With only memories to go by, there's nothing private that could get out.
+
+**What nobody checked** gets a request of its own. In one with the rest, a stranger's words could talk the model into dropping a memory that's in their way, and whatever it wrote would need the mark. The model doesn't have to know any of this, because the two never meet.
+
+**Limits are in code:** at most 10 texts, and a fifth of the memories may go, but at least 2 and at most 20. Merging three into one takes two away. Whatever is over that, names a memory it didn't get, or is about one that changed while the model thought, is skipped, and the rest is done. Only once anything the model read has changed or gone, no memory is dropped that night: it may have been in the way only because that other one said the same. A rewritten memory keeps the date of the newest one in it, or it would look fresher than it is.
+
+**When.** From three at night by the clock of whoever it's for, or once the server is back. There have to be five memories it may change, and something new among them since the last time. `tidy_next` begins one each minute, so a server full of nanos doesn't ask all at once. It isn't a run, because it needs no tools, no computer and no chat: this way nothing waits for it. The row in `tidyings` comes before the request, so after a crash that night counts as used, and nobody pays twice.
+
+**The way back.** For seven days, anyone in the space can have the memories from before again. Something may have happened to them since: a person corrected a merged one, or said it looks right. Then that one stays, and the ones from before come back beside it, because we can't know which is wanted and a double is easy to delete. If there's no room for all of them, nothing changes and the page says so. What came back is `settled`: no tidying touches it again until the nano rewrites it, or it would be undone the next night. Someone who types what the nano remembers already hears that it's saved, so that one is `settled` too, or tidying could change what they typed. What came from an import counts as its owner's.
+
+**In a file.** A [nano as a file](#a-nano-as-a-file) has what its memories say now, and nothing from before a tidying. The mark, and whose a memory is, decide what may leave, and tidying changes neither.
+
+**It starts off.** It spends money while nobody is there, and changes what a nano knows. Looking back at a chat does the first too, but says in the chat what it saved. This has only its journal, so someone should have decided on it. Asking for an OK before each change isn't there: people would have to answer for what they don't remember being saved, and undoing it is one click.
+
 ## Skills
 
 A skill is the longest-lasting way to steer a nano, and its files can hold scripts. That's why its owner reads all of one from GitHub first, and why what's saved has to match exactly what they read.
 
 A nano also writes skills itself. It's told to do that while it works, but a model busy with a task often forgets. So once a chat has gone quiet, `actions::learning` has it look back, in a run with `Trigger::Learning`. The idea is from Hermes Agent, which does the same beside the chat. Here it's an ordinary run in the nano's own chat, so approvals, limits, the marks and Stop need nothing of their own. What it saved stays in the chat, because the owner should see it and can say "undo that". Without anything saved, all of it is `quiet`.
 
-It never keeps anyone waiting: `runs::start` ends it when there's other work. It covers what happened since the last look that wasn't cut off, but only starts after something new, or one that was stopped would be back a minute later.
+`actions::quiet_chats` starts such runs, because [reports](#work-history) come about in the same way. It never keeps anyone waiting: `runs::start` ends it when there's other work. It covers what happened since the last look that wasn't cut off, but only starts after something new, or one that was stopped would be back a minute later.
+
+## Work history
+
+Nanos report what they worked on to a place their owner chose, first The Timeline. An ordinary connected app wasn't enough for that: a nano would only write there when told to, and each note would need a yes.
+
+So once a chat has gone quiet, the nano looks back at it in a run with `Trigger::WorkReport`, before it looks back to learn. That run has `report_work` and the tools to read the chat, and nothing else. A nano that coordinates all others could have done this instead, but it couldn't see their chats with their owner.
+
+`report_work` is our own tool in front of the service's. The service's answer is a stranger's text and would mark every chat that was reported as having seen outside content. So the nano only hears our own words about how it went. It needs no yes, because the owner turned it on for this one place. The connection itself is an ordinary `McpServer`: which nanos may use it is also who reports, and reading there goes through its own tools and their rules.
+
+Another service is a new `HistoryService` with its address, and how it takes a note in `work_history::note`.
 
 ## Artifacts and lists
 
 Everything a nano makes to look at is an artifact, and the code calls all of them pages, because those came first. Nothing in one can get to the app, or have the browser of whoever opens it ask a stranger's site for something: a page is data, a document is Markdown that we draw, code is text, and a drawing is only shown as an image. HTML does run, in a frame that keeps it apart. Artifacts can be public. A list never is.
+
+A nano gives an artifact's source itself, or the path of a file on its computer, which is copied. That saves it from writing out what a script or a subagent has already written. Known limit: someone who has a rule to be asked first only sees the path on the card, not what's in the file.
 
 ### HTML
 
@@ -135,7 +216,7 @@ Meta calls this server for WhatsApp, and signs what it sends with the app's secr
 
 Microsoft calls this server for Teams, with a token that it signs for this one bot. The key has to be one for Teams, because others vouch for less. A chat is known by its whole address, and the bot's token only goes to Teams' own hosts. People are known by their ID in the company, and nobody from another company gets in.
 
-For SMS, the server asks Twilio for new messages, because Twilio only calls once and doesn't bring back what was missed. What comes in is treated like a mail: it's from outside, and what it leads to is always checked.
+For SMS, the server asks Twilio or 46elks for new messages, because Twilio only calls once and doesn't bring back what was missed. Telnyx has no list to ask for, so it calls this server at `/api/telnyx`, and signs that. What comes in is treated like a mail: it's from outside, and what it leads to is always checked.
 
 Anyone can write a mail in someone else's name, so only its signature (DKIM) counts. Most providers sign who wrote it, to whom, about what and the text, but not how it's laid out, and they let spaces change. Someone who passes a mail on could use that to have it read in another way. So a mail only counts if every way to read it says the same. It can also come back days later with fewer lines or signatures, which is why everything that was proven of it is remembered until it's too old. One case stays open: if a copy without the line that says a program wrote it comes before the original, it looks like a person's.
 
@@ -151,15 +232,23 @@ When a meeting is over, what was said becomes a file and a run of its own (`Trig
 
 ## Phone calls
 
-Twilio rings the number, and once someone answers it opens a WebSocket to `/api/calls/line`. Anyone can open one there, so Twilio's has to name a call that's ringing, with a token that's good for one time. `services::calls::talk` then carries the sound between that line and a voice model at OpenRouter. It's one loop without a database, so it's tested with both sides made up.
+A phone company (`Carrier`) rings the number, and once someone answers it opens a WebSocket to `/api/calls/line`. Anyone can open one there, so theirs has to name a call that's ringing, with a token that's good for one time. `services::calls::talk` then carries the sound between that line and a voice model at OpenRouter. It's one loop without a database, so it's tested with both sides made up.
 
-What the model said counts once Twilio says that it was played. Until then someone may have spoken over it, and the text says so. On hold nothing is played at all.
+What the model said counts once it was played. Until then someone may have spoken over it, and the text says so. On hold nothing is played at all.
 
-A `PhoneCall` is saved before Twilio is asked. `LiveCalls` knows which ones this server is on, to pass on what their owner writes. `phone_calls::follow` looks after the others every five seconds: those that nobody answered, and those that a restart cut off. Like a meeting, a call that's over becomes a run of its own (`Trigger::Call`) with a file, which is kept in the same way, and counts as from outside.
+A `PhoneCall` is saved before the phone company is asked. `LiveCalls` knows which ones this server is on, to pass on what their owner writes. `phone_calls::follow` looks after the others every five seconds: those that nobody answered, and those that a restart cut off. Like a meeting, a call that's over becomes a run of its own (`Trigger::Call`) with a file, which is kept in the same way, and counts as from outside.
 
 `place_call` and `answer_mail` have `Reach::SpeaksFor`, so its owner answers for each call and each mail, in every approval mode.
 
-When someone calls the number, Twilio asks `/api/calls/incoming` what to do, and signs that. `actions::incoming_calls` asks for a code, and then has Twilio open the same line, with a token that this server keeps in memory. `services::calls::incoming::patch` makes the phone look like a page to `services::voice::live`, so a call is an ordinary talk. What it leads to counts as from outside.
+When someone calls the number, the phone company asks `/api/calls/incoming` what to do, and shows that it's really them. `actions::incoming_calls` asks for a code, and then has the same line opened, with a token that this server keeps in memory. `services::calls::incoming::patch` makes the phone look like a page to `services::voice::live`, so a call is an ordinary talk. What it leads to counts as from outside.
+
+What differs between the phone companies is in `services::calls`: `Api` for what they're asked and told, and `Wire` for how they speak on the line. Everything else only knows `FromPhone` and `ToPhone`.
+
+- **Twilio** gets its XML with each call. It names the call and the token on the line, and signs its requests with the auth token.
+- **Telnyx** reads almost the same XML, but asks for it through an application, which has to exist before anyone can be called. It keeps the line's address as it is, so the call and the token are in there. It signs with a key of its own (Ed25519), and only its owner can look up the other half.
+- **46elks** takes JSON, plays recordings (`public/phone`), and signs nothing. So the addresses it's given hold a secret that follows from the API password. It opens a line by calling a second number, and can't be told what that line is for. So `Openings` remembers which calls it was just told to connect, and `/api/calls/answered` is where it asks once someone picked up. If it can't be told which call a line is for, nobody is connected, because anyone could dial that second number. It doesn't say what was played, so `Clock` works that out.
+
+Only Twilio can press keys. For the others, `tones` makes the sound of them, and nothing is taken back until they were heard, or a menu that goes on speaking would swallow them.
 
 ## Voice
 
@@ -222,6 +311,16 @@ A nano names a login and the fields, and `Sandbox::sign_in` types it:
 - The browser's errors may repeat a script, and so the password. A nano only gets our own words for them.
 - A login is for one exact origin. Someone who got into an account here could otherwise point it at a site of their own, and have a nano type the password there.
 
+Paying with a card (`actions::payments`) is built on the same parts, and differs where a card isn't like a password:
+
+- Nothing tells which step is the payment. Some pages charge once the last digit is there, others save the card for later. So `pay` fills in the card and presses the button in one script, after one yes that covers all of it.
+- That yes is for the page as it was. `OpenPage::stands_for` takes in its address, title, text, controls and when it was loaded. It's compared when the answer comes in and again in the browser, right before the first key. Once the card is typed, `type_card.js` looks whether an amount changed, and then takes the card out instead of pressing.
+- A shop often has its card fields in a frame from a payment company. The shop's page chooses that frame, so its address proves little, and a stranger's page could show the same one with a purchase of its own. To tell them apart we'd have to know every company's pages and ask them. So frames are refused, and the owner pays there with `request_takeover`.
+- The yes comes over a route of its own, with the security code. That code stays in memory (`SecurityCodes`), for the run it's for, and is taken out once. After a restart it's gone, so nothing is typed and the nano asks again.
+- A `payments` row is saved before the first key. It says how far the payment got, and stays at `began` if the server or the computer stopped in the middle. Nothing goes on from there by itself, and the next card shows it.
+- A number is often in sight, unlike a password. Its field is turned into one that hides it, everyone else's picture ends while it's typed, and a recording ends first. What the browser says afterwards goes through `services/sandbox/hiding.rs`, which takes out the numbers of cards the nano has used, also with spaces or dashes between. If the page still shows one, the browser leaves it, however the payment went.
+- What a site keeps, it can charge again. So `payments::paid` has everything that uses the page ask for a while after.
+
 A model that takes pictures can also look at the page and point at it (`ai/tools/seeing.rs`):
 
 - Most providers take no picture in a tool's result, so each one goes in a message right after it (`ai/pictures.rs`). That message is never saved, and old pictures drop out several at a time, so a provider's cache of the conversation holds.
@@ -265,17 +364,58 @@ A person's own shell on a computer, as `nano`. It says what it shows, and hears 
 
 Coding agents keep their sign-in in a file that every command of the same user can read. So they don't run on nanos' computers, where a page a nano read could have it send that file away. They run on one more computer for each person, without a nano (`models::CodingComputer`), and signing in once there is enough for all nanos.
 
-- Signing in is `claude auth login` in a terminal, over the same script as a nano's. Anthropic lets others host its program if everyone signs in themselves with Anthropic's own flow, and this way we never touch what's secret.
-- Claude Code is installed there with npm the first time, into the home folder, and not in our image. Nobody who doesn't want it has to download it.
-- `signed_in` is what it said when a terminal closed. Asking each time the page opens would keep the computer on.
+- What's different for each agent is in `actions::coding_agents`: how to get it, sign in, ask whether it's signed in, send it off and read what it said. A new one is a `CodingAgent` with its `Program` there, and its words in `lib/coding.ts`.
+- Signing in is the agent's own command in a terminal, over the same script as a nano's. Anthropic lets others host its program if everyone signs in themselves with Anthropic's own flow, and this way we never touch what's secret. The others sign in with a code for another device, because this computer has no browser.
+- An agent is installed there the first time, into the home folder, and not in our image. Nobody who doesn't want one has to download it.
+- `CodingComputer::agents` has those that said they're signed in when a terminal closed. Asking each time the page opens would keep the computer on.
+- Vibe has no command for that. Asked with no tokens to spend, it stops at that limit without asking a model, and only gets there with a key.
+- A check that takes longer than 30 seconds says nothing, since the computer may only be busy. The page then keeps what it knew, and a turn starts anyway.
 
-A nano never gets a command there. It picks a workplace by its name and writes a task, and `actions::coding_sessions` puts both into a fixed script as arguments. So what it can reach is what Claude Code does with the task.
+Someone's nano sets up code workplaces too (`workplaces::set_up`), because talking to it is easier than a form. A workplace says whether its nanos ask before each task, so a nano that could change one alone could also stop itself from being asked. That's why each change is a card, in every mode and whatever the rules say (`Reach::SetsUp`). The card also names what the nano left out, such as that all nanos may use it.
+
+The list of repositories comes from GitHub with the token of a connection (`github_access::repositories`), and only when someone opens the picker. A sign-in through Composio has no token that we or an agent could use, so it isn't in there.
+
+A nano never gets a command there. It picks a code workplace by its name and writes a task, and `actions::coding_sessions` puts both into a fixed script as arguments. So what it can reach is what the agent does with the task.
 
 - The work goes on after the nano's turn, like a command it waits for: it's saved in `coding_sessions`, the `follow-coding` tick looks for its end, and a `Trigger::Command` run tells the nano in the same chain. That's why it's only for a nano's own chat. Elsewhere someone expects the answer from the turn itself.
-- The script prints the session's ID and one word for how it went before anything Claude Code said. Only the first line like that counts, because the rest can be anyone's.
+- The script prints the session's ID and one word for how it went before anything the agent said. Only the first line like that counts, because the rest can be anyone's.
 - Every session has a git worktree and a branch, over one copy of the repository. A lock lets only one of them get or update that copy at a time.
-- Claude Code runs with `bypassPermissions`, because nobody can answer it. The computer of its own is what holds it. MCP servers and the apps of the Claude account are off, or a nano could reach them through it without any of our rules.
-- Cloud sessions can't be started from a script yet, only from Claude Code's own screen. So all work is on this computer.
+- Agents do everything without asking, because nobody can answer them. The computer of their own is what holds them. MCP servers and the apps of the account are off, or a nano could reach them through an agent without any of our rules.
+- Codex names its sessions itself. The script keeps that name beside the result, and the rest of Nanocrew only knows ours. If Codex was stopped before it said one, that session can't go on, or it would start over without the task.
+- OpenCode isn't one of them. It has free models that need no account, and could send someone's code to one they never picked.
+- Claude Code's cloud sessions can't be started from a script yet, only from its own screen. So all work is on this computer.
+
+### People's own computers
+
+A nano can run commands on a computer of its owner's own. `nanocrew-link`, in `link/`, runs there as that person. It's a package of its own, so the server's tests don't build it, and it shares one file with the server: `link/src/protocol.rs`. The [design](own-computers-design.md) says why it's made like this, and what may come next.
+
+- The computer opens a WebSocket to `/api/own-computers/line`, because most can't be reached from outside. Anyone can open one, so `own_computers::carry` says nothing before the other side has shown a code or that it knows our key, and does nothing before it has shown its own.
+- What goes over it is encrypted by Noise, from the `snow` crate. A code is an ID and a secret. Both sides mix the secret into the first meeting (`XXpsk0`), so a wrong one ends it, and each learns the other's key there. Later they meet with those keys (`IK`).
+- A command is an `OwnCommand`, with a number that's saved here before it's sent, and there before it starts. It's sent once. After a break the server only asks what became of a number (`left_open`), and a number that was answered never starts later. If nobody knows how one ended, the nano hears exactly that.
+- `services::own_computers::Lines` has the open lines in memory. That works because only one server uses a database.
+- Stop is saved in the transaction that ends the work (`stopping`), and sent after it. If the computer is off, that's the first thing it hears when it's back. By then it has ended everything itself, because it does so after two minutes alone.
+- Waiting for a command is the tool's own work, so nothing wakes a nano later. A command that goes on after its turn is seen with `check_on_computer`.
+- Whether it asks is up to the computer (`OwnComputer::asks`), and work that came from outside always asks (`own_commands::came_from_outside`). It isn't enough that outside content is in sight: that would be almost always, since what a computer prints is outside content too.
+- A yes is for the computer that was on the card, by its key (`AskedComputer`). `run_on_computer` compares it once more right before it sends.
+
+## Pull requests
+
+Work on code ends in a pull request, or its owner never sees it. So every nano is told to open one and show it with `show_pull_request`, and a coding agent to push its branch and open one (`ABOUT` in `actions::coding_sessions`). Models forget, so `actions::pull_requests` also looks by itself: `made_in` asks GitHub for one from the branch of a session that ended, and `notice` reads the result of a command or a connected tool that opens or pushes. For a command in the background, that's the result that says how it ended (`notice_later` when the nano is woken for it). A link that's only mentioned gets no card.
+
+A card is a `PullRequest`, one for each person, nano and address. It moves to where it was shown last.
+
+- **How it stands** is asked at GitHub and saved: the title, stage, checks, review and how much changed. The `follow-pull-requests` tick asks again, often while something happens there and less and less after that. It stops once one is merged, after two weeks for a closed one, which can be opened again, and after half a year without any change. When GitHub says that a token asked too much, only what needs that token waits.
+- **With whose token:** those of the run's person that this nano may use (`github_access::readers`), one after the other, and last without any, as for everyone. So a card is only for that person, also in a group. Without a token we only ask for the pull request itself, because GitHub answers just 60 such requests an hour.
+- **In Telegram, other chat apps and mail** there's no card, so the answer brings the link (`Made::pulls`). One that a subagent opened comes with the nano's answer to its report.
+- **On other sites,** such as GitLab, a card only has the link. Asking there would mean a sign-in for each service.
+- **The title is a stranger's words.** The page shows it, and the model only hears our own words for how it stands.
+
+The changed lines can be a lot, and are someone's code. So they're never saved, cached or logged, and take this way only:
+
+1. Opening the panel (`?pull=`) asks for the optional prop `changes`. No other visit and no live update does.
+2. `pull_requests::changes` first asks how much there is. More than 300 files or 20,000 lines aren't loaded at all, and the panel links to GitHub.
+3. Of what's loaded, `within_limits` keeps up to 400 lines for each file and 2,000 together. The rest is a link for each file.
+4. `useChanges` takes them out of the page's props and the browser's history as soon as they're there. Only the open panel holds them, and closing it lets go of them.
 
 ## What leaves an install about itself
 

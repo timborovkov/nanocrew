@@ -31,6 +31,20 @@ export function reveal(text: string): string {
     );
 }
 
+/** Leave out what `reveal` spells out. */
+export function strip(text: string): string {
+    let left = text;
+
+    // What was between two of them may have kept the second one in its place...
+    for (let round = 0; round < 10 && reveal(left) !== left; round++) {
+        left = left.replace(PATTERN, (found: string, hidden: string | undefined) =>
+            hidden === undefined ? found : '',
+        );
+    }
+
+    return left;
+}
+
 function codePoint(character: string): string {
     return (character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0');
 }

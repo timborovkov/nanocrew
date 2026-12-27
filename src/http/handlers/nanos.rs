@@ -11,9 +11,10 @@ use super::{nano_pictures, welcome};
 use crate::actions::devices::Login;
 use crate::actions::nanos::{Edit, Profile};
 use crate::actions::opened_files::Which;
-use crate::actions::{self, opened_files, page_lists, pages, spaces};
+use crate::actions::{self, opened_files, page_lists, pages, pull_requests, spaces};
 use crate::models::{
-    self, ApprovalMode, COLOR, Effort, FromOthers, Nano, NanoPolicy, Notify, PICTURES, PagePolicy, PageRevision, User,
+    self, ApprovalMode, COLOR, Effort, FromOthers, Nano, NanoPolicy, Notify, PICTURES, PagePolicy, PageRevision,
+    Person, User,
 };
 use crate::services::feed::Feed;
 use crate::services::sandbox::Sandbox;
@@ -168,6 +169,8 @@ pub struct Place {
     /// The file that's open beside the chat: one that came with a message, or that a group has.
     pub upload: Option<u64>,
     pub shared: Option<u64>,
+    /// The pull request that's open there.
+    pub pull: Option<u64>,
 }
 
 /// What's open beside a nano's chat. Something that's gone, or isn't this nano's, is nothing: the chat still
@@ -215,6 +218,7 @@ pub async fn show(
         place.subagent.is_some() && subagent.is_none() && request.header("x-inertia-partial-data").is_none(),
         404,
     )?;
+    let (tidied, tidier) = (nano.clone(), user.clone());
     let (looked_at, scrolled, planned) = (nano.clone(), nano.clone(), nano.clone());
     let hearer = user.clone();
     let (viewer, reader, looker) = (user.clone(), user.clone(), user.clone());
@@ -230,12 +234,15 @@ pub async fn show(
         shared: place.shared,
     };
     let file_reader = user.clone();
+    let pull = pull_requests::open(place.pull, &[nano.id], Person::from(&user)).await?;
+    let opened_pull = pull.clone();
     let looks = page_lists::read_looks(place.looks.as_deref());
     let touched = place.touched.as_deref().map(super::pages::read_touched);
     let is_part = touched.is_some();
     let memories = actions::memories::cards(actions::memories::own(&nano).await?, &user).await?;
     let memory_fits_shared = actions::memories::fits_shared(&nano).await?;
     let may_delete = user.can(NanoPolicy::delete, &nano).await?;
+    let may_give_away = user.can(NanoPolicy::give_away, &nano).await?;
     let services = actions::connections::labels(&user).await?;
     let skills = actions::skills::choices(std::slice::from_ref(&nano), &user).await?;
 
@@ -256,6 +263,8 @@ pub async fn show(
             }),
             routines => inertia::optional(async move || actions::routine_cards::load(&planned, &viewer).await),
             memories => memories,
+            tidyings => inertia::optional(async move || actions::tidying::journal(&tidied, &tidier).await),
+            nanosTidy => user.nanos_tidy_since.is_some(),
             pages => actions::pages::list(nano.id, &carded).await?,
             artifact => inertia::lazy(async move || {
                 Ok::<_, laravel::Error>(match beside(&opened_by, &opener, &open).await? {
@@ -279,9 +288,16 @@ pub async fn show(
                 })
             }),
             openedFile => inertia::lazy(async move || opened_files::open(&file_reader, file).await),
+            pull => pull.map(pull_requests::Shown::from),
+            // Asks GitHub, and can be a lot, so only for a page that has it open...
+            changes => inertia::optional(async move || match opened_pull {
+                Some(pull) => pull_requests::changes(pull).await,
+                None => Ok(None),
+            }),
             lists => actions::lists::listed(nano.space_id).await?,
             memoryFitsShared => memory_fits_shared,
             mayDelete => may_delete,
+            mayGiveAway => may_give_away,
             isShared => spaces::is_shared(nano.space_id).await?,
             nanoUsage => actions::usage::of_nano(&nano, &user).await?,
             nanoSpent => actions::spending::spent(&user, Some(nano.id)).await?,

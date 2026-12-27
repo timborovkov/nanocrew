@@ -12,8 +12,8 @@ use app::config::services::SandboxConfig;
 use app::models::{ApprovalMode, Effect, Nano, RuleKind, User};
 use app::services::approvals::{Rule, Standing};
 use app::services::sandbox::{
-    Act, BROWSER_MARK, Filling, Gesture, Halt, Keys, Kind, NotJoined, Page, PageMark, Said, Sandbox, Screen, ScreenOf,
-    Secret, SecretFilling, Size, Spot, Target, Terminal, With,
+    Act, BROWSER_MARK, CardDetails, CardField, CardPart, Checkout, Filling, Gesture, Halt, Keys, Kind, NotJoined, Page,
+    PageMark, Paid, Said, Sandbox, Screen, ScreenOf, Secret, SecretFilling, Size, Spot, Target, Terminal, With,
 };
 use laravel::stream::{StreamExt, TryStreamExt};
 use laravel::testing::prelude::*;
@@ -1669,7 +1669,9 @@ perl /tmp/pages.pl >/dev/null 2>&1 &"#;
         connected: Default::default(),
         own_sites: Default::default(),
         logins: Default::default(),
+        payments: app::services::approvals::Payments::default(),
         workplaces: Default::default(),
+        computers: Default::default(),
         awaits_takeover: false,
         offline: false,
     };
@@ -3268,6 +3270,215 @@ async fn a_person_can_use_a_terminal() -> laravel::Result<()> {
     assert_eq!((before.output.trim(), after.trim()), ("2", "0"));
     assert!(said.contains("mine"));
     assert_eq!(ended, Said::Ended);
+
+    Ok(())
+}
+
+/// A shop on this computer. What was sent, how often, and by which way is at `/sent`.
+const SHOP: &str = r#"mkdir -p /tmp/shop && cd /tmp/shop
+cat >serve.py <<'END'
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+sent = []
+fields = '''<label>Card number <input name=n autocomplete=cc-number></label>
+<label>Name <input name=h></label><label>Expires <input name=e placeholder=MM/YY></label>
+<label>CVC <input name=c autocomplete=cc-csc></label>'''
+def shop(attributes='', inside=fields, script=''):
+    return f'<title>Checkout</title><p id=total>Total €23.90</p><form {attributes}>{inside}<button>Pay</button></form><script>{script}</script>'
+pages = {
+    '/': shop('method=post action=/paid'),
+    '/get': shop(''),
+    '/away': shop('method=post action=http://127.0.0.1:8000/paid'),
+    '/other': shop('method=post action=/paid', fields.replace('cc-number', 'off').replace('Card number', 'Search Japan')),
+    '/parts': shop('method=post action=/paid', fields.replace('name=n', 'name=n maxlength=4')),
+    '/fee': shop('method=post action=/paid', script="document.querySelector('[name=n]').oninput = () => { total.textContent = 'Total €99.00' }"),
+    '/short': shop('method=post action=/paid', script="document.querySelector('[name=n]').oninput = (event) => { event.target.value = event.target.value.slice(0, 6) }"),
+    '/kroner': shop('method=post action=/paid', script="document.querySelector('[name=n]').oninput = () => { total.textContent = 'Total 2 299 kr' }").replace('Total €23.90</p>', 'Total 1 299 kr</p>'),
+    '/plain': shop('method=post action=/paid', script="document.querySelector('[name=n]').oninput = () => { total.textContent = 'Total 123.90' }").replace('Total €23.90</p>', 'Total 23.90</p>'),
+    '/focus': shop('method=post action=/paid', script="document.querySelector('[name=n]').onfocus = () => { total.textContent = 'Total €99.00' }"),
+    '/feeshows': shop('method=post action=/paid', script="document.querySelector('[name=n]').oninput = (event) => { if (event.target.value) total.textContent = 'Total €99.00 with ' + event.target.value }"),
+    '/turns': shop('onsubmit="event.preventDefault()"', script="document.querySelector('[name=c]').oninput = (event) => { setTimeout(() => { event.target.type = 'text' }) }"),
+    '/stays': shop('onsubmit="event.preventDefault()"'),
+    '/shows': shop('onsubmit="event.preventDefault(); total.textContent = this.n.value"'),
+    '/inside': shop('onsubmit="event.preventDefault(); inside.contentDocument.body.textContent = this.n.value"') + '<iframe id=inside></iframe>',
+    '/spaces': shop('method=post action=/paid', script="document.querySelector('[name=n]').oninput = (event) => { event.target.value = event.target.value.replace(/\\D/g, '').replace(/(.{4})(?=.)/g, '$1 ') }"),
+    '/frame': '<title>Checkout</title><p>Total €23.90</p><iframe src=/ title=Card></iframe><button>Pay</button>',
+}
+class Site(BaseHTTPRequestHandler):
+    def answer(self, text):
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.end_headers()
+        self.wfile.write(text.encode())
+    def do_GET(self):
+        self.answer(str(len(sent)) + ' ' + str('4242' in self.path) if self.path == '/sent' else pages.get(self.path.split('?')[0], '?'))
+    def do_POST(self):
+        said = self.rfile.read(int(self.headers['Content-Length'])).decode()
+        sent.append(said)
+        # As shops do, without the number...
+        self.answer('<title>Paid</title>got ' + said.replace('4242+4242+4242+4242', 'N').replace('4242' * 4, 'N').replace('c=737', 'c=C'))
+    def log_message(self, *_):
+        pass
+ThreadingHTTPServer(('127.0.0.1', 8000), Site).serve_forever()
+END
+python3 serve.py >/dev/null 2>&1 & sleep 1"#;
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn the_browser_pays_without_telling_the_number() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
+    let name = new_name();
+    sandbox.run(&name, SHOP).await?;
+
+    let number = "4242424242424242";
+    let site = "http://localhost:8000";
+    let pay = async |path: &str, number_in: &str, change: Option<&str>| -> laravel::Result<Paid> {
+        let page = sandbox.open_page(&name, &format!("{site}{path}")).await?;
+        let refs: Vec<_> = [number_in, "Name", "Expires", "CVC", "Pay"]
+            .map(|label| (target(&page.controls, label), label))
+            .into();
+        let fields: Vec<_> = refs
+            .iter()
+            .zip([
+                CardPart::Number,
+                CardPart::Name,
+                CardPart::Expiry,
+                CardPart::SecurityCode,
+            ])
+            .map(|((reference, label), part)| CardField { reference, label, part })
+            .collect();
+        let seen = sandbox.page_now(&name).await?.expect("a page").stands_for();
+
+        if let Some(path) = change {
+            sandbox.open_page(&name, &format!("{site}{path}")).await?;
+        }
+
+        let checkout = Checkout {
+            site,
+            page: &seen,
+            fields: &fields,
+            button: (&refs[4].0, "Pay"),
+        };
+        let card = CardDetails {
+            number: number.to_owned(),
+            month: 4,
+            year: 2099,
+            holder: "Ada Lovelace".to_owned(),
+            security_code: Some("737".to_owned()),
+        };
+
+        sandbox.pay(&name, &checkout, &card).await
+    };
+    let sent =
+        async || -> laravel::Result<String> { Ok(sandbox.open_page(&name, &format!("{site}/sent")).await?.text) };
+
+    let mut paid = Vec::new();
+
+    for path in ["/", "/get", "/spaces"] {
+        paid.push((path, pay(path, "Card number", None).await?));
+    }
+
+    let after_paid = sent().await?;
+    let mut refused = Vec::new();
+
+    for (path, label, change, why) in [
+        ("/", "Card number", Some("/"), "changed since your owner saw it"),
+        ("/away", "Card number", None, "to another site"),
+        (
+            "/other",
+            "Search Japan",
+            None,
+            "doesn't say that it's for a card's number",
+        ),
+        ("/parts", "Card number", None, "several fields"),
+        ("/focus", "Card number", None, "changed since your owner saw it"),
+    ] {
+        refused.push((path, pay(path, label, change).await?, why));
+    }
+
+    let mut stopped = Vec::new();
+
+    for (path, why) in [
+        ("/fee", "An amount on the page changed"),
+        ("/kroner", "An amount on the page changed"),
+        ("/plain", "An amount on the page changed"),
+        ("/short", "didn't take what goes in it"),
+    ] {
+        let answer = pay(path, "Card number", None).await?;
+        stopped.push((path, answer, why, sandbox.read_page(&name).await?));
+    }
+
+    // It leaves a page with the number on it, also where nothing was pressed...
+    let fee_shows = pay("/feeshows", "Card number", None).await?;
+    let after_fee = sandbox.read_page(&name).await;
+    let after_refused = sent().await?;
+    let turns = pay("/turns", "Card number", None).await?;
+    let stays = pay("/stays", "Card number", None).await?;
+    let left = sandbox.read_page(&name).await?;
+    let shows = pay("/shows", "Card number", None).await?;
+    // The browser left that page...
+    let after_shows = sandbox.read_page(&name).await;
+    let inside = pay("/inside", "Card number", None).await?;
+    let after_inside = sandbox.read_page(&name).await;
+    // Neither the number nor the code is in what the browser keeps...
+    let kept = std::process::Command::new("docker")
+        .args(["exec", "--user", "root", &name, "sh", "-c"])
+        .arg(format!(
+            "sleep 2; grep -rlaE '{number}|4242 4242 4242|n=4242' /home/browser /tmp /run /workspace 2>/dev/null; echo looked"
+        ))
+        .output()?;
+    let framed = sandbox.open_page(&name, &format!("{site}/frame")).await?;
+    sandbox.destroy(&name).await?;
+
+    for (path, answer) in paid {
+        let page = match answer {
+            Paid::Pressed(Some(page)) => page,
+            Paid::Pressed(None) => panic!("{path} was paid without a page"),
+            Paid::NotTyped(why) => panic!("{path} wasn't typed: {why}"),
+            Paid::Typed(why) => panic!("{path} wasn't pressed: {why}"),
+            Paid::Unknown => panic!("nobody knows about {path}"),
+        };
+        assert_eq!(page.text, "got n=N&h=Ada+Lovelace&e=04%2F99&c=C", "{path}");
+        assert!(!page.address.contains('?'), "{path} {}", page.address);
+    }
+
+    assert_eq!(after_paid, "3 False");
+
+    for (path, answer, why) in refused {
+        let Paid::NotTyped(said) = answer else {
+            panic!("{path} was typed");
+        };
+        assert!(said.contains(why), "{path}: {said}");
+    }
+
+    for (path, answer, why, page) in stopped {
+        let Paid::Typed(said) = answer else {
+            panic!("{path} didn't stop");
+        };
+        assert!(said.contains(why), "{path}: {said}");
+        assert!(!page.controls.contains("4242"), "{path} {}", page.controls);
+    }
+
+    assert_eq!(after_refused, "3 False");
+    assert!(matches!(fee_shows, Paid::Typed(_)));
+    assert!(matches!(stays, Paid::Pressed(_)));
+    let Paid::Pressed(Some(turned)) = turns else {
+        panic!("a field that shows what's in it stopped it");
+    };
+    assert!(!turned.controls.contains("737"), "{}", turned.controls);
+    assert!(
+        !left.controls.contains("4242") && !left.controls.contains('•'),
+        "{}",
+        left.controls
+    );
+    assert!(matches!(shows, Paid::Pressed(None)));
+    assert!(matches!(inside, Paid::Pressed(None)));
+
+    for left in [after_fee, after_shows, after_inside] {
+        assert!(left.is_err_and(|error| error.to_string().contains("No page is open")));
+    }
+
+    assert_eq!(String::from_utf8_lossy(&kept.stdout).trim(), "looked");
+    assert!(framed.controls.contains("Iframe"), "{}", framed.controls);
 
     Ok(())
 }

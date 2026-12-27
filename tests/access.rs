@@ -7,12 +7,13 @@ use app::actions::tasks::Change;
 use app::actions::{groups, invites, lists, members, readings, spaces, tasks, voice};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
-    ApprovalRule, Block, CallStatus, Can, ChatAccount, ChatApp, ChatKind, CodingWorkplace, Effect, FieldKind, Goal,
-    GroupMessage, IncomingMail, MailAccount, McpServer, Meeting, MeetingService, MeetingStatus, Memory,
-    ModelConnection, Nano, NanoPicture, Page, PagePicture, PageRevision, Passkey, Pause, PhoneCall, Platform, Provider,
-    PushSubscription, QueuedMessage, Recording, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run,
-    SavedLogin, Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange,
-    TaskPart, TaskStatus, TelegramAccount, Trigger, Upload, User, WaitingMail,
+    ApprovalRule, Block, CallStatus, Can, ChatAccount, ChatApp, ChatKind, Choice, CodingWorkplace, Effect, FieldKind,
+    Goal, GroupMessage, IncomingMail, MailAccount, McpServer, Meeting, MeetingService, MeetingStatus, Memory,
+    ModelConnection, Nano, NanoPicture, OwnComputer, Page, PagePicture, PageRevision, Passkey, Pause, PaymentCard,
+    PhoneCall, Platform, Provider, PushSubscription, Question, QueuedMessage, Recording, RecordsPart, RecordsView,
+    RegisteredApp, Routine, RuleKind, Run, SavedLogin, Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember,
+    SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus, TelegramAccount, Tidying, Trigger, Upload,
+    User, WaitingMail,
 };
 use app::services::calls::talk::Line;
 use app::services::sandbox::{Sandbox, ScreenOf};
@@ -62,8 +63,12 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /invite/account", Anyone),
     ("GET /feed", Anyone),
     ("GET /api/calls/line", Anyone),
+    // Whoever opens it shows who they are on the line itself...
+    ("GET /api/own-computers/line", Anyone),
     ("POST /api/calls/incoming", Anyone),
     ("POST /api/calls/incoming/code", Anyone),
+    ("POST /api/calls/answered", Anyone),
+    ("POST /api/telnyx", Anyone),
     ("POST /logout", SignedIn),
     ("POST /invite/join", SignedIn),
     ("GET /", SignedIn),
@@ -86,11 +91,13 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /nanos/{nano}/uploads/{upload}", Members),
     ("POST /nanos/{nano}/approvals", Members),
     ("POST /nanos/{nano}/logins", Members),
+    ("POST /nanos/{nano}/payments", Members),
     ("POST /nanos/{nano}/stop", Members),
     ("POST /subagents/{subagent}/stop", TheirsInSight),
     ("POST /goals/{goal}/pause", Theirs),
     ("POST /goals/{goal}/resume", Theirs),
     ("DELETE /goals/{goal}", Theirs),
+    ("POST /questions/{question}/answer", Theirs),
     ("DELETE /meetings/{meeting}", Theirs),
     ("POST /calls/{phone_call}/messages", Theirs),
     ("DELETE /calls/{phone_call}", Theirs),
@@ -122,9 +129,12 @@ const ROUTES: &[(&str, Who)] = &[
     ("DELETE /nanos/{nano}/pin", Members),
     ("PUT /nanos/{nano}/pin/place", Members),
     ("DELETE /nanos/{nano}", MakerOrOwners),
+    ("GET /nanos/{nano}/export", MakerOrOwners),
+    ("POST /nanos/{nano}/export", MakerOrOwners),
     ("POST /nanos/{nano}/memories", Members),
     ("PATCH /memories/{memory}", Members),
     ("DELETE /memories/{memory}", Members),
+    ("POST /tidyings/{tidying}/restore", Members),
     ("POST /nanos/{nano}/routines", Members),
     ("PATCH /routines/{routine}", Members),
     ("POST /routines/{routine}/owner", Members),
@@ -185,6 +195,10 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /settings/memory", SignedIn),
     ("GET /settings/space", SignedIn),
     // It's always the caller's own...
+    ("GET /settings/my-computers", SignedIn),
+    ("POST /settings/my-computers/codes", SignedIn),
+    ("PUT /settings/my-computers/{own_computer}", Theirs),
+    ("DELETE /settings/my-computers/{own_computer}", Theirs),
     ("GET /settings/coding", SignedIn),
     ("DELETE /settings/coding", SignedIn),
     ("GET /settings/coding/terminal", SignedIn),
@@ -195,6 +209,9 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /settings/keychain", SignedIn),
     ("PUT /settings/keychain/{saved_login}", Theirs),
     ("DELETE /settings/keychain/{saved_login}", Theirs),
+    ("POST /settings/payment-cards", SignedIn),
+    ("PUT /settings/payment-cards/{payment_card}", Theirs),
+    ("DELETE /settings/payment-cards/{payment_card}", Theirs),
     ("GET /settings/skills", SignedIn),
     ("POST /settings/skills", SignedIn),
     ("GET /settings/skills/new", SignedIn),
@@ -235,6 +252,11 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /settings/calls/phone", SignedIn),
     ("PATCH /settings/calls/phone", SignedIn),
     ("DELETE /settings/calls/phone", SignedIn),
+    ("GET /settings/history", SignedIn),
+    ("GET /settings/history/tools", SignedIn),
+    ("POST /settings/history", SignedIn),
+    ("PATCH /settings/history", SignedIn),
+    ("DELETE /settings/history", SignedIn),
     ("GET /settings/meetings", SignedIn),
     ("PUT /settings/meetings", Installer),
     ("DELETE /settings/meetings", Installer),
@@ -248,6 +270,8 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /settings/chatgpt/sign-in", SignedIn),
     ("PUT /settings/main-model", SignedIn),
     ("PUT /settings/backup-model", SignedIn),
+    ("PUT /settings/picture-model", SignedIn),
+    ("PUT /settings/special-models/{specialty}", SignedIn),
     ("PUT /settings/effort", SignedIn),
     ("GET /settings/timezone", SignedIn),
     ("PUT /settings/timezone", SignedIn),
@@ -305,6 +329,10 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /settings/messaging/mails/{waiting_mail}", Theirs),
     ("DELETE /settings/messaging/mails/{waiting_mail}", Theirs),
     ("GET /settings/login", SignedIn),
+    ("POST /payments/confirm", SignedIn),
+    ("POST /payments/confirm/passkey", SignedIn),
+    ("POST /payments/confirm/passkey/challenge", SignedIn),
+    ("POST /payments/confirm/sso", SignedIn),
     ("POST /settings/login/confirm", SignedIn),
     ("POST /settings/login/confirm/passkey", SignedIn),
     ("POST /settings/login/confirm/passkey/challenge", SignedIn),
@@ -324,6 +352,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("PATCH /settings/passkeys/{passkey}", Theirs),
     ("DELETE /settings/passkeys/{passkey}", Theirs),
     ("PUT /settings/learning", SignedIn),
+    ("PUT /settings/tidying", SignedIn),
     ("GET /settings/notifications", SignedIn),
     ("PUT /settings/notifications", SignedIn),
     ("POST /settings/notifications/devices", SignedIn),
@@ -496,6 +525,23 @@ impl World {
             told_at: laravel::now(),
         })
         .await?;
+        let question = create!(Question {
+            nano_id: nano.id,
+            user_id: holder.id,
+            run_id: run.id,
+            text: "Private question",
+            options: Json(vec![
+                Choice {
+                    label: "Yes".to_owned(),
+                    about: None,
+                },
+                Choice {
+                    label: "No".to_owned(),
+                    about: None,
+                },
+            ]),
+        })
+        .await?;
         let queued = create!(QueuedMessage {
             nano_id: Some(nano.id),
             user_id: holder.id,
@@ -630,6 +676,14 @@ impl World {
             text: "Likes tea.",
         })
         .await?;
+        let tidying = create!(Tidying {
+            nano_id: nano.id,
+            user_id: holder.id,
+            unchecked: false,
+            began_at: laravel::now(),
+            changes: Json(Vec::new()),
+        })
+        .await?;
         let routine = Routine::factory()
             .state(move |made, _| made.user_id(holder_id).nano_id(nano_id))
             .create()
@@ -667,6 +721,17 @@ impl World {
             asks: true,
         })
         .await?;
+        let payment_card = create!(PaymentCard {
+            user_id: holder.id,
+            name: "Private card",
+            brand: "Visa",
+            last_four: "4242",
+            encrypted_details: laravel::crypt::encrypt_string(
+                r#"{"number":"4242424242424242","month":4,"year":2099,"holder":"Ada"}"#
+            )?,
+            all_nanos: true,
+        })
+        .await?;
         let workplace = create!(CodingWorkplace {
             user_id: holder.id,
             name: "Private workplace",
@@ -674,6 +739,17 @@ impl World {
             note: "",
             all_nanos: true,
             asks: true,
+        })
+        .await?;
+        let own_computer = create!(OwnComputer {
+            user_id: holder.id,
+            name: "Private computer",
+            public_key: format!("key-{}", holder.id),
+            system: "macOS",
+            runs_as: "holder",
+            version: "0.1.0",
+            asks: true,
+            all_nanos: true,
         })
         .await?;
         let rule = create!(ApprovalRule {
@@ -791,6 +867,7 @@ impl World {
                 ("{nano}", nano.id),
                 ("{group}", group.id),
                 ("{goal}", goal.id),
+                ("{question}", question.id),
                 ("{meeting}", meeting.id),
                 ("{phone_call}", call.id),
                 ("{queued_message}", queued.id),
@@ -806,12 +883,15 @@ impl World {
                 ("{task_comment}", comment.id),
                 ("{task_change}", moved.id),
                 ("{memory}", memory.id),
+                ("{tidying}", tidying.id),
                 ("{routine}", routine.id),
                 ("{model_connection}", connection.id),
                 ("{mcp_server}", server.id),
                 ("{skill}", skill.id),
                 ("{saved_login}", saved_login.id),
+                ("{payment_card}", payment_card.id),
                 ("{coding_workplace}", workplace.id),
+                ("{own_computer}", own_computer.id),
                 ("{approval_rule}", rule.id),
                 ("{registered_app}", registered.id),
                 ("{push_subscription}", device.id),
@@ -848,9 +928,10 @@ impl World {
             .replace("{reading}/{piece}", &format!("{}/0", self.reading))
             .replace("{reading}", &self.reading)
             .replace("{place}", "railway")
+            .replace("{specialty}", "review")
             .replace("{step}", "apps")
             .replace("{chat_app}", "slack")
-            .replace("{backup}", "nanocrew-0.1.0-20261230-030000.tar")
+            .replace("{backup}", "nanocrew-0.2.0-20261230-030000.tar")
             .replace("starters/{name}", "starters/weekly-report");
         let path = if path.contains("/files") {
             path + "?path=a.txt"
@@ -1032,7 +1113,9 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
                 "Private words",
                 "private client",
                 "Private username",
+                "Private card",
                 "Private workplace",
+                "Private computer",
                 "private-site.test",
                 "sk-ant",
                 "\"1234\"",
@@ -1048,7 +1131,9 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
         ("GET /settings/connections", "private client"),
         ("GET /settings/skills/{skill}", "Private steps"),
         ("GET /settings/keychain", "Private username"),
+        ("GET /settings/keychain", "Private card"),
         ("GET /settings/coding", "Private workplace"),
+        ("GET /settings/my-computers", "Private computer"),
         ("GET /settings/models", "\"1234\""),
         ("GET /settings/general", "Private laptop"),
         ("GET /settings/login", "Private key ring"),

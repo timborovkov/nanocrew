@@ -8,12 +8,15 @@ use laravel::db::{self, Json};
 use laravel::http::UploadedFile;
 use laravel::model::{create, update};
 use laravel::task;
+use laravel::time::Timestamp;
+use laravel::validation::invalid;
 use tokio::time::Instant;
 
 use crate::actions::approvals::{self, Gate, Settled, Sight};
 use crate::actions::begun;
 use crate::actions::delegation::Aftermath;
 use crate::actions::deliveries::{self, Delivery, meta};
+use crate::actions::edited_calls::{self, Edit};
 use crate::actions::heard;
 use crate::actions::history;
 use crate::actions::mail::others;
@@ -28,8 +31,8 @@ use crate::actions::tries::{Next, Tries, With};
 use crate::actions::waiting::{self, Step};
 use crate::actions::{
     awaited_commands, call_settings, coding_sessions, computers, connections, delegation, goals, groups, keychain,
-    learning, meeting_settings, message_queue, people, subagents, tailnets, unread_tools, uploads, web_search,
-    workplaces,
+    making_pictures, meeting_settings, message_queue, own_commands, own_computers, payment_cards, people,
+    pull_requests, questions, quiet_chats, subagents, tailnets, unread_tools, uploads, web_search, work_history,
 };
 use crate::ai::memory::Shown;
 use crate::ai::nano_agent::ANSWER_TIME;
@@ -191,6 +194,8 @@ pub enum Answer {
     Always,
     /// They gave it the login it asked for, which is saved by now.
     Login(u64),
+    /// A yes to one payment, which has a form of its own.
+    Payment,
     No,
 }
 
@@ -302,6 +307,8 @@ pub struct Work<'a> {
     pub spoken: bool,
     /// What came before it in a talk with a voice model.
     pub talk: Option<&'a str>,
+    /// When they wrote it, if it waited before it was sent.
+    pub written_at: Option<Timestamp>,
 }
 
 impl<'a> Work<'a> {
@@ -316,6 +323,7 @@ impl<'a> Work<'a> {
             keeps_at: false,
             spoken: false,
             talk: None,
+            written_at: None,
         }
     }
 }
@@ -328,6 +336,11 @@ pub async fn save(nano: &Nano, work: &Work<'_>, kept: &[uploads::Kept]) -> larav
     } else {
         None
     };
+
+    if Trigger::WRITTEN.contains(&work.trigger) {
+        let written_at = work.written_at.unwrap_or_else(|| laravel::now().timestamp());
+        questions::pass_over(ChatId::Nano(nano.id), work.person, written_at).await?;
+    }
 
     let mut run = add(nano, work.person, work.trigger, work.prompt, Place::default()).await?;
 
@@ -452,6 +465,18 @@ pub async fn record_answer(
     calls: &[String],
     answer: Answer,
 ) -> laravel::Result<bool> {
+    record_edited(nano, person, message_id, calls, answer, &[]).await
+}
+
+/// The same, for a yes to what the owner made of the calls on the card. It counts for exactly these texts.
+pub async fn record_edited(
+    nano: &Nano,
+    person: Person,
+    message_id: u64,
+    calls: &[String],
+    answer: Answer,
+    edits: &[Edit],
+) -> laravel::Result<bool> {
     db::transaction(async |_tx| {
         let waiting = Run::query()
             .filter(Run::nano_id.eq(nano.id))
@@ -481,12 +506,29 @@ pub async fn record_answer(
             return Ok(false);
         }
 
+        // A rule or a yes to more like it would be about what the nano wrote...
+        laravel::abort_unless(edits.is_empty() || answer == Answer::Once, 422)?;
+
+        let mut review = run.review.take();
+        let reviewed = review.as_mut().map(|items| items.0.as_mut_slice()).unwrap_or_default();
+
+        if let Err(problem) = edited_calls::keep(reviewed, edits) {
+            invalid!(edits => problem.why());
+        }
+
         if answer == Answer::Always {
             let Some(offer) = approvals::offer(&asked) else {
                 return Err(laravel::abort_with(422, "This can only be allowed once."));
             };
 
             approvals::always_allow(person, offer).await?;
+        }
+
+        let is_payment = asked.iter().any(|question| Declared::pays(&question.tool));
+
+        // Nothing else says yes to one, however someone got to it...
+        if answer != Answer::No && is_payment != (answer == Answer::Payment) {
+            return Err(laravel::abort_with(422, "Say yes to a payment on its card in the app."));
         }
 
         if let Answer::Login(id) = answer {
@@ -502,17 +544,18 @@ pub async fn record_answer(
             }
             // They think differently about it now...
             Answer::No => yes_to_lists.clear(),
-            Answer::Once | Answer::Always | Answer::Login(_) => {}
+            Answer::Once | Answer::Always | Answer::Login(_) | Answer::Payment => {}
         }
 
         let given_login = match answer {
             Answer::Login(id) => Some(id),
             Answer::No => None,
-            Answer::Once | Answer::ForRequest | Answer::Always => run.given_login,
+            Answer::Once | Answer::ForRequest | Answer::Always | Answer::Payment => run.given_login,
         };
 
         update!(run {
             status: RunStatus::Queued,
+            review: review,
             yes_to_lists: Some(Json(yes_to_lists)),
             given_login: given_login,
             approved: Some(answer != Answer::No),
@@ -543,7 +586,7 @@ pub async fn latest(nano: &Nano, chat: ChatId) -> laravel::Result<Option<Run>> {
     let runs = Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::status.ne(RunStatus::Steered))
-        .filter(Run::trigger.ne(Trigger::Learning))
+        .filter(Run::trigger.is_not_in(Trigger::LOOKS_BACK))
         // One that waited for an answer may have ended after newer ones...
         .order_by(Run::updated_at.desc())
         .order_by(Run::id.desc());
@@ -578,6 +621,7 @@ pub async fn record_stop(nano: &Nano, person: Person, spared: Option<&str>) -> l
         goals::stopped(nano, person).await?;
         let mut aftermath = awaited_commands::stopped(nano, person, spared).await?;
         aftermath.add(coding_sessions::stopped(nano, person, spared).await?);
+        aftermath.add(own_commands::stopped(nano, person, spared).await?);
 
         for run in unfinished(vec![nano.id]).await? {
             if Person::from(&run) == person && is_message(&run) && run.status != RunStatus::Running {
@@ -611,10 +655,12 @@ pub async fn record_stop(nano: &Nano, person: Person, spared: Option<&str>) -> l
                 RunStatus::Running => true,
                 _ if Person::from(run) != person => false,
                 RunStatus::Waiting => asks_for_owner(run),
-                _ => matches!(
-                    run.trigger,
-                    Trigger::Answer | Trigger::Report | Trigger::Goal | Trigger::Command | Trigger::Learning
-                ),
+                _ => {
+                    matches!(
+                        run.trigger,
+                        Trigger::Answer | Trigger::Report | Trigger::Goal | Trigger::Command
+                    ) || run.trigger.looks_back()
+                }
             })
             .map(|run| run.chain);
 
@@ -733,13 +779,18 @@ pub async fn recover(mut run: Run, retry: bool) -> laravel::Result<()> {
     }
 
     // Nobody waits for it, and the next look back covers the same...
-    if run.trigger == Trigger::Learning && run.waiting_since.is_none() {
+    if run.trigger.looks_back() && run.waiting_since.is_none() {
         return finish(&run, &nano, RunStatus::Stopped, Ending::default()).await;
     }
 
     if retry {
-        return update!(run {
-            status: RunStatus::Queued
+        return db::transaction(async |_tx| {
+            questions::drop_unseen(&run, &nano).await?;
+
+            update!(run {
+                status: RunStatus::Queued
+            })
+            .await
         })
         .await;
     }
@@ -769,6 +820,10 @@ async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> 
 
         if let Some(run) = &latest {
             waiting::close(nano, run).await?;
+        }
+
+        if status != RunStatus::Completed {
+            questions::drop_unseen(run, nano).await?;
         }
 
         let status = if stopping && status != RunStatus::Completed {
@@ -834,7 +889,7 @@ async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> 
             routine_runs::settle_down(run, nano).await?;
         }
 
-        learning::settle_down(run, nano).await?;
+        quiet_chats::settle_down(run, nano).await?;
 
         let (news, next) = goals::run_ended(run, nano, status, &ending).await?;
         aftermath.add(next);
@@ -878,7 +933,7 @@ pub async fn interrupt_commands(sandbox: &str, run_ids: &[u64], is_alone: bool, 
 /// Get a nano going on what's in its queue. Not in a transaction, because it can't see that yet.
 pub async fn start(nano: &Nano) -> laravel::Result<()> {
     // In a task of its own, because ending a run goes deep, and so may whatever called this...
-    task::spawn(learning::make_way(nano.clone())).await??;
+    task::spawn(quiet_chats::make_way(nano.clone())).await??;
 
     let runner = laravel::resolve::<Runner>().await?;
 
@@ -989,7 +1044,7 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
         }
         None => {
             // It runs none, and what the nano left going there isn't its own...
-            if run.trigger != Trigger::Learning {
+            if !run.trigger.looks_back() {
                 progress.end_commands().await;
             }
 
@@ -1031,7 +1086,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let mut tries = Tries::default();
     let model = tries.first_model(&nano, run).await?;
     let browser = laravel::resolve::<Sandbox>().await?.browser().await;
-    let (approved, reviewed) = (run.approved, run.review.take());
+    // Not taken out of `run`, or `update!` would see no change and leave it there...
+    let (approved, reviewed) = (run.approved, run.review.clone());
     let (shown, thinking, gate) = (Shown::default(), Thinking::default(), Gate::of(run));
     let has_desktop = computers::has_desktop(&nano).await?;
     let has_screen = has_desktop || browser == Browser::Ready && !is_subagents;
@@ -1063,8 +1119,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
 
     let asked_about = reviewed.iter().flat_map(|items| items.iter());
     let asked_about = asked_about.filter_map(|item| Some((item.tool.clone(), item.version.clone()?)));
-    let learns = run.trigger == Trigger::Learning;
-    let connections = if learns {
+    let connections = if run.trigger.looks_back() {
         Connections::default()
     } else {
         Connections::of(&nano, &gate, &asked_about.collect()).await?
@@ -1085,24 +1140,34 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
 
     let earlier = history::Slot::default();
     let mut with = With::new(model, has_screen).await?;
+    subagents::works_with(run, with.model.name()).await?;
     let team = Team::of(&nano, run).await?;
     let in_routine = routine_runs::is_behind(run).await?;
     let logins = on_heap(|| keychain::usable(&nano, (&*run).into())).await?;
-    let workplaces = if coding_sessions::can_wait(run) {
-        on_heap(|| workplaces::usable(&nano, (&*run).into())).await?
-    } else {
-        Vec::new()
-    };
+    let has_cards = !on_heap(|| payment_cards::usable(&nano, (&*run).into()))
+        .await?
+        .is_empty();
+    let coding = on_heap(|| coding_sessions::for_run(&nano, run)).await?;
+    let theirs = on_heap(|| own_computers::for_run(&nano, run)).await?;
     let can_search = web_search::is_on_for((&*run).into()).await?;
+    let can_draw = making_pictures::is_on_for((&*run).into()).await?;
     let loads_libraries = super::libraries::may_load().await?;
     let joins_meetings = meeting_settings::for_person((&*run).into()).await?.is_some();
     let calls_people = call_settings::for_person((&*run).into()).await?.is_some();
+    let history = match run.trigger {
+        // It only looks at what it can learn...
+        Trigger::Learning => None,
+        _ => work_history::for_run(&nano, run).await?,
+    };
     let has_heard = heard::is_any(&nano, (&*run).into()).await?;
     let mail = match others::for_run(run).await? {
         Some(inbox) => Some((inbox.clone(), others::address(&inbox, &nano).await?)),
         None => None,
     };
     let run_subagent = run.subagent_id;
+    let kind = subagents::kind_of(run).await?;
+    // Whoever asked for work for another nano waits for an answer from that one, and nobody asked for a look back...
+    let may_ask = run.exchange_id.is_none() && !run.trigger.looks_back();
     let agent = |with: &With| {
         NanoAgent::new(nano.clone(), gate.clone(), browser)
             .connected_to(connections.clone())
@@ -1118,11 +1183,17 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .working_with(team.clone())
             .working_for(working_for.clone())
             .as_subagent(run_subagent)
+            .made_for(kind)
             .keeping_at(goal.clone())
-            .looking_back(learns)
+            .asking(may_ask)
+            .looking_back(run.trigger == Trigger::Learning)
+            .reporting(history.is_some(), run.trigger == Trigger::WorkReport)
             .with_logins(!logins.is_empty())
-            .coding_in(workplaces.clone())
+            .with_cards(has_cards)
+            .coding_in(coding.clone())
+            .on_computers(theirs.clone())
             .searching(can_search)
+            .drawing(can_draw)
             .loading_libraries(loads_libraries)
             .joining_meetings(joins_meetings)
             .having_heard(has_heard)
@@ -1282,6 +1353,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
                     laravel::report(error);
                     summarizer.go_on_with(Arc::clone(&backup)).await?;
                     with = With::new(backup, has_screen).await?;
+                    subagents::works_with(run, with.model.name()).await?;
                 } else if summarizer.go_without() {
                     // Its work goes on with less to read...
                     laravel::report(error);
@@ -1474,6 +1546,11 @@ async fn follow(
                 // The nano keeps seeing what a routine's run came to, long after its calls are gone...
                 if run.trigger == Trigger::Routine && Declared::showed_outside(&result) {
                     gate.saw_outside().await?;
+                }
+
+                // It ran, whatever happens to its card...
+                if let Err(error) = pull_requests::notice(nano, run, &result).await {
+                    laravel::report(error);
                 }
 
                 draft.returned(&result);

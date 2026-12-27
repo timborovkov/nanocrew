@@ -29,7 +29,7 @@ const MAX_SCOPE_BYTES: usize = 2000;
 /// A connected server as its owner sees it. Its secret never leaves the server.
 #[derive(Serialize)]
 pub struct ServerCard {
-    id: u64,
+    pub id: u64,
     kind: ServerKind,
     description_address: Option<String>,
     name: String,

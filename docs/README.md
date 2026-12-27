@@ -27,13 +27,16 @@
 - [Share a space with others](sharing.md)
 - [Start routines from other apps](routines.md)
 - [Bring bots over from another app](import.md)
+- [Give a nano to someone else](nano-files.md)
 
 ## Give nanos more
 
 - [Connect other services](connections.md)
-- [Let them sign in to websites](keychain.md)
-- [Have Claude Code do the coding](coding.md)
+- [Have them report what they worked on](work-history.md)
+- [Let them sign in and pay on websites](keychain.md)
+- [Have Claude Code, Codex or another agent do the coding](coding.md)
 - [Computers: more tools, internet, a browser and a desktop](computers.md)
+- [Let them run commands on your own computer](computers.md#your-own-computer)
 - [Where computers run: Docker, E2B or Daytona](places.md)
 - [Web search and reading pages](web-search.md)
 

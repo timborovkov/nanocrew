@@ -8,7 +8,7 @@ Everyone has a space of their own, with its nanos, groups, chats and memory. In 
 - Everyone keeps their own keys, connected services, skills and rules. A nano works with those of the person who wrote to it, and only that person can answer what it asks.
 - What someone writes goes to the AI provider of whoever the nano works for next.
 - What was said in [a meeting](meetings.md) or [on a call](calls.md) is only for whoever sent the nano there. Others see that it's over and what the nano wrote about it.
-- Memory is per space. What a nano saves for one person, it also sees when it works for the others, marked as someone else's.
+- Memory is per space. What a nano saves for one person, it also sees when it works for the others, marked as someone else's. Someone who has memory [tidied at night](using.md#memory-and-skills) only has their own part tidied, with their own model. Everyone sees what changed and can undo it.
 
 Whoever leaves a space loses all of this. An artifact's public link still works for them, until someone turns it off.
 
@@ -19,6 +19,10 @@ A nano can't share an artifact, only people can. In a shared space, that's whoev
 Lists on a page, such as a customer list, are only for people in its space. Someone with the link sees that there is one, and nothing of what's in it.
 
 The fields and buttons on a page guide people, but keep nothing from them. Everyone in the space can open the list itself and see all of it.
+
+## Nanos as files
+
+Whoever hired a nano and the space's owners can [save it as a file](nano-files.md) and give it to anyone. Everyone's own skills, routines and memories stay out of a file that someone else makes, but the nano's instructions go in, whoever wrote them.
 
 ## Send invites by email
 

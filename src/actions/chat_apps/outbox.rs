@@ -77,13 +77,13 @@ async fn next(kind: ChatKind) -> laravel::Result<Vec<ChatOutgoing>> {
 }
 
 /// Send one. Returns false if the others have to wait too.
-async fn deliver(app: &ChatApp, api: &Api, mut message: ChatOutgoing, now: Timestamp) -> laravel::Result<bool> {
+async fn deliver(app: &ChatApp, api: &Api, message: ChatOutgoing, now: Timestamp) -> laravel::Result<bool> {
     match api.say(&message.chat, &message.text).await {
         Ok(()) => {
             message.delete().await?;
 
             // Socket apps and SMS polling clear their own problem; webhook apps only learn here...
-            if matches!(app.kind, ChatKind::Whatsapp | ChatKind::Teams) && app.problem.is_some() {
+            if matches!(api, Api::WhatsApp(_) | Api::Teams(_) | Api::Telnyx(_)) && app.problem.is_some() {
                 setup::note(app.kind, None).await?;
             }
         }
@@ -91,6 +91,11 @@ async fn deliver(app: &ChatApp, api: &Api, mut message: ChatOutgoing, now: Times
             pause(app, seconds).await?;
 
             return Ok(false);
+        }
+        // It can be about that one number, so everyone else's still go out...
+        Err(refusal @ Refusal::NotAllowed) if app.kind == ChatKind::Sms => {
+            setup::note_refusal(app.kind, &refusal).await?;
+            put_off(message, now).await?;
         }
         Err(refusal @ (Refusal::BadToken | Refusal::NotAllowed)) => {
             setup::note_refusal(app.kind, &refusal).await?;
@@ -105,19 +110,25 @@ async fn deliver(app: &ChatApp, api: &Api, mut message: ChatOutgoing, now: Times
             ));
             message.delete().await?;
         }
-        Err(Refusal::Down) if now.duration_since(message.created_at) > KEPT_FOR => message.delete().await?,
-        Err(Refusal::Down) => {
-            let seconds = (1_i64 << message.attempts.min(8)).min(MAX_WAIT_SECONDS);
-
-            update!(message {
-                attempts: message.attempts + 1,
-                not_before: Some(now + SignedDuration::from_secs(seconds)),
-            })
-            .await?;
-        }
+        Err(Refusal::Down) => put_off(message, now).await?,
     }
 
     Ok(true)
+}
+
+/// Try it again in a while, unless it's too old by now.
+async fn put_off(mut message: ChatOutgoing, now: Timestamp) -> laravel::Result<()> {
+    if now.duration_since(message.created_at) > KEPT_FOR {
+        return message.delete().await;
+    }
+
+    let seconds = (1_i64 << message.attempts.min(8)).min(MAX_WAIT_SECONDS);
+
+    update!(message {
+        attempts: message.attempts + 1,
+        not_before: Some(now + SignedDuration::from_secs(seconds)),
+    })
+    .await
 }
 
 /// Send nothing for a while.

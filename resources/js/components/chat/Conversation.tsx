@@ -57,8 +57,8 @@ export default function Conversation(props: Props) {
     const queued = chat.queued.filter(({ key }) => key !== arriving);
     const { cards, teamwork, subagents, working, error, note } = chat;
     const reach = useReach(chat, shownEntries(chat, useDraft(nano.id)));
-    const { entries, runs, gapsBefore, jump } = reach;
-    const { lines: all, keep, toggle } = useLines(entries, { cards, runs, gapsBefore });
+    const { entries, runs, pulls, gapsBefore, jump } = reach;
+    const { lines: all, keep, toggle } = useLines(entries, { cards, runs, pulls, gapsBefore });
     const lines = all.filter(({ key }) => key !== arriving);
     const places = placesOf(entries, subagents);
     const headings = dayHeadings([...entries.filter(({ key }) => key !== arriving), outgoing]);
@@ -127,7 +127,7 @@ export default function Conversation(props: Props) {
                     <SignInCard key={service.id} service={service} />
                 ))}
                 {!working && <WaitingNote teamwork={teamwork} />}
-                {queued.map(({ key, writer, text, files, replies }) => (
+                {queued.map(({ key, writer, text, picked, files, replies }) => (
                     <UserBubble
                         {...actions}
                         key={key}
@@ -135,6 +135,7 @@ export default function Conversation(props: Props) {
                         writer={writer}
                         first={first.has(key)}
                         text={text}
+                        picked={picked}
                         files={files}
                         quotes={replies}
                         queued

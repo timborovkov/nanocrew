@@ -143,6 +143,13 @@ describe('describeTool', () => {
         expect(describeTool(make, [], { arguments: made }).input).toBe(
             'language: python\nsource: a = 1',
         );
+        const copied = { title: 'Snake', kind: 'html', file: 'out/\u202Ea.html' };
+        expect(
+            describeTool(use('make_artifact', copied), [], { arguments: copied }).input,
+        ).toStartWith('file: out/');
+        expect(
+            describeTool(use('make_artifact', copied), [], { arguments: copied }).input,
+        ).not.toContain('\u202E');
         expect(describeTool(use('make_artifact', { kind: 'constructor' })).title).toBe(
             'Make an artifact',
         );
@@ -278,6 +285,27 @@ describe('describeTool', () => {
         });
     });
 
+    test('a command on its owner’s computer says where it runs, and what became of it', () => {
+        const call = { computer: 'Studio', command: 'ls\u202E' };
+        const lost = { output: 'half\n', note: 'It was stopped.' };
+
+        expect(describeTool(use('run_on_computer', call, lost))).toMatchObject({
+            title: 'ls⟨U+202E⟩',
+            command: true,
+            input: 'On Studio, in your home folder',
+            output: 'half\n\nIt was stopped.',
+        });
+        expect(describeTool(use('run_on_computer', { ...call, folder: '/srv' })).input).toBe(
+            'On Studio, in /srv',
+        );
+
+        const over = { output: '', exit_code: 137, note: 'It was stopped.' };
+        expect(describeTool(use('stop_on_computer', call, over)).exitCode).toBeUndefined();
+        expect(describeTool({ ...use('run_on_computer', {}), private: true }).title).toBe(
+            'Run a command on another computer',
+        );
+    });
+
     test('shows that a command goes on', () => {
         const far = { exit_code: null, output: 'half\n', truncated: false, running: 'abc' };
 
@@ -327,12 +355,12 @@ describe('describeTool', () => {
         });
     });
 
-    test('shows all of what Claude Code gets to do', () => {
+    test('shows all of what a coding agent gets to do', () => {
         const task = 'Fix it.\nThen open a pull request.';
         const started = use('start_coding', { workplace: 'Shop', name: 'the cart', task });
 
         expect(describeTool(started)).toMatchObject({
-            title: 'Claude Code, in Shop: the cart',
+            title: 'Coding in Shop: the cart',
             input: task,
         });
     });
@@ -512,6 +540,33 @@ describe('describeTool', () => {
         });
     });
 
+    test('shows a picture it made, and all that was asked for', () => {
+        const made = use(
+            'make_picture',
+            { prompt: 'A fox\u202E', shape: 'wide' },
+            { path: 'pictures/a.jpg', width: 1600, height: 900, cost: '$0.034' },
+        );
+
+        expect(describeTool(made)).toEqual({
+            title: 'Make a wide picture',
+            input: 'A fox⟨U+202E⟩',
+            output: 'Cost $0.034',
+            made: { path: 'pictures/a.jpg', width: 1600, height: 900 },
+        });
+
+        const change = use(
+            'make_picture',
+            { prompt: 'Red', picture: 'a.png', shape: 'tall' },
+            'No',
+        );
+        expect(describeTool(change)).toMatchObject({
+            title: 'Change the picture /workspace/a.png',
+            input: 'Red\n\nShape: tall',
+            output: 'No',
+            made: undefined,
+        });
+    });
+
     test('says which list it made or read, and shows all of what it saves', () => {
         expect(describeTool(use('make_list', { name: 'Tea\u202E', fields: [] })).title).toBe(
             'Make a list: Tea⟨U+202E⟩',
@@ -646,6 +701,7 @@ describe('describeTool', () => {
             'make_page',
             'look_at_page',
             'save_picture',
+            'make_picture',
             'make_list',
             'read_records',
             'save_records',

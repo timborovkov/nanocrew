@@ -5,6 +5,7 @@
 mod documents;
 pub mod grok_bot;
 mod homes;
+pub mod nano_file;
 mod raw;
 mod schedules;
 pub mod secrets;
@@ -21,7 +22,7 @@ use sha2::{Digest, Sha256};
 
 pub use self::documents::MAX_BYTES;
 use crate::actions::skills::{MAX_DESCRIPTION, MAX_NAME as MAX_SKILL_NAME, MAX_STEPS, read_name};
-use crate::models::{GithubEvent, When};
+use crate::models::{GithubEvent, PICTURES, When, Words};
 use crate::services::hidden;
 
 pub const MAX_BOTS: usize = 100;
@@ -39,6 +40,7 @@ const MAX_LINES: usize = 50;
 
 const MAX_NAME: usize = 60;
 const MAX_ROLE: usize = 80;
+const MAX_INTRODUCTION: usize = 200;
 /// For one line about what's left to do, which can have names from the files in it.
 const MAX_LINE: usize = 500;
 const MAX_JOB: usize = 20_000;
@@ -65,6 +67,8 @@ pub enum Source {
     GrokBot,
     Openclaw,
     Hermes,
+    /// A nano that someone saved as a file.
+    Nanocrew,
     /// Any other assistant that can answer a prompt.
     Assistant,
 }
@@ -81,6 +85,7 @@ impl Source {
                  SOUL.md."
             }
             Self::Hermes => "There’s no Hermes agent in this. Choose the .hermes folder, which has a SOUL.md.",
+            Self::Nanocrew => "There’s no nano in this. Choose the file that ends in .nano.json.",
             Self::Assistant => {
                 "There’s no assistant in this. Send it the prompt, then use the whole reply you get back."
             }
@@ -132,7 +137,11 @@ pub struct NewBot {
     pub id: String,
     pub name: String,
     pub role: String,
+    /// What other nanos hear about it.
+    pub introduction: String,
     pub job: String,
+    /// Only from a nano's file. Any other bot gets one of ours.
+    pub look: Option<Look>,
     pub memories: Vec<NewMemory>,
     pub skills: Vec<NewSkill>,
     pub routines: Vec<NewRoutine>,
@@ -142,6 +151,33 @@ pub struct NewBot {
     pub left_out: Vec<String>,
     /// What looked like a key or a password, and where.
     pub secrets: Vec<String>,
+}
+
+/// How a nano looks, as pages know it.
+#[derive(Clone, Serialize)]
+pub struct Look {
+    pub color: String,
+    pub glyph: u32,
+    /// One of `PICTURES`.
+    pub picture: Option<String>,
+}
+
+impl Look {
+    /// None if something in it isn't a colour or a character of ours.
+    fn read(look: &nano_file::FileLook) -> Option<Self> {
+        let digits = look.color.strip_prefix('#')?;
+        let is_color = digits.len() == 6 && digits.bytes().all(|byte| byte.is_ascii_hexdigit());
+        let is_known = look
+            .character
+            .as_deref()
+            .is_none_or(|character| PICTURES.contains(&character));
+
+        (is_color && is_known).then(|| Self {
+            color: look.color.clone(),
+            glyph: look.pattern,
+            picture: look.character.clone(),
+        })
+    }
 }
 
 #[derive(Serialize)]
@@ -156,6 +192,8 @@ pub struct NewSkill {
     pub name: String,
     pub description: String,
     pub steps: String,
+    /// What its owner has to do once it came over.
+    pub to_do: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -166,6 +204,8 @@ pub struct NewRoutine {
     pub when: Vec<When>,
     pub webhook: bool,
     pub github: Vec<GithubEvent>,
+    /// What an event has to hold one of.
+    pub only_when: Vec<String>,
     /// The skills it used there, by the names they have in this import.
     pub skills: Vec<String>,
     pub to_do: Vec<String>,
@@ -215,8 +255,11 @@ fn read_until(
 ) -> Result<Found, &'static str> {
     let all = match from {
         Source::GrokBot | Source::Assistant => exported(files, until)?,
-        Source::Openclaw | Source::Hermes => {
-            let (bots, skipped) = homes::read(files, from, until)?;
+        Source::Openclaw | Source::Hermes | Source::Nanocrew => {
+            let (bots, skipped) = match from {
+                Source::Nanocrew => nano_file::read(files, until)?,
+                _ => homes::read(files, from, until)?,
+            };
             let mut room = raw::Room(MAX_READ);
 
             if !bots.iter().all(|bot| room.takes(bot)) {
@@ -493,6 +536,7 @@ fn tidy(id: String, bot: raw::Bot, cleaner: &mut Cleaner, zone: &TimeZone, now: 
 
     let name = cleaner.line(&bot.name, "its name", MAX_NAME);
     let title = cleaner.line(&bot.title, "its role", MAX_ROLE);
+    let introduction = cleaner.line(&bot.introduction, nano_file::INTRODUCTION, MAX_INTRODUCTION);
     let description = joined(bot.descriptions, cleaner, "its description");
     let mut job = joined(bot.instructions, cleaner, "its instructions");
     let role = if title.is_empty() {
@@ -542,7 +586,9 @@ fn tidy(id: String, bot: raw::Bot, cleaner: &mut Cleaner, zone: &TimeZone, now: 
         id,
         name: if name.is_empty() { "Unnamed".to_owned() } else { name },
         role,
+        introduction,
         job,
+        look: bot.look,
         memories,
         skills,
         routines,
@@ -696,6 +742,11 @@ fn skills(
                 description
             },
             steps,
+            to_do: skill
+                .to_do
+                .iter()
+                .map(|task| cleaner.line(task, &place, MAX_LINE))
+                .collect(),
         });
     }
 
@@ -788,6 +839,8 @@ fn routines(
                 },
                 details: cleaner.line(&start.details, &about, MAX_QUOTE),
                 minutes: start.minutes,
+                when: start.when.clone(),
+                events: start.events.clone(),
                 trigger: cleaner.line(&start.trigger, &about, MAX_NAME),
             })
             .collect();
@@ -816,6 +869,19 @@ fn routines(
                 .push(format!("It used skills that don’t come over: {skills}."));
         }
 
+        let words: Vec<String> = distinct(routine.only_when)
+            .iter()
+            .map(|words| cleaner.line(words, &about, MAX_QUOTE))
+            .collect();
+        // Without them, more could start it than before...
+        let only_when = Words::read(&words).unwrap_or_else(|_| {
+            starts
+                .to_do
+                .push("Set what its events have to contain. What the import says can’t be used.".to_owned());
+
+            Words::default()
+        });
+
         found.push(NewRoutine {
             id: format!("{id}.r{}", found.len()),
             name: if said.is_empty() { "Unnamed".to_owned() } else { said },
@@ -823,6 +889,7 @@ fn routines(
             when: starts.when,
             webhook: starts.webhook,
             github: starts.github,
+            only_when: only_when.0,
             skills: distinct(used),
             to_do: starts.to_do,
         });

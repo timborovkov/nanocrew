@@ -37,6 +37,9 @@ pub enum Reach {
     /// every chat that sees it until its owner looked at it, so nobody has to be asked first. Forgetting
     /// one leaves nothing to mark, so that's `Lasts`.
     Remembers,
+    /// It adds a note where its owner wants to read what their nanos worked on. They chose that place, and turned
+    /// it on for this, so nobody has to be asked each time.
+    Reports,
     /// It looks something up with the words in this argument, which leave for a search service.
     Searches(&'static str),
     /// What it saves is still there in later chats.
@@ -50,8 +53,16 @@ pub enum Reach {
     WantsLogin(&'static str),
     /// It types a login of its owner on the site in this argument. The login itself says whether they're asked.
     SignsIn(&'static str),
-    /// It has Claude Code work in the workplace in this argument. The workplace itself says whether they're asked.
+    /// It pays on the site in this argument, with a card of its owner. No rule and no mode lets that go without them.
+    Pays(&'static str),
+    /// It has a coding agent work in the workplace in this argument. The workplace itself says whether they're asked.
     Codes(&'static str),
+    /// It runs a command on the computer of its owner's own that's in this argument. Those are their real files, so
+    /// no mode lets it go unchecked, and the computer itself says whether they're asked each time.
+    OnOwnComputer(&'static str),
+    /// It changes where coding agents may work for its owner, or who may send them there. That says also whether
+    /// they're asked before each task, so they say yes to each change, in every mode.
+    SetsUp,
     /// It speaks to someone in its owner's name, who can't unhear it. So they say yes to each time.
     SpeaksFor,
     /// Nobody said, so its owner decides every time.
@@ -67,7 +78,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 94] = [
+const TOOLS: [&str; 108] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -91,6 +102,8 @@ const TOOLS: [&str; 94] = [
     "list_logins",
     "sign_in",
     "request_login",
+    "list_payment_cards",
+    "pay",
     "use_tab",
     "list_files",
     "read_file",
@@ -135,6 +148,7 @@ const TOOLS: [&str; 94] = [
     "list_pages",
     "look_at_page",
     "save_picture",
+    "make_picture",
     "make_list",
     "change_list",
     "list_lists",
@@ -150,6 +164,9 @@ const TOOLS: [&str; 94] = [
     "save_skill",
     "change_skill",
     "offer_app",
+    "show_pull_request",
+    "ask_question",
+    "report_work",
     "finish_goal",
     "wait_for",
     "ask_owner",
@@ -162,6 +179,14 @@ const TOOLS: [&str; 94] = [
     "start_coding",
     "continue_coding",
     "stop_coding",
+    "list_code_workplaces",
+    "find_repositories",
+    "add_code_workplace",
+    "change_code_workplace",
+    "delete_code_workplace",
+    "run_on_computer",
+    "check_on_computer",
+    "stop_on_computer",
 ];
 
 #[derive(Serialize)]
@@ -242,6 +267,10 @@ impl Declared {
             "add_task" | "change_task" | "comment_on_task" => Self::new(Reach::Keeps, false),
             // It only shows its owner a card, about an app from our own list...
             "offer_app" => Self::LOOKS,
+            // The same goes for a pull request, and the nano only hears our own words about it...
+            "show_pull_request" => Self::LOOKS,
+            // So is this, and a click on it allows nothing...
+            "ask_question" => Self::LOOKS,
             // Subagents only get tools that need no yes, and what shows their words hands on their mark...
             "start_subagent" | "message_subagent" | "look_at_subagents" | "stop_subagent" => Self::LOOKS,
             // They only say where its own work is. The check uses what needs no yes, and tells the gate what it read...
@@ -251,13 +280,17 @@ impl Declared {
             "leave_meeting" => Self::LOOKS,
             "read_mail" | "read_transcript" => Self::READS,
             "place_call" | "answer_mail" => Self::new(Reach::SpeaksFor, false),
-            // What Claude Code says comes later, with a run of its own...
+            // What a coding agent says comes later, with a run of its own...
             "start_coding" | "continue_coding" => Self::new(Reach::Codes("workplace"), false),
-            "stop_coding" => Self::LOOKS,
+            "stop_coding" | "list_code_workplaces" => Self::LOOKS,
+            // Others can name a repository that its owner sees...
+            "find_repositories" => Self::READS,
+            "add_code_workplace" | "change_code_workplace" | "delete_code_workplace" => Self::new(Reach::SetsUp, false),
+            "run_on_computer" => Self::new(Reach::OnOwnComputer("computer"), true),
             // It repeats what any other tool returned...
             "read_result" => Self::READS,
             // They only see to what had its yes...
-            "check_command" | "stop_command" => Self::READS,
+            "check_command" | "stop_command" | "check_on_computer" | "stop_on_computer" => Self::READS,
             // The last one is in chats from before there were subagents...
             "list_files" | "read_file" | "search_files" | "read_page" | "see_page" | "scroll_page" | "use_tab" | "see_desktop"
             | "split_off" => Self::READS,
@@ -268,6 +301,8 @@ impl Declared {
             "open_page" | "fetch_page" => Self::new(Reach::Visits("address"), true),
             // It only says where the picture is, in our own words...
             "save_picture" => Self::new(Reach::Visits("address"), false),
+            // Its owner picked who gets the words and the picture, but pays for each...
+            "make_picture" => Self::new(Reach::Acts, false),
             "click" | "type_text" | "click_at" | "drag_at" | "press_keys" | "choose" | "fill_form" | "upload_file" => {
                 Self::new(Reach::Visits("site"), true)
             }
@@ -275,8 +310,12 @@ impl Declared {
             "list_logins" => Self::LOOKS,
             "sign_in" => Self::new(Reach::SignsIn("site"), true),
             "request_login" => Self::new(Reach::WantsLogin("site"), false),
+            // Which cards there are, never their numbers...
+            "list_payment_cards" => Self::LOOKS,
+            "pay" => Self::new(Reach::Pays("site"), true),
             "request_takeover" => Self::new(Reach::HandsOver, false),
             "remember" | "correct_memory" => Self::new(Reach::Remembers, false),
+            "report_work" => Self::new(Reach::Reports, false),
             "forget_memory" => Self::new(Reach::Lasts(Lasting::Memory), false),
             "create_routine" | "change_routine" | "delete_routine" => Self::new(Reach::Lasts(Lasting::Routine), false),
             "save_skill" | "change_skill" => Self::new(Reach::Lasts(Lasting::Skill), false),
@@ -296,7 +335,7 @@ impl Declared {
 
     /// The tools that can leave the browser on another page, or change the one it's on. The owner
     /// can too, when they take over. So can `RUN_COMMANDS`, but only where those get to the browser.
-    pub const MOVE_THE_BROWSER: [&'static str; 14] = [
+    pub const MOVE_THE_BROWSER: [&'static str; 15] = [
         "open_page",
         "click",
         "type_text",
@@ -308,6 +347,7 @@ impl Declared {
         "fill_form",
         "upload_file",
         "sign_in",
+        "pay",
         "use_tab",
         // They may sign in there themselves instead...
         "request_login",
@@ -318,7 +358,23 @@ impl Declared {
 
     /// Whether the owner has something to do for a call, so there's more to it than a yes.
     pub fn needs_their_hands(tool: &str) -> bool {
-        matches!(Self::of(tool).reach, Reach::HandsOver | Reach::WantsLogin(_))
+        matches!(
+            Self::of(tool).reach,
+            Reach::HandsOver | Reach::WantsLogin(_) | Reach::Pays(_)
+        )
+    }
+
+    pub fn pays(tool: &str) -> bool {
+        matches!(Self::of(tool).reach, Reach::Pays(_))
+    }
+
+    /// The texts in a call that its owner may change on the card before they say yes. Never one that decides
+    /// where it goes. The tool has to tell the nano what they changed (`Gate::was_edited`).
+    pub fn editable(tool: &str) -> &'static [&'static str] {
+        match tool {
+            "answer_mail" => &["text"],
+            _ => &[],
+        }
     }
 
     /// Whether a call uses something on the page that's open, so it means nothing on another one.
@@ -340,9 +396,10 @@ impl Declared {
     /// The site a call goes to, if it goes to one.
     pub fn site(self, arguments: &Value) -> Option<Site> {
         match self.reach {
-            Reach::Visits(argument) | Reach::SignsIn(argument) | Reach::WantsLogin(argument) => {
-                arguments[argument].as_str().and_then(Site::of)
-            }
+            Reach::Visits(argument)
+            | Reach::SignsIn(argument)
+            | Reach::WantsLogin(argument)
+            | Reach::Pays(argument) => arguments[argument].as_str().and_then(Site::of),
             _ => None,
         }
     }
@@ -357,12 +414,16 @@ impl Declared {
             // A login keeps its own...
             Reach::Looks
             | Reach::Remembers
+            | Reach::Reports
             | Reach::Lasts(_)
             | Reach::Manages
             | Reach::HandsOver
             | Reach::WantsLogin(_)
             | Reach::SignsIn(_)
+            | Reach::Pays(_)
             | Reach::Codes(_)
+            | Reach::OnOwnComputer(_)
+            | Reach::SetsUp
             | Reach::SpeaksFor
             | Reach::Unknown => None,
         }
@@ -472,6 +533,10 @@ impl Site {
             .is_some_and(|site| site.host.starts_with('[') || site.host.parse::<Ipv4Addr>().is_ok())
     }
 
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
     /// Whether it's on the same machine as whoever opens it.
     pub fn is_loopback(&self) -> bool {
         self.host == "localhost"
@@ -523,8 +588,11 @@ pub struct Rule {
     pub effect: Effect,
 }
 
-const IN_THEIR_HANDS: &str = "Someone was asked to use your browser, or for a login there, so its page stays as it is until \
+const IN_THEIR_HANDS: &str = "Someone was asked to use your browser, or for a login or a payment there, so its page stays as it is until \
     they answer. Do what you can without it, or say that you're waiting.";
+
+const NOT_SECURE: &str = "You can only pay on a site whose address starts with https://, and never on your own computer. So ask your \
+    owner to pay themselves, with request_takeover.";
 
 const NO_SIGN_INS: &str = "Your owner blocked signing in with saved logins, so there's no use in asking for one. If they have \
     to sign in, use request_takeover.";
@@ -559,6 +627,18 @@ pub struct Standing {
     pub logins: HashMap<u64, UsableLogin>,
     /// Whether its owner wants a say each time, for each workplace it may use, by name.
     pub workplaces: HashMap<String, bool>,
+    /// The same for each computer of its owner's own that it may use in this run.
+    pub computers: HashMap<String, bool>,
+    pub payments: Payments,
+}
+
+/// What was paid with this nano's browser, whoever it was for, because they all use the same one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Payments {
+    /// Where a card was typed lately, and where that led.
+    pub sites: Vec<Site>,
+    /// Whether one was typed for this request.
+    pub for_this: bool,
 }
 
 /// What the rules need to know of a login someone saved for a nano.
@@ -583,11 +663,34 @@ pub enum Verdict {
 impl Standing {
     /// The one place that says whether a nano may do something. A block goes first, in every mode.
     pub fn decide(&self, tool: &str, arguments: &Value) -> Verdict {
+        match self.by_the_rules(tool, arguments) {
+            // The site may have kept the card, and then one more click can buy something...
+            Verdict::Allow | Verdict::Review if self.may_buy(tool, arguments) => Verdict::Ask,
+            verdict => verdict,
+        }
+    }
+
+    /// Whether a call uses a page where a card was typed. One that doesn't say where it is counts too.
+    pub fn may_buy(&self, tool: &str, arguments: &Value) -> bool {
+        let is_there = || match arguments["site"].as_str().and_then(Site::of) {
+            Some(site) => self
+                .payments
+                .sites
+                .iter()
+                .any(|paid| site.is_within(paid) || paid.is_within(&site)),
+            None => !self.payments.sites.is_empty(),
+        };
+
+        Declared::uses_page(tool) && (self.payments.for_this || is_there())
+    }
+
+    fn by_the_rules(&self, tool: &str, arguments: &Value) -> Verdict {
         let declared = Declared::of(tool);
         let site = match declared.reach {
-            Reach::Visits(argument) | Reach::SignsIn(argument) | Reach::WantsLogin(argument) => {
-                Some(arguments[argument].as_str().and_then(Site::of))
-            }
+            Reach::Visits(argument)
+            | Reach::SignsIn(argument)
+            | Reach::WantsLogin(argument)
+            | Reach::Pays(argument) => Some(arguments[argument].as_str().and_then(Site::of)),
             _ => None,
         };
         // Anyone may read a shared page, wherever it is...
@@ -598,9 +701,14 @@ impl Standing {
         let connected = self.connected.get(tool);
         let rule = connected.map(|tool| tool.rule);
 
-        // Its window is of use only with that tool, so a rule against one is against both...
-        let shows = tool == "run_command" && arguments["on_desktop"] == true;
-        let has = |effect| self.has_for(tool, effect) || shows && self.has(RuleKind::Tool, "use_desktop", effect);
+        // Some calls do what another tool is for, so a rule against that one is against both...
+        let also = match tool {
+            "run_command" if arguments["on_desktop"] == true => Some("use_desktop"),
+            "make_artifact" | "change_artifact" if arguments["file"].is_string() => Some("read_file"),
+            _ => None,
+        };
+        let has =
+            |effect| self.has_for(tool, effect) || also.is_some_and(|also| self.has(RuleKind::Tool, also, effect));
 
         if has(Effect::Block) || rule == Some(ToolRule::Block) {
             return Verdict::Refuse(
@@ -649,6 +757,18 @@ impl Standing {
             }
         }
 
+        if let Reach::Pays(argument) = declared.reach {
+            let is_public = matches!(&site, Some(Some(site)) if !site.is_loopback());
+            let is_secure = arguments[argument]
+                .as_str()
+                .and_then(|address| Url::parse(address).ok())
+                .is_some_and(|address| address.scheme() == "https");
+
+            if !is_public || !is_secure {
+                return Verdict::Refuse(NOT_SECURE.into());
+            }
+        }
+
         let login = match declared.reach {
             Reach::SignsIn(argument) => match self.login_for(&arguments["login"], &arguments[argument]) {
                 Some(login) => Some(login),
@@ -663,10 +783,31 @@ impl Standing {
             },
             _ => false,
         };
+
+        // Before the mode, because even with Never ask someone has to look at what happens to their own files...
+        if let Reach::OnOwnComputer(argument) = declared.reach {
+            return match arguments[argument].as_str().and_then(|name| self.computers.get(name)) {
+                None => Verdict::Refuse(OTHER_COMPUTER.into()),
+                Some(true) => Verdict::Ask,
+                Some(false) if self.mode == ApprovalMode::Ask || has(Effect::Ask) => Verdict::Ask,
+                Some(false) => Verdict::Review,
+            };
+        }
+
         let site = site.flatten();
 
         match (declared.reach, self.mode) {
-            (Reach::Unknown | Reach::HandsOver | Reach::WantsLogin(_) | Reach::SpeaksFor, _) => Verdict::Ask,
+            (
+                Reach::Unknown
+                // Decided above...
+                | Reach::OnOwnComputer(_)
+                | Reach::HandsOver
+                | Reach::WantsLogin(_)
+                | Reach::Pays(_)
+                | Reach::SetsUp
+                | Reach::SpeaksFor,
+                _,
+            ) => Verdict::Ask,
             // The mark would end with this run, and the other nano would trust what was planted...
             (Reach::Manages, _) if self.outside => Verdict::Ask,
             // Nobody has looked at what it does now, so nothing its owner said before covers it...
@@ -693,7 +834,7 @@ impl Standing {
             (Reach::Visits(_), _) if site.as_ref().is_some_and(|site| self.allows(site)) => Verdict::Allow,
             (Reach::Visits(_), _) if site.as_ref().is_some_and(|site| self.asks(site)) => Verdict::Ask,
             _ if has(Effect::Ask) => Verdict::Ask,
-            (Reach::Looks | Reach::Remembers, _) => Verdict::Allow,
+            (Reach::Looks | Reach::Remembers | Reach::Reports, _) => Verdict::Allow,
             // They chose not to be asked, but not for what a stranger may have made up...
             (Reach::Codes(_), _) if !self.outside => Verdict::Allow,
             (Reach::Codes(_), ApprovalMode::Auto) => Verdict::Review,
@@ -795,9 +936,9 @@ impl Standing {
             "press_keys" | "choose" | "fill_form" => &["type_text", "click", "choose"],
             // Whoever gets the file can read it...
             "upload_file" => &["click", "read_file"],
-            "sign_in" => &["type_text", "click"],
+            "sign_in" | "pay" => &["type_text", "click"],
             "search_files" => &["read_file"],
-            "use_desktop" | "start_coding" | "continue_coding" => &["run_command"],
+            "use_desktop" | "start_coding" | "continue_coding" | "run_on_computer" => &["run_command"],
             _ => &[],
         };
 
@@ -860,7 +1001,10 @@ const OTHER_LOGIN: &str =
     "You have no login with that number for this site. See list_logins, and only use one on its own site.";
 
 const OTHER_WORKPLACE: &str =
-    "You have no workplace with that name. Use one from your instructions, exactly as it's written there.";
+    "You may use no code workplace with that name. See which ones there are with list_code_workplaces.";
+
+const OTHER_COMPUTER: &str =
+    "Your owner lets you use no computer of theirs with that name here. Don't try another way to get to it.";
 
 const OWN_APP: &str = "This is Nanocrew itself, which only your owner uses. Don't try to reach it another way. Ask them \
                        in the chat for what you need.";
@@ -898,6 +1042,8 @@ mod tests {
             offline: false,
             logins: HashMap::new(),
             workplaces: HashMap::new(),
+            computers: HashMap::new(),
+            payments: Payments::default(),
         }
     }
 
@@ -990,6 +1136,22 @@ mod tests {
                 (Effect::Block, _) => assert!(matches!(decided, Verdict::Refuse(_))),
                 _ => assert_eq!(decided, Verdict::Ask),
             }
+        }
+    }
+
+    #[test]
+    fn a_no_to_reading_files_is_one_to_making_an_artifact_of_one() {
+        for tool in ["make_artifact", "change_artifact"] {
+            let decide = |effect, arguments| {
+                let rules = vec![rule(RuleKind::Tool, "read_file", effect)];
+
+                standing(ApprovalMode::Auto, false, rules).decide(tool, &arguments)
+            };
+            let file = json!({ "file": "a.html" });
+
+            assert!(matches!(decide(Effect::Block, file.clone()), Verdict::Refuse(_)));
+            assert_eq!(decide(Effect::Ask, file), Verdict::Ask);
+            assert_eq!(decide(Effect::Block, json!({ "source": "Tea" })), Verdict::Allow);
         }
     }
 
@@ -1386,6 +1548,19 @@ mod tests {
     }
 
     #[test]
+    fn a_change_to_where_agents_code_always_asks() {
+        for mode in MODES {
+            for tool in ["add_code_workplace", "change_code_workplace", "delete_code_workplace"] {
+                let allowed = vec![rule(RuleKind::Tool, tool, Effect::Allow)];
+                let decided = standing(mode, false, allowed).decide(tool, &json!({ "workplace": "Shop" }));
+
+                assert_eq!(decided, Verdict::Ask, "{mode:?}");
+                assert_eq!(Declared::of(tool).lasting_yes(tool, &json!({})), None);
+            }
+        }
+    }
+
+    #[test]
     fn a_workplace_says_itself_whether_it_asks() {
         for mode in MODES {
             for tool in ["start_coding", "continue_coding"] {
@@ -1408,13 +1583,54 @@ mod tests {
                 assert_eq!(decide(false, true, Vec::new(), "Shop"), with_outside, "{mode:?}");
                 assert!(matches!(decide(false, false, Vec::new(), "shop"), Verdict::Refuse(_)));
 
-                // Claude Code can run anything there...
+                // A coding agent can run anything there...
                 let blocked = vec![rule(RuleKind::Tool, "run_command", Effect::Block)];
                 assert!(matches!(decide(false, false, blocked, "Shop"), Verdict::Refuse(_)));
                 let allowed = vec![rule(RuleKind::Tool, "run_command", Effect::Allow)];
                 assert_eq!(decide(true, false, allowed, "Shop"), Verdict::Ask, "{mode:?}");
             }
         }
+    }
+
+    #[test]
+    fn someone_always_looks_at_a_command_for_a_computer_of_its_owners() {
+        for mode in MODES {
+            let decide = |asks, rules, name| {
+                let standing = Standing {
+                    computers: HashMap::from([("Studio".to_owned(), asks)]),
+                    ..standing(mode, false, rules)
+                };
+
+                standing.decide("run_on_computer", &json!({ "computer": name, "command": "ls" }))
+            };
+            let checked = match mode {
+                ApprovalMode::Ask => Verdict::Ask,
+                ApprovalMode::Auto | ApprovalMode::Never => Verdict::Review,
+            };
+
+            assert_eq!(decide(true, Vec::new(), "Studio"), Verdict::Ask, "{mode:?}");
+            assert_eq!(decide(false, Vec::new(), "Studio"), checked, "{mode:?}");
+            assert!(matches!(decide(false, Vec::new(), "studio"), Verdict::Refuse(_)));
+
+            for tool in ["run_command", "run_on_computer"] {
+                let with = |effect| vec![rule(RuleKind::Tool, tool, effect)];
+
+                assert!(matches!(
+                    decide(true, with(Effect::Block), "Studio"),
+                    Verdict::Refuse(_)
+                ));
+                assert_eq!(decide(false, with(Effect::Ask), "Studio"), Verdict::Ask, "{mode:?}");
+                // No rule lets one go unseen...
+                assert_eq!(decide(true, with(Effect::Allow), "Studio"), Verdict::Ask, "{mode:?}");
+                assert_eq!(decide(false, with(Effect::Allow), "Studio"), checked, "{mode:?}");
+            }
+        }
+
+        let arguments = json!({ "computer": "Studio" });
+        assert_eq!(
+            Declared::of("run_on_computer").lasting_yes("run_on_computer", &arguments),
+            None
+        );
     }
 
     #[test]
@@ -1788,7 +2004,9 @@ mod tests {
             ));
         }
 
-        assert_eq!(connected(ApprovalMode::Auto, allowed(), all(Effect::Ask)), Verdict::Ask);
+        for mode in [ApprovalMode::Ask, ApprovalMode::Auto] {
+            assert_eq!(connected(mode, allowed(), all(Effect::Ask)), Verdict::Ask);
+        }
         // A name alone allows nothing...
         assert_eq!(
             connected(

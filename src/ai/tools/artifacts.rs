@@ -3,11 +3,12 @@ use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::files::read_text;
 use super::pages::{find_own, saved};
-use crate::actions::sources::{self, Replacement, Rewrite};
+use crate::actions::sources::{self, Replacement, Rewrite, Source};
 use crate::actions::{libraries, pages};
 use crate::ai::NanoAgent;
-use crate::models::PageKind;
+use crate::models::{Page, PageKind};
 use crate::services::sandbox::Sandbox;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum, ai::Schema)]
@@ -49,12 +50,13 @@ pub struct SourceEdit {
 }
 
 /// Make something your owner will want to keep, use or work on with you: HTML, a document, code or a
-/// drawing. They see a card in the chat, and open it beside that. Write it straight into `source`. Don't
-/// build, serve or test it on your computer first unless they ask you to, because that only makes them wait
+/// drawing. They see a card in the chat, and open it beside that. Write it straight into `source`, unless
+/// it's in a file on your computer already. Then give its path in `file`, and don't write it out again. Don't build, serve or test it on your computer first unless they ask you to, because that only makes them wait
 /// and you can still change it here. For figures, tables or lists use make_page, and
 /// for a short answer just write it in the chat. Prefer changing one you already have to making another
 /// one about the same thing. Only people who use you see it, and only they can share it.
 #[ai::tool(sequential)]
+#[expect(clippy::too_many_arguments, reason = "the model fills in each one")]
 pub async fn make_artifact(
     agent: &NanoAgent,
     call: ToolContext,
@@ -67,13 +69,24 @@ pub async fn make_artifact(
     language: Option<String>,
     /// All of it, up to 200 KB without the pictures it names.
     #[validate(min_length = 1)]
-    source: String,
+    source: Option<String>,
+    /// Instead of `source`, the path of a text file in /workspace that has all of it, such as one a script or a
+    /// subagent wrote. It's copied as it is now. Other files next to it don't load, so HTML has to be one whole
+    /// file, with the whole path of each picture.
+    #[validate(min_length = 1, max_length = 1024)]
+    file: Option<String>,
 ) -> laravel::Result<Value> {
-    agent.check(&call, "make_artifact", json!({})).await?;
+    agent.check(&call, "make_artifact", json!({ "file": file })).await?;
 
+    let source = match (source, file) {
+        (Some(source), None) => source.into(),
+        (None, Some(file)) => from_file(agent, &sandbox, &file).await?,
+        _ => return Err(laravel::abort_with(422, "Give either `source` or `file`.")),
+    };
+    let is_file = source.is_file;
     let outside = agent.gate.has_outside();
     let kind = kind_of(kind, language.as_deref());
-    let note = note(kind, &source, libraries::may_load().await?);
+    let note = note(kind, &source.text, libraries::may_load().await?);
     let made = pages::make_source(
         &agent.nano,
         &sandbox,
@@ -84,12 +97,12 @@ pub async fn make_artifact(
         outside,
     )
     .await;
-    let page = agent.used(made)?;
+    let page = saved_from(agent, is_file, made).await?;
 
     Ok(with_note(saved(&page), note))
 }
 
-/// Change HTML, a document, code or a drawing of yours. Look at it first with look_at_page. The last
+/// Change HTML, a document, code or a drawing of yours. Look at it first with look_at_page, unless you give a whole new one. The last
 /// versions are kept, up to 50 of them or 5 MB, so your owner can go back. A picture that's saved with HTML
 /// is picture: and a key in its source. Leave that as it is to keep the picture, or write the path of another.
 #[ai::tool(sequential)]
@@ -109,8 +122,11 @@ pub async fn change_artifact(
     edits: Option<Vec<SourceEdit>>,
     /// The whole new source instead, if most of it changes.
     source: Option<String>,
+    /// The path of a text file in /workspace with the whole new source instead, as with make_artifact.
+    #[validate(min_length = 1, max_length = 1024)]
+    file: Option<String>,
 ) -> laravel::Result<Value> {
-    agent.check(&call, "change_artifact", json!({})).await?;
+    agent.check(&call, "change_artifact", json!({ "file": file })).await?;
 
     let page = find_own(agent, id).await?;
 
@@ -118,16 +134,18 @@ pub async fn change_artifact(
         return Err(laravel::abort_with(422, "That's a page. Change it with change_page."));
     }
 
-    let rewrite = match (edits, source) {
-        (Some(_), Some(_)) => return Err(laravel::abort_with(422, "Give either `edits` or `source`.")),
-        (None, None) => Rewrite::Same,
-        (None, Some(source)) => Rewrite::Whole(source),
-        (Some(edits), None) => Rewrite::Edits(edits.into_iter().map(Replacement::from).collect()),
+    let rewrite = match (edits, source, file) {
+        (None, None, None) => Rewrite::Same,
+        (None, Some(source), None) => Rewrite::Whole(source.into()),
+        (None, None, Some(file)) => Rewrite::Whole(from_file(agent, &sandbox, &file).await?),
+        (Some(edits), None, None) => Rewrite::Edits(edits.into_iter().map(Replacement::from).collect()),
+        _ => return Err(laravel::abort_with(422, "Give either `edits`, `source` or `file`.")),
     };
+    let is_file = matches!(&rewrite, Rewrite::Whole(source) if source.is_file);
 
     let loads_libraries = libraries::may_load().await?;
     let note = match &rewrite {
-        Rewrite::Whole(source) => note(page.kind, source, loads_libraries),
+        Rewrite::Whole(source) => note(page.kind, &source.text, loads_libraries),
         Rewrite::Edits(edits) => edits
             .iter()
             .find_map(|edit| note(page.kind, &edit.replace, loads_libraries)),
@@ -144,9 +162,25 @@ pub async fn change_artifact(
         outside,
     )
     .await;
-    let page = agent.used(changed)?;
+    let page = saved_from(agent, is_file, changed).await?;
 
     Ok(with_note(saved(&page), note))
+}
+
+async fn from_file(agent: &NanoAgent, sandbox: &Sandbox, path: &str) -> laravel::Result<Source> {
+    Ok(Source {
+        text: read_text(sandbox, agent, path).await?,
+        is_file: true,
+    })
+}
+
+/// What's saved says nothing of the file. But why it was refused can have words from it, which may be a stranger's.
+async fn saved_from(agent: &NanoAgent, is_file: bool, saved: laravel::Result<Page>) -> laravel::Result<Page> {
+    if is_file && saved.is_err() {
+        agent.gate.saw_outside().await?;
+    }
+
+    agent.used(saved)
 }
 
 /// Some models still call it code in HTML, and then its owner would only see the code.

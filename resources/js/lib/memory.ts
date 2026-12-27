@@ -1,4 +1,4 @@
-import type { Memory } from '@/lib/types';
+import type { Memory, Tidied } from '@/lib/types';
 
 interface Item {
     memory: Memory;
@@ -29,4 +29,22 @@ export function searchMemories(memories: Memory[], query: string): Memory[] {
             return words.every((word) => lower.includes(word));
         })
         .toSorted((a, b) => b.updated_at.localeCompare(a.updated_at) || b.id - a.id);
+}
+
+/** What a tidying did, in a few words. */
+export function whatChanged(changes: Tidied[]): string {
+    const count = (is: (change: Tidied) => boolean) => changes.filter(is).length;
+    const forgotten = changes
+        .filter(({ after }) => after === null)
+        .reduce((sum, { before }) => sum + before.length, 0);
+    const parts = [
+        [count(({ before, after }) => after !== null && before.length > 1), 'merged'],
+        [count(({ before, after }) => after !== null && before.length === 1), 'rewritten'],
+        [forgotten, 'forgotten'],
+    ] as const;
+
+    return parts
+        .filter(([number]) => number > 0)
+        .map(([number, what]) => `${number} ${what}`)
+        .join(', ');
 }

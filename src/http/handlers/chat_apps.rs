@@ -8,11 +8,13 @@ use crate::actions::chat_apps::setup;
 use crate::actions::devices::Login;
 use crate::actions::telegram::bots;
 use crate::http::handlers::{teams, telegram_accounts, whatsapp};
-use crate::models::{ChatApp, ChatKind, InstallPolicy, User};
+use crate::models::{Carrier, ChatApp, ChatKind, InstallPolicy, User};
 use crate::services::chat_apps::Keys;
+use crate::services::elks::Keys as ElksKeys;
 use crate::services::lark::{Keys as LarkKeys, Place};
 use crate::services::slack::Tokens;
 use crate::services::teams::{Keys as TeamsKeys, package};
+use crate::services::telnyx::Keys as TelnyxKeys;
 use crate::services::twilio::Keys as TwilioKeys;
 use crate::services::whatsapp::Keys as WhatsappKeys;
 
@@ -40,6 +42,7 @@ pub async fn shown(kind: ChatKind, manages: bool) -> laravel::Result<Option<Valu
             ChatKind::Whatsapp => Some(format!("+{}", app.app)),
             ChatKind::Sms => Some(app.app.clone()),
         },
+        "carrier": setup::keys(&app).as_ref().and_then(Keys::carrier),
         "callback": if manages { callback(&app) } else { None },
         "heard": manages && app.heard_at.is_some(),
         "problem": app.problem.filter(|_| manages),
@@ -190,37 +193,63 @@ pub async fn lark(session: Session, Valid(input): Valid<LarkSetup>) -> laravel::
 
 #[laravel::input]
 #[validate(authorize(InstallPolicy::manage))]
-pub struct TwilioSetup {
-    #[validate(required, max_length(60))]
-    pub account_sid: String,
-    #[validate(required, max_length(100))]
-    pub auth_token: String,
+pub struct SmsSetup {
+    /// Twilio, unless it says something else.
+    pub carrier: Option<Carrier>,
+    /// Telnyx has none that anyone would have to know.
+    #[validate(max_length(60))]
+    pub account: Option<String>,
+    #[validate(required, max_length(200))]
+    pub token: String,
+    #[validate(max_length(200))]
+    pub public_key: Option<String>,
     #[validate(required, max_length(40))]
     pub number: String,
 }
 
-pub async fn sms(session: Session, Valid(input): Valid<TwilioSetup>) -> laravel::Result<Redirect> {
+pub async fn sms(session: Session, Valid(input): Valid<SmsSetup>) -> laravel::Result<Redirect> {
     // People write a number with all sorts of things between the digits...
     let number: String = input
         .number
         .chars()
         .filter(|char| !char.is_whitespace() && !"-()./".contains(*char))
         .collect();
+    let old = setup::current(ChatKind::Sms).await?.as_ref().and_then(setup::keys);
     // What came while the token was wrong still counts, but nothing from before a number was ours...
-    let old = setup::current(ChatKind::Sms)
-        .await?
-        .and_then(|app| match setup::keys(&app) {
-            Some(Keys::Twilio(keys)) if keys.number == number => Some(keys.since),
-            _ => None,
-        });
-    let keys = TwilioKeys {
-        account: input.account_sid.trim().to_owned(),
-        token: input.auth_token.trim().to_owned(),
-        number,
-        since: old.unwrap_or_else(|| laravel::now().timestamp().as_second()),
+    let since = match old {
+        Some(Keys::Twilio(keys)) if keys.number == number => keys.since,
+        Some(Keys::Elks(keys)) if keys.number == number => keys.since,
+        _ => laravel::now().timestamp().as_second(),
+    };
+    let account = input.account.as_deref().unwrap_or_default().trim().to_owned();
+    let token = input.token.trim().to_owned();
+    let keys = match input.carrier.unwrap_or_default() {
+        Carrier::Twilio => Keys::Twilio(TwilioKeys {
+            account,
+            token,
+            number,
+            since,
+        }),
+        Carrier::Telnyx => {
+            if !bots::can_be_called() {
+                invalid!("number" => "Telnyx only calls public https addresses, and APP_URL isn’t one.");
+            }
+
+            Keys::Telnyx(TelnyxKeys {
+                api_key: token,
+                public_key: input.public_key.as_deref().unwrap_or_default().trim().to_owned(),
+                number,
+            })
+        }
+        Carrier::Elks => Keys::Elks(ElksKeys {
+            username: account,
+            password: token,
+            number,
+            since,
+        }),
     };
 
-    if let Err(problem) = setup::save(&Login::of(&session), Keys::Twilio(keys)).await? {
+    if let Err(problem) = setup::save(&Login::of(&session), keys).await? {
         invalid!("number" => problem);
     }
 

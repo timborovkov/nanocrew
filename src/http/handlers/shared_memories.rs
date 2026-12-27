@@ -22,6 +22,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         "Settings/Memory",
         props! {
             memories => memories::cards(memories::shared(space.id).await?, &user).await?,
+            nanosTidy => user.nanos_tidy_since.is_some(),
         },
     ))
 }

@@ -5,6 +5,7 @@ import { Bubble, HiddenRuns } from '@/components/chat/Bubble';
 import type { Actions } from '@/components/chat/Bubble';
 import ExchangeEntry from '@/components/chat/ExchangeEntry';
 import FoldLine from '@/components/chat/FoldLine';
+import PullCard from '@/components/chat/PullCard';
 import SubagentLine from '@/components/chat/SubagentLine';
 import ToolBlock from '@/components/chat/ToolBlock';
 import WaitingCard from '@/components/chat/WaitingCard';
@@ -112,6 +113,8 @@ export default memo(function ChatLine({
                 />
             );
         }
+        case 'pull':
+            return <PullCard pull={line.pull} />;
         case 'gap':
             return <p className="chat-note">Some messages in between aren’t shown.</p>;
     }

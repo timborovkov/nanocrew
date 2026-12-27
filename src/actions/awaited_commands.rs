@@ -8,8 +8,8 @@ use laravel::model::{create, update};
 use serde::Serialize;
 
 use crate::actions::delegation::{Aftermath, plain};
-use crate::actions::{coding_sessions, runs, spaces};
-use crate::models::{AwaitedCommand, Nano, Person, Run, Trigger, User};
+use crate::actions::{coding_sessions, pull_requests, runs, spaces};
+use crate::models::{AwaitedCommand, CodingAgent, Nano, Person, Run, Trigger, User};
 use crate::services::runner::Runner;
 use crate::services::sandbox::{CommandOutput, Sandbox};
 
@@ -120,8 +120,11 @@ pub async fn has_any(nano: &Nano, person: Person) -> laravel::Result<bool> {
 pub struct Shown {
     pub key: String,
     pub what: String,
-    /// Where Claude Code works on it, if that's what it is. See `CodingSession`.
+    /// Where a coding agent works on it, if that's what it is. See `CodingSession`.
     pub workplace: Option<String>,
+    pub agent: Option<CodingAgent>,
+    /// The computer of its owner's own that it runs on, if that's what it is. See `OwnCommand`.
+    pub computer: Option<String>,
 }
 
 pub async fn shown(nano: &Nano, viewer: Person) -> laravel::Result<Vec<Shown>> {
@@ -133,6 +136,8 @@ pub async fn shown(nano: &Nano, viewer: Person) -> laravel::Result<Vec<Shown>> {
             key: format!("command-{id}"),
             what,
             workplace: None,
+            agent: None,
+            computer: None,
         })
         .collect())
 }
@@ -264,6 +269,7 @@ async fn wake(nano: &Nano, awaited: &AwaitedCommand, outcome: &str) -> laravel::
             outcome: Some(outcome),
         })
         .await?;
+        pull_requests::notice_later(nano, &run, &awaited.command, outcome).await?;
 
         Ok(true)
     })

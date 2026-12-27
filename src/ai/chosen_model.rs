@@ -12,14 +12,14 @@ use laravel::http::client::{self, ConnectionError};
 use laravel::time::ToSpan;
 use serde_json::json;
 
-use super::caching::Caching;
+use super::caching::{Caching, Destination};
 use super::room::Limits;
 use crate::actions::spending::Hold;
 use crate::actions::usage::Meter;
-use crate::actions::{chatgpt, nano_choices};
+use crate::actions::{chatgpt, nano_choices, special_models, subagents};
 use crate::config::ai::has_key;
 use crate::config::services::Registration;
-use crate::models::{Effort, ModelConnection, Nano, Person, Provider, Purpose, User};
+use crate::models::{Effort, ModelConnection, Nano, Person, Provider, Purpose, Run, Specialty, User};
 use crate::services::addresses::Address;
 use crate::services::ai_traces::Trace;
 use crate::services::prices;
@@ -33,6 +33,9 @@ const TURNED_DOWN: &str = "The model's provider turned the request down. Try aga
 const RAN_OUT_OF_TIME: &str = "AI run exceeded its configured timeout";
 const ENDED_EARLY: &str = "provider stream ended without a finish event";
 const UNKNOWN: &str = "Something went wrong. Check your AI provider settings and the server log.";
+
+/// The name that options for OpenAI's own API go by, and in the framework xAI's too.
+const OPENAI: &str = "openai";
 
 fn turned_away(provider: Provider, model: &str) -> String {
     format!("model-cannot-see:{provider:?}:{model}")
@@ -73,6 +76,33 @@ impl ChosenModel {
             .await?
             .told(own.effort.or(user.effort))
             .await
+    }
+
+    /// The one a run begins with: what its person picked for that kind of work, or else what the nano works with.
+    pub async fn for_run(nano: &Nano, run: &Run) -> laravel::Result<Self> {
+        if let Some(specialty) = subagents::kind_of(run).await?.specialty()
+            && let Some(picked) = Self::for_specialty(nano, run, specialty).await?
+        {
+            return Ok(picked);
+        }
+
+        Self::of(nano, run).await
+    }
+
+    /// The model someone picked for this kind of work, or nothing if they haven't. Its provider reads that work,
+    /// so nobody gets one without having picked it.
+    pub async fn for_specialty(
+        nano: &Nano,
+        person: impl Into<Person>,
+        specialty: Specialty,
+    ) -> laravel::Result<Option<Self>> {
+        let person = person.into();
+
+        let Some(picked) = special_models::of(person, specialty).await? else {
+            return Ok(None);
+        };
+
+        Self::picked(nano, person, picked.model_connection_id, picked.model_name).await
     }
 
     /// Someone's main model, which their nanos use unless they have one of their own.
@@ -159,14 +189,21 @@ impl ChosenModel {
             return Ok(None);
         };
 
-        match Self::connected(person, connection_id, model).await? {
-            Some(backup) => {
-                let own = nano_choices::of(nano, person).await?.effort;
+        Self::picked(nano, person, connection_id, model).await
+    }
 
-                backup.told(own.or(user.effort)).await.map(Some)
-            }
-            None => Ok(None),
-        }
+    /// One that does a nano's work instead of its own, and thinks as much as its person wants that nano to.
+    async fn picked(nano: &Nano, person: Person, connection_id: u64, model: String) -> laravel::Result<Option<Self>> {
+        let Some(picked) = Self::connected(person, connection_id, model).await? else {
+            return Ok(None);
+        };
+        let own = nano_choices::of(nano, person).await?.effort;
+        let effort = match own {
+            Some(effort) => Some(effort),
+            None => User::find_or_fail(person.id()).await?.effort,
+        };
+
+        picked.told(effort).await.map(Some)
     }
 
     /// Whether both come from the same place.
@@ -238,15 +275,27 @@ impl ChosenModel {
             purpose,
         );
         let prompt = prompt.middleware(meter.middleware(trace));
-        // These are single requests that nothing follows, so there's nothing to gain...
         let prompt = match purpose {
-            Purpose::Work => self.caching().ask(prompt),
+            Purpose::Work => match nano {
+                Some(nano) => {
+                    let prompt = self.caching().ask(prompt);
+
+                    match self.destination() {
+                        Some(to) => to.name_conversation(prompt, &nano.conversation_id, self.person),
+                        None => prompt,
+                    }
+                }
+                None => prompt,
+            },
+            // These are single requests that nothing follows, so there's nothing to gain...
             Purpose::Check
             | Purpose::Summary
+            | Purpose::Tidy
             | Purpose::Listen
             | Purpose::Speak
             | Purpose::Call
             | Purpose::Talk
+            | Purpose::Draw
             | Purpose::Test => prompt,
         };
         let prompt = match self.effort_for(purpose) {
@@ -266,12 +315,12 @@ impl ChosenModel {
         }
     }
 
-    /// How much it's told to think. Checking a call and summing up are small tasks, whatever the person chose.
+    /// How much it's told to think. Checking a call, summing up and tidying are small tasks, whatever the person chose.
     fn effort_for(&self, purpose: Purpose) -> Option<Effort> {
         let effort = match purpose {
             Purpose::Work => self.effort,
-            Purpose::Check | Purpose::Summary => Some(Effort::Low),
-            Purpose::Listen | Purpose::Speak | Purpose::Call | Purpose::Talk | Purpose::Test => None,
+            Purpose::Check | Purpose::Summary | Purpose::Tidy => Some(Effort::Low),
+            Purpose::Listen | Purpose::Speak | Purpose::Call | Purpose::Talk | Purpose::Draw | Purpose::Test => None,
         };
 
         effort.filter(|effort| self.efforts.contains(effort))
@@ -380,6 +429,38 @@ impl ChosenModel {
                 _ => Caching::Automatic,
             },
         }
+    }
+
+    /// Where its requests go. OpenAI doesn't say what a ChatGPT plan takes, so nothing extra goes there.
+    fn destination(&self) -> Option<Destination> {
+        if let Some(to) = &self.connected {
+            let options = match to.access.provider {
+                Provider::ChatGpt => return None,
+                Provider::OpenAi | Provider::Xai => OPENAI.to_owned(),
+                _ => to.name.clone(),
+            };
+
+            return Some(Destination {
+                options,
+                address: to.access.base(),
+                model: to.model.clone(),
+            });
+        }
+
+        let config = laravel::config();
+        let ai = config.section::<Ai>();
+        let (options, address) = match ai.provider(&ai.default)? {
+            ProviderConfig::OpenAi(config) => (OPENAI, &config.base_url),
+            ProviderConfig::Xai(config) => (OPENAI, &config.base_url),
+            ProviderConfig::OpenAiCompatible(config) => (ai.default.as_str(), &config.base_url),
+            _ => return None,
+        };
+
+        Some(Destination {
+            options: options.to_owned(),
+            address: address.clone(),
+            model: server_model()?,
+        })
     }
 
     /// Catch a reply that broke off. The framework treats one as finished, but only a provider

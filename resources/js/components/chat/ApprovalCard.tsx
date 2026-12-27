@@ -3,6 +3,7 @@ import { Fragment } from 'react';
 import type { MouseEvent } from 'react';
 
 import ChatCard from '@/components/chat/ChatCard';
+import EditCall from '@/components/chat/EditCall';
 import TakeControl from '@/components/computer/TakeControl';
 import {
     AlertDialog,
@@ -18,6 +19,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { alsoHeld, covered, offered, question, reasons } from '@/lib/approvals';
 import { startsFrom } from '@/lib/coding';
+import { mayEdit, yesTo } from '@/lib/edits';
 import { cardId } from '@/lib/jump';
 import { loginName } from '@/lib/keychain';
 import { reveal } from '@/lib/reveal';
@@ -25,6 +27,8 @@ import { isLoginRequest, isTakeover } from '@/lib/screen';
 import { serviceCall, toolNames } from '@/lib/tools';
 import type { Card, Nano, Question, Service } from '@/lib/types';
 import { useAnswer } from '@/lib/use-answer';
+import { useEdits } from '@/lib/use-edits';
+import type { Edits } from '@/lib/use-edits';
 
 export interface Props {
     nano: Pick<Nano, 'id' | 'name'> & { is_shared?: boolean };
@@ -47,6 +51,7 @@ export default function ApprovalCard({ nano, card, held, services, note }: Props
     const unseen = nothingLeft ? [] : uses.filter(({ review }) => review);
     const covers = covered(asked);
     const { answer, sending } = useAnswer(nano.id, messageId, asked);
+    const edits = useEdits(nano.id, messageId, asked);
 
     return (
         <ChatCard
@@ -54,40 +59,15 @@ export default function ApprovalCard({ nano, card, held, services, note }: Props
             label="Needs your OK"
             title={question(asked, services)}
             actions={
-                nothingLeft ? (
-                    <Button disabled={sending} onClick={(event) => answer(event, false)}>
-                        Continue without {asked.length === 1 ? 'it' : 'them'}
-                    </Button>
-                ) : (
-                    <>
-                        <Button disabled={sending} onClick={(event) => answer(event, true)}>
-                            Allow once
-                        </Button>
-                        {covers.length > 0 && (
-                            <Button
-                                variant="secondary"
-                                disabled={sending}
-                                onClick={(event) => answer(event, true, 'request')}
-                            >
-                                Allow for this request
-                            </Button>
-                        )}
-                        {offer && (
-                            <AlwaysAllow
-                                {...offered(offer, services)}
-                                disabled={sending}
-                                onConfirm={(event) => answer(event, true, 'always')}
-                            />
-                        )}
-                        <Button
-                            variant="secondary"
-                            disabled={sending}
-                            onClick={(event) => answer(event, false)}
-                        >
-                            Deny
-                        </Button>
-                    </>
-                )
+                <Answers
+                    asked={asked}
+                    nothingLeft={nothingLeft}
+                    offer={offer && offered(offer, services)}
+                    covers={covers.length > 0}
+                    sending={sending}
+                    answer={answer}
+                    edits={edits}
+                />
             }
         >
             <About asked={asked} />
@@ -112,18 +92,97 @@ export default function ApprovalCard({ nano, card, held, services, note }: Props
             {offer && asked.some(({ lent }) => lent) && (
                 <p>Always allow also counts when other nanos ask through {nano.name}.</p>
             )}
+            {edits.texts && !nothingLeft && <EditCall edits={edits} texts={edits.texts} />}
         </ChatCard>
+    );
+}
+
+interface AnswersProps extends Pick<ReturnType<typeof useAnswer>, 'answer' | 'sending'> {
+    asked: Question[];
+    nothingLeft: boolean;
+    offer: ReturnType<typeof offered> | null;
+    /** Whether a yes can go for the rest of the request. */
+    covers: boolean;
+    edits: Edits;
+}
+
+function Answers({ asked, nothingLeft, offer, covers, sending, answer, edits }: AnswersProps) {
+    if (nothingLeft) {
+        return (
+            <Button disabled={sending} onClick={(event) => answer(event, false)}>
+                Continue without {asked.length === 1 ? 'it' : 'them'}
+            </Button>
+        );
+    }
+
+    if (edits.texts) {
+        return (
+            <>
+                <Button type="submit" form={edits.formId} disabled={edits.sending}>
+                    {yesTo(asked)}
+                </Button>
+                <Button variant="secondary" disabled={edits.sending} onClick={edits.cancel}>
+                    Cancel
+                </Button>
+            </>
+        );
+    }
+
+    return (
+        <>
+            <Button disabled={sending} onClick={(event) => answer(event, true)}>
+                Allow once
+            </Button>
+            {mayEdit(asked) && (
+                <Button
+                    id={edits.buttonId}
+                    variant="secondary"
+                    disabled={sending}
+                    onClick={edits.begin}
+                >
+                    Edit
+                </Button>
+            )}
+            {covers && (
+                <Button
+                    variant="secondary"
+                    disabled={sending}
+                    onClick={(event) => answer(event, true, 'request')}
+                >
+                    Allow for this request
+                </Button>
+            )}
+            {offer && (
+                <AlwaysAllow
+                    {...offer}
+                    disabled={sending}
+                    onConfirm={(event) => answer(event, true, 'always')}
+                />
+            )}
+            <Button
+                variant="secondary"
+                disabled={sending}
+                onClick={(event) => answer(event, false)}
+            >
+                Deny
+            </Button>
+        </>
     );
 }
 
 /** What the calls are about, where their inputs don't say it. */
 function About({ asked }: { asked: Question[] }) {
-    return asked.map(({ id, request, login, workplace }) => (
+    return asked.map(({ id, request, login, workplace, computer }) => (
         <Fragment key={id}>
             {request && <p className="font-mono text-label break-all text-foreground">{request}</p>}
             {login && <p className="wrap-anywhere text-foreground">{loginName(login)}</p>}
             {workplace && (
                 <p className="wrap-anywhere text-foreground">{reveal(startsFrom(workplace))}</p>
+            )}
+            {computer && (
+                <p className="wrap-anywhere text-foreground">
+                    {reveal(`${computer.name}, ${computer.system}, as ${computer.runs_as}`)}
+                </p>
             )}
         </Fragment>
     ));
@@ -137,7 +196,13 @@ function Gone({ asked, name }: { asked: Question[]; name: string }) {
         <>
             {gone.has('sign_in') && <p>This login is gone, or {name} may not use it any more.</p>}
             {(gone.has('start_coding') || gone.has('continue_coding')) && (
-                <p>This workplace changed since {name} asked, or is gone.</p>
+                <p>This code workplace changed since {name} asked, or is gone.</p>
+            )}
+            {gone.has('run_on_computer') && (
+                <p>
+                    This computer was changed or disconnected since {name} asked, or {name} may not
+                    use it any more.
+                </p>
             )}
         </>
     );

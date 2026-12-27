@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 
-import { roomText, savedText, stepText } from '@/lib/backups';
+import { roomText, savedText } from '@/lib/backups';
 import type { BackupsCard, SavedBackup } from '@/lib/types';
 
 const saved: SavedBackup = {
-    name: 'nanocrew-0.1.0-20261230-030000.tar',
+    name: 'nanocrew-0.2.0-20261230-030000.tar',
     bytes: 3 * 1024 * 1024,
     made_at: '2026-12-30T03:00:00Z',
     automatic: true,
@@ -22,11 +22,6 @@ const card: BackupsCard = {
     problem: null,
     files_at: null,
 };
-
-test('a step says how far it is', () => {
-    expect(stepText({ step: 'nanos', number: 2, of: 5 })).toBe('Adding nanos’ files, 2 of 5');
-    expect(stepText({ step: 'checking' })).toBe('Checking it');
-});
 
 test('a backup says what it is', () => {
     expect(savedText(saved)).toBe('3 MB · Automatic · With nanos’ files');

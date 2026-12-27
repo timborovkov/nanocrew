@@ -1,3 +1,4 @@
+import { newWorkplace, workplaceChanges } from '@/lib/coding';
 import { emailOf } from '@/lib/emails';
 import type { Email } from '@/lib/emails';
 import { countFiles } from '@/lib/files';
@@ -40,6 +41,8 @@ export interface ToolView {
     video?: number;
     /** The picture of a page that it goes by, and where on it. */
     picture?: Seen;
+    /** The picture it made. */
+    made?: MadePicture;
     /** The pages on the web that this came from. */
     sources?: Source[];
 }
@@ -51,6 +54,13 @@ export interface Source {
     /** The site it's on, which is what a title can lie about. */
     site: string;
     text: string;
+}
+
+/** A picture that a nano had a model make, by its path in `/workspace`. */
+export interface MadePicture {
+    path: string;
+    width?: number;
+    height?: number;
 }
 
 /** A picture of a page as a nano saw it. */
@@ -72,11 +82,15 @@ const FOR_OTHERS: Record<string, string> = {
     give_files: 'Give files',
     request_takeover: 'Ask for help in its browser',
     request_login: 'Ask for a login',
+    pay: 'Pay for something',
     start_subagent: 'Start a subagent',
     message_subagent: 'Write to a subagent',
     stop_subagent: 'Stop a subagent',
     split_off: 'Split off work',
     finish_goal: 'Have its work checked',
+    run_on_computer: 'Run a command on another computer',
+    check_on_computer: 'Check on a command on another computer',
+    stop_on_computer: 'Stop a command on another computer',
 };
 
 const EMAILS = { send: 'Send an email', draft: 'Save a draft of an email' };
@@ -194,6 +208,24 @@ export function describeTool(
                     : 'Check on a running command',
                 ...ofCommand(result, plain),
             };
+        case 'run_on_computer':
+            return {
+                title: text('command') || use.tool,
+                command: true,
+                input: `On ${text('computer')}, in ${text('folder') || 'your home folder'}`,
+                ...ofOwnCommand(result, plain),
+            };
+        case 'check_on_computer':
+            return {
+                title: `Check on a command on ${text('computer')}`,
+                ...ofOwnCommand(result, plain),
+            };
+        case 'stop_on_computer':
+            return {
+                title: `Stop a command on ${text('computer')}`,
+                ...ofOwnCommand(result, plain),
+                exitCode: undefined,
+            };
         case 'read_result':
             return {
                 title: 'Read an older result again',
@@ -209,26 +241,46 @@ export function describeTool(
         case 'find_tools':
             return {
                 title: `Look up tools for “${text('query')}”`,
-                output:
-                    plain ||
-                    asList(result.tools)
-                        .map((tool) => reveal(asText(tool.name)))
-                        .join('\n'),
+                output: plain || namesIn(result.tools),
             };
         case 'start_coding':
             return {
-                title: `Claude Code, in ${reveal(text('workplace'))}: ${reveal(text('name'))}`,
+                title: `Coding in ${reveal(text('workplace'))}: ${reveal(text('name'))}`,
                 input: text('task'),
                 output: plain,
             };
         case 'continue_coding':
             return {
-                title: `Tell Claude Code more, in ${reveal(text('workplace'))}`,
+                title: `Tell the coding agent more, in ${reveal(text('workplace'))}`,
                 input: text('message'),
                 output: plain,
             };
         case 'stop_coding':
-            return { title: 'Stop Claude Code', output: plain };
+            return { title: 'Stop a coding agent', output: plain };
+        case 'list_code_workplaces':
+            return {
+                title: 'Look at your code workplaces',
+                output: plain || namesIn(result.workplaces),
+            };
+        case 'find_repositories':
+            return {
+                title: `Look up your repositories on GitHub${text('search') && `: ${text('search')}`}`,
+                output: plain || namesIn(result.repositories),
+            };
+        case 'add_code_workplace':
+            return {
+                title: `Add a code workplace: ${text('name')}`,
+                input: readable(newWorkplace(use.arguments)),
+                output: plain,
+            };
+        case 'change_code_workplace':
+            return {
+                title: `Change the code workplace “${text('workplace')}”`,
+                input: readable(workplaceChanges(use.arguments)),
+                output: plain,
+            };
+        case 'delete_code_workplace':
+            return { title: `Delete the code workplace “${text('workplace')}”`, output: plain };
         case 'stop_command':
             return {
                 title: 'Stop a running command',
@@ -372,6 +424,14 @@ export function describeTool(
             };
         case 'request_login':
             return { title: `Ask you for a login for ${site(text('site'))}`, output: plain };
+        case 'list_payment_cards':
+            return { title: 'Look at your payment cards', output: plain };
+        case 'pay':
+            return {
+                title: `On ${site(text('site'))}: pay ${text('amount')}`,
+                input: text('purchase'),
+                output: page(result) || plain,
+            };
         case 'use_tab':
             return {
                 title: use.arguments.close === true ? 'Close a tab' : 'Go to another tab',
@@ -552,7 +612,12 @@ export function describeTool(
             return {
                 title: `Answer ${text('to') || 'a mail'}`,
                 input: text('text'),
-                output: result.note === undefined ? plain : 'It’s on its way.',
+                output:
+                    result.note === undefined
+                        ? plain
+                        : result.sent === undefined
+                          ? 'It’s on its way.'
+                          : 'It’s on its way, as you changed it.',
             };
         case 'place_call':
             return {
@@ -570,6 +635,12 @@ export function describeTool(
             return {
                 title: 'Leave a meeting',
                 output: result.meeting === undefined ? plain : 'Leaving.',
+            };
+        case 'ask_question':
+            return {
+                title: 'Ask you something',
+                input: text('question'),
+                output: use.failed ? plain : '',
             };
         case 'ask_owner':
             return { title: 'Say that it needs you', input: text('question'), output: '' };
@@ -695,10 +766,42 @@ export function describeTool(
                 title: `Save the picture at ${text('address')}`,
                 output: result.path ? workspacePath(reveal(asText(result.path))) : plain,
             };
+        case 'make_picture': {
+            const { prompt: _, picture, shape, ...rest } = use.arguments;
+            const from = asText(picture);
+
+            return {
+                title: from
+                    ? `Change the picture ${workspacePath(reveal(from))}`
+                    : `Make a ${SHAPES[asText(shape)] ?? ''}picture`,
+                input: [
+                    text('prompt'),
+                    from && shape ? `Shape: ${text('shape')}` : '',
+                    readable(rest),
+                ]
+                    .filter(Boolean)
+                    .join('\n\n'),
+                output: madePicture(use)
+                    ? asText(result.cost) && `Cost ${reveal(asText(result.cost))}`
+                    : plain,
+                made: madePicture(use),
+            };
+        }
         case 'offer_app':
             return {
                 title: `Offer to connect ${text('app')}`,
                 output: asText(result.note) || plain,
+            };
+        case 'show_pull_request':
+            return {
+                title: `Show the pull request at ${text('link')}`,
+                output: asText(result.note) || plain,
+            };
+        case 'report_work':
+            return {
+                title: `Report to your work history: ${text('title')}`,
+                input: [text('subject'), text('text')].filter(Boolean).join('\n\n'),
+                output: asText(result.left_out) || (use.failed ? plain : ''),
             };
         case 'use_skill':
             return { title: `Load the skill “${text('name')}”`, output: use.failed ? plain : '' };
@@ -860,6 +963,12 @@ export function toolNames(uses: NamedCall[], others: NamedCall[]): string {
 }
 
 /** Inputs as lines of `name: value`, with everything in them on screen. */
+function namesIn(listed: unknown): string {
+    return asList(listed)
+        .map(({ name }) => reveal(asText(name)))
+        .join('\n');
+}
+
 function readable(input: Record<string, unknown>): string {
     return Object.entries(input)
         .map(([name, value]) => {
@@ -1011,6 +1120,9 @@ const HELD_BACK = [
     'This is Nanocrew itself,',
     'This tool works differently now,',
     'Your owner was asked to use your browser,',
+    'Your owner lets you use no computer ',
+    'Your owner stopped everything on that computer,',
+    'That computer changed or is gone ',
 ];
 
 /** What a command came to, or how far it is. */
@@ -1022,6 +1134,13 @@ function ofCommand(result: Record<string, unknown>, plain: string) {
         exitCode: goesOn ? undefined : (result.exit_code as number | null | undefined),
         goesOn,
     };
+}
+
+/** One on its owner's computer, which can end in more ways. */
+function ofOwnCommand(result: Record<string, unknown>, plain: string) {
+    const seen = ofCommand(result, plain);
+
+    return { ...seen, output: [seen.output, asText(result.note)].filter(Boolean).join('\n\n') };
 }
 
 /** A recording that starts or ends. The video comes with the end. */
@@ -1051,6 +1170,22 @@ function recorded(
     };
 }
 
+const SHAPES: Record<string, string> = { square: 'square ', wide: 'wide ', tall: 'tall ' };
+
+function madePicture({ output }: ToolUse): MadePicture | undefined {
+    const { path, width, height } = asRecord(output?.value);
+
+    if (typeof path !== 'string') {
+        return undefined;
+    }
+
+    return {
+        path,
+        width: typeof width === 'number' ? width : undefined,
+        height: typeof height === 'number' ? height : undefined,
+    };
+}
+
 /** Whether a call was cut off. Goes by what the server fills in for one without a result. */
 export function wasStopped(use: ToolUse): boolean {
     return use.failed && asText(use.output?.value).startsWith('Interrupted before finishing.');
@@ -1071,9 +1206,11 @@ const ON_THE_COMPUTER = new Set([
     'type_text',
     'fill_form',
     'sign_in',
+    'pay',
     'take_screenshot',
     'record_screen',
     'show_video',
+    'make_picture',
     'give_files',
 ]);
 
@@ -1121,8 +1258,8 @@ function madeOf(kind: string): string {
 }
 
 /** All that a call writes into an artifact, for whoever decides about it. */
-function sourceChange({ language, source, edits }: Record<string, unknown>): string {
-    const written = Object.entries({ language, source }).filter(([, value]) => asText(value));
+function sourceChange({ language, source, file, edits }: Record<string, unknown>): string {
+    const written = Object.entries({ language, source, file }).filter(([, value]) => asText(value));
     const changes = (Array.isArray(edits) ? edits : [])
         .map(asRecord)
         .map(({ find, replace }) =>

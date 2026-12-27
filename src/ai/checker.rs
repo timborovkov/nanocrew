@@ -12,7 +12,7 @@ use super::{ChosenModel, NanoAgent, Remedy, RunFailure};
 use crate::actions::delegation::{quoted, shortened};
 use crate::actions::goals;
 use crate::actions::tries::may_ask_again;
-use crate::models::{Goal, Nano, Purpose};
+use crate::models::{Goal, Nano, Purpose, Specialty};
 use crate::services::approvals::Declared;
 
 const MAX_SAID: usize = 4_000;
@@ -67,8 +67,22 @@ pub fn check<'a>(agent: &'a NanoAgent, goal: &'a Goal, proof: &'a str) -> BoxFut
             "This is what was asked for:\n{asked}\nThis is what they say they did:\n{}",
             quoted("nano", &nano.name, proof, usize::MAX)
         );
-        let mut model = agent.model().await?;
-        let (mut tried, mut may_pass, mut has_switched) = (0, false, false);
+        // Whoever it's for may have picked one for this. If that can't even be asked, the backup does it...
+        let picked = ChosenModel::for_specialty(&nano, agent.gate.person(), Specialty::Review).await;
+        let (mut model, mut has_switched) = match picked {
+            Ok(Some(picked)) => (Arc::new(picked), false),
+            Ok(None) => (agent.model().await?, false),
+            Err(error) if RunFailure::remedy(&error) != Remedy::Nothing => {
+                laravel::report(error);
+
+                match backup(agent, &nano, None).await {
+                    Some(backup) => (backup, true),
+                    None => return Ok(Verdict::Unclear(NOT_CHECKED.to_owned())),
+                }
+            }
+            Err(error) => return Err(error),
+        };
+        let (mut tried, mut may_pass) = (0, false);
         let answer = loop {
             match ask(agent, &nano, &model, &prompt).await {
                 Err(error) if may_ask_again(&error, tried).await => {
@@ -82,7 +96,7 @@ pub fn check<'a>(agent: &'a NanoAgent, goal: &'a Goal, proof: &'a str) -> BoxFut
                     let backup = if has_switched {
                         None
                     } else {
-                        backup(agent, &nano, &model).await
+                        backup(agent, &nano, Some(&model)).await
                     };
 
                     match backup {
@@ -128,9 +142,11 @@ async fn ask(agent: &NanoAgent, nano: &Nano, model: &ChosenModel, prompt: &str) 
 }
 
 /// The backup of whoever the run is for, if it's another one than what didn't answer.
-async fn backup(agent: &NanoAgent, nano: &Nano, now: &ChosenModel) -> Option<Arc<ChosenModel>> {
+async fn backup(agent: &NanoAgent, nano: &Nano, now: Option<&ChosenModel>) -> Option<Arc<ChosenModel>> {
     match ChosenModel::backup_for(nano, agent.gate.person()).await {
-        Ok(backup) => backup.filter(|backup| !backup.is_same(now)).map(Arc::new),
+        Ok(backup) => backup
+            .filter(|backup| now.is_none_or(|now| !backup.is_same(now)))
+            .map(Arc::new),
         Err(error) => {
             laravel::report(error);
             None

@@ -4,6 +4,8 @@ In Settings, under Apps, pick an app and sign in. Your nanos can then use it. Ch
 
 Your sign-in is yours. Nobody else can use it or see it, also not in a shared space. But everyone in the space reads what a nano writes there from what it found.
 
+The Timeline isn't among them, because your nanos also report there. It has a page of its own, [Work history](work-history.md).
+
 ## Composio, for most apps
 
 This is optional, and off until whoever runs the server turns it on. [Composio](https://composio.dev) is a company that has sign-ins for hundreds of apps, so nobody has to register one. It's the quickest way to connect most of them, so it's on top of the page. With it, Google, Slack, HubSpot and Asana also only take a click and a sign-in.
@@ -72,10 +74,12 @@ Make a [fine-grained token](https://github.com/settings/personal-access-tokens/n
 | Contents      | Read and write | Clone, commit and push                                |
 | Pull requests | Read and write | Open and answer them                                  |
 | Issues        | Read and write | Open and answer them                                  |
-| Actions       | Read-only      | See why a check failed                                |
+| Actions       | Read-only      | See whether checks pass, and why one failed           |
 | Workflows     | Read and write | Only if nanos may change files in `.github/workflows` |
 
 GitHub adds Metadata by itself. Leave out the rest, above all Administration and Secrets. A nano that lacks a permission tells you which one, and you can change the token at GitHub without entering it here again.
+
+With a token, Nanocrew also shows you how [pull requests](using.md#pull-requests) of private repositories stand. It only reads them for that, with the token of a connection that the nano may use.
 
 A token is for the repositories of one account or organization, and an organization may have to approve it first. When it expires, enter a new one with **Replace token**.
 

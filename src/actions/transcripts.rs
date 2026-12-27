@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use crate::actions::app_offers::offered;
 use crate::actions::deliveries::CUT_SHORT;
 use crate::actions::people::Writer;
+use crate::actions::questions::Shown;
 use crate::actions::replies::{self, Quote};
 use crate::actions::uploads::Sent;
 use crate::actions::{groups, runs};
@@ -55,6 +56,8 @@ pub enum Entry {
         skill: Option<String>,
         /// Someone else wrote it, and the owner passed it on.
         forwarded: bool,
+        /// The option of the nano's question they clicked to send this. `text` is empty then.
+        picked: Option<String>,
         files: Vec<Sent>,
         /// The message this one answers.
         replies: Vec<Quote>,
@@ -85,6 +88,9 @@ pub struct ToolUse {
     /// What's left of a card with an app on it, for anyone who can't connect that.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub offered: Option<Offered>,
+    /// How the question it asked stands, for whoever it asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<Shown>,
 }
 
 /// An app that someone else can connect.
@@ -163,7 +169,17 @@ struct Meta {
     /// Only on messages from before those had a run.
     user_id: Option<u64>,
     forwarded: Option<bool>,
+    picked: Option<String>,
     started: Option<Vec<String>>,
+    #[serde(default)]
+    edited: Vec<Edited>,
+}
+
+/// What a call ran with, because its owner changed it on the card.
+#[derive(Deserialize)]
+struct Edited {
+    call: String,
+    arguments: Value,
 }
 
 struct Saved {
@@ -182,8 +198,11 @@ struct Saved {
     routine: Option<String>,
     user_id: Option<u64>,
     forwarded: bool,
+    picked: Option<String>,
     /// The IDs of its calls that began to run. Messages from before that was saved don't say.
     started: Option<Vec<String>>,
+    /// Those of them that ran with something else than the nano wrote.
+    edited: Vec<Edited>,
     at: Timestamp,
 }
 
@@ -191,7 +210,7 @@ impl Saved {
     /// Whether a page leaves it out: what the nano read about its subagents, which have lines of their own, or
     /// before it looked back, and a reply to that or in a routine that says there's nothing to say.
     fn is_left_out(&self, may_pass: &HashSet<u64>) -> bool {
-        let is_told = matches!(self.trigger, Trigger::Report | Trigger::Learning);
+        let is_told = self.trigger == Trigger::Report || self.trigger.looks_back();
 
         (is_told || self.routine.is_some())
             && match self.message.role {
@@ -279,6 +298,7 @@ impl Saved {
                 routine: self.routine.clone(),
                 skill: self.skill_with(said),
                 forwarded: self.forwarded,
+                picked: self.picked.clone().filter(|_| run_id.is_some()),
                 files: run_id.and_then(|id| files.get(&id).cloned()).unwrap_or_default(),
                 replies: run_id.and_then(|id| quotes.get(&id).cloned()).unwrap_or_default(),
                 at: self.at,
@@ -299,13 +319,21 @@ impl Saved {
                     routine: self.routine.clone(),
                     skill: None,
                     forwarded: false,
+                    picked: None,
                     files: Vec::new(),
                     replies: Vec::new(),
                     at: self.at,
                 }),
                 ContentPart::ToolCall(call) => {
+                    let mut call = call.clone();
+
+                    // Its result says so too, but only once its whole step is done...
+                    if let Some(edited) = self.edited.iter().find(|edited| edited.call == call.id) {
+                        call.arguments.clone_from(&edited.arguments);
+                    }
+
                     // Its own ID may come back in a later message...
-                    entries.push(Entry::Used(ToolUse::new(key, self.run_id, call.clone())));
+                    entries.push(Entry::Used(ToolUse::new(key, self.run_id, call)));
                 }
                 ContentPart::ToolResult(result) => record_result(entries, result),
                 _ => {}
@@ -389,10 +417,12 @@ pub struct Transcript {
 
 static DRAFT_VERSION: AtomicU64 = AtomicU64::new(1);
 
-/// A skill is its owner's, so its steps are too, and so is a login. Only whoever was offered an app can connect it, and the
-/// answer to that may say what they have connected. The steps of a subagent are for its person. What's read again
-/// may be from any of these, or from a connected tool. What's found in a chat says who their owner is.
-const PERSONAL_TOOLS: [&str; 22] = [
+/// A skill is its owner's, so its steps are too, and so are a login, a code workplace and a computer of their own. Only whoever was offered an app can connect it, and the
+/// answer to that may say what they have connected. What a nano asks is for whoever it asks. The steps of a subagent are for its person. What's read again
+/// may be from any of these, or from a connected tool. How a pull request stands was read with their token. What's found in a chat says who their owner is.
+const PERSONAL_TOOLS: [&str; 36] = [
+    "ask_question",
+    "ask_owner",
     "read_result",
     "search_chat",
     "read_chat",
@@ -414,13 +444,39 @@ const PERSONAL_TOOLS: [&str; 22] = [
     "start_coding",
     "continue_coding",
     "stop_coding",
+    "list_code_workplaces",
+    "find_repositories",
+    "add_code_workplace",
+    "change_code_workplace",
+    "delete_code_workplace",
     "request_login",
+    "list_payment_cards",
+    "pay",
+    "report_work",
+    "run_on_computer",
+    "check_on_computer",
+    "stop_on_computer",
+    "show_pull_request",
 ];
 
 /// Whether everyone who uses a nano may see what one call was given and what came of it, and not only
 /// the person it worked for.
 pub fn is_public(tool: &str, answered: bool, denied: bool) -> bool {
     !is_connected(tool) && !PERSONAL_TOOLS.contains(&tool) && answered && !denied
+}
+
+/// Take out what's only for whoever pays, before others or their models see what came of a call: what a picture
+/// cost, and why there is none, which can be their spending limit.
+pub fn keep_costs_private(tool: &str, failed: bool, output: &mut ToolOutput) {
+    if tool != "make_picture" {
+        return;
+    }
+
+    if failed {
+        *output = ToolOutput::text("That didn't work.");
+    } else if let ToolOutput::Json(Value::Object(told)) = output {
+        told.remove("cost");
+    }
 }
 
 /// What others see a tool called. Which connection it's from is only for whoever has that.
@@ -451,14 +507,19 @@ impl ToolUse {
             denied: false,
             private: false,
             offered: None,
+            question: None,
         }
     }
 
     /// What someone other than its run's person gets to see. What was done on the computer is there for
     /// everyone, but not what was only asked for, and never what went to or came from a connected server.
     /// `person` is who it was for, if there's a name to go by.
-    fn for_others(self, person: Option<&str>) -> Self {
+    fn for_others(mut self, person: Option<&str>) -> Self {
         if is_public(&self.tool, self.output.is_some(), self.denied) {
+            if let Some(output) = &mut self.output {
+                keep_costs_private(&self.tool, self.failed, output);
+            }
+
             return self;
         }
 
@@ -479,6 +540,11 @@ impl ToolUse {
 
     fn finish(&mut self, result: &ToolResult) {
         let mut output = result.output.clone();
+
+        // What its owner made of it is what it ran with...
+        if !Declared::editable(&self.tool).is_empty() {
+            self.arguments.clone_from(&result.arguments);
+        }
 
         if let ToolOutput::Json(value) = &mut output
             && self.tool == "look_at_page"
@@ -1035,7 +1101,13 @@ impl Transcript {
             .into_iter()
             .map(|call| {
                 let began = calls.started.as_ref().is_none_or(|started| started.contains(&call.id));
-                if began { interrupted(call) } else { declined(call) }
+                let edited = calls.edited.iter().find(|edited| edited.call == call.id);
+
+                match edited {
+                    _ if !began => declined(call),
+                    Some(edited) => interrupted_after_edit(call, &edited.arguments),
+                    None => interrupted(call),
+                }
             })
             .collect();
 
@@ -1124,7 +1196,9 @@ fn saved(rows: Vec<Row>) -> laravel::Result<Vec<Saved>> {
             exchange_id: meta.exchange_id,
             routine: meta.routine,
             forwarded: meta.forwarded.unwrap_or(false),
+            picked: meta.picked,
             started: meta.started,
+            edited: meta.edited,
             at: row.created_at,
             message,
         });
@@ -1243,6 +1317,26 @@ pub async fn started(nano: &Nano, call_id: &str) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Write down what a call is about to run with instead, or nothing would say so if its step is cut off. Call it
+/// before `started`.
+pub async fn edited(nano: &Nano, call_id: &str, arguments: &Value) -> laravel::Result<()> {
+    let conversation_id = nano.conversation_id.as_str();
+    let edited = json!({ "call": call_id, "arguments": arguments }).to_string();
+
+    db::query!(
+        "UPDATE agent_conversation_messages
+        SET meta = json_insert(COALESCE(meta, '{{}}'), '$.edited[#]', json({edited}))
+        WHERE id = (
+            SELECT MAX(id) FROM agent_conversation_messages
+            WHERE conversation_id = {conversation_id} AND role = 'assistant'
+        )"
+    )
+    .update()
+    .await?;
+
+    Ok(())
+}
+
 /// The exchange a nano started with `ask_nano` or `tell_nano`.
 fn exchange_in(result: &ToolResult) -> Option<u64> {
     if !matches!(result.name.as_str(), "ask_nano" | "tell_nano") {
@@ -1253,6 +1347,22 @@ fn exchange_in(result: &ToolResult) -> Option<u64> {
         ToolOutput::Json(value) => value["exchange"].as_u64(),
         _ => None,
     }
+}
+
+/// The same for a call that its owner changed. The nano still has to hear what may have gone out.
+fn interrupted_after_edit(call: ToolCall, arguments: &Value) -> ToolResult {
+    let mut result = interrupted(call);
+
+    if let ToolOutput::Text(said) = &mut result.output {
+        said.push_str(
+            " Your owner changed the call before they said yes, so it went by this and not by what you wrote: ",
+        );
+        said.push_str(&arguments.to_string());
+    }
+
+    result.arguments.clone_from(arguments);
+
+    result
 }
 
 pub fn declined(call: ToolCall) -> ToolResult {
@@ -1274,5 +1384,21 @@ pub fn interrupted(call: ToolCall) -> ToolResult {
         result_id: call.result_id,
         failed: true,
         denied: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn why_there_is_no_picture_is_only_for_whoever_pays() {
+        let limit = "You reached your spending limit of $20.00 for this month.";
+
+        for (tool, told) in [("make_picture", "That didn't work."), ("read_file", limit)] {
+            let mut output = ToolOutput::text(limit);
+            keep_costs_private(tool, true, &mut output);
+            assert_eq!(output, ToolOutput::text(told));
+        }
     }
 }

@@ -5,8 +5,9 @@ use crate::actions::app_offers::Offer;
 use crate::actions::messaging::answers::{self, Made, Origin, Said};
 use crate::actions::messaging::{chat_address, connect_address, page_address};
 use crate::actions::pages::in_one_line;
+use crate::actions::questions::in_words;
 use crate::models::{
-    ChatId, MessageRequest, Nano, Page, Run, RunStatus, TelegramAccount, TelegramCard, TelegramOutgoing,
+    ChatId, MessageRequest, Nano, Page, PullRequest, Run, RunStatus, TelegramAccount, TelegramCard, TelegramOutgoing,
 };
 use crate::services::hidden::reveal;
 use crate::services::telegram::format::Rich;
@@ -66,10 +67,34 @@ async fn pass_on(run: &Run, nano: &Nano, account: &TelegramAccount, said: &[Said
     Ok(())
 }
 
-/// Say where to find the cards a run left in the app, because Telegram can't show them.
+/// Say where to find the cards a run left in the app, because Telegram can't show them. A question is written out,
+/// because an answer to that is a message like any other.
 pub async fn send_cards(account: &TelegramAccount, nano: &Nano, made: &Made) -> laravel::Result<()> {
     send_pages(account, nano, &made.pages).await?;
-    send_offers(account, nano, &made.apps).await
+    send_offers(account, nano, &made.apps).await?;
+    send_pulls(account, nano, &made.pulls).await?;
+
+    for question in &made.questions {
+        let text = headed(account, nano, Rich::plain(&in_words(question)));
+        send(account, nano, question.chat(), &text).await?;
+    }
+
+    Ok(())
+}
+
+/// Say where to find the pull requests that came of it.
+async fn send_pulls(account: &TelegramAccount, nano: &Nano, pulls: &[PullRequest]) -> laravel::Result<()> {
+    if pulls.is_empty() {
+        return Ok(());
+    }
+
+    let lines: Vec<_> = pulls
+        .iter()
+        .map(|pull| format!("{}:\n{}", reveal(&pull.name()), pull.address))
+        .collect();
+    let text = Rich::plain(&lines.join("\n\n"));
+
+    send(account, nano, ChatId::Nano(nano.id), &headed(account, nano, text)).await
 }
 
 /// Say where to connect the apps it offered.
@@ -80,7 +105,7 @@ async fn send_offers(account: &TelegramAccount, nano: &Nano, apps: &[Offer]) -> 
 
     let lines: Vec<_> = apps
         .iter()
-        .map(|app| format!("Connect {}:\n{}", app.name(), connect_address(*app, nano)))
+        .map(|app| format!("Connect {}:\n{}", app.name(), connect_address(*app)))
         .collect();
     let text = Rich::plain(&lines.join("\n\n"));
 

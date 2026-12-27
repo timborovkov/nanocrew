@@ -10,7 +10,8 @@ use serde::Serialize;
 use crate::actions::delegation::{self, Aftermath};
 use crate::actions::devices::Login;
 use crate::actions::{
-    chat_apps, mail, message_queue, nanos, pins, push, routines, runs, spaces, tailnets, tasks, telegram, uploads,
+    chat_apps, mail, message_queue, nanos, own_computers, pins, push, routines, runs, spaces, tailnets, tasks,
+    telegram, uploads,
 };
 use crate::models::{
     Group, List, Memory, Nano, NanoChoice, Person, Role, Routine, Space, SpaceInvite, SpaceMember, User,
@@ -178,6 +179,7 @@ pub async fn remove(member: &SpaceMember, by: impl Into<Person>) -> laravel::Res
         mail::accounts::leave(person, &nanos).await?;
         chat_apps::accounts::leave(person, &nanos).await?;
         tailnets::leave(person, &nanos).await?;
+        own_computers::leave(person, &nanos).await?;
         leave_nobody_homeless(person).await?;
 
         Ok(Some((nanos, aftermath)))
@@ -321,6 +323,14 @@ async fn forget_choices(nanos: &[Nano], person: Person) -> laravel::Result<()> {
         .filter(db::col("nano_id").is_in(ids.clone()))
         .filter(db::raw!(
             "mcp_server_id IN (SELECT id FROM mcp_servers WHERE user_id = {user_id})"
+        ))
+        .delete()
+        .await?;
+    // The cards stay with whoever they belong to, like their logins...
+    db::table("nano_payment_card")
+        .filter(db::col("nano_id").is_in(ids.clone()))
+        .filter(db::raw!(
+            "payment_card_id IN (SELECT id FROM payment_cards WHERE user_id = {user_id})"
         ))
         .delete()
         .await?;

@@ -3,8 +3,8 @@ use laravel::prelude::*;
 use laravel::validation::{Sometimes, invalid};
 
 use crate::actions::opened_files::{self, Which};
-use crate::actions::{self, spaces};
-use crate::models::{Group, GroupPolicy, User};
+use crate::actions::{self, pull_requests, spaces};
+use crate::models::{Group, GroupPolicy, Person, User};
 use crate::services::feed::Feed;
 
 #[laravel::input]
@@ -68,6 +68,8 @@ pub struct Place {
     /// The file that's open there: one that came with a message, or that the group has.
     pub upload: Option<u64>,
     pub shared: Option<u64>,
+    /// The pull request that's open there.
+    pub pull: Option<u64>,
 }
 
 pub async fn show(
@@ -93,6 +95,8 @@ pub async fn show(
         place.subagent.is_some() && subagent.is_none() && request.header("x-inertia-partial-data").is_none(),
         404,
     )?;
+    let pull = pull_requests::open(place.pull, &nano_ids, Person::from(&user)).await?;
+    let opened_pull = pull.clone();
     let pages = actions::pages::list_carded(nano_ids, &chat.pages()).await?;
     let present: Vec<_> = members
         .into_iter()
@@ -114,6 +118,11 @@ pub async fn show(
             groupChat => chat,
             subagent => subagent,
             openedFile => inertia::lazy(async move || opened_files::open(&user, file).await),
+            pull => pull.map(pull_requests::Shown::from),
+            changes => inertia::optional(async move || match opened_pull {
+                Some(pull) => pull_requests::changes(pull).await,
+                None => Ok(None),
+            }),
             services => services,
             skills => skills,
             pages => pages,

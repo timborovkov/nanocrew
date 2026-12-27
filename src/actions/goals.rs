@@ -13,7 +13,7 @@ use serde::Serialize;
 use crate::actions::approvals::Gate;
 use crate::actions::delegation::{self, Aftermath};
 use crate::actions::runs::{self, Ending, Place};
-use crate::actions::{coding_sessions, message_queue, replies, spaces, spending, subagents, unread_tools};
+use crate::actions::{coding_sessions, message_queue, questions, replies, spaces, spending, subagents, unread_tools};
 use crate::ai::NanoAgent;
 use crate::models::{ChatId, Goal, GoalStatus, Nano, Person, Run, RunStatus, Trigger};
 
@@ -167,6 +167,7 @@ fn is_theirs(run: &Run) -> bool {
                 | Trigger::Call
                 | Trigger::Command
                 | Trigger::Learning
+                | Trigger::WorkReport
         )
 }
 
@@ -377,8 +378,13 @@ pub async fn written_since(goal: &Goal) -> laravel::Result<Vec<String>> {
 
     Ok(messages
         .into_iter()
-        .map(|run| run.prompt)
-        .filter(|prompt| *prompt != goal.text)
+        .map(|run| match run.picked {
+            // Whoever checks it can't take the nano's words for theirs...
+            Some(_) if run.outside => String::new(),
+            Some(label) => questions::clicked(&label),
+            None => run.prompt,
+        })
+        .filter(|words| !words.is_empty() && *words != goal.text)
         .collect())
 }
 

@@ -147,7 +147,7 @@ pub async fn search_files(
     })
 }
 
-async fn read_text(sandbox: &Sandbox, agent: &NanoAgent, path: &str) -> laravel::Result<String> {
+pub(super) async fn read_text(sandbox: &Sandbox, agent: &NanoAgent, path: &str) -> laravel::Result<String> {
     let bytes = agent.used(sandbox.read_file(&agent.nano.sandbox, path, MAX_FILE_BYTES).await)?;
 
     String::from_utf8(bytes).map_err(|_| laravel::abort_with(422, "That isn't a text file."))

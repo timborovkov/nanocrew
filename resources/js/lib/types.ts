@@ -1,4 +1,6 @@
+import type { CodingAgent } from '@/lib/coding';
 import type { ScreenKind } from '@/lib/screen';
+import type { AskedPayment } from '@/lib/payments';
 import type { Setup } from '@/lib/setup';
 
 /** What the server shares with every signed-in page. */
@@ -268,6 +270,8 @@ export interface Question {
     id: string;
     tool: string;
     arguments: Record<string, unknown>;
+    /** Which of those are texts that its owner may change before they say yes. */
+    editable?: string[];
     reason: string | null;
     /** What it asks of an API, as in `DELETE /pets/7`. */
     request?: string | null;
@@ -283,8 +287,17 @@ export interface Question {
     nano?: NanoChange | null;
     /** The login it signs in with. When it asks for one, only its site. */
     login?: { site: string; username: string } | null;
-    /** Where it has Claude Code work. */
-    workplace?: { repository: string; branch: string | null; session: string | null } | null;
+    /** What it wants to pay. */
+    payment?: AskedPayment | null;
+    /** Where it has a coding agent work. */
+    workplace?: {
+        agent: CodingAgent;
+        repository: string;
+        branch: string | null;
+        session: string | null;
+    } | null;
+    /** The computer of its owner's own that it would run a command on. */
+    computer?: { name: string; system: string; runs_as: string } | null;
     /** Its owner's other logins for the site it wants one for. */
     other_logins?: OtherLogin[];
     /** Whether it can't go ahead, whatever the answer is, because its tool changed or is gone. */
@@ -442,6 +455,30 @@ export interface Memory {
     updated_at: string;
 }
 
+/** One change of a tidying, and why the model made it. */
+export interface Tidied {
+    why: string;
+    before: { id: number; text: string }[];
+    /** What one memory says now instead of those, or nothing if they went. */
+    after: string | null;
+}
+
+/** One time that a model went through what a nano remembers. */
+export interface Tidying {
+    id: number;
+    at: string;
+    /** For whom, if that's someone else. */
+    person: string | null;
+    /** Whether it was about memories that nobody had checked. */
+    unchecked: boolean;
+    changes: Tidied[];
+    /** How long what was there before can come back. */
+    until: string;
+    restored_at: string | null;
+    /** How many had changed since, and stayed beside what came back. */
+    stayed: number;
+}
+
 /** How much a model thinks before it answers. */
 export type Effort = 'low' | 'medium' | 'high';
 
@@ -543,7 +580,8 @@ export interface Said {
         | 'meeting'
         | 'call'
         | 'command'
-        | 'learning';
+        | 'learning'
+        | 'work_report';
     /** The exchange with another nano that this is part of. */
     exchange_id?: number | null;
     /** The routine it belongs to. */
@@ -552,6 +590,8 @@ export interface Said {
     skill?: string | null;
     /** Someone else wrote it, and its owner passed it on. */
     forwarded?: boolean;
+    /** The option of the nano's question they clicked to send this. `text` is empty then. */
+    picked?: string | null;
     files: SentFile[];
     /** The messages this one answers. */
     replies: Quote[];
@@ -573,6 +613,15 @@ export interface ToolUse {
     private?: boolean;
     /** An app that this other person can connect. */
     offered?: { name: string; person: string };
+    /** How the question it asked stands. Only whoever was asked gets it. */
+    question?: AskedQuestion;
+}
+
+export interface AskedQuestion {
+    id: number;
+    status: 'open' | 'answered' | 'passed_over' | 'replaced';
+    /** Which option they clicked, counted from zero. */
+    picked: number | null;
 }
 
 interface ToolOutput {
@@ -618,6 +667,8 @@ export interface Exchange {
 }
 
 /** A copy of a nano that works on one task by itself. */
+export type SubagentKind = 'general' | 'coding' | 'writing' | 'review';
+
 export interface Subagent {
     id: number;
     nano_id: number;
@@ -625,6 +676,9 @@ export interface Subagent {
     run_id: number | null;
     call_id: string;
     name: string;
+    kind: SubagentKind;
+    /** The model that did it, if it's theirs and made for a certain kind of work. */
+    model: string | null;
     task: string;
     state: 'in_line' | 'working' | 'done' | 'unfinished' | 'failed' | 'stopped';
     result: string | null;
@@ -699,6 +753,7 @@ export interface Earlier {
     /** Whether messages between this part and what's around it are missing. */
     gap_before: boolean;
     gap_after: boolean;
+    pulls: PullRequest[];
 }
 
 /** A message that gets a turn of its own once the work before it is done. */
@@ -774,6 +829,7 @@ export interface Chat {
     teamwork: Teamwork;
     /** The ones that calls in it started, and all that are still at work. */
     subagents: Subagent[];
+    pulls: PullRequest[];
     /** What a nano writes when it has nothing to say. */
     pass: string;
     queued: {
@@ -782,6 +838,8 @@ export interface Chat {
         /** Who wrote it, if that's someone else. */
         writer: string | null;
         text: string;
+        /** The option they clicked to send it. */
+        picked: string | null;
         files: SentFile[];
         replies: Quote[];
     }[];
@@ -800,12 +858,60 @@ export interface Chat {
     commands: AwaitedCommand[];
 }
 
-/** A command on its computer that a nano ended its turn for, or something Claude Code does for it. */
+/** A pull request that has its card in a chat. Someone else may have written its title. */
+export interface PullRequest {
+    id: number;
+    run_id: number | null;
+    /** The call that showed it. None if a coding agent opened it. */
+    call_id: string | null;
+    address: string;
+    repository: string;
+    number: number;
+    title: string;
+    /** None if nobody could look at it, or it isn't on GitHub. */
+    state: 'draft' | 'open' | 'merged' | 'closed' | null;
+    checks: 'passed' | 'running' | 'failed' | null;
+    review: 'approved' | 'changes_requested' | null;
+    conflicts: boolean;
+    additions: number;
+    deletions: number;
+    files: number;
+    /** The commit it's at. */
+    head: string | null;
+    branch: string;
+    into_branch: string;
+    on_github: boolean;
+}
+
+/** What a pull request changes. See `useChanges`. */
+export type Changes =
+    | { kind: 'trouble'; problem: string }
+    | { kind: 'too_big' }
+    | { kind: 'files'; head: string | null; files: ChangedFile[]; left_out: number };
+
+export interface ChangedFile {
+    path: string;
+    /** What it was called, if that changed. */
+    before: string | null;
+    status: string;
+    additions: number;
+    deletions: number;
+    /** Its changed lines, as in a patch. */
+    lines: string | null;
+    /** Whether it has some that aren't here. */
+    is_big: boolean;
+    address: string;
+}
+
+/** A command on its computer that a nano ended its turn for, or something a coding agent does for it. */
 export interface AwaitedCommand {
     key: string;
     what: string;
-    /** Where Claude Code works on it. */
+    /** Where a coding agent works on it. */
     workplace: string | null;
+    agent: CodingAgent | null;
+    /** The computer of its owner's own that it runs on. */
+    computer: string | null;
 }
 
 export interface Group {
@@ -840,6 +946,7 @@ export interface GroupChat {
     members: Seated[];
     teamwork: Teamwork;
     subagents: Subagent[];
+    pulls: PullRequest[];
     /** The nano whose question the next message answers. */
     asking: number | null;
     quiet: boolean;

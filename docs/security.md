@@ -22,6 +22,8 @@ What's read once can come back later. So once a nano has read something from out
 
 What it saves to memory isn't, in any mode, so a page could plant something there, and shared memory reaches all your nanos. Such memories are marked on the Memory page until you keep, edit or delete them. Every chat that sees a marked one counts as having read something from outside, so nanos ask more often there. To be asked before each save, add a rule for **Save to memory** and **Correct its memory** in Settings, under Approvals.
 
+If you have memory [tidied at night](using.md#memory-and-skills), nothing asks before that, whatever your rules say. Marked memories are tidied apart from the others and stay marked. What a memory said before is kept for seven days so it can come back, also if you delete the new one meanwhile.
+
 On Never ask, routines and skills aren't checked either. A page could then plant something for later chats and, through shared skills, for your other nanos. Such routines are marked in their panel, and such skills in Settings, until you keep, edit or delete them.
 
 **Nanos that manage others** can make, change, stop and archive nanos in their own space. That goes by the same mode, with two exceptions: once a nano has read something from outside, you're always asked, also on Never ask, and "Always allow" doesn't cover it.
@@ -45,6 +47,11 @@ On Never ask, routines and skills aren't checked either. A page could then plant
 - Whatever the browser downloads, whether the nano or you did it, ends up in the nano's files. Everyone in the space can open those. On Ask you see which files it wants to upload, and to which site, before it does.
 - Its commands can't use the browser, because they run as another user, unless [the image is an older one](computers.md#if-you-have-an-older-image).
 - Whatever you type on a page, its nano may be able to read. That's different for [logins in your keychain](keychain.md#what-a-nano-gets-to-know).
+- With [a payment card in your keychain](keychain.md#let-a-nano-pay), a nano can pay after your yes to that one payment. It never sees the number, and Nanocrew doesn't save the security code. What this doesn't protect you from:
+    - A dishonest site. The amount on the card is what the page and the nano say. A site that has your card can charge another amount, or again later.
+    - A nano that a page talked into buying the wrong thing. Read the card before you say yes.
+    - A site that shows the number again in a form Nanocrew doesn't recognize, or in its own pages later, where everyone in the space can watch the live screen.
+    - Whoever controls the server. The numbers are encrypted in the database, and the key is on the same machine.
 - Never sign in to Nanocrew itself in a nano's browser, because the nano could act as you. Nanocrew refuses that browser, but with an older image a command can interfere with it, so there that isn't a guarantee.
 - **Known limit:** a page can lay an invisible frame from another site over its own button, so a click you approve on one site could land on the other.
 - Sites can see that it's a nano's browser, and some may turn it away.
@@ -68,10 +75,10 @@ If a nano uses the desktop, its model's provider gets a picture of all of it eac
 
 ## Coding agents
 
-- [Claude Code](coding.md) runs on a computer of its own for each person, so nanos and others in a shared space never reach its sign-in. Whatever code runs there can.
+- [Coding agents](coding.md) run on a computer of their own for each person, so nanos and others in a shared space never reach their sign-ins. Whatever code runs there can, for all of them.
 - It does everything there without asking, with the GitHub token of a nano that sends it, if you let git and gh use that. So what's in a repository, such as an issue or a dependency, could have it do something you didn't ask for. Limit the token to the repositories it should work in, and protect your main branch.
-- A workplace asks you before each task unless you turn that off. What Claude Code says at the end counts as something from outside, so what the nano does next is checked like after reading a web page.
-- To end the sign-in, use `claude auth logout` there, or end the session in your account at Anthropic. Deleting the computer only deletes its copy.
+- A code workplace asks you before each task unless you turn that off. A nano can set one up, change it or delete it for you, but you see it first and say yes each time, also on Never ask. What the agent says at the end counts as something from outside, so what the nano does next is checked like after reading a web page.
+- To end a sign-in, [sign out there](coding.md#sign-out), or end the session in your account at its company. Deleting the computer only deletes its copy.
 
 ## Your own machines
 
@@ -82,6 +89,20 @@ If a nano uses the desktop, its model's provider gets a picture of all of it eac
 - The nano can't read what signs its computer in, or change what's let in. That runs as another user. An SSH key that the nano made is in a file it can read.
 - Tailscale's servers see the names and addresses of the devices, as for your others. The connection between them is encrypted from end to end. Nanocrew sends Tailscale no logs.
 - To end it from anywhere, remove the device in Tailscale. That works at once, also when Nanocrew is off.
+
+## Your own computer
+
+[Commands on your own computer](computers.md#your-own-computer) are the most powerful thing you can give a nano. Nothing separates them from the rest of your files.
+
+- What runs there can do all that your user can: read your files and keys, send them somewhere, delete things, and change `nanocrew-link` itself. Your yes is the protection. If you say yes to a script, you say yes to everything in it.
+- With "Ask me before each command" off, the checking model decides. It's told that these are your real files, and to ask you about anything you didn't ask for. It can be wrong, and a page or a file the nano read may try to talk it round.
+- Whoever takes over the Nanocrew server can run anything there as you, and nothing on the computer can prevent that. The same goes for whoever has your login: they can say yes to cards. `nanocrew-link stop` works without the server.
+- What a command prints goes to your model's provider, and only you see it in the chat. What the nano writes in its answer is for everyone in the space.
+- The connection is encrypted with keys that only the two sides have, also over `http`. The weak moment is before: whoever listens while you load the page with the code can take it, or your login. The database only has the public half of the computer's key, so a copy of it can't pretend to be your computer.
+- A second program that connects with the same key ends the first, and Settings says so. If that wasn't you, disconnect the computer.
+- A command that detaches itself from what started it can go on after Stop.
+- Logging out ends a code you haven't used. A connected computer stays connected, because it can't read anything in Nanocrew.
+- The program sends nothing to anyone but your Nanocrew.
 
 ## Skills and connected services
 
@@ -96,6 +117,7 @@ If a nano uses the desktop, its model's provider gets a picture of all of it eac
 
 - An [import](import.md) is someone else's text. Its memory, skills and routines stay marked until you've checked them, and every routine starts paused. Its instructions count as yours once you import them, so read them first.
 - Keys and passwords in it are found by how they look, so some can be missed. An import never connects anything or changes a setting.
+- [A nano's file](nano-files.md) from someone else is an import like any other. Before you give one of yours away, read all of it: Nanocrew leaves out keys and connections, but can't tell what's private in a text.
 
 ## Lists
 
@@ -117,6 +139,7 @@ A link in one opens only after you've seen where it goes. Still, don't type a pa
 - [What people in your space can see](sharing.md#what-others-can-see), and [what an artifact's link shows](sharing.md#artifacts).
 - [What Telegram can see](telegram.md#good-to-know), [what Slack can see](slack.md#good-to-know), [what Meta can see on WhatsApp](whatsapp.md#good-to-know), [what your company can see in Teams](teams.md#good-to-know), [how far Lark's messages are trusted](lark.md#good-to-know), [how far a text message is trusted](sms.md#good-to-know), and [who can read mail to your nanos](mail.md#good-to-know).
 - [Who gets your voice](voice.md#where-your-voice-goes) when you dictate, and [who gets the text](voice.md#where-the-text-goes) when an answer is read aloud.
+- [Who gets a picture](models.md#pictures) that a nano makes or changes, and what you asked for. Nobody does until you pick a model for it.
 - [Who hears a meeting](meetings.md#who-hears-it) that a nano joins. What people say there reaches it marked as untrusted, like web pages.
 - [Who hears a phone call](calls.md#who-hears-it) that a nano makes. It asks before each one, and only numbers that whoever installed Nanocrew allowed can be called.
 

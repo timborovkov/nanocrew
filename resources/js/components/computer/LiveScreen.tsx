@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 
+import ScreenFrame from '@/components/computer/ScreenFrame';
 import TakeControl from '@/components/computer/TakeControl';
 import WatchedScreen from '@/components/computer/WatchedScreen';
 import { DESKTOP_CLOSED, useEnding, usePageVisible } from '@/lib/screen';
@@ -16,6 +17,10 @@ interface Props {
     onUse: (using: boolean) => void;
     /** More to do with it, beside its button. */
     children?: ReactNode;
+    /** What makes it larger. */
+    enlarge?: ReactNode;
+    /** Makes it small again, if it fills the window. */
+    onShrink?: () => void;
 }
 
 function aboutScreen(nano: Nano, screen: ScreenKind, ending: Ending | null) {
@@ -31,7 +36,16 @@ function aboutScreen(nano: Nano, screen: ScreenKind, ending: Ending | null) {
 }
 
 /** What a nano's browser or desktop shows, with a button to use it. */
-export default function LiveScreen({ nano, screen, on, using, onUse, children }: Props) {
+export default function LiveScreen({
+    nano,
+    screen,
+    on,
+    using,
+    onUse,
+    children,
+    enlarge,
+    onShrink,
+}: Props) {
     const visible = usePageVisible();
     const connection = useEnding(visible && on && !using);
     const ending = on || using ? connection.ending : DESKTOP_CLOSED;
@@ -42,7 +56,25 @@ export default function LiveScreen({ nano, screen, on, using, onUse, children }:
     }
 
     return (
-        <figure className="overflow-hidden rounded-xl border bg-muted">
+        <ScreenFrame
+            label={`${nano.name}’s ${screen}`}
+            about={aboutScreen(nano, screen, ending)}
+            onShrink={onShrink}
+            actions={
+                <>
+                    {children}
+                    {!nano.archived_at && (
+                        <TakeControl
+                            nano={nano}
+                            screen={screen}
+                            label={ending?.closed ? 'Open desktop' : undefined}
+                            variant={onShrink ? 'default' : 'secondary'}
+                            onChange={changeControl}
+                        />
+                    )}
+                </>
+            }
+        >
             <WatchedScreen
                 // Whoever had control sees it connect again...
                 key={String(using)}
@@ -52,20 +84,10 @@ export default function LiveScreen({ nano, screen, on, using, onUse, children }:
                 connection={connection}
                 ending={ending}
                 wanted={visible && !using}
-            />
-            <figcaption className="flex items-center gap-2 border-t bg-card px-3 py-2 text-label text-muted-foreground">
-                <span className="min-w-0 flex-1">{aboutScreen(nano, screen, ending)}</span>
-                {children}
-                {!nano.archived_at && (
-                    <TakeControl
-                        nano={nano}
-                        screen={screen}
-                        label={ending?.closed ? 'Open desktop' : undefined}
-                        variant="secondary"
-                        onChange={changeControl}
-                    />
-                )}
-            </figcaption>
-        </figure>
+                className={onShrink && 'aspect-auto size-full'}
+            >
+                {enlarge}
+            </WatchedScreen>
+        </ScreenFrame>
     );
 }

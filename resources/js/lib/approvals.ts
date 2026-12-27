@@ -31,7 +31,7 @@ export const MODES: Record<ApprovalMode, Choice> = {
     },
     never: {
         label: 'Never ask',
-        detail: 'Nanos act without asking. The routines and skills they set up aren’t checked either, even after reading a web page, and shared ones carry it to all your nanos. Only making or changing another nano still asks then. Blocks still count. A connected tool still asks if you set it to, if it’s new or changed, or if it’s for a nano that can’t use it itself. So does a login in your keychain or a workplace of Claude Code, unless you turned that off for it.',
+        detail: 'Nanos act without asking. The routines and skills they set up aren’t checked either, even after reading a web page, and shared ones carry it to all your nanos. Only making or changing another nano still asks then. Blocks still count. A connected tool still asks if you set it to, if it’s new or changed, or if it’s for a nano that can’t use it itself. So does a login in your keychain or a workplace of a coding agent, unless you turned that off for it.',
     },
 };
 
@@ -64,6 +64,8 @@ const TOOLS: Record<string, string> = {
     list_logins: 'Look at which logins you saved',
     sign_in: 'Sign in with your saved logins',
     request_login: 'Ask you for a login',
+    list_payment_cards: 'Look at which payment cards you keep here',
+    pay: 'Pay with your cards',
     use_tab: 'Switch and close tabs',
     list_files: 'List files',
     read_file: 'Read files',
@@ -117,6 +119,7 @@ const TOOLS: Record<string, string> = {
     list_pages: 'List artifacts',
     look_at_page: 'Read artifacts',
     save_picture: 'Save pictures from the web',
+    make_picture: 'Make and change pictures',
     make_list: 'Make lists',
     change_list: 'Change lists',
     list_lists: 'Look at which lists there are',
@@ -132,9 +135,20 @@ const TOOLS: Record<string, string> = {
     save_skill: 'Save skills',
     change_skill: 'Change skills',
     offer_app: 'Offer apps to connect',
-    start_coding: 'Give Claude Code something to do',
-    continue_coding: 'Tell Claude Code more',
-    stop_coding: 'Stop Claude Code',
+    show_pull_request: 'Show you pull requests',
+    ask_question: 'Ask you something',
+    report_work: 'Report to your work history',
+    start_coding: 'Give a coding agent something to do',
+    continue_coding: 'Tell a coding agent more',
+    stop_coding: 'Stop a coding agent',
+    run_on_computer: 'Run commands on your computers',
+    check_on_computer: 'Check on commands on your computers',
+    stop_on_computer: 'Stop commands on your computers',
+    list_code_workplaces: 'Look at your code workplaces',
+    find_repositories: 'Look up your repositories on GitHub',
+    add_code_workplace: 'Add code workplaces',
+    change_code_workplace: 'Change code workplaces',
+    delete_code_workplace: 'Delete code workplaces',
 };
 
 export function toolName(tool: string): string {
@@ -224,6 +238,8 @@ export function ruleScope({ kind, value, effect }: RuleTarget & Pick<Rule, 'effe
             return 'Every nano can do this with any task on the board of its space without asking, even after reading something from outside.';
         case 'web_search':
             return 'Every nano can search for anything without asking, also when the words look private.';
+        case 'make_picture':
+            return 'Every nano can make pictures with the model you picked without asking, up to 10 for each request. You pay for each.';
         default:
             return 'Every nano can do this on any site without asking.';
     }
@@ -318,8 +334,12 @@ const QUESTIONS: Record<string, string> = {
     upload_file: 'Upload this?',
     sign_in: 'Sign in with this?',
     use_desktop: 'Do this on its desktop?',
-    start_coding: 'Have Claude Code do this?',
-    continue_coding: 'Have Claude Code go on?',
+    run_on_computer: 'Run this on your computer?',
+    start_coding: 'Have a coding agent do this?',
+    continue_coding: 'Have a coding agent go on?',
+    add_code_workplace: 'Add this code workplace?',
+    change_code_workplace: 'Change this code workplace?',
+    delete_code_workplace: 'Delete this code workplace?',
     create_routine: 'Set up this routine?',
     change_routine: 'Change this routine?',
     delete_routine: 'Delete this routine?',
@@ -328,6 +348,7 @@ const QUESTIONS: Record<string, string> = {
     make_page: 'Make this page?',
     change_page: 'Change this page?',
     save_picture: 'Save this picture?',
+    make_picture: 'Make this picture? It can cost money.',
     make_list: 'Make this list?',
     change_list: 'Change this list?',
     save_records: 'Save this to a list?',
@@ -335,6 +356,7 @@ const QUESTIONS: Record<string, string> = {
     add_task: 'Add this task?',
     change_task: 'Change this task?',
     comment_on_task: 'Write this comment?',
+    report_work: 'Report this to your work history?',
     save_skill: 'Save this skill?',
     change_skill: 'Change this skill?',
     create_nano: 'Make this nano?',

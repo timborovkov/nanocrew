@@ -2,6 +2,78 @@
 
 Each release has a heading with its version, and what's below it goes into the release on GitHub. [Update Nanocrew](docs/updates.md) says how to get one.
 
+## Unreleased
+
+New:
+
+- **Models for coding, writing and reviews.** Pick one for each in Settings, under Models, and your nanos hand it that work. The one for reviews also checks whether a nano is done with what it keeps at. The chat shows which model did what. Until you pick one, nothing changes.
+- **Artifacts from files.** A nano can make an artifact of a file on its computer as it is, up to 200 KB, instead of writing all of it out again.
+- **See pull requests in the chat.** When a coding agent or a nano opens one, it gets a card in the chat that says how it stands: draft, checks, review, merged. Look at the changed lines beside the chat, or go to GitHub from there. Coding agents now push their work and open a pull request by themselves, unless you say not to.
+- **Correct a mail before it goes out.** When a nano wants to answer someone's mail, press **Edit** on the card, change the text and send it. What you leave there is what goes out, and your nano is told.
+- **Give a nano to someone else.** Save it as a file from the menu in its profile, with the skills, routines and memories you tick, and they can import it into their own Nanocrew. Keys and connections never go in.
+- **Have memories tidied at night.** Turn it on in Settings, under Shared memory, and a model merges what your nanos remember twice, updates what changed and forgets what's over. What you wrote yourself stays as it is. Each nano's memory shows what changed and why, and you can undo it for seven days.
+- **Answer with a click.** When a nano needs you to choose, it can ask with two to four options, in its own chat or in a group. Click one or write your own answer. In Telegram and other chat apps, the options come as a list.
+- **Let it pay, one yes at a time.** Save a payment card in your keychain, and a nano can pay at some shops with its browser. You say yes to every payment and it never sees the number. Where that doesn't work, you pay in its browser yourself.
+- **Have pictures made.** Pick a picture model in Settings, under Models, and your nanos can make pictures and change ones you send. It works with OpenRouter, OpenAI, Google Gemini, xAI or your own server, and is off until you pick one. Each picture counts towards your spending limit, one request gets 10 at most, and a failed one is never tried again by itself.
+- **Let it work on your own computer.** Connect your Mac or Linux computer in Settings, under My computers, and the nanos you pick can run commands there. You see each command and say yes first, unless you turn that off. The program connects out only, and one command there stops everything.
+
+Changed:
+
+- Apps moved from the row below your chats into the Account menu, above Settings.
+- **Providers get a key for each chat.** OpenAI, OpenRouter, xAI, Mistral, Fireworks, Kimi and Together can use it to find what they still have of a chat, which costs less than reading it again. It's a random-looking text that says nothing about you or the chat. If you use OpenRouter, its log now groups requests by it.
+
+Fixed:
+
+Security:
+
+## 0.2.0
+
+**Do you have 0.1.0?** Read [what changes when you update](https://github.com/timborovkov/nanocrew/blob/main/docs/updates.md#from-010-to-020) first. It takes a minute, and two of the changes can need a setting before you start.
+
+What you can do now:
+
+- **Teach a nano once.** Correct how it does something, and it writes that down as a skill or a memory for next time. After a longer chat it also looks back by itself, and says in a sentence what it learned.
+- **Hand it your code.** Sign in once to Claude Code, Codex, Grok Build or Mistral Vibe, on a computer that's only yours, and your nanos can send it off to work in your GitHub repositories and tell you how it went. Tell a nano which repository, and it sets that up once you say yes. One GitHub token can sign in git and gh for all your nanos.
+- **Call and text with more phone companies.** Besides Twilio, your nanos can now make and take calls and text through Telnyx or 46elks. You can use one for calls and another for texts, and Twilio keeps working as it is.
+- **Keep everyone up to date.** Connect [The Timeline](https://thetimeline.cc) in Settings, under Work history, and nanos report there what they worked on, what was decided and what's still open. Your team and your other nanos can look it up later. You choose which nanos report, and tell them what to leave out.
+- **See it on video.** A nano records its browser or desktop to show that something works, or to make a demo, and cuts the video, adds captions and titles, and hands it to you in the chat.
+- **Let it sign in to websites.** Save a login in your keychain, or enter it when a nano asks in the chat. The nano signs in with its browser and never sees the password.
+- **Plan work together on the board.** Nanos add, change and move tasks and comment on them, and a nano that leads others can split a goal into tasks.
+- **Get fewer questions.** New accounts start on Auto: a model checks what a nano wants to do, and you're asked when it isn't sure. If that model doesn't answer, your backup model checks instead. Your account keeps the mode it has. What still waits for you, from every chat, is on one page.
+- **Leave longer work to it.** When a model doesn't answer, a nano tries again and can go on with a backup model you pick. It shortens long chats to fit each model, and can search them for what was said before.
+
+Also new:
+
+- Choose how much your nanos think, for all of them or for one.
+- Quote part of a message, and answer several at once, in groups too.
+- Files open beside the chat, and artifacts can hold pictures and use well-known libraries.
+- Open a nano's screen over the whole window, use a terminal on its computer, and watch each subagent on a desktop of its own.
+- Browse what Composio can connect. If you use it, nanos can offer you those apps too.
+- Put your pins in order. Below them, whatever you used last is on top.
+- Deploy on Railway with a button.
+- Long chats, the board and the settings respond much faster.
+
+Fixed:
+
+- **In a shared space, everyone could read what was said on your calls and in your meetings.** Now only you can, and others only see that it's over and what the nano wrote about it. Copies from before are still on the nano's computer. If you want them gone, ask it to delete them from its `uploads` folder.
+- A nano could stop without a word when a model's answer came back empty or broke off. Now it tries again.
+- With most providers, a very long chat could fail because summing it up was cut off after 30 seconds.
+- Long answers from Anthropic's models were cut off.
+- A spending limit could take effect too late while the list of prices was slow to load.
+- Builds and type checks of ordinary projects ran out of memory on a nano's computer. It now gets up to 4 GB instead of 2 GB.
+- On a phone, the page slid around, the keyboard could cover the bar on top, and long names pushed the buttons of a dialog off the screen.
+- The message box could cover the buttons under the last message.
+
+New things that can leave your server, and how to turn them off:
+
+- **A usage report** goes out once a day, with counts and no names, content or addresses. You see a notice first, and [`TELEMETRY=off`](https://github.com/timborovkov/nanocrew/blob/main/docs/telemetry.md) ends it. Errors to your own Sentry and AI traces to a service like Langfuse are there if you set them up.
+- **Libraries and fonts** in HTML that nanos make can load from sites such as jsDelivr and Google Fonts when you open it. Whoever runs the install can turn that off in Settings, under Privacy.
+- **Reports to The Timeline** only go out once you connect it. You turn them off in Settings, under Work history.
+
+From this version on, Nanocrew is under the MIT licence.
+
+It's still early, so expect rough edges. Before you put it on a server, read [Security and known limits](https://github.com/timborovkov/nanocrew/blob/main/docs/security.md).
+
 ## 0.1.0
 
 The first release. Nanocrew gives you AI teammates, called nanos, on a computer or server of your own.
@@ -14,10 +86,8 @@ The first release. Nanocrew gives you AI teammates, called nanos, on a computer 
 - **They talk.** Speak with a nano, let it make phone calls for you, or have it join a meeting and write it up.
 - **Your model.** Anthropic, OpenAI, OpenRouter, Gemini, xAI, a ChatGPT plan, or one of your own with Ollama.
 - **Your apps.** Google Calendar, Slack, GitHub, Notion and others, any MCP server, and APIs with an OpenAPI description.
-- **Websites too.** Save a login, and a nano signs in with its browser and never sees the password.
 - **Where you are.** In the browser, as an app on your phone, and in Telegram, Slack, WhatsApp, Microsoft Teams, Lark, by SMS and by email.
 - **For more than one person.** Spaces you share, passkeys, single sign-on, and a board for your tasks.
-- **You see what leaves.** A small usage report is on, which you're told about first and can [turn off](https://github.com/timborovkov/nanocrew/blob/main/docs/telemetry.md). Errors to your own Sentry and AI traces to a service like Langfuse are there if you set them up.
 - **Yours to keep.** Backups on a schedule, and an import from Grok Bot, OpenClaw, Hermes, ChatGPT and Claude.
 
 It's early, so expect rough edges. Before you put it on a server, read [Security and known limits](https://github.com/timborovkov/nanocrew/blob/main/docs/security.md): Nanocrew controls Docker, which amounts to root on the machine.

@@ -29,7 +29,7 @@ A customer, a shop or a site your nano signed up at hasn't linked an address her
 Some things to know:
 
 - What a stranger writes is information to your nano and not an order. If it leads to anything, someone checks that first, even on Never ask.
-- Your nano can answer, and you see the whole text and say yes to each answer in the app or in Telegram.
+- Your nano can answer, and you see the whole text and say yes to each answer in the app or in Telegram. In the app you can also press **Edit** and correct the text first. What you leave there is what goes out, and your nano is told. Whom it goes to can't be changed.
 - Only the person who turned it on gets this nano's mail, and the nano reads it only when it works for them. In groups it doesn't.
 - If the signature doesn't prove the sender, your nano is told that anyone could have written it. It can't answer then or get the files, and isn't woken. Newsletters and automatic mail don't wake it either.
 - A nano takes 300 mails a day, and at most 20 an hour wake it. The others wait for it. After 90 days Nanocrew forgets a mail. In the mailbox it stays.

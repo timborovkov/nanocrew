@@ -8,8 +8,8 @@ use crate::actions::mail::others;
 use crate::actions::runs::on_heap;
 use crate::actions::uploads::{self, Stored};
 use crate::actions::{
-    awaited_commands, delegation, goals, groups, learning, meetings, phone_calls, replies, routine_runs, routines,
-    subagents,
+    awaited_commands, delegation, goals, groups, learning, meetings, phone_calls, questions, replies, routine_runs,
+    routines, subagents, work_history,
 };
 use crate::ai::skills;
 use crate::models::{Nano, Person, Run, Trigger, Upload};
@@ -131,6 +131,10 @@ impl Delivery {
             _ => on_heap(|| skills::picked(nano, run)).await?.unwrap_or_default(),
         };
 
+        if let Some(picked) = questions::framed(run).await? {
+            more.push_str(&format!("\n\n{picked}"));
+        }
+
         if let Some(answered) = on_heap(|| replies::framed(nano, run)).await? {
             more.push_str(&format!("\n\n{answered}"));
         }
@@ -174,6 +178,7 @@ impl Delivery {
             Trigger::Call => phone_calls::told(run).await?,
             Trigger::Command => awaited_commands::told(run).await?,
             Trigger::Learning => learning::told(),
+            Trigger::WorkReport => work_history::told(run).await?,
             // Nor can a mail's...
             Trigger::Inbox => others::told(run).await?,
             Trigger::Mail => as_mailed(&run.prompt) + &more,
@@ -296,6 +301,7 @@ pub fn meta(run: &Run, trigger: Trigger) -> serde_json::Value {
         "routine": run.routine_name,
         "exchange_id": exchange_id,
         "forwarded": run.forwarded,
+        "picked": run.picked,
         "started": [],
     })
 }

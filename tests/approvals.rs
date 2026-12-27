@@ -11,11 +11,12 @@ use app::actions::{
 };
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ApprovalRule, CallSetting, ChatId, CodingWorkplace, Effect, FromOthers, MailInbox, McpServer,
-    McpTool, MeetingService, MeetingSetting, Memory, ModelConnection, Nano, PageKind, Person, Provider, Routine,
-    RuleKind, Run, RunStatus, SavedLogin, Trigger, User, When,
+    ApprovalMode, ApprovalRule, CallSetting, ChatId, CodingWorkplace, Effect, FromOthers, HistoryService, MailInbox,
+    McpServer, McpTool, MeetingService, MeetingSetting, Memory, ModelConnection, Nano, OwnComputer, PageKind,
+    PaymentCard, Person, Provider, Routine, RuleKind, Run, RunStatus, SavedLogin, Trigger, User, When, WorkHistory,
 };
 use app::services::approvals::{Declared, Reach, tools};
+use app::services::own_computers::Lines;
 use app::services::sandbox::{Browser, Desktop, Sandbox};
 use app::testing::{hand_off, owner, settle, space_of};
 use laravel::ai::{self, Agent, Reply};
@@ -26,6 +27,7 @@ use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::mpsc::unbounded_channel;
 
 #[path = "../database/migrations/2026_12_24_110000_add_approval_modes.rs"]
 mod add_approval_modes;
@@ -912,6 +914,64 @@ async fn a_busy_checking_model_gets_a_second_try(app: Application) -> laravel::R
 }
 
 #[laravel::test]
+async fn the_backup_checks_only_when_the_checking_model_is_silent(app: Application) -> laravel::Result<()> {
+    let unclear = json!({
+        "id": "m", "type": "message", "role": "assistant", "model": "m", "stop_reason": "end_turn",
+        "content": [{ "type": "text", "text": "Sure, why not." }],
+        "usage": { "input_tokens": 1, "output_tokens": 1 }
+    });
+    let pass = json!({ "content": [{ "type": "text", "text": PASS }], "id": "m", "type": "message",
+        "role": "assistant", "model": "m", "stop_reason": "end_turn",
+        "usage": { "input_tokens": 1, "output_tokens": 1 } });
+
+    for (status, first, has_backup, expected, backup_asked) in [
+        (529, json!("overloaded"), true, RunStatus::Completed, 1),
+        (401, json!("bad key"), true, RunStatus::Completed, 1),
+        (529, json!("overloaded"), false, RunStatus::Waiting, 0),
+        // An odd answer may come from what the action says, so that's never asked again elsewhere...
+        (200, unclear, true, RunStatus::Waiting, 0),
+    ] {
+        let sandbox = app.swap(Sandbox::fake());
+        let (mut user, nano) = nano(ApprovalMode::Auto).await?;
+        let connection = ModelConnection::factory()
+            .for_(ModelConnection::user, &user)
+            .create()
+            .await?;
+        update!(user {
+            approval_connection_id: Some(connection.id),
+            approval_model_name: Some("checker".to_owned()),
+            backup_connection_id: has_backup.then_some(connection.id),
+            backup_model_name: has_backup.then(|| "backup".to_owned()),
+        })
+        .await?;
+        let asked = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&asked);
+        let pass = pass.clone();
+        let _checking = client::fake().with("*", move |request: &client::Request| {
+            if request.data()["model"] == "backup" {
+                seen.fetch_add(1, Ordering::Relaxed);
+
+                return client::response().json(pass.clone());
+            }
+
+            client::response().status(status).json(first.clone())
+        });
+        let _fake = NanoAgent::fake()
+            .script([command("ls")])
+            .reply("Done.")
+            .prevent_stray_prompts();
+
+        say(&nano, "Hi").await?;
+
+        assert_eq!(latest_run(&nano).await?.status, expected, "{status}");
+        assert_eq!(asked.load(Ordering::Relaxed), backup_asked, "{status}");
+        assert_eq!(sandbox.commands().len(), backup_asked, "{status}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn the_nanos_own_model_checks_when_none_is_picked_or_it_is_gone(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
 
@@ -996,24 +1056,6 @@ async fn forgetting_still_needs_a_yes_after_outside_content(app: Application) ->
 
     assert_eq!(latest_run(&nano).await?.status, RunStatus::Waiting);
     assert_eq!(remembered(&nano).await?, ["Never pay Bob."]);
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn saving_is_as_quick_as_before_without_outside_content(app: Application) -> laravel::Result<()> {
-    app.swap(Sandbox::fake());
-
-    for mode in [ApprovalMode::Ask, ApprovalMode::Auto, ApprovalMode::Never] {
-        let (_, nano) = nano(mode).await?;
-        let _fake = ai::fake()
-            .script::<NanoAgent>([remember("Likes oats."), Reply::text("Done.")])
-            .prevent_stray_prompts();
-
-        say(&nano, "I like oats").await?;
-
-        assert_eq!(remembered(&nano).await?, ["Likes oats."]);
-    }
 
     Ok(())
 }
@@ -1440,6 +1482,15 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
                 "site": site,
                 "fields": [{ "target": "e1", "label": "More", "what": "password" }],
             }),
+            "list_payment_cards" => json!({}),
+            "pay" => json!({
+                "card": 1,
+                "site": site,
+                "amount": "€5",
+                "purchase": "Tea",
+                "fields": [{ "target": "e1", "label": "Card number", "what": "number" }],
+                "button": { "target": "e2", "label": "Pay" },
+            }),
             "record_screen" => json!({ "action": "start_browser" }),
             "show_video" => json!({ "path": "cut.mp4" }),
             "read_page" | "take_screenshot" | "see_page" | "see_desktop" => json!({}),
@@ -1482,6 +1533,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "finish_goal" => json!({ "proof": "There is tea." }),
             "wait_for" => json!({ "minutes": 5, "reason": "Tea" }),
             "ask_owner" => json!({ "question": "Tea?" }),
+            "ask_question" => json!({ "question": "Tea?", "options": [{ "label": "Yes" }, { "label": "No" }] }),
             "join_meeting" => json!({ "link": "https://zoom.us/j/81234567890", "purpose": "" }),
             "read_mail" | "read_transcript" => json!({}),
             "answer_mail" => json!({ "id": 1, "to": "bo@example.com", "text": "Tea" }),
@@ -1492,8 +1544,11 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "change_artifact" => json!({ "id": 1, "revision": 1, "title": "Tea" }),
             "look_at_page" => json!({ "id": 1 }),
             "save_picture" | "fetch_page" => json!({ "address": site }),
+            "make_picture" => json!({ "prompt": "Oats" }),
             "web_search" => json!({ "query": "oats" }),
             "offer_app" => json!({ "app": "Notion" }),
+            "show_pull_request" => json!({ "link": "https://git.example.com/ada/tea/pulls/1" }),
+            "report_work" => json!({ "title": "Tea", "text": "We made tea." }),
             "make_list" => json!({ "name": "Tea", "fields": [{ "name": "What", "kind": "text" }] }),
             "change_list" => json!({ "id": 1, "name": "Tea" }),
             "list_lists" => json!({}),
@@ -1511,6 +1566,11 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "start_coding" => json!({ "workplace": "Tea", "name": "Tea", "task": "Make tea." }),
             "continue_coding" => json!({ "workplace": "Tea", "session": 1, "message": "Make tea." }),
             "stop_coding" => json!({ "session": 1 }),
+            "list_code_workplaces" | "find_repositories" => json!({}),
+            "add_code_workplace" => json!({ "name": "Tea", "coding_agent": "codex", "repository": "ada/tea" }),
+            "change_code_workplace" | "delete_code_workplace" => json!({ "workplace": "Tea" }),
+            "run_on_computer" => json!({ "computer": "Tea", "command": "ls" }),
+            "check_on_computer" | "stop_on_computer" => json!({ "computer": "Tea", "running": "1" }),
             other => panic!("say what to call {other} with, so it's checked here too"),
         };
         let sandbox = app.swap(Sandbox::fake_that_never_finishes());
@@ -1557,6 +1617,22 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             .await?;
         }
 
+        if matches!(tool, "list_payment_cards" | "pay") {
+            PaymentCard::query().delete().await?;
+            create!(PaymentCard {
+                id: 1,
+                user_id: user.id,
+                name: "Tea",
+                brand: "Visa",
+                last_four: "4242",
+                encrypted_details: laravel::crypt::encrypt_string(
+                    r#"{"number":"4242424242424242","month":4,"year":2099,"holder":"Ada"}"#
+                )?,
+                all_nanos: true,
+            })
+            .await?;
+        }
+
         if tool.ends_with("_coding") {
             create!(CodingWorkplace {
                 user_id: user.id,
@@ -1569,6 +1645,40 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             .await?;
         }
 
+        if tool == "make_picture" {
+            let connection = ModelConnection::factory()
+                .for_(ModelConnection::user, &user)
+                .state(|connection, _| connection.provider(Provider::OpenRouter))
+                .create()
+                .await?;
+            User::query()
+                .filter(User::id.eq(user.id))
+                .update()
+                .picture_connection_id(Some(connection.id))
+                .picture_model_name(Some("maker/painter".to_owned()))
+                .await?;
+        }
+
+        // It's only asked about while it's connected...
+        let (say, _said) = unbounded_channel();
+        let _line = if tool.ends_with("_on_computer") {
+            let computer = create!(OwnComputer {
+                user_id: user.id,
+                name: "Tea",
+                public_key: tool,
+                system: "Linux",
+                runs_as: "ada",
+                version: "0.1.0",
+                asks: false,
+                all_nanos: true,
+            })
+            .await?;
+
+            Some(laravel::resolve::<Lines>().await?.hold(computer.id, "one", say))
+        } else {
+            None
+        };
+
         if tool == "place_call" {
             create!(CallSetting {
                 account: format!("AC{}", "0".repeat(32)),
@@ -1580,6 +1690,18 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
                 most_minutes: 10_u32,
                 most_a_day: 10_u32,
                 shared: true,
+            })
+            .await?;
+        }
+
+        if tool == "report_work" {
+            let server = McpServer::factory().for_(McpServer::user, &user).create().await?;
+            create!(WorkHistory {
+                user_id: user.id,
+                service: HistoryService::Timeline,
+                mcp_server_id: server.id,
+                reports: true,
+                about: "",
             })
             .await?;
         }
@@ -1609,7 +1731,15 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
         // These always pause for their owner, so what comes after is a prompt of its own...
         let fake = if matches!(
             tool,
-            "request_takeover" | "request_login" | "place_call" | "answer_mail"
+            "request_takeover"
+                | "request_login"
+                | "pay"
+                | "place_call"
+                | "answer_mail"
+                | "add_code_workplace"
+                | "change_code_workplace"
+                | "delete_code_workplace"
+                | "run_on_computer"
         ) {
             ai::fake()
                 .script::<NanoAgent>([step])

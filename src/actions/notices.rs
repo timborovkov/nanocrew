@@ -9,9 +9,10 @@ use crate::actions::messaging::{self, answers, asked};
 use crate::actions::spending::Hold;
 use crate::actions::telegram::{accounts, cards, replies};
 use crate::actions::{chat_apps, mail};
-use crate::actions::{delegation, nano_choices, previews, push, routine_runs, subagents};
+use crate::actions::{delegation, nano_choices, previews, push, questions, routine_runs, subagents};
 use crate::models::{
-    ChatId, Group, GroupMessage, Nano, Notify, Person, Routine, Run, RunStatus, TelegramAccount, Trigger, User,
+    ChatId, Group, GroupMessage, Nano, Notify, Person, Question, Routine, Run, RunStatus, TelegramAccount, Trigger,
+    User,
 };
 use crate::services::telegram::format::Rich;
 use crate::services::watchers::{Looking, Watchers};
@@ -21,6 +22,9 @@ const LONG: SignedDuration = SignedDuration::from_mins(1);
 
 const PREVIEW_CHARS: usize = 280;
 
+/// How much of each option of a question fits in there. There are at most four.
+const OPTION_CHARS: usize = 40;
+
 const LIMITED: &str = "A nano got stuck, so it may not be done.";
 const FAILED: &str = "A nano couldn’t finish.";
 
@@ -29,7 +33,7 @@ pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
     let run = Run::find_or_fail(run_id).await?;
 
     // Nobody waits for it, so the card in the chat has to do...
-    if run.trigger == Trigger::Learning {
+    if run.trigger.looks_back() {
         return Ok(());
     }
 
@@ -138,14 +142,14 @@ pub async fn ended(
     error: Option<&str>,
     news: Option<News>,
 ) -> laravel::Result<()> {
-    if run.trigger == Trigger::Learning {
+    if run.trigger.looks_back() {
         return Ok(());
     }
 
     let account = reachable(run).await?;
 
     if answer_writers(run, nano, account.as_ref(), status, error).await? {
-        return Ok(());
+        return questions::was_told(run).await;
     }
 
     // How a subagent ends is for its nano, which tells what came of it...
@@ -215,7 +219,11 @@ async fn about_goal(run: &Run, nano: &Nano, account: Option<TelegramAccount>, ne
         News::StillAtIt | News::Quiet => ("still at it", "A nano is still at it."),
     };
     let came_to = match news {
-        News::NeedsYou(note) => note,
+        // The note is only the question, without its options...
+        News::NeedsYou(note) => match questions::to_tell(run).await? {
+            Some(question) if question.text == note.trim() => in_brief(&question),
+            _ => note,
+        },
         _ => last_words(run, nano).await?,
     };
     let done = Done {
@@ -251,8 +259,14 @@ async fn nano_done(
     };
     let reached_limit = run.reached_limit && error.is_none();
     let is_routine = first.trigger == Trigger::Routine;
+    // It may be from an earlier run of the same work, when this one has nothing to add...
+    let question = match error {
+        Some(_) => None,
+        None => questions::to_tell(run).await?,
+    };
 
-    if is_routine
+    if question.is_none()
+        && is_routine
         && first.may_pass
         && error.or(note).is_none()
         && !reached_limit
@@ -263,7 +277,7 @@ async fn nano_done(
 
     let sent_on = match &account {
         Some(account) => {
-            reports_to_telegram(first).await? && !came_to.is_empty() && {
+            reports_to_telegram(first).await? && !(came_to.is_empty() && question.is_none()) && {
                 let mut text = Rich::default();
                 text.push_bold(&format!(
                     "{}: {}{}",
@@ -277,13 +291,22 @@ async fn nano_done(
                     text.push(&format!("\n\n{note}"));
                 }
                 replies::send(account, nano, run.chat(), &text).await?;
-                replies::send_cards(account, nano, &answers::made(nano, run.id, 0).await?).await?;
+
+                let mut made = answers::made(nano, run.id, 0).await?;
+                let is_new = |question: &&Question| made.questions.iter().all(|asked| asked.id != question.id);
+                let from_before = question.iter().find(is_new).cloned();
+                made.questions.extend(from_before);
+                replies::send_cards(account, nano, &made).await?;
 
                 true
             }
         }
         None => false,
     };
+
+    if let Some(question) = question {
+        return ask(first, run.chat(), nano, account.filter(|_| !sent_on), &question).await;
+    }
 
     // It began long before the run did...
     let is_expected = is_routine
@@ -320,6 +343,30 @@ async fn nano_done(
     tell(run.into(), nano, account.filter(|_| !sent_on), &done).await
 }
 
+/// Tell someone that a nano can't go on well before they've answered it. However short the work was, it's of no use
+/// until they know.
+async fn ask(
+    first: &Run,
+    chat: ChatId,
+    nano: &Nano,
+    account: Option<TelegramAccount>,
+    question: &Question,
+) -> laravel::Result<()> {
+    if notify(first, nano).await? == Notify::Nothing {
+        return Ok(());
+    }
+
+    let done = Done {
+        chat,
+        name: name_in(nano, question.group_id).await?,
+        what: "has a question".to_owned(),
+        plainly: "A nano has a question for you.",
+        came_to: in_brief(question),
+    };
+
+    tell(first.into(), nano, account, &done).await
+}
+
 /// Tell about a group that's done with a message, with the last thing that someone said there. `last`
 /// is the nano that finished last, which may have had nothing to add.
 async fn group_done(
@@ -329,6 +376,12 @@ async fn group_done(
     account: Option<TelegramAccount>,
     error: Option<&str>,
 ) -> laravel::Result<()> {
+    if let Some(question) = questions::to_tell(first).await?
+        && let Some(asker) = Nano::find(question.nano_id).await?
+    {
+        return ask(first, ChatId::Group(group_id), &asker, account, &question).await;
+    }
+
     if !is_long(first) {
         return Ok(());
     }
@@ -578,12 +631,29 @@ async fn reports_to_telegram(run: &Run) -> laravel::Result<bool> {
     }
 }
 
+/// A question with its options, so short that a notice has room for all of them.
+fn in_brief(question: &Question) -> String {
+    let options: Vec<_> = question
+        .options
+        .iter()
+        .map(|option| cut(&option.label, OPTION_CHARS))
+        .collect();
+    let options = format!(" ({})", options.join(" / "));
+
+    // The dot that says it's cut takes some room too...
+    cut(&question.text, PREVIEW_CHARS - options.chars().count() - 1) + &options
+}
+
 fn shorten(text: &str) -> String {
-    let mut short: String = text.chars().take(PREVIEW_CHARS).collect();
+    crate::services::hidden::reveal(&cut(text, PREVIEW_CHARS))
+}
+
+fn cut(text: &str, most: usize) -> String {
+    let mut short: String = text.chars().take(most).collect();
 
     if short.len() < text.len() {
         short.push('…');
     }
 
-    crate::services::hidden::reveal(&short)
+    short
 }

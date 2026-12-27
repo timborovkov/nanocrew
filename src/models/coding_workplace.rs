@@ -2,16 +2,19 @@ use laravel::auth::{Access, policy};
 use laravel::model::{BelongsToMany, model};
 use laravel::time::Timestamp;
 
-use super::{Nano, User};
+use super::{CodingAgent, Nano, User};
 
-/// Where Claude Code works when a nano gives it something to do. Its owner sets all of this, and a nano only
-/// picks one.
+/// Where a coding agent works when a nano gives it something to do. A nano that sends it there
+/// only picks one, and any change needs its owner's yes.
 #[model]
 pub struct CodingWorkplace {
     pub id: u64,
     pub user_id: u64,
     /// What nanos call it.
     pub name: String,
+    /// Who works there.
+    #[default]
+    pub agent: CodingAgent,
     /// On GitHub, such as `mara/shop`.
     pub repository: String,
     /// Where work starts from. The repository's own default without one.

@@ -1,7 +1,9 @@
 use laravel::model::model;
 use laravel::time::Timestamp;
 
-/// Something a nano gave Claude Code to do, on its owner's coding computer. It can be told more afterwards.
+use super::CodingAgent;
+
+/// Something a nano gave a coding agent to do, on its owner's coding computer. It can be told more afterwards.
 #[model]
 pub struct CodingSession {
     pub id: u64,
@@ -13,7 +15,10 @@ pub struct CodingSession {
     pub coding_workplace_id: Option<u64>,
     /// The run in which the nano hears how it went. None before that.
     pub run_id: Option<u64>,
-    /// The run that sent Claude Code off. Until `command` is there, only that one can say it began.
+    /// Who works on it, also when the workplace has another one by now.
+    #[default]
+    pub agent: CodingAgent,
+    /// The run that sent the agent off. Until `command` is there, only that one can say it began.
     pub begun_by: Option<u64>,
     /// The workplace's name.
     pub workplace: String,
@@ -21,13 +26,13 @@ pub struct CodingSession {
     pub repository: String,
     /// What the nano calls it.
     pub what: String,
-    /// Claude Code's own ID for it.
+    /// Our ID for it, which most agents use as theirs too.
     pub session: String,
     /// The request it's part of. See `Run`.
     pub chain: String,
-    /// The run of its owner's last message before Claude Code was sent off, or 0.
+    /// The run of its owner's last message before the agent was sent off, or 0.
     pub asked_in: u64,
-    /// How often Claude Code was sent off here since that message.
+    /// How often the agent was sent off here since that message.
     pub turns: u32,
     /// Everything it does this time carries this on the computer, so all of it can be ended.
     pub mark: u64,
@@ -38,4 +43,13 @@ pub struct CodingSession {
     pub began_at: Timestamp,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+impl CodingSession {
+    /// The branch it has for itself, as `WORK` in `actions::coding_sessions` makes it.
+    pub fn branch(&self) -> String {
+        let start = self.session.split('-').next().unwrap_or_default();
+
+        format!("{}/{start}", self.agent.slug())
+    }
 }

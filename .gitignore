@@ -11,6 +11,7 @@
 /.vite
 /.vscode
 /.zed
+/link/target
 /node_modules
 /public/build
 /public/hot

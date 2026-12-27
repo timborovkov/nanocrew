@@ -50,7 +50,7 @@ With internet access, a nano that was tricked by something it read could send ou
 
 It's installed already, and works once the computers have [internet access](#internet-access) and at least 1 GB of memory each.
 
-While the browser is open, you can watch it live in a nano's Computer panel. Take control to use it yourself, and hand it back when you're done. The nano waits meanwhile. It can also ask you to step in, for example to sign in or to solve a CAPTCHA. If you [give it a login](keychain.md), it can sign in by itself. Its model doesn't see your part, but it does see what's on the page afterwards.
+While the browser is open, you can watch it live in a nano's Computer panel. Click the picture to see it over the whole window. Take control, there or in the panel, to use it yourself, and hand it back when you're done. The nano waits meanwhile. It can also ask you to step in, for example to sign in or to solve a CAPTCHA. If you [give it a login](keychain.md), it can sign in by itself. Its model doesn't see your part, but it does see what's on the page afterwards.
 
 A nano can fill in a whole form in one step, choose from lists, work in several tabs and upload files from `/workspace`. What the browser downloads goes to `Downloads` among the nano's files, up to 25 MB each. That includes what you download there while you have control.
 
@@ -65,7 +65,7 @@ Commands can't get to this browser. A script that needs one, with Playwright or 
 Ask a nano to show you on video that something works, such as a website it built, or to record a demo or short clips for a guide. It records its browser, or its [desktop](#a-desktop) for native apps, while it goes through it. The video is then in the chat, to play or download as an MP4. It's 1280 by 800 pixels and has no sound, and pauses in which the nano thinks are cut out.
 
 - A recording is five minutes long at most, and up to 23 MB. The newest 20 videos of each nano are kept, edited ones too, until you reset its computer.
-- It ends when you take control, when the nano signs in with a [saved login](keychain.md), and when the nano is done or waits for you. So nothing you or it type then is on a video.
+- It ends when you take control, when the nano signs in with a [saved login](keychain.md) or pays with a saved card, and when the nano is done or waits for you. So nothing you or it type then is on a video.
 - Otherwise everything on that screen is on it, for everyone in the space.
 - To record its desktop, its model has to be able to look at pictures.
 
@@ -109,6 +109,32 @@ The nano is a device of its own in your network. Nothing there can connect to it
 It stays connected when the computer slept, stopped or was replaced. It ends when you press Disconnect, reset the computer, switch [where computers run](places.md) or leave the space, and it isn't in backups. The device can stay in Tailscale's list after that. Remove it there. Before you connect one, read [what a nano can do with that](security.md#your-own-machines).
 
 If Connect says that the image is too old, download or build it again.
+
+## Your own computer
+
+A nano can run commands on your Mac or Linux computer, as you, with your files and programs. It's off until you connect one, and then only for the nanos you pick. It can't use the screen, the mouse or your browser there.
+
+Connect only a computer you'd trust the nano with, and read [what can go wrong](security.md#your-own-computer) first. For work that runs while you're away, make a user of its own on it.
+
+1. In Settings, under My computers, press Connect a computer. It shows the commands for each step.
+2. On that computer, open a terminal as the user whose files the nano should work with, and download the program. The command only keeps it if its checksum is right.
+3. Run `nanocrew-link connect` with the address you open Nanocrew at, and paste the code from the page. It works once, for ten minutes.
+4. Start it with `nanocrew-link install`, which also starts it with every login, or with `nanocrew-link run` until you close it.
+5. Pick who may use it. The computer's note tells your nanos what's on it.
+
+The program is in the release of your version of Nanocrew, beginning with the first one after 0.2.0. If you run Nanocrew from its source, build it with `cargo build --release --manifest-path link/Cargo.toml`.
+
+**It connects out only.** Your computer opens one connection to Nanocrew, so no port has to be open on it, and it can be anywhere that reaches Nanocrew's address. If that begins with `http://`, connect only in a network you trust. The program refuses such an address on the public internet.
+
+**Who's asked.** You see each command with the computer, its user and the folder, and say yes before it runs, in every mode. If you turn off "Ask me before each command", a model checks each one and asks you when it isn't sure, also on Never ask. On Ask you're still asked each time, and so you are when a mail, a webhook or GitHub started the work. A rule that blocks commands counts there too, and none allows them for good.
+
+**Where it works.** In a nano's own chat with you and in your routines. Not in groups, not for subagents, and not when another nano asks.
+
+**Stop it.** Stop in the chat ends what runs there. On the computer, `nanocrew-link stop` ends everything, and nothing starts again until `nanocrew-link resume`. If the connection is gone for two minutes, the program ends all commands by itself. `nanocrew-link status` says how it is, and the program keeps a log of each command.
+
+**Remove it.** Press Disconnect in Settings, and run `nanocrew-link uninstall` on the computer. It never updates itself: to get a newer one, download it again.
+
+**Backups** have the list of these computers. A restore only keeps those that the same install still has. Connect others again.
 
 ## A desktop
 

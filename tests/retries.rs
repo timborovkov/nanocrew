@@ -3,13 +3,15 @@
 use std::sync::{Arc, Mutex};
 
 use app::actions::nanos::open_conversation;
-use app::actions::{learning, nano_choices, runs};
-use app::models::{ModelConnection, Nano, Provider, Run, RunStatus, Trigger, User};
+use app::actions::{nano_choices, quiet_chats, runs, special_models};
+use app::models::{
+    ApprovalMode, ModelConnection, Nano, Provider, Run, RunStatus, Specialty, Subagent, SubagentKind, Trigger, User,
+};
 use app::services::sandbox::Sandbox;
 use app::testing::settle;
 use laravel::db;
 use laravel::http::client::{self, FakeResponse, Request};
-use laravel::model::update;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
@@ -161,7 +163,7 @@ async fn a_message_ends_a_look_back_that_is_under_way(app: Application) -> larav
             refuses(529, "Overloaded")
         }
     });
-    learning::look_back(&nano, &user).await?;
+    quiet_chats::look_back(&nano, &user, Trigger::Learning).await?;
 
     while asked.lock().expect("lock").is_empty() {
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
@@ -415,6 +417,258 @@ async fn someone_picks_and_removes_their_backup(app: Application) -> laravel::Re
         .assert_redirect();
     let user = User::find_or_fail(user.id).await?;
     assert_eq!((user.backup_connection_id, user.backup_model_name), (None, None));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn someone_picks_and_removes_their_model_for_reviews(app: Application) -> laravel::Result<()> {
+    let (user, _) = nano(false).await?;
+    let connection = ModelConnection::query()
+        .filter(ModelConnection::user_id.eq(user.id))
+        .first_or_fail()
+        .await?;
+    let stranger = User::factory().create().await?;
+    let choose = async |who: &User, choice: Value| {
+        app.put("/settings/special-models/review")
+            .acting_as(who)
+            .json(choice)
+            .await
+    };
+    let picked = async || {
+        let page = app.get("/settings/models").acting_as(&user).await;
+
+        page.assert_inertia()
+            .prop("specialModels.review")
+            .cloned()
+            .unwrap_or_default()
+    };
+    let choice = |model: &str| json!({ "connection_id": connection.id, "model": model });
+
+    choose(&stranger, choice("claude-r")).await.assert_not_found();
+    assert_eq!(picked().await, Value::Null);
+
+    choose(&user, choice("claude-r")).await.assert_redirect();
+    choose(&user, choice("claude-s")).await.assert_redirect();
+    assert_eq!(picked().await["name"], "claude-s");
+
+    choose(&user, json!({ "connection_id": null, "model": null }))
+        .await
+        .assert_redirect();
+    assert_eq!(picked().await, Value::Null);
+
+    // It goes with its connection...
+    choose(&user, choice("claude-r")).await.assert_redirect();
+    app.delete(format!("/settings/models/{}", connection.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+    assert!(special_models::of(&user, Specialty::Review).await?.is_none());
+
+    app.put("/settings/special-models/anything")
+        .acting_as(&user)
+        .json(json!({}))
+        .await
+        .assert_not_found();
+
+    Ok(())
+}
+
+/// Give a subagent of this kind something to do.
+async fn task(user: &User, nano: &Nano, kind: SubagentKind) -> laravel::Result<Run> {
+    let conversation_id = laravel::str::uuid7().to_string();
+    open_conversation(&Nano {
+        conversation_id: conversation_id.clone(),
+        ..nano.clone()
+    })
+    .await?;
+    let subagent = create!(Subagent {
+        nano_id: nano.id,
+        user_id: user.id,
+        conversation_id: conversation_id,
+        name: "Plants",
+        kind: kind,
+    })
+    .await?;
+    let run = create!(Run {
+        nano_id: nano.id,
+        user_id: user.id,
+        subagent_id: subagent.id,
+        trigger: Trigger::Subagent,
+        status: RunStatus::Queued,
+        prompt: "Look at the plants",
+        prompt_saved: false,
+        attempts: 0_u32,
+    })
+    .await?;
+    runs::start(nano).await?;
+    settle(nano).await?;
+
+    Run::find_or_fail(run.id).await
+}
+
+#[laravel::test]
+async fn a_review_goes_to_the_model_for_that_and_then_to_the_backup(app: Application) -> laravel::Result<()> {
+    for (picks, answers) in [(true, true), (true, false), (false, true)] {
+        let (user, nano) = nano(true).await?;
+        app.swap(Sandbox::fake());
+        let (_model, asked) = model(move |_, request| match request["model"].as_str() {
+            Some("claude-r") if !answers => refuses(401, "invalid x-api-key"),
+            _ => says("The fern is dry.", Some("end_turn")),
+        });
+
+        if picks {
+            let connection = ModelConnection::query()
+                .filter(ModelConnection::user_id.eq(user.id))
+                .first_or_fail()
+                .await?;
+            special_models::set(&user, Specialty::Review, Some((connection.id, "claude-r".to_owned()))).await?;
+        }
+
+        let run = task(&user, &nano, SubagentKind::Review).await?;
+        assert_eq!((run.status, run.error), (RunStatus::Completed, None));
+
+        let asked = asked.lock().expect("lock");
+        let reviews: Vec<_> = asked
+            .iter()
+            .filter(|request| request["system"].to_string().contains("You review work"))
+            .collect();
+        let models: Vec<_> = reviews.iter().map(|request| request["model"].clone()).collect();
+        assert_eq!(
+            models,
+            match (picks, answers) {
+                (true, true) => vec!["claude-r"],
+                (true, false) => vec!["claude-r", "claude-b"],
+                _ => vec!["claude-a"],
+            }
+        );
+
+        // It can look, and has nothing to change a file with...
+        let tools = reviews[0]["tools"].to_string();
+        assert!(tools.contains("\"read_file\""));
+        assert!(!tools.contains("\"write_file\"") && !tools.contains("\"edit_file\""));
+    }
+
+    Ok(())
+}
+
+/// Pick a model for this kind of work, from the connection someone has.
+async fn pick(user: &User, specialty: Specialty, model: &str) -> laravel::Result<()> {
+    let connection = ModelConnection::query()
+        .filter(ModelConnection::user_id.eq(user.id))
+        .first_or_fail()
+        .await?;
+
+    special_models::set(user, specialty, Some((connection.id, model.to_owned()))).await
+}
+
+#[laravel::test]
+async fn code_and_texts_go_to_the_models_for_them(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(true).await?;
+    app.swap(Sandbox::fake());
+    pick(&user, Specialty::Coding, "claude-c").await?;
+    pick(&user, Specialty::Writing, "claude-w").await?;
+
+    for (kind, model_name, told) in [
+        (SubagentKind::Coding, "claude-c", "Before you change code"),
+        (
+            SubagentKind::Writing,
+            "claude-w",
+            "You write texts that people will read",
+        ),
+        (SubagentKind::General, "claude-a", "Before you change code"),
+    ] {
+        let (_model, asked) = model(|_, _| says("The fern is dry.", Some("end_turn")));
+        let run = task(&user, &nano, kind).await?;
+        assert_eq!((run.status, run.error), (RunStatus::Completed, None));
+        let subagent = Subagent::find_or_fail(run.subagent_id.expect("a subagent")).await?;
+        assert_eq!(subagent.model_name.as_deref(), Some(model_name));
+
+        let asked = asked.lock().expect("lock");
+        let first = asked
+            .iter()
+            .find(|request| request["system"].to_string().contains("You are a subagent"))
+            .expect("its request");
+        assert_eq!(first["model"], model_name);
+        assert!(first["system"].to_string().contains(told));
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_coder_that_cannot_save_files_hands_over_its_code(app: Application) -> laravel::Result<()> {
+    for (mode, saves) in [(ApprovalMode::Never, true), (ApprovalMode::Auto, false)] {
+        let (user, nano) = nano(false).await?;
+        app.swap(Sandbox::fake());
+        nano_choices::set_mode(&nano, &user, Some(mode)).await?;
+        let (_model, asked) = model(|_, _| says("Here it is.", Some("end_turn")));
+        task(&user, &nano, SubagentKind::Coding).await?;
+
+        let asked = asked.lock().expect("lock");
+        let first = asked
+            .iter()
+            .find(|request| request["system"].to_string().contains("You are a subagent"))
+            .expect("its request");
+        assert_eq!(first["tools"].to_string().contains("\"write_file\""), saves);
+        assert_eq!(
+            !first["system"].to_string().contains("You can't change files now"),
+            saves
+        );
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_subagent_shows_the_backup_that_did_its_work(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(true).await?;
+    app.swap(Sandbox::fake());
+    pick(&user, Specialty::Writing, "claude-w").await?;
+    let (_model, _asked) = model(|_, request| match request["model"].as_str() {
+        Some("claude-w") => refuses(401, "invalid x-api-key"),
+        _ => says("The fern is dry.", Some("end_turn")),
+    });
+
+    let run = task(&user, &nano, SubagentKind::Writing).await?;
+    let subagent = Subagent::find_or_fail(run.subagent_id.expect("a subagent")).await?;
+    assert_eq!(subagent.model_name.as_deref(), Some("claude-b"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_hears_of_each_kind_of_work_that_has_a_model(app: Application) -> laravel::Result<()> {
+    let kinds = [
+        (Specialty::Coding, "picked a model of its own for code"),
+        (Specialty::Writing, "picked a model of its own for writing"),
+        (Specialty::Review, "picked a model of its own for reviews"),
+    ];
+
+    for picked in [
+        None,
+        Some(Specialty::Coding),
+        Some(Specialty::Writing),
+        Some(Specialty::Review),
+    ] {
+        let (user, nano) = nano(false).await?;
+        app.swap(Sandbox::fake());
+        let (_model, asked) = model(|_, _| says("All watered.", Some("end_turn")));
+
+        if let Some(specialty) = picked {
+            pick(&user, specialty, "claude-r").await?;
+        }
+
+        work(&user, &nano).await?;
+
+        let asked = asked.lock().expect("lock");
+        assert_eq!(asked[0]["model"], "claude-a");
+
+        for (specialty, words) in kinds {
+            let says_so = asked[0]["system"].to_string().contains(words);
+            assert_eq!(says_so, picked == Some(specialty), "{words} with {picked:?}");
+        }
+    }
 
     Ok(())
 }

@@ -3,20 +3,25 @@ import {
     BookmarkIcon,
     BookOpenIcon,
     CameraIcon,
+    CreditCardIcon,
     ClockIcon,
     CodeXmlIcon,
     FileChartColumnIcon,
     FileTextIcon,
     FolderIcon,
+    GitPullRequestIcon,
     GlobeIcon,
     HandIcon,
+    HistoryIcon,
     ImageIcon,
     InfinityIcon,
     KeyRoundIcon,
+    LaptopIcon,
     ListIcon,
     PaperclipIcon,
     MailIcon,
     PhoneIcon,
+    MessageCircleQuestionMarkIcon,
     PlugIcon,
     SearchIcon,
     ShapesIcon,
@@ -32,16 +37,19 @@ import type { LucideIcon } from 'lucide-react';
 import ArtifactCard from '@/components/artifacts/ArtifactCard';
 import NanoLine from '@/components/chat/NanoLine';
 import OfferCard from '@/components/chat/OfferCard';
+import QuestionCard from '@/components/chat/QuestionCard';
 import Sources from '@/components/chat/Sources';
 import EmailInput from '@/components/chat/EmailInput';
 import ToolInput from '@/components/chat/ToolInput';
 import ToolLine, { ToolStatus, ToolText } from '@/components/chat/ToolLine';
+import MadePicture from '@/components/chat/MadePicture';
 import Screenshot from '@/components/Screenshot';
 import Video from '@/components/Video';
 import { logoOf } from '@/lib/appLogos';
 import { nanoDeed } from '@/lib/managing';
 import { offeredApp } from '@/lib/offers';
 import { MAKING, savedPage } from '@/lib/pages';
+import { askedQuestion } from '@/lib/questions';
 import {
     describeTool,
     lineCount,
@@ -65,9 +73,17 @@ const ICONS: Record<string, LucideIcon> = {
     read_chat: SearchIcon,
     find_tools: SearchIcon,
     stop_command: SquareTerminalIcon,
+    run_on_computer: LaptopIcon,
+    check_on_computer: LaptopIcon,
+    stop_on_computer: LaptopIcon,
     start_coding: CodeXmlIcon,
     continue_coding: CodeXmlIcon,
     stop_coding: CodeXmlIcon,
+    list_code_workplaces: CodeXmlIcon,
+    find_repositories: CodeXmlIcon,
+    add_code_workplace: CodeXmlIcon,
+    change_code_workplace: CodeXmlIcon,
+    delete_code_workplace: CodeXmlIcon,
     give_files: PaperclipIcon,
     list_files: FolderIcon,
     read_file: FileTextIcon,
@@ -93,6 +109,8 @@ const ICONS: Record<string, LucideIcon> = {
     list_logins: KeyRoundIcon,
     sign_in: KeyRoundIcon,
     request_login: KeyRoundIcon,
+    list_payment_cards: CreditCardIcon,
+    pay: CreditCardIcon,
     use_tab: GlobeIcon,
     take_screenshot: CameraIcon,
     record_screen: VideoIcon,
@@ -124,6 +142,7 @@ const ICONS: Record<string, LucideIcon> = {
     look_at_page: FileChartColumnIcon,
     list_pages: FileChartColumnIcon,
     save_picture: ImageIcon,
+    make_picture: ImageIcon,
     use_skill: BookOpenIcon,
     save_skill: BookOpenIcon,
     change_skill: BookOpenIcon,
@@ -137,6 +156,9 @@ const ICONS: Record<string, LucideIcon> = {
     change_group: UsersIcon,
     post_to_group: UsersIcon,
     offer_app: PlugIcon,
+    show_pull_request: GitPullRequestIcon,
+    ask_question: MessageCircleQuestionMarkIcon,
+    report_work: HistoryIcon,
     start_subagent: SplitIcon,
     message_subagent: SplitIcon,
     look_at_subagents: SplitIcon,
@@ -166,13 +188,18 @@ export default function ToolBlock(props: Props) {
     const page = savedPage(props.use);
     const offer = offeredApp(props.use);
     const deed = nanoDeed(props.use);
+    const question = askedQuestion(props.use);
 
     if (deed) {
         return <NanoLine deed={deed} />;
     }
 
+    if (question) {
+        return <QuestionCard asked={question} />;
+    }
+
     if (offer) {
-        return <OfferCard nanoId={props.nanoId} offer={offer} services={props.services} />;
+        return <OfferCard offer={offer} services={props.services} />;
     }
 
     return page ? (
@@ -192,8 +219,10 @@ function Call({ nanoId, use, services, asked, held, working, startingComputer, o
         return <ToolLine icon={icon} title={note} onOpen={onOpen} />;
     }
 
-    const { command, input, email, output, screenshot, picture, video, sources } = view;
-    const hasDetails = [input, email, output, screenshot, picture, video, sources].some(Boolean);
+    const { command, input, email, output, screenshot, picture, made, video, sources } = view;
+    const hasDetails = [input, email, output, screenshot, picture, made, video, sources].some(
+        Boolean,
+    );
 
     return (
         <ToolLine
@@ -204,7 +233,7 @@ function Call({ nanoId, use, services, asked, held, working, startingComputer, o
             detail={isWaiting ? view.call : undefined}
             pinned={isWaiting}
             running={working && !use.output && !isWaiting}
-            open={Boolean(screenshot ?? video)}
+            open={Boolean(screenshot ?? video ?? made)}
             onOpen={onOpen}
             status={
                 isWaiting ? (
@@ -249,6 +278,7 @@ function Details({ nanoId, view, waiting }: DetailsProps) {
         output,
         outputLanguage,
         screenshot,
+        made,
         video,
         sources,
     } = view;
@@ -276,6 +306,7 @@ function Details({ nanoId, view, waiting }: DetailsProps) {
                     className="max-h-96 rounded-lg border bg-chat-nano"
                 />
             )}
+            {made && <MadePicture nanoId={nanoId} {...made} />}
             {video !== undefined && (
                 <Video
                     src={`/nanos/${nanoId}/recordings/${video}`}

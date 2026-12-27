@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -12,19 +12,22 @@ use serde_json::{Value, json};
 use crate::actions::goals;
 use crate::actions::history;
 use crate::actions::list_changes::Fields;
+use crate::actions::payments::{Agreed, SecurityCodes};
 use crate::actions::skills::{self, Contents, read_name};
 use crate::actions::transcripts::{self, Transcript};
 use crate::actions::waiting::{self, Elsewhere, Moved};
 use crate::actions::{
-    coding_sessions, connections, delegation, keychain, list_changes, managing, nano_choices, pages, people, spaces,
-    tailnets, unread_tools, uploads, web_pages, web_search, workplaces,
+    coding_sessions, connections, delegation, edited_calls, keychain, list_changes, managing, nano_choices,
+    own_commands, pages, payments, people, questions, spaces, tailnets, unread_tools, uploads, web_pages, web_search,
+    workplaces,
 };
 use crate::ai::memory::Shown;
-use crate::ai::reviewer::{self, Action, OwnerWords};
-use crate::ai::{ChosenModel, RunFailure};
+use crate::ai::reviewer::{self, Action, Checked, OwnerWords};
+use crate::ai::{ChosenModel, Remedy, RunFailure};
 use crate::models::{
-    ApprovalMode, ApprovalRule, AskedWorkplace, ChatId, Effect, Entry, Finding, ListChange, McpTool, Memory, Nano,
-    NanoChange, Person, Review, Reviewed, RuleKind, Run, SavedLogin, SkillBefore, ToolRule, Trigger, User, YesToList,
+    ApprovalMode, ApprovalRule, AskedComputer, AskedWorkplace, ChatId, Effect, Entry, Finding, ListChange, McpTool,
+    Memory, Nano, NanoChange, Person, Review, Reviewed, RuleKind, Run, SavedLogin, SkillBefore, ToolRule, Trigger,
+    User, YesToList,
 };
 use crate::services::approvals::{
     Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, UsableLogin, Verdict, Versions, is_connected,
@@ -51,6 +54,12 @@ pub struct Gate {
     fields: Arc<Mutex<HashMap<String, Fields>>>,
     /// What such a call would do to another nano, as whoever said yes saw it.
     changes: Arc<Mutex<HashMap<String, NanoChange>>>,
+    /// The calls in which its owner changed something before they said yes.
+    edited: Arc<Mutex<HashSet<String>>>,
+    /// The computer of its owner's own that such a call was for, as whoever said yes saw it.
+    computers: Arc<Mutex<HashMap<String, AskedComputer>>>,
+    /// The payment its owner said yes to.
+    agreed: Arc<Mutex<HashMap<String, Agreed>>>,
     /// The connected tools the model was told about when the run started.
     told: Arc<OnceLock<Versions>>,
     /// Where its owner said yes to going. What a rule or the checking model let through doesn't count,
@@ -92,6 +101,9 @@ impl Gate {
             yes: Arc::default(),
             fields: Arc::default(),
             changes: Arc::default(),
+            edited: Arc::default(),
+            computers: Arc::default(),
+            agreed: Arc::default(),
             visited: Arc::default(),
             told: Arc::default(),
             run_id: None,
@@ -134,6 +146,9 @@ impl Gate {
         self.yes.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.fields.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.changes.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        self.edited.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        self.computers.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        self.agreed.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.refresh(nano).await?;
 
         Ok(())
@@ -186,6 +201,16 @@ impl Gate {
             (Verdict::Ask | Verdict::Review, _) => Err(laravel::abort_with(403, ASK_AGAIN)),
         }?;
 
+        let is_edited = self
+            .edited
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&call.tool_call_id);
+
+        if is_edited {
+            transcripts::edited(nano, &call.tool_call_id, arguments).await?;
+        }
+
         // If the server stops now, only this says that it began...
         transcripts::started(nano, &call.tool_call_id).await?;
 
@@ -226,6 +251,13 @@ impl Gate {
         }
     }
 
+    /// What the owner said yes to paying, with that call. It can be had once.
+    pub fn agreed_to(&self, call: &str) -> Option<Agreed> {
+        let mut agreed = self.agreed.lock().unwrap_or_else(PoisonError::into_inner);
+
+        agreed.remove(call)
+    }
+
     /// The fields of a list as they were on the card that a call is from. Nothing if nobody had to say yes.
     pub fn fields_shown(&self, call: &str) -> Fields {
         let mut fields = self.fields.lock().unwrap_or_else(PoisonError::into_inner);
@@ -241,7 +273,28 @@ impl Gate {
         changes.remove(call)
     }
 
-    fn said_yes(&self, call: &str, finding: &Finding, list: Option<&ListChange>, nano: Option<&NanoChange>) {
+    /// The computer that a command is for, as it was on the card or as the checking model saw it.
+    pub fn computer_shown(&self, call: &str) -> Option<AskedComputer> {
+        let mut computers = self.computers.lock().unwrap_or_else(PoisonError::into_inner);
+
+        computers.remove(call)
+    }
+
+    /// Whether its owner changed a call on the card, so it isn't what the nano wrote any more.
+    pub fn was_edited(&self, call: &str) -> bool {
+        let mut edited = self.edited.lock().unwrap_or_else(PoisonError::into_inner);
+
+        edited.remove(call)
+    }
+
+    fn said_yes(
+        &self,
+        call: &str,
+        finding: &Finding,
+        list: Option<&ListChange>,
+        nano: Option<&NanoChange>,
+        computer: Option<&AskedComputer>,
+    ) {
         let yes = match finding {
             Finding::Asked(_) => Yes::Owner,
             Finding::Passed => Yes::Model,
@@ -266,6 +319,13 @@ impl Gate {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(call.to_owned(), nano.clone());
+        }
+
+        if let Some(computer) = computer {
+            self.computers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(call.to_owned(), computer.clone());
         }
     }
 
@@ -432,6 +492,7 @@ async fn standing(nano: &Nano, person: Person, run_id: Option<u64>) -> laravel::
         Some(id) => Run::find(id).await?,
         None => None,
     };
+    let payments = payments::paid(&nano, run.as_ref()).await?;
 
     Ok(Standing {
         mode: mode(&nano, person, run.as_ref()).await?,
@@ -477,6 +538,11 @@ async fn standing(nano: &Nano, person: Person, run_id: Option<u64>) -> laravel::
             .into_iter()
             .map(|workplace| (workplace.name, workplace.asks))
             .collect(),
+        computers: match &run {
+            Some(run) => own_commands::whether_asked(&nano, run).await?,
+            None => HashMap::new(),
+        },
+        payments,
     })
 }
 
@@ -672,6 +738,10 @@ const EXPOSED: &str = "This computer isn't on, or has an older image where comma
     So nothing can be signed in with a saved login there. Open the page first. If it still doesn't work, ask your owner \
     to sign in themselves, with request_takeover.";
 
+const EXPOSED_CARD: &str = "This computer isn't on, or has an older image where commands can read what's typed in the \
+    browser. So nothing can be paid there. Open the page first. If it still doesn't work, ask your owner to pay \
+    themselves, with request_takeover.";
+
 const ASKED_TWICE: &str = "This also waits in another request. Each yes runs it once.";
 const CHANGED_MEANWHILE: &str =
     "This tool changed since you asked, so it wasn't used. Read its description again before you ask again.";
@@ -680,7 +750,7 @@ const ANOTHER_PAGE: &str = "The browser isn't on the same page as when you asked
                             wasn't done. Read the page again before you ask again.";
 
 const ANOTHER_WORKPLACE: &str =
-    "That workplace changed or is gone since you asked, so Claude Code didn't start. Ask again if it still fits.";
+    "That workplace changed or is gone since you asked, so nothing was started. Ask again if it still fits.";
 
 const ASK_AGAIN: &str = "Your owner wants to be asked about this. Try it again.";
 
@@ -710,6 +780,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
     }
 
     let pending = transcript.pending_approvals();
+    let is_alone = pending.len() == 1;
     let writers = people::writers(&transcript.every_run()).await?;
     let elsewhere = waiting::elsewhere(nano, run).await?;
     let standing = gate.refresh(nano).await?;
@@ -749,6 +820,31 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
             }
             why_not => why_not,
         };
+        let (payment, why_not) = match why_not {
+            None if verdict == Verdict::Ask && Declared::pays(&call.tool) => {
+                if keeps_browser_apart(nano).await {
+                    let page = open_page(nano, gate).await;
+
+                    match payments::ask(nano, gate.person(), &call.arguments, page.as_ref(), is_alone).await? {
+                        Ok(payment) => (Some(payment), None),
+                        Err(reason) => (None, Some(reason)),
+                    }
+                } else {
+                    (None, Some(EXPOSED_CARD.to_owned()))
+                }
+            }
+            why_not => (None, why_not),
+        };
+        let is_elsewhere = on_own_computer(&call.tool) && matches!(verdict, Verdict::Ask | Verdict::Review);
+        let computer = if is_elsewhere {
+            own_commands::shown_on_card(nano, gate.person(), &call.arguments).await?
+        } else {
+            None
+        };
+        let why_not = match why_not {
+            None if is_elsewhere => own_commands::why_not(nano, gate.person(), &call.arguments).await?,
+            why_not => why_not,
+        };
         let for_owner = other.as_ref().and_then(|change| change.for_owner.clone());
         let finding = match verdict {
             Verdict::Allow => Finding::Allowed,
@@ -776,6 +872,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
                     connected: standing.connected.get(&call.tool),
                     changed: standing.changed,
                     on_tailnet,
+                    computer: computer.as_ref(),
                 };
 
                 check(run, nano, &action, &elsewhere).await?
@@ -794,6 +891,9 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
             list,
             nano: other,
             workplace: None,
+            computer,
+            edited: BTreeMap::new(),
+            payment,
         });
     }
 
@@ -823,7 +923,13 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
     Ok(Settled::Resume(reviewed.into_iter().fold(
         Decisions::new(),
         |decisions, item| {
-            gate.said_yes(&item.call, &item.finding, item.list.as_ref(), item.nano.as_ref());
+            gate.said_yes(
+                &item.call,
+                &item.finding,
+                item.list.as_ref(),
+                item.nano.as_ref(),
+                item.computer.as_ref(),
+            );
             let decision = match item.finding {
                 Finding::Allowed | Finding::Passed => Decision::approve(),
                 Finding::Refused(reason) => Decision::reject(reason),
@@ -842,6 +948,10 @@ const PLANTED: &str = "This chat has content from outside or from someone else, 
 fn why_now(standing: &Standing, call: &PendingApproval) -> Option<String> {
     if Declared::of(&call.tool).reach == Reach::Manages && standing.outside {
         return Some(PLANTED.to_owned());
+    }
+
+    if standing.may_buy(&call.tool, &call.arguments) {
+        return Some(payments::PAID_HERE.to_owned());
     }
 
     let is_many = standing.changes_many(&call.tool, &call.arguments);
@@ -895,15 +1005,6 @@ fn needs_owner(item: &Reviewed) -> bool {
 }
 
 async fn check(run: &Run, nano: &Nano, action: &Action<'_>, elsewhere: &[Elsewhere]) -> laravel::Result<Finding> {
-    let model = match ChosenModel::for_approvals(nano, run).await {
-        Ok(model) => model,
-        Err(error) => {
-            let reason = RunFailure::reason(&error).to_owned();
-            laravel::report(error);
-
-            return Ok(Finding::Asked(Some(reason)));
-        }
-    };
     let words = OwnerWords {
         described_by_others: !nano.is_in_words_of(run.into()),
         unanswered: elsewhere
@@ -913,10 +1014,51 @@ async fn check(run: &Run, nano: &Nano, action: &Action<'_>, elsewhere: &[Elsewhe
         ..owner_words(run).await?
     };
 
-    Ok(match reviewer::review(&model, nano, &words, action).await {
-        Some(reason) => Finding::Asked(Some(reason)),
-        None => Finding::Passed,
+    let (model, checked) = match ChosenModel::for_approvals(nano, run).await {
+        Ok(model) => {
+            let checked = reviewer::review(&model, nano, &words, action).await;
+
+            (Some(model), checked)
+        }
+        Err(error) => {
+            let reason = RunFailure::reason(&error).to_owned();
+            let remedy = RunFailure::remedy(&error);
+            laravel::report(error);
+
+            match remedy {
+                Remedy::Nothing => (None, Checked::Asked(reason)),
+                _ => (None, Checked::Silent(reason)),
+            }
+        }
+    };
+
+    // Otherwise a nano that goes on with the backup would ask about everything...
+    let checked = match checked {
+        Checked::Silent(reason) => match backup(run, nano, model.as_ref()).await {
+            Some(backup) => match reviewer::review(&backup, nano, &words, action).await {
+                Checked::Silent(_) => Checked::Asked(reason),
+                checked => checked,
+            },
+            None => Checked::Asked(reason),
+        },
+        checked => checked,
+    };
+
+    Ok(match checked {
+        Checked::Passed => Finding::Passed,
+        Checked::Asked(reason) | Checked::Silent(reason) => Finding::Asked(Some(reason)),
     })
+}
+
+/// The backup of whoever the run is for, if it's another one than what didn't answer.
+async fn backup(run: &Run, nano: &Nano, silent: Option<&ChosenModel>) -> Option<ChosenModel> {
+    match ChosenModel::backup_for(nano, run).await {
+        Ok(backup) => backup.filter(|backup| silent.is_none_or(|silent| !backup.is_same(silent))),
+        Err(error) => {
+            laravel::report(error);
+            None
+        }
+    }
 }
 
 /// What the owner wrote for this run, what they wrote since as far as the nano read it, and a little
@@ -942,15 +1084,27 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
         .await?;
     let since = Timestamp::from(laravel::now() - EARLIER_FOR);
     let origin = origin(run).await?;
+    // An option they clicked is nothing they wrote, so what counts is what they wanted when they were asked...
+    let asked_by = questions::askers(&origin).await?;
+    let mut sources = origin.clone();
+
+    for asker in &asked_by {
+        for source in self::origin(asker).await? {
+            if !sources.iter().any(|known| known.id == source.id) {
+                sources.push(source);
+            }
+        }
+    }
+
     // Nobody looked at a marked one, so that's no reason to do anything...
     let is_vouched_for = |run: &&Run| run.written_by_nano && !run.written_after_outside;
     let mut words = OwnerWords {
-        noted: origin
+        noted: sources
             .iter()
             .find(|run| run.trigger == Trigger::Routine)
             .filter(is_vouched_for)
             .map(|run| run.prompt.clone()),
-        webhook: origin.iter().find_map(|run| run.webhook_body.clone()),
+        webhook: sources.iter().find_map(|run| run.webhook_body.clone()),
         requested: delegation::vouched_request(run).await?,
         ..OwnerWords::default()
     };
@@ -959,7 +1113,7 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
     // What the owner wrote for a routine is what they ask of its run, and what they wrote to one nano
     // is what they ask of those it asks. A routine they took over from someone else says what that
     // person wanted, until they've checked it...
-    for source in &origin {
+    for source in &sources {
         let is_theirs = !source.written_by_nano && !source.written_after_outside;
         let is_asked = source.is_owners_words() || source.trigger == Trigger::Routine && is_theirs;
 
@@ -974,17 +1128,26 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
     }
 
     // The nano went on by itself with something they asked for, maybe long ago...
-    if let Some(goal) = goals::words_behind(run).await? {
-        words.now.push(goal);
+    for run in [run].into_iter().chain(&asked_by) {
+        if let Some(goal) = goals::words_behind(run).await?
+            && !words.now.contains(&goal)
+        {
+            words.now.push(goal);
+        }
     }
 
     // What they added while that work went on, such as what to leave alone...
     let joined = Run::query()
-        .filter(Run::joined.is_in(origin.iter().map(|run| run.id)))
+        .filter(Run::joined.is_in(sources.iter().map(|run| run.id)))
         .order_by(Run::id.asc())
         .get()
         .await?;
     started.extend(joined.iter().map(|run| run.id));
+    // It may have waited while they wrote more. A routine keeps to its own task, and so does what another nano asked for...
+    let hears_more = run.exchange_id.is_none() && origin.iter().all(|source| source.trigger.is_owner());
+    let later = recent.iter().filter(|other| hears_more && other.id > run.id);
+    let clicked: Vec<Run> = sources.iter().chain(&joined).chain(later).cloned().collect();
+    words.picked = questions::picked_in(&clicked).await?;
     words
         .now
         .extend(joined.into_iter().filter(Run::is_owners_words).map(|run| run.prompt));
@@ -999,14 +1162,13 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
         .filter(|other| other.is_owners_words() && !started.contains(&other.id));
     let (mut later, earlier): (Vec<_>, Vec<_>) = others.partition(|other| other.id > run.id);
 
-    // It may have waited while they wrote more. A routine keeps to its own task...
-    if origin.iter().all(|source| source.trigger.is_owner()) {
+    if hears_more {
         later.reverse();
         words.now.extend(later.into_iter().map(|run| run.prompt));
     }
 
     let earlier = earlier.into_iter().filter(|other| other.created_at >= since);
-    let most = if run.trigger == Trigger::Learning {
+    let most = if run.trigger.looks_back() {
         LOOKED_BACK_AT
     } else {
         EARLIER_MESSAGES
@@ -1134,6 +1296,8 @@ pub async fn resolve(
     };
 
     let workplaces = workplaces_of(nano, gate.person(), pending).await?;
+    let computers = computers_of(nano, gate.person(), pending).await?;
+    let payment = agreed_payment(nano, approved, reviewed, pending, gate).await?;
 
     Ok(pending.iter().fold(Decisions::new(), |decisions, call| {
         let decision = match answer(&standing, approved, reviewed, call, offers(&call.tool)) {
@@ -1152,7 +1316,24 @@ pub async fn resolve(
             {
                 Decision::reject(ANOTHER_WORKPLACE)
             }
+            Decision::Approve
+                if on_own_computer(&call.tool) && {
+                    let item = reviewed.and_then(|reviewed| reviewed.iter().find(|item| item.call == call.id));
+
+                    !is_same_computer(&computers, item, call)
+                } =>
+            {
+                Decision::reject(own_commands::ANOTHER_COMPUTER)
+            }
+            Decision::Approve if Declared::pays(&call.tool) && payment.is_err() => {
+                Decision::reject(payment.as_ref().err().copied().unwrap_or(payments::CHANGED))
+            }
             Decision::Approve => {
+                if let Ok(Some(agreed)) = &payment {
+                    let mut waiting = gate.agreed.lock().unwrap_or_else(PoisonError::into_inner);
+                    waiting.insert(call.id.clone(), agreed.clone());
+                }
+
                 let item = reviewed.and_then(|reviewed| reviewed.iter().find(|item| item.call == call.id));
                 let finding = found(reviewed, call).unwrap_or(Finding::Allowed);
                 gate.said_yes(
@@ -1160,8 +1341,19 @@ pub async fn resolve(
                     &finding,
                     item.and_then(|item| item.list.as_ref()),
                     item.and_then(|item| item.nano.as_ref()),
+                    item.and_then(|item| item.computer.as_ref()),
                 );
-                Decision::approve()
+
+                match item.and_then(edited_calls::arguments) {
+                    Some(arguments) => {
+                        gate.edited
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .insert(call.id.clone());
+                        Decision::edit(arguments)
+                    }
+                    None => Decision::approve(),
+                }
             }
             decision => decision,
         };
@@ -1170,11 +1362,46 @@ pub async fn resolve(
     }))
 }
 
+/// What may be paid now that the owner answered, or why it can't be. The security code they entered is gone
+/// after this, whatever they said.
+async fn agreed_payment(
+    nano: &Nano,
+    approved: bool,
+    reviewed: Option<&[Reviewed]>,
+    pending: &[PendingApproval],
+    gate: &Gate,
+) -> laravel::Result<Result<Option<Agreed>, &'static str>> {
+    let Some(call) = pending.iter().find(|call| Declared::pays(&call.tool)) else {
+        return Ok(Ok(None));
+    };
+    let security_code = match gate.run_id {
+        Some(run_id) => laravel::resolve::<SecurityCodes>().await?.take(run_id),
+        None => None,
+    };
+    let asked = reviewed
+        .and_then(|reviewed| reviewed.iter().find(|item| item.call == call.id))
+        .and_then(|item| item.payment.clone());
+    let Some(payment) = asked.filter(|_| approved && pending.len() == 1) else {
+        return Ok(Err(payments::CHANGED));
+    };
+    let page = open_page(nano, gate).await;
+
+    if !payments::is_still(&payment, nano, gate.person(), &call.arguments, page.as_ref()).await? {
+        return Ok(Err(payments::CHANGED));
+    }
+
+    if payments::wants_code(&call.arguments) && security_code.is_none() {
+        return Ok(Err(payments::NO_CODE));
+    }
+
+    Ok(Ok(Some(Agreed { payment, security_code })))
+}
+
 fn codes(tool: &str) -> bool {
     matches!(Declared::of(tool).reach, Reach::Codes(_))
 }
 
-/// Where each call would have Claude Code work now, by the call.
+/// Where each call would have a coding agent work now, by the call.
 async fn workplaces_of(
     nano: &Nano,
     person: Person,
@@ -1191,9 +1418,37 @@ async fn workplaces_of(
     Ok(workplaces)
 }
 
-/// Whether a card still says where Claude Code would work.
+/// Whether a card still says where a coding agent would work.
 fn is_same_workplace(now: &HashMap<String, AskedWorkplace>, shown: Option<&Reviewed>, call: &PendingApproval) -> bool {
     let shown = shown.and_then(|shown| shown.workplace.as_ref());
+
+    shown.is_some_and(|shown| now.get(&call.id) == Some(shown))
+}
+
+fn on_own_computer(tool: &str) -> bool {
+    matches!(Declared::of(tool).reach, Reach::OnOwnComputer(_))
+}
+
+/// The computer of its owner's own that each call is for now, by the call.
+async fn computers_of(
+    nano: &Nano,
+    person: Person,
+    pending: &[PendingApproval],
+) -> laravel::Result<HashMap<String, AskedComputer>> {
+    let mut computers = HashMap::new();
+
+    for call in pending.iter().filter(|call| on_own_computer(&call.tool)) {
+        if let Some(computer) = own_commands::shown_on_card(nano, person, &call.arguments).await? {
+            computers.insert(call.id.clone(), computer);
+        }
+    }
+
+    Ok(computers)
+}
+
+/// Whether the computer a card named is still the one with that name.
+fn is_same_computer(now: &HashMap<String, AskedComputer>, shown: Option<&Reviewed>, call: &PendingApproval) -> bool {
+    let shown = shown.and_then(|shown| shown.computer.as_ref());
 
     shown.is_some_and(|shown| now.get(&call.id) == Some(shown))
 }
@@ -1284,6 +1539,8 @@ pub struct Question {
     pub id: String,
     pub tool: String,
     pub arguments: Value,
+    /// Which of those its owner may change before they say yes.
+    pub editable: &'static [&'static str],
     /// What it asks of an API, as in `DELETE /pets/7`.
     pub request: Option<String>,
     /// Why this one needs them, if there's more to say than that.
@@ -1300,8 +1557,15 @@ pub struct Question {
     pub nano: Option<NanoChange>,
     /// The login it signs in with. When it asks for one, only its site.
     pub login: Option<AskedLogin>,
-    /// Where it has Claude Code work.
+    /// Where it has a coding agent work.
     pub workplace: Option<AskedWorkplace>,
+    /// The computer of its owner's own that it would run a command on.
+    pub computer: Option<AskedComputer>,
+    /// What it would pay.
+    pub payment: Option<payments::Asked>,
+    /// Whether nothing lets this go without asking, for a reason that isn't about the tool.
+    #[serde(skip)]
+    pub always_asks: bool,
     /// The ones its owner has for a site it wants a login for, and that it may not use yet.
     pub other_logins: Vec<OtherLogin>,
     /// Whether it can't run any more, even with a yes, because its server's tool changed or went away.
@@ -1399,12 +1663,29 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
         })
     };
     let workplaces = workplaces_of(nano, run.into(), &pending).await?;
+    let computers = computers_of(nano, run.into(), &pending).await?;
     let changed = |call: &PendingApproval| {
         let changes = matches!(call.tool.as_str(), "change_page" | "change_artifact");
 
         call.arguments["id"].as_u64().filter(|_| changes)
     };
     let artifacts = pages::titles(nano, pending.iter().filter_map(changed).collect()).await?;
+    let mut payment = None;
+
+    for call in pending.iter().filter(|call| Declared::pays(&call.tool)) {
+        let asked = run.review.as_ref().and_then(|reviewed| {
+            reviewed
+                .iter()
+                .find(|item| item.call == call.id && needs_owner(item))?
+                .payment
+                .as_ref()
+        });
+
+        if let Some(asked) = asked {
+            payment = Some(payments::on_card(asked, nano, run.into(), &call.arguments).await?);
+        }
+    }
+
     let questions = pending
         .into_iter()
         .filter_map(|call| {
@@ -1440,17 +1721,24 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
 
             let login = login_of(&call);
             let workplace = item.and_then(|item| item.workplace.clone());
+            let payment = payment.clone().filter(|_| Declared::pays(&call.tool));
+            let always_asks = reason.as_deref() == Some(payments::PAID_HERE);
 
             Some(Question {
                 outdated: is_connected(&call.tool) && now.is_none()
                     || call.tool == "sign_in" && login.is_none()
-                    || codes(&call.tool) && !is_same_workplace(&workplaces, item, &call),
+                    || Declared::pays(&call.tool) && payment.as_ref().is_none_or(|payment| payment.is_outdated)
+                    || codes(&call.tool) && !is_same_workplace(&workplaces, item, &call)
+                    || on_own_computer(&call.tool) && !is_same_computer(&computers, item, &call),
                 other_logins: match &login {
                     Some(login) if call.tool == "request_login" => others_at(&login.site),
                     _ => Vec::new(),
                 },
                 login,
                 workplace,
+                computer: item.and_then(|item| item.computer.clone()),
+                payment,
+                always_asks,
                 lent: lent.is_some(),
                 request: now.as_ref().and_then(|tool| tool.request(&call.arguments)),
                 reason: match (reason, sent_on) {
@@ -1463,6 +1751,7 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
                 artifact: changed(&call).and_then(|id| artifacts.get(&id).cloned()),
                 list: item.and_then(|item| item.list.clone()),
                 nano: item.and_then(|item| item.nano.clone()),
+                editable: item.map_or(&[], |item| Declared::editable(&item.tool)),
                 id: call.id,
                 tool: call.tool,
                 arguments: call.arguments,
@@ -1531,6 +1820,10 @@ pub fn offer(questions: &[Question]) -> Option<Offer> {
 }
 
 fn lasting_yes(question: &Question) -> Option<Offer> {
+    if question.always_asks {
+        return None;
+    }
+
     if let Some(tool) = &question.connected {
         // Its owner should read what it does now before they let it go for good...
         return (tool.review == Review::Seen).then(|| Offer::Connected {
@@ -1702,6 +1995,9 @@ mod tests {
             list: None,
             nano: None,
             workplace: None,
+            computer: None,
+            edited: BTreeMap::new(),
+            payment: None,
         }];
 
         for (mode, approves) in [
@@ -1722,6 +2018,8 @@ mod tests {
                 offline: false,
                 logins: HashMap::new(),
                 workplaces: HashMap::new(),
+                computers: HashMap::new(),
+                payments: crate::services::approvals::Payments::default(),
             };
             let decision = answer(&standing, true, Some(&reviewed), &call, true);
 

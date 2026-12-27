@@ -9,6 +9,7 @@ use crate::actions::delegation::Errand;
 use crate::actions::waiting::Step;
 use crate::actions::{groups, list_changes};
 use crate::models::{Group, Nano, NanoChange, PartName, Review, Run};
+use crate::services::approvals::Declared;
 use crate::services::hidden::reveal;
 
 /// A piece of what a run asks, for a channel to draw its own way. Hidden characters are spelled out.
@@ -54,6 +55,11 @@ pub fn is_takeover(question: &Question) -> bool {
 /// Whether its owner has to enter a login. That's only possible in the app, and never in a chat.
 pub fn wants_login(question: &Question) -> bool {
     question.tool == "request_login"
+}
+
+/// Whether it wants to pay. Only the app's own card can say yes to that, with all there is to see on it.
+pub fn wants_to_pay(question: &Question) -> bool {
+    Declared::pays(&question.tool)
 }
 
 /// Who a run works for and in which group, when that isn't plainly its owner in the nano's own chat.
@@ -105,6 +111,12 @@ pub async fn describe(run: &Run, nano: &Nano, asked: &[Question]) -> laravel::Re
             parts.push(Part::Block(reveal(&format!("{}{username}", login.site))));
         }
 
+        if let Some(payment) = &question.payment {
+            parts.push(words("\n"));
+            parts.push(Part::Block(reveal(&payment.site)));
+            parts.push(words("\nThe app shows what it wants to pay, and what the page says."));
+        }
+
         if let Some(place) = &question.workplace {
             let session = place.session.iter().map(|name| format!(": {name}")).collect::<String>();
             let branch = place
@@ -113,7 +125,19 @@ pub async fn describe(run: &Run, nano: &Nano, asked: &[Question]) -> laravel::Re
                 .map(|branch| format!(", from {branch}"))
                 .unwrap_or_default();
             parts.push(words("\n"));
-            parts.push(Part::Block(reveal(&format!("{}{session}{branch}", place.repository))));
+            parts.push(Part::Block(reveal(&format!(
+                "{}, in {}{session}{branch}",
+                place.agent.name(),
+                place.repository
+            ))));
+        }
+
+        if let Some(computer) = &question.computer {
+            parts.push(words("\n"));
+            parts.push(Part::Block(reveal(&format!(
+                "{}, as {}",
+                computer.name, computer.runs_as
+            ))));
         }
 
         if let Some(entry) = &question.entry {
@@ -146,7 +170,7 @@ pub async fn describe(run: &Run, nano: &Nano, asked: &[Question]) -> laravel::Re
                 String::new()
             } else if let Some(email) = &email {
                 head(email)
-            } else if wants_login(question) {
+            } else if wants_login(question) || wants_to_pay(question) {
                 String::new()
             } else if change.is_empty() {
                 readable(&question.arguments)
@@ -270,6 +294,7 @@ pub fn name(question: &Question) -> String {
         "edit_file" => "Edit a file",
         "search_files" => "Search files",
         "web_search" => "Search the web",
+        "make_picture" => "Make a picture, which can cost money",
         "open_page" => "Open a web page",
         "fetch_page" => "Read a web page",
         "click" => "Click on a web page",
@@ -281,9 +306,22 @@ pub fn name(question: &Question) -> String {
         "upload_file" => "Upload files to a web page",
         "list_logins" => "Look at your saved logins",
         "sign_in" => "Sign in with a login you saved",
-        "start_coding" => "Have Claude Code do this",
-        "continue_coding" => "Have Claude Code go on",
-        "stop_coding" => "Stop Claude Code",
+        "start_coding" => "Have a coding agent do this",
+        "continue_coding" => "Have a coding agent go on",
+        "stop_coding" => "Stop a coding agent",
+        "run_on_computer" => "Run a command on your computer",
+        "check_on_computer" => "Look at a command on your computer",
+        "stop_on_computer" => "End a command on your computer",
+        "list_code_workplaces" => "Look at your code workplaces",
+        "find_repositories" => "Look up your repositories on GitHub",
+        // What it's like if the inputs say nothing else...
+        "add_code_workplace" => {
+            "Add a code workplace, for all your nanos and asking you before each task unless it says otherwise"
+        }
+        "change_code_workplace" => "Change a code workplace",
+        "delete_code_workplace" => "Delete a code workplace",
+        "list_payment_cards" => "Look at your payment cards",
+        "pay" => "Pay with a card you keep here",
         "request_login" => "Wants a login from you, for its browser",
         "press_keys" => "Type or press keys on a web page",
         "use_desktop" => "Use its desktop",
@@ -322,6 +360,9 @@ pub fn name(question: &Question) -> String {
         "place_call" => "Call someone on the phone",
         "give_files" => "Give files to others",
         "offer_app" => "Offer to connect an app",
+        "show_pull_request" => "Show a pull request",
+        "ask_question" => "Ask you something",
+        "report_work" => "Report what it worked on",
         "use_skill" => "Load a skill",
         "save_skill" if question.arguments["shared"] == true => "Save a skill for all your nanos",
         "save_skill" => "Save a skill for itself",

@@ -80,6 +80,28 @@ export default function ImportSource({ source, prompts, onRead }: Props) {
                     </Step>
                 </>
             )}
+            {source === 'nanocrew' && (
+                <>
+                    <Step title="1. Get the file">
+                        <Note>
+                            Whoever has the nano opens its profile and picks Save as a file from the
+                            menu there. The file ends in .nano.json.
+                        </Note>
+                    </Step>
+                    <Step title="2. Choose it">
+                        <Note>{NOTHING_YET}</Note>
+                        <Pick
+                            accept=".json"
+                            label="A nano’s file"
+                            processing={form.processing}
+                            onPick={read}
+                        >
+                            <FileUpIcon />
+                            {form.processing ? 'Reading' : 'Choose the file'}
+                        </Pick>
+                    </Step>
+                </>
+            )}
             {(source === 'openclaw' || source === 'hermes') && (
                 <Homes key={source} source={source} {...ways} />
             )}

@@ -21,9 +21,9 @@ use app::actions::{chats, groups, imports, invites, members, memories, pages, ru
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, ApprovalRule, CallSetting, Device, Effect, IncomingMail, MailAccount, MailCode, Mailbox, McpServer,
-    McpTool, ModelConnection, Nano, NanoChoice, NanoPicture, Pause, Provider, PushSubscription, QueuedMessage, Routine,
-    RuleKind, Run, RunStatus, SavedLogin, SignIn, Skill, Space, SpaceMember, TelegramAccount, TelegramBot,
-    TelegramCode, ToolRule, Trigger, User, WaitingMail,
+    McpTool, ModelConnection, Nano, NanoChoice, NanoPicture, OwnComputer, OwnComputerCode, Pause, PaymentCard,
+    Provider, PushSubscription, QueuedMessage, Routine, RuleKind, Run, RunStatus, SavedLogin, SignIn, Skill, Space,
+    SpaceMember, TelegramAccount, TelegramBot, TelegramCode, ToolRule, Trigger, User, WaitingMail,
 };
 use app::services::imports::{File, Source};
 use app::services::mail::room::Mailroom;
@@ -181,6 +181,17 @@ async fn nothing_that_lets_something_in_is_saved_for_someone_who_is_logged_out_m
         let mut server = McpServer::factory().for_(McpServer::user, &user).create().await?;
         update!(server { all_nanos: false }).await?;
         let tool = McpTool::factory().for_(McpTool::mcp_server, &server).create().await?;
+        let computer = create!(OwnComputer {
+            user_id: user.id,
+            name: "Studio",
+            public_key: "key",
+            system: "Linux",
+            runs_as: "ada",
+            version: "0.1.0",
+            asks: true,
+            all_nanos: false,
+        })
+        .await?;
         let rule = create!(ApprovalRule {
             user_id: user.id,
             kind: RuleKind::Site,
@@ -208,6 +219,12 @@ async fn nothing_that_lets_something_in_is_saved_for_someone_who_is_logged_out_m
                 json!({ "effect": "allow" }),
             ),
             ("PUT", "/settings/approvals".to_owned(), json!({ "mode": "never" })),
+            ("POST", "/settings/my-computers/codes".to_owned(), Value::Null),
+            (
+                "PUT",
+                format!("/settings/my-computers/{}", computer.id),
+                json!({ "name": "Studio", "all_nanos": true, "nano_ids": [], "asks": false }),
+            ),
             ("PUT", "/settings/spending-limit".to_owned(), json!({ "limit": 500.0 })),
             (
                 "PATCH",
@@ -284,6 +301,8 @@ async fn nothing_that_lets_something_in_is_saved_for_someone_who_is_logged_out_m
         assert!(!McpServer::find_or_fail(server.id).await?.all_nanos);
         assert_eq!(PushSubscription::query().count().await?, 0);
         assert_eq!(TelegramCode::query().count().await?, 0);
+        assert_eq!(OwnComputerCode::query().count().await?, 0);
+        assert!(OwnComputer::find_or_fail(computer.id).await?.asks);
 
         someone_here(app, &user, &all).await
     })
@@ -637,6 +656,16 @@ async fn nothing_that_lasts_is_saved_for_someone_who_is_logged_out_meanwhile() -
         })
         .await?;
 
+        let payment_card = create!(PaymentCard {
+            user_id: user.id,
+            name: "Shopping",
+            brand: "Visa",
+            last_four: "4242",
+            encrypted_details: encrypt_string(r#"{"number":"4242424242424242","month":4,"year":2099,"holder":"Ada"}"#)?,
+            all_nanos: false,
+        })
+        .await?;
+
         let all = [
             (
                 "POST",
@@ -729,11 +758,30 @@ async fn nothing_that_lasts_is_saved_for_someone_who_is_logged_out_meanwhile() -
                     "asks": false,
                 }),
             ),
+            (
+                "POST",
+                "/settings/payment-cards".to_owned(),
+                json!({
+                    "name": "Card",
+                    "number": "4242 4242 4242 4242",
+                    "expiry": "04/99",
+                    "holder": "Ada",
+                    "all_nanos": true,
+                    "nano_ids": [],
+                }),
+            ),
+            (
+                "PUT",
+                format!("/settings/payment-cards/{}", payment_card.id),
+                json!({ "name": "Shopping", "all_nanos": true, "nano_ids": [] }),
+            ),
         ];
 
         nobody_logged_out(app, &user, &all).await?;
         assert_eq!(SavedLogin::query().count().await?, 1);
         assert!(SavedLogin::find_or_fail(saved_login.id).await?.asks);
+        assert_eq!(PaymentCard::query().count().await?, 1);
+        assert!(!PaymentCard::find_or_fail(payment_card.id).await?.all_nanos);
 
         someone_here(app, &user, &all).await
     })
@@ -936,6 +984,11 @@ async fn no_key_or_link_is_made_for_someone_who_is_logged_out_meanwhile() -> lar
                 "PUT",
                 "/settings/voice/live".to_owned(),
                 json!({ "connection_id": talks.id, "model": "x-ai/grok-voice" }),
+            ),
+            (
+                "PUT",
+                "/settings/picture-model".to_owned(),
+                json!({ "connection_id": talks.id, "model": "maker/painter" }),
             ),
             ("PATCH", "/settings/voice".to_owned(), json!({ "speaks": "model" })),
             ("PATCH", "/settings/voice".to_owned(), json!({ "speaker_voice": "leo" })),

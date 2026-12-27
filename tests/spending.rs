@@ -419,10 +419,11 @@ async fn pausing_calls_off_what_nanos_asked_each_other(app: Application) -> lara
         .script([
             Reply::call("ask_nano", json!({ "id": second.id, "request": "Look around." })),
             Reply::text("I asked."),
-            Reply::call("run_command", json!({ "command": "sleep 99" })),
         ])
+        .script([Reply::call("run_command", json!({ "command": "sleep 99" }))])
         .prevent_stray_prompts();
     say(&app, &user, &nano, "Ask the other one").await?;
+    at_work(&second).await?;
 
     app.post("/settings/pause").acting_as(&user).await.assert_redirect();
     settle(&second).await?;

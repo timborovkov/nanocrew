@@ -12,7 +12,9 @@ use crate::actions::subagents::{self, Shown};
 use crate::actions::transcripts::{Draft, Entry, ToolUse, Transcript};
 use crate::actions::uploads::{self, Sent};
 use crate::actions::waiting::Step;
-use crate::actions::{awaited_commands, coding_sessions, goals, meetings, phone_calls, runs};
+use crate::actions::{
+    awaited_commands, coding_sessions, goals, meetings, own_commands, phone_calls, pull_requests, questions, runs,
+};
 use crate::models::{ChatId, Nano, Person, Run, RunStatus, Trigger, User};
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
@@ -28,6 +30,8 @@ pub struct Chat {
     teamwork: Teamwork,
     /// The ones it started here, and all that are at work for this chat.
     subagents: Vec<Shown>,
+    /// The pull requests that have their card here, for whoever they're for.
+    pulls: Vec<pull_requests::Shown>,
     /// What the nano writes when it has nothing to say.
     pass: &'static str,
     /// Messages the nano hasn't read yet.
@@ -71,6 +75,8 @@ struct Queued {
     writer: Option<String>,
     key: String,
     text: String,
+    /// The option of the nano's question they clicked to send it.
+    picked: Option<String>,
     files: Vec<Sent>,
     replies: Vec<Quote>,
 }
@@ -99,6 +105,7 @@ impl From<Run> for Work {
 pub struct Earlier {
     entries: Vec<Entry>,
     runs: HashMap<u64, Work>,
+    pulls: Vec<pull_requests::Shown>,
     /// The key of the entry it comes before.
     before: Option<String>,
     /// Whether there are messages between this part and what's around it that aren't here.
@@ -162,6 +169,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
                     | Trigger::Command
                     | Trigger::Inbox
                     | Trigger::Learning
+                    | Trigger::WorkReport
             )
         })
         .filter(|run| !run.prompt_saved && !read.contains(&run.id))
@@ -186,20 +194,25 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
     let (error, note) = how_it_went(latest, other_latest);
     let mut commands = awaited_commands::shown(nano, viewer).await?;
     commands.extend(coding_sessions::shown(nano, viewer).await?);
+    commands.extend(own_commands::shown(nano, viewer).await?);
+
+    let mut entries = transcript.entries(
+        viewer,
+        &writers,
+        &files,
+        &quotes,
+        &prompts,
+        &transcript.hidden(nano).await?,
+    );
+    questions::fill(&mut entries, viewer).await?;
 
     Ok(Chat {
-        entries: transcript.entries(
-            viewer,
-            &writers,
-            &files,
-            &quotes,
-            &prompts,
-            &transcript.hidden(nano).await?,
-        ),
+        entries,
         runs,
         cards,
         teamwork: Teamwork::load(&[nano], None, transcript.exchange_ids(), viewer).await?,
         subagents: subagents::shown(transcript.subagent_calls(), vec![nano.id], None, viewer).await?,
+        pulls: pull_requests::shown(viewer, transcript.every_run()).await?,
         pass: crate::actions::groups::PASS,
         working,
         starting_computer: sandbox.starting(&nano.sandbox).is_some(),
@@ -211,6 +224,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
                 key: replies::key_of_run(run.id),
                 replies: quotes.remove(&run.id).unwrap_or_default(),
                 text: run.prompt,
+                picked: run.picked,
                 files: files.remove(&run.id).unwrap_or_default(),
             })
             .collect(),
@@ -266,11 +280,15 @@ pub async fn around(nano: &Nano, viewer: impl Into<Person>, key: &str) -> larave
     let (runs, quotes, prompts) = runs_of(nano, viewer, &part.transcript, &[]).await?;
     let writers = people::writers(&part.transcript.every_run()).await?;
 
+    let mut entries = part
+        .transcript
+        .entries(viewer, &writers, &files, &quotes, &prompts, &[]);
+    questions::fill(&mut entries, viewer).await?;
+
     Ok(Some(Earlier {
-        entries: part
-            .transcript
-            .entries(viewer, &writers, &files, &quotes, &prompts, &[]),
+        entries,
         runs,
+        pulls: pull_requests::shown(viewer, part.transcript.every_run()).await?,
         before: part.before,
         gap_before: part.gap_before,
         gap_after: part.gap_after,

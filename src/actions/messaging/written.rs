@@ -1,6 +1,7 @@
 use super::answers::Answer;
 use super::{approval_address, connect_address, page_address};
 use crate::actions::pages::in_one_line;
+use crate::actions::questions::in_words;
 use crate::models::{Nano, Run, User};
 use crate::services::hidden::reveal;
 
@@ -20,7 +21,7 @@ pub async fn ask_in_app(run: &Run, nano: &Nano) -> laravel::Result<String> {
 }
 
 /// An answer in Markdown, with a link to whatever can't be shown outside the app.
-pub fn answer(answer: &Answer, nano: &Nano, chat: &str, max_chars: usize) -> String {
+pub fn answer(answer: &Answer, chat: &str, max_chars: usize) -> String {
     let mut parts: Vec<String> = answer.said.iter().map(|said| said.content.trim().to_owned()).collect();
     let said = parts.join("\n\n");
 
@@ -53,7 +54,21 @@ pub fn answer(answer: &Answer, nano: &Nano, chat: &str, max_chars: usize) -> Str
             .made
             .apps
             .iter()
-            .map(|app| format!("Connect {}:\n{}", app.name(), link(&connect_address(*app, nano)))),
+            .map(|app| format!("Connect {}:\n{}", app.name(), link(&connect_address(*app)))),
+    );
+    parts.extend(
+        answer
+            .made
+            .pulls
+            .iter()
+            .map(|pull| format!("{}:\n{}", escaped(&pull.name()), link(&pull.address))),
+    );
+    parts.extend(
+        answer
+            .made
+            .questions
+            .iter()
+            .map(|question| escaped(&in_words(question))),
     );
     parts.extend(answer.error.as_deref().map(escaped));
 

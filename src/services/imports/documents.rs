@@ -29,7 +29,7 @@ const INNER_ZIP: &str = "It’s a .zip in the .zip. Choose it by itself.";
 const OWN_FOLDER: &str = "It’s in a bot’s own folder, and those files stay where they are.";
 /// What says nothing about why there are no bots.
 pub const NOT_FOR_US: [&str; 3] = [NOTHING, OTHER_KIND, OWN_FOLDER];
-const NO_ROOM: &str = "There’s too much in this import. Import it in parts.";
+pub const NO_ROOM: &str = "There’s too much in this import. Import it in parts.";
 
 /// Every export found, and the files that hold none.
 #[derive(Default)]

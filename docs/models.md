@@ -20,11 +20,48 @@ If a provider is busy or can't be reached, or a model breaks off or says nothing
 
 You can also pick a backup model in Settings, under Models. When yours still doesn't answer, has no credit left or turns the key down, your nanos finish what they're doing with the backup. The next task starts with your usual model again. There's no backup until you pick one, because its provider reads the work too and may cost you money.
 
+## Pictures
+
+Your nanos can make pictures, such as illustrations, logos and made-up photos, and change ones you send them. They can't until you pick a model for it in Settings, under Models, because every picture costs you money. It has to come from a provider you've connected:
+
+| Provider              | Models                                                                                                                       |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| OpenRouter            | Any on its list, except free and batch ones. Only companies that don't train on what you send are asked.                     |
+| OpenAI, Google Gemini | The ones on the list. Nanocrew knows what those cost, and your [spending limit](costs.md#set-a-limit) couldn't count others. |
+| xAI                   | The ones on the list, or type another.                                                                                       |
+| Your own server       | Any that works like OpenAI's for pictures. What it costs isn't counted.                                                      |
+
+Anthropic and a ChatGPT plan can't make pictures here.
+
+- **What it costs.** Mostly a few cents, sometimes more than ten, depending on the model. It counts towards your spending limit, and the nano hears what each one cost.
+- **At most 10 for each request**, over all the nanos that work on it.
+- **Never twice.** One that fails isn't tried again by itself, because the provider may have charged for it. Your nano tells you, and you decide.
+- **Where it goes.** The provider gets the description your nano writes, and the picture if you want one changed, without what a photo says about where it was taken. The new one is saved in the nano's files, in `pictures`, and the old one stays.
+- **When it asks.** On Ask, before every picture. On Auto, the model that checks decides, or you do.
+
+If you remove the connection, your nanos stop making pictures until you pick another model. None is ever used in its place.
+
 ## The model that checks actions
 
 On Auto, a model checks what a nano wants to do before it does it. That's the same model the nano uses, so there's nothing to set up. It costs a little for each check.
 
 You can pick another one in Settings, under Approvals. Its provider then reads what it checks. If you remove it later, each nano's own model does the checks again.
+
+When the one that checks doesn't answer, your [backup model](#when-a-model-doesnt-answer) does it. Without one, you're asked.
+
+## Models for certain tasks
+
+Some models are better at code, others at texts, and a second one often sees what the first one missed. In Settings, under Models, you can pick one for each of these. It then does that work for all your nanos, also for those with a model of their own:
+
+- **Coding.** Nanos have it write and change code that takes more than a few lines, also for artifacts. [Coding agents](coding.md) such as Claude Code aren't part of this, and use their own models.
+- **Writing.** Nanos have it write what others will read, such as an article, a newsletter or an important mail. They tell it who it's for, the tone and the facts. The more a nano knows of how you like your texts, the better this gets, so show it a few that you wrote.
+- **Review.** It checks whether a nano is done with what it [keeps at](using.md). Nanos also have it look at bigger work before they say it's done, and whenever you ask for a review. It can't edit files. If you always allow commands, it can run those, and it's told to change nothing with them.
+
+Each of these works as a [subagent](using.md#several-nanos), which only knows what the nano tells it. Subagents can't ask you anything, so on Ask and Auto they can't save files unless you always allow that. The nano then gets the code or text in the subagent's report, up to about 24,000 characters, and saves it itself. That costs a bit more, because the nano writes all of it once more. Once subagents may save files, an artifact is made straight from the file. For more code than that, always allow writing and editing files and running commands, or use a [coding agent](coding.md).
+
+In the chat, the line of a subagent says what it's for and which model did the work. Only you see the model. On a phone, open the line to see which one.
+
+Its provider reads that work, and handing it over costs a bit more than having one model do everything. It thinks as much as you chose for the nano. When it doesn't answer, your [backup model](#when-a-model-doesnt-answer) takes over. Where you picked none, or once you remove its provider, the nano's own model does the work.
 
 ## How much a model can read
 

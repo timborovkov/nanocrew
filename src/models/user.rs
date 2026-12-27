@@ -39,6 +39,10 @@ pub struct User {
     /// The model their nanos go on with when theirs doesn't answer.
     pub backup_connection_id: Option<u64>,
     pub backup_model_name: Option<String>,
+    /// The model their nanos make pictures with. They can't without one. The name stays when the connection
+    /// goes, so its owner hears that it's gone.
+    pub picture_connection_id: Option<u64>,
+    pub picture_model_name: Option<String>,
     /// The space they opened last.
     pub space_id: Option<u64>,
     /// Whether notifications leave out who it's about and what it says. Anyone can read a locked screen.
@@ -47,6 +51,8 @@ pub struct User {
     /// Whether their nanos look back at quiet chats and learn from them. See `actions::learning`.
     #[default]
     pub nanos_learn: bool,
+    /// Since when their nanos' memories are tidied at night, if they are. See `actions::tidying`.
+    pub nanos_tidy_since: Option<Timestamp>,
     /// How much their nanos may spend in a month, in dollars.
     pub spending_limit: Option<f64>,
     /// When they last heard that they reached it.

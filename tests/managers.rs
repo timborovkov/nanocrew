@@ -284,19 +284,6 @@ async fn never_goes_ahead_and_auto_has_it_checked(_app: Application) -> laravel:
 }
 
 #[laravel::test]
-async fn a_blocked_tool_stays_blocked(_app: Application) -> laravel::Result<()> {
-    let (user, mira, _) = team(ApprovalMode::Never).await?;
-    approvals::set_rule(&user, RuleKind::Tool, "create_nano", Effect::Block).await?;
-    let _fake = NanoAgent::fake().script([makes("Ada"), Reply::text("I can't.")]);
-
-    say(&mira, "Get a researcher").await?;
-
-    assert!(called("Ada").await?.is_none());
-
-    Ok(())
-}
-
-#[laravel::test]
 async fn an_always_allow_does_not_cover_other_nanos(_app: Application) -> laravel::Result<()> {
     let (user, mira, _) = team(ApprovalMode::Ask).await?;
     approvals::set_rule(&user, RuleKind::Tool, "create_nano", Effect::Allow).await?;

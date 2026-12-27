@@ -1,7 +1,7 @@
 name: Release
 
-# Publishes the image that compose.yaml downloads, and then a release with that file and what's new from
-# CHANGELOG.md. Nothing but a version tag starts it.
+# Publishes the image that compose.yaml downloads, and then a release with that file, nanocrew-link and what's new
+# from CHANGELOG.md. Nothing but a version tag starts it.
 on:
     push:
         tags: ['v[0-9]*.[0-9]*.[0-9]*']
@@ -107,9 +107,64 @@ jobs:
                   done
                   exit 1
 
+    # The program for people's own computers. Each is built on the system it's for, except that on Linux it's put
+    # together whole, so it runs on every distribution.
+    link:
+        name: Build nanocrew-link for ${{ matrix.name }}
+        needs: check
+        strategy:
+            matrix:
+                include:
+                    - { name: macos-arm64, runner: macos-latest, target: aarch64-apple-darwin }
+                    - { name: macos-x86_64, runner: macos-latest, target: x86_64-apple-darwin }
+                    - {
+                          name: linux-aarch64,
+                          runner: ubuntu-24.04-arm,
+                          target: aarch64-unknown-linux-musl,
+                      }
+                    - {
+                          name: linux-x86_64,
+                          runner: ubuntu-latest,
+                          target: x86_64-unknown-linux-musl,
+                      }
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: 30
+        permissions:
+            contents: read
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Install what it takes to build for ${{ matrix.target }}
+              env:
+                  TARGET: ${{ matrix.target }}
+              run: |
+                  rustup toolchain install
+                  rustup target add "$TARGET"
+                  if [[ "$TARGET" == *musl ]]; then
+                      sudo apt-get update
+                      sudo apt-get install --yes musl-tools
+                  fi
+
+            - name: Build
+              env:
+                  TARGET: ${{ matrix.target }}
+                  NAME: ${{ matrix.name }}
+              run: |
+                  cargo build --release --locked --manifest-path link/Cargo.toml --target "$TARGET"
+                  mv "link/target/$TARGET/release/nanocrew-link" "nanocrew-link-$NAME"
+
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: nanocrew-link-${{ matrix.name }}
+                  path: nanocrew-link-${{ matrix.name }}
+                  if-no-files-found: error
+                  retention-days: 1
+
     publish:
         name: Publish
-        needs: build
+        needs: [build, link]
         runs-on: ubuntu-latest
         timeout-minutes: 5
         permissions:
@@ -175,8 +230,22 @@ jobs:
               with:
                   persist-credentials: false
 
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  pattern: nanocrew-link-*
+                  path: programs
+                  merge-multiple: true
+
+            # The page in Settings has people check these.
+            - name: Write down the checksums
+              working-directory: programs
+              run: |
+                  [[ $(ls | wc -l) == 4 ]]
+                  sha256sum nanocrew-link-* > ../nanocrew-link-checksums.txt
+                  mv ../nanocrew-link-checksums.txt .
+
             # The guides download compose.yaml from the latest release, so only the newest version may be that.
-            - name: Publish it with compose.yaml
+            - name: Publish it with compose.yaml and nanocrew-link
               env:
                   GH_TOKEN: ${{ github.token }}
                   NEWEST: ${{ needs.publish.outputs.newest }}
@@ -188,5 +257,5 @@ jobs:
                   if [[ "$version" == "$NEWEST" ]]; then kind=(--latest); fi
                   if [[ "$version" == *-* ]]; then kind+=(--prerelease); fi
 
-                  gh release create "$GITHUB_REF_NAME" compose.yaml --verify-tag \
+                  gh release create "$GITHUB_REF_NAME" compose.yaml programs/* --verify-tag \
                       --title "Nanocrew $version" --notes-file notes.md "${kind[@]}"
