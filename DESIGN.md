@@ -12,31 +12,41 @@ Nanocrew is a place to talk with teammates, so a chat looks like a messenger and
 - **Space instead of lines.** Things belong together because they're close, not because there's a box round them.
 - **Honest.** A screen says what's happening, what it costs and what went wrong, in plain words.
 
+## The brand in the app
+
+Nanocrew has one colour of its own, the light in the logo, `#ffc72e`. The website uses it a lot. The app hardly does, because here the colour belongs to the nanos.
+
+- **Where Nanocrew speaks for itself, the light is on:** signing in, the welcome and the picture for links. That's `Logo`. By day the light falls through the doorway, and in the dark it's on in the small n.
+- **Where a nano or someone's work is in sight, it's off:** the sidebar, errors and empty screens have `Mark`, in the colour of the text.
+- **Icons are plain too,** in the browser tab, on a phone and in Teams. They're too small for the light.
+- **Never a button, a status, a count or a text.** Yellow on white can't be read, and an amber `warning` would look like it.
+
 ## Colours
 
 Use them by role, with Tailwind's names, like `bg-card` or `text-muted-foreground`. Never write a raw value in a component. Then both themes work.
 
-| Role                       | Light                | Dark                 | Use it for                                                                                                |
-| -------------------------- | -------------------- | -------------------- | --------------------------------------------------------------------------------------------------------- |
-| `background`, `foreground` | `#ffffff`, `#15171a` | `#0f1012`, `#f1f2f4` | The page and its text                                                                                     |
-| `card`                     | `#f6f7f9`            | `#17191c`            | A list or a row that stands apart from the page                                                           |
-| `popover`                  | `#ffffff`            | `#1d1f23`            | Menus and dialogs, over `overlay`, and where a message is written                                         |
-| `sidebar`                  | `#f4f5f7`            | `#16181b`            | The list of nanos                                                                                         |
-| `muted`, `accent`          | `#f0f1f4`, `#eaecef` | `#212428`, `#282b30` | Under the pointer, and what's chosen in a list                                                            |
-| `muted-foreground`         | `#565c65`            | `#a7adb6`            | Hints, times, what a nano did                                                                             |
-| `faint-foreground`         | `#5c626b`            | `#9ca2ac`            | Less than that, like the slashes in a path. No text is fainter                                            |
-| `primary`                  | `#15171a`            | `#f1f2f4`            | The one main button, a switch or box that's on, and how far something is                                  |
-| `secondary`                | `#e6e8ec`            | `#2b2e34`            | Other buttons that need a surface                                                                         |
-| `link`, `ring`             | `#3451c6`, `#6f7783` | `#a3b4ff`, `#8b93a0` | Links, and the ring round what has the focus                                                              |
-| `destructive`              | `#a8032f`            | `#f98a8f`            | Errors, and what can't be undone                                                                          |
-| `warning`                  | `#845800`            | `#eab358`            | What needs a look but isn't broken                                                                        |
-| `status-working`           | `#166b57`            | `#6ac9ad`            | Busy or fine right now                                                                                    |
-| `status-review`            | `#3e66b3`            | `#8eb1f1`            | Waiting for someone to look at it, only as the sign of a column                                           |
-| `border`, `input`          | `#e2e4e8`, `#c9cdd4` | `#2a2d32`, `#40454d` | A line that has to be there, and the edge of a field                                                      |
-| `chat-user`, `chat-nano`   | `#e6e8ec`, `#eff1f4` | `#2f333a`, `#22252a` | Under your words, and under code and what a tool did                                                      |
-| `logo-tile`                | `#ffffff`            | `#ffffff`            | Under the logo of another app                                                                             |
-| `series-1` to `series-6`   | see the file         | see the file         | Charts, in this order, which works with a colour deficiency. Faint, the ground behind a person's initials |
-| `code-…`                   | see the file         | see the file         | Code only                                                                                                 |
+| Role                        | Light                | Dark                 | Use it for                                                                                                |
+| --------------------------- | -------------------- | -------------------- | --------------------------------------------------------------------------------------------------------- |
+| `background`, `foreground`  | `#ffffff`, `#15171a` | `#0f1012`, `#f1f2f4` | The page and its text                                                                                     |
+| `card`                      | `#f6f7f9`            | `#17191c`            | A list or a row that stands apart from the page                                                           |
+| `popover`                   | `#ffffff`            | `#1d1f23`            | Menus and dialogs, over `overlay`, and where a message is written                                         |
+| `sidebar`                   | `#f4f5f7`            | `#16181b`            | The list of nanos                                                                                         |
+| `muted`, `accent`           | `#f0f1f4`, `#eaecef` | `#212428`, `#282b30` | Under the pointer, and what's chosen in a list                                                            |
+| `muted-foreground`          | `#565c65`            | `#a7adb6`            | Hints, times, what a nano did                                                                             |
+| `faint-foreground`          | `#5c626b`            | `#9ca2ac`            | Less than that, like the slashes in a path. No text is fainter                                            |
+| `primary`                   | `#15171a`            | `#f1f2f4`            | The one main button, a switch or box that's on, and how far something is                                  |
+| `secondary`                 | `#e6e8ec`            | `#2b2e34`            | Other buttons that need a surface                                                                         |
+| `link`, `ring`              | `#3451c6`, `#6f7783` | `#a3b4ff`, `#8b93a0` | Links, and the ring round what has the focus                                                              |
+| `destructive`               | `#a8032f`            | `#f98a8f`            | Errors, and what can't be undone                                                                          |
+| `warning`                   | `#845800`            | `#eab358`            | What needs a look but isn't broken                                                                        |
+| `status-working`            | `#166b57`            | `#6ac9ad`            | Busy or fine right now                                                                                    |
+| `status-review`             | `#3e66b3`            | `#8eb1f1`            | Waiting for someone to look at it, only as the sign of a column                                           |
+| `border`, `input`           | `#e2e4e8`, `#c9cdd4` | `#2a2d32`, `#40454d` | A line that has to be there, and the edge of a field                                                      |
+| `chat-user`, `chat-nano`    | `#e6e8ec`, `#eff1f4` | `#2f333a`, `#22252a` | Under your words, and under code and what a tool did                                                      |
+| `logo-tile`                 | `#ffffff`            | `#ffffff`            | Under the logo of another app                                                                             |
+| `logo-doorway`, `logo-nano` | `#ffc72e`, `#15171a` | none, `#ffc72e`      | Our own logo, in `Logo`, and nothing else                                                                 |
+| `series-1` to `series-6`    | see the file         | see the file         | Charts, in this order, which works with a colour deficiency. Faint, the ground behind a person's initials |
+| `code-…`                    | see the file         | see the file         | Code only                                                                                                 |
 
 ### A nano's own colour
 
@@ -106,7 +116,7 @@ It shows where something came from, or that someone is at work. `resources/css/m
 - A column and a priority on the board of tasks have signs of seven by seven squares, in `tasks/signs.tsx`. Their colours are the ones for a status. The empty board shows them too, instead of the logo.
 - Next to its nano's name a face is decoration, so it's hidden from screen readers.
 - Another app has its logo, in `AppLogo`, wherever it's named: in the list of apps, on a card and on the line of a tool. The files are in `public/apps/`, from [Simple Icons](https://simpleicons.org), [theSVG](https://thesvg.org) or the service itself. Every app in our list has one, also those people often connect through Composio, and any other gets its first letter. Name a file by our ID of the app, or else by Composio's, and add it to `lib/appLogos.ts`. A server's logo goes by its address, never by the name someone gave it, or a stranger's could pass for one people trust.
-- Our logo comes from `resources/brand/`, in `components/Logo.tsx`: `Logo` where someone signs in, and `Mark` beside the name in the sidebar, on errors and on the first empty screen. In the app it has the colour of the text, so it goes with every nano. The files for use elsewhere are black, or white on dark. Never redraw it by hand: change the drawing there, and `bun run brand` makes the rest.
+- Our logo comes from `resources/brand/`, in `components/Logo.tsx`: `Logo` where someone signs in, and `Mark` beside the name in the sidebar, on errors and on the first empty screen. `Logo` has the light on. `Mark` has the colour of the text, so it goes with every nano. Never redraw it by hand: change the drawing there, and `bun run brand` makes the rest.
 
 ## The parts, and when to use which
 
