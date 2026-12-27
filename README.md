@@ -47,7 +47,7 @@ You, the people you share a space with and your nanos also have one board for wh
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/tasks-dark.webp"><img src="docs/images/tasks-light.webp" alt="The board of Halden Coffee, with the columns To do, Doing, Review and Done. Each card says what to do and who does it, and some have a date." width="980"></picture>
 
-**You decide how far they go on their own.** Let them get on with it, have a second model check each step, or see it yourself first. They [start with asking you](docs/security.md#when-nanos-ask-you), and you change that in Settings, under Approvals.
+**You decide how far they go on their own.** Let them get on with it, have a second model check each step, or see it yourself first. New accounts start on Auto, where [a model checks each step](docs/security.md#when-nanos-ask-you) and asks you when it isn't sure. You change that in Settings, under Approvals.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/approval-dark.webp"><img src="docs/images/approval-light.webp" alt="An email to a courier, asking for €212 back. Under it: Send this email with Mail? The buttons are Allow once, Always allow and Deny." width="608"></picture>
 
