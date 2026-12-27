@@ -6,12 +6,13 @@ mod browser;
 
 use std::sync::{Arc, Mutex};
 
-use app::actions::chat_apps::{accounts, setup};
+use app::actions::chat_apps::{accounts, outbox, setup};
 use app::actions::nanos::open_conversation;
 use app::actions::phone_calls::{self, Wanted};
 use app::ai::NanoAgent;
 use app::models::{
-    CallSetting, CallStatus, Carrier, ChatKind, ModelConnection, Nano, Person, PhoneCall, Provider, Run, Trigger, User,
+    CallSetting, CallStatus, Carrier, ChatKind, ChatOutgoing, ModelConnection, Nano, Person, PhoneCall, Provider, Run,
+    Trigger, User,
 };
 use app::testing::settle;
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
@@ -32,6 +33,8 @@ const OURS: &str = "+4930111111";
 const SOCKET: &str = "+4600100200";
 const HERS: &str = "+4915112345678";
 const THEIRS: &str = "+4930222222";
+/// Nobody lets us text this one.
+const FORBIDDEN: &str = "+4930999999";
 const API_KEY: &str = "KEY0000madeupforthesetests";
 const PASSWORD: &str = "madeupforthesetestsonly";
 const TELNYX_CALL: &str = "v3:madeupcallcontrolid";
@@ -95,7 +98,11 @@ impl Company {
                 let answer = answer(&what, &body);
 
                 if request.method() != "GET" {
-                    keeps.lock().expect("lock").push((what, body));
+                    keeps.lock().expect("lock").push((what, body.clone()));
+                }
+
+                if body["to"] == FORBIDDEN {
+                    return client::response().status(403);
                 }
 
                 client::response().json(answer)
@@ -621,6 +628,71 @@ async fn texts_come_through_elks(app: Application) -> laravel::Result<()> {
         "{last}"
     );
     assert_eq!(setup::current(ChatKind::Sms).await?.expect("a number").problem, None);
+
+    Ok(())
+}
+
+/// Two numbers can share what tells us about their messages.
+#[laravel::test(app = app)]
+async fn another_number_at_telnyx_still_gets_texts(app: Application) -> laravel::Result<()> {
+    let hears_at = Arc::new(Mutex::new(String::new()));
+    let now = Arc::clone(&hears_at);
+    let _telnyx = Company::start("api.telnyx.com/*", move |what, told| match what {
+        "GET /v2/phone_numbers" => json!({ "data": [
+            { "id": "77", "phone_number": OURS, "status": "active" },
+            { "id": "78", "phone_number": THEIRS, "status": "active" },
+        ] }),
+        "GET /v2/phone_numbers/77/messaging" | "GET /v2/phone_numbers/78/messaging" => {
+            json!({ "data": { "organization_id": "acc-1", "messaging_profile_id": "shared", "features": { "sms": {} } } })
+        }
+        "GET /v2/messaging_profiles/shared" => {
+            json!({ "data": { "id": "shared", "webhook_url": *now.lock().expect("lock") } })
+        }
+        "PATCH /v2/messaging_profiles/shared" => {
+            told["webhook_url"]
+                .as_str()
+                .expect("an address")
+                .clone_into(&mut now.lock().expect("lock"));
+
+            json!({})
+        }
+        _ => panic!("nobody asks for {what}"),
+    });
+    let (user, _) = someone().await?;
+
+    for number in [OURS, THEIRS] {
+        let form = json!({ "carrier": "telnyx", "token": API_KEY, "public_key": public_key(), "number": number });
+        set_up_texts(&app, &user, form)
+            .await
+            .assert_redirect_to("/settings/messaging");
+        assert_eq!(*hears_at.lock().expect("lock"), "https://crew.test/api/telnyx");
+    }
+
+    app.delete("/settings/messaging/apps/sms")
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+    assert_eq!(*hears_at.lock().expect("lock"), "");
+
+    Ok(())
+}
+
+#[laravel::test(app = app)]
+async fn a_number_that_may_not_be_texted_holds_nobody_up(app: Application) -> laravel::Result<()> {
+    let elks = Company::elks(Arc::default());
+    let (user, _) = someone().await?;
+    let form = json!({ "carrier": "elks", "account": username(), "token": PASSWORD, "number": OURS });
+    set_up_texts(&app, &user, form)
+        .await
+        .assert_redirect_to("/settings/messaging");
+    outbox::put(ChatKind::Sms, FORBIDDEN, "Hi", None).await?;
+    outbox::put(ChatKind::Sms, HERS, "Hi", None).await?;
+    app.tick("send-chat-apps").await?;
+
+    assert_eq!(elks.told("POST /a1/sms").last().expect("a text")["to"], HERS);
+    let left = ChatOutgoing::query().get().await?;
+    assert_eq!(left.len(), 1);
+    assert_eq!((left[0].chat.as_str(), left[0].attempts), (FORBIDDEN, 1));
 
     Ok(())
 }

@@ -70,18 +70,19 @@ pub async fn save(login: &Login, new: Keys) -> laravel::Result<Result<(), Cow<'s
     };
 
     // Telnyx has to know where we are, and the number it told before may be another one...
-    if let Keys::Telnyx(keys) = &new {
-        match telnyx::Api::new(keys.clone()).hear_at(&texts::address()).await {
-            Ok(Ok(())) => {}
+    let profile = match &new {
+        Keys::Telnyx(keys) => match telnyx::Api::new(keys.clone()).hear_at(&texts::address()).await {
+            Ok(Ok(profile)) => Some(profile),
             Ok(Err(problem)) => return Ok(Err(problem.into())),
             Err(refusal) => return Ok(Err(explain(&new, &refusal))),
-        }
-    }
+        },
+        _ => None,
+    };
 
     if let Some(Keys::Telnyx(before)) = current(kind).await?.as_ref().and_then(keys)
         && !matches!(&new, Keys::Telnyx(new) if new.number == before.number)
     {
-        stop_hearing(before).await;
+        stop_hearing(before, profile.as_deref()).await;
     }
 
     login
@@ -135,9 +136,11 @@ pub async fn save(login: &Login, new: Keys) -> laravel::Result<Result<(), Cow<'s
     Ok(Ok(()))
 }
 
-/// Have Telnyx not call us about this number any more.
-async fn stop_hearing(keys: telnyx::Keys) {
-    if telnyx::Api::new(keys).stop_hearing_at(&texts::address()).await.is_err() {
+/// Have Telnyx not call us about this number any more, except through the messaging profile that's still needed.
+async fn stop_hearing(keys: telnyx::Keys, needed: Option<&str>) {
+    let stopped = telnyx::Api::new(keys).stop_hearing_at(&texts::address(), needed).await;
+
+    if stopped.is_err() {
         // We refuse what it sends anyway...
         tracing::warn!("Telnyx still sends messages to a number here");
     }
@@ -146,7 +149,7 @@ async fn stop_hearing(keys: telnyx::Keys) {
 /// Forget it, and everyone's link to it.
 pub async fn remove(app: ChatApp) -> laravel::Result<()> {
     if let Some(Keys::Telnyx(keys)) = keys(&app) {
-        stop_hearing(keys).await;
+        stop_hearing(keys, None).await;
     }
 
     db::transaction(async |_tx| {

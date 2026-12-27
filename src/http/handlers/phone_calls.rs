@@ -63,10 +63,7 @@ pub async fn line(
             _ => return Err(laravel::abort(403)),
         }
     } else if !about.token.is_empty() {
-        Wire::Telnyx {
-            call: about.call,
-            token: about.token,
-        }
+        Wire::telnyx(about.call, about.token)
     } else {
         Wire::twilio()
     };
@@ -119,7 +116,13 @@ async fn begin(mut socket: WebSocket, wire: Wire, opened: Opened) -> laravel::Re
     let (sid, call, token) = match opened {
         Opened::Named { sid, call, token } => (sid, call, token),
         Opened::Unnamed { sid, from, to } => {
-            let Some(opening) = laravel::resolve::<Openings>().await?.take(&sid, [&from, &to]) else {
+            let Some(setting) = call_settings::saved().await? else {
+                return Ok(());
+            };
+            let opening = laravel::resolve::<Openings>()
+                .await?
+                .take(&sid, [&from, &to], &setting.number);
+            let Some(opening) = opening else {
                 tracing::warn!("46elks opened a line, and it can't be told for which call");
 
                 return Ok(());

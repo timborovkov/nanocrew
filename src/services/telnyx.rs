@@ -120,8 +120,9 @@ impl Api {
         }))
     }
 
-    /// Have Telnyx call this address about each message to the number. If it can't, why.
-    pub async fn hear_at(&self, address: &str) -> Result<Result<(), &'static str>, Refusal> {
+    /// Have Telnyx call this address about each message to the number, and return the messaging profile that does it.
+    /// If it can't, why.
+    pub async fn hear_at(&self, address: &str) -> Result<Result<String, &'static str>, Refusal> {
         let Some(entry) = self.entry().await? else {
             return Ok(Err(NOT_THERE));
         };
@@ -145,13 +146,15 @@ impl Api {
                 })))
                 .await?;
 
+            let profile = id(&made["data"])?;
+
             self.send(
                 client::patch(self.to(&format!("phone_numbers/{}/messaging", id(&entry)?), &[])?)
-                    .json(json!({ "messaging_profile_id": id(&made["data"])? })),
+                    .json(json!({ "messaging_profile_id": profile })),
             )
             .await?;
 
-            return Ok(Ok(()));
+            return Ok(Ok(profile.to_owned()));
         };
         let place = format!("messaging_profiles/{profile}");
         let now = self.get(&place, &[]).await?;
@@ -168,16 +171,20 @@ impl Api {
 
         self.send(client::patch(self.to(&place, &[])?).json(news)).await?;
 
-        Ok(Ok(()))
+        Ok(Ok(profile.to_owned()))
     }
 
-    /// Don't have it call this address any more. Whatever else someone set up there stays.
-    pub async fn stop_hearing_at(&self, address: &str) -> Result<(), Refusal> {
+    /// Don't have it call this address any more. Whatever else someone set up there stays, and so does the profile
+    /// that another number of ours needs now.
+    pub async fn stop_hearing_at(&self, address: &str, needed: Option<&str>) -> Result<(), Refusal> {
         let Some(entry) = self.entry().await? else {
             return Ok(());
         };
         let settings = self.messaging(&entry).await?;
-        let Some(profile) = settings["messaging_profile_id"].as_str().filter(|id| is_id(id)) else {
+        let Some(profile) = settings["messaging_profile_id"]
+            .as_str()
+            .filter(|id| is_id(id) && Some(*id) != needed)
+        else {
             return Ok(());
         };
         let place = format!("messaging_profiles/{profile}");

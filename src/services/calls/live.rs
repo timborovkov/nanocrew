@@ -90,10 +90,10 @@ impl Openings {
         coming.push((Instant::now(), opening));
     }
 
-    /// What a line is for, by the call it names and the numbers on it. 46elks doesn't promise that either is the same
-    /// as before. But only calls that were let through get here, so if there's just one, it's that. If it can't be
-    /// told, nobody is connected rather than the wrong one.
-    pub fn take(&self, sid: &str, numbers: [&str; 2]) -> Option<Opening> {
+    /// What a line is for, by the call it names and the numbers on it. 46elks doesn't promise that it's the same call,
+    /// and may only say our own number. If just one waits then, it's that. If it can't be told, nobody is connected
+    /// rather than the wrong one, because anyone could dial the number that opens a line.
+    pub fn take(&self, sid: &str, numbers: [&str; 2], ours: &str) -> Option<Opening> {
         let mut coming = self.coming.lock().unwrap_or_else(PoisonError::into_inner);
         coming.retain(|(since, _)| since.elapsed() < OPENS_WITHIN);
 
@@ -104,7 +104,7 @@ impl Openings {
         };
         let at = only(&|one| one.sid == sid)
             .or_else(|| only(&|one| numbers.contains(&one.number.as_str())))
-            .or_else(|| only(&|_| true))?;
+            .or_else(|| only(&|_| numbers.contains(&ours)))?;
 
         Some(coming.remove(at).1)
     }
@@ -136,22 +136,25 @@ mod tests {
     #[test]
     fn a_line_is_only_for_the_call_it_fits() {
         let openings = Openings::default();
+        let ours = "+4600";
         let fill = || {
             openings.add(opening("c1", "+4670"));
             openings.add(opening("c2", "+4671"));
         };
 
         fill();
-        assert_eq!(openings.take("c2", ["", ""]), Some(opening("c2", "+4671")));
+        assert_eq!(openings.take("c2", ["", ""], ours), Some(opening("c2", "+4671")));
+        // A stranger dials the number that opens a line...
+        assert_eq!(openings.take("c9", ["+4699", "+4611"], ours), None);
         // Whatever it's called now, there's only one left...
-        assert_eq!(openings.take("c9", ["", ""]), Some(opening("c1", "+4670")));
-        assert_eq!(openings.take("c1", ["+4670", ""]), None);
+        assert_eq!(openings.take("c9", [ours, "+4611"], ours), Some(opening("c1", "+4670")));
+        assert_eq!(openings.take("c1", ["+4670", ""], ours), None);
 
         fill();
-        assert_eq!(openings.take("c9", ["+4600", "+4671"]), Some(opening("c2", "+4671")));
+        assert_eq!(openings.take("c9", [ours, "+4671"], ours), Some(opening("c2", "+4671")));
 
         // Two people could get each other's call...
         fill();
-        assert_eq!(openings.take("c9", ["", "+4600"]), None);
+        assert_eq!(openings.take("c9", ["", ours], ours), None);
     }
 }

@@ -67,6 +67,7 @@ pub enum Wire {
     Telnyx {
         call: String,
         token: String,
+        clock: Clock,
     },
     Elks(Clock),
 }
@@ -76,6 +77,8 @@ pub enum Wire {
 #[derive(Default)]
 pub struct Clock {
     plays_until: Option<Instant>,
+    /// When the last key that we pressed was heard. Before that, nothing is taken back.
+    presses_until: Option<Instant>,
     marks: VecDeque<(Instant, String)>,
 }
 
@@ -84,6 +87,15 @@ impl Clock {
         let now = Instant::now();
         let from = self.plays_until.map_or(now, |until| until.max(now));
         self.plays_until = Some(from + lasts(sound));
+    }
+
+    fn press(&mut self, sound: &str) {
+        self.play(sound);
+        self.presses_until = self.plays_until.map(|until| until + ON_ITS_WAY);
+    }
+
+    fn is_pressing(&self) -> bool {
+        self.presses_until.is_some_and(|until| until > Instant::now())
     }
 
     fn mark(&mut self, name: String) {
@@ -95,6 +107,7 @@ impl Clock {
     /// Like the others, it calls everything played that nobody will hear any more.
     fn hush(&mut self) {
         self.plays_until = None;
+        self.presses_until = None;
         let now = Instant::now();
 
         for (at, _) in &mut self.marks {
@@ -106,6 +119,14 @@ impl Clock {
 impl Wire {
     pub const fn twilio() -> Self {
         Self::Twilio { stream: String::new() }
+    }
+
+    pub fn telnyx(call: String, token: String) -> Self {
+        Self::Telnyx {
+            call,
+            token,
+            clock: Clock::default(),
+        }
     }
 
     pub fn elks() -> Self {
@@ -131,7 +152,7 @@ impl Wire {
 
                 stream_event(&said)
             }
-            Self::Telnyx { call, token } => {
+            Self::Telnyx { call, token, .. } => {
                 if said["event"] == "start" {
                     return Some(FromPhone::Open(Opened::Named {
                         sid: word(&said["start"]["call_control_id"])?,
@@ -167,14 +188,6 @@ impl Wire {
 
     /// Put it as they take it.
     pub fn write(&mut self, message: ToPhone) -> Vec<String> {
-        // Only Twilio can press keys itself...
-        let message = match (&self, message) {
-            (Self::Telnyx { .. } | Self::Elks(_), ToPhone::Keys(keys)) => {
-                ToPhone::Sound(BASE64_STANDARD.encode(tones::of(&keys)))
-            }
-            (_, message) => message,
-        };
-
         match self {
             Self::Twilio { stream } => vec![
                 match message {
@@ -191,33 +204,46 @@ impl Wire {
                 }
                 .to_string(),
             ],
-            Self::Telnyx { .. } => match message {
-                ToPhone::Sound(sound) => vec![json!({ "event": "media", "media": { "payload": sound } }).to_string()],
+            Self::Telnyx { clock, .. } => match message {
+                ToPhone::Sound(sound) => {
+                    clock.play(&sound);
+
+                    vec![telnyx_sound(&sound)]
+                }
+                ToPhone::Keys(keys) => {
+                    let sound = sound_of(&keys);
+                    clock.press(&sound);
+
+                    vec![telnyx_sound(&sound)]
+                }
                 ToPhone::Mark(name) => vec![json!({ "event": "mark", "mark": { "name": name } }).to_string()],
-                ToPhone::Hush => vec![json!({ "event": "clear" }).to_string()],
-                ToPhone::Keys(_) => Vec::new(),
+                // A menu that goes on speaking would swallow the keys...
+                ToPhone::Hush if clock.is_pressing() => Vec::new(),
+                ToPhone::Hush => {
+                    clock.hush();
+
+                    vec![json!({ "event": "clear" }).to_string()]
+                }
             },
             Self::Elks(clock) => match message {
                 ToPhone::Sound(sound) => {
                     clock.play(&sound);
 
-                    vec![json!({ "t": "audio", "data": sound }).to_string()]
+                    vec![elks_sound(&sound)]
+                }
+                ToPhone::Keys(keys) => {
+                    let sound = sound_of(&keys);
+                    clock.press(&sound);
+
+                    vec![elks_sound(&sound)]
                 }
                 ToPhone::Mark(name) => {
                     clock.mark(name);
 
                     Vec::new()
                 }
-                // It takes no more sound after this until it's told that some comes...
-                ToPhone::Hush => {
-                    clock.hush();
-
-                    vec![
-                        json!({ "t": "interrupt" }).to_string(),
-                        json!({ "t": "sending", "format": "ulaw" }).to_string(),
-                    ]
-                }
-                ToPhone::Keys(_) => Vec::new(),
+                ToPhone::Hush if clock.is_pressing() => Vec::new(),
+                ToPhone::Hush => elks_hush(clock),
             },
         }
     }
@@ -245,15 +271,34 @@ impl Wire {
         };
         let is_speaking = clock.plays_until.is_some_and(|until| until > Instant::now());
         // It would play everything first...
-        let mut last = if is_speaking {
-            self.write(ToPhone::Hush)
-        } else {
-            Vec::new()
-        };
+        let mut last = if is_speaking { elks_hush(clock) } else { Vec::new() };
         last.push(json!({ "t": "bye" }).to_string());
 
         last
     }
+}
+
+/// Keys as sound, for whoever can't press them. Only Twilio can.
+fn sound_of(keys: &str) -> String {
+    BASE64_STANDARD.encode(tones::of(keys))
+}
+
+fn telnyx_sound(sound: &str) -> String {
+    json!({ "event": "media", "media": { "payload": sound } }).to_string()
+}
+
+fn elks_sound(sound: &str) -> String {
+    json!({ "t": "audio", "data": sound }).to_string()
+}
+
+fn elks_hush(clock: &mut Clock) -> Vec<String> {
+    clock.hush();
+
+    // It takes no more sound after the first until it's told that some comes...
+    vec![
+        json!({ "t": "interrupt" }).to_string(),
+        json!({ "t": "sending", "format": "ulaw" }).to_string(),
+    ]
 }
 
 fn word(value: &Value) -> Option<String> {
@@ -278,10 +323,7 @@ mod tests {
     use super::*;
 
     fn telnyx() -> Wire {
-        Wire::Telnyx {
-            call: "7".to_owned(),
-            token: "secret".to_owned(),
-        }
+        Wire::telnyx("7".to_owned(), "secret".to_owned())
     }
 
     fn named(sid: &str) -> Option<FromPhone> {
@@ -373,6 +415,27 @@ mod tests {
 
         assert!(telnyx().write(ToPhone::Keys("12".to_owned()))[0].contains("payload"));
         assert!(Wire::elks().write(ToPhone::Keys("12".to_owned()))[0].contains("audio"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_menu_that_speaks_does_not_swallow_the_keys() {
+        for mut wire in [telnyx(), Wire::elks()] {
+            wire.write(ToPhone::Sound(BASE64_STANDARD.encode([0xff; 8_000])));
+            wire.write(ToPhone::Keys("12".to_owned()));
+            assert_eq!(wire.write(ToPhone::Hush), Vec::<String>::new());
+
+            // They're heard after the second before them...
+            tokio::time::sleep(Duration::from_millis(1_400)).await;
+            assert_eq!(wire.write(ToPhone::Hush), Vec::<String>::new());
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            wire.write(ToPhone::Sound(BASE64_STANDARD.encode([0xff; 8_000])));
+            assert!(!wire.write(ToPhone::Hush).is_empty());
+        }
+
+        // Whoever hangs up doesn't wait for them...
+        let mut wire = Wire::elks();
+        wire.write(ToPhone::Keys("12".to_owned()));
+        assert!(wire.goodbye()[0].contains("interrupt"));
     }
 
     #[tokio::test(start_paused = true)]
