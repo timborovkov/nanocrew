@@ -525,6 +525,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 [DESIGN.md](DESIGN.md) says how screens look, which part to use when, and what we don't do. Read it before a new screen, and look at the result at 1280 and 390 px, in light and dark.
 
 - Pages get their data as Inertia props and change it with Inertia visits. Don't add a client-side data store or `fetch` calls.
+- What a page has to look up goes through `handlers::lazy`, and what several props need is read once in a `OnceCell` they share. Open pages often ask for one prop again, so nothing may be read before it's known which.
 - Use `components/ui/` for controls, `Field` for labelled ones, `Choice` to pick one of a few and `Problem` for what went wrong. Start a missing one from shadcn/ui's Base UI version (`https://ui.shadcn.com/r/styles/base-nova/<name>.json`), with the first line the others have.
 - Use the colours and text sizes from `resources/css/tokens.css`, never raw values, so both themes work. Text keeps a contrast of 4.5:1. A new text size also goes in `SIZES` in `lib/utils.ts`.
 - What a chat shows is built from a few parts in `components/chat/`: `Message`, `ToolLine`, `ChatCard`, `Speaker` and `Timeline`. [DESIGN.md](DESIGN.md#a-chat) says what each is for. Anything new in a chat uses them, or says in `data-from` what it is, and `chat.css` sets the look and the space from that. Only people's messages are in a `bubble`. What a nano wrote is in `passage`s, on the page itself.

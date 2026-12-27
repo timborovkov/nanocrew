@@ -721,3 +721,29 @@ async fn work_for_another_waits_while_the_owner_has_the_browser(app: Application
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_nano_that_was_asked_twice_is_named_once(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let user = User::factory().create().await?;
+    let pip = named(&user, "Pip", true).await?;
+    let scout = named(&user, "Scout", false).await?;
+    let rex = named(&user, "Rex", false).await?;
+    let _fake = NanoAgent::fake()
+        .script([asks(&scout, "One"), Reply::text("Asked.")])
+        .script([runs_ls()])
+        .script([asks(&rex, "Two"), Reply::text("Asked.")])
+        .script([runs_ls()])
+        .script([asks(&scout, "Three"), Reply::text("Asked.")])
+        .script([runs_ls()])
+        .prevent_stray_prompts();
+
+    for _ in 0..3 {
+        runs::enqueue(&pip, &user, Trigger::Message, "Ask").await?;
+        settle_all().await?;
+    }
+
+    assert_eq!(chat(&pip).await?["teamwork"]["waiting_for"], json!(["Scout", "Rex"]));
+
+    Ok(())
+}

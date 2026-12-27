@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use laravel::http::{Response, UploadedFile};
 use laravel::inertia::{self, Page, props};
@@ -6,8 +7,10 @@ use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::task;
 use laravel::validation::{Sometimes, invalid};
+use tokio::sync::OnceCell;
 
-use super::{nano_pictures, welcome};
+use super::{lazy, nano_pictures, welcome};
+use crate::actions::chats::Chat;
 use crate::actions::devices::Login;
 use crate::actions::nanos::{Edit, Profile};
 use crate::actions::opened_files::Which;
@@ -204,8 +207,6 @@ pub async fn show(
 
     spaces::open(&user, nano.space_id).await?;
 
-    let chat = actions::chats::load(&nano, &user).await?;
-    let carded = chat.pages();
     let subagent = match place.subagent {
         Some(id) => actions::subagents::open(id, &[nano.id], None, &user).await?,
         None => None,
@@ -215,86 +216,110 @@ pub async fn show(
         place.subagent.is_some() && subagent.is_none() && request.header("x-inertia-partial-data").is_none(),
         404,
     )?;
-    let (tidied, tidier) = (nano.clone(), user.clone());
-    let (looked_at, scrolled, planned) = (nano.clone(), nano.clone(), nano.clone());
-    let hearer = user.clone();
-    let (viewer, reader, looker) = (user.clone(), user.clone(), user.clone());
+
     let open = Beside {
         artifact: place.artifact,
         revision: place.revision,
     };
-    let (opener, opened_by) = (nano.clone(), user.clone());
-    let (seer, seen_by) = (nano.clone(), user.clone());
-    let (chooser, chosen_by) = (nano.clone(), user.clone());
     let file = Which {
         upload: place.upload,
         shared: place.shared,
     };
-    let file_reader = user.clone();
     let looks = page_lists::read_looks(place.looks.as_deref());
     let touched = place.touched.as_deref().map(super::pages::read_touched);
     let is_part = touched.is_some();
-    let memories = actions::memories::cards(actions::memories::own(&nano).await?, &user).await?;
-    let memory_fits_shared = actions::memories::fits_shared(&nano).await?;
-    let may_delete = user.can(NanoPolicy::delete, &nano).await?;
-    let may_give_away = user.can(NanoPolicy::give_away, &nano).await?;
-    let services = actions::connections::labels(&user).await?;
-    let skills = actions::skills::choices(std::slice::from_ref(&nano), &user).await?;
+    let nanos_tidy = user.nanos_tidy_since.is_some();
+    let approval_mode = user.approval_mode;
+    let shown = &Arc::new(Shown {
+        user,
+        nano,
+        chat: OnceCell::new(),
+    });
 
     Ok(inertia::render(
         "Nanos/Show",
         props! {
-            nano => actions::nano_choices::card(&nano, &user).await?,
-            chat => chat,
+            nano => lazy(shown, async move |shown| {
+                Ok(serde_json::to_value(actions::nano_choices::card(&shown.nano, &shown.user).await?)?)
+            }),
+            chat => lazy(shown, async move |shown| Ok(serde_json::to_value(shown.chat().await?)?)),
             subagent => subagent,
-            services => services,
-            skills => skills,
+            services => lazy(shown, async move |shown| actions::connections::labels(&shown.user).await),
+            skills => lazy(shown, async move |shown| {
+                actions::skills::choices(std::slice::from_ref(&shown.nano), &shown.user).await
+            }),
             // Asks Docker, so only for a page with the panel open...
-            computer => inertia::optional(async move || {
-                actions::computers::load(&looked_at, &looker, &sandbox, place.folder, place.file).await
+            computer => lazy(shown, async move |shown| {
+                actions::computers::load(&shown.nano, &shown.user, &sandbox, place.folder, place.file).await
+            }).optional(),
+            earlier => lazy(shown, async move |shown| {
+                actions::chats::around(&shown.nano, &shown.user, &place.around.unwrap_or_default()).await
+            }).optional(),
+            routines => lazy(shown, async move |shown| {
+                actions::routine_cards::load(&shown.nano, &shown.user).await
+            }).optional(),
+            memories => lazy(shown, async move |shown| {
+                actions::memories::cards(actions::memories::own(&shown.nano).await?, &shown.user).await
             }),
-            earlier => inertia::optional(async move || {
-                actions::chats::around(&scrolled, &reader, &place.around.unwrap_or_default()).await
+            tidyings => lazy(shown, async move |shown| {
+                actions::tidying::journal(&shown.nano, &shown.user).await
+            }).optional(),
+            nanosTidy => nanos_tidy,
+            pages => lazy(shown, async move |shown| {
+                actions::pages::list(shown.nano.id, &shown.chat().await?.pages()).await
             }),
-            routines => inertia::optional(async move || actions::routine_cards::load(&planned, &viewer).await),
-            memories => memories,
-            tidyings => inertia::optional(async move || actions::tidying::journal(&tidied, &tidier).await),
-            nanosTidy => user.nanos_tidy_since.is_some(),
-            pages => actions::pages::list(nano.id, &carded).await?,
-            artifact => inertia::lazy(async move || {
-                Ok::<_, laravel::Error>(match beside(&opened_by, &opener, &open).await? {
-                    Some((page, shown)) => Some(super::pages::open(&opened_by, &page, &shown).await?),
+            artifact => lazy(shown, async move |shown| {
+                Ok(match beside(&shown.user, &shown.nano, &open).await? {
+                    Some((page, revision)) => Some(super::pages::open(&shown.user, &page, &revision).await?),
                     None => None,
                 })
             }),
-            views => inertia::lazy(async move || {
-                Ok::<_, laravel::Error>(match beside(&seen_by, &seer, &open).await? {
-                    Some((page, shown)) => {
-                        page_lists::views(&page, &shown, &seen_by, &looks, touched.as_deref()).await?
+            views => lazy(shown, async move |shown| {
+                Ok(match beside(&shown.user, &shown.nano, &open).await? {
+                    Some((page, revision)) => {
+                        page_lists::views(&page, &revision, &shown.user, &looks, touched.as_deref()).await?
                     }
                     None => Vec::new(),
                 })
             })
             .when(is_part, |views| views.merge().match_on("block")),
-            options => inertia::optional(async move || {
-                Ok::<_, laravel::Error>(match beside(&chosen_by, &chooser, &open).await? {
+            options => lazy(shown, async move |shown| {
+                Ok(match beside(&shown.user, &shown.nano, &open).await? {
                     Some((page, _)) => page_lists::options(&page).await?,
                     None => HashMap::new(),
                 })
+            }).optional(),
+            openedFile => lazy(shown, async move |shown| opened_files::open(&shown.user, file).await),
+            lists => lazy(shown, async move |shown| actions::lists::listed(shown.nano.space_id).await),
+            memoryFitsShared => lazy(shown, async move |shown| actions::memories::fits_shared(&shown.nano).await),
+            mayDelete => lazy(shown, async move |shown| shown.user.can(NanoPolicy::delete, &shown.nano).await),
+            mayGiveAway => lazy(shown, async move |shown| shown.user.can(NanoPolicy::give_away, &shown.nano).await),
+            isShared => lazy(shown, async move |shown| spaces::is_shared(shown.nano.space_id).await),
+            nanoUsage => lazy(shown, async move |shown| actions::usage::of_nano(&shown.nano, &shown.user).await),
+            nanoSpent => lazy(shown, async move |shown| {
+                actions::spending::spent(&shown.user, Some(shown.nano.id)).await
             }),
-            openedFile => inertia::lazy(async move || opened_files::open(&file_reader, file).await),
-            lists => actions::lists::listed(nano.space_id).await?,
-            memoryFitsShared => memory_fits_shared,
-            mayDelete => may_delete,
-            mayGiveAway => may_give_away,
-            isShared => spaces::is_shared(nano.space_id).await?,
-            nanoUsage => actions::usage::of_nano(&nano, &user).await?,
-            nanoSpent => actions::spending::spent(&user, Some(nano.id)).await?,
-            accountApprovalMode => user.approval_mode,
-            voices => inertia::optional(async move || actions::voice::voices(&hearer).await),
-            modelGroups => inertia::optional(async move || actions::models::groups(user.id).await),
+            accountApprovalMode => approval_mode,
+            voices => lazy(shown, async move |shown| actions::voice::voices(&shown.user).await).optional(),
+            modelGroups => lazy(shown, async move |shown| actions::models::groups(shown.user.id).await).optional(),
         },
     ))
+}
+
+/// What the props of a nano's page are read for.
+struct Shown {
+    user: User,
+    nano: Nano,
+    chat: OnceCell<Chat>,
+}
+
+impl Shown {
+    /// Read once, also when several props need it.
+    async fn chat(&self) -> laravel::Result<&Chat> {
+        self.chat
+            .get_or_try_init(|| actions::chats::load(&self.nano, &self.user))
+            .await
+    }
 }
 
 pub async fn update(

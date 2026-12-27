@@ -262,10 +262,11 @@ pub async fn of(person: impl Into<Person>) -> laravel::Result<Vec<Skill>> {
 pub async fn usable(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Vec<Skill>> {
     let all = of(person).await?;
 
-    Ok(all
-        .into_iter()
-        .filter(|skill| skill.active && (skill.all_nanos || skill.nanos.iter().any(|known| known.id == nano.id)))
-        .collect())
+    Ok(all.into_iter().filter(|skill| may_use(nano, skill)).collect())
+}
+
+fn may_use(nano: &Nano, skill: &Skill) -> bool {
+    skill.active && (skill.all_nanos || skill.nanos.iter().any(|known| known.id == nano.id))
 }
 
 /// A skill a nano can use for this person, by its name. One that's off looks like it isn't there.
@@ -678,18 +679,11 @@ pub struct Choice {
 
 /// The skills to pick from for a message that goes to these nanos. Each one only gets its own.
 pub async fn choices(nanos: &[Nano], person: impl Into<Person>) -> laravel::Result<Vec<Choice>> {
-    let person = person.into();
-    let mut skills = Vec::new();
+    let all = of(person).await?;
 
-    for nano in nanos {
-        skills.extend(usable(nano, person).await?);
-    }
-
-    skills.sort_by(|a, b| a.name.cmp(&b.name));
-    skills.dedup_by_key(|skill| skill.id);
-
-    Ok(skills
+    Ok(all
         .into_iter()
+        .filter(|skill| nanos.iter().any(|nano| may_use(nano, skill)))
         .map(|skill| Choice {
             name: skill.name,
             description: skill.description,

@@ -572,12 +572,11 @@ pub async fn record_edited(
 
 /// A nano's runs that haven't ended yet, oldest first.
 pub async fn unfinished(nano_ids: Vec<u64>) -> laravel::Result<Vec<Run>> {
-    Run::query()
-        .filter(Run::nano_id.is_in(nano_ids))
-        .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running, RunStatus::Waiting]))
-        .order_by(Run::id.asc())
-        .get()
-        .await
+    let mut runs = Run::unfinished().filter(Run::nano_id.is_in(nano_ids)).get().await?;
+    // In SQL, this would have SQLite go through all of a nano's runs, because one index has them in that order...
+    runs.sort_unstable_by_key(|run| run.id);
+
+    Ok(runs)
 }
 
 /// The nano's latest run in one conversation, leaving out messages that joined an earlier one, and when it only
@@ -639,10 +638,9 @@ pub async fn record_stop(nano: &Nano, person: Person, spared: Option<&str>) -> l
 
         // It may have asked another nano, and be waiting for the answer...
         let asked = delegation::open_for(nano, None, person).await?;
-        let own = Run::query()
+        let own = Run::unfinished()
             .filter(Run::nano_id.eq(nano.id))
             .filter(Run::group_id.is_null())
-            .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running, RunStatus::Waiting]))
             .get()
             .await?;
         // An answer or a report carries on with what the owner asked for...

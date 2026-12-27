@@ -278,14 +278,17 @@ pub async fn mentions_left(chain: &str) -> laravel::Result<usize> {
     Ok(usize::try_from(left)?)
 }
 
-/// Close what named a nano in a group, because these turns of it end before they began.
-pub async fn close_mentions(runs: &[Run]) -> laravel::Result<()> {
-    let ids: Vec<u64> = runs.iter().filter_map(|run| run.exchange_id).collect();
-
+/// Close what named a nano in a group that it leaves, also where its turn is over and only waited for what it
+/// asked others.
+pub async fn close_mentions(nano: &Nano, group_id: u64) -> laravel::Result<()> {
     Exchange::query()
-        .filter(Exchange::id.is_in(ids))
+        .filter(Exchange::asked_id.eq(nano.id))
+        .filter(Exchange::group_id.eq(group_id))
         .filter(Exchange::status.eq(ExchangeStatus::Open))
-        .filter(Exchange::awaits_answer.eq(false))
+        // What it was told from there is work in its own chat...
+        .filter(db::raw!(
+            "EXISTS (SELECT 1 FROM runs WHERE exchange_id = exchanges.id AND trigger = 'mention')"
+        ))
         .update()
         .status(ExchangeStatus::Stopped)
         .await?;
@@ -531,11 +534,7 @@ async fn has_more_to_do(exchange: &Exchange, run: &Run) -> laravel::Result<bool>
 
 /// The runs that still work on an exchange.
 async fn unfinished(exchange: &Exchange) -> laravel::Result<Vec<Run>> {
-    Run::query()
-        .filter(Run::exchange_id.eq(exchange.id))
-        .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running, RunStatus::Waiting]))
-        .get()
-        .await
+    Run::unfinished().filter(Run::exchange_id.eq(exchange.id)).get().await
 }
 
 /// End an exchange, and give the asker the answer if it's still around to use it.
@@ -648,11 +647,7 @@ pub async fn stop(mut chains: Vec<String>) -> laravel::Result<Aftermath> {
         .status(ExchangeStatus::Stopped)
         .await?;
 
-    let runs = Run::query()
-        .filter(Run::chain.is_in(chains))
-        .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running, RunStatus::Waiting]))
-        .get()
-        .await?;
+    let runs = Run::unfinished().filter(Run::chain.is_in(chains)).get().await?;
 
     end(runs).await
 }
@@ -738,11 +733,7 @@ pub async fn end_all(nano: &Nano, person: Option<Person>) -> laravel::Result<Aft
 
 /// End everything any nano does or asked others for, for this person. Call it in a transaction.
 pub async fn end_all_for(person: Person) -> laravel::Result<Aftermath> {
-    let mut runs = Run::query()
-        .filter(Run::user_id.eq(person.id()))
-        .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running, RunStatus::Waiting]))
-        .get()
-        .await?;
+    let mut runs = Run::unfinished().filter(Run::user_id.eq(person.id())).get().await?;
     let asked = Exchange::query()
         .filter(Exchange::user_id.eq(person.id()))
         .filter(Exchange::status.eq(ExchangeStatus::Open))
@@ -814,9 +805,8 @@ pub async fn goes_on(chain: &str) -> laravel::Result<bool> {
         return Ok(true);
     }
 
-    let unfinished = Run::query()
+    let unfinished = Run::unfinished()
         .filter(Run::chain.eq(chain))
-        .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running, RunStatus::Waiting]))
         .pluck(Run::exchange_id)
         .await?;
 
@@ -1063,8 +1053,13 @@ impl Teamwork {
             None => None,
         };
         let is_own = waiting.iter().any(|exchange| Person::from(exchange) == viewer);
-        let mut names: Vec<String> = waiting.into_iter().map(|exchange| exchange.asked_name).collect();
-        names.dedup();
+        let mut names: Vec<String> = Vec::new();
+
+        for exchange in waiting {
+            if !names.contains(&exchange.asked_name) {
+                names.push(exchange.asked_name);
+            }
+        }
 
         let ids: Vec<u64> = nanos.iter().map(|nano| nano.id).collect();
 
