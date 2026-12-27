@@ -1902,6 +1902,54 @@ async fn a_long_result_leaves_room_for_what_comes_after_it(_app: Application) ->
 }
 
 #[laravel::test]
+async fn a_nano_gets_all_of_a_long_text_or_file_of_code(_app: Application) -> laravel::Result<()> {
+    for kind in [SubagentKind::Coding, SubagentKind::Writing] {
+        let (_, nano) = nano().await?;
+        let _fake = NanoAgent::fake().reply_with(|prompt| match &prompt.text {
+            text if text.contains("automatic note") => "Saved.".to_owned(),
+            _ => "x".repeat(20_000),
+        });
+        let run = at_work(&nano, "chain").await?;
+        subagents::start(&nano, run.id, "call", "Game", kind, "Write it").await?;
+        wait_until("its end", async || {
+            Ok(all().await?.last().is_some_and(|one| one.outcome.is_some()))
+        })
+        .await?;
+
+        let result = all().await?.pop().and_then(|one| one.result).expect("a result");
+        assert_eq!(result.len(), 20_000);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn everyone_sees_what_a_subagent_is_for_and_only_its_person_the_model(_app: Application) -> laravel::Result<()> {
+    let (ann, nano) = nano().await?;
+    let ben = User::factory().create().await?;
+    join(&ben, nano.space_id).await?;
+    let mut one = subagent(&nano, None).await?;
+
+    for (kind, anns) in [
+        (SubagentKind::Writing, json!("claude-w")),
+        (SubagentKind::General, Value::Null),
+    ] {
+        update!(one {
+            kind: kind,
+            model_name: Some("claude-w".to_owned())
+        })
+        .await?;
+
+        for (person, model) in [(&ann, &anns), (&ben, &Value::Null)] {
+            let shown = serde_json::to_value(subagents::open(one.id, &[nano.id], None, person).await?)?;
+            assert_eq!((&shown["kind"], &shown["model"]), (&json!(kind), model));
+        }
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn other_peoples_subagents_keep_nothing_from_being_deleted(app: Application) -> laravel::Result<()> {
     for what in ["group", "leave", "archive", "nano"] {
         let sandbox = app.swap(Sandbox::fake_that_never_finishes());

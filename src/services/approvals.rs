@@ -688,9 +688,14 @@ impl Standing {
         let connected = self.connected.get(tool);
         let rule = connected.map(|tool| tool.rule);
 
-        // Its window is of use only with that tool, so a rule against one is against both...
-        let shows = tool == "run_command" && arguments["on_desktop"] == true;
-        let has = |effect| self.has_for(tool, effect) || shows && self.has(RuleKind::Tool, "use_desktop", effect);
+        // Some calls do what another tool is for, so a rule against that one is against both...
+        let also = match tool {
+            "run_command" if arguments["on_desktop"] == true => Some("use_desktop"),
+            "make_artifact" | "change_artifact" if arguments["file"].is_string() => Some("read_file"),
+            _ => None,
+        };
+        let has =
+            |effect| self.has_for(tool, effect) || also.is_some_and(|also| self.has(RuleKind::Tool, also, effect));
 
         if has(Effect::Block) || rule == Some(ToolRule::Block) {
             return Verdict::Refuse(
@@ -1101,6 +1106,22 @@ mod tests {
                 (Effect::Block, _) => assert!(matches!(decided, Verdict::Refuse(_))),
                 _ => assert_eq!(decided, Verdict::Ask),
             }
+        }
+    }
+
+    #[test]
+    fn a_no_to_reading_files_is_one_to_making_an_artifact_of_one() {
+        for tool in ["make_artifact", "change_artifact"] {
+            let decide = |effect, arguments| {
+                let rules = vec![rule(RuleKind::Tool, "read_file", effect)];
+
+                standing(ApprovalMode::Auto, false, rules).decide(tool, &arguments)
+            };
+            let file = json!({ "file": "a.html" });
+
+            assert!(matches!(decide(Effect::Block, file.clone()), Verdict::Refuse(_)));
+            assert_eq!(decide(Effect::Ask, file), Verdict::Ask);
+            assert_eq!(decide(Effect::Block, json!({ "source": "Tea" })), Verdict::Allow);
         }
     }
 

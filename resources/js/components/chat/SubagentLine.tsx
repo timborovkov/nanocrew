@@ -6,7 +6,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { BESIDE, besideAddress } from '@/lib/beside';
 import { useElapsed } from '@/lib/elapsed';
 import { useSubagentDraft } from '@/lib/feed';
-import { isAtWork, stateOf, workedFor } from '@/lib/subagents';
+import { isAtWork, madeFor, stateOf, workedFor } from '@/lib/subagents';
 import { describeTool } from '@/lib/tools';
 import type { Subagent } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -16,9 +16,13 @@ export default function SubagentLine({ subagent }: { subagent: Subagent }) {
     const { url } = usePage();
     const isWorking = subagent.state === 'working';
     const worked = workedFor(subagent, useElapsed(subagent.worked_ms, isWorking));
+    const made = madeFor(subagent);
 
     return (
-        <div data-from="tool" className="chat-tool flex min-h-6 items-center gap-1">
+        <div
+            data-from="tool"
+            className="chat-tool @container/subagent flex min-h-6 items-center gap-1"
+        >
             <Link
                 href={besideAddress(url, { subagent: subagent.id })}
                 {...BESIDE}
@@ -29,7 +33,21 @@ export default function SubagentLine({ subagent }: { subagent: Subagent }) {
                 ) : (
                     <SplitIcon aria-hidden="true" className="size-3.5 shrink-0" />
                 )}
-                <span className="max-w-1/2 shrink-0 truncate text-foreground">{subagent.name}</span>
+                <span
+                    className={cn(
+                        'shrink-0 truncate text-foreground',
+                        made ? 'max-w-2/5 @lg/subagent:max-w-1/2' : 'max-w-1/2',
+                    )}
+                >
+                    {subagent.name}
+                </span>
+                {made && <span className="shrink-0">{made}</span>}
+                {/* On a phone there's no room for it, and the panel says it too. */}
+                {subagent.model && (
+                    <span className="-ml-1 hidden max-w-1/3 shrink-0 truncate @lg/subagent:inline">
+                        · {subagent.model}
+                    </span>
+                )}
                 <Doing subagent={subagent} />
                 <ChevronRightIcon aria-hidden="true" className="-ml-1 size-3.5 shrink-0" />
                 {worked && <span className="ml-auto shrink-0 tabular-nums">{worked}</span>}

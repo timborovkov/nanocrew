@@ -143,6 +143,13 @@ describe('describeTool', () => {
         expect(describeTool(make, [], { arguments: made }).input).toBe(
             'language: python\nsource: a = 1',
         );
+        const copied = { title: 'Snake', kind: 'html', file: 'out/\u202Ea.html' };
+        expect(
+            describeTool(use('make_artifact', copied), [], { arguments: copied }).input,
+        ).toStartWith('file: out/');
+        expect(
+            describeTool(use('make_artifact', copied), [], { arguments: copied }).input,
+        ).not.toContain('\u202E');
         expect(describeTool(use('make_artifact', { kind: 'constructor' })).title).toBe(
             'Make an artifact',
         );

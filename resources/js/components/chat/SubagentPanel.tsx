@@ -17,7 +17,7 @@ import { currentEntries } from '@/lib/chat';
 import { useElapsed } from '@/lib/elapsed';
 import { useSubagentDraft } from '@/lib/feed';
 import { useEnding, usePageVisible } from '@/lib/screen';
-import { isAtWork, stateOf, stepsOf, whyWithoutSteps, workedFor } from '@/lib/subagents';
+import { isAtWork, madeFor, stateOf, stepsOf, whyWithoutSteps, workedFor } from '@/lib/subagents';
 import type { Face, Nano, OpenedSubagent, Service } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
@@ -71,8 +71,9 @@ function Progress({ subagent }: { subagent: OpenedSubagent }) {
     return (
         <div className="flex min-h-6 items-center gap-2 text-body-sm text-muted-foreground">
             {isWorking && <Spinner aria-hidden="true" className="size-3.5" />}
-            <p className="flex-1 tabular-nums">
-                {[stateOf(subagent), worked].filter(Boolean).join(' · ')}
+            <p className="min-w-0 flex-1 wrap-anywhere">
+                {[madeFor(subagent), subagent.model, stateOf(subagent)].filter(Boolean).join(' · ')}
+                {worked && <span className="tabular-nums"> · {worked}</span>}
             </p>
             {subagent.is_own && isAtWork(subagent) && <StopSubagent subagent={subagent} />}
         </div>
