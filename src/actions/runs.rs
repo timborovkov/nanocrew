@@ -28,8 +28,8 @@ use crate::actions::tries::{Next, Tries, With};
 use crate::actions::waiting::{self, Step};
 use crate::actions::{
     awaited_commands, call_settings, coding_sessions, computers, connections, delegation, goals, groups, keychain,
-    learning, meeting_settings, message_queue, people, subagents, tailnets, unread_tools, uploads, web_search,
-    workplaces,
+    meeting_settings, message_queue, people, quiet_chats, subagents, tailnets, unread_tools, uploads, web_search,
+    work_history, workplaces,
 };
 use crate::ai::memory::Shown;
 use crate::ai::nano_agent::ANSWER_TIME;
@@ -543,7 +543,7 @@ pub async fn latest(nano: &Nano, chat: ChatId) -> laravel::Result<Option<Run>> {
     let runs = Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::status.ne(RunStatus::Steered))
-        .filter(Run::trigger.ne(Trigger::Learning))
+        .filter(Run::trigger.is_not_in(Trigger::LOOKS_BACK))
         // One that waited for an answer may have ended after newer ones...
         .order_by(Run::updated_at.desc())
         .order_by(Run::id.desc());
@@ -611,10 +611,12 @@ pub async fn record_stop(nano: &Nano, person: Person, spared: Option<&str>) -> l
                 RunStatus::Running => true,
                 _ if Person::from(run) != person => false,
                 RunStatus::Waiting => asks_for_owner(run),
-                _ => matches!(
-                    run.trigger,
-                    Trigger::Answer | Trigger::Report | Trigger::Goal | Trigger::Command | Trigger::Learning
-                ),
+                _ => {
+                    matches!(
+                        run.trigger,
+                        Trigger::Answer | Trigger::Report | Trigger::Goal | Trigger::Command
+                    ) || run.trigger.looks_back()
+                }
             })
             .map(|run| run.chain);
 
@@ -733,7 +735,7 @@ pub async fn recover(mut run: Run, retry: bool) -> laravel::Result<()> {
     }
 
     // Nobody waits for it, and the next look back covers the same...
-    if run.trigger == Trigger::Learning && run.waiting_since.is_none() {
+    if run.trigger.looks_back() && run.waiting_since.is_none() {
         return finish(&run, &nano, RunStatus::Stopped, Ending::default()).await;
     }
 
@@ -834,7 +836,7 @@ async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> 
             routine_runs::settle_down(run, nano).await?;
         }
 
-        learning::settle_down(run, nano).await?;
+        quiet_chats::settle_down(run, nano).await?;
 
         let (news, next) = goals::run_ended(run, nano, status, &ending).await?;
         aftermath.add(next);
@@ -878,7 +880,7 @@ pub async fn interrupt_commands(sandbox: &str, run_ids: &[u64], is_alone: bool, 
 /// Get a nano going on what's in its queue. Not in a transaction, because it can't see that yet.
 pub async fn start(nano: &Nano) -> laravel::Result<()> {
     // In a task of its own, because ending a run goes deep, and so may whatever called this...
-    task::spawn(learning::make_way(nano.clone())).await??;
+    task::spawn(quiet_chats::make_way(nano.clone())).await??;
 
     let runner = laravel::resolve::<Runner>().await?;
 
@@ -989,7 +991,7 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
         }
         None => {
             // It runs none, and what the nano left going there isn't its own...
-            if run.trigger != Trigger::Learning {
+            if !run.trigger.looks_back() {
                 progress.end_commands().await;
             }
 
@@ -1063,8 +1065,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
 
     let asked_about = reviewed.iter().flat_map(|items| items.iter());
     let asked_about = asked_about.filter_map(|item| Some((item.tool.clone(), item.version.clone()?)));
-    let learns = run.trigger == Trigger::Learning;
-    let connections = if learns {
+    let connections = if run.trigger.looks_back() {
         Connections::default()
     } else {
         Connections::of(&nano, &gate, &asked_about.collect()).await?
@@ -1097,6 +1098,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let loads_libraries = super::libraries::may_load().await?;
     let joins_meetings = meeting_settings::for_person((&*run).into()).await?.is_some();
     let calls_people = call_settings::for_person((&*run).into()).await?.is_some();
+    let history = work_history::for_nano(&nano, (&*run).into()).await?;
     let has_heard = heard::is_any(&nano, (&*run).into()).await?;
     let mail = match others::for_run(run).await? {
         Some(inbox) => Some((inbox.clone(), others::address(&inbox, &nano).await?)),
@@ -1119,7 +1121,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .working_for(working_for.clone())
             .as_subagent(run_subagent)
             .keeping_at(goal.clone())
-            .looking_back(learns)
+            .looking_back(run.trigger == Trigger::Learning)
+            .reporting(history.is_some(), run.trigger == Trigger::WorkReport)
             .with_logins(!logins.is_empty())
             .coding_in(workplaces.clone())
             .searching(can_search)

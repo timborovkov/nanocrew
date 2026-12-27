@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::actions::devices::Login;
 use crate::actions::{connection_names, connections, managed_apps, registered_apps};
-use crate::models::{McpServer, Person, SignIn};
+use crate::models::{HistoryService, McpServer, Person, SignIn};
 use crate::services::addresses::Address;
 use crate::services::apps;
 use crate::services::mcp::oauth::{self, Callback, Client, Found, Grant, NotRenewed, Problem};
@@ -31,13 +31,23 @@ pub enum Purpose {
         name: String,
         /// Who may use it, chosen before leaving. See [`connections::NewServer`].
         nano_ids: Option<Vec<u64>>,
-        /// Whether they left from the welcome, and so come back to it.
+        /// Where they left from, and so come back to.
         #[serde(default)]
-        from_welcome: bool,
+        origin: Origin,
     },
     Again {
         server_id: u64,
     },
+}
+
+/// The page a sign-in began on. Only ever one of ours.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Origin {
+    #[default]
+    Apps,
+    Welcome,
+    /// It's for their work history. See `actions::work_history`.
+    History(HistoryService),
 }
 
 /// A sign-in that's waiting for its owner to come back. It's encrypted in their session, so

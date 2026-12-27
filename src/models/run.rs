@@ -261,6 +261,8 @@ pub enum Trigger {
     Command,
     /// The chat went quiet, and the nano looks back at what it can learn. See `actions::learning`.
     Learning,
+    /// The chat went quiet, and the nano reports what it worked on there. See `actions::work_history`.
+    WorkReport,
 }
 
 impl Trigger {
@@ -270,6 +272,13 @@ impl Trigger {
     /// What others only get to know the end of. What was said there is just for the run's person, and so is
     /// the file it's in.
     pub const PRIVATE: [Self; 2] = [Self::Meeting, Self::Call];
+
+    /// What a nano does by itself once a chat is quiet, in this order. See `actions::quiet_chats`.
+    pub const LOOKS_BACK: [Self; 2] = [Self::WorkReport, Self::Learning];
+
+    pub fn looks_back(self) -> bool {
+        Self::LOOKS_BACK.contains(&self)
+    }
 
     pub fn is_private(self) -> bool {
         Self::PRIVATE.contains(&self)
@@ -299,7 +308,8 @@ impl Trigger {
             | Self::Meeting
             | Self::Call
             | Self::Command
-            | Self::Learning => false,
+            | Self::Learning
+            | Self::WorkReport => false,
         }
     }
 
@@ -318,7 +328,8 @@ impl Trigger {
             | Self::Subagent
             | Self::Report
             | Self::Goal
-            | Self::Learning => false,
+            | Self::Learning
+            | Self::WorkReport => false,
         }
     }
 }

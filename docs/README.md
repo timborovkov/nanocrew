@@ -31,6 +31,7 @@
 ## Give nanos more
 
 - [Connect other services](connections.md)
+- [Have them report what they worked on](work-history.md)
 - [Let them sign in to websites](keychain.md)
 - [Have Claude Code do the coding](coding.md)
 - [Computers: more tools, internet, a browser and a desktop](computers.md)

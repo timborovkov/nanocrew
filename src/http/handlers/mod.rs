@@ -140,3 +140,4 @@ pub mod watches;
 pub mod webhooks;
 pub mod welcome;
 pub mod whatsapp;
+pub mod work_histories;

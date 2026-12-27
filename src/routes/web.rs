@@ -21,7 +21,7 @@ use crate::http::handlers::{
     skill_vouches, skills, space_invites, space_members, spaces, spending_limits, sso_accounts, sso_confirmations,
     sso_logins, sso_settings, starter_skills, stops, subagent_stops, tailnets, task_comments, task_moves, tasks,
     telegram_accounts, telegram_bots, telegram_codes, terminals, timezones, uploads, usage, videos, voice_settings,
-    vouches, waiting_mails, watches, welcome,
+    vouches, waiting_mails, watches, welcome, work_histories,
 };
 use crate::http::middleware::{
     limit_challenges, limit_confirmations, limit_pictures, limit_visits, refuse_nanos_browser,
@@ -386,6 +386,10 @@ pub fn routes(route: &mut Router) {
         route.put("/settings/keychain/{saved_login}", saved_logins::update);
         route.delete("/settings/keychain/{saved_login}", saved_logins::destroy);
 
+        route.get("/settings/history", work_histories::show);
+        route.post("/settings/history", work_histories::store);
+        route.patch("/settings/history", work_histories::update);
+        route.delete("/settings/history", work_histories::destroy);
         route.get("/settings/search", search_settings::show);
         route.put("/settings/search", search_settings::update);
         route.delete("/settings/search/key", search_settings::forget_key);

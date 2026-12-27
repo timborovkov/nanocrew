@@ -9,10 +9,10 @@ use crate::actions::connection_names;
 use crate::actions::connections::{self, NewServer};
 use crate::actions::devices::Login;
 use crate::actions::managed_apps::{self, Failed, Finished};
+use crate::actions::sign_ins::Origin;
 use crate::actions::sign_ins::Purpose;
 use crate::http::handlers::connection_sign_ins::{check_again, is_at_home};
 use crate::http::handlers::connections::{self as pages, NAME_IS_TAKEN, refused};
-use crate::http::handlers::welcome;
 use crate::models::{InstallPolicy, McpServer, McpServerPolicy, ServerKind, SignIn, User};
 use crate::services::composio::is_id;
 
@@ -80,7 +80,7 @@ pub async fn store(
     let purpose = Purpose::Add {
         name: input.name,
         nano_ids: input.nano_ids,
-        from_welcome: welcome::is_from(&headers),
+        origin: Origin::of(&headers),
     };
 
     send_away(&session, &user, &input.app, purpose).await
@@ -128,14 +128,10 @@ pub async fn show(
     };
 
     match finished.purpose.clone() {
-        Purpose::Add {
-            name,
-            nano_ids,
-            from_welcome,
-        } => {
+        Purpose::Add { name, nano_ids, origin } => {
             let server = add(&user, &session, finished, name, nano_ids).await?;
 
-            Ok(pages::added(&server, from_welcome).into_response())
+            Ok(pages::added(&server, origin).into_response())
         }
         Purpose::Again { server_id } => {
             // Removed while its owner was away, so nobody needs the new sign-in...

@@ -543,7 +543,8 @@ export interface Said {
         | 'meeting'
         | 'call'
         | 'command'
-        | 'learning';
+        | 'learning'
+        | 'work_report';
     /** The exchange with another nano that this is part of. */
     exchange_id?: number | null;
     /** The routine it belongs to. */
