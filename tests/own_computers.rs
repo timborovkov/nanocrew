@@ -15,7 +15,7 @@ use app::services::own_computers::protocol::{
 };
 use app::services::sandbox::Sandbox;
 use app::testing::{ended_login, join, login, settle, space_of};
-use laravel::ai::{self, Agent, Reply};
+use laravel::ai::{self, Reply};
 use laravel::model::{create, update};
 use laravel::task;
 use laravel::testing::prelude::*;
@@ -426,6 +426,7 @@ async fn what_came_from_outside_always_asks(app: Application) -> laravel::Result
             nano_id: nano.id,
             user_id: user.id,
             trigger: Trigger::Routine,
+            status: RunStatus::Completed,
             prompt: "Go",
             prompt_saved: true,
             attempts: 1_u32,
