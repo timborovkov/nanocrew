@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import { whenQuiet } from '@/lib/typing';
+
 /** About two screens of them. */
 const FIRST = 30;
 
@@ -22,41 +24,20 @@ const LONGEST_WAIT = 200;
 export function useGradually<Line>(lines: Line[]): Line[] {
     const [left, setLeft] = useState(() => leftOf(lines.length));
 
-    useEffect(() => (left > 0 ? whenQuiet(() => setLeft(fewerLeft), document) : undefined), [left]);
+    useEffect(() => {
+        if (left === 0) {
+            return undefined;
+        }
+
+        let cancel = whenQuiet(() => {
+            cancel = whenIdle(() => setLeft(fewerLeft));
+        }, PAUSE);
+
+        return () => cancel();
+    }, [left]);
 
     return left > 0 ? lines.slice(leftOf(lines.length, left)) : lines;
 }
-
-/** Runs something once nobody has typed for a moment. Returns how to call it off. */
-export function whenQuiet(run: () => void, page: EventTarget, pause = PAUSE): () => void {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let cancel: (() => void) | undefined;
-
-    const wait = (time: number) => {
-        clearTimeout(timer);
-        cancel?.();
-        timer = setTimeout(() => {
-            cancel = whenIdle(run);
-        }, time);
-    };
-    const onInput = () => {
-        lastInput = performance.now();
-        wait(pause);
-    };
-
-    page.addEventListener('input', onInput, true);
-    // They may have typed since the last step, or be in the middle of a word...
-    wait(Math.max(0, lastInput + pause - performance.now()));
-
-    return () => {
-        page.removeEventListener('input', onInput, true);
-        clearTimeout(timer);
-        cancel?.();
-    };
-}
-
-/** When someone last typed while something waited. */
-let lastInput = -Infinity;
 
 /** Not every browser says when it has nothing to do. */
 function whenIdle(run: () => void): () => void {

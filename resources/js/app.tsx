@@ -13,6 +13,7 @@ import { readRefusals } from '@/lib/refusals';
 import { keepSameProps } from '@/lib/same';
 import { resumeSharing } from '@/lib/share';
 import { tabTitle } from '@/lib/titles';
+import { watchTyping } from '@/lib/typing';
 import { watchVersion } from '@/lib/updates';
 import { guardTyping } from '@/lib/use-stay';
 import { visitOptions } from '@/lib/visiting';
@@ -20,6 +21,7 @@ import { isForMembers, startWorker } from '@/lib/worker';
 
 readRefusals();
 watchPointing();
+watchTyping();
 
 if (isForMembers(window.location.pathname)) {
     watchWork();

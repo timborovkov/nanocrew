@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 
 import { oncePerFrame } from '@/lib/once-per-frame';
+import { watchTyping } from '@/lib/typing';
 
 const { document, requestAnimationFrame } = globalThis;
 const page = { hidden: false };
@@ -81,6 +82,7 @@ test('where drawing takes long, the page is left alone for a while', () => {
         // What came meanwhile is shown together...
         now += 80;
         timers.splice(0).forEach(({ run }) => run());
+        timers.splice(0).forEach(({ run }) => run());
         draw();
         expect(runs).toBe(2);
 
@@ -95,4 +97,28 @@ test('where drawing takes long, the page is left alone for a while', () => {
         clock.mockRestore();
         timer.mockRestore();
     }
+});
+
+test('what takes long to draw waits while someone types', async () => {
+    const typing = new EventTarget();
+    let runs = 0;
+    const ask = oncePerFrame(() => {
+        runs += 1;
+        Bun.sleepSync(20);
+    });
+
+    watchTyping(typing);
+    ask();
+    draw();
+    await Bun.sleep(100);
+
+    typing.dispatchEvent(new Event('input'));
+    ask();
+    await Bun.sleep(100);
+    draw();
+    expect(runs).toBe(1);
+
+    await Bun.sleep(500);
+    draw();
+    expect(runs).toBe(2);
 });

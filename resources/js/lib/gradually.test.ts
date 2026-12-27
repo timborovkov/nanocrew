@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { fewerLeft, leftOf, whenQuiet } from '@/lib/gradually';
+import { fewerLeft, leftOf } from '@/lib/gradually';
 
 test('a long chat starts with its latest lines, and a short one with all', () => {
     expect(leftOf(300)).toBe(270);
@@ -25,30 +25,4 @@ test('new lines never push out older ones, and the latest stay when there are fe
     expect(leftOf(301, 100)).toBe(100);
     expect(leftOf(50, 100)).toBe(20);
     expect(leftOf(10, 100)).toBe(0);
-});
-
-test('more only comes once someone stops typing', async () => {
-    const page = new EventTarget();
-    let runs = 0;
-
-    whenQuiet(() => (runs += 1), page, 300);
-    page.dispatchEvent(new Event('input'));
-    await Bun.sleep(50);
-    page.dispatchEvent(new Event('input'));
-    await Bun.sleep(50);
-    expect(runs).toBe(0);
-
-    await Bun.sleep(500);
-    expect(runs).toBe(1);
-});
-
-test('what was called off never runs', async () => {
-    const page = new EventTarget();
-    let runs = 0;
-
-    whenQuiet(() => (runs += 1), page, 10)();
-    page.dispatchEvent(new Event('input'));
-    await Bun.sleep(30);
-
-    expect(runs).toBe(0);
 });
