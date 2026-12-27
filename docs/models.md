@@ -16,7 +16,7 @@ Nanocrew only tells a model what the [public list](configure.md) says it takes. 
 
 ## When a model doesn't answer
 
-If a provider is busy or can't be reached, a nano tries again up to three times. Each time it waits a bit longer, and nothing it did before is lost or done twice.
+If a provider is busy or can't be reached, or a model breaks off or says nothing, a nano tries again up to three times. Each time it waits a bit longer, and nothing it did before is lost or done twice.
 
 You can also pick a backup model in Settings, under Models. When yours still doesn't answer, has no credit left or turns the key down, your nanos finish what they're doing with the backup. The next task starts with your usual model again. There's no backup until you pick one, because its provider reads the work too and may cost you money.
 
@@ -24,7 +24,7 @@ You can also pick a backup model in Settings, under Models. When yours still doe
 
 Each model can only read so much at once. Nanocrew knows how much from the [public list](configure.md) or from your own model server, and learns it when a provider says that something was too long. Without any of that, it goes by 128,000 tokens. It never uses more than 400,000, because everything is read, and paid for, again in each step.
 
-When a task gets long, a nano first shortens what its tools returned a while ago. If that isn't enough, it sums up the older part and goes on from there. What people wrote stays word for word. Nothing is deleted from the chat.
+When a task gets long, a nano first shortens what its tools returned a while ago. If that isn't enough, it sums up the older part and goes on from there. If the model gives no summary, it goes on with an excerpt. What people wrote stays word for word. Nothing is deleted from the chat.
 
 A model on your own server is often loaded with less room than it was made for. Give it at least 32,000 tokens, or nanos with many tools have little left to work with.
 

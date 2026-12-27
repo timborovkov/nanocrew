@@ -51,11 +51,16 @@ struct Seen {
 static SENDING: Semaphore = Semaphore::const_new(MAX_SENDING);
 
 impl ErrorReports {
-    /// Count an error, and send it on if someone wants to see them.
+    /// Count an error, and send it on if someone wants to see them. A model that doesn't answer is only counted,
+    /// because that's nothing to fix, and its person reads it in the chat if nothing helped.
     pub fn take(&self, error: &laravel::Error) {
         let kind = kind_of(error);
 
         self.put_back([(kind.clone(), 1)]);
+
+        if RunFailure::is_to_be_expected(error) {
+            return;
+        }
 
         let Some(dsn) = laravel::config()
             .section::<Sentry>()
@@ -152,7 +157,7 @@ fn line_of_panic(text: &str) -> Option<(String, u32)> {
     Some((parts.next()?.to_owned(), parts.next()?.parse().ok()?))
 }
 
-/// What Sentry shows as one. Whatever goes wrong with a model has the same type and place, so what it was counts too.
+/// What Sentry shows as one. What a provider turned down has the same type and place, so its status and code count too.
 fn issue(kind: &Kind, error: &laravel::Error) -> Vec<String> {
     let mut issue = vec![kind.name.clone(), kind.place.clone()];
 
