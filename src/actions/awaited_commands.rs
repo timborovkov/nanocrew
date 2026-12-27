@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::actions::delegation::{Aftermath, plain};
 use crate::actions::{coding_sessions, runs, spaces};
-use crate::models::{AwaitedCommand, Nano, Person, Run, Trigger, User};
+use crate::models::{AwaitedCommand, CodingAgent, Nano, Person, Run, Trigger, User};
 use crate::services::runner::Runner;
 use crate::services::sandbox::{CommandOutput, Sandbox};
 
@@ -120,8 +120,9 @@ pub async fn has_any(nano: &Nano, person: Person) -> laravel::Result<bool> {
 pub struct Shown {
     pub key: String,
     pub what: String,
-    /// Where Claude Code works on it, if that's what it is. See `CodingSession`.
+    /// Where a coding agent works on it, if that's what it is. See `CodingSession`.
     pub workplace: Option<String>,
+    pub agent: Option<CodingAgent>,
 }
 
 pub async fn shown(nano: &Nano, viewer: Person) -> laravel::Result<Vec<Shown>> {
@@ -133,6 +134,7 @@ pub async fn shown(nano: &Nano, viewer: Person) -> laravel::Result<Vec<Shown>> {
             key: format!("command-{id}"),
             what,
             workplace: None,
+            agent: None,
         })
         .collect())
 }

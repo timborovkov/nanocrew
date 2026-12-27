@@ -51,7 +51,7 @@ pub struct Aftermath {
     interrupt: BTreeSet<(u64, u64)>,
     /// Commands in the background that have to end, each on its nano's computer.
     end: Vec<(Nano, String)>,
-    /// What Claude Code does that has to end, each with whose chat shows it.
+    /// What a coding agent does that has to end, each with whose chat shows it.
     halt: Vec<(Nano, CodingSession)>,
 }
 

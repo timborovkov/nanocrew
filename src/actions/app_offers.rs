@@ -43,13 +43,13 @@ impl Offer {
     }
 
     /// The form for it, in Settings.
-    pub fn path(self, nano: &Nano) -> String {
+    pub fn path(self) -> String {
         let way = match self {
             Self::Direct(_) => "add",
             Self::Composio(_) => COMPOSIO,
         };
 
-        format!("/settings/connections?{way}={}&nano={}", self.id(), nano.id)
+        format!("/settings/connections?{way}={}", self.id())
     }
 
     /// What the chat makes a card of. [`offered`] reads it again.

@@ -52,7 +52,7 @@ function LoginForm({ login, onSaved }: { login?: SavedLogin; onSaved: () => void
         password: '',
         code_key: '',
         without_codes: false,
-        all_nanos: login?.all_nanos ?? false,
+        all_nanos: login?.all_nanos ?? true,
         nano_ids: login?.nano_ids ?? [],
         asks: login?.asks ?? true,
     });
