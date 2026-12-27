@@ -14,7 +14,7 @@ pub enum ChatKind {
     Teams,
     /// Feishu too, which is what it's called in China.
     Lark,
-    /// Text messages, through Twilio.
+    /// Text messages, through one of `Carrier`.
     Sms,
 }
 

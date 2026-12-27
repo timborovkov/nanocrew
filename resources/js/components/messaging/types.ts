@@ -1,3 +1,5 @@
+import type { Carrier } from '@/lib/carriers';
+
 export interface Bot {
     username: string;
     /** Whether Telegram calls this server, instead of being asked. */
@@ -13,6 +15,8 @@ export interface ChatApp {
     /** Opens the chat with it. */
     address: string;
     number: string | null;
+    /** The phone company, for text messages. */
+    carrier: Carrier | null;
     callback: Callback | null;
     /** Whether anything came from there yet, for whoever set it up. */
     heard: boolean;

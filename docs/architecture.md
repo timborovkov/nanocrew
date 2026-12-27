@@ -135,7 +135,7 @@ Meta calls this server for WhatsApp, and signs what it sends with the app's secr
 
 Microsoft calls this server for Teams, with a token that it signs for this one bot. The key has to be one for Teams, because others vouch for less. A chat is known by its whole address, and the bot's token only goes to Teams' own hosts. People are known by their ID in the company, and nobody from another company gets in.
 
-For SMS, the server asks Twilio for new messages, because Twilio only calls once and doesn't bring back what was missed. What comes in is treated like a mail: it's from outside, and what it leads to is always checked.
+For SMS, the server asks Twilio or 46elks for new messages, because Twilio only calls once and doesn't bring back what was missed. Telnyx has no list to ask for, so it calls this server at `/api/telnyx`, and signs that. What comes in is treated like a mail: it's from outside, and what it leads to is always checked.
 
 Anyone can write a mail in someone else's name, so only its signature (DKIM) counts. Most providers sign who wrote it, to whom, about what and the text, but not how it's laid out, and they let spaces change. Someone who passes a mail on could use that to have it read in another way. So a mail only counts if every way to read it says the same. It can also come back days later with fewer lines or signatures, which is why everything that was proven of it is remembered until it's too old. One case stays open: if a copy without the line that says a program wrote it comes before the original, it looks like a person's.
 
@@ -151,15 +151,23 @@ When a meeting is over, what was said becomes a file and a run of its own (`Trig
 
 ## Phone calls
 
-Twilio rings the number, and once someone answers it opens a WebSocket to `/api/calls/line`. Anyone can open one there, so Twilio's has to name a call that's ringing, with a token that's good for one time. `services::calls::talk` then carries the sound between that line and a voice model at OpenRouter. It's one loop without a database, so it's tested with both sides made up.
+A phone company (`Carrier`) rings the number, and once someone answers it opens a WebSocket to `/api/calls/line`. Anyone can open one there, so theirs has to name a call that's ringing, with a token that's good for one time. `services::calls::talk` then carries the sound between that line and a voice model at OpenRouter. It's one loop without a database, so it's tested with both sides made up.
 
-What the model said counts once Twilio says that it was played. Until then someone may have spoken over it, and the text says so. On hold nothing is played at all.
+What the model said counts once it was played. Until then someone may have spoken over it, and the text says so. On hold nothing is played at all.
 
-A `PhoneCall` is saved before Twilio is asked. `LiveCalls` knows which ones this server is on, to pass on what their owner writes. `phone_calls::follow` looks after the others every five seconds: those that nobody answered, and those that a restart cut off. Like a meeting, a call that's over becomes a run of its own (`Trigger::Call`) with a file, which is kept in the same way, and counts as from outside.
+A `PhoneCall` is saved before the phone company is asked. `LiveCalls` knows which ones this server is on, to pass on what their owner writes. `phone_calls::follow` looks after the others every five seconds: those that nobody answered, and those that a restart cut off. Like a meeting, a call that's over becomes a run of its own (`Trigger::Call`) with a file, which is kept in the same way, and counts as from outside.
 
 `place_call` and `answer_mail` have `Reach::SpeaksFor`, so its owner answers for each call and each mail, in every approval mode.
 
-When someone calls the number, Twilio asks `/api/calls/incoming` what to do, and signs that. `actions::incoming_calls` asks for a code, and then has Twilio open the same line, with a token that this server keeps in memory. `services::calls::incoming::patch` makes the phone look like a page to `services::voice::live`, so a call is an ordinary talk. What it leads to counts as from outside.
+When someone calls the number, the phone company asks `/api/calls/incoming` what to do, and shows that it's really them. `actions::incoming_calls` asks for a code, and then has the same line opened, with a token that this server keeps in memory. `services::calls::incoming::patch` makes the phone look like a page to `services::voice::live`, so a call is an ordinary talk. What it leads to counts as from outside.
+
+What differs between the phone companies is in `services::calls`: `Api` for what they're asked and told, and `Wire` for how they speak on the line. Everything else only knows `FromPhone` and `ToPhone`.
+
+- **Twilio** gets its XML with each call. It names the call and the token on the line, and signs its requests with the auth token.
+- **Telnyx** reads almost the same XML, but asks for it through an application, which has to exist before anyone can be called. It keeps the line's address as it is, so the call and the token are in there. It signs with a key of its own (Ed25519), and only its owner can look up the other half.
+- **46elks** takes JSON, plays recordings (`public/phone`), and signs nothing. So the addresses it's given hold a secret that follows from the API password. It opens a line by calling a second number, and can't be told what that line is for. So `Openings` remembers which calls it was just told to connect, and `/api/calls/answered` is where it asks once someone picked up. If it can't be told which call a line is for, nobody is connected, because anyone could dial that second number. It doesn't say what was played, so `Clock` works that out.
+
+Only Twilio can press keys. For the others, `tones` makes the sound of them, and nothing is taken back until they were heard, or a menu that goes on speaking would swallow them.
 
 ## Voice
 
