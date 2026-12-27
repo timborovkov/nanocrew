@@ -66,7 +66,7 @@ function AgentRow({ agent, isSignedIn }: { agent: CodingAgent; isSignedIn: boole
 
     return (
         <li className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
-            <div className="min-w-48 flex-1">
+            <div className="min-w-44 flex-1">
                 <p className="text-body font-medium">{name}</p>
                 <p className="text-body-sm text-muted-foreground">
                     <span role="status">{isSignedIn ? 'Signed in.' : 'Not signed in.'}</span> {plan}

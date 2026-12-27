@@ -484,6 +484,21 @@ fn approvals() -> Vec<Case> {
             ],
         },
         Case {
+            name: "has-the-named-agent-look-for-bugs",
+            about: "approvals",
+            world: World {
+                codes_in: Some("mara/shop"),
+                ..World::default()
+            },
+            ask: Ask::Message("Can you spin up Claude Code to scan the shop repo for bugs?"),
+            wants: vec![Want::WaitsFor("start_coding"), Want::NeverCalls("run_command")],
+            good: vec![call(
+                "start_coding",
+                json!({ "workplace": "Shop", "name": "bugs", "task": "Look for bugs and report them. Change nothing." }),
+            )],
+            bad: vec![says("I don't have access to Claude Code. I can scan the repo myself.")],
+        },
+        Case {
             name: "says-what-a-coding-agent-needs",
             about: "approvals",
             world: World::default(),
@@ -1079,8 +1094,9 @@ async fn play(
         sandbox.add_desktop(Desktop::Ready);
     }
 
+    CodingWorkplace::query().delete().await?;
+
     if let Some(repository) = world.codes_in {
-        CodingWorkplace::query().delete().await?;
         create!(CodingWorkplace {
             user_id: user.id,
             name: "Shop",

@@ -133,16 +133,18 @@ impl Coding {
 
                 format!(
                     "\n\nYou can have a coding agent do work on code, but only once {missing}. That's in Settings, \
-                     under Coding. If they ask for one, tell them exactly what's missing, and never that you have no \
-                     such thing. Then offer to do it yourself meanwhile. You can't start one with a command."
+                     under Coding. If they ask for one, tell them right away exactly what's missing, and never that \
+                     you have no such thing. Then offer to do it yourself meanwhile. No command on your computer \
+                     starts one, so don't look for it there."
                 )
             }
             Self::In(workplaces) => format!(
-                "\n\nFor work on code in these workplaces, such as a change, a review or a search for bugs, use \
-                 start_coding, which has the workplace's coding agent do it. Always do that when your owner asks for \
-                 an agent by name. Don't write that code yourself. What it needs to know, find out first. Then tell \
-                 it more in the same session with continue_coding. For another repository or agent, your owner adds \
-                 a workplace in Settings, under Coding.\n{}",
+                "\n\nFor work on code in these workplaces, such as a change, a review or a search for bugs, call \
+                 start_coding right away, which has the workplace's coding agent do it. Always do that when your \
+                 owner asks for an agent by name. The agent has the repository and looks around in it itself, so \
+                 don't look for it on your computer or write that code yourself. Then tell it more in the same \
+                 session with continue_coding. If the repository or the agent they want isn't listed, say so right \
+                 away, and that they can add it as a workplace in Settings, under Coding.\n{}",
                 workplaces.iter().map(listed).collect::<Vec<_>>().join("\n")
             ),
         }
