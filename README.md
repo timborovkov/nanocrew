@@ -33,6 +33,8 @@ They also:
 
 - run commands, and make files such as spreadsheets and slides
 - work on code in [your GitHub repositories](docs/computers.md#github-gitlab-and-other-tools), once their computers have internet access
+- hand coding to [Claude Code](docs/coding.md), on your own plan
+- [record and edit videos](docs/computers.md#videos), such as a demo of what they built
 - remember what matters, and learn from what you correct, by writing down for themselves how to do it next time
 - work by themselves, on a schedule or when another app calls
 - write documents and code, and make drawings, which open beside the chat
@@ -47,7 +49,7 @@ You, the people you share a space with and your nanos also have one board for wh
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/tasks-dark.webp"><img src="docs/images/tasks-light.webp" alt="The board of Halden Coffee, with the columns To do, Doing, Review and Done. Each card says what to do and who does it, and some have a date." width="980"></picture>
 
-**You decide how far they go on their own.** Let them get on with it, have a second model check each step, or see it yourself first. New accounts start on Auto, where [a model checks each step](docs/security.md#when-nanos-ask-you) and asks you when it isn't sure. You change that in Settings, under Approvals.
+**You decide how far they go on their own.** Let them get on with it, have a model check each step, or see it yourself first. New accounts start on Auto, where [the checking model](docs/security.md#when-nanos-ask-you) asks you when it isn't sure. You change that in Settings, under Approvals.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/approval-dark.webp"><img src="docs/images/approval-light.webp" alt="An email to a courier, asking for €212 back. Under it: Send this email with Mail? The buttons are Allow once, Always allow and Deny." width="608"></picture>
 
@@ -65,7 +67,7 @@ Some things do go out, and you decide about each:
 | ----------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | What a nano reads and writes as it works                          | The provider of the model you choose                                              | Use [a model of your own](docs/models.md#ollama), with Ollama for example                  |
 | Web searches, and visits to web pages                             | Google and DuckDuckGo, and the sites, with your server's address but not who asks | [Turn search off](docs/web-search.md) or choose another service, and block sites           |
-| What a nano sends, buys or changes                                | Whoever it's for                                                                  | Nanos ask you first, until [you tell them not to](docs/security.md#when-nanos-ask-you)     |
+| What a nano sends, buys or changes                                | Whoever it's for                                                                  | A model checks it first. [Set nanos to Ask](docs/security.md#when-nanos-ask-you) to see it |
 | What you use an app or a service for                              | That service, such as Telegram or Google Calendar                                 | Nothing is connected until you do it                                                       |
 | A daily count of what's used, without names, content or addresses | The people who make Nanocrew, once a notice told you and a day has passed         | `TELEMETRY=off`. [This is all of it](docs/telemetry.md)                                    |
 | Requests for new prices and images                                | [models.dev](https://models.dev) and GitHub, with your server's address           | `MODEL_LIST_URL=off`, and [images of your own](docs/computers.md#build-the-image-yourself) |
