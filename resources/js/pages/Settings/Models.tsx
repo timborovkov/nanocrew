@@ -95,7 +95,7 @@ export default function Models({
                     />
                 </Setting>
             )}
-            {connections.length > 0 && (
+            {(connections.length > 0 || pictureModel) && (
                 <Setting
                     id="picture-model"
                     title="Pictures"

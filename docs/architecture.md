@@ -111,7 +111,7 @@ Sound and pictures don't go through the framework, so `voice::hear`, `readings::
 
 - **Counted first.** `runs.paid_pictures` goes up before the request, in one statement that adds up the whole chain, like paid searches. So nanos that work at once can't both get the last one, and a failed one stays counted.
 - **Asked once.** After a timeout nobody can tell whether the provider made it and charged. So the error says that, and tells the nano not to try again.
-- **A task of its own** asks and writes down the cost, because Stop drops the run but not what the provider charges.
+- **A task of its own** asks and writes down the cost, because Stop drops the run but not what the provider charges. The record is there before the request, without a cost, so a restart can't lose it. It goes again if nothing was charged.
 - **What it cost** comes from OpenRouter and xAI with each picture. OpenAI and Google only say how many tokens it took, so their prices are in the code, and only models with one can be picked. Otherwise a limit wouldn't count them.
 - The computer is turned on before that, because a picture that can't be saved is paid for all the same.
 

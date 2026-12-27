@@ -55,7 +55,22 @@ pub async fn make_picture(
         picture.ending()
     );
     let saved = sandbox.write_file(&agent.nano.sandbox, &path, &picture.bytes).await;
-    agent.used(saved)?;
+    // Otherwise it would just call this again, and its owner would pay twice...
+    agent.used(saved).map_err(|error| {
+        let reason = if error.status().is_server_error() {
+            "Your computer didn't take it.".to_owned()
+        } else {
+            error.to_string()
+        };
+
+        laravel::abort_with(
+            422,
+            format!(
+                "The picture was made, and may have cost something, but it couldn't be saved in your files, so it's \
+                 gone. {reason} Don't make it again by yourself: tell your owner, and make another one only if they ask for it."
+            ),
+        )
+    })?;
 
     let mut told = json!({
         "path": path,

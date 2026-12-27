@@ -1,11 +1,13 @@
 //! Models that make pictures. Each provider has its own way to ask one, and to say what it cost.
 
+use std::error::Error;
 use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use futures_util::StreamExt;
 use laravel::ai;
+use laravel::http::client::reqwest;
 use laravel::http::client::reqwest::redirect::Policy;
 use laravel::http::client::{self, PendingRequest};
 use laravel::prelude::*;
@@ -198,8 +200,12 @@ pub async fn make(access: &Access, model: &str, wanted: &Wanted<'_>) -> Answer {
     let (status, body) = match tokio::time::timeout(TIMEOUT, asked).await {
         Ok(Ok(answer)) => answer,
         Ok(Err(nothing)) => return nothing,
-        Err(_) => return Answer::nothing(format!("{name} took too long to make this."), true),
+        Err(_) => return too_slow(name),
     };
+
+    if status == 408 {
+        return too_slow(name);
+    }
 
     if !(200..300).contains(&status) {
         // One that broke down may have got as far as charging for it...
@@ -211,6 +217,10 @@ pub async fn make(access: &Access, model: &str, wanted: &Wanted<'_>) -> Answer {
     };
 
     read(access.provider, &body)
+}
+
+fn too_slow(name: &str) -> Answer {
+    Answer::nothing(format!("{name} took too long to make this."), true)
 }
 
 fn ask(access: &Access, model: &str, wanted: &Wanted<'_>) -> PendingRequest {
@@ -376,8 +386,8 @@ async fn send(name: &str, request: PendingRequest) -> Result<(u16, Vec<u8>), Ans
         .configure_transport(|transport| transport.redirect(Policy::none()))
         .stream()
         .await
-        // It may have heard all of it...
-        .map_err(|error| Answer::nothing(unreachable(name, &error), true))?;
+        // Once connected, it may have heard all of it...
+        .map_err(|error| Answer::nothing(unreachable(name, &error), !never_connected(&error)))?;
     let status = response.status().as_u16();
     let mut chunks = response.chunks();
     let mut body = Vec::new();
@@ -392,6 +402,14 @@ async fn send(name: &str, request: PendingRequest) -> Result<(u16, Vec<u8>), Ans
     }
 
     Ok((status, body))
+}
+
+/// Whether nothing can have been sent.
+fn never_connected(error: &client::Error) -> bool {
+    error
+        .source()
+        .and_then(|source| source.downcast_ref::<reqwest::Error>())
+        .is_some_and(reqwest::Error::is_connect)
 }
 
 /// The provider's own words stay out of it, because they can hold the key or what was asked for.

@@ -4,6 +4,9 @@ use app::actions::nanos::open_conversation;
 use app::actions::{chats, runs};
 use app::ai::NanoAgent;
 use app::models::{ApprovalMode, ModelConnection, Nano, Provider, Purpose, Run, Trigger, UsageRecord, User};
+use app::services::addresses::Address;
+use app::services::image_models::{self, Wanted};
+use app::services::providers::Access;
 use app::services::sandbox::Sandbox;
 use app::testing::{owner, settle};
 use base64::Engine;
@@ -206,6 +209,111 @@ async fn a_failed_picture_is_never_tried_again(app: Application) -> laravel::Res
     // Nobody knows what it cost, and it still took one of what the request gets...
     assert_eq!(paid().await?.cost, None);
     assert_eq!(Run::query().first_or_fail().await?.paid_pictures, 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn what_may_have_cost_something_goes_by_how_it_failed(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+
+    for (status, says, records) in [(408, "took too long", 1), (401, "didn't accept the key", 0)] {
+        let (user, nano, _) = artist(Provider::OpenRouter, MODEL).await?;
+        let _http = answering(OPENROUTER, client::response().status(status).json(json!({})));
+
+        let answer = work(&nano, vec![draw(json!({ "prompt": "A red fox" }))]).await?[0].to_string();
+        assert!(answer.contains(says), "{answer}");
+        assert_eq!(answer.contains("may have cost something"), records == 1, "{answer}");
+        let written = UsageRecord::query()
+            .filter(UsageRecord::user_id.eq(user.id))
+            .filter(UsageRecord::purpose.eq(Purpose::Draw))
+            .count()
+            .await?;
+        assert_eq!(written, records, "{status}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_request_that_never_left_cost_nothing(_app: Application) -> laravel::Result<()> {
+    // Nobody listens there any more...
+    let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+    let access = Access {
+        provider: Provider::Compatible,
+        address: Some(Address::parse(&format!("http://127.0.0.1:{port}/v1"), true).expect("an address")),
+        key: None,
+        account: None,
+    };
+    let wanted = Wanted {
+        prompt: "A red fox",
+        shape: None,
+        original: None,
+    };
+
+    let answer = image_models::make(&access, "flux", &wanted).await;
+    assert!(
+        answer
+            .picture
+            .is_err_and(|reason| reason.contains("couldn't be reached"))
+    );
+    assert!(!answer.charged);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_picture_that_cannot_be_saved_is_not_bought_again(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (_, nano, _) = artist(Provider::OpenRouter, MODEL).await?;
+    // So there can't be a folder of that name...
+    sandbox.write_file(&nano.sandbox, "pictures", b"mine").await?;
+    let _http = answering(OPENROUTER, painted(0.04));
+
+    let answer = work(&nano, vec![draw(json!({ "prompt": "A red fox" }))]).await?[0].to_string();
+    assert!(answer.contains("couldn't be saved"), "{answer}");
+    assert!(answer.contains("Don't make it again"), "{answer}");
+    assert_eq!(paid().await?.cost, Some(0.04));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn others_see_the_picture_but_not_what_it_cost(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let (mut user, nano, _) = artist(Provider::OpenRouter, MODEL).await?;
+    let ben = User::factory().create().await?;
+    app::testing::join(&ben, nano.space_id).await?;
+    update!(user {
+        spending_limit: Some(0.05)
+    })
+    .await?;
+
+    {
+        let _http = answering(OPENROUTER, painted(0.06));
+        work(&nano, vec![draw(json!({ "prompt": "A red fox" }))]).await?;
+    }
+    let own = answers(&nano).await?;
+    assert_eq!(own[0]["cost"], "$0.060");
+
+    let chat = serde_json::to_value(chats::load(&nano, &ben).await?)?;
+    let used = chat["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .find(|entry| entry["kind"] == "used")
+        .expect("a call");
+    assert_eq!(used["output"]["value"]["path"], own[0]["path"]);
+    assert!(!chat.to_string().contains("$0.060"), "{chat}");
+
+    // Neither does the model that works for them...
+    let http = client::fake().with("api.anthropic.com/*", client::response().status(400).json(json!({})));
+    runs::enqueue(&nano, &ben, Trigger::Message, "What did you make?").await?;
+    settle(&nano).await?;
+    let sent = http.sent();
+    let request = sent.last().expect("a request").data().to_string();
+    assert!(request.contains("A red fox"), "{request}");
+    assert!(!request.contains("$0.060"), "{request}");
 
     Ok(())
 }

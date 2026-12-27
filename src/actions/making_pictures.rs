@@ -128,8 +128,10 @@ pub async fn make(
 
     let (nano_id, nano_name, provider) = (nano.id, nano.name.clone(), connection.provider);
 
-    // Its own task, because stopping the nano wouldn't take back what the provider charges for...
+    // Its own task, because stopping the nano wouldn't take back what the provider charges for. It's written down
+    // before that, or a restart meanwhile would lose it...
     let answer = task::spawn(async move {
+        let record = write_down(person, nano_id, nano_name, &connection, &model).await?;
         let wanted = Wanted {
             prompt: &prompt,
             shape,
@@ -137,15 +139,13 @@ pub async fn make(
         };
         let answer = image_models::make(&access, &model, &wanted).await;
 
-        if answer.charged
-            && let Err(error) = write_down(person, nano_id, nano_name, &connection, model, &answer).await
-        {
+        if let Err(error) = settle(person, record, &answer).await {
             laravel::report(error);
         }
 
-        answer
+        Ok::<_, laravel::Error>(answer)
     })
-    .await?;
+    .await??;
 
     let drawn = match answer.picture {
         Ok(bytes) => pictures::redraw(bytes)
@@ -182,29 +182,42 @@ async fn write_down(
     nano_id: u64,
     nano_name: String,
     connection: &ModelConnection,
-    model: String,
-    answer: &Answer,
-) -> laravel::Result<()> {
+    model: &str,
+) -> laravel::Result<UsageRecord> {
     create!(UsageRecord {
         user_id: person.id(),
         nano_id: Some(nano_id),
         nano_name: nano_name,
         connection_id: Some(connection.id),
         provider: Some(connection.provider),
-        model: model.clone(),
-        asked_model: model,
+        model: model.to_owned(),
+        asked_model: model.to_owned(),
         purpose: Purpose::Draw,
-        input_tokens: answer.input_tokens,
+        input_tokens: 0_u64,
         cached_tokens: 0_u64,
         cache_write_tokens: 0_u64,
-        output_tokens: answer.output_tokens,
+        output_tokens: 0_u64,
         seconds: None::<u32>,
         characters: None::<u32>,
-        cost: answer.cost,
+        cost: None::<f64>,
         // The price list only knows what text costs...
         price_after: None::<Timestamp>,
     })
-    .await?;
+    .await
+}
+
+/// Write down what it cost, or that it was never charged for.
+async fn settle(person: Person, mut record: UsageRecord, answer: &Answer) -> laravel::Result<()> {
+    if answer.charged {
+        update!(record {
+            input_tokens: answer.input_tokens,
+            output_tokens: answer.output_tokens,
+            cost: answer.cost,
+        })
+        .await?;
+    } else {
+        record.delete().await?;
+    }
 
     laravel::resolve::<Feed>().await?.person_changed(person);
 
