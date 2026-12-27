@@ -9,13 +9,15 @@ use std::time::Duration;
 use image::{ImageFormat, ImageReader};
 
 use super::browser::JPEG;
-use super::desktop::{AS_SCREEN, on_display, put_up_desktop};
+use super::desktop::{AS_SCREEN, Desk, IS_OPEN, as_options, put_up_desktop};
 use super::docker::{Docker, unavailable};
 use super::pointing::{Sight, View, Window, blank, looks_alike};
 use super::{Mode, Sandbox};
 
 /// What stands where a page has its address.
 pub const DESKTOP: &str = "The desktop";
+/// The same for a picture of a subagent's screen.
+pub const SUBAGENTS_DESKTOP: &str = "A subagent's desktop";
 
 /// Looks at the screen, or does what's on its input first: lines of how many milliseconds to wait, and a
 /// message to the screen in hex. Then it waits until not much moves any more, and writes how long its JPEG is, in
@@ -103,7 +105,7 @@ const WINDOWS: &str = include_str!("windows.py");
 /// may fail or take too long, and then there's only the picture.
 const SHOW: &str = "\
     python3 -I -c \"$2\" \"$1\" || exit
-    export DISPLAY=:$(cat .screen/number) XAUTHORITY=/home/screen/.screen/secret
+    export DISPLAY=:$(cat .screen/number) XAUTHORITY=$PWD/.screen/secret
     timeout -s KILL 3 python3 -I -c \"$3\" 2>/dev/null
     exit 0";
 /// Opens a file with whatever program is for it, as the desktop itself would. See `docker/computer/desktop/start.sh`.
@@ -112,6 +114,7 @@ const OPEN: &str = "\
     [ -e \"$1\" ] || exit 3
     setsid xdg-open \"$1\" >/dev/null 2>&1 </dev/null &";
 const NO_FILE: i32 = 3;
+const NOT_OPEN: i32 = 9;
 
 /// Programs may take a while to show anything.
 const APPEARS: &str = "20";
@@ -312,25 +315,36 @@ impl Told {
     }
 }
 
+impl Desk {
+    /// What stands where a page has its address, in the pictures of it.
+    pub fn address(self) -> &'static str {
+        match self {
+            Self::Nano => DESKTOP,
+            Self::Subagent(_) => SUBAGENTS_DESKTOP,
+        }
+    }
+}
+
 impl Sandbox {
-    /// Look at the desktop. It opens if it isn't.
-    pub async fn see_desktop(&self, name: &str) -> laravel::Result<Sight> {
+    /// Look at a desktop. It opens if it isn't.
+    pub async fn see_desktop(&self, name: &str, desk: Desk) -> laravel::Result<Sight> {
         let docker = match &*self.here()? {
             Mode::Docker(docker) => docker.clone(),
             Mode::Fake(fake) => {
-                fake.open_desktop();
+                fake.open_desktop(desk);
 
-                return Ok(blank_desktop());
+                return Ok(blank_desktop(desk));
             }
         };
 
-        if let Some(sight) = look(&docker, name, "0", "").await? {
+        if let Some(sight) = look(&docker, name, desk, "0", "").await? {
             return Ok(sight);
         }
 
-        put_up_desktop(&docker, name).await?;
+        self.note_desktop(name, desk);
+        put_up_desktop(&docker, name, desk).await?;
 
-        look(&docker, name, APPEARS, "").await?.ok_or_else(gone)
+        look(&docker, name, desk, APPEARS, "").await?.ok_or_else(gone)
     }
 
     /// Do something on the desktop, and see what it became.
@@ -339,7 +353,7 @@ impl Sandbox {
     /// about has to look the same: what's around its first point, or all of it for whatever has the keyboard.
     pub async fn use_desktop(
         &self,
-        name: &str,
+        (name, desk): (&str, Desk),
         view: &View,
         action: &Action,
         looked_like: Option<&[u8]>,
@@ -359,12 +373,12 @@ impl Sandbox {
             Mode::Fake(fake) => {
                 fake.use_desktop(action);
 
-                return Ok(blank_desktop());
+                return Ok(blank_desktop(desk));
             }
         };
 
         if let (Some(then), false) = (looked_like, matches!(action, Action::Open(_))) {
-            let now = look(&docker, name, "0", "").await?.ok_or_else(gone)?;
+            let now = look(&docker, name, desk, "0", "").await?.ok_or_else(gone)?;
 
             if !looks_alike(then, &now.image, action.points().first().copied()) {
                 return Err(laravel::abort_with(
@@ -376,25 +390,26 @@ impl Sandbox {
         }
 
         if let Action::Open(path) = action {
-            let display = put_up_desktop(&docker, name).await?;
+            self.note_desktop(name, desk);
+            let settings = put_up_desktop(&docker, name, desk).await?;
             let (code, _) = docker
-                .run_script(name, &on_display(&display), TIME_LIMIT, (OPEN, &[path]), &[], 64)
+                .run_script(name, &as_options(&settings), TIME_LIMIT, (OPEN, &[path]), &[], 64)
                 .await?;
 
             return match code {
-                Some(0) => look(&docker, name, APPEARS, "").await?.ok_or_else(gone),
+                Some(0) => look(&docker, name, desk, APPEARS, "").await?.ok_or_else(gone),
                 Some(NO_FILE) => Err(laravel::abort_with(422, "There's no such file.")),
                 _ => Err(unavailable("its desktop couldn't open that")),
             };
         }
 
-        look(&docker, name, "0", &action.told()).await?.ok_or_else(gone)
+        look(&docker, name, desk, "0", &action.told()).await?.ok_or_else(gone)
     }
 }
 
 /// Nothing if the desktop isn't open.
-async fn look(docker: &Docker, name: &str, appears: &str, told: &str) -> laravel::Result<Option<Sight>> {
-    let is_there = format!("[ -S .screen/socket ] && pgrep -x -u screen Xtigervnc >/dev/null || exit 9\n{SHOW}");
+async fn look(docker: &Docker, name: &str, desk: Desk, appears: &str, told: &str) -> laravel::Result<Option<Sight>> {
+    let is_there = desk.at(&format!("{IS_OPEN} || exit {NOT_OPEN}\n{SHOW}"), NOT_OPEN);
     let (code, answer) = docker
         .run_script(
             name,
@@ -408,7 +423,7 @@ async fn look(docker: &Docker, name: &str, appears: &str, told: &str) -> laravel
 
     match code {
         Some(0) => {}
-        Some(9) => return Ok(None),
+        Some(NOT_OPEN) => return Ok(None),
         _ => return Err(unavailable("its desktop couldn't be seen")),
     }
 
@@ -424,13 +439,13 @@ async fn look(docker: &Docker, name: &str, appears: &str, told: &str) -> laravel
 
     Ok(Some(Sight {
         windows: serde_json::from_slice(windows).ok(),
-        ..sight(image.to_vec(), width, height)
+        ..sight(desk, image.to_vec(), width, height)
     }))
 }
 
-fn sight(image: Vec<u8>, width: u32, height: u32) -> Sight {
+fn sight(desk: Desk, image: Vec<u8>, width: u32, height: u32) -> Sight {
     Sight {
-        address: DESKTOP.to_owned(),
+        address: desk.address().to_owned(),
         image,
         view: View::of_desktop(width, height),
         dismissed: None,
@@ -438,7 +453,7 @@ fn sight(image: Vec<u8>, width: u32, height: u32) -> Sight {
     }
 }
 
-fn blank_desktop() -> Sight {
+fn blank_desktop(desk: Desk) -> Sight {
     let window = Window {
         title: "budget.xlsx".to_owned(),
         x: 0,
@@ -451,7 +466,7 @@ fn blank_desktop() -> Sight {
 
     Sight {
         windows: Some(vec![window]),
-        ..sight(blank(DESKTOP).image, 80, 60)
+        ..sight(desk, blank(DESKTOP).image, 80, 60)
     }
 }
 
