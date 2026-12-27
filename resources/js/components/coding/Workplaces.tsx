@@ -27,12 +27,12 @@ export default function Workplaces({ signedIn, workplaces, nanos }: Props) {
     return (
         <Setting
             id="workplaces"
-            title="Workplaces"
+            title="Code workplaces"
             about={
                 <>
                     <p>
-                        A workplace is a repository that your nanos can have a coding agent work in.
-                        Ask a nano for a change or a review there, and it tells you how it went.
+                        A code workplace is a repository that your nanos can have a coding agent
+                        work in. Ask a nano to set one up, or for a change or a review there.
                     </p>
                     <p>
                         The agent does everything there without asking, with what your{' '}
@@ -47,7 +47,8 @@ export default function Workplaces({ signedIn, workplaces, nanos }: Props) {
             <Problem text={problem} className="mb-4" />
             {workplaces.length === 0 && (
                 <p className="mb-4 text-body font-medium">
-                    Your nanos can’t use a coding agent yet. Add a repository first.
+                    Your nanos can’t use a coding agent yet. Ask one to add a repository, or do it
+                    here.
                 </p>
             )}
             {workplaces.length > 0 && (
@@ -64,7 +65,7 @@ export default function Workplaces({ signedIn, workplaces, nanos }: Props) {
                 </ul>
             )}
             <Button variant="outline" onClick={() => setOpen('new')}>
-                <PlusIcon /> New workplace
+                <PlusIcon /> New code workplace
             </Button>
             {open && (
                 <WorkplaceDialog

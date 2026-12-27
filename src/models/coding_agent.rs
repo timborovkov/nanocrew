@@ -1,9 +1,10 @@
+use laravel::ai;
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 
 /// A program that writes code by itself, on its owner's coding computer. `actions::coding_agents` knows how each
 /// one works.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum, ai::Schema)]
 #[serde(rename_all = "snake_case")]
 pub enum CodingAgent {
     #[default]

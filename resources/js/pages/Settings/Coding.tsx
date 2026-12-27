@@ -51,12 +51,11 @@ export default function Coding({ coding, signed_in: signedIn, workplaces, nanos 
                     </ul>
                 )}
             </Setting>
-            {coding === 'ready' && (
-                <>
-                    <Workplaces signedIn={signedIn} workplaces={workplaces} nanos={nanos} />
-                    <Computer />
-                </>
+            {/* A nano can add one before anyone signed in... */}
+            {(coding === 'ready' || workplaces.length > 0) && (
+                <Workplaces signedIn={signedIn} workplaces={workplaces} nanos={nanos} />
             )}
+            {coding === 'ready' && <Computer />}
         </>
     );
 }

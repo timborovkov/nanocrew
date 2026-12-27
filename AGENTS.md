@@ -419,7 +419,9 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - It's a computer without a nano. Whatever goes through all computers has to know that, such as `remove_leftover_computers`, `places::left_in` and `backups`.
 - A restored database only keeps those this install already has. A copy would otherwise get into the original's, with the sign-in on it.
 - A computer in another place starts empty, so a switch empties `CodingComputer::agents`.
-- A nano only hands work over with `start_coding` and `continue_coding`, by the name of a `CodingWorkplace`. `workplaces::usable` is the one place that says which ones it can use, and only for the person it works for. The agent, the repository and the branch come from the workplace, never from the nano.
+- A nano only hands work over with `start_coding` and `continue_coding`, by the name of a `CodingWorkplace`. `workplaces::usable` is the one place that says which ones it can use, and only for the person it works for. The agent, the repository and the branch come from the workplace, never from that call.
+- A nano adds, changes and deletes those for its person with `add_code_workplace` and the like, through `workplaces::set_up`. That always goes to the owner, in every mode (`Reach::SetsUp`), or it could stop itself from being asked. The card says all of it, also what's the usual where the nano said nothing (`newWorkplace` in `lib/coding.ts`). People read "code workplace" everywhere.
+- Someone's repositories come from `github_access::repositories`, for them or for a nano that may use the connection. The token only goes to GitHub, and what it lists counts as outside content for a nano.
 - A nano that can't use an agent is told what's missing (`Coding::guide`), or it says that there are none.
 - Whether that asks is up to the workplace (`Reach::Codes`), in every mode, and no rule allows it for all.
 - What runs there is the fixed script in `actions::coding_sessions`, with what `coding_agents` has for the agent, and everything else as quoted arguments. No agent gets MCP servers or its account's apps. Try a new one with a repository that names an MCP server, and see that it doesn't start.
@@ -475,6 +477,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Code goes through `CodeText`, which gets the highlighter and the language only when they're needed. A new language is a line in `lib/highlighter.ts`. Code that waits for its owner's OK stays plain.
 - Something that opens beside a chat is a panel: add it to `resources/js/panels/index.ts`. A settings page goes in `lib/settings.ts`, in a group that has others, and is made of `Setting`s. `Settings/Meetings` is a small example.
 - React Doctor must report nothing. Never disable a rule, inline or in config. Fix the code.
+- Who may use something is always a `NanoChoice`, folded, with all nanos on for anything new.
 - Put logic in `lib/` with a `bun test` beside it.
 - Many people open Nanocrew on a plain http address, where browsers have no `crypto.subtle`, `randomUUID` or clipboard. Try anything new there too, not only on localhost. Going back after someone else logged in is kept apart by `encrypt_history` where browsers can encrypt, and by `lib/goingBack.ts` everywhere else.
 - `public/sw.js` caches nothing, so nobody sees an old version or someone else's things. It must work with pages of any version, because it takes over at once. Pages for people with only a link (`/p`) don't get it, nor the manifest.

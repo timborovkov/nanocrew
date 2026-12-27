@@ -1,15 +1,17 @@
 use app::actions::approvals::Gate;
+use app::actions::github_access::{self, Repositories};
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, coding, coding_sessions, groups, history, runs, spending};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, ChatId, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, Nano, Run, RunStatus, Trigger,
-    User,
+    ApprovalMode, ChatId, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, McpServer, Nano, Run, RunStatus,
+    SignIn, Trigger, User,
 };
 use app::services::sandbox::{Browser, Halt, Sandbox};
 use app::testing::{join, settle};
 use laravel::ai::{Agent, Reply};
 use laravel::db::Json;
+use laravel::http::client::{self, Request};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::Value;
@@ -223,7 +225,8 @@ async fn a_nano_only_gets_the_workplaces_it_may_use(app: Application) -> laravel
         .all_nanos(false)
         .await?;
     let _fake = NanoAgent::fake()
-        .script([starts("Shop"), Reply::text("I have none.")])
+        .script([starts("Shop")])
+        .reply("I have none.")
         .script([starts("Theirs")])
         .script([starts("Shop"), Reply::text("It’s on it.")])
         .prevent_stray_prompts();
@@ -407,12 +410,12 @@ async fn a_nano_knows_what_a_coding_agent_still_needs(app: Application) -> larav
         signed_in.contains("signed in to Claude Code, Codex already"),
         "{signed_in}"
     );
-    assert!(!signed_in.contains("start_coding"), "{signed_in}");
+    assert!(signed_in.contains("add_code_workplace"), "{signed_in}");
 
     CodingComputer::query().delete().await?;
     let nothing = told(&run).await?;
     assert!(
-        nothing.contains("signs in to one (Claude Code, Codex, Grok Build, Mistral Vibe)"),
+        nothing.contains("your owner signs in to one (Claude Code, Codex, Grok Build, Mistral Vibe)"),
         "{nothing}"
     );
 
@@ -596,6 +599,176 @@ async fn someone_sets_up_a_workplace(app: Application) -> laravel::Result<()> {
         .assert_redirect_to("/settings/coding");
     let workplace = CodingWorkplace::find_or_fail(1).await?;
     assert_eq!(workplace.branch.as_deref(), Some("next"));
+
+    Ok(())
+}
+
+/// Answer the card that waits, and give back what it asked.
+async fn say_on_card(nano: &Nano, user: &User, yes: bool) -> laravel::Result<Value> {
+    let card = chat(nano, user).await?["cards"][0].clone();
+    let calls: Vec<String> = card["questions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|question| question["id"].as_str().map(str::to_owned))
+        .collect();
+    let message = card["message_id"].as_u64().expect("a card");
+    assert!(runs::answer(nano, user, message, &calls, yes).await?);
+    settle(nano).await?;
+
+    Ok(card)
+}
+
+#[laravel::test]
+async fn a_nano_sets_up_code_workplaces_once_its_owner_says_yes(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (mut user, nano) = set_up(&sandbox, true).await?;
+    CodingWorkplace::query().delete().await?;
+    // Not even then may it decide by itself how often it's asked...
+    update!(user {
+        approval_mode: ApprovalMode::Never
+    })
+    .await?;
+    let pip = Nano::factory()
+        .of(&user)
+        .state(|nano, _| nano.name("Pip"))
+        .create()
+        .await?;
+    let stranger = User::factory().create().await?;
+    workplace(&stranger, "Theirs", false).await?;
+    sandbox.go_on(true);
+    let _fake = NanoAgent::fake()
+        .script([Reply::call(
+            "add_code_workplace",
+            json!({
+                "name": "Web",
+                "coding_agent": "codex",
+                "repository": "https://github.com/mara/web",
+                "only_nanos": [],
+                "asks_before_each_task": false,
+            }),
+        )])
+        // It can use it right away...
+        .script([starts("Web"), Reply::text("It’s on it.")])
+        .script([Reply::call(
+            "change_code_workplace",
+            json!({ "workplace": "Web", "branch": "next", "only_nanos": ["pip"], "asks_before_each_task": true }),
+        )])
+        .reply("Changed.")
+        .script([Reply::call("delete_code_workplace", json!({ "workplace": "Theirs" }))])
+        .reply("There is none.")
+        .script([Reply::call("delete_code_workplace", json!({ "workplace": "Web" }))])
+        .reply("You said no.")
+        .prevent_stray_prompts();
+    let mine = async || {
+        CodingWorkplace::query()
+            .with(CodingWorkplace::nanos)
+            .filter(CodingWorkplace::user_id.eq(user.id))
+            .first()
+            .await
+    };
+
+    say(&nano, &user, "Have Codex fix the cart in mara/web").await?;
+    assert!(mine().await?.is_none());
+    say_on_card(&nano, &user, true).await?;
+    let made = mine().await?.expect("a workplace");
+    assert_eq!(
+        (made.name.as_str(), made.agent, made.repository.as_str()),
+        ("Web", CodingAgent::Codex, "mara/web")
+    );
+    assert_eq!((made.all_nanos, made.asks, made.branch), (true, false, None));
+    assert_eq!(session().await?.workplace, "Web");
+
+    say(&nano, &user, "Only Pip may, from next, and ask me").await?;
+    say_on_card(&nano, &user, true).await?;
+    let changed = mine().await?.expect("a workplace");
+    assert_eq!(
+        (changed.repository.as_str(), changed.agent),
+        ("mara/web", CodingAgent::Codex)
+    );
+    assert_eq!((changed.all_nanos, changed.asks), (false, true));
+    assert_eq!(changed.branch.as_deref(), Some("next"));
+    assert_eq!(changed.nanos.iter().map(|nano| nano.id).collect::<Vec<_>>(), [pip.id]);
+
+    // Nobody's nano finds someone else's, and a no is a no...
+    say(&nano, &user, "Delete Theirs").await?;
+    say_on_card(&nano, &user, true).await?;
+    say(&nano, &user, "Delete Web").await?;
+    say_on_card(&nano, &user, false).await?;
+    assert_eq!(CodingWorkplace::query().count().await?, 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn someone_picks_from_their_repositories(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
+    let state = async |user: &User, state: &str| {
+        let page = app.get("/settings/coding").acting_as(user).await;
+        page.assert_inertia()
+            .missing("repositories")
+            .reload_only(&["repositories"])
+            .await
+            .equals("repositories.state", state);
+    };
+    state(&user, "not_connected").await;
+
+    let secret = laravel::crypt::encrypt_string("ghp_secret")?;
+    let server = McpServer::factory()
+        .for_(McpServer::user, &user)
+        .state(move |server, _| {
+            server
+                .address("https://api.githubcopilot.com/mcp/")
+                .sign_in(SignIn::Token)
+                .encrypted_secret(Some(secret.clone()))
+                .all_nanos(false)
+        })
+        .create()
+        .await?;
+    let _github = client::fake()
+        .with("https://api.github.com/user/repos*", |request: &Request| {
+            assert_eq!(request.header("authorization"), Some("Bearer ghp_secret"));
+
+            // A full page means that there may be more...
+            let url = request.url();
+            let found: Vec<Value> = if url.ends_with("&page=1") {
+                (0..100)
+                    .map(|at| json!({ "full_name": format!("mara/r{at}"), "private": at == 0, "description": "Hi" }))
+                    .collect()
+            } else if url.ends_with("&page=2") {
+                vec![json!({ "full_name": "mara/last", "private": false })]
+            } else {
+                Vec::new()
+            };
+
+            client::response().json(&found)
+        })
+        .prevent_stray_requests();
+
+    app.get("/settings/coding")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .reload_only(&["repositories"])
+        .await
+        .has_count("repositories.repositories", 101)
+        .equals(
+            "repositories.repositories.0",
+            json!({ "name": "mara/r0", "private": true }),
+        )
+        .equals("repositories.on_computers", false);
+    state(&User::factory().create().await?, "not_connected").await;
+
+    // A nano only sees what its owner lets it use...
+    let seen = async || github_access::repositories(&user, Some(&nano)).await;
+    assert!(matches!(seen().await?, Repositories::NotConnected));
+    McpServer::query()
+        .filter(McpServer::id.eq(server.id))
+        .update()
+        .all_nanos(true)
+        .await?;
+    assert!(matches!(seen().await?, Repositories::Found { .. }));
 
     Ok(())
 }

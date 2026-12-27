@@ -52,6 +52,9 @@ pub enum Reach {
     SignsIn(&'static str),
     /// It has a coding agent work in the workplace in this argument. The workplace itself says whether they're asked.
     Codes(&'static str),
+    /// It changes where coding agents may work for its owner, or who may send them there. That says also whether
+    /// they're asked before each task, so they say yes to each change, in every mode.
+    SetsUp,
     /// It speaks to someone in its owner's name, who can't unhear it. So they say yes to each time.
     SpeaksFor,
     /// Nobody said, so its owner decides every time.
@@ -67,7 +70,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 94] = [
+const TOOLS: [&str; 99] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -162,6 +165,11 @@ const TOOLS: [&str; 94] = [
     "start_coding",
     "continue_coding",
     "stop_coding",
+    "list_code_workplaces",
+    "find_repositories",
+    "add_code_workplace",
+    "change_code_workplace",
+    "delete_code_workplace",
 ];
 
 #[derive(Serialize)]
@@ -253,7 +261,10 @@ impl Declared {
             "place_call" | "answer_mail" => Self::new(Reach::SpeaksFor, false),
             // What a coding agent says comes later, with a run of its own...
             "start_coding" | "continue_coding" => Self::new(Reach::Codes("workplace"), false),
-            "stop_coding" => Self::LOOKS,
+            "stop_coding" | "list_code_workplaces" => Self::LOOKS,
+            // Others can name a repository that its owner sees...
+            "find_repositories" => Self::READS,
+            "add_code_workplace" | "change_code_workplace" | "delete_code_workplace" => Self::new(Reach::SetsUp, false),
             // It repeats what any other tool returned...
             "read_result" => Self::READS,
             // They only see to what had its yes...
@@ -363,6 +374,7 @@ impl Declared {
             | Reach::WantsLogin(_)
             | Reach::SignsIn(_)
             | Reach::Codes(_)
+            | Reach::SetsUp
             | Reach::SpeaksFor
             | Reach::Unknown => None,
         }
@@ -666,7 +678,9 @@ impl Standing {
         let site = site.flatten();
 
         match (declared.reach, self.mode) {
-            (Reach::Unknown | Reach::HandsOver | Reach::WantsLogin(_) | Reach::SpeaksFor, _) => Verdict::Ask,
+            (Reach::Unknown | Reach::HandsOver | Reach::WantsLogin(_) | Reach::SetsUp | Reach::SpeaksFor, _) => {
+                Verdict::Ask
+            }
             // The mark would end with this run, and the other nano would trust what was planted...
             (Reach::Manages, _) if self.outside => Verdict::Ask,
             // Nobody has looked at what it does now, so nothing its owner said before covers it...
@@ -860,7 +874,7 @@ const OTHER_LOGIN: &str =
     "You have no login with that number for this site. See list_logins, and only use one on its own site.";
 
 const OTHER_WORKPLACE: &str =
-    "You have no workplace with that name. Use one from your instructions, exactly as it's written there.";
+    "You may use no code workplace with that name. See which ones there are with list_code_workplaces.";
 
 const OWN_APP: &str = "This is Nanocrew itself, which only your owner uses. Don't try to reach it another way. Ask them \
                        in the chat for what you need.";
@@ -1382,6 +1396,19 @@ mod tests {
             let allowed = vec![rule(RuleKind::Site, "example.com", Effect::Allow)];
             let decided = with(true, allowed).decide("sign_in", &sign_in(4, "https://example.com"));
             assert_eq!(decided, Verdict::Ask);
+        }
+    }
+
+    #[test]
+    fn a_change_to_where_agents_code_always_asks() {
+        for mode in MODES {
+            for tool in ["add_code_workplace", "change_code_workplace", "delete_code_workplace"] {
+                let allowed = vec![rule(RuleKind::Tool, tool, Effect::Allow)];
+                let decided = standing(mode, false, allowed).decide(tool, &json!({ "workplace": "Shop" }));
+
+                assert_eq!(decided, Verdict::Ask, "{mode:?}");
+                assert_eq!(Declared::of(tool).lasting_yes(tool, &json!({})), None);
+            }
         }
     }
 

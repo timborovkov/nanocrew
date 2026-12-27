@@ -61,3 +61,55 @@ export function startsFrom({ agent, repository, branch, session }: Start) {
 
     return branch ? `${where}, from ${branch}` : where;
 }
+
+/** What a nano wants a new code workplace to be like, with what it is where the nano said nothing. */
+export function newWorkplace(asked: Record<string, unknown>): Record<string, string> {
+    return {
+        Agent: agentName(asked.coding_agent),
+        Repository: said(asked.repository),
+        'Starts from': said(asked.branch) || DEFAULT_BRANCH,
+        ...(said(asked.note) && { 'What nanos should know': said(asked.note) }),
+        'Who may use it': whoCodes({ ...asked, all_nanos: true }) ?? '',
+        'Asks you': whenAsked(asked.asks_before_each_task !== false),
+    };
+}
+
+/** What a nano wants to change about a code workplace. */
+export function workplaceChanges(asked: Record<string, unknown>): Record<string, string> {
+    const { new_name: name, coding_agent: agent, repository, branch, note } = asked;
+    const asks = asked.asks_before_each_task;
+    const who = whoCodes(asked);
+
+    return {
+        ...(typeof name === 'string' && { 'New name': name }),
+        ...(typeof agent === 'string' && { Agent: agentName(agent) }),
+        ...(typeof repository === 'string' && { Repository: repository }),
+        ...(typeof branch === 'string' && { 'Starts from': branch.trim() || DEFAULT_BRANCH }),
+        ...(typeof note === 'string' && { 'What nanos should know': note.trim() || 'Nothing' }),
+        ...(who && { 'Who may use it': who }),
+        ...(typeof asks === 'boolean' && { 'Asks you': whenAsked(asks) }),
+    };
+}
+
+const DEFAULT_BRANCH = 'The repository’s default branch';
+
+const said = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+
+function agentName(agent: unknown): string {
+    return AGENT_KEYS.includes(agent as CodingAgent)
+        ? AGENTS[agent as CodingAgent].name
+        : said(agent);
+}
+
+function whenAsked(asks: boolean): string {
+    return asks ? 'Before each task' : 'Never before a task';
+}
+
+/** `read_who` in `src/ai/tools/coding.rs` reads the same two inputs. */
+function whoCodes({ all_nanos: all, only_nanos: only }: Record<string, unknown>) {
+    if (Array.isArray(only) && only.length > 0) {
+        return `Only ${only.map(String).join(', ')}`;
+    }
+
+    return all === true ? 'All your nanos' : undefined;
+}

@@ -8,7 +8,6 @@ import type { SharedProps } from '@/lib/types';
 /** Where else someone can go, in one row below their chats, with their account at its end. */
 export default function Dock({ path }: { path: string }) {
     const { space, toApprove } = usePage<SharedProps>().props;
-    const nanoId = path.match(/^\/nanos\/(\d+)$/)?.[1];
     const tasks = `/spaces/${space.id}/tasks`;
 
     return (
@@ -43,8 +42,7 @@ export default function Dock({ path }: { path: string }) {
             </li>
             <li>
                 <Link
-                    // From a nano's own page, what they connect starts out as only for that one...
-                    href={`/settings/connections${nanoId ? `?nano=${nanoId}` : ''}`}
+                    href="/settings/connections"
                     aria-current={path.startsWith('/settings/connections') ? 'page' : undefined}
                     className={dockItem}
                 >

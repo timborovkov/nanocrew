@@ -271,7 +271,11 @@ Coding agents keep their sign-in in a file that every command of the same user c
 - Vibe has no command for that. Asked with no tokens to spend, it stops at that limit without asking a model, and only gets there with a key.
 - A check that takes longer than 30 seconds says nothing, since the computer may only be busy. The page then keeps what it knew, and a turn starts anyway.
 
-A nano never gets a command there. It picks a workplace by its name and writes a task, and `actions::coding_sessions` puts both into a fixed script as arguments. So what it can reach is what the agent does with the task.
+Someone's nano sets up code workplaces too (`workplaces::set_up`), because talking to it is easier than a form. A workplace says whether its nanos ask before each task, so a nano that could change one alone could also stop itself from being asked. That's why each change is a card, in every mode and whatever the rules say (`Reach::SetsUp`). The card also names what the nano left out, such as that all nanos may use it.
+
+The list of repositories comes from GitHub with the token of a connection (`github_access::repositories`), and only when someone opens the picker. A sign-in through Composio has no token that we or an agent could use, so it isn't in there.
+
+A nano never gets a command there. It picks a code workplace by its name and writes a task, and `actions::coding_sessions` puts both into a fixed script as arguments. So what it can reach is what the agent does with the task.
 
 - The work goes on after the nano's turn, like a command it waits for: it's saved in `coding_sessions`, the `follow-coding` tick looks for its end, and a `Trigger::Command` run tells the nano in the same chain. That's why it's only for a nano's own chat. Elsewhere someone expects the answer from the turn itself.
 - The script prints the session's ID and one word for how it went before anything the agent said. Only the first line like that counts, because the rest can be anyone's.

@@ -4,8 +4,8 @@ use laravel::time::Timestamp;
 
 use super::{CodingAgent, Nano, User};
 
-/// Where a coding agent works when a nano gives it something to do. Its owner sets all of this, and a nano only
-/// picks one.
+/// Where a coding agent works when a nano gives it something to do. A nano that sends it there
+/// only picks one, and any change needs its owner's yes.
 #[model]
 pub struct CodingWorkplace {
     pub id: u64,

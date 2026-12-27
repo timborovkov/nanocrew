@@ -1,3 +1,4 @@
+import { newWorkplace, workplaceChanges } from '@/lib/coding';
 import { emailOf } from '@/lib/emails';
 import type { Email } from '@/lib/emails';
 import { countFiles } from '@/lib/files';
@@ -209,11 +210,7 @@ export function describeTool(
         case 'find_tools':
             return {
                 title: `Look up tools for “${text('query')}”`,
-                output:
-                    plain ||
-                    asList(result.tools)
-                        .map((tool) => reveal(asText(tool.name)))
-                        .join('\n'),
+                output: plain || namesIn(result.tools),
             };
         case 'start_coding':
             return {
@@ -229,6 +226,30 @@ export function describeTool(
             };
         case 'stop_coding':
             return { title: 'Stop a coding agent', output: plain };
+        case 'list_code_workplaces':
+            return {
+                title: 'Look at your code workplaces',
+                output: plain || namesIn(result.workplaces),
+            };
+        case 'find_repositories':
+            return {
+                title: `Look up your repositories on GitHub${text('search') && `: ${text('search')}`}`,
+                output: plain || namesIn(result.repositories),
+            };
+        case 'add_code_workplace':
+            return {
+                title: `Add a code workplace: ${text('name')}`,
+                input: readable(newWorkplace(use.arguments)),
+                output: plain,
+            };
+        case 'change_code_workplace':
+            return {
+                title: `Change the code workplace “${text('workplace')}”`,
+                input: readable(workplaceChanges(use.arguments)),
+                output: plain,
+            };
+        case 'delete_code_workplace':
+            return { title: `Delete the code workplace “${text('workplace')}”`, output: plain };
         case 'stop_command':
             return {
                 title: 'Stop a running command',
@@ -860,6 +881,12 @@ export function toolNames(uses: NamedCall[], others: NamedCall[]): string {
 }
 
 /** Inputs as lines of `name: value`, with everything in them on screen. */
+function namesIn(listed: unknown): string {
+    return asList(listed)
+        .map(({ name }) => reveal(asText(name)))
+        .join('\n');
+}
+
 function readable(input: Record<string, unknown>): string {
     return Object.entries(input)
         .map(([name, value]) => {

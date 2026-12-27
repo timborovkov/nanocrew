@@ -69,7 +69,7 @@ async fn say(account: &ChatAccount, nano: &Nano, chat: ChatId, answer: &Answer) 
     } else {
         MAX_CHARS
     };
-    let text = written::answer(answer, nano, &chat_address(chat), most);
+    let text = written::answer(answer, &chat_address(chat), most);
 
     // They stopped it themselves, or it said nothing yet...
     if text.is_empty() {

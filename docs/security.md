@@ -70,7 +70,7 @@ If a nano uses the desktop, its model's provider gets a picture of all of it eac
 
 - [Coding agents](coding.md) run on a computer of their own for each person, so nanos and others in a shared space never reach their sign-ins. Whatever code runs there can, for all of them.
 - It does everything there without asking, with the GitHub token of a nano that sends it, if you let git and gh use that. So what's in a repository, such as an issue or a dependency, could have it do something you didn't ask for. Limit the token to the repositories it should work in, and protect your main branch.
-- A workplace asks you before each task unless you turn that off. What the agent says at the end counts as something from outside, so what the nano does next is checked like after reading a web page.
+- A code workplace asks you before each task unless you turn that off. A nano can set one up, change it or delete it for you, but you see it first and say yes each time, also on Never ask. What the agent says at the end counts as something from outside, so what the nano does next is checked like after reading a web page.
 - To end a sign-in, [sign out there](coding.md#sign-out), or end the session in your account at its company. Deleting the computer only deletes its copy.
 
 ## Your own machines

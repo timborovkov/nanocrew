@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 
 import NanoChoice from '@/components/connections/NanoChoice';
+import RepositoryPicker from '@/components/coding/RepositoryPicker';
 import Choice from '@/components/Choice';
 import Field from '@/components/Field';
 import Problem from '@/components/Problem';
@@ -32,13 +33,15 @@ interface Props {
     onClose: () => void;
 }
 
-/** Adds a workplace, or changes one. */
+/** Adds a code workplace, or changes one. */
 export default function WorkplaceDialog({ signedIn, workplace, onClose }: Props) {
     return (
         <Dialog open onOpenChange={(open) => !open && onClose()}>
             <DialogContent size="md">
                 <DialogHeader>
-                    <DialogTitle>{workplace ? 'Change workplace' : 'New workplace'}</DialogTitle>
+                    <DialogTitle>
+                        {workplace ? 'Change code workplace' : 'New code workplace'}
+                    </DialogTitle>
                     <DialogDescription>
                         The coding agent gets a copy of the repository for each task, with a branch
                         of its own.
@@ -62,7 +65,7 @@ function WorkplaceForm({ signedIn, workplace, onSaved }: FormProps) {
         repository: workplace?.repository ?? '',
         branch: workplace?.branch ?? '',
         note: workplace?.note ?? '',
-        all_nanos: workplace?.all_nanos ?? false,
+        all_nanos: workplace?.all_nanos ?? true,
         nano_ids: workplace?.nano_ids ?? [],
         asks: workplace?.asks ?? true,
     });
@@ -113,21 +116,11 @@ function WorkplaceForm({ signedIn, workplace, onSaved }: FormProps) {
                     />
                 )}
             </Field>
-            <Field label="Repository on GitHub" error={errors.repository}>
-                {(control) => (
-                    <Input
-                        {...control}
-                        value={data.repository}
-                        autoComplete="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        placeholder="mara/shop"
-                        maxLength={300}
-                        required
-                        onChange={(event) => setData('repository', event.target.value)}
-                    />
-                )}
-            </Field>
+            <RepositoryPicker
+                value={data.repository}
+                error={errors.repository}
+                onChange={(repository) => setData('repository', repository)}
+            />
             <Field
                 label="Branch to start from (optional)"
                 hint="Leave it empty for the repository’s default."

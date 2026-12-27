@@ -9,8 +9,8 @@ import { firstChoice } from '@/lib/connections';
 import type { Pickable, SharedProps } from '@/lib/types';
 
 export default function NewApi() {
-    const { props, url } = usePage<SharedProps & { nanos: Pickable[] }>();
-    const access = firstChoice(props.nanos, url, null);
+    const { props } = usePage<SharedProps & { nanos: Pickable[] }>();
+    const access = firstChoice(props.nanos, null);
     const [read, setRead] = useState<{ source: Source; preview: ApiPreview } | null>(null);
 
     return (

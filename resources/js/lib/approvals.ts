@@ -135,6 +135,11 @@ const TOOLS: Record<string, string> = {
     start_coding: 'Give a coding agent something to do',
     continue_coding: 'Tell a coding agent more',
     stop_coding: 'Stop a coding agent',
+    list_code_workplaces: 'Look at your code workplaces',
+    find_repositories: 'Look up your repositories on GitHub',
+    add_code_workplace: 'Add code workplaces',
+    change_code_workplace: 'Change code workplaces',
+    delete_code_workplace: 'Delete code workplaces',
 };
 
 export function toolName(tool: string): string {
@@ -320,6 +325,9 @@ const QUESTIONS: Record<string, string> = {
     use_desktop: 'Do this on its desktop?',
     start_coding: 'Have a coding agent do this?',
     continue_coding: 'Have a coding agent go on?',
+    add_code_workplace: 'Add this code workplace?',
+    change_code_workplace: 'Change this code workplace?',
+    delete_code_workplace: 'Delete this code workplace?',
     create_routine: 'Set up this routine?',
     change_routine: 'Change this routine?',
     delete_routine: 'Delete this routine?',

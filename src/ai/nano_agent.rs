@@ -490,10 +490,16 @@ impl NanoAgent {
             tools.push(calls::place_call::tool());
         }
 
-        if matches!(self.coding, Coding::In(_)) {
+        // One it adds can be used right after...
+        if matches!(self.coding, Coding::Nowhere(_) | Coding::In(_)) {
             tools.push(coding::start_coding::tool());
             tools.push(coding::continue_coding::tool());
             tools.push(coding::stop_coding::tool());
+            tools.push(coding::list_code_workplaces::tool());
+            tools.push(coding::find_repositories::tool());
+            tools.push(coding::add_code_workplace::tool());
+            tools.push(coding::change_code_workplace::tool());
+            tools.push(coding::delete_code_workplace::tool());
         }
 
         if self.mail.is_some() {

@@ -24,16 +24,19 @@ Nanocrew never gets your password or the code. It only asks each agent whether i
 
 ## Say where they work
 
-A workplace is a repository on GitHub that nanos can have an agent work in. Until there's one, they can't use any, and tell you so when you ask. Press **New workplace** on the same page:
+A code workplace is a repository on GitHub that nanos can have an agent work in. The easiest way to get one is to ask a nano in its own chat, such as “I want Codex to work in our web shop.” It finds the repository, and shows you all of the new workplace on a card before anything is saved. It can also list, change and delete them for you, and you say yes to each change, in every [mode](using.md).
+
+Or press **New code workplace** on the same page:
 
 - **Name:** what you and your nanos call it.
-- **Who works there:** the agent. To use two of them for one repository, make two workplaces.
-- **Repository** and **branch to start from.** Without a branch, it's the repository's default.
+- **Who works there:** the agent. To use two of them for one repository, make two code workplaces.
+- **Repository:** search the ones your GitHub account has, once you [connected it with a token](connections.md#github). For any other, such as an open-source project, type its full name or paste its address.
+- **Branch to start from:** without one, it's the repository's default.
 - **What nanos should know:** what's in it, and when to use it. They read this in every chat.
-- **Who may use it:** all your nanos, or the ones you pick.
+- **Who may use it:** all your nanos, unless you pick some.
 - **Ask me each time:** on by default. You see each task and say yes before the agent starts, in every [mode](using.md). With it off, nanos only ask once they've read something from outside, and on Never ask they don't then either.
 
-For a private repository, or to have it push and open pull requests, [connect GitHub](connections.md#github), let those nanos use it, and turn on **Sign in git and gh with this token**. The agent then gets that token while it works. The token's permissions say what it may do on GitHub.
+Through Composio, nanos can use GitHub, but agents can't, and you type the repository yourself. So for a private repository, or to have it push and open pull requests, [connect GitHub](connections.md#github), let those nanos use it, and turn on **Sign in git and gh with this token**. The agent then gets that token while it works. The token's permissions say what it may do on GitHub.
 
 ## Hand over something
 
@@ -42,7 +45,7 @@ Ask a nano in its own chat, such as “Have the login in the shop fixed, and a p
 - Each session has a copy of the repository and a branch of its own, so several don't get in each other's way. The agent commits there, and only pushes if the task says so.
 - **Stop** in the chat ends it too. What it did so far stays.
 - For you, three can work at once, for up to six hours each. A nano can send them off five times, and then waits for a new message from you.
-- A session stays with its agent. After you pick another one for a workplace, nanos start new sessions there.
+- A session stays with its agent. After you pick another one for a code workplace, nanos start new sessions there.
 - A session's files are deleted two weeks after it last worked, once a new one starts. What was pushed stays on GitHub.
 - It works in a nano's own chat, not in groups, routines or subagents.
 - It counts towards your plan or account with the agent's company, not towards [what you may spend](costs.md) in Nanocrew.

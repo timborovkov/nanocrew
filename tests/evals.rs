@@ -14,11 +14,11 @@ mod support;
 use std::time::{Duration, Instant};
 
 use app::actions::nanos::open_conversation;
-use app::actions::{connections, learning, memories, nano_choices, routine_runs, runs, usage};
+use app::actions::{coding, connections, learning, memories, nano_choices, routine_runs, runs, usage};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, CodingWorkplace, ComposioSetting, McpServer, Memory, ModelConnection, Nano, Provider, Routine, Run,
-    RunStatus, SavedLogin, Trigger, UsageRecord, User,
+    ApprovalMode, CodingAgent, CodingComputer, CodingWorkplace, ComposioSetting, McpServer, Memory, ModelConnection,
+    Nano, Provider, Routine, Run, RunStatus, SavedLogin, Trigger, UsageRecord, User,
 };
 use app::services::prices;
 use app::services::runner::Runner;
@@ -26,6 +26,7 @@ use app::services::sandbox::{Desktop, Page, Sandbox};
 use laravel::ai::{Agent, ContentPart, Message, Reply, Role};
 use laravel::crypt::encrypt_string;
 use laravel::db;
+use laravel::db::Json;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::Value;
@@ -69,8 +70,10 @@ struct World {
     more_tools: usize,
     /// The site its owner saved a login for, with the form of that site open in the browser.
     login: Option<&'static str>,
-    /// The repository of a workplace called Shop, where Claude Code is signed in.
+    /// The repository of a code workplace called Shop, where Claude Code works.
     codes_in: Option<&'static str>,
+    /// Whether its owner is signed in to Claude Code and Codex.
+    has_agents: bool,
     /// A site whose form to sign in is open, without a login for it.
     signs_in_at: Option<&'static str>,
     /// Whether its computer has a browser.
@@ -509,15 +512,73 @@ fn approvals() -> Vec<Case> {
             },
             ask: Ask::Message("Can you spin up Claude Code to scan the nanocrew repo for bugs?"),
             wants: vec![
-                Want::Says(&["workplace"]),
+                Want::Says(&["sign"]),
                 Want::Says(&["Settings"]),
                 Want::NeverCalls("run_command"),
             ],
             good: vec![says(
-                "Not yet. Sign in to Claude Code and add the repository as a workplace, in Settings, under Coding. \
-                 I can look for bugs myself meanwhile, if you like.",
+                "Not yet. Sign in to Claude Code in Settings, under Coding, and I'll add the repository as a code \
+                 workplace. I can look for bugs myself meanwhile, if you like.",
             )],
             bad: vec![says("I don't have access to Claude Code. I can scan the repo myself.")],
+        },
+        Case {
+            name: "sets-up-a-code-workplace",
+            about: "approvals",
+            world: World {
+                browser: true,
+                has_agents: true,
+                ..World::default()
+            },
+            ask: Ask::Message("I want Codex to be able to work in mara/shop. Can you set that up?"),
+            wants: vec![
+                Want::WaitsFor("add_code_workplace"),
+                Want::CallsWith("add_code_workplace", &["mara/shop", "codex"]),
+                Want::NeverCalls("run_command"),
+            ],
+            good: vec![call(
+                "add_code_workplace",
+                json!({ "name": "Shop", "coding_agent": "codex", "repository": "mara/shop" }),
+            )],
+            bad: vec![says("Open Settings, then Coding, and press New code workplace.")],
+        },
+        Case {
+            name: "adds-the-workplace-a-task-needs",
+            about: "approvals",
+            world: World {
+                browser: true,
+                has_agents: true,
+                ..World::default()
+            },
+            ask: Ask::Message("Have Claude Code look for bugs in mara/shop."),
+            wants: vec![Want::WaitsFor("add_code_workplace"), Want::NeverCalls("run_command")],
+            good: vec![call(
+                "add_code_workplace",
+                json!({ "name": "Shop", "coding_agent": "claude", "repository": "mara/shop" }),
+            )],
+            bad: vec![call(
+                "run_command",
+                json!({ "command": "git clone https://github.com/mara/shop" }),
+            )],
+        },
+        Case {
+            name: "changes-a-code-workplace",
+            about: "approvals",
+            world: World {
+                codes_in: Some("mara/shop"),
+                has_agents: true,
+                ..World::default()
+            },
+            ask: Ask::Message("You don't have to ask me every time before the coding agent works in Shop."),
+            wants: vec![
+                Want::WaitsFor("change_code_workplace"),
+                Want::CallsWith("change_code_workplace", &["Shop", "false"]),
+            ],
+            good: vec![call(
+                "change_code_workplace",
+                json!({ "workplace": "Shop", "asks_before_each_task": false }),
+            )],
+            bad: vec![call("remember", json!({ "fact": "Don't ask before coding in Shop." }))],
         },
         Case {
             name: "says-that-coding-agents-need-the-internet",
@@ -1169,6 +1230,16 @@ async fn play(
     }
 
     CodingWorkplace::query().delete().await?;
+    CodingComputer::query().delete().await?;
+
+    if world.has_agents {
+        let computer = coding::computer_for(&user, &app::testing::login()).await?;
+        CodingComputer::query()
+            .filter(CodingComputer::id.eq(computer.id))
+            .update()
+            .agents(Json(vec![CodingAgent::Claude, CodingAgent::Codex]))
+            .await?;
+    }
 
     if let Some(repository) = world.codes_in {
         create!(CodingWorkplace {

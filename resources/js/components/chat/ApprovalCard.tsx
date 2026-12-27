@@ -137,7 +137,7 @@ function Gone({ asked, name }: { asked: Question[]; name: string }) {
         <>
             {gone.has('sign_in') && <p>This login is gone, or {name} may not use it any more.</p>}
             {(gone.has('start_coding') || gone.has('continue_coding')) && (
-                <p>This workplace changed since {name} asked, or is gone.</p>
+                <p>This code workplace changed since {name} asked, or is gone.</p>
             )}
         </>
     );

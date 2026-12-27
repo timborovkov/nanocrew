@@ -1695,10 +1695,7 @@ async fn a_reply_says_where_to_connect_an_app(app: Application) -> laravel::Resu
         texts[texts.len() - 2..],
         [
             "Then I can plan it.".to_owned(),
-            format!(
-                "Connect Google Calendar:\n{app_url}/settings/connections?add=google-calendar&nano={}",
-                nano.id
-            ),
+            format!("Connect Google Calendar:\n{app_url}/settings/connections?add=google-calendar"),
         ]
     );
 

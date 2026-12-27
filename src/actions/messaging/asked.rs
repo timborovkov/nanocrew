@@ -288,6 +288,14 @@ pub fn name(question: &Question) -> String {
         "start_coding" => "Have a coding agent do this",
         "continue_coding" => "Have a coding agent go on",
         "stop_coding" => "Stop a coding agent",
+        "list_code_workplaces" => "Look at your code workplaces",
+        "find_repositories" => "Look up your repositories on GitHub",
+        // What it's like if the inputs say nothing else...
+        "add_code_workplace" => {
+            "Add a code workplace, for all your nanos and asking you before each task unless it says otherwise"
+        }
+        "change_code_workplace" => "Change a code workplace",
+        "delete_code_workplace" => "Delete a code workplace",
         "request_login" => "Wants a login from you, for its browser",
         "press_keys" => "Type or press keys on a web page",
         "use_desktop" => "Use its desktop",

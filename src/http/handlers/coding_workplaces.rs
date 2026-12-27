@@ -100,13 +100,13 @@ pub async fn destroy(
 fn saved(result: Result<(), BadWorkplace>) -> laravel::Result<Redirect> {
     match result {
         Ok(()) => Ok(redirect!(coding_computers::index)),
-        Err(BadWorkplace::Name) => invalid!(name => "Another workplace has this name."),
+        Err(BadWorkplace::Name) => invalid!(name => "Another code workplace has this name."),
         Err(BadWorkplace::Repository) => {
             invalid!(repository => "Enter a repository on GitHub, such as mara/shop.")
         }
         Err(BadWorkplace::Branch) => invalid!(branch => "That can’t be the name of a branch."),
         Err(BadWorkplace::TooMany) => {
-            invalid!(name => "You have as many workplaces as fit here. Delete one first.")
+            invalid!(name => "You have as many code workplaces as fit here. Delete one first.")
         }
     }
 }
