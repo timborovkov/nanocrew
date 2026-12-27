@@ -118,6 +118,8 @@ pub fn of_message(message: &Message) -> usize {
     let blocks: usize = message
         .replay_blocks
         .iter()
+        // Claude's also have what the message says and calls, which is only sent once...
+        .filter(|block| !matches!(block.data["type"].as_str(), Some("text" | "tool_use")))
         .map(|block| tokens(&block.data.to_string()))
         .sum();
 

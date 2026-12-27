@@ -42,8 +42,8 @@ struct Heard {
 }
 
 impl Thinking {
-    /// Follow an answer. The framework puts thinking in front when it saves one, so what came after
-    /// some text or a call isn't where it was, and that's only known now.
+    /// Follow an answer. The framework sends one back without its empty texts, so only thinking that came first
+    /// surely follows what it did, and that's only known now.
     pub fn hear(&self, event: &Event<String>) {
         self.heard.send_modify(|heard| match event {
             Event::StepStart { .. } => {
@@ -56,7 +56,8 @@ impl Thinking {
             }
             Event::StepFinish(step) => {
                 // Hidden thinking is never announced, so there's no telling where that was...
-                let came_first = !heard.thought_late && heard.thoughts == step.replay_blocks.len();
+                let thoughts = step.replay_blocks.iter().filter(|block| is_thinking(block)).count();
+                let came_first = !heard.thought_late && heard.thoughts == thoughts;
                 heard.last = Some((step.replay_blocks.clone(), came_first));
             }
             _ => {}

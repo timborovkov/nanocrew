@@ -191,7 +191,8 @@ async fn calls_that_cannot_be_told_apart_never_run(app: Application) -> laravel:
     let (mut user, _) = nano(ApprovalMode::Auto).await?;
     rule(&user, RuleKind::Tool, "run_command", Effect::Block).await?;
 
-    for ids in [["", ""], ["same", "same"], ["", "b"]] {
+    // The framework names a call without an ID after its place, and another one can have that name already...
+    for ids in [["same", "same"], ["", "call_0"]] {
         let nano = Nano::factory().of(&user).create().await?;
         open_conversation(&nano).await?;
         let connection = provider(&user, move |request| async move {

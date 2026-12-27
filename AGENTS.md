@@ -15,7 +15,7 @@ Read this before any change. Two more, when they fit:
 2. `services::runner` works through each nano's queued runs, as background work that outlives the request. A nano has a `Lane` for what it does itself and one for each of its subagents. Each does one run at a time, and they don't wait for each other.
 3. `actions::runs` picks the run's `ChosenModel`, runs `NanoAgent` and follows its events.
 4. A call the owner's rules and mode don't let through pauses, and `actions::approvals` settles it: blocked calls are refused, the checking model answers on Auto, and the rest make the run `waiting` until `approvals::store` queues it again.
-5. The framework stores each finished step. `actions::transcripts` turns those rows into what the page shows. Until a step is stored, it's a `Draft`.
+5. `actions::begun` saves a step before its tools run, and the framework puts what came of it into the same row. `actions::transcripts` turns those rows into what the page shows. Until a step is saved, it's a `Draft`.
 6. `services::feed` tells the owner's open pages that something changed, and they read their props again. Only drafts carry data.
 
 A nano has a conversation of its own, one per group and one per `Subagent`. `Run::conversation` says which one a run is in, and `groups::present` loads the nano for it. `Run::chat` says where people see it. Every run remembers its `chain`: all that one message from the owner, or one run of a routine, set off, also when other nanos do it.
@@ -87,6 +87,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - A message someone queued is a `QueuedMessage` and no run, so nothing that looks at work counts it. Only `message_queue::take` turns one into a run, in the transaction that deletes it. The runner calls `message_queue::go_on` before it looks for its next run. What else ends work that a queue waits for calls `advance`.
 - Work that's stopped, or didn't end well, pauses the queue of whoever it was for, in the same transaction. Only they can let it go on.
 - A call without a result makes a provider refuse the whole chat, so none goes to the model without one. `waiting::make_way` settles a step that was cut off before anything comes after it, and `history::complete` repairs what's sent, for chats that are broken already.
+- No tool may run before its step is saved (`begun::save_before_tools`), or a nano would do it again after a crash. The framework only saves a step once its tools are done.
 - What a model can read comes from `ChosenModel::limits`, and what a request takes from `ai::room`, never from a fixed number of characters. The latest messages may only be shortened by `Summarizer`, never dropped.
 - A run asks a model again only through `actions::tries`, which goes on from what's saved. Give a new failure its `Remedy`, and only `TryAgain` if the same request may well work in a moment. A pause, a limit or a refused request never is. A model that doesn't answer is no error of ours: every such failure is a `RunFailure`, which Sentry doesn't get unless we may have caused it (`RunFailure::is_to_be_expected`).
 - A backup model is only ever one that the run's person picked, because its provider reads their work and costs them money. When a run switches, everything that goes by the model switches with it (`With`, `Summarizer::go_on_with`).

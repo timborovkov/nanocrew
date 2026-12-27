@@ -1878,3 +1878,42 @@ async fn a_yes_to_a_click_does_not_count_while_a_takeover_waits(app: Application
 
     Ok(())
 }
+
+/// If the server stopped while a command runs, only the saved step would say that it had begun.
+#[laravel::test]
+async fn a_step_is_saved_before_its_tools_run(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let (user, nano) = nano().await?;
+    let (_http, _) = provider(vec![runs_command("ls"), says("Listed.")]);
+    approvals::set_rule(&user, RuleKind::Tool, "run_command", Effect::Allow).await?;
+    let chat_id = nano.conversation_id.as_str();
+    let step = async || {
+        db::query!(
+            "SELECT id || ' ' || json_array_length(meta, '$.started') || ' ' || (usage IS NOT NULL)
+            FROM agent_conversation_messages
+            WHERE conversation_id = {chat_id} AND payload LIKE '%tool_call%' AND role = 'assistant'"
+        )
+        .scalar::<String>()
+        .await
+    };
+
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "List my files").await?;
+    wait_until("the command", async || Ok(!sandbox.commands().is_empty())).await?;
+    let begun = step().await?;
+    assert!(begun.as_ref().is_some_and(|step| step.ends_with(" 1 1")), "{begun:?}");
+
+    sandbox.finish_command();
+    settle(&nano).await?;
+    // It's still one step with the same ID, and has what the framework saved...
+    assert_eq!(step().await?, begun);
+    let steps = db::query!(
+        "SELECT COUNT(*) FROM agent_conversation_messages
+        WHERE conversation_id = {chat_id} AND role = 'assistant'
+            AND json_extract(meta, '$.invocation_id') IS NOT NULL AND json_extract(meta, '$.begun') IS NULL"
+    )
+    .scalar::<u64>()
+    .await?;
+    assert_eq!(steps, Some(2));
+
+    Ok(())
+}
