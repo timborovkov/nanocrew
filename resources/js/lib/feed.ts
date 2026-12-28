@@ -1,5 +1,4 @@
 import type { ReloadOptions } from '@inertiajs/core';
-import { router } from '@inertiajs/react';
 import { useEffect, useSyncExternalStore } from 'react';
 
 import { listen } from '@/lib/feed-line';
@@ -7,15 +6,17 @@ import { checkConnection } from '@/lib/online';
 import { oncePerFrame } from '@/lib/once-per-frame';
 import type { Draft, FeedEvent, Subagent } from '@/lib/types';
 import { whenQuiet } from '@/lib/typing';
+import { reloadUnsaved } from '@/lib/unsaved';
 
 const RELOAD_DELAY = 80;
 
 /**
  * What loads again can change a lot of the page, and nobody sees a letter they typed until that's drawn. So
- * it waits until someone has stopped typing for this long, or for `LONGEST_WAIT` if they don't.
+ * it waits until someone has stopped typing for this long, or for `LONGEST_WAIT` if they don't. People often
+ * take half a second between two words, and go on right when the answer would come.
  */
-const PAUSE = 300;
-const LONGEST_WAIT = 2000;
+const PAUSE = 800;
+const LONGEST_WAIT = 4000;
 
 /** What nanos and their subagents are writing, by who and where. Replaced on every change, so React sees it. */
 let drafts: ReadonlyMap<string, Draft> = new Map();
@@ -152,7 +153,7 @@ function readWatched(): void {
 /** Reloads some props one at a time, so an older answer never lands after a newer one. */
 export function createReloader(
     options: () => ReloadOptions,
-    reload: (options: ReloadOptions) => void = (all) => router.reload(all),
+    reload: (options: ReloadOptions) => void = reloadUnsaved,
 ): Reloader {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stopWaiting: (() => void) | undefined;
@@ -227,7 +228,7 @@ function createLive() {
         props = new Set();
         touched = new Set();
 
-        return { only, ...(lists && { data: { touched: lists }, preserveUrl: true }) };
+        return { only, ...(lists && { data: { touched: lists } }) };
     });
 
     return {
@@ -295,7 +296,7 @@ export function useOptionalListProp(props: readonly string[], lists: readonly nu
  */
 export function useLiveProp(prop: string, query: Record<string, string>): void {
     useEffect(() => {
-        const reload = createReloader(() => ({ only: [prop], data: query, preserveUrl: true }));
+        const reload = createReloader(() => ({ only: [prop], data: query }));
 
         extras.set(reload, prop);
         reload.request();

@@ -14,6 +14,7 @@ import { keepSameProps } from '@/lib/same';
 import { resumeSharing } from '@/lib/share';
 import { tabTitle } from '@/lib/titles';
 import { watchTyping } from '@/lib/typing';
+import { watchLeaving } from '@/lib/unsaved';
 import { watchVersion } from '@/lib/updates';
 import { guardTyping } from '@/lib/use-stay';
 import { visitOptions } from '@/lib/visiting';
@@ -33,6 +34,7 @@ if (isForMembers(window.location.pathname)) {
 
 if (guardGoingBack()) {
     keepSameProps();
+    watchLeaving();
     guardTyping();
     resumeSharing();
     void createInertiaApp({

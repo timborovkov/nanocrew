@@ -1,9 +1,10 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 
 import {
     countLoss,
     endingOf,
     fitsClipboard,
+    givePageTime,
     pauseAfter,
     screenAddress,
     needsHands,
@@ -93,4 +94,46 @@ test('a login is asked for in a form only when nothing else waits with it', () =
     expect(wantsToPay([asks('pay')])).toBe(true);
     expect(wantsToPay([asks('pay'), asks('run_command')])).toBe(false);
     expect(wantsToPay([])).toBe(false);
+});
+
+test('a picture that changes all the time is drawn a bit in each frame', () => {
+    const { document, requestAnimationFrame } = globalThis;
+    const frames: (() => void)[] = [];
+    let now = performance.now() + 1000;
+    const clock = spyOn(performance, 'now').mockImplementation(() => now);
+    const timer = spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void) =>
+        run()) as unknown as typeof setTimeout);
+    const socket = Object.assign(new EventTarget(), { onmessage: null }) as unknown as WebSocket;
+    const drawn: unknown[] = [];
+    const draw = () => frames.splice(0).forEach((frame) => frame());
+
+    Object.assign(globalThis, {
+        document: { hidden: false },
+        requestAnimationFrame: (frame: () => void) => frames.push(frame),
+    });
+
+    try {
+        givePageTime(socket);
+        socket.onmessage = ({ data }) => {
+            drawn.push(data);
+            now += 4;
+        };
+        [1, 2, 3].forEach((data) => socket.dispatchEvent(new MessageEvent('message', { data })));
+        expect(drawn).toEqual([]);
+
+        draw();
+        expect(drawn).toEqual([1, 2]);
+        draw();
+        expect(drawn).toEqual([1, 2, 3]);
+
+        // Nothing is left to show once it's over...
+        socket.dispatchEvent(new MessageEvent('message', { data: 4 }));
+        socket.dispatchEvent(new Event('close'));
+        draw();
+        expect(drawn).toEqual([1, 2, 3]);
+    } finally {
+        Object.assign(globalThis, { document, requestAnimationFrame });
+        clock.mockRestore();
+        timer.mockRestore();
+    }
 });

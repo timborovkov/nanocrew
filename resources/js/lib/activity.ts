@@ -273,8 +273,27 @@ function gaveAnotherNano({ tool, output }: ToolUse): boolean {
     );
 }
 
-/** Whether a call simply went well. Everything else is something its owner should see. */
+/** What was found out about each call. A call that changes is another object (`lib/same.ts`). */
+const plain = new WeakMap<ToolUse, boolean>();
+
+/**
+ * Whether a call simply went well. Everything else is something its owner should see. Finding out reads all
+ * that came of it, and a chat asks for hundreds of calls with every word of a reply.
+ */
 function isPlain(use: ToolUse): boolean {
+    const known = plain.get(use);
+
+    if (known !== undefined) {
+        return known;
+    }
+
+    const found = wentWell(use);
+    plain.set(use, found);
+
+    return found;
+}
+
+function wentWell(use: ToolUse): boolean {
     if (
         !use.output ||
         use.failed ||

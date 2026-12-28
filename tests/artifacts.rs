@@ -811,6 +811,28 @@ async fn whoever_runs_the_install_can_keep_libraries_out(app: Application) -> la
     Ok(())
 }
 
+#[laravel::test]
+async fn a_chat_opens_after_a_call_nobody_can_read(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+
+    for (tool, arguments) in [
+        ("make_artifact", json!("{\"title\": \"Tea\", \"source\": \"<p>")),
+        ("change_artifact", json!(["edits"])),
+        ("change_artifact", json!({ "id": 1, "edits": "all" })),
+        ("run_command", json!("{\"command\": ")),
+    ] {
+        let shown = used(&nano, tool, arguments.clone()).await?;
+        let fields = if arguments.is_object() { arguments } else { json!({}) };
+
+        assert_eq!(shown["arguments"], fields, "{shown}");
+        assert_eq!(shown["failed"], true, "{shown}");
+        open(&app, &user, &format!("/nanos/{}", nano.id)).await;
+    }
+
+    Ok(())
+}
+
 fn photo(side: u32, color: u8) -> Vec<u8> {
     let mut bytes = Cursor::new(Vec::new());
     DynamicImage::ImageRgb8(RgbImage::from_pixel(side, side, Rgb([color, 80, 20])))

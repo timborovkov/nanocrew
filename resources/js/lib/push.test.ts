@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 
-import { deviceName, keyBytes } from '@/lib/push';
+import { fakeBrowser } from '@/lib/browser.fake';
+import { deviceName, keyBytes, permission, watchPermission } from '@/lib/push';
 
 test('browsers are told apart by name and system', () => {
     const names: [string, string][] = [
@@ -30,4 +31,37 @@ test('browsers are told apart by name and system', () => {
 
 test('a key is read from its web-safe text', () => {
     expect([...keyBytes('-_8B')]).toEqual([251, 255, 1]);
+});
+
+test('a browser is only asked about notifications again once someone comes back to the page', () => {
+    const browser = fakeBrowser();
+    let answer = 'default';
+    let asked = 0;
+    let heard = 0;
+
+    Object.defineProperty(browser.window, 'Notification', { value: {} });
+    Object.defineProperty(globalThis, 'Notification', {
+        configurable: true,
+        value: {
+            get permission() {
+                asked += 1;
+
+                return answer;
+            },
+        },
+    });
+    const stop = watchPermission(() => (heard += 1));
+
+    permission();
+    permission();
+    expect(asked).toBe(1);
+
+    answer = 'granted';
+    browser.window.dispatchEvent(new Event('focus'));
+    expect(permission()).toBe('granted');
+    expect([asked, heard]).toEqual([2, 1]);
+
+    stop();
+    Reflect.deleteProperty(globalThis, 'Notification');
+    browser.close();
 });

@@ -62,6 +62,107 @@ const FRAME: &str = r#"<!doctype html>
                 delete window.RTCPeerConnection;
                 delete window.webkitRTCPeerConnection;
 
+                // What moves in here can take all the time there is to draw what someone types beside it. So
+                // an animation that takes long leaves as much again free, unless they're busy in here, and
+                // holds still while they type. Without that break, some browsers never get to telling it
+                // that they do. It asks for its next frame as always, and only gets it later...
+                const LONG = 25;
+                const LONGEST_REST = 2000;
+                const PAUSE = 400;
+                const nextFrame = requestAnimationFrame.bind(window);
+                const asked = new Map();
+                let lastId = 0;
+                let isComing = false;
+                let isLong = false;
+                let before = 0;
+                let quietUntil = 0;
+
+                const draw = (time) => {
+                    let wait = 0;
+
+                    if (before) {
+                        const took = time - before;
+                        isLong = took > LONG;
+                        wait = isLong && !document.hasFocus() ? Math.min(took, LONGEST_REST) : 0;
+                        before = 0;
+                    }
+
+                    if (isLong) {
+                        wait = Math.max(wait, quietUntil - performance.now());
+                    }
+
+                    if (wait > 0) {
+                        setTimeout(() => nextFrame(draw), wait);
+
+                        return;
+                    }
+
+                    const callbacks = [...asked];
+                    isComing = false;
+                    callbacks.forEach(([id, callback]) => {
+                        // One of them may have called off another...
+                        if (asked.delete(id)) {
+                            try {
+                                callback(time);
+                            } catch (error) {
+                                reportError(error);
+                            }
+                        }
+                    });
+                    before = isComing ? time : 0;
+                };
+
+                // What CSS moves asks for no frames, so two of them tell whether drawing it takes long...
+                let isHolding = false;
+                const goOn = (held) => {
+                    const wait = quietUntil - performance.now();
+
+                    if (wait > 0) {
+                        setTimeout(() => goOn(held), wait);
+
+                        return;
+                    }
+
+                    isHolding = false;
+                    held.filter(({ playState }) => playState === 'paused').forEach((one) => one.play());
+                };
+                const hold = (event) => {
+                    if (!isFromApp(event) || !event.data?.typing) {
+                        return;
+                    }
+
+                    quietUntil = performance.now() + PAUSE;
+
+                    if (!isHolding) {
+                        isHolding = true;
+                        nextFrame((first) =>
+                            nextFrame((second) => {
+                                const held =
+                                    second - first > LONG
+                                        ? document
+                                              .getAnimations()
+                                              .filter(({ playState }) => playState === 'running')
+                                        : [];
+
+                                held.forEach((one) => one.pause());
+                                goOn(held);
+                            }),
+                        );
+                    }
+                };
+
+                window.requestAnimationFrame = (callback) => {
+                    asked.set(++lastId, callback);
+
+                    if (!isComing) {
+                        isComing = true;
+                        nextFrame(draw);
+                    }
+
+                    return lastId;
+                };
+                window.cancelAnimationFrame = (id) => void asked.delete(id);
+
                 addEventListener('message', (event) => {
                     if (!isFromApp(event) || typeof event.data?.source !== 'string') {
                         return;
@@ -72,6 +173,7 @@ const FRAME: &str = r#"<!doctype html>
                     addEventListener('click', follow);
                     addEventListener('submit', stay);
                     addEventListener('message', print);
+                    addEventListener('message', hold);
                     document.write(event.data.source);
                     document.close();
                 });

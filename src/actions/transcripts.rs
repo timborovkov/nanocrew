@@ -486,11 +486,15 @@ pub fn name_for_others(tool: &str) -> &str {
 
 impl ToolUse {
     fn new(key: String, run_id: Option<u64>, mut call: ToolCall) -> Self {
+        only_fields(&mut call.arguments);
+
         // The artifact has these, and a chat with every version of one in it would take long to load...
         if matches!(call.name.as_str(), "make_artifact" | "change_artifact") {
             shorten(&mut call.arguments, "source");
 
-            for edit in call.arguments["edits"].as_array_mut().into_iter().flatten() {
+            let edits = call.arguments.get_mut("edits").and_then(Value::as_array_mut);
+
+            for edit in edits.into_iter().flatten() {
                 shorten(edit, "find");
                 shorten(edit, "replace");
             }
@@ -544,6 +548,7 @@ impl ToolUse {
         // What its owner made of it is what it ran with...
         if !Declared::editable(&self.tool).is_empty() {
             self.arguments.clone_from(&result.arguments);
+            only_fields(&mut self.arguments);
         }
 
         if let ToolOutput::Json(value) = &mut output
@@ -559,6 +564,14 @@ impl ToolUse {
 }
 
 /// Say only how many characters a text has.
+/// A call that a model wrote so badly that nobody can read it is saved as plain text. The page and the
+/// providers expect fields, so it has none. Its result says what was wrong.
+pub fn only_fields(arguments: &mut Value) {
+    if !arguments.is_object() {
+        *arguments = json!({});
+    }
+}
+
 fn shorten(value: &mut Value, field: &str) {
     if let Some(text) = value.get_mut(field)
         && let Some(length) = text.as_str().map(|text| text.chars().count())

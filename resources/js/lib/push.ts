@@ -15,7 +15,52 @@ export function pushSupport(): Support {
             : 'missing';
     }
 
-    return Notification.permission === 'denied' ? 'denied' : 'ready';
+    return permission() === 'denied' ? 'denied' : 'ready';
+}
+
+/** What someone answered this browser about notifications, once it was asked. */
+let answer: NotificationPermission | undefined;
+const listeners = new Set<() => void>();
+
+/**
+ * What someone answered about notifications, if this browser has any. Browsers ask another process each time
+ * and hold up the whole page until it says so, so this only does it when the answer may have changed.
+ */
+export function permission(): NotificationPermission | undefined {
+    if ('Notification' in window) {
+        answer ??= Notification.permission;
+    }
+
+    return answer;
+}
+
+/** People change it in the browser's own settings, and then come back to the page. */
+export function watchPermission(listener: () => void): () => void {
+    if (listeners.size === 0) {
+        window.addEventListener('focus', askAgain);
+        document.addEventListener('visibilitychange', askAgain);
+    }
+
+    listeners.add(listener);
+
+    return () => {
+        listeners.delete(listener);
+
+        if (listeners.size === 0) {
+            window.removeEventListener('focus', askAgain);
+            document.removeEventListener('visibilitychange', askAgain);
+            answer = undefined;
+        }
+    };
+}
+
+function askAgain(): void {
+    const before = answer;
+    answer = undefined;
+
+    if (permission() !== before) {
+        listeners.forEach((listener) => listener());
+    }
 }
 
 /** What the server needs to reach this browser. */
@@ -31,7 +76,10 @@ type Browser = {
  * Nothing comes back if they said no.
  */
 export async function subscribe(serverKey: string): Promise<Browser | undefined> {
-    if ((await Notification.requestPermission()) !== 'granted') {
+    const given = await Notification.requestPermission();
+    askAgain();
+
+    if (given !== 'granted') {
         return undefined;
     }
 
