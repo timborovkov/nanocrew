@@ -514,6 +514,15 @@ async fn a_browser_can_ask_for_a_part(app: Application) -> laravel::Result<()> {
     assert_eq!(all.bytes().len(), 52);
     assert!(all.bytes().ends_with(b"samples!"));
 
+    // The one after it is asked for in the background, so it can take a moment longer...
+    for _ in 0..500 {
+        if sent(&http).len() > 1 {
+            break;
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
     assert_eq!(sent(&http).len(), 2, "this piece once, and the one after it");
 
     Ok(())

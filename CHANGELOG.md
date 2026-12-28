@@ -8,6 +8,20 @@ New:
 
 - **Talk to your nanos in group chats.** Add the bot to a Telegram group, a Slack channel, a Teams channel or group chat, or a Lark group, and mention it. Your nano answers there, for everyone to read. What it asks you stays in your own chat with it, and what else people say in the group isn't kept. Slack, Teams and Lark need [one more step](https://github.com/timborovkov/nanocrew/blob/main/docs/updates.md#unreleased) if you set them up before. WhatsApp doesn't let a bot into your groups.
 
+Changed:
+
+Fixed:
+
+Security:
+
+## 0.3.1
+
+Nothing needs a setting before you update.
+
+Fixed:
+
+- While nanos worked, what you typed could still freeze for a few letters in a long chat, each time one finished a step or a message came in. Now your letters come first there too.
+
 ## 0.3.0
 
 **Do you have 0.2.0?** Nothing needs a setting before you update. Read [what changes by itself](https://github.com/timborovkov/nanocrew/blob/main/docs/updates.md#from-020-to-030).
@@ -37,7 +51,7 @@ Changed:
 
 Fixed:
 
-- While a nano was writing, what you typed could show up only once you stopped, in a long chat that was just opened or during a very long reply. The same happened each time a nano finished a step or a message came in. Now the chat waits for you, and your letters come first.
+- While a nano was writing, what you typed could show up only once you stopped, in a long chat that was just opened or during a very long reply. Now the chat waits for you, and your letters come first.
 - With about five tabs open and no HTTPS, the next one didn't load any more. Now all tabs share one connection.
 - Pasting a very long text into a message cut off its end without a word. Now all of it stays, and you hear that it's too long to send.
 - A nano that keeps at a goal took its next turn at once, though it was waiting for a command to finish.
