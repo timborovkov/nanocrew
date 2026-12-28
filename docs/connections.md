@@ -34,9 +34,22 @@ You can connect the same app more than once, such as Sentry for work and for you
 
 If the app signs you in to the same account again, sign out on its page first, and then connect it.
 
+## With an API key
+
+Many apps also take a key or token that you make on one page and paste. Pick the app under Apps. HubSpot, Slack and Asana ask for a key right away, and the page shows each step. For the others, choose “Use an API key instead”:
+
+Airtable, Atlassian, Cloudflare, Context7, DigitalOcean, Firecrawl, GitLab, Hugging Face, Linear, Neon, Netlify, Notion, PlanetScale, PostHog, Sentry, Stripe, Supabase and Treg.
+
+- **What a key may do is up to you.** Most services let you choose that when you make it. Give it only what your nanos need.
+- **HubSpot and Asana** don't take a key at the server their sign-in uses. With one, your nanos use their usual API instead, with fewer tools: contacts, companies, deals, tickets, notes and tasks at HubSpot, and tasks, projects and comments at Asana. HubSpot may not let a key write notes and tasks. If you need more, [register an app](#a-one-time-set-up) and sign in.
+- **Slack** still needs an app of your own, but one click fills everything in, and you copy one token instead of a client ID and secret.
+- **Google Calendar, Gmail and Google Drive** have no keys for this. They need [the set-up below](#google) or [Composio](#composio-for-most-apps).
+
+Nanocrew tries a key before it saves it, except at Context7. When a key ends, enter a new one with **Replace token** or **Replace value** on the app's page.
+
 ## A one-time set-up
 
-Google Calendar, Gmail, Google Drive, Slack, HubSpot and Asana only let in apps that someone registered with them. So Nanocrew needs an app of your own there. You register it once, and then it's a click and a sign-in like everywhere else. One app at Google works for Calendar, Gmail and Drive.
+Google Calendar, Gmail, Google Drive, Slack, HubSpot and Asana only let people sign in through apps that someone registered with them. All but Google's also work [with a key](#with-an-api-key). To sign in, Nanocrew needs an app of your own there. You register it once, and then it's a click and a sign-in like everywhere else. One app at Google works for Calendar, Gmail and Drive.
 
 Pick the app under Apps. The page shows each step, with links to the right places and the address to copy.
 
@@ -63,7 +76,7 @@ The app works for people in the workspace you make it in. An admin may have to a
 
 ## Something with a token
 
-GitHub and Render need a token. The page links to where you make one. Give it access to only what your nanos need.
+GitHub and Render only work with a token. The page links to where you make one. Give it access to only what your nanos need.
 
 ### GitHub
 

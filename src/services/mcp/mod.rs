@@ -356,8 +356,14 @@ fn read_chain(error: &(dyn Error + 'static)) -> Failure {
     Failure::Unreachable
 }
 
-/// Whether a tool's answer is that it doesn't know the key, in the way Treg says it.
+/// Whether a tool's answer is that it doesn't know the key, in the way Sentry, Firecrawl or Treg says it.
 fn turns_key_down(text: &str) -> bool {
+    let says_so = ["**Access Token Rejected**", "The Firecrawl API key is invalid"];
+
+    if says_so.iter().any(|start| text.starts_with(start)) {
+        return true;
+    }
+
     serde_json::from_str::<serde_json::Value>(text).is_ok_and(|answer| {
         answer["error"]
             .as_str()

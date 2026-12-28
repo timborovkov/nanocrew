@@ -3,6 +3,7 @@
 //! Each address is in the service's own documentation and answered when it was added here. Leave out
 //! one where either can't be confirmed, and one that only lets in apps it chose itself.
 
+use base64::prelude::{BASE64_STANDARD, Engine};
 use laravel::http::client::reqwest::Url;
 use serde::Serialize;
 
@@ -41,6 +42,13 @@ pub struct App {
     pub sign_in: SignIn,
     /// Where to get a token, for [`SignIn::Token`], or for whoever would rather not sign in.
     pub token_page: Option<&'static str>,
+    /// What to know about that token before making one.
+    pub key_about: Option<&'static str>,
+    /// What a key is for, where the server itself doesn't take one.
+    pub key_api: Option<KeyApi>,
+    /// How a key is sent, where that isn't as a plain token.
+    #[serde(skip)]
+    key_form: KeyForm,
     /// Who someone has to register an app with first, for a service that doesn't take new ones by itself.
     /// It's the ID of a [`Registrar`](super::registrars::Registrar).
     pub registrar: Option<&'static str>,
@@ -61,6 +69,36 @@ pub struct App {
     costly_hosts: &'static [&'static str],
 }
 
+/// A service's own API, for a key that its MCP server doesn't take. Its tools come from a description in
+/// `services/api/own`, which only has what nanos need.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct KeyApi {
+    /// Where it is, and the only place the key goes.
+    pub address: &'static str,
+    #[serde(skip)]
+    pub description: &'static str,
+    /// A tool that needs no input and changes nothing, to try a key with.
+    #[serde(skip)]
+    pub check: &'static str,
+    /// Tools that only read, though their method says they could change something.
+    #[serde(skip)]
+    pub reads: &'static [&'static str],
+}
+
+/// How a service wants its key.
+#[derive(Clone, Copy, Debug)]
+enum KeyForm {
+    /// Sent as `Authorization: Bearer`, like any token.
+    Bearer,
+    /// With another word before it.
+    After(&'static str),
+    /// Someone's email, a colon and the key, in Base64.
+    Basic,
+}
+
+/// Stands before an app's ID where other APIs have the address of their description.
+const OWN: &str = "nanocrew:";
+
 impl App {
     /// One that people sign in to with their account, and that needs nothing else.
     const fn new(
@@ -79,6 +117,9 @@ impl App {
             read_only: None,
             sign_in: SignIn::Oauth,
             token_page: None,
+            key_about: None,
+            key_api: None,
+            key_form: KeyForm::Bearer,
             registrar: None,
             also: &[],
             scope: None,
@@ -103,12 +144,30 @@ impl App {
         }
     }
 
-    /// One that people sign in to, and that takes a token as well.
+    /// One that works without a token, or that people sign in to, and that takes one as well.
     const fn or_token_from(self, page: &'static str) -> Self {
         Self {
             token_page: Some(page),
             ..self
         }
+    }
+
+    const fn key_needs(self, about: &'static str) -> Self {
+        Self {
+            key_about: Some(about),
+            ..self
+        }
+    }
+
+    const fn key_goes_to(self, api: KeyApi) -> Self {
+        Self {
+            key_api: Some(api),
+            ..self
+        }
+    }
+
+    const fn key_as(self, key_form: KeyForm) -> Self {
+        Self { key_form, ..self }
     }
 
     const fn checks_key_with(self, tool: &'static str) -> Self {
@@ -152,6 +211,31 @@ impl App {
 
     const fn also(self, also: &'static [&'static str]) -> Self {
         Self { also, ..self }
+    }
+
+    /// The whole value of the `Authorization` header for a key, if it isn't a plain token.
+    pub fn authorization(&self, key: &str) -> Option<String> {
+        let (word, value) = match self.key_form {
+            KeyForm::Bearer => return None,
+            KeyForm::After(word) => (word, key.to_owned()),
+            KeyForm::Basic => ("Basic", BASE64_STANDARD.encode(key)),
+        };
+
+        // No key has a space in it, so then it's all of a header, maybe for another kind of key...
+        Some(if key.contains(' ') {
+            key.to_owned()
+        } else {
+            format!("{word} {value}")
+        })
+    }
+
+    fn key_address(&self) -> Option<&'static str> {
+        self.key_api.map(|api| api.address)
+    }
+
+    /// Where the tools of its [`KeyApi`] are described, for a connection to remember.
+    pub fn own_description(&self) -> String {
+        format!("{OWN}{}", self.id)
     }
 
     /// Whether using this tool of a server can cost its owner money, if this app is what's there. One
@@ -231,6 +315,8 @@ pub static APPS: &[App] = &[
         "Search, read and write pages and databases.",
         "https://mcp.notion.com/mcp",
     )
+    .or_token_from("https://www.notion.so/developers")
+    .key_needs("Make an MCP token there. Notion only has them on its Business and Enterprise plans, for owners of the workspace.")
     .also(&["notes", "wiki"]),
     App::new(
         "airtable",
@@ -239,6 +325,8 @@ pub static APPS: &[App] = &[
         "Read and change records in your bases.",
         "https://mcp.airtable.com/mcp",
     )
+    .or_token_from("https://airtable.com/create/tokens")
+    .key_needs("Add the scopes for records and for the schema of bases, and pick the bases.")
     .also(&["spreadsheet", "database"]),
     App::new(
         "granola",
@@ -264,6 +352,7 @@ pub static APPS: &[App] = &[
         "https://mcp.linear.app/mcp",
     )
     .read_only_at("https://mcp.linear.app/mcp/readonly")
+    .or_token_from("https://linear.app/settings/account/security")
     .also(&["issues", "tasks"]),
     App::new(
         "atlassian",
@@ -272,6 +361,9 @@ pub static APPS: &[App] = &[
         "Work with Jira issues and Confluence pages.",
         "https://mcp.atlassian.com/v2/mcp",
     )
+    .or_token_from("https://id.atlassian.com/manage-profile/security/api-tokens?autofillToken&appId=mcp-v2&selectedScopes=all")
+    .key_needs("Enter your email, a colon and the token, as in ada@example.com:token. An admin of your organization has to allow API tokens for Atlassian’s MCP server first.")
+    .key_as(KeyForm::Basic)
     .also(&["jira", "confluence", "issues", "wiki"]),
     App::new(
         "asana",
@@ -281,6 +373,13 @@ pub static APPS: &[App] = &[
         "https://mcp.asana.com/v2/mcp",
     )
     .registered_with("asana")
+    .or_token_from("https://app.asana.com/0/my-apps")
+    .key_goes_to(KeyApi {
+        address: "https://app.asana.com/api/1.0",
+        description: include_str!("api/own/asana.yaml"),
+        check: "get_me",
+        reads: &[],
+    })
     .also(&["tasks"]),
     App::new(
         "clickup",
@@ -310,6 +409,7 @@ pub static APPS: &[App] = &[
         "search:read.public search:read.private search:read.mpim search:read.im search:read.files \
          search:read.users channels:history groups:history mpim:history im:history users:read chat:write",
     )
+    .or_token_from("https://api.slack.com/apps")
     .also(&["messages"]),
     App::new(
         "hubspot",
@@ -319,6 +419,13 @@ pub static APPS: &[App] = &[
         "https://mcp.hubspot.com/",
     )
     .registered_with("hubspot")
+    .or_token_from("https://app.hubspot.com")
+    .key_goes_to(KeyApi {
+        address: "https://api.hubapi.com/",
+        description: include_str!("api/own/hubspot.yaml"),
+        check: "list_owners",
+        reads: &["search_records"],
+    })
     .also(&["crm"]),
     App::new(
         "attio",
@@ -343,6 +450,8 @@ pub static APPS: &[App] = &[
         "Look up and manage payments, customers and invoices.",
         "https://mcp.stripe.com/",
     )
+    .or_token_from("https://dashboard.stripe.com/apikeys")
+    .key_needs("Make one for an AI agent there. Stripe stops taking other kinds on January 11, 2027.")
     .also(&["invoices", "billing"]),
     App::new(
         "square",
@@ -369,6 +478,8 @@ pub static APPS: &[App] = &[
         "Work with projects, issues and merge requests on GitLab.com.",
         "https://gitlab.com/api/v4/mcp",
     )
+    .or_token_from("https://gitlab.com/-/user_settings/personal_access_tokens")
+    .key_needs("Make a fine-grained token with the “MCP tool” resource and its “Execute” permission. GitLab takes no other kind here.")
     .also(&["git", "code", "issues"]),
     App::new(
         "sentry",
@@ -377,6 +488,9 @@ pub static APPS: &[App] = &[
         "Look into errors and slow requests.",
         "https://mcp.sentry.dev/mcp",
     )
+    .or_token_from("https://sentry.io/settings/account/api/auth-tokens/")
+    .key_as(KeyForm::After("Sentry-Bearer"))
+    .checks_key_with("whoami")
     .also(&["errors", "crashes"]),
     App::new(
         "supabase",
@@ -385,6 +499,7 @@ pub static APPS: &[App] = &[
         "Manage projects and query their databases.",
         "https://mcp.supabase.com/mcp",
     )
+    .or_token_from("https://supabase.com/dashboard/account/tokens")
     .also(&["postgres", "database"]),
     App::new(
         "neon",
@@ -393,6 +508,7 @@ pub static APPS: &[App] = &[
         "Manage and query Postgres databases.",
         "https://mcp.neon.tech/mcp",
     )
+    .or_token_from("https://console.neon.tech/app/settings/api-keys")
     .also(&["postgres", "database"]),
     App::new(
         "cloudflare",
@@ -401,6 +517,8 @@ pub static APPS: &[App] = &[
         "Manage sites, Workers and other parts of your account.",
         "https://mcp.cloudflare.com/mcp",
     )
+    .or_token_from("https://dash.cloudflare.com/profile/api-tokens")
+    .key_needs("One that only works from certain IP addresses can’t be used.")
     .also(&["dns", "hosting"]),
     App::new(
         "posthog",
@@ -409,6 +527,7 @@ pub static APPS: &[App] = &[
         "Ask about how people use your product.",
         "https://mcp.posthog.com/mcp",
     )
+    .or_token_from("https://app.posthog.com/settings/user-api-keys?preset=mcp_server")
     .also(&["analytics"]),
     App::new(
         "railway",
@@ -450,6 +569,7 @@ pub static APPS: &[App] = &[
         "https://mcp.digitalocean.com/mcp",
     )
     .costs_except(&[])
+    .or_token_from("https://cloud.digitalocean.com/account/api/tokens")
     .also(&["hosting", "deploy", "droplets", "servers"]),
     App::new(
         "netlify",
@@ -458,6 +578,7 @@ pub static APPS: &[App] = &[
         "Deploy and manage your sites.",
         "https://mcp.netlify.com/mcp",
     )
+    .or_token_from("https://app.netlify.com/user/applications#personal-access-tokens")
     .also(&["hosting", "deploy", "website"]),
     App::new(
         "planetscale",
@@ -466,6 +587,8 @@ pub static APPS: &[App] = &[
         "Look into and query your databases.",
         "https://mcp.pscale.dev/mcp/planetscale",
     )
+    .or_token_from("https://app.planetscale.com/~/settings/service-tokens")
+    .key_needs("Make a service token there, and enter only its secret, which starts with pscale_tkn_.")
     .also(&["mysql", "postgres", "database"]),
     App::new(
         "prisma",
@@ -499,6 +622,9 @@ pub static APPS: &[App] = &[
         "https://mcp.firecrawl.dev/v2/mcp",
     )
     .open()
+    .or_token_from("https://www.firecrawl.dev/app/api-keys")
+    .key_needs("It works without one. With one it has more tools and goes by your plan there.")
+    .checks_key_with("firecrawl_credit_usage")
     .also(&["web search", "scrape", "internet"]),
     App::new(
         "context7",
@@ -508,6 +634,8 @@ pub static APPS: &[App] = &[
         "https://mcp.context7.com/mcp",
     )
     .open()
+    .or_token_from("https://context7.com/dashboard?tab=settings")
+    .key_needs("It works without one. With one you can ask more often.")
     .also(&["docs", "code"]),
     App::new(
         "deepwiki",
@@ -526,6 +654,8 @@ pub static APPS: &[App] = &[
         "https://huggingface.co/mcp",
     )
     .open()
+    .or_token_from("https://huggingface.co/settings/tokens")
+    .key_needs("It works without one. With one it can also use what’s in your account.")
     .also(&["ai", "models"]),
     App::new(
         "microsoft-learn",
@@ -580,7 +710,14 @@ pub static APPS: &[App] = &[
 /// The app a saved server is, going by its address.
 pub fn at(address: &str) -> Option<&'static App> {
     APPS.iter()
-        .find(|app| app.address == address || app.read_only == Some(address))
+        .find(|app| app.address == address || app.read_only == Some(address) || app.key_address() == Some(address))
+}
+
+/// The API whose description comes with Nanocrew, if that's what a connection remembers.
+pub fn key_api_at(description: &str) -> Option<&'static KeyApi> {
+    let id = description.strip_prefix(OWN)?;
+
+    APPS.iter().find(|app| app.id == id)?.key_api.as_ref()
 }
 
 /// The app from our list that Composio calls this, such as `googlecalendar`.
@@ -636,6 +773,7 @@ mod tests {
 
     use super::*;
     use crate::services::addresses::Address;
+    use crate::services::api::description;
 
     #[test]
     fn an_app_goes_by_more_than_its_name() {
@@ -729,6 +867,59 @@ mod tests {
     }
 
     #[test]
+    fn a_key_is_sent_the_way_its_service_wants_it() {
+        let sent = |app: &str, key| named(app)[0].authorization(key);
+
+        assert_eq!(sent("linear", "key"), None);
+        assert_eq!(sent("sentry", "key").as_deref(), Some("Sentry-Bearer key"));
+        assert_eq!(
+            sent("sentry", "Sentry-Bearer key").as_deref(),
+            Some("Sentry-Bearer key")
+        );
+        assert_eq!(
+            sent("atlassian", "ada@example.com:key").as_deref(),
+            Some("Basic YWRhQGV4YW1wbGUuY29tOmtleQ==")
+        );
+        assert_eq!(sent("atlassian", "Bearer key").as_deref(), Some("Bearer key"));
+    }
+
+    #[test]
+    fn every_api_for_a_key_has_a_description_that_works() {
+        let mut found = 0;
+
+        for app in APPS {
+            let Some(api) = app.key_api else {
+                continue;
+            };
+            found += 1;
+
+            let read = description::read(api.description, None).expect(app.id);
+            assert_eq!(read.address.as_deref(), Some(api.address.trim_end_matches('/')));
+            assert_eq!(read.sign_in, SignIn::Token);
+            assert_eq!(read.left_out, 0);
+            assert!(read.tools.iter().all(|tool| tool.problem.is_none()), "{}", app.id);
+
+            let check = read.tools.iter().find(|tool| tool.name == api.check).expect(api.check);
+            assert!(check.read_only && check.input_schema["required"] == serde_json::json!([]));
+            assert!(
+                api.reads
+                    .iter()
+                    .all(|name| read.tools.iter().any(|tool| tool.name == *name))
+            );
+
+            assert_eq!(at(api.address).map(|app| app.id), Some(app.id));
+            assert_eq!(
+                key_api_at(&app.own_description()).map(|api| api.address),
+                Some(api.address)
+            );
+        }
+
+        assert_eq!(found, 2);
+        assert!(key_api_at("https://api.hubapi.com/openapi.json").is_none());
+        assert!(key_api_at("nanocrew:linear").is_none());
+    }
+
+    #[test]
     fn every_app_can_be_connected() {
         let mut ids = HashSet::new();
         let mut names = HashSet::new();
@@ -748,7 +939,10 @@ mod tests {
                 app.id
             );
 
-            for address in std::iter::once(app.address).chain(app.read_only) {
+            for address in [Some(app.address), app.read_only, app.key_address()]
+                .into_iter()
+                .flatten()
+            {
                 // Written as it's saved, or `at` wouldn't know it again...
                 let saved = Address::parse_exact(address, false).map(|address| address.url);
                 assert_eq!(saved.as_deref(), Ok(address));
@@ -757,6 +951,9 @@ mod tests {
             if let Some(page) = &app.token_page {
                 assert!(page.starts_with("https://"), "{page}");
             }
+
+            // The form has nowhere else to say it...
+            assert!(app.token_page.is_some() || (app.key_about.is_none() && app.key_api.is_none()));
         }
     }
 }

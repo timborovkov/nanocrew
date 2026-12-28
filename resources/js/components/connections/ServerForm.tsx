@@ -2,7 +2,7 @@ import { useForm, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
-import GitHubPermissions from '@/components/connections/GitHubPermissions';
+import KeyGuide from '@/components/connections/KeyGuide';
 import NanoChoice from '@/components/connections/NanoChoice';
 import { ClientFields } from '@/components/connections/SecretFields';
 import RegisterApp from '@/components/connections/RegisterApp';
@@ -15,7 +15,14 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { firstName, GIT_HINT, isConnected, nameHint, SIGN_IN_OPTIONS } from '@/lib/connections';
+import {
+    firstName,
+    GIT_HINT,
+    isConnected,
+    nameHint,
+    placeOf,
+    SIGN_IN_OPTIONS,
+} from '@/lib/connections';
 import type { Access, App, Preset } from '@/lib/connections';
 import type { Registrar } from '@/lib/registrars';
 import type { Pickable, Server } from '@/lib/types';
@@ -36,12 +43,26 @@ interface Props {
     onClose: () => void;
 }
 
-/** Connects a server, after registering an app for it if there has to be one. */
+/** Connects a server, with a key or after registering an app for it, if it needs one of those. */
 export default function ServerForm(props: Props) {
     const { preset, registrar, redirectAddress, isAlone, onManaged, onClose } = props;
 
+    const [registering, setRegistering] = useState(false);
+    const takesKey = Boolean(preset.app?.token_page);
+
     if (!registrar || registrar.ready) {
         return <Connect {...props} />;
+    }
+
+    // Making a key is less work than registering an app...
+    if (takesKey && !registering) {
+        return (
+            <Connect
+                {...props}
+                preset={{ ...preset, signIn: 'token' }}
+                onRegister={() => setRegistering(true)}
+            />
+        );
     }
 
     return (
@@ -49,11 +70,19 @@ export default function ServerForm(props: Props) {
             <h3 id="set-up" className="text-body font-medium">
                 Set up {preset.name}
             </h3>
-            {onManaged && (
-                <Button type="button" variant="outline" onClick={onManaged}>
-                    Connect through Composio instead
-                </Button>
-            )}
+            <div className="flex flex-wrap gap-2 empty:hidden">
+                {onManaged && <ThroughComposio onClick={onManaged} />}
+                {takesKey && (
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setRegistering(false)}
+                    >
+                        Use an API key instead
+                    </Button>
+                )}
+            </div>
             <RegisterApp
                 registrar={registrar}
                 redirectAddress={redirectAddress}
@@ -64,7 +93,21 @@ export default function ServerForm(props: Props) {
     );
 }
 
-function Connect({ preset, registrar, redirectAddress, access, servers, onClose }: Props) {
+function ThroughComposio({ onClick }: { onClick: () => void }) {
+    return (
+        <Button type="button" variant="outline" size="sm" onClick={onClick}>
+            Connect through Composio instead
+        </Button>
+    );
+}
+
+interface ConnectProps extends Props {
+    /** Registers an app, for a company where nobody can sign in without one yet. */
+    onRegister?: () => void;
+}
+
+function Connect(props: ConnectProps) {
+    const { preset, registrar, redirectAddress, access, servers, onClose } = props;
     const { app } = preset;
     const [onlyRead, setOnlyRead] = useState(true);
     const form = useServerForm(preset, access, servers);
@@ -87,7 +130,7 @@ function Connect({ preset, registrar, redirectAddress, access, servers, onClose 
             <h3 className="text-body font-medium">{titleFor(app, isAnother)}</h3>
             {app && (
                 <p className="text-body-sm wrap-anywhere text-muted-foreground">
-                    At {onlyRead && app.read_only ? app.read_only : app.address}
+                    At {placeOf(app, form.data.sign_in, onlyRead)}
                 </p>
             )}
             {preset.unchecked && (
@@ -107,7 +150,13 @@ function Connect({ preset, registrar, redirectAddress, access, servers, onClose 
                     redirectAddress={redirectAddress}
                 />
             ) : (
-                <WithSecret form={form} app={app} />
+                <WithSecret
+                    form={form}
+                    app={app}
+                    registrar={registrar}
+                    onRegister={props.onRegister}
+                    onManaged={props.onRegister && props.onManaged}
+                />
             )}
             {app?.read_only && <OnlyRead app={app} checked={onlyRead} onChange={setOnlyRead} />}
             <GitSwitch form={form} app={app} />
@@ -154,7 +203,7 @@ function submitLabel(connecting: boolean, oauth: boolean, registrar?: Registrar)
         return 'Connecting';
     }
 
-    if (registrar) {
+    if (oauth && registrar) {
         return `Sign in with ${registrar.name}`;
     }
 
@@ -285,7 +334,10 @@ function OwnPage({ form, app, isAnother, registrar, redirectAddress }: OwnPagePr
                 back here.{isAnother && ' If you aren’t asked which account, sign out there first.'}
             </p>
             {registrar ? (
-                <Problem text={errors.client_id} />
+                <>
+                    <Problem text={errors.client_id} />
+                    {app?.token_page && <UseKey form={form} />}
+                </>
             ) : ownApp || errors.client_id ? (
                 <>
                     <ClientFields
@@ -303,16 +355,7 @@ function OwnPage({ form, app, isAnother, registrar, redirectAddress }: OwnPagePr
                 </>
             ) : (
                 <div className="flex flex-wrap gap-2">
-                    {app?.token_page && (
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setData('sign_in', 'token')}
-                        >
-                            Use an API key instead
-                        </Button>
-                    )}
+                    {app?.token_page && <UseKey form={form} />}
                     <Button type="button" variant="ghost" size="sm" onClick={() => setOwnApp(true)}>
                         Use my own app
                     </Button>
@@ -322,37 +365,75 @@ function OwnPage({ form, app, isAnother, registrar, redirectAddress }: OwnPagePr
     );
 }
 
-function WithSecret({ form, app }: { form: ServerFormState; app?: App }) {
+function UseKey({ form: { setData } }: { form: ServerFormState }) {
+    return (
+        <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setData('sign_in', 'token')}
+        >
+            Use an API key instead
+        </Button>
+    );
+}
+
+interface WithSecretProps {
+    form: ServerFormState;
+    app?: App;
+    registrar?: Registrar;
+    onRegister?: () => void;
+    onManaged?: () => void;
+}
+
+/** What a server wants to know someone by, if that isn't a sign-in on its own page. */
+function WithSecret({ form, app, registrar, onRegister, onManaged }: WithSecretProps) {
     const { data, setData, errors } = form;
-    // An app that people sign in to, where they chose to enter a key...
-    const instead = app?.sign_in === 'oauth';
+    // An app that also works another way, where a key is only their choice...
+    const usual = app && app.sign_in !== 'token' ? app.sign_in : undefined;
+
+    if (data.sign_in === 'none') {
+        return app?.token_page && <UseKey form={form} />;
+    }
+
+    function leaveKey() {
+        if (onRegister) {
+            onRegister();
+        } else if (usual) {
+            setData((fields) => ({ ...fields, sign_in: usual, secret: '' }));
+        }
+    }
 
     return (
         <>
+            {usual && (
+                <div className="flex flex-wrap gap-2">
+                    <Button type="button" variant="outline" size="sm" onClick={leaveKey}>
+                        {leaveLabel(usual === 'none', Boolean(onRegister))}
+                    </Button>
+                    {onManaged && <ThroughComposio onClick={onManaged} />}
+                </div>
+            )}
+            {app && <KeyGuide app={app} registrar={registrar} />}
             <WayInFields
                 signIn={data.sign_in}
                 onComputers={data.on_computers}
-                tokenLabel={instead ? 'API key' : undefined}
+                tokenLabel={usual ? 'API key' : undefined}
                 header_name={data.header_name}
                 secret={data.secret}
                 errors={errors}
                 onChange={(field, value) => setData(field, value)}
             />
-            {app && <TokenHelp app={app} name={instead ? 'an API key' : 'a token'} />}
-            {instead && (
-                <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() =>
-                        setData((fields) => ({ ...fields, sign_in: 'oauth', secret: '' }))
-                    }
-                >
-                    Sign in instead
-                </Button>
-            )}
         </>
     );
+}
+
+function leaveLabel(worksWithout: boolean, needsApp: boolean): string {
+    if (worksWithout) {
+        return 'Go on without one';
+    }
+
+    return needsApp ? 'Register an app and sign in instead' : 'Sign in instead';
 }
 
 interface OnlyReadProps {
@@ -385,29 +466,4 @@ function GitSwitch({ form: { data, setData }, app }: { form: ServerFormState; ap
             onChange={(checked) => setData('on_computers', checked)}
         />
     ) : null;
-}
-
-function TokenHelp({ app, name }: { app: App; name: string }) {
-    if (app.id === 'github') {
-        return <GitHubPermissions />;
-    }
-
-    return app.token_page && <TokenPage page={app.token_page} name={name} />;
-}
-
-function TokenPage({ page, name }: { page: string; name: string }) {
-    return (
-        <p className="text-body-sm text-muted-foreground">
-            Get {name} from{' '}
-            <a
-                href={page}
-                target="_blank"
-                rel="noreferrer"
-                className="break-words text-link hover:underline"
-            >
-                {page.replace('https://', '')}
-            </a>
-            . Give it access to only what your nanos need.
-        </p>
-    );
 }

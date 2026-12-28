@@ -39,6 +39,7 @@ paths:
 - A tool's name and description are a stranger's words, so one its owner hasn't looked at as it is now brings in outside content (`unread_tools`). Looking at it ends that, also for chats that already had it. Until then a run that could see such a run gets a copy of its mark, never `outside`, which would stay. Answers and errors always count.
 - So the connection's page must show everything a nano is told about such a tool, with hidden characters spelled out.
 - An API that an OpenAPI description tells about is a `McpServer` of the kind `api`, and each operation is a `McpTool`, so every rule for connected tools holds for it.
+- Where an app's MCP server takes no key, the key goes to the service's own API (`KeyApi` in `services::apps`), with tools from a description in `services/api/own`. Keep those short, and take every path and input from the service's own description. They're read again after an update like any other.
 - An API's key only goes to the address its owner confirmed, never to where the description is or to what that says later. `services::api::Operation` builds the request and never leaves that address. What decides where an input goes is part of the tool's fingerprint.
 - A tool's name can say something else than what it does, so wherever someone reads about a call it also has the request itself (`Operation::shown`).
 - A description can be anything, and many operations can share one huge part of it. So whatever `services::api::description` reads for each has a limit, and only one is read at a time for each person.

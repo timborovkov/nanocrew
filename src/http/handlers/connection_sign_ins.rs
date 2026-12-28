@@ -1,8 +1,10 @@
+use axum::http::header::AUTHORIZATION;
 use laravel::http::Response;
 use laravel::inertia;
 use laravel::prelude::*;
 use laravel::url;
 
+use crate::actions::apis;
 use crate::actions::connections::{self, NewServer};
 use crate::actions::devices::Login;
 use crate::actions::sign_ins::{self, Failed, Origin, Purpose, TypedClient};
@@ -11,6 +13,7 @@ use crate::http::handlers::connections::{self as pages, no_way_in, refused};
 use crate::http::handlers::{managed_apps, work_histories};
 use crate::models::{McpServer, McpServerPolicy, ServerKind, SignIn, User};
 use crate::services::addresses::Address;
+use crate::services::apps;
 use crate::services::mcp::Credential;
 use crate::services::mcp::oauth::{self, Callback, Problem};
 
@@ -59,16 +62,25 @@ pub async fn store(
     }
 
     let secret = read_secret("secret", input.secret)?.ok_or_else(|| refused("secret", "Enter the new one."))?;
+    let secret = match (&mcp_server.header_name, apps::at(&mcp_server.address)) {
+        (Some(name), Some(app)) if *name == AUTHORIZATION.as_str() => app.authorization(&secret).unwrap_or(secret),
+        _ => secret,
+    };
     let credential = match &mcp_server.header_name {
         Some(name) => Credential::Header(name.clone(), secret.clone()),
         None => Credential::Bearer(secret.clone()),
     };
 
-    // An API has nothing to try a key on that's sure to change nothing...
-    if mcp_server.kind == ServerKind::Mcp {
-        connections::connect(user.id, &address, &credential)
-            .await?
-            .map_err(|failure| no_way_in(&failure, mcp_server.sign_in))?;
+    let own = mcp_server.description_address.as_deref().and_then(apps::key_api_at);
+    let tried = match (mcp_server.kind, own) {
+        (ServerKind::Mcp, _) => connections::connect(user.id, &address, &credential).await?.err(),
+        (ServerKind::Api, Some(api)) => apis::open_with_key(user.id, api, &secret).await?.err(),
+        // It has nothing to try a key on that's sure to change nothing...
+        (ServerKind::Api, None) => None,
+    };
+
+    if let Some(failure) = tried {
+        return Err(no_way_in(&failure, mcp_server.sign_in));
     }
 
     connections::replace_secret(&mcp_server, &Login::of(&session), &secret).await?;

@@ -6,6 +6,8 @@ Each release has a heading with its version, and what's below it goes into the r
 
 New:
 
+- **Connect apps with an API key.** HubSpot, Slack and Asana no longer need a client ID and secret: make a key on their page, paste it, and it works. Another 17 apps in the list take a key too if you'd rather not sign in, such as Notion, Linear, Stripe and Sentry. Google has no keys for this, so Calendar, Gmail and Drive still need their set-up. [Which apps take one](https://github.com/timborovkov/nanocrew/blob/main/docs/connections.md#with-an-api-key)
+
 Changed:
 
 - **PDFs open as their real pages.** Press one in a chat, and you see its pages beside it, also when it was scanned. Before, you only got the text in it, without its layout or pictures. That text is still in the menu, to read or copy.
