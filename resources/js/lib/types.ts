@@ -530,11 +530,13 @@ export interface SentFile {
 
 /** A file that's open beside the chat it's in. */
 export interface OpenedFile extends SentFile {
-    /** What it is, going by its name and what's in it. A PDF only comes as its text. */
+    /** What it is, going by its name and what's in it. */
     kind: 'image' | 'document' | 'html' | 'drawing' | 'pdf' | 'text' | 'other';
     text: string;
-    /** Whether that's only the start of it. */
+    /** Whether that's only the start of it. Of a PDF whose pages show, whether some don't. */
     is_cut: boolean;
+    /** How wide each page of a PDF is for its height. Empty if they can't be drawn. */
+    pages: number[];
     /** Whether it's HTML that uses a library or a font this install doesn't load. */
     misses_libraries: boolean;
 }

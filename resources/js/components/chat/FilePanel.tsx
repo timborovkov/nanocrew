@@ -7,6 +7,7 @@ import MissingLibraries from '@/components/artifacts/MissingLibraries';
 import SourceText from '@/components/artifacts/SourceText';
 import CopyItem from '@/components/chat/CopyItem';
 import PageText from '@/components/pages/PageText';
+import PdfPages from '@/components/chat/PdfPages';
 import SidePanel from '@/components/SidePanel';
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
@@ -31,7 +32,8 @@ interface Props {
 export default function FilePanel({ file, href, onClose }: Props) {
     const { name, size, kind, text } = file;
     const [asCode, setAsCode] = useState(false);
-    const hasPreview = kind === 'document' || kind === 'html' || kind === 'drawing';
+    const hasPages = file.pages.length > 0;
+    const hasPreview = kind === 'document' || kind === 'html' || kind === 'drawing' || hasPages;
 
     return (
         <SidePanel
@@ -69,7 +71,9 @@ export default function FilePanel({ file, href, onClose }: Props) {
                                 {hasPreview && !asCode && (
                                     <DropdownMenuItem onClick={() => setAsCode(true)}>
                                         <CodeXmlIcon />
-                                        {kind === 'document' ? 'Show the text' : 'Show the code'}
+                                        {kind === 'document' || hasPages
+                                            ? 'Show the text'
+                                            : 'Show the code'}
                                     </DropdownMenuItem>
                                 )}
                             </DropdownMenuContent>
@@ -98,14 +102,16 @@ export default function FilePanel({ file, href, onClose }: Props) {
 }
 
 /** Says what of the file isn't here. */
-function Missing({ file: { kind, is_cut: isCut } }: Pick<Props, 'file'>) {
-    if (kind !== 'pdf' && !isCut) {
+function Missing({ file: { kind, pages, is_cut: isCut } }: Pick<Props, 'file'>) {
+    const isOnlyText = kind === 'pdf' && pages.length === 0;
+
+    if (!isOnlyText && !isCut) {
         return null;
     }
 
     return (
         <p className="shrink-0 border-b bg-card px-5 py-2 text-body-sm text-muted-foreground">
-            {kind === 'pdf'
+            {isOnlyText
                 ? `This is ${isCut ? 'the start of the text' : 'only the text'} in the PDF. Download it to see its pages.`
                 : 'This is only the start. Download the file to see the rest.'}
         </p>
@@ -118,7 +124,7 @@ interface ContentProps extends Pick<Props, 'file' | 'href'> {
 
 /** A stranger may have written what's in it, so it's drawn by the same parts as an artifact. */
 function Content({ file, href, asCode }: ContentProps) {
-    const { name, kind, text } = file;
+    const { name, kind, text, pages } = file;
 
     if (kind === 'image') {
         return (
@@ -132,11 +138,15 @@ function Content({ file, href, asCode }: ContentProps) {
         return <Nothing>This kind of file can’t be shown here. Download it to open it.</Nothing>;
     }
 
+    if (pages.length > 0 && !asCode) {
+        return <PdfPages pages={pages} href={href} />;
+    }
+
     if (!text.trim()) {
         return <Nothing>This file is empty.</Nothing>;
     }
 
-    if (kind === 'text' || asCode) {
+    if (kind === 'text' || (asCode && kind !== 'pdf')) {
         return <SourceText source={text} language={languageOf(name)} wraps={!hasLongLines(name)} />;
     }
 

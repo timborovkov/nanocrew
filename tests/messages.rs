@@ -1515,6 +1515,7 @@ async fn a_file_opens_beside_the_chat(app: Application) -> laravel::Result<()> {
             "kind": "document",
             "text": "# The plan",
             "is_cut": false,
+            "pages": [],
             "misses_libraries": false,
         })
     );

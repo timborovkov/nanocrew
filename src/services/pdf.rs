@@ -29,6 +29,8 @@ use tokio::sync::Semaphore;
 const COMMAND: &str = "read-pdf";
 const TEXT: &str = "text";
 const PICTURES: &str = "pictures";
+const SHAPES: &str = "shapes";
+const PAGE: &str = "page";
 
 /// How long it may take, with the wait for its turn, and what it may use.
 const TIMEOUT: Duration = Duration::from_secs(40);
@@ -42,6 +44,8 @@ const MAX_PAGES: usize = 500;
 /// The longer side of a picture, in pixels. Models make larger ones smaller, and small print is still
 /// readable in this.
 const PICTURE_SIDE: f32 = 1_500.0;
+/// The same for people, whose screens show more.
+const PAGE_SIDE: f32 = 2_200.0;
 const PICTURE_QUALITY: u8 = 80;
 
 static AT_ONCE: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(2));
@@ -60,6 +64,33 @@ pub fn is_one(bytes: &[u8]) -> bool {
     start.windows(5).any(|window| window == b"%PDF-")
 }
 
+/// The pages that people can look at.
+#[derive(Default)]
+pub struct Pages {
+    /// How wide each is for its height, so there's room for it before it's drawn.
+    pub shapes: Vec<f32>,
+    /// Whether there are more than that.
+    pub is_cut: bool,
+}
+
+/// What pages there are, if it can be opened.
+pub async fn pages(pdf: Arc<Vec<u8>>) -> Option<Pages> {
+    let mut shapes: Vec<f32> = ask(pdf, &[SHAPES.to_owned()]).await?;
+    let is_cut = shapes.len() > MAX_PAGES;
+    shapes.truncate(MAX_PAGES);
+
+    Some(Pages { shapes, is_cut })
+}
+
+/// A JPEG of one page for people, counted from 0.
+pub async fn page(pdf: Arc<Vec<u8>>, number: usize) -> Option<Vec<u8>> {
+    if number >= MAX_PAGES {
+        return None;
+    }
+
+    run(pdf, &[PAGE.to_owned(), number.to_string()]).await
+}
+
 /// The text of each page in Markdown. A page that was scanned has none.
 pub async fn text(pdf: Arc<Vec<u8>>) -> Option<Vec<String>> {
     ask(pdf, &[TEXT.to_owned()]).await
@@ -74,6 +105,10 @@ pub async fn pictures(pdf: Arc<Vec<u8>>, pages: &[usize]) -> Option<Vec<(usize, 
 }
 
 async fn ask<T: DeserializeOwned>(pdf: Arc<Vec<u8>>, arguments: &[String]) -> Option<T> {
+    serde_json::from_slice(&run(pdf, arguments).await?).ok()
+}
+
+async fn run(pdf: Arc<Vec<u8>>, arguments: &[String]) -> Option<Vec<u8>> {
     let answer = tokio::time::timeout(TIMEOUT, async {
         let _turn = AT_ONCE.acquire().await.map_err(io::Error::other)?;
         let program = match PROGRAM.get() {
@@ -114,7 +149,7 @@ async fn ask<T: DeserializeOwned>(pdf: Arc<Vec<u8>>, arguments: &[String]) -> Op
             return Err(io::Error::other("the reader broke off"));
         }
 
-        Ok(serde_json::from_slice(&answer)?)
+        Ok(answer)
     })
     .await;
 
@@ -158,11 +193,16 @@ fn answer(arguments: &[OsString]) -> laravel::Result<()> {
     let (what, pages) = arguments
         .split_first()
         .ok_or_else(|| io::Error::other("nothing to do"))?;
+    let mut pages = pages.iter().filter_map(|page| page.to_str()?.parse().ok());
     let answer = if what == TEXT {
         serde_json::to_vec(&read(pdf)?)?
-    } else {
-        let pages = pages.iter().filter_map(|page| page.to_str()?.parse().ok());
+    } else if what == SHAPES {
+        serde_json::to_vec(&shapes(pdf)?)?
+    } else if what == PAGE {
+        let number = pages.next().ok_or_else(|| io::Error::other("no page"))?;
 
+        draw_page(&open(pdf)?, number, PAGE_SIDE).ok_or_else(|| io::Error::other("it can't be drawn"))?
+    } else {
         serde_json::to_vec(&draw(pdf, pages)?)?
     };
 
@@ -200,12 +240,29 @@ fn read(pdf: Vec<u8>) -> io::Result<Vec<String>> {
     Ok(vec![String::new(); pages])
 }
 
+/// One more than are shown says that there are more.
+fn shapes(pdf: Vec<u8>) -> io::Result<Vec<f32>> {
+    let shape = |(width, height): (f32, f32)| {
+        let shape = width / height;
+
+        // One without a size can't be drawn, and only needs some room to say so...
+        if shape.is_finite() { shape.clamp(0.1, 10.0) } else { 1.0 }
+    };
+
+    Ok(open(pdf)?
+        .pages()
+        .iter()
+        .take(MAX_PAGES + 1)
+        .map(|page| shape(page.render_dimensions()))
+        .collect())
+}
+
 fn draw(pdf: Vec<u8>, pages: impl Iterator<Item = usize>) -> laravel::Result<Vec<(usize, Attachment)>> {
     let pdf = open(pdf)?;
     let mut drawn = Vec::new();
 
     for number in pages {
-        let picture = panic::catch_unwind(panic::AssertUnwindSafe(|| draw_page(&pdf, number)));
+        let picture = panic::catch_unwind(panic::AssertUnwindSafe(|| draw_page(&pdf, number, PICTURE_SIDE)));
 
         if let Ok(Some(picture)) = picture {
             drawn.push((number, Attachment::from_bytes(&picture, "image/jpeg")));
@@ -215,10 +272,10 @@ fn draw(pdf: Vec<u8>, pages: impl Iterator<Item = usize>) -> laravel::Result<Vec
     Ok(drawn)
 }
 
-fn draw_page(pdf: &Pdf, number: usize) -> Option<Vec<u8>> {
+fn draw_page(pdf: &Pdf, number: usize, side: f32) -> Option<Vec<u8>> {
     let page = pdf.pages().get(number)?;
     let (width, height) = page.render_dimensions();
-    let scale = PICTURE_SIDE / width.max(height);
+    let scale = side / width.max(height);
 
     // Next to nothing on one side, or no size at all...
     if !scale.is_finite() || width.min(height) * scale < 1.0 {

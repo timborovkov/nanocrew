@@ -342,7 +342,7 @@ async fn a_broken_pdf_is_refused(app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test]
-async fn a_pdf_from_a_chat_opens_as_its_text(app: Application) -> laravel::Result<()> {
+async fn a_pdf_from_a_chat_opens_as_its_pages(app: Application) -> laravel::Result<()> {
     let _disk = storage::fake("local")?;
     let nano = nano(&app).await?;
     let user = User::query().first_or_fail().await?;
@@ -357,15 +357,16 @@ async fn a_pdf_from_a_chat_opens_as_its_text(app: Application) -> laravel::Resul
     })
     .await?;
 
-    for (file, kind, words) in [
+    for (file, kind, pages, words) in [
         (
             pdf_of(&["Oats keep.", "Rye keeps."]),
             "pdf",
+            2,
             &["Oats keep.", "Rye keeps."][..],
         ),
-        // There's nothing to read in one that was scanned...
-        (pdf_of(&["", ""]), "other", &[]),
-        (b"%PDF-1.4 and no more".to_vec(), "other", &[]),
+        // There's nothing to read in one that was scanned, but still something to see...
+        (pdf_of(&["", ""]), "pdf", 2, &[]),
+        (b"%PDF-1.4 and no more".to_vec(), "other", 0, &[]),
     ] {
         let kept = uploads::keep_bytes(&nano, "keep.pdf", file).await?;
         uploads::attach(&nano, &run, &[kept]).await?;
@@ -377,10 +378,43 @@ async fn a_pdf_from_a_chat_opens_as_its_text(app: Application) -> laravel::Resul
             .assert_ok()
             .assert_inertia();
         let page = serde_json::to_value(page.page())?;
-        assert_eq!(page["props"]["openedFile"]["kind"], kind);
-        let text = page["props"]["openedFile"]["text"].as_str().expect("text");
+        let opened = &page["props"]["openedFile"];
+        assert_eq!(opened["kind"], kind);
+        assert_eq!(opened["pages"], json!(vec![0.75; pages]));
+        assert_eq!(opened["is_cut"], false);
+        let text = opened["text"].as_str().expect("text");
 
         assert!(words.iter().all(|word| text.contains(word)), "{text}");
+
+        let href = opened["href"].as_str().expect("href");
+
+        for number in 1..=pages {
+            let picture = app.get(format!("{href}?page={number}")).acting_as(&user).await;
+            picture
+                .assert_ok()
+                .assert_header("content-type", "image/jpeg")
+                .assert_header("content-security-policy", "default-src 'none'; sandbox");
+        }
+
+        for number in [0, pages + 1, 100_000] {
+            app.get(format!("{href}?page={number}"))
+                .acting_as(&user)
+                .await
+                .assert_not_found();
+        }
+
+        // The file itself is still only a download...
+        app.get(href)
+            .acting_as(&user)
+            .await
+            .assert_ok()
+            .assert_header("content-type", "application/octet-stream");
+
+        let stranger = User::factory().create().await?;
+        app.get(format!("{href}?page=1"))
+            .acting_as(&stranger)
+            .await
+            .assert_not_found();
     }
 
     Ok(())
