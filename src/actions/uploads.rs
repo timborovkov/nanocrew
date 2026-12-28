@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 use laravel::http::UploadedFile;
@@ -9,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::actions::{message_queue, shared_files};
 use crate::models::{Nano, Person, Recording, Run, SharedFile, Trigger, Upload};
+use crate::services::pdf;
 
 /// The disk that nothing on the web can reach, except through `serve`.
 const DISK: &str = "local";
@@ -345,6 +347,21 @@ pub fn serve(file: &Stored) -> laravel::Result<FileResponse> {
         disk()?.download(&file.path)?.content_type(BINARY)
     }
     .name(&file.name))
+}
+
+/// A picture of one page of a PDF, counted from 1. The PDF itself never opens in the browser.
+pub async fn page(file: &Stored, number: usize) -> laravel::Result<Vec<u8>> {
+    laravel::abort_if(file.path.is_empty(), 404)?;
+
+    let _turn = pdf::turn_to_draw().await;
+    let bytes = read(file).await?;
+    let number = number.checked_sub(1).filter(|_| pdf::is_one(&bytes));
+    let picture = match number {
+        Some(number) => pdf::page(Arc::new(bytes), number).await,
+        None => None,
+    };
+
+    picture.ok_or_else(|| laravel::abort(404))
 }
 
 pub async fn remove_all(nano_id: u64) -> laravel::Result<()> {
