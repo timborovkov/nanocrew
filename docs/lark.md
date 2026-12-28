@@ -29,13 +29,13 @@ It answers whoever linked their account, each with their own nano, and tells any
 
 **Everyone in the group reads the answer.** Your nano still knows your own chat with it and its memory. It's told to keep private things out of a group, but a model can get that wrong. What it asks you and why something failed only goes to your own chat with the bot.
 
-Did you set up Lark before groups worked? [Add the new permission](updates.md#unreleased) first.
+Did you set up Lark before groups worked? [Add the new permission](updates.md#from-031-to-032) first.
 
 ## Good to know
 
 - What you and your nanos write goes through Lark's or Feishu's servers. Whoever manages your company there may be able to read it.
 - Whoever can use your account there can write to your nanos. Unlink it if you lose a device.
 - **A message you forward counts as your own words.** Lark doesn't tell a bot which ones were forwarded. Copy a stranger's text into the app instead, or say whose it is.
-- Files a nano gives you arrive right there. Did you set up Lark before that worked? [Add the new permission](updates.md#unreleased) first. Until then you get a link.
+- Files a nano gives you arrive right there. Did you set up Lark before that worked? [Add the new permission](updates.md#from-031-to-032) first. Until then you get a link.
 - Only people in your company can use it.
 - What you write to the bot alone while the server is down arrives once it's back, up to a day later. If a mention in a group gets no answer, send it again.

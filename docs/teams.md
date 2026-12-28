@@ -31,7 +31,7 @@ It answers whoever linked their account, each with their own nano, and tells any
 
 **Everyone there reads the answer.** Your nano still knows your own chat with it and its memory. It's told to keep private things out of a group, but a model can get that wrong. What it asks you and why something failed only goes to your own chat with the app.
 
-Did you set up Teams before channels worked? [Upload the new app](updates.md#unreleased) first.
+Did you set up Teams before channels worked? [Upload the new app](updates.md#from-031-to-032) first.
 
 ## Good to know
 

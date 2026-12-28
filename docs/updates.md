@@ -11,7 +11,7 @@ docker compose exec nanocrew nanocrew backup &&
 
 The second line replaces `compose.yaml`. If you changed that file, make the same changes again, or keep them in a `compose.override.yaml` beside it, which Docker Compose reads too.
 
-To stay on one version, set `NANOCREW_VERSION=0.3.1` in `.env`. Change it there when you want another one.
+To stay on one version, set `NANOCREW_VERSION=0.3.2` in `.env`. Change it there when you want another one.
 
 The new version updates the database when it starts. The page is away for a few moments. Nanos get 20 seconds to finish what they're doing, and what they don't finish goes on after the update.
 
@@ -51,7 +51,7 @@ To go back, run `git checkout` with that commit and `docker compose build` in pl
 
 To move from your own build to releases, take `COMPOSE_FILE` and `COMPOSE_PATH_SEPARATOR` out of `.env`, and update as above. Only do that when the latest release is newer than the last time you ran `git pull`. An older one doesn't know what your database already has.
 
-## Unreleased
+## From 0.3.1 to 0.3.2
 
 Your nanos can now answer in [Telegram groups](telegram.md#in-a-group), [Slack channels](slack.md#in-a-channel), [Teams channels and group chats](teams.md#in-a-channel-or-group-chat) and [Lark groups](lark.md#in-a-group). Files they give you arrive in Telegram, Slack, WhatsApp and Lark too. Telegram and WhatsApp need nothing for that. If you set up one of the others before, do this once. Until then it works as before, in your own chat only and with links to files:
 

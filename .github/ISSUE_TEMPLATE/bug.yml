@@ -14,4 +14,4 @@ body:
       attributes:
           label: Which version, and where does it run?
           description: If you know. Settings, under General, has the version.
-          placeholder: Nanocrew 0.3.1, on Railway
+          placeholder: Nanocrew 0.3.2, on Railway
