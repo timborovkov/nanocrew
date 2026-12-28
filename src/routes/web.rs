@@ -9,7 +9,7 @@ use crate::http::handlers::{
     backup_downloads, backups, call_settings, chat_accounts, chat_apps, chatgpt_sign_ins, coding_computers,
     coding_terminals, coding_workplaces, computer_places, computers, confirmations, connection_checks,
     connection_sign_ins, connection_tests, connection_tools, connections, devices, dictations, feed, files,
-    given_logins, goals, group_files, group_messages, group_stops, groups, history_tools, images, imports,
+    given_files, given_logins, goals, group_files, group_messages, group_stops, groups, history_tools, images, imports,
     incoming_calls, invited_accounts, invites, joins, learning, list_exports, list_imports, lists, live_voice,
     mail_accounts, mail_codes, mailboxes, managed_apps, meeting_settings, meetings, memories, messages, model_choices,
     model_connections, model_tests, nano_files, nano_pictures, nanos, notifications, old_files, open_spaces,
@@ -170,6 +170,7 @@ pub fn routes(route: &mut Router) {
         route.get("/nanos/{nano}/talk", live_voice::talk);
         route.get("/nanos/{nano}/screenshots/{screenshot}", screenshots::show);
         route.get("/nanos/{nano}/recordings/{recording}", recordings::show);
+        route.get("/nanos/{nano}/given/{shared_file}", given_files::show);
         route.post("/nanos/{nano}/archive", archives::store);
         route.delete("/nanos/{nano}/archive", archives::destroy);
         route.post("/nanos/{nano}/pin", pins::nano);

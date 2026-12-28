@@ -8,7 +8,7 @@ import { withoutMarks } from '@/lib/markdown';
 import { reveal } from '@/lib/reveal';
 import { describeSchedules } from '@/lib/schedules';
 import { changedLines, skillNote, whoElse } from '@/lib/skills';
-import type { Entry, ListChange, Question, Service, ToolUse } from '@/lib/types';
+import type { Entry, ListChange, Question, SentFile, Service, ToolUse } from '@/lib/types';
 
 const LINES_ON_SCREEN = 12;
 
@@ -550,7 +550,11 @@ export function describeTool(
 
             return {
                 title: given.length > 0 ? `Gave ${gifts(given, to)}` : 'Give files',
-                input: [text('message'), filePaths(use.arguments.files)]
+                input: [
+                    text('message'),
+                    filePaths(use.arguments.files),
+                    use.arguments.as_pdf === true ? 'As a PDF' : '',
+                ]
                     .filter(Boolean)
                     .join('\n\n'),
                 output: given.length > 0 ? '' : asText(result.note) || plain,
@@ -982,6 +986,23 @@ function readable(input: Record<string, unknown>): string {
                 : `${reveal(name)}: ${text}`;
         })
         .join('\n');
+}
+
+/** The files a nano gave whoever it works for, which the chat shows in place of the call. */
+export function givenFiles({ tool, output }: ToolUse, nanoId: number): SentFile[] | undefined {
+    const { files } = asRecord(output?.value);
+
+    if (tool !== 'give_files' || !Array.isArray(files) || files.length === 0) {
+        return undefined;
+    }
+
+    return files.map(asRecord).map((file) => ({
+        id: Number(file.id),
+        name: reveal(asText(file.name)),
+        size: Number(file.size),
+        image: file.image === true,
+        href: `/nanos/${nanoId}/given/${Number(file.id)}`,
+    }));
 }
 
 /** Files that a nano gave, and who got them, unless that's the group. */

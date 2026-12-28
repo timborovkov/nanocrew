@@ -120,6 +120,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /nanos/{nano}/files/video", Members),
     ("GET /nanos/{nano}/screenshots/{screenshot}", Members),
     ("GET /nanos/{nano}/recordings/{recording}", Members),
+    ("GET /nanos/{nano}/given/{shared_file}", Members),
     ("GET /nanos/{nano}/screen", Members),
     ("GET /nanos/{nano}/terminal", Members),
     ("GET /nanos/{nano}/talk", Members),
@@ -434,6 +435,8 @@ struct World {
     picture: String,
     /// What someone has read to them.
     reading: String,
+    /// A file that the nano gave in its own chat.
+    given: u64,
     ids: Vec<(&'static str, u64)>,
 }
 
@@ -564,6 +567,16 @@ impl World {
             group_message_id: Some(given.id),
             source: "/workspace/a.txt",
             folder: "shared/Pip-1",
+            name: "a.txt",
+            media_type: "text/plain",
+            size: 2_u64,
+            path: FILE,
+        })
+        .await?;
+        let given_file = create!(SharedFile {
+            run_id: Some(run.id),
+            source: "/workspace/a.txt",
+            folder: "",
             name: "a.txt",
             media_type: "text/plain",
             size: 2_u64,
@@ -863,6 +876,7 @@ impl World {
             owner,
             picture: format!("{PICTURE}{}", page.id),
             reading,
+            given: given_file.id,
             ids: vec![
                 ("{nano}", nano.id),
                 ("{group}", group.id),
@@ -920,10 +934,11 @@ impl World {
 
     async fn ask(&self, app: &Application, route: &str, person: Option<&User>) -> TestResponse {
         let (method, path) = route.split_once(' ').expect("a method and a path");
+        let path = path.replace("given/{shared_file}", &format!("given/{}", self.given));
         let path = self
             .ids
             .iter()
-            .fold(path.to_owned(), |path, (name, id)| path.replace(name, &id.to_string()))
+            .fold(path, |path, (name, id)| path.replace(name, &id.to_string()))
             .replace("{picture}", &self.picture)
             .replace("{reading}/{piece}", &format!("{}/0", self.reading))
             .replace("{reading}", &self.reading)

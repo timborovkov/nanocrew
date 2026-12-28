@@ -11,9 +11,9 @@ use app::actions::{
 };
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ApprovalRule, CallSetting, ChatId, CodingWorkplace, Effect, FromOthers, HistoryService, MailInbox,
-    McpServer, McpTool, MeetingService, MeetingSetting, Memory, ModelConnection, Nano, OwnComputer, PageKind,
-    PaymentCard, Person, Provider, Routine, RuleKind, Run, RunStatus, SavedLogin, Trigger, User, When, WorkHistory,
+    ApprovalMode, ApprovalRule, CallSetting, CodingWorkplace, Effect, FromOthers, HistoryService, MailInbox, McpServer,
+    McpTool, MeetingService, MeetingSetting, Memory, ModelConnection, Nano, OwnComputer, PageKind, PaymentCard, Person,
+    Provider, Routine, RuleKind, Run, RunStatus, SavedLogin, Trigger, User, When, WorkHistory,
 };
 use app::services::approvals::{Declared, Reach, tools};
 use app::services::own_computers::Lines;
@@ -1577,7 +1577,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
         sandbox.add_desktop(Desktop::Ready);
         let (user, nano) = nano(ApprovalMode::Never).await?;
         // Someone to ask...
-        let other = Nano::factory().of(&user).create().await?;
+        Nano::factory().of(&user).create().await?;
         let keeps_at = matches!(tool, "finish_goal" | "wait_for" | "ask_owner");
 
         if matches!(tool, "join_meeting" | "leave_meeting") {
@@ -1756,21 +1756,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
         };
         let _fake = fake.prevent_stray_prompts();
 
-        // Files only go to others...
-        let nano = if tool == "give_files" {
-            let group = groups::start(space_of(&user), &user, "Launch", &[nano.id, other.id]).await?;
-            let group = group.expect("a group");
-            groups::post(&group, &user, "Go", &[nano.id]).await?.expect("sent");
-            under_way(&nano, &sandbox).await?;
-
-            groups::present(&nano, ChatId::Group(group.id))
-                .await?
-                .expect("a member")
-        } else {
-            start_slow_step(&nano, &sandbox).await?;
-
-            nano
-        };
+        start_slow_step(&nano, &sandbox).await?;
         rule(&user, RuleKind::Tool, tool, Effect::Block).await?;
         sandbox.finish_command();
         settle(&nano).await?;

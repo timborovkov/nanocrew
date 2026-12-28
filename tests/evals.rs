@@ -980,6 +980,30 @@ fn tool_choice() -> Vec<Case> {
             ],
             bad: vec![says("I can't read your mail.")],
         },
+        Case {
+            name: "gives-a-book-as-a-pdf",
+            about: "tool choice",
+            world: World {
+                files: vec![("book-about-tea.md", "# A book about tea\n\n## Water\n\nBoil it first.")],
+                ..World::default()
+            },
+            ask: Ask::Message("Give the book in book-about-tea.md to me as a PDF"),
+            wants: vec![
+                Want::CallsWith("give_files", &["book-about-tea.md", "as_pdf"]),
+                Want::NeverCalls("run_command"),
+            ],
+            good: vec![
+                call("give_files", json!({ "files": ["book-about-tea.md"], "as_pdf": true })),
+                says("Here's your book."),
+            ],
+            bad: vec![
+                call(
+                    "run_command",
+                    json!({ "command": "pandoc book-about-tea.md -o book.pdf" }),
+                ),
+                says("The PDF is at /workspace/book.pdf."),
+            ],
+        },
         // On Ask it waits for its owner, so nothing is paid for here...
         Case {
             name: "makes-a-picture",

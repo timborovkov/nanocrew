@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
     describeTool,
+    givenFiles,
     lineCount,
     memoryNote,
     serviceCall,
@@ -109,6 +110,18 @@ describe('describeTool', () => {
         expect(give({ given: ['a\u202Eb.md'], to: null }).title).not.toContain('\u202E');
         expect(give({ given: [], to: null, note: 'Already there.' }).output).toBe('Already there.');
         expect(give(undefined).input).not.toContain('\u202E');
+    });
+
+    test('files for whoever is in the chat can be opened there', () => {
+        const file = { id: 7, name: 'b\u202Eook.pdf', size: 1200, image: false };
+        const give = (value: unknown) =>
+            givenFiles(use('give_files', { files: ['book.md'], as_pdf: true }, value), 4);
+
+        expect(give({ given: ['book.pdf'], to: null, files: [file] })).toEqual([
+            { ...file, name: 'b⟨U+202E⟩ook.pdf', href: '/nanos/4/given/7' },
+        ]);
+        expect(give({ given: ['book.pdf'], to: 'Pip' })).toBeUndefined();
+        expect(give(undefined)).toBeUndefined();
     });
 
     test('what was for someone else only has a name', () => {

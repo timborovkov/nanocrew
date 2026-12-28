@@ -6,6 +6,8 @@ Each release has a heading with its version, and what's below it goes into the r
 
 New:
 
+- **Get files from your nanos right in the chat.** Ask for a file, and it's there to open or download with one press. Ask for a PDF, and a nano makes one of its Markdown, HTML or plain text in a single step, with pictures and page numbers. Before, it had to find its own way each time, and could only tell you where the file was.
+
 Changed:
 
 Fixed:

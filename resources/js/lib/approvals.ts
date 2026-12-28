@@ -98,7 +98,7 @@ const TOOLS: Record<string, string> = {
     make_group: 'Make groups of nanos',
     change_group: 'Change its groups',
     post_to_group: 'Write to its groups from another chat',
-    give_files: 'Give files to other nanos and groups',
+    give_files: 'Give files to you, other nanos and groups',
     start_subagent: 'Start subagents',
     message_subagent: 'Give its subagents more to do',
     look_at_subagents: 'Check on its subagents',

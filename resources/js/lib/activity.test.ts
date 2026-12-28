@@ -258,10 +258,14 @@ test('work that others do never folds', () => {
         used('5-2', 1, { tool: 'split_off', output: { kind: 'json', value: { helpers: [] } } }),
         used('5-3', 1, { tool: 'give_files', output: { kind: 'json', value: { to: 'Pip' } } }),
         used('5-4', 1, { tool: 'give_files', output: { kind: 'json', value: { to: null } } }),
+        used('5-5', 1, {
+            tool: 'give_files',
+            output: { kind: 'json', value: { to: null, files: [{ id: 3 }] } },
+        }),
         said('6-0'),
     ];
 
-    expect(read(lines(entries))).toEqual(['Done, 5 tools, 12s', '5-1', '5-2', '5-3', '6-0']);
+    expect(read(lines(entries))).toEqual(['Done, 6 tools, 12s', '5-1', '5-2', '5-3', '5-5', '6-0']);
 });
 
 test('in a group, only its own words fold the last thing a nano did', () => {

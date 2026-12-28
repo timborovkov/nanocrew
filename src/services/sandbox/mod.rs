@@ -20,6 +20,7 @@ mod lines;
 mod paying;
 mod places;
 mod pointing;
+mod printing;
 mod railway;
 mod recording;
 mod registry;

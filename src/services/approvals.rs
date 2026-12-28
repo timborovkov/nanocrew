@@ -252,7 +252,8 @@ impl Declared {
             | "make_group" | "change_group" | "post_to_group" => {
                 Self::new(Reach::Manages, false)
             }
-            // Copies in a new folder, for whoever may read them anyway. They count as outside content there...
+            // Copies for whoever may read them anyway. For another nano, they count as outside content there. A PDF is
+            // made by a script of ours, of a page that can't load anything...
             "give_files" => Self::LOOKS,
             // An artifact is only for its owner's eyes until they share it, which no tool can do. The ones
             // that show one tell the gate when a stranger may have written some of it...

@@ -18,7 +18,7 @@ paths:
 - A routine that such work sets up or changes keeps that in `on_behalf`, for its runs and all they set off, until the owner rewrites the instruction or presses "Looks right".
 - A connected tool of a server that whoever asked first may not use (`Connected::lent_to`) goes to the owner in every mode, unless they always allow that tool. Everything stricter still wins.
 - Nanos never see each other's computers. `actions::shared_files` copies files when a nano gives them, and `Delivery` puts them in a new folder on the other computer, in every place alike and never over a file. They count as outside content.
-- What comes with a request or an answer is an `Upload` of the run that reads it (with a `folder`). What a group has, or an answer still waits for, is a `SharedFile`. Their `path` is empty once a file is no longer kept, so check that before you use it. Rows only move from `shared_files` to `uploads`, which is why the sweep looks there first.
+- What comes with a request or an answer is an `Upload` of the run that reads it (with a `folder`). What a group has, or an answer still waits for, is a `SharedFile`. So is what a nano gave the person in its own chat, which has only its run: `shared_files::giver_to` says who may open that. Their `path` is empty once a file is no longer kept, so check that before you use it. Rows only move from `shared_files` to `uploads`, which is why the sweep looks there first.
 - Copying takes a while, so check everything again in the transaction that saves the files: Stop, whoever gets them, the limits and the room.
 - What a nano gives a group is limited for each request, over all runs of its `chain` (`shared_files::given_for`), and `groups::missed` counts it once, so nobody can push out what others said.
 

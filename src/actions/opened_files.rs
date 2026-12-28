@@ -7,7 +7,7 @@ use laravel::task;
 use serde::Serialize;
 
 use crate::actions::uploads::{self, Sent, Stored};
-use crate::actions::{drawings, libraries};
+use crate::actions::{drawings, libraries, shared_files};
 use crate::models::{Group, GroupMessage, GroupPolicy, Nano, NanoPolicy, SharedFile, Upload, User};
 use crate::services::pdf;
 
@@ -97,9 +97,8 @@ async fn shared(user: &User, id: u64) -> laravel::Result<Option<(Sent, Stored)>>
     let Some(file) = SharedFile::find(id).await? else {
         return Ok(None);
     };
-    // One that waits for an answer is in no group...
     let Some(message_id) = file.group_message_id else {
-        return Ok(None);
+        return given(user, &file).await;
     };
     let Some(message) = GroupMessage::find(message_id).await? else {
         return Ok(None);
@@ -112,6 +111,21 @@ async fn shared(user: &User, id: u64) -> laravel::Result<Option<(Sent, Stored)>>
         .can(GroupPolicy::manage, &group)
         .await?
         .then(|| (Sent::in_group(&file, group.id), (&file).into())))
+}
+
+/// One that a nano gave in its own chat, unless it still waits for an answer.
+async fn given(user: &User, file: &SharedFile) -> laravel::Result<Option<(Sent, Stored)>> {
+    let Some(nano_id) = shared_files::giver_to(file, user.into()).await? else {
+        return Ok(None);
+    };
+    let Some(nano) = Nano::find(nano_id).await? else {
+        return Ok(None);
+    };
+
+    Ok(user
+        .can(NanoPolicy::manage, &nano)
+        .await?
+        .then(|| (Sent::by_nano(file, nano.id), file.into())))
 }
 
 async fn read(file: Sent, stored: &Stored) -> laravel::Result<OpenedFile> {
