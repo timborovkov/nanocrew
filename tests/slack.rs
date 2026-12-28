@@ -50,6 +50,12 @@ impl Slack {
         let (seen, planned) = (calls.clone(), answers.clone());
 
         let http = client::fake()
+            .with("files.slack.com/upload/*", |request: &Request| {
+                assert_eq!(request.header("authorization"), None);
+                assert!(request.has_file("filename", "tea.md"));
+
+                client::response().body("OK")
+            })
             .with("files.slack.com/*", |request: &Request| {
                 assert_eq!(
                     request.header("authorization"),
@@ -102,6 +108,12 @@ impl Slack {
                     "users.info" => json!({
                         "ok": true, "user": { "name": "ada", "profile": { "display_name": "Ada L" } },
                     }),
+                    "files.getUploadURLExternal" => {
+                        assert_eq!(request.data()["filename"], "tea.md");
+                        assert_eq!(request.data()["length"], "3");
+
+                        json!({ "ok": true, "upload_url": "https://files.slack.com/upload/v1/x", "file_id": "F1" })
+                    }
                     "conversations.history" => json!({ "ok": true, "messages": [] }),
                     _ => json!({ "ok": true }),
                 })
@@ -241,6 +253,7 @@ async fn handle(app: &Application) -> laravel::Result<()> {
 async fn send_all(app: &Application) -> laravel::Result<()> {
     for _ in 0..40 {
         app.tick("send-chat-apps").await?;
+        app.tick("send-chat-app-files").await?;
 
         if ChatOutgoing::query().count().await? == 0 {
             return Ok(());
@@ -958,6 +971,55 @@ async fn a_channel_that_takes_no_answer_holds_up_nobody_else(app: Application) -
         ["C1/1.000001"]
     );
     assert_eq!(slack.calls("chat.postMessage").len(), 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn files_it_gives_arrive_where_it_was_asked(app: Application) -> laravel::Result<()> {
+    let slack = Slack::start();
+    let sandbox = app.swap(Sandbox::fake());
+    let gives = || Reply::call("give_files", json!({ "files": ["tea.md"] }));
+    let _model = NanoAgent::fake()
+        .script([gives(), Reply::text("Here's your book.")])
+        .script([gives(), Reply::text("Here it is again.")])
+        .script([gives(), Reply::text("And again.")])
+        .prevent_stray_prompts();
+    let (_, nano) = install(true).await?;
+    link(&nano).await?;
+    sandbox.write_file(&nano.sandbox, "tea.md", b"Tea").await?;
+
+    take(&app, &nano, slack.text(ADA, "Send me the book")).await?;
+    assert_eq!(slack.texts(), ["Here's your book."]);
+    assert_eq!(
+        slack.calls("files.completeUploadExternal"),
+        [json!({ "files": [{ "id": "F1", "title": "tea.md" }], "channel_id": "DUADA" })]
+    );
+
+    // In a channel it goes into the same thread...
+    let mut asked = slack.message(ADA, "<@UBOT> the book", json!({ "thread_ts": "1.000001" }));
+    asked["event"]["type"] = json!("app_mention");
+    asked["event"]["channel"] = json!("C1");
+    asked["event"].as_object_mut().expect("an event").remove("channel_type");
+    take(&app, &nano, asked).await?;
+    let shared = slack.calls("files.completeUploadExternal").pop().expect("a file");
+    assert_eq!(
+        (&shared["channel_id"], &shared["thread_ts"]),
+        (&json!("C1"), &json!("1.000001"))
+    );
+
+    // An app from before it could send files may not. They get a link then, and nothing else has to wait...
+    slack.answer(
+        "files.getUploadURLExternal",
+        200,
+        json!({ "ok": false, "error": "missing_scope" }),
+    );
+    take(&app, &nano, slack.text(ADA, "Once more")).await?;
+    let last = slack.last_text();
+    assert!(last.contains("tea.md") && last.contains("?shared=3"), "{last}");
+    assert_eq!(slack.calls("files.completeUploadExternal").len(), 2);
+    assert_eq!(app_here().await?.send_after, None);
+    assert_eq!(app_here().await?.problem, None);
 
     Ok(())
 }

@@ -26,7 +26,7 @@ const MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
 
 pub(super) const VIDEO: &str = "video/mp4";
 
-const BINARY: &str = "application/octet-stream";
+pub(super) const BINARY: &str = "application/octet-stream";
 
 /// A file on disk that isn't with a message in the chat yet.
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -10,13 +10,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::Sha256;
 
-use crate::services::chat_apps::{Me, Refusal, hex, read_file};
+use crate::services::chat_apps::{Me, Refusal, Sending, hex, read_file};
 
 pub mod incoming;
 
 const ADDRESS: &str = "https://graph.facebook.com/v27.0";
 const TIMEOUT: Duration = Duration::from_secs(20);
 const FILE_TIMEOUT: Duration = Duration::from_secs(60);
+const SEND_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The pictures it shows. Any other picture is refused, also as a document.
+const PICTURES: [&str; 2] = ["image/jpeg", "image/png"];
 
 /// Where Meta keeps what people send. The token goes along, so it goes nowhere else.
 const FILES: [&str; 2] = ["fbsbx.com", "fbcdn.net"];
@@ -129,22 +133,48 @@ impl Api {
     }
 
     pub async fn say(&self, chat: &str, text: &str) -> Result<(), Refusal> {
-        // People with a username may hide their number, and are written to by their id...
-        let to = if chat.bytes().all(|byte| byte.is_ascii_digit()) {
-            "to"
-        } else {
-            "recipient"
-        };
-
         self.message(&json!({
             "messaging_product": "whatsapp",
             "recipient_type": "individual",
-            to: chat,
+            recipient(chat): chat,
             "type": "text",
             // Meta would open whatever a nano links to...
             "text": { "preview_url": false, "body": text },
         }))
         .await
+    }
+
+    /// Send a file. Meta only takes some kinds: PDF, plain text, office files and pictures.
+    pub async fn give(&self, chat: &str, file: &Sending) -> Result<(), Refusal> {
+        // It knows no other text than plain, which the rest also is, such as Markdown or CSV...
+        let media_type = if file.media_type.starts_with("text/") {
+            "text/plain"
+        } else {
+            &file.media_type
+        };
+        let address = self.to(&format!("{}/media", self.keys.phone), &[])?;
+        let request = client::post(address).token(&self.keys.token).timeout(SEND_TIMEOUT);
+        let kept = read(
+            request
+                .form([("messaging_product", "whatsapp"), ("type", media_type)])
+                .attach("file", file.attached().mime(media_type))
+                .await,
+        )?;
+        let mut body = json!({
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            recipient(chat): chat,
+        });
+
+        if PICTURES.contains(&media_type) {
+            body["type"] = "image".into();
+            body["image"] = json!({ "id": kept["id"] });
+        } else {
+            body["type"] = "document".into();
+            body["document"] = json!({ "id": kept["id"], "filename": file.name });
+        }
+
+        self.message(&body).await
     }
 
     /// Two blue ticks, and a sign that someone writes.
@@ -211,6 +241,15 @@ impl Api {
 
     fn ask(&self, request: PendingRequest) -> PendingRequest {
         request.token(&self.keys.token).timeout(TIMEOUT)
+    }
+}
+
+/// How to say who gets it. People with a username may hide their number, and are written to by their id.
+fn recipient(chat: &str) -> &'static str {
+    if chat.bytes().all(|byte| byte.is_ascii_digit()) {
+        "to"
+    } else {
+        "recipient"
     }
 }
 

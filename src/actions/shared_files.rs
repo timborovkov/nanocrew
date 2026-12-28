@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use laravel::ai::ToolOutput;
 use laravel::db::{self, FromRow, Json};
 use laravel::model::{create, update};
 use laravel::time::SignedDuration;
@@ -18,6 +19,7 @@ use crate::actions::{deliveries, groups, places, printing};
 use crate::models::{
     ChatId, Exchange, ExchangeStatus, GroupMessage, Nano, Person, Run, RunStatus, SharedFile, Trigger, Upload,
 };
+use crate::services::chat_apps::Sending;
 use crate::services::feed::Feed;
 use crate::services::hidden;
 use crate::services::sandbox::{Sandbox, plain_path};
@@ -324,7 +326,8 @@ async fn give_to_owner(nano: &Nano, run_id: u64, paths: &[String], form: Form) -
         names: names_of(&files),
         to: None,
         note: "Your owner sees them in this chat in Nanocrew, and can open and download them. So don't send a link or the \
-               path. If they wrote from somewhere else, such as Telegram or mail, say that the files are in Nanocrew.",
+               path. If they wrote from a chat app or by mail, they get them there along with your answer, or a link to \
+               them where files can't be sent.",
         shown: files.iter().map(|file| Sent::by_nano(file, nano.id)).collect(),
     })
 }
@@ -344,6 +347,59 @@ pub async fn giver_to(file: &SharedFile, person: Person) -> laravel::Result<Opti
     Ok(run
         .filter(|run| !run.trigger.is_private() || run.user_id == person.id())
         .map(|run| run.nano_id))
+}
+
+/// The files that a call gave whoever is in the nano's own chat.
+pub fn given_in(tool: &str, output: &ToolOutput) -> Vec<u64> {
+    match output {
+        ToolOutput::Json(output) if tool == "give_files" => output["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|file| file["id"].as_u64())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Those of these files that a run gave in the nano's own chat.
+pub async fn given_to_owner(run_id: u64, ids: Vec<u64>) -> laravel::Result<Vec<SharedFile>> {
+    SharedFile::query()
+        .filter(SharedFile::id.is_in(ids))
+        .filter(SharedFile::run_id.eq(Some(run_id)))
+        .filter(SharedFile::exchange_id.is_null())
+        .filter(SharedFile::group_message_id.is_null())
+        .order_by(SharedFile::id.asc())
+        .get()
+        .await
+}
+
+/// A file as it goes to a chat app, or nothing if it isn't kept any more.
+pub async fn to_send(id: Option<u64>) -> laravel::Result<Option<Sending>> {
+    let file = match id {
+        Some(id) => SharedFile::find(id).await?,
+        None => None,
+    };
+    let Some(file) = file.filter(|file| !file.path.is_empty()) else {
+        return Ok(None);
+    };
+
+    let Ok(bytes) = uploads::read(&(&file).into()).await else {
+        return Ok(None);
+    };
+
+    // Text has nothing in it that says so, and some apps only take what they know...
+    let is_text = file.media_type == uploads::BINARY && !bytes.contains(&0) && std::str::from_utf8(&bytes).is_ok();
+
+    Ok(Some(Sending {
+        name: file.name,
+        media_type: if is_text {
+            "text/plain".to_owned()
+        } else {
+            file.media_type
+        },
+        bytes,
+    }))
 }
 
 fn names_of(files: &[SharedFile]) -> Vec<String> {

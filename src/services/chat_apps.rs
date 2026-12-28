@@ -2,8 +2,8 @@
 
 use std::fmt::Write as _;
 
-use laravel::http::client::PendingRequest;
 use laravel::http::client::reqwest::redirect::Policy;
+use laravel::http::client::{Attachment, PendingRequest};
 use laravel::stream::StreamExt;
 use serde::{Deserialize, Serialize};
 
@@ -65,6 +65,19 @@ pub struct Attached {
     /// Where it is, as that app says it. Nothing if it can't be fetched.
     pub address: Option<String>,
     pub size: Option<u64>,
+}
+
+/// A file on its way to someone.
+pub struct Sending {
+    pub name: String,
+    pub media_type: String,
+    pub bytes: Vec<u8>,
+}
+
+impl Sending {
+    pub fn attached(&self) -> Attachment {
+        Attachment::from_data(self.bytes.clone(), &self.name).mime(&self.media_type)
+    }
 }
 
 /// What it takes to use one of them.
@@ -198,6 +211,18 @@ impl Api {
             Self::Twilio(api) => api.say(chat, text).await,
             Self::Telnyx(api) => api.say(chat, text).await,
             Self::Elks(api) => api.say(chat, text).await,
+        }
+    }
+
+    /// Send a file to a chat, if `ChatKind::takes_files`.
+    pub async fn give(&self, chat: &str, file: &Sending) -> Result<(), Refusal> {
+        match self {
+            Self::Slack(api) => api.give(chat, file).await,
+            Self::WhatsApp(api) => api.give(chat, file).await,
+            Self::Lark(api) => api.give(chat, file).await,
+            Self::Teams(_) | Self::Twilio(_) | Self::Telnyx(_) | Self::Elks(_) => {
+                Err(Refusal::Rejected("a file".to_owned()))
+            }
         }
     }
 

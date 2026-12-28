@@ -16,7 +16,7 @@ After that, write to the mailbox, with files if you like. The nano you chose ans
 - You can't say yes to anything by mail. If a nano needs your answer, you get a link to the app and nothing about what it asks.
 - A mail counts as something from outside, because it can hold other people's words. It never picks a skill, and even a nano on Never ask gets a check on what it does because of one. That also goes for a routine it sets up, until you rewrite that or say it looks right.
 - You can send 30 mails an hour, each with up to 10 files of up to 10 MB.
-- Files a nano makes stay in the app, and so does the end of a very long answer.
+- Files a nano gives you stay in the app, and the answer has a link to them. The end of a very long answer stays there too.
 
 ## Mail from anyone else
 

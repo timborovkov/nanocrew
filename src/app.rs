@@ -162,6 +162,10 @@ pub fn configure() -> ApplicationBuilder {
                 .name("send-telegram")
                 .when(|host| host.is_server());
             ticks
+                .every(1.second(), outbox::send_files)
+                .name("send-telegram-files")
+                .when(|host| host.is_server());
+            ticks
                 .every(1.hour(), inbox::sweep)
                 .name("sweep-telegram")
                 .immediately()
@@ -185,6 +189,10 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(1.second(), chat_apps::outbox::send)
                 .name("send-chat-apps")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.second(), chat_apps::outbox::send_files)
+                .name("send-chat-app-files")
                 .when(|host| host.is_server());
             ticks
                 .every(1.hour(), chat_apps::inbox::sweep)

@@ -7,13 +7,14 @@ use app::ai::NanoAgent;
 use app::models::{ChatAccount, ChatApp, ChatKind, ChatOutgoing, Nano, Run, Trigger, User};
 use app::services::chat_apps::Keys;
 use app::services::runner::Runner;
+use app::services::sandbox::Sandbox;
 use app::services::teams::Keys as TeamsKeys;
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::rsa::KeySize;
 use aws_lc_rs::signature::{KeyPair, RSA_PKCS1_SHA256, RsaKeyPair};
 use base64::Engine as _;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
-use laravel::ai::Agent;
+use laravel::ai::{Agent, Reply};
 use laravel::crypt::encrypt_string;
 use laravel::http::client::{self, Request};
 use laravel::model::{create, update};
@@ -472,6 +473,30 @@ async fn a_nano_answers_in_a_channel_when_it_is_mentioned(app: Application) -> l
 
     take(&app, &nano, &microsoft.message("Psst")).await?;
     assert_eq!(said(&microsoft), (format!("{CHAT}/activities"), json!("Only for you.")));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn files_it_gives_come_as_a_link(app: Application) -> laravel::Result<()> {
+    let microsoft = Microsoft::start();
+    let sandbox = app.swap(Sandbox::fake());
+    let _model = NanoAgent::fake()
+        .script([
+            Reply::call("give_files", json!({ "files": ["tea.md"] })),
+            Reply::text("Here's your book."),
+        ])
+        .prevent_stray_prompts();
+    let (_, nano) = install().await?;
+    link(&nano).await?;
+    sandbox.write_file(&nano.sandbox, "tea.md", b"Tea").await?;
+
+    take(&app, &nano, &microsoft.message("Send me the book")).await?;
+    let last = microsoft.last();
+    assert!(
+        last.starts_with("Here's your book.") && last.contains("tea.md") && last.contains("?shared=1"),
+        "{last}"
+    );
 
     Ok(())
 }

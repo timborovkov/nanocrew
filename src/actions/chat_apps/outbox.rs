@@ -3,8 +3,9 @@ use laravel::model::{create, update};
 use laravel::time::Timestamp;
 
 use super::setup;
-use crate::actions::messaging::outgoing;
-use crate::models::{ChatAccount, ChatApp, ChatKind, ChatOutgoing};
+use crate::actions::messaging::{outgoing, written};
+use crate::actions::shared_files;
+use crate::models::{ChatAccount, ChatApp, ChatKind, ChatOutgoing, Nano, SharedFile};
 use crate::services::chat_apps::{self, Api, Refusal};
 
 /// Queue something, in Markdown. It goes out once the transaction it's in is done.
@@ -22,9 +23,32 @@ pub async fn put(kind: ChatKind, chat: &str, text: &str, nano_id: Option<u64>) -
     Ok(())
 }
 
+/// Queue a file. If the app doesn't take it, they get a link to it.
+pub async fn put_file(kind: ChatKind, chat: &str, file: &SharedFile, nano: &Nano) -> laravel::Result<()> {
+    create!(ChatOutgoing {
+        kind: kind,
+        chat: chat,
+        text: chat_apps::pieces(kind, &written::file(file, nano)).join("\n"),
+        nano_id: Some(nano.id),
+        shared_file_id: Some(file.id),
+    })
+    .await?;
+
+    Ok(())
+}
+
 /// Send the next message of every chat. A tick calls it once a second. They stay in order, and wait here
 /// when an app is down.
 pub async fn send() -> laravel::Result<()> {
+    send_next(false).await
+}
+
+/// The same for files, in a tick of their own, because they take a while and other chats shouldn't wait for them.
+pub async fn send_files() -> laravel::Result<()> {
+    send_next(true).await
+}
+
+async fn send_next(files: bool) -> laravel::Result<()> {
     let now = laravel::now().timestamp();
 
     for kind in ChatKind::ALL {
@@ -36,7 +60,8 @@ pub async fn send() -> laravel::Result<()> {
             continue;
         }
 
-        let messages = next(kind).await?;
+        let mut messages = next(kind).await?;
+        messages.retain(|message| message.shared_file_id.is_some() == files);
 
         if messages.is_empty() {
             continue;
@@ -67,8 +92,32 @@ async fn next(kind: ChatKind) -> laravel::Result<Vec<ChatOutgoing>> {
 }
 
 /// Send one. Returns false if the others have to wait too.
-async fn deliver(app: &ChatApp, api: &Api, message: ChatOutgoing, now: Timestamp) -> laravel::Result<bool> {
-    match api.say(&message.chat, &message.text).await {
+async fn deliver(app: &ChatApp, api: &Api, mut message: ChatOutgoing, now: Timestamp) -> laravel::Result<bool> {
+    let sent = if message.shared_file_id.is_some() {
+        let sent = match shared_files::to_send(message.shared_file_id).await? {
+            Some(file) => api.give(&message.chat, &file).await,
+            None => Err(Refusal::Rejected("a file that's gone".to_owned())),
+        };
+
+        // It may take words but no files, or not this kind. They get the link then, as the next message...
+        let is_refused = match &sent {
+            Err(Refusal::Rejected(_) | Refusal::NotAllowed) => true,
+            Err(Refusal::Down) => outgoing::gives_up_on_file(message.attempts),
+            _ => false,
+        };
+
+        if is_refused {
+            update!(message { shared_file_id: None }).await?;
+
+            return Ok(true);
+        }
+
+        sent
+    } else {
+        api.say(&message.chat, &message.text).await
+    };
+
+    match sent {
         Ok(()) => {
             message.delete().await?;
 

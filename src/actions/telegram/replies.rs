@@ -4,11 +4,12 @@ use serde_json::{Value, json};
 use crate::actions::app_offers::Offer;
 use crate::actions::messaging::answers::{self, Made, Origin, Said};
 use crate::actions::messaging::incoming::{ASKED_ALONE, FAILED_ALONE};
-use crate::actions::messaging::{chat_address, connect_address, page_address};
+use crate::actions::messaging::{chat_address, connect_address, file_address, page_address};
 use crate::actions::pages::in_one_line;
 use crate::actions::questions::in_words;
 use crate::models::{
-    ChatId, MessageRequest, Nano, Page, PullRequest, Run, RunStatus, TelegramAccount, TelegramCard, TelegramOutgoing,
+    ChatId, MessageRequest, Nano, Page, PullRequest, Run, RunStatus, SharedFile, TelegramAccount, TelegramCard,
+    TelegramOutgoing,
 };
 use crate::services::hidden::reveal;
 use crate::services::telegram::format::Rich;
@@ -106,6 +107,10 @@ pub async fn send_cards(account: &TelegramAccount, nano: &Nano, made: &Made) -> 
 }
 
 async fn send_cards_at(account: &TelegramAccount, nano: &Nano, place: Place, made: &Made) -> laravel::Result<()> {
+    for file in &made.files {
+        send_file(nano, place, file).await?;
+    }
+
     send_pages(account, nano, place, &made.pages).await?;
     send_offers(account, nano, place, &made.apps).await?;
     send_pulls(account, nano, place, &made.pulls).await?;
@@ -114,6 +119,24 @@ async fn send_cards_at(account: &TelegramAccount, nano: &Nano, place: Place, mad
         let text = headed(account, nano, Rich::plain(&in_words(question)));
         send_at(place, nano, question.chat(), &text).await?;
     }
+
+    Ok(())
+}
+
+async fn send_file(nano: &Nano, place: Place, file: &SharedFile) -> laravel::Result<()> {
+    let mut text = Rich::plain(&file_address(nano.id, file));
+    text.push("\n“");
+    text.push_code(&reveal(&in_one_line(&file.name)));
+    text.push("”");
+
+    create!(TelegramOutgoing {
+        chat_id: place.chat_id,
+        method: "sendMessage",
+        body: message_at(place, &text).to_string(),
+        nano_id: Some(nano.id),
+        shared_file_id: Some(file.id),
+    })
+    .await?;
 
     Ok(())
 }

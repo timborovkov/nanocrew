@@ -296,7 +296,7 @@ The home folder of its commands is a volume too, `{name}-home`, so tools stay in
 
 ### Files for people, and PDFs
 
-`give_files` hands over copies of files: to a group, along with an answer to another nano, or to the person in the nano's own chat. That person sees them there in place of the call (`givenFiles`).
+`give_files` hands over copies of files: to a group, along with an answer to another nano, or to the person in the nano's own chat. That person sees them there in place of the call (`givenFiles`). If they wrote from a chat app, `answers::made` finds the files too, and they go there after the answer, or a link does.
 
 With `as_pdf`, `actions::printing` makes a PDF of each file first. Nanos could always do that with commands, but each time they looked for a way, installed programs and tried again. Now it's one call that needs no yes, so it mustn't be a way around the ones that do:
 

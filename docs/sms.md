@@ -28,7 +28,7 @@ You get the start of an answer, and a link to the rest. When a nano needs a yes 
 - **Anyone who knows your number could make a text look like it's from you.** So a nano never works unchecked on what came by SMS, even if you set it to never ask. Such a text also can't approve anything or unlink your number.
 - `STOP` belongs to the carriers. It also stops the work, but after that Twilio and Telnyx send you nothing until you text `START`.
 - Your carrier and the phone company can read what you and your nanos write. Twilio keeps it in the United States. 46elks is in Sweden.
-- Pictures and other files don't get through.
+- Pictures and other files don't get through. For files a nano gives you, you get a link to the app.
 - A stranger gets no answer, so nobody can run up your bill.
 - Notifications are off here until you turn them on.
 - Unlink your number when you give it up, because someone else gets it later.

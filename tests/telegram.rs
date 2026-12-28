@@ -70,7 +70,8 @@ impl Telegram {
 
                 assert!(path.contains(TOKEN) || path.contains(OTHER_TOKEN), "{path}");
                 let mut calls = seen.lock().expect("lock");
-                calls.push((method.clone(), request.json().unwrap_or_default()));
+                calls.push((method.clone(), request.json().unwrap_or_else(|_| request.data())));
+                assert_eq!(request.has_file("document", "tea.md"), method == "sendDocument");
 
                 if let Some((status, answer)) = planned
                     .lock()
@@ -310,6 +311,7 @@ async fn take_in(app: &Application) -> laravel::Result<()> {
 async fn send_all(app: &Application) -> laravel::Result<()> {
     for _ in 0..40 {
         app.tick("send-telegram").await?;
+        app.tick("send-telegram-files").await?;
 
         if TelegramOutgoing::query().count().await? == 0 {
             return Ok(());
@@ -3529,6 +3531,91 @@ async fn naming_the_bot_is_enough_under_a_message(app: Application) -> laravel::
     };
     assert_eq!((*own, *group), (ADA, GROUP));
     assert!(text.contains("our own chat"), "{text}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn files_it_gives_arrive_where_it_was_asked(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let sandbox = app.swap(Sandbox::fake());
+    let gives = || Reply::call("give_files", json!({ "files": ["tea.md"] }));
+    let _model = NanoAgent::fake()
+        .script([gives(), Reply::text("Here's your book.")])
+        .script([gives(), Reply::text("Here it is again.")])
+        .script([gives(), Reply::text("And again.")])
+        .prevent_stray_prompts();
+    let (_, nano) = install(true).await?;
+    link(&nano, ADA).await?;
+    sandbox.write_file(&nano.sandbox, "tea.md", b"Tea").await?;
+
+    let asked = telegram.text(ADA, "Send me the book");
+    hear(&app, &nano, asked).await?;
+    assert_eq!(telegram.texts(), ["Here's your book."]);
+    assert_eq!(telegram.calls("sendDocument"), [json!({ "chat_id": ADA.to_string() })]);
+
+    // In a group it goes into the same topic...
+    let asked = telegram.in_group(ADA, "@crew_bot the book", json!({}));
+    hear(&app, &nano, asked).await?;
+    let sent = telegram.calls("sendDocument").pop().expect("a file");
+    assert_eq!(
+        (&sent["chat_id"], &sent["message_thread_id"]),
+        (&json!(GROUP.to_string()), &json!("12"))
+    );
+    let answers: Value = serde_json::from_str(sent["reply_parameters"].as_str().expect("JSON"))?;
+    assert_eq!(answers["message_id"], json!(77));
+
+    // Whatever Telegram doesn't take, they get a link to...
+    telegram.answer(
+        "sendDocument",
+        400,
+        json!({ "ok": false, "error_code": 400, "description": "Bad Request: no" }),
+    );
+    let asked = telegram.text(ADA, "Once more");
+    hear(&app, &nano, asked).await?;
+    let last = telegram.last_text();
+    assert!(last.contains("tea.md") && last.contains("?shared=3"), "{last}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_file_that_never_gets_through_becomes_a_link(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let sandbox = app.swap(Sandbox::fake());
+    let _model = NanoAgent::fake()
+        .script([
+            Reply::call("give_files", json!({ "files": ["tea.md"] })),
+            Reply::text("Here."),
+        ])
+        .prevent_stray_prompts();
+    let (_, nano) = install(true).await?;
+    link(&nano, ADA).await?;
+    sandbox.write_file(&nano.sandbox, "tea.md", b"Tea").await?;
+
+    for _ in 0..4 {
+        telegram.answer("sendDocument", 502, json!({}));
+    }
+
+    deliver(&app, &telegram.text(ADA, "The book")).await;
+    take_in(&app).await?;
+    settle(&nano).await?;
+    app.tick("send-telegram").await?;
+
+    // Words don't overtake it, and it waits a little longer each time...
+    for tries in 1..=4 {
+        app.tick("send-telegram-files").await?;
+        assert_eq!(telegram.calls("sendDocument").len(), tries);
+        assert_eq!(telegram.texts(), ["Here."]);
+        TelegramOutgoing::query()
+            .update()
+            .not_before(None::<laravel::time::Timestamp>)
+            .await?;
+    }
+
+    send_all(&app).await?;
+    assert_eq!(telegram.calls("sendDocument").len(), 4);
+    assert!(telegram.last_text().contains("?shared=1"));
 
     Ok(())
 }

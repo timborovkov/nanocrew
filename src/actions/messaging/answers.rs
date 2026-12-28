@@ -4,8 +4,10 @@ use laravel::model::update;
 
 use crate::actions::app_offers::{Offer, offered};
 use crate::actions::transcripts::{self, page_in};
-use crate::actions::{delegation, groups, pull_requests, questions};
-use crate::models::{ChatId, IncomingMail, MessageRequest, Nano, Page, PullRequest, Question, Run, RunStatus};
+use crate::actions::{delegation, groups, pull_requests, questions, shared_files};
+use crate::models::{
+    ChatId, IncomingMail, MessageRequest, Nano, Page, PullRequest, Question, Run, RunStatus, SharedFile,
+};
 
 /// Something the nano said, exactly as it is. Whoever shows it spells out hidden characters
 /// (`hidden::reveal`).
@@ -80,6 +82,8 @@ pub async fn returned(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<V
 /// whoever shows one spells out hidden characters (`hidden::reveal`).
 #[derive(Default)]
 pub struct Made {
+    /// The files it gave whoever it worked for.
+    pub files: Vec<SharedFile>,
     /// The pages it made or changed.
     pub pages: Vec<Page>,
     /// The apps it offered to connect.
@@ -92,7 +96,11 @@ pub struct Made {
 
 impl Made {
     pub fn is_empty(&self) -> bool {
-        self.pages.is_empty() && self.apps.is_empty() && self.pulls.is_empty() && self.questions.is_empty()
+        self.files.is_empty()
+            && self.pages.is_empty()
+            && self.apps.is_empty()
+            && self.pulls.is_empty()
+            && self.questions.is_empty()
     }
 }
 
@@ -135,7 +143,13 @@ pub async fn made(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<Made>
         .get()
         .await?;
 
+    let given = results
+        .iter()
+        .flat_map(|result| shared_files::given_in(&result.name, &result.output));
+    let files = shared_files::given_to_owner(run_id, given.collect()).await?;
+
     Ok(Made {
+        files,
         pages,
         apps,
         pulls,

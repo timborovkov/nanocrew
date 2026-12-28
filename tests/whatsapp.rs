@@ -7,9 +7,10 @@ use app::ai::NanoAgent;
 use app::models::{ChatAccount, ChatApp, ChatKind, ChatOutgoing, Nano, Run, User};
 use app::services::chat_apps::Keys;
 use app::services::runner::Runner;
+use app::services::sandbox::Sandbox;
 use app::services::whatsapp::Keys as WhatsappKeys;
 use hmac::{Hmac, KeyInit, Mac};
-use laravel::ai::Agent;
+use laravel::ai::{Agent, Reply};
 use laravel::crypt::encrypt_string;
 use laravel::http::client::{self, Request};
 use laravel::model::{create, update};
@@ -76,7 +77,15 @@ impl Meta {
                         .json(json!({ "error": { "message": "No", "code": code } }));
                 }
 
-                client::response().json(if path.ends_with("/phone_numbers") {
+                client::response().json(if path.ends_with("/media") {
+                    assert!(request.has_file("file", "tea.md"));
+                    assert_eq!(
+                        request.data(),
+                        json!({ "messaging_product": "whatsapp", "type": "text/plain" })
+                    );
+
+                    json!({ "id": "88" })
+                } else if path.ends_with("/phone_numbers") {
                     json!({ "data": [{ "id": PHONE_ID, "display_phone_number": "+1 555-078-3881",
                         "verified_name": "Crew" }] })
                 } else if path == "77" {
@@ -196,6 +205,7 @@ async fn take(app: &Application, nano: &Nano, body: &Value) -> laravel::Result<(
 
     for _ in 0..40 {
         app.tick("send-chat-apps").await?;
+        app.tick("send-chat-app-files").await?;
 
         if ChatOutgoing::query().count().await? == 0 {
             return Ok(());
@@ -524,6 +534,35 @@ async fn a_dead_token_is_said_and_goes_away(app: Application) -> laravel::Result
     let failed = change(&json!({ "statuses": [{ "id": "wamid.9", "status": "failed",
         "errors": [{ "code": 131_047, "title": "Re-engagement message" }] }] }));
     post(&app, &failed, SECRET).await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn files_it_gives_arrive(app: Application) -> laravel::Result<()> {
+    let meta = Meta::start();
+    let sandbox = app.swap(Sandbox::fake());
+    let _model = NanoAgent::fake()
+        .script([
+            Reply::call("give_files", json!({ "files": ["tea.md"] })),
+            Reply::text("Here's your book."),
+        ])
+        .prevent_stray_prompts();
+    let (_, nano) = install().await?;
+    link(&nano).await?;
+    sandbox.write_file(&nano.sandbox, "tea.md", b"Tea").await?;
+
+    take(&app, &nano, &meta.text("Send me the book")).await?;
+    assert_eq!(meta.texts(), ["Here's your book."]);
+    let sent = meta.sent_to_people().pop().expect("a file");
+    assert_eq!(
+        (&sent["to"], &sent["type"], &sent["document"]),
+        (
+            &json!(ADA),
+            &json!("document"),
+            &json!({ "id": "88", "filename": "tea.md" })
+        )
+    );
 
     Ok(())
 }

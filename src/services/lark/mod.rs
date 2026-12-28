@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::actions::invites::hash;
 use crate::models::ChatApp;
-use crate::services::chat_apps::{Incoming, Me, Refusal, read_file};
+use crate::services::chat_apps::{Incoming, Me, Refusal, Sending, read_file};
 use crate::services::chat_line::{self, Caller};
 
 pub mod frame;
@@ -23,6 +23,7 @@ pub mod socket;
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 const FILE_TIMEOUT: Duration = Duration::from_secs(60);
+const SEND_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// How much one message holds, as it's sent. Lark takes 30 KB, and counts formatting as more than it is.
 const MOST_BYTES: usize = 28_000;
@@ -119,11 +120,33 @@ impl Api {
 
     /// Write in a chat, in Markdown.
     pub async fn say(&self, chat: &str, markdown: &str) -> Result<(), Refusal> {
+        self.write(chat, "post", &content(markdown)).await
+    }
+
+    /// Send a file.
+    pub async fn give(&self, chat: &str, file: &Sending) -> Result<(), Refusal> {
+        let kind = if file.media_type == "application/pdf" {
+            "pdf"
+        } else {
+            "stream"
+        };
+        let request = client::post(self.address("im/v1/files"))
+            .token(self.token().await?)
+            .timeout(SEND_TIMEOUT)
+            .form([("file_type", kind), ("file_name", &file.name)])
+            .attach("file", file.attached());
+        let kept = self.watched(read(request.await)).await?;
+        let content = json!({ "file_key": kept["data"]["file_key"] }).to_string();
+
+        self.write(chat, "file", &content).await
+    }
+
+    async fn write(&self, chat: &str, kind: &str, content: &str) -> Result<(), Refusal> {
         let request = client::post(self.address("im/v1/messages?receive_id_type=chat_id"));
 
         self.send(
             request,
-            &json!({ "receive_id": chat, "msg_type": "post", "content": content(markdown) }),
+            &json!({ "receive_id": chat, "msg_type": kind, "content": content }),
         )
         .await
     }

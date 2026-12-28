@@ -6,6 +6,9 @@ use laravel::time::{SignedDuration, Timestamp};
 /// a chat.
 pub const BATCH: usize = 20;
 
+/// How often to try a file before people get a link in its place. What they're told next waits for it.
+const FILE_TRIES: u32 = 4;
+
 /// How long to keep trying when an app can't be reached.
 const KEPT_FOR: SignedDuration = SignedDuration::from_hours(24);
 
@@ -21,6 +24,11 @@ pub fn due<T>(
         .into_iter()
         .filter(move |message| not_before(message).is_none_or(|after| after <= now))
         .take(BATCH)
+}
+
+/// Whether to stop trying a file that didn't get through this often.
+pub const fn gives_up_on_file(attempts: u32) -> bool {
+    attempts + 1 >= FILE_TRIES
 }
 
 /// When to try a message again that didn't get through, unless it's too old by now.

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::config::services::Telegram as Settings;
+use crate::services::chat_apps::Sending;
 
 pub mod format;
 pub mod updates;
@@ -169,6 +170,23 @@ impl Api {
 
     pub async fn call<T: DeserializeOwned>(&self, method: &str, body: &impl Serialize) -> Result<T, Refusal> {
         read(self.request(method).timeout(15.seconds()).json(body).await)
+    }
+
+    /// Send a file in place of a message that would have said where it is.
+    pub async fn give(&self, instead_of: &Value, file: &Sending) -> Result<Value, Refusal> {
+        // What isn't a text goes as JSON in a form...
+        let fields = ["chat_id", "message_thread_id", "reply_parameters"]
+            .into_iter()
+            .filter(|name| !instead_of[name].is_null())
+            .map(|name| (name, instead_of[name].to_string()));
+
+        read(
+            self.request("sendDocument")
+                .timeout(120.seconds())
+                .form(fields.collect::<Vec<_>>())
+                .attach("document", file.attached())
+                .await,
+        )
     }
 
     /// Read a file someone sent, or nothing if it's larger than `most`.

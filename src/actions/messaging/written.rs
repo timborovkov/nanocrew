@@ -1,8 +1,8 @@
 use super::answers::Answer;
-use super::{approval_address, connect_address, page_address};
+use super::{approval_address, connect_address, file_address, page_address};
 use crate::actions::pages::in_one_line;
 use crate::actions::questions::in_words;
-use crate::models::{Nano, Run, User};
+use crate::models::{Nano, Run, SharedFile, User};
 use crate::services::hidden::reveal;
 
 /// Tell someone their nano waits for an answer that can only be given in the app.
@@ -21,7 +21,7 @@ pub async fn ask_in_app(run: &Run, nano: &Nano) -> laravel::Result<String> {
 }
 
 /// An answer in Markdown, with a link to whatever can't be shown outside the app.
-pub fn answer(answer: &Answer, chat: &str, max_chars: usize) -> String {
+pub fn answer(answer: &Answer, nano: &Nano, chat: &str, max_chars: usize) -> String {
     let mut parts: Vec<String> = answer.said.iter().map(|said| said.content.trim().to_owned()).collect();
     let said = parts.join("\n\n");
 
@@ -42,6 +42,7 @@ pub fn answer(answer: &Answer, chat: &str, max_chars: usize) -> String {
         ];
     }
 
+    parts.extend(answer.made.files.iter().map(|given| file(given, nano)));
     parts.extend(answer.made.pages.iter().map(|page| {
         format!(
             "Page “{}”:\n{}",
@@ -74,6 +75,15 @@ pub fn answer(answer: &Answer, chat: &str, max_chars: usize) -> String {
 
     parts.retain(|part| !part.is_empty());
     parts.join("\n\n")
+}
+
+/// Where to find a file, for whoever can't get it itself.
+pub fn file(file: &SharedFile, nano: &Nano) -> String {
+    format!(
+        "File “{}”:\n{}",
+        escaped(&in_one_line(&file.name)),
+        link(&file_address(nano.id, file))
+    )
 }
 
 /// An address that can be pressed anywhere.
