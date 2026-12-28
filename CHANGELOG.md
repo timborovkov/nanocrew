@@ -6,6 +6,18 @@ Each release has a heading with its version, and what's below it goes into the r
 
 New:
 
+Changed:
+
+Fixed:
+
+Security:
+
+## 0.3.3
+
+Nothing needs a setting before you update. Apps you connected before stay as they are.
+
+New:
+
 - **Connect apps with an API key.** HubSpot, Slack and Asana no longer need a client ID and secret: make a key on their page, paste it, and it works. Another 17 apps in the list take a key too if you'd rather not sign in, such as Notion, Linear, Stripe and Sentry. Google has no keys for this, so Calendar, Gmail and Drive still need their set-up. [Which apps take one](https://github.com/timborovkov/nanocrew/blob/main/docs/connections.md#with-an-api-key)
 
 Changed:
@@ -19,8 +31,6 @@ Fixed:
 - The same goes for HTML that's open beside a chat. In some browsers, such as Safari and Firefox, an animation in it that takes a lot of work held up every letter. Now it holds still while you type, and leaves room for the rest of the page.
 - Typing no longer falls behind when your browser has extensions such as an ad blocker. They look through the page after every change in it, and each letter made four. Now a letter only changes the box you type in.
 - A chat opens again after a model garbled a step, such as making an artifact. Before, that could keep the page from loading, and the nano from answering there.
-
-Security:
 
 ## 0.3.2
 
