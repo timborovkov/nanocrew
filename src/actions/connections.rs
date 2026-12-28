@@ -455,8 +455,9 @@ pub async fn connect(
             Ok(Err(Failure::Address(advise(reason, is_owner, trusted))))
         }
         Ok(session) => Ok(match apps::at(&address.url).and_then(|app| app.key_check) {
-            Some(tool) => session.with_key_checked(tool).await,
-            None => Ok(session),
+            // Some work without a key too, and then there's none to check...
+            Some(tool) if !matches!(credential, Credential::None) => session.with_key_checked(tool).await,
+            _ => Ok(session),
         }),
         failed => Ok(failed),
     }

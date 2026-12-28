@@ -29,13 +29,15 @@ export function registrarOf(app: App | undefined, registrars: Registrar[]): Regi
 
 /** What someone has to do before they can connect an app, if a click isn't enough. */
 export function setUpOf(app: App, registrars: Registrar[]): string | null {
-    if (app.sign_in === 'token') {
-        return 'Needs a token';
+    const registrar = registrarOf(app, registrars);
+    const isEasy = app.sign_in !== 'token' && (!registrar || registrar.ready);
+
+    if (isEasy) {
+        return null;
     }
 
-    const registrar = registrarOf(app, registrars);
-
-    return registrar && !registrar.ready ? 'One-time set-up' : null;
+    // Someone with a key needs no registered app...
+    return app.token_page ? 'Needs a token' : 'One-time set-up';
 }
 
 /** Why a company won't send people back to this server, if it's clear that it won't. */
@@ -59,11 +61,14 @@ export function redirectProblem({ id, name }: Registrar, address: string): strin
         : null;
 }
 
-/** The page where Slack makes an app that has everything filled in. */
-export function slackAppPage({ scopes }: Registrar, redirectAddress: string): string {
+/** The page where Slack makes an app that has everything filled in. One for a token sends nobody back. */
+export function slackAppPage({ scopes }: Registrar, redirectAddress?: string): string {
     const manifest = {
         display_information: { name: 'Nanocrew' },
-        oauth_config: { redirect_urls: [redirectAddress], scopes: { user: scopes } },
+        oauth_config: {
+            redirect_urls: redirectAddress && [redirectAddress],
+            scopes: { user: scopes },
+        },
         settings: { is_mcp_enabled: true },
     };
 

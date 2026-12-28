@@ -15,6 +15,10 @@ export interface App {
     sign_in: ServerSignIn;
     /** Where to get a token. One that people sign in to can have this too, as another way in. */
     token_page: string | null;
+    /** What to know about that token before making one. */
+    key_about: string | null;
+    /** Where a token goes, if the server at `address` doesn't take one. */
+    key_api: { address: string } | null;
     /** The company to register an app with first, if it doesn't take new ones by itself. */
     registrar: string | null;
     also: string[];
@@ -122,7 +126,18 @@ export function nameHint(app: string): string {
 
 /** The app from our list that a server is, going by its address and never by its name. */
 export function appOf({ address }: Pick<Server, 'address'>, apps: App[]): App | undefined {
-    return apps.find((app) => address === app.address || address === app.read_only);
+    return apps.find(({ address: usual, read_only, key_api }) =>
+        [usual, read_only, key_api?.address].includes(address),
+    );
+}
+
+/** Where a new connection to an app will go. */
+export function placeOf(app: App, signIn: ServerSignIn, onlyRead: boolean): string {
+    if (signIn === 'token' && app.key_api) {
+        return app.key_api.address;
+    }
+
+    return onlyRead && app.read_only ? app.read_only : app.address;
 }
 
 const SIGN_INS: Record<ServerSignIn, string> = {
