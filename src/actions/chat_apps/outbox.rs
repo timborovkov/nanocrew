@@ -4,7 +4,7 @@ use laravel::time::Timestamp;
 
 use super::setup;
 use crate::actions::messaging::outgoing;
-use crate::models::{ChatApp, ChatKind, ChatOutgoing};
+use crate::models::{ChatAccount, ChatApp, ChatKind, ChatOutgoing};
 use crate::services::chat_apps::{self, Api, Refusal};
 
 /// Queue something, in Markdown. It goes out once the transaction it's in is done.
@@ -82,8 +82,10 @@ async fn deliver(app: &ChatApp, api: &Api, message: ChatOutgoing, now: Timestamp
 
             return Ok(false);
         }
-        // It can be about that one number, so everyone else's still go out...
-        Err(refusal @ Refusal::NotAllowed) if app.kind == ChatKind::Sms => {
+        // It can be about that one number or group, so everyone else's still go out...
+        Err(refusal @ Refusal::NotAllowed)
+            if app.kind == ChatKind::Sms || !is_own_chat(app.kind, &message.chat).await? =>
+        {
             setup::note_refusal(app.kind, &refusal).await?;
             put_off(message, now).await?;
         }
@@ -104,6 +106,15 @@ async fn deliver(app: &ChatApp, api: &Api, message: ChatOutgoing, now: Timestamp
     }
 
     Ok(true)
+}
+
+/// Whether it's someone's private chat, and not a group.
+async fn is_own_chat(kind: ChatKind, chat: &str) -> laravel::Result<bool> {
+    ChatAccount::query()
+        .filter(ChatAccount::kind.eq(kind))
+        .filter(ChatAccount::chat.eq(chat))
+        .exists()
+        .await
 }
 
 /// Try it again in a while, unless it's too old by now.

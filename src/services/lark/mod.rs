@@ -281,7 +281,7 @@ impl Caller for Api {
     }
 
     fn read(app: &ChatApp, payload: &Value) -> Option<Incoming> {
-        incoming::from_line(payload, &app.app)
+        incoming::from_line(payload, &app.app, &app.bot)
     }
 
     async fn since(&self, chat: &str, moment: &str) -> Result<Vec<Incoming>, Refusal> {

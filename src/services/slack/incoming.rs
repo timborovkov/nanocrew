@@ -2,17 +2,49 @@ use serde_json::Value;
 
 use super::Api;
 use crate::services::chat_apps::{Attached, Incoming};
+use crate::services::chat_text::without_name;
 
-/// Read a message from what came in on the line, if someone from this workspace wrote it to the bot.
-pub fn from_line(payload: &Value, workspace: &str) -> Option<Incoming> {
+/// Read a message from what came in on the line, if someone from this workspace wrote it to the bot, alone or by naming
+/// it in a channel.
+pub fn from_line(payload: &Value, workspace: &str, bot: &str) -> Option<Incoming> {
     let event = &payload["event"];
     let is_ours = payload["team_id"] == workspace && payload["is_ext_shared_channel"] != true;
 
-    if !is_ours || event["type"] != "message" || event["channel_type"] != "im" {
+    let channel = event["channel"].as_str()?;
+
+    if !is_ours {
         return None;
     }
 
-    from_chat(event, event["channel"].as_str()?)
+    // Someone can name it in its own chat too, but that comes as a message as well...
+    if event["type"] == "app_mention" && !channel.starts_with('D') {
+        return from_channel(event, channel, bot);
+    }
+
+    if event["type"] != "message" || event["channel_type"] != "im" {
+        return None;
+    }
+
+    from_chat(event, channel)
+}
+
+/// Read a message in a channel that names the bot. The answer goes in a thread under it, or in the one it's in.
+fn from_channel(message: &Value, channel: &str, bot: &str) -> Option<Incoming> {
+    let read = from_chat(message, channel)?;
+    let thread = message["thread_ts"].as_str().filter(|ts| is_number(ts));
+
+    Some(Incoming {
+        chat: format!("{channel}/{}", thread.unwrap_or(&read.message)),
+        words: without_name(&read.words, &format!("@{bot}")),
+        among_others: true,
+        ..read
+    })
+}
+
+/// A channel and the message whose thread it's about, from how `from_channel` writes them.
+pub fn place(chat: &str) -> (&str, Option<&str>) {
+    chat.split_once('/')
+        .map_or((chat, None), |(channel, thread)| (channel, Some(thread)))
 }
 
 /// Read a message in the private chat of someone and the bot.
@@ -49,6 +81,7 @@ pub fn from_chat(message: &Value, chat: &str) -> Option<Incoming> {
         files: list("files").iter().map(attached).collect(),
         moment: moment.to_owned(),
         name: None,
+        among_others: false,
     })
 }
 
@@ -149,8 +182,8 @@ mod tests {
 
     #[test]
     fn only_people_here_who_write_to_the_bot_count() {
-        assert!(from_line(&line(&json!({})), "T1").is_some());
-        assert!(from_line(&line(&json!({})), "T2").is_none());
+        assert!(from_line(&line(&json!({})), "T1", "UBOT").is_some());
+        assert!(from_line(&line(&json!({})), "T2", "UBOT").is_none());
 
         for other in [
             json!({ "channel_type": "channel" }),
@@ -162,12 +195,36 @@ mod tests {
             json!({ "ts": "now" }),
             json!({ "ts": "1.2&x=3" }),
         ] {
-            assert!(from_line(&line(&other), "T1").is_none(), "{other}");
+            assert!(from_line(&line(&other), "T1", "UBOT").is_none(), "{other}");
         }
 
         let mut shared = line(&json!({}));
         shared["is_ext_shared_channel"] = json!(true);
-        assert!(from_line(&shared, "T1").is_none());
+        assert!(from_line(&shared, "T1", "UBOT").is_none());
+    }
+
+    #[test]
+    fn naming_the_bot_in_a_channel_gets_an_answer_in_a_thread() {
+        let named = |parts: Value| {
+            let mut sent = line(&json!({ "type": "app_mention", "channel": "C1", "text": "<@UBOT> hi" }));
+            sent["event"]["channel_type"] = Value::Null;
+
+            for (name, value) in parts.as_object().cloned().unwrap_or_default() {
+                sent["event"][name] = value;
+            }
+
+            from_line(&sent, "T1", "UBOT")
+        };
+        let read = named(json!({})).expect("a message");
+        assert_eq!((&*read.words, &*read.chat), ("hi", "C1/1766600000.000100"));
+        assert!(read.among_others);
+        assert_eq!(place(&read.chat), ("C1", Some("1766600000.000100")));
+
+        let read = named(json!({ "thread_ts": "1766500000.000100" })).expect("a message");
+        assert_eq!(read.chat, "C1/1766500000.000100");
+
+        assert!(named(json!({ "channel": "D1" })).is_none());
+        assert!(named(json!({ "bot_id": "B2" })).is_none());
     }
 
     #[test]
@@ -175,6 +232,7 @@ mod tests {
         let read = from_line(
             &line(&json!({ "attachments": [{ "text": "Pay &lt;me&gt;" }], "text": "Look" })),
             "T1",
+            "UBOT",
         )
         .expect("a message");
 
@@ -190,6 +248,7 @@ mod tests {
                 { "name": "b.txt", "url_private": "https://example.com/b" },
             ] })),
             "T1",
+            "UBOT",
         )
         .expect("a message");
 

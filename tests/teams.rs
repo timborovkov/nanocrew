@@ -431,3 +431,47 @@ async fn trouble_is_said_to_whoever_set_it_up(app: Application) -> laravel::Resu
 
     Ok(())
 }
+
+#[laravel::test(app = public_app)]
+async fn a_nano_answers_in_a_channel_when_it_is_mentioned(app: Application) -> laravel::Result<()> {
+    let microsoft = Microsoft::start();
+    let _model = NanoAgent::fake()
+        .reply("Hi all!")
+        .reply("Only for you.")
+        .prevent_stray_prompts();
+    let (_, nano) = install().await?;
+    link(&nano).await?;
+    let thread = "19:abc@thread.tacv2;messageid=5";
+    let in_channel = |text: &str, mentioned: &str| {
+        let mut call = microsoft.message(text);
+        call["conversation"] = json!({ "conversationType": "channel", "isGroup": true, "id": thread });
+        call["recipient"] = json!({ "id": format!("28:{APP}"), "name": "Crew" });
+        call["entities"] =
+            json!([{ "type": "mention", "text": "<at>Crew</at>", "mentioned": { "id": mentioned, "name": "Crew" } }]);
+        call
+    };
+
+    take(&app, &nano, &in_channel("<at>Crew</at> say hi", "28:another")).await?;
+    assert!(microsoft.calls.lock().expect("lock").is_empty());
+
+    take(&app, &nano, &in_channel("<at>Crew</at> say hi", &format!("28:{APP}"))).await?;
+    let said = |microsoft: &Microsoft| {
+        let calls = microsoft.calls.lock().expect("lock");
+        let (address, body) = calls
+            .iter()
+            .rfind(|(_, body)| body["type"] == "message")
+            .expect("an answer");
+
+        (address.clone(), body["text"].clone())
+    };
+    let (address, text) = said(&microsoft);
+    assert_eq!(text, json!("Hi all!"));
+    assert!(address.contains("abc") && !address.starts_with(CHAT), "{address}");
+    let account = ChatAccount::query().first_or_fail().await?;
+    assert_eq!(account.chat, CHAT, "news still go to their own chat");
+
+    take(&app, &nano, &microsoft.message("Psst")).await?;
+    assert_eq!(said(&microsoft), (format!("{CHAT}/activities"), json!("Only for you.")));
+
+    Ok(())
+}

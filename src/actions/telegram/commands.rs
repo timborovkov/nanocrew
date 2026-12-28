@@ -16,6 +16,13 @@ pub const HELP: &str = "Write to your nano here, or send photos and files. It’
     /unlink: unlink this Telegram account\n\n\
     To use one of your skills, start a message with / and its name.";
 
+/// The same in a group, where only what's named here works.
+pub const HELP_IN_GROUP: &str = "Mention me with a message, or reply to one of mine, and your nano answers here. \
+    Everyone in this group can read that. I only answer people who linked their account in Nanocrew, and don’t keep \
+    what else is said here.\n\n\
+    /stop: stop what it’s doing\n\n\
+    Everything else works in our own chat.";
+
 /// What the buttons for something a nano keeps at send, before its number.
 pub const GO_ON: &str = "kg";
 pub const END: &str = "ke";

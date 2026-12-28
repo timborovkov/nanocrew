@@ -10,6 +10,10 @@ pub struct MessageRequest {
     pub telegram_account_id: Option<u64>,
     pub mail_id: Option<u64>,
     pub chat_account_id: Option<u64>,
+    /// The group it came from and what it answers there, as that channel writes it. Without one, the answer goes to
+    /// their private chat.
+    #[serde(skip)]
+    pub reply_to: Option<String>,
     /// The last message of the conversation that was sent on.
     #[default]
     pub sent_up_to: u64,

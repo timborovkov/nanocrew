@@ -1,6 +1,7 @@
 use super::{accounts, outbox};
 use crate::actions::messaging::answers::{self, Answer, Made, Origin};
 use crate::actions::messaging::chat_address;
+use crate::actions::messaging::incoming::{ASKED_ALONE, FAILED_ALONE};
 use crate::actions::messaging::written::{self, escaped, link};
 use crate::models::{ChatAccount, ChatId, ChatKind, MessageRequest, Nano, Person, Run, RunStatus};
 use crate::services::slack::MOST_CHARS;
@@ -13,6 +14,11 @@ const MAX_CHARS_IN_A_TEXT: usize = 320;
 
 async fn unanswered(account: &ChatAccount) -> laravel::Result<Vec<MessageRequest>> {
     answers::unanswered(Origin::Chat(account.id)).await
+}
+
+/// The group or channel these messages came from, which is the same for all. Nothing private joins what's asked in one.
+fn group_of(requests: &[MessageRequest]) -> Option<String> {
+    requests.iter().find_map(|request| request.reply_to.clone())
 }
 
 /// Tell whoever wrote from there that a run waits for them, and what it said until now. They answer in the
@@ -30,13 +36,18 @@ pub async fn ask(run: &Run, nano: &Nano) -> laravel::Result<Vec<u64>> {
             continue;
         }
 
+        let group = group_of(&so_far.requests);
         let said = Answer {
             requests: Vec::new(),
             said: so_far.said,
             made: Made::default(),
             error: None,
         };
-        say(&account, nano, run.chat(), &said).await?;
+        say(&account, group.as_deref(), nano, run.chat(), &said).await?;
+
+        if let Some(group) = &group {
+            outbox::put(account.kind, group, ASKED_ALONE, None).await?;
+        }
 
         let text = written::ask_in_app(run, nano).await?;
         outbox::put(account.kind, &account.chat, &text, Some(nano.id)).await?;
@@ -51,10 +62,25 @@ pub async fn answer(run: &Run, nano: &Nano, status: RunStatus, error: Option<&st
     let mut is_answered = false;
 
     for account in accounts::all_of(run).await? {
-        if let Some(answer) = answers::answer(run, nano, unanswered(&account).await?, status, error).await?
+        if let Some(mut answer) = answers::answer(run, nano, unanswered(&account).await?, status, error).await?
             && accounts::is_open(&account)
         {
-            say(&account, nano, run.chat(), &answer).await?;
+            let group = group_of(&answer.requests);
+
+            // Why it failed, or what there is to note, is only for them...
+            if let Some(group) = &group
+                && let Some(error) = answer.error.take()
+            {
+                outbox::put(account.kind, &account.chat, &escaped(&error), Some(nano.id)).await?;
+                say(&account, Some(group), nano, run.chat(), &answer).await?;
+
+                if status == RunStatus::Failed {
+                    outbox::put(account.kind, group, FAILED_ALONE, None).await?;
+                }
+            } else {
+                say(&account, group.as_deref(), nano, run.chat(), &answer).await?;
+            }
+
             is_answered = true;
         }
     }
@@ -62,8 +88,14 @@ pub async fn answer(run: &Run, nano: &Nano, status: RunStatus, error: Option<&st
     Ok(is_answered)
 }
 
-/// Pass on what a nano said, with its name if that isn't who they picked.
-async fn say(account: &ChatAccount, nano: &Nano, chat: ChatId, answer: &Answer) -> laravel::Result<()> {
+/// Pass on what a nano said, with its name if that isn't who they picked. Without a group it goes to their private chat.
+async fn say(
+    account: &ChatAccount,
+    group: Option<&str>,
+    nano: &Nano,
+    chat: ChatId,
+    answer: &Answer,
+) -> laravel::Result<()> {
     let most = if account.kind == ChatKind::Sms {
         MAX_CHARS_IN_A_TEXT
     } else {
@@ -82,7 +114,7 @@ async fn say(account: &ChatAccount, nano: &Nano, chat: ChatId, answer: &Answer) 
         format!("**{}**\n\n{text}", escaped(&nano.name))
     };
 
-    outbox::put(account.kind, &account.chat, &text, Some(nano.id)).await
+    outbox::put(account.kind, group.unwrap_or(&account.chat), &text, Some(nano.id)).await
 }
 
 /// Send news to everywhere someone wants it, except where they were told already.

@@ -252,6 +252,7 @@ fn incoming(message: &Value, number: &str) -> Option<Incoming> {
         message: message["sid"].as_str()?.to_owned(),
         words: words.to_owned(),
         forwarded: false,
+        among_others: false,
         // They aren't read, so whoever sent one hears that...
         files: (0..pictures.min(1))
             .map(|_| Attached {

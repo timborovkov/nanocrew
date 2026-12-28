@@ -319,6 +319,10 @@ pub struct Work<'a> {
     pub spoken: bool,
     /// What came before it in a talk with a voice model.
     pub talk: Option<&'a str>,
+    /// Whether it was written in a group of a chat app, where others read the answer.
+    pub among_others: bool,
+    /// What someone else had written there that it answers.
+    pub quoted: Option<&'a str>,
     /// When they wrote it, if it waited before it was sent.
     pub written_at: Option<Timestamp>,
 }
@@ -335,6 +339,8 @@ impl<'a> Work<'a> {
             keeps_at: false,
             spoken: false,
             talk: None,
+            among_others: false,
+            quoted: None,
             written_at: None,
         }
     }
@@ -357,10 +363,14 @@ pub async fn save(nano: &Nano, work: &Work<'_>, kept: &[uploads::Kept]) -> larav
     let mut run = add(nano, work.person, work.trigger, work.prompt, Place::default()).await?;
 
     update!(run {
-        outside: work.seen.outside || work.forwarded,
+        // Others would read the answer to whatever private work it joined...
+        steers: run.steers && !work.among_others,
+        outside: work.seen.outside || work.forwarded || work.quoted.is_some(),
         forwarded: work.forwarded,
         spoken: work.spoken,
         talk: work.talk.map(ToOwned::to_owned),
+        among_others: work.among_others,
+        quoted: work.quoted.map(ToOwned::to_owned),
         replies: work.replies.to_vec(),
     })
     .await?;
@@ -416,9 +426,20 @@ pub async fn add(
         place.chain
     };
 
+    // Whatever it goes on with in its own chat is answered in the group it began in...
+    let is_own = place.group_id.is_none() && place.subagent_id.is_none() && place.exchange_id.is_none();
+    let among_others = is_own
+        && Run::query()
+            .filter(Run::nano_id.eq(nano.id))
+            .filter(Run::chain.eq(chain.as_str()))
+            .filter(Run::among_others.eq(true))
+            .exists()
+            .await?;
+
     create!(Run {
         nano: nano,
         user_id: person.id(),
+        among_others: among_others,
         trigger: trigger,
         status: RunStatus::Queued,
         prompt: prompt,
@@ -1410,8 +1431,8 @@ async fn deliver(
     progress: &Progress,
     with_images: bool,
 ) -> laravel::Result<PendingPrompt<NanoAgent>> {
-    // The owner is back, so the nano can read what it missed...
-    if is_message(run) {
+    // The owner is back, so the nano can read what it missed. In a group it could answer that in front of others...
+    if is_message(run) && !run.among_others {
         for held in held_for(nano, run).await? {
             deliveries::catch_up(nano, &held).await?;
         }

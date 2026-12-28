@@ -52,6 +52,10 @@ pub struct Incoming {
     /// What they call themselves, if the message says so.
     #[serde(default)]
     pub name: Option<String>,
+    /// Whether it was written in a group or a channel, where others read along. Those only get here if they name the
+    /// bot, and then `chat` is where to answer.
+    #[serde(default)]
+    pub among_others: bool,
 }
 
 /// A file someone sent, which still has to be fetched.
