@@ -23,7 +23,7 @@ use rustix::process::{Resource, Rlimit, setrlimit};
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 /// What the other process is started with. It isn't for people, so no list of commands has it.
 const COMMAND: &str = "read-pdf";
@@ -49,6 +49,9 @@ const PAGE_SIDE: f32 = 2_200.0;
 const PICTURE_QUALITY: u8 = 80;
 
 static AT_ONCE: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(2));
+
+/// Someone who scrolls asks for many pages, and neither a nano nor the next file waits for those.
+static DRAWN_AT_ONCE: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(2));
 
 static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
 
@@ -82,7 +85,12 @@ pub async fn pages(pdf: Arc<Vec<u8>>) -> Option<Pages> {
     Some(Pages { shapes, is_cut })
 }
 
-/// A JPEG of one page for people, counted from 0.
+/// Wait for a turn to draw a page. Take it before the file is read, or all that wait would be in memory.
+pub async fn turn_to_draw() -> Option<SemaphorePermit<'static>> {
+    DRAWN_AT_ONCE.acquire().await.ok()
+}
+
+/// A JPEG of one page for people, counted from 0. It's for whoever has a `turn_to_draw`.
 pub async fn page(pdf: Arc<Vec<u8>>, number: usize) -> Option<Vec<u8>> {
     if number >= MAX_PAGES {
         return None;
@@ -105,12 +113,23 @@ pub async fn pictures(pdf: Arc<Vec<u8>>, pages: &[usize]) -> Option<Vec<(usize, 
 }
 
 async fn ask<T: DeserializeOwned>(pdf: Arc<Vec<u8>>, arguments: &[String]) -> Option<T> {
-    serde_json::from_slice(&run(pdf, arguments).await?).ok()
+    let answer = tokio::time::timeout(TIMEOUT, async {
+        let _turn = AT_ONCE.acquire().await.ok()?;
+
+        run(pdf, arguments).await
+    })
+    .await;
+
+    let Ok(answer) = answer else {
+        tracing::info!("a PDF had to wait too long");
+        return None;
+    };
+
+    serde_json::from_slice(&answer?).ok()
 }
 
 async fn run(pdf: Arc<Vec<u8>>, arguments: &[String]) -> Option<Vec<u8>> {
     let answer = tokio::time::timeout(TIMEOUT, async {
-        let _turn = AT_ONCE.acquire().await.map_err(io::Error::other)?;
         let program = match PROGRAM.get() {
             Some(program) => program.clone(),
             None => std::env::current_exe()?,

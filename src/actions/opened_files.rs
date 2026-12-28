@@ -28,10 +28,12 @@ pub struct OpenedFile {
     kind: Kind,
     /// Empty if there's nothing to read in it.
     text: String,
-    /// Whether that's only the start of it. Of a PDF whose pages show, whether some don't.
+    /// Whether that's only the start of it.
     is_cut: bool,
     /// How wide each page of a PDF is for its height. The file's own address has their pictures.
     pages: Vec<f32>,
+    /// Whether it has more than those.
+    has_more_pages: bool,
     /// Whether it's HTML that uses a library or a font this install doesn't load.
     misses_libraries: bool,
 }
@@ -137,6 +139,7 @@ async fn read(file: Sent, stored: &Stored) -> laravel::Result<OpenedFile> {
         text: String::new(),
         is_cut: false,
         pages: Vec::new(),
+        has_more_pages: false,
         misses_libraries: false,
     };
 
@@ -174,6 +177,7 @@ async fn read(file: Sent, stored: &Stored) -> laravel::Result<OpenedFile> {
         text,
         is_cut,
         pages: Vec::new(),
+        has_more_pages: false,
         misses_libraries,
     })
 }
@@ -189,22 +193,22 @@ async fn read_pdf(file: Sent, bytes: Arc<Vec<u8>>) -> OpenedFile {
 
     // One that was scanned has pages without a word...
     let has_words = text.chars().any(char::is_alphanumeric);
-    let (text, is_text_cut) = has_words
+    let (text, is_cut) = has_words
         .then(|| start_of(text.as_bytes()))
         .flatten()
         .unwrap_or_default();
-    let has_pages = !pages.shapes.is_empty();
 
     OpenedFile {
         file,
-        kind: if has_pages || !text.is_empty() {
+        kind: if !pages.shapes.is_empty() || !text.is_empty() {
             Kind::Pdf
         } else {
             Kind::Other
         },
         text,
-        is_cut: if has_pages { pages.is_cut } else { is_text_cut },
+        is_cut,
         pages: pages.shapes,
+        has_more_pages: pages.is_cut,
         misses_libraries: false,
     }
 }

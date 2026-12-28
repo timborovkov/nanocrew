@@ -381,7 +381,10 @@ async fn a_pdf_from_a_chat_opens_as_its_pages(app: Application) -> laravel::Resu
         let opened = &page["props"]["openedFile"];
         assert_eq!(opened["kind"], kind);
         assert_eq!(opened["pages"], json!(vec![0.75; pages]));
-        assert_eq!(opened["is_cut"], false);
+        assert_eq!(
+            (&opened["is_cut"], &opened["has_more_pages"]),
+            (&json!(false), &json!(false))
+        );
         let text = opened["text"].as_str().expect("text");
 
         assert!(words.iter().all(|word| text.contains(word)), "{text}");
@@ -416,6 +419,42 @@ async fn a_pdf_from_a_chat_opens_as_its_pages(app: Application) -> laravel::Resu
             .await
             .assert_not_found();
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_very_long_pdf_says_what_is_missing(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let nano = nano(&app).await?;
+    let user = User::query().first_or_fail().await?;
+    let run = create!(Run {
+        nano_id: nano.id,
+        user_id: user.id,
+        trigger: Trigger::Message,
+        status: RunStatus::Completed,
+        prompt: "Here",
+        prompt_saved: true,
+        attempts: 1,
+    })
+    .await?;
+    let kept = uploads::keep_bytes(&nano, "long.pdf", pdf_of(&["Oats keep."; 501])).await?;
+    uploads::attach(&nano, &run, &[kept]).await?;
+
+    let page = app
+        .get(format!("/nanos/{}?upload=1", nano.id))
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    let page = serde_json::to_value(page.page())?;
+    let opened = &page["props"]["openedFile"];
+
+    assert_eq!(opened["pages"].as_array().map(Vec::len), Some(500));
+    assert_eq!(
+        (&opened["is_cut"], &opened["has_more_pages"]),
+        (&json!(false), &json!(true))
+    );
 
     Ok(())
 }

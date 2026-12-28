@@ -1,3 +1,5 @@
+import type { OpenedFile } from '@/lib/types';
+
 /** The server has the same limits, in `messages.rs`. */
 export const MAX_FILES = 4;
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -129,4 +131,27 @@ export function fileCount(count: number): string {
 /** Whether a text is code or a table, where a line that's too long goes on to the side and not below. */
 export function hasLongLines(name: string): boolean {
     return !/(^|\.)(md|markdown|txt|text|log|readme|license|notice)$/i.test(name);
+}
+
+/** What someone should know isn't in sight of a file, if anything. */
+export function whatIsMissing(
+    {
+        kind,
+        pages,
+        is_cut: isCut,
+        has_more_pages: hasMorePages,
+    }: Pick<OpenedFile, 'kind' | 'pages' | 'is_cut' | 'has_more_pages'>,
+    asText: boolean,
+): string | null {
+    if (kind === 'pdf' && pages.length === 0) {
+        return `This is ${isCut ? 'the start of the text' : 'only the text'} in the PDF. Download it to see its pages.`;
+    }
+
+    if (kind === 'pdf' && !asText) {
+        return hasMorePages
+            ? `These are the first ${pages.length} pages. Download the file to see the rest.`
+            : null;
+    }
+
+    return isCut ? 'This is only the start. Download the file to see the rest.' : null;
 }

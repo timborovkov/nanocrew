@@ -353,6 +353,7 @@ pub fn serve(file: &Stored) -> laravel::Result<FileResponse> {
 pub async fn page(file: &Stored, number: usize) -> laravel::Result<Vec<u8>> {
     laravel::abort_if(file.path.is_empty(), 404)?;
 
+    let _turn = pdf::turn_to_draw().await;
     let bytes = read(file).await?;
     let number = number.checked_sub(1).filter(|_| pdf::is_one(&bytes));
     let picture = match number {

@@ -23,7 +23,7 @@ export default function PdfPages({ pages, href }: Props) {
                         loading="lazy"
                         // Without room for each from the start, all of them would be in sight at once...
                         style={{ aspectRatio: shape }}
-                        className="w-full rounded-sm border bg-card text-label text-muted-foreground"
+                        className="w-full rounded-sm object-contain border bg-card text-label text-muted-foreground"
                     />
                 </li>
             ))}

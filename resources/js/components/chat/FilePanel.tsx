@@ -6,8 +6,8 @@ import HtmlFrame from '@/components/artifacts/HtmlFrame';
 import MissingLibraries from '@/components/artifacts/MissingLibraries';
 import SourceText from '@/components/artifacts/SourceText';
 import CopyItem from '@/components/chat/CopyItem';
-import PageText from '@/components/pages/PageText';
 import PdfPages from '@/components/chat/PdfPages';
+import PageText from '@/components/pages/PageText';
 import SidePanel from '@/components/SidePanel';
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
@@ -17,7 +17,7 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { fileSize, hasLongLines } from '@/lib/files';
+import { fileSize, hasLongLines, whatIsMissing } from '@/lib/files';
 import { languageOf } from '@/lib/highlight';
 import type { OpenedFile } from '@/lib/types';
 
@@ -86,7 +86,7 @@ export default function FilePanel({ file, href, onClose }: Props) {
             }
         >
             <div className="flex h-full flex-col">
-                <Missing file={file} />
+                <Missing file={file} asCode={asCode} />
                 {file.misses_libraries && !asCode && <MissingLibraries />}
                 <div
                     // What it's made of starts at the top...
@@ -102,19 +102,15 @@ export default function FilePanel({ file, href, onClose }: Props) {
 }
 
 /** Says what of the file isn't here. */
-function Missing({ file: { kind, pages, is_cut: isCut } }: Pick<Props, 'file'>) {
-    const isOnlyText = kind === 'pdf' && pages.length === 0;
-
-    if (!isOnlyText && !isCut) {
-        return null;
-    }
+function Missing({ file, asCode }: Pick<ContentProps, 'file' | 'asCode'>) {
+    const missing = whatIsMissing(file, asCode);
 
     return (
-        <p className="shrink-0 border-b bg-card px-5 py-2 text-body-sm text-muted-foreground">
-            {isOnlyText
-                ? `This is ${isCut ? 'the start of the text' : 'only the text'} in the PDF. Download it to see its pages.`
-                : 'This is only the start. Download the file to see the rest.'}
-        </p>
+        missing && (
+            <p className="shrink-0 border-b bg-card px-5 py-2 text-body-sm text-muted-foreground">
+                {missing}
+            </p>
+        )
     );
 }
 

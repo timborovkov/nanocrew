@@ -533,10 +533,12 @@ export interface OpenedFile extends SentFile {
     /** What it is, going by its name and what's in it. */
     kind: 'image' | 'document' | 'html' | 'drawing' | 'pdf' | 'text' | 'other';
     text: string;
-    /** Whether that's only the start of it. Of a PDF whose pages show, whether some don't. */
+    /** Whether that's only the start of it. */
     is_cut: boolean;
     /** How wide each page of a PDF is for its height. Empty if they can't be drawn. */
     pages: number[];
+    /** Whether it has more than those. */
+    has_more_pages: boolean;
     /** Whether it's HTML that uses a library or a font this install doesn't load. */
     misses_libraries: boolean;
 }

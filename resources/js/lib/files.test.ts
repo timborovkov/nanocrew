@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { choose, fileSize, fit, hasLongLines, isAnimatedPng } from '@/lib/files';
+import { choose, fileSize, fit, hasLongLines, isAnimatedPng, whatIsMissing } from '@/lib/files';
 
 const file = (name: string, bytes = 1) => new File([new Uint8Array(bytes)], name);
 
@@ -49,4 +49,24 @@ test('only code and tables have long lines', () => {
     const names = ['notes.txt', 'plan.MD', 'LICENSE', 'main.rs', 'data.csv', 'Dockerfile'];
 
     expect(names.filter(hasLongLines)).toEqual(['main.rs', 'data.csv', 'Dockerfile']);
+});
+
+describe('whatIsMissing', () => {
+    const pdf = { kind: 'pdf', pages: [0.7, 0.7], is_cut: true, has_more_pages: false } as const;
+
+    test('goes by what of a PDF is in sight', () => {
+        expect(whatIsMissing({ ...pdf, pages: [...pdf.pages] }, false)).toBeNull();
+        expect(whatIsMissing({ ...pdf, pages: [...pdf.pages] }, true)).toContain('only the start');
+        expect(
+            whatIsMissing({ ...pdf, pages: [...pdf.pages], has_more_pages: true }, false),
+        ).toContain('first 2 pages');
+        expect(whatIsMissing({ ...pdf, pages: [] }, false)).toContain('the start of the text');
+    });
+
+    test('says when any other file goes on', () => {
+        const text = { kind: 'text', pages: [], is_cut: true, has_more_pages: false } as const;
+
+        expect(whatIsMissing({ ...text, pages: [] }, false)).toContain('only the start');
+        expect(whatIsMissing({ ...text, pages: [], is_cut: false }, false)).toBeNull();
+    });
 });
