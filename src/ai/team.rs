@@ -257,7 +257,7 @@ pub async fn tell_nano(
     }))
 }
 
-/// Give copies of your files to whoever you work with here. Your owner gets them right in the chat, to open and
+/// Give or send copies of your files to whoever you work with here. Your owner gets them right in the chat, to open and
 /// download. It's the only way they get a file from you, so use it whenever they want one. For a PDF, write it in
 /// Markdown or HTML, or take a file you have, and set as_pdf. In a group, everyone there gets them right away as a
 /// message from you: people can download them, and the other nanos find them on their computers. If another nano

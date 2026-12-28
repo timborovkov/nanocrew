@@ -179,6 +179,7 @@ async fn copy(giver: &Nano, paths: &[String], form: Form, shelf: &Shelf) -> lara
 
     for source in sources {
         let copied = async {
+            let names_pdf = source.ends_with(".pdf");
             let (source, bytes) = match form {
                 Form::AsItIs => (source.clone(), sandbox.copy_file(&giver.sandbox, &source).await),
                 Form::Pdf => (
@@ -186,7 +187,17 @@ async fn copy(giver: &Nano, paths: &[String], form: Form, shelf: &Shelf) -> lara
                     printing::pdf_of(giver, &sandbox, &source).await,
                 ),
             };
-            let bytes = bytes.map_err(places::told_in_chat)?;
+            let bytes = bytes.map_err(|error| {
+                // It thinks it has to make that itself first...
+                if error.status() == 404 && names_pdf {
+                    laravel::abort_with(
+                        404,
+                        format!("{error} To make a PDF, give the Markdown, HTML or text file it's of, with as_pdf."),
+                    )
+                } else {
+                    places::told_in_chat(error)
+                }
+            })?;
             let size = copies.bytes() + bytes.len() as u64;
 
             if size > MAX_TOGETHER {
@@ -312,7 +323,8 @@ async fn give_to_owner(nano: &Nano, run_id: u64, paths: &[String], form: Form) -
     Ok(Given {
         names: names_of(&files),
         to: None,
-        note: "Your owner sees them here in the chat, and can open and download them. So don't send a link or the path.",
+        note: "Your owner sees them in this chat in Nanocrew, and can open and download them. So don't send a link or the \
+               path. If they wrote from somewhere else, such as Telegram or mail, say that the files are in Nanocrew.",
         shown: files.iter().map(|file| Sent::by_nano(file, nano.id)).collect(),
     })
 }

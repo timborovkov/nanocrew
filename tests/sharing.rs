@@ -282,6 +282,9 @@ async fn a_pdf_says_why_it_cant_be_made(app: Application) -> laravel::Result<()>
     assert!(error.to_string().contains("tea.png"), "{error}");
     assert_eq!(on_disk().await?, Vec::<String>::new());
 
+    let error = print("b.pdf").await.err().expect("not there");
+    assert!(error.to_string().contains("with as_pdf"), "{error}");
+
     let given = print("c.pdf").await?;
     assert_eq!(given.names, ["c.pdf"]);
     let kept = SharedFile::query().first_or_fail().await?;
