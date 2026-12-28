@@ -64,8 +64,8 @@ impl Earlier {
     }
 }
 
-/// Leave out every result whose call isn't there, and answer every call without a result. Providers
-/// reject both. Only for a history in which nothing is still going.
+/// Leave out every result whose call isn't there, answer every call without a result, and empty a call
+/// that can't be read. Providers reject all of them. Only for a history in which nothing is still going.
 pub fn complete(messages: impl IntoIterator<Item = Message>) -> Vec<Message> {
     let mut open: Vec<ToolCall> = Vec::new();
     let mut kept = Vec::new();
@@ -73,6 +73,12 @@ pub fn complete(messages: impl IntoIterator<Item = Message>) -> Vec<Message> {
     for mut message in messages {
         if message.role != Role::Tool {
             kept.extend(cut_off(&mut open));
+        }
+
+        for part in &mut message.content {
+            if let ContentPart::ToolCall(call) = part {
+                transcripts::only_fields(&mut call.arguments);
+            }
         }
 
         message.content.retain(|part| match part {
@@ -739,5 +745,26 @@ mod tests {
         assert_eq!((start(3), start(100)), (0, 0));
         assert_eq!((start(101), start(120), start(121)), (20, 20, 40));
         assert!((100..500).all(|messages| (81..=100).contains(&in_sight(messages))));
+    }
+
+    #[test]
+    fn a_call_that_cannot_be_read_has_no_fields() {
+        let call = |id: &str, arguments| {
+            ContentPart::ToolCall(ToolCall {
+                id: id.to_owned(),
+                name: "make_artifact".to_owned(),
+                arguments,
+                result_id: None,
+            })
+        };
+        let mut message = Message::assistant("On it.");
+        message.content.push(call("broken", json!("{\"title\": \"Te")));
+        message.content.push(call("fine", json!({ "title": "Tea" })));
+
+        let kept = complete([message]);
+        let sent: Vec<_> = kept[0].tool_calls().map(|call| call.arguments.clone()).collect();
+
+        assert_eq!(sent, [json!({}), json!({ "title": "Tea" })]);
+        assert_eq!(kept.len(), 2);
     }
 }
