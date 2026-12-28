@@ -1,14 +1,14 @@
 use laravel::prelude::*;
-use laravel::storage::FileResponse;
 
-use crate::actions::uploads;
+use super::uploads::{Part, answer};
 use crate::models::{Group, GroupMessage, GroupPolicy, SharedFile, User};
 
 pub async fn show(
     Authenticated(user): Authenticated<User>,
     group: Group,
     file: SharedFile,
-) -> laravel::Result<FileResponse> {
+    Query(part): Query<Part>,
+) -> laravel::Result<Response> {
     user.authorize(GroupPolicy::manage, &group).await?;
 
     // One that waits for an answer is in no group...
@@ -20,5 +20,5 @@ pub async fn show(
     };
     laravel::abort_unless(is_here, 404)?;
 
-    uploads::serve(&(&file).into())
+    answer(&(&file).into(), &part).await
 }

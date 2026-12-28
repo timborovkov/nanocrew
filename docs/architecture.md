@@ -204,6 +204,8 @@ Some sites turn programs away and have an official way in for them, so a page is
 
 A PDF is read by a second process of Nanocrew itself (`services::pdf`), which has limits on time and memory and none of the server's settings. A stranger can make one that breaks what reads it, and then only that process ends. A nano gets the text and pictures of the pages (`ai::page_pictures`), because text alone loses charts and scans. What a tool returns only reaches a model as text, so the pictures go in a message of their own right after it. That message is never saved. `ChosenModel::can_see` decides whether there are any, as for pictures of the browser. If a provider turns it down, the run goes on without pictures.
 
+People see a PDF from a chat the same way (`opened_files::read_pdf`, `PdfPages`): as pictures of its pages, which `uploads::page` has drawn when someone scrolls to them. So the PDF itself never opens on our origin, and it works in browsers that can't show one inside a page, as on phones.
+
 ## Chat apps, mail and notices
 
 Telegram may send an update twice, so what it did and that it was handled are saved together. A file can take minutes to arrive, and someone who writes "stop" can't wait for that, so files come in a tick of their own.

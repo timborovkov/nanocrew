@@ -14,7 +14,7 @@ use crate::services::pdf;
 /// How much of a text is shown. More would take a browser long to draw.
 const MAX_TEXT_BYTES: usize = 256 * 1024;
 
-/// How long the chat waits for the text of a PDF.
+/// How long the chat waits for the pages of a PDF, and for their text.
 const PATIENCE: Duration = Duration::from_secs(10);
 
 const BETWEEN_PAGES: &str = "\n\n---\n\n";
@@ -30,6 +30,10 @@ pub struct OpenedFile {
     text: String,
     /// Whether that's only the start of it.
     is_cut: bool,
+    /// How wide each page of a PDF is for its height. The file's own address has their pictures.
+    pages: Vec<f32>,
+    /// Whether it has more than those.
+    has_more_pages: bool,
     /// Whether it's HTML that uses a library or a font this install doesn't load.
     misses_libraries: bool,
 }
@@ -42,7 +46,7 @@ enum Kind {
     Document,
     Html,
     Drawing,
-    /// Only its text.
+    /// Its pages, or only its text if they can't be drawn.
     Pdf,
     /// Any other text.
     Text,
@@ -134,6 +138,8 @@ async fn read(file: Sent, stored: &Stored) -> laravel::Result<OpenedFile> {
         kind,
         text: String::new(),
         is_cut: false,
+        pages: Vec::new(),
+        has_more_pages: false,
         misses_libraries: false,
     };
 
@@ -142,28 +148,17 @@ async fn read(file: Sent, stored: &Stored) -> laravel::Result<OpenedFile> {
     }
 
     let bytes = uploads::read(stored).await?;
-    let is_pdf = pdf::is_one(&bytes);
 
-    let found = if is_pdf {
-        let pages = tokio::time::timeout(PATIENCE, pdf::text(Arc::new(bytes))).await;
-        let text = pages.ok().flatten().unwrap_or_default().join(BETWEEN_PAGES);
+    if pdf::is_one(&bytes) {
+        return Ok(read_pdf(file, Arc::new(bytes)).await);
+    }
 
-        // One that was scanned has pages without a word...
-        text.chars()
-            .any(char::is_alphanumeric)
-            .then(|| start_of(text.as_bytes()))
-            .flatten()
-    } else {
-        start_of(&bytes)
-    };
-
-    let Some((text, is_cut)) = found else {
+    let Some((text, is_cut)) = start_of(&bytes) else {
         return Ok(nothing(file, Kind::Other));
     };
 
-    let kind = if is_pdf { Kind::Pdf } else { kind_of(&file.name) };
     // Half of a drawing or a program is broken, but can still be read...
-    let kind = match kind {
+    let kind = match kind_of(&file.name) {
         Kind::Html | Kind::Drawing if is_cut => Kind::Text,
         Kind::Drawing => {
             let source = text.clone();
@@ -181,8 +176,41 @@ async fn read(file: Sent, stored: &Stored) -> laravel::Result<OpenedFile> {
         kind,
         text,
         is_cut,
+        pages: Vec::new(),
+        has_more_pages: false,
         misses_libraries,
     })
+}
+
+/// Its pages are drawn one by one, once someone gets to them (`uploads::page`).
+async fn read_pdf(file: Sent, bytes: Arc<Vec<u8>>) -> OpenedFile {
+    let (pages, text) = tokio::join!(
+        tokio::time::timeout(PATIENCE, pdf::pages(Arc::clone(&bytes))),
+        tokio::time::timeout(PATIENCE, pdf::text(bytes)),
+    );
+    let pages = pages.ok().flatten().unwrap_or_default();
+    let text = text.ok().flatten().unwrap_or_default().join(BETWEEN_PAGES);
+
+    // One that was scanned has pages without a word...
+    let has_words = text.chars().any(char::is_alphanumeric);
+    let (text, is_cut) = has_words
+        .then(|| start_of(text.as_bytes()))
+        .flatten()
+        .unwrap_or_default();
+
+    OpenedFile {
+        file,
+        kind: if !pages.shapes.is_empty() || !text.is_empty() {
+            Kind::Pdf
+        } else {
+            Kind::Other
+        },
+        text,
+        is_cut,
+        pages: pages.shapes,
+        has_more_pages: pages.is_cut,
+        misses_libraries: false,
+    }
 }
 
 /// What a text is, going by its name. Only the page decides by this how to draw it, and never trusts it.

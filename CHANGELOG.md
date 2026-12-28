@@ -10,6 +10,8 @@ New:
 
 Changed:
 
+- **PDFs open as their real pages.** Press one in a chat, and you see its pages beside it, also when it was scanned. Before, you only got the text in it, without its layout or pictures. That text is still in the menu, to read or copy.
+
 Fixed:
 
 Security:
