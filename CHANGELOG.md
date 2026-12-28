@@ -8,6 +8,8 @@ New:
 
 Changed:
 
+- **PDFs open as their real pages.** Press one in a chat, and you see its pages beside it, also when it was scanned. Before, you only got the text in it, without its layout or pictures. That text is still in the menu, to read or copy.
+
 Fixed:
 
 - Typing in a long chat no longer freezes and then shows several letters at once. While nanos worked, your browser saved the whole chat again after each of their steps, and your letters had to wait for that. Now it saves it once, when you leave the page.
