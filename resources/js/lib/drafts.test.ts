@@ -238,11 +238,11 @@ test('a typed letter is in the draft at once, and the page hears of it when they
         heard += 1;
     });
 
-    changeDraft('/nanos/30', () => ({ text: 'He' }));
-    changeQuietly('/nanos/30', () => ({ text: 'Hel' }));
-    changeQuietly('/nanos/30', () => ({ text: 'Hell' }));
+    changeDraft('/nanos/30', () => ({ text: 'On' }));
+    changeQuietly('/nanos/30', () => ({ text: 'One' }));
+    changeQuietly('/nanos/30', () => ({ text: 'One t' }));
 
-    expect(readDraft('/nanos/30').text).toBe('Hell');
+    expect(readDraft('/nanos/30').text).toBe('One t');
     expect(heard).toBe(1);
 
     await Bun.sleep(400);

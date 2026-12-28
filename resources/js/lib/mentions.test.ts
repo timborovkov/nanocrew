@@ -130,7 +130,7 @@ test('what comes after the names at the start can pick a skill', () => {
 });
 
 test('only words that become other words are plain typing', () => {
-    expect(isPlainTyping('He', 'Hel')).toBe(true);
+    expect(isPlainTyping('On', 'One')).toBe(true);
     expect(isPlainTyping('Look in src', 'Look in src/')).toBe(true);
 
     // The buttons and the lists depend on these...
