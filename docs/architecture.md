@@ -208,6 +208,8 @@ A PDF is read by a second process of Nanocrew itself (`services::pdf`), which ha
 
 Telegram may send an update twice, so what it did and that it was handled are saved together. A file can take minutes to arrive, and someone who writes "stop" can't wait for that, so files come in a tick of their own.
 
+In a group of a chat app, a nano answers whoever linked their account and addresses the bot, as if they wrote in private, but where they wrote. It's the nano's one conversation, so it knows what they told it alone. That's what makes it useful there, and also the risk: the model is told that others read along (`deliveries::AMONG_OTHERS`), which isn't a wall. What the app itself sends is one: cards, questions about approval and errors only go to the private chat.
+
 Slack is asked for a line that this server opens, so nobody needs a public address. An event is saved before Slack hears that it arrived. Slack doesn't promise to keep what comes while no line is open, so each time one opens, the server reads what linked people wrote since their last message.
 
 Lark has such a line too, but only describes it through its own libraries, so `services::lark` speaks its form of it. What both share is in `services::chat_line`.

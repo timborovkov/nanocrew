@@ -454,7 +454,7 @@ async fn trouble_is_said_to_whoever_set_it_up(app: Application) -> laravel::Resu
     let answered = lark.texts().len();
     let row = lark.text("switch");
     let here = app_here().await?;
-    let message = app::services::lark::incoming::from_line(&row, APP).expect("a message");
+    let message = app::services::lark::incoming::from_line(&row, APP, "ou_bot").expect("a message");
     app::actions::chat_apps::inbox::receive(&here, &message).await?;
     app.tick("handle-chat-apps").await?;
     app.tick("send-chat-apps").await?;
@@ -479,4 +479,35 @@ async fn trouble_is_said_to_whoever_set_it_up(app: Application) -> laravel::Resu
     }
 
     panic!("nobody heard about the secret");
+}
+
+#[laravel::test]
+async fn a_nano_answers_in_a_group_when_it_is_mentioned(app: Application) -> laravel::Result<()> {
+    let lark = Lark::start();
+    let _model = NanoAgent::fake().reply("Hi all!").prevent_stray_prompts();
+    let (_, nano) = install().await?;
+    link(&nano).await?;
+    let in_group = |mentioned: &str| {
+        let mut call = lark.text("@_user_1 say hi");
+        let message = &mut call["event"]["message"];
+        message["chat_id"] = json!("oc_group");
+        message["chat_type"] = json!("group");
+        message["mentions"] = json!([{ "key": "@_user_1", "id": { "open_id": mentioned }, "name": "Crew bot" }]);
+        call
+    };
+
+    take(&app, &nano, &[in_group("ou_else"), in_group("ou_bot")]).await?;
+
+    let sent: Vec<Value> = lark
+        .calls
+        .lock()
+        .expect("lock")
+        .iter()
+        .filter(|(path, _)| path.contains("receive_id_type"))
+        .map(|(_, body)| body["receive_id"].clone())
+        .collect();
+    assert_eq!(sent, [json!("oc_group")]);
+    assert_eq!(ChatAccount::query().first_or_fail().await?.chat, CHAT);
+
+    Ok(())
 }

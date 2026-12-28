@@ -8,11 +8,12 @@ use serde_json::{Value, json};
 
 use super::accounts;
 use super::cards::{self, Pressed};
-use super::commands::{self, Command, HELP};
+use super::commands::{self, Command, HELP, HELP_IN_GROUP};
 use super::{bots, replies};
 use crate::actions::messaging::codes::Linked;
 use crate::actions::messaging::incoming::{
-    self, BAD_CODE, BATCH, FAILED, MAX_FILE_BYTES, MAX_ROUNDS, NO_ROOM, NOT_LINKED, TOO_LARGE, UNLINKED, is_early,
+    self, BAD_CODE, BATCH, FAILED, MAX_FILE_BYTES, MAX_ROUNDS, NO_ROOM, NOT_LINKED, ONLY_ALONE, TOO_LARGE, UNLINKED,
+    WROTE_ALONE, is_early,
 };
 use crate::actions::messaging::{self, pick, stops};
 use crate::actions::runs::on_heap;
@@ -21,7 +22,7 @@ use crate::actions::{goals, runs, uploads};
 use crate::models::{Goal, GoalStatus, MessageRequest, Nano, TelegramAccount, TelegramBot, Trigger, User};
 use crate::services::hidden::reveal;
 use crate::services::telegram::format::Rich;
-use crate::services::telegram::updates::{Attached, Message, Person, Press, Update, Voice};
+use crate::services::telegram::updates::{Attached, Message, Person, Place, Press, Update, Voice, note_name};
 use crate::services::telegram::{Api, Refusal};
 use crate::services::voice::listen::{MAX_SECONDS, Sound};
 
@@ -123,7 +124,7 @@ pub async fn receive(bot: &TelegramBot, updates: &[Value]) -> laravel::Result<bo
         }
 
         for update in updates {
-            keep(update).await?;
+            keep(bot, update).await?;
         }
 
         Ok(true)
@@ -131,7 +132,10 @@ pub async fn receive(bot: &TelegramBot, updates: &[Value]) -> laravel::Result<bo
     .await
 }
 
-async fn keep(update: &Value) -> laravel::Result<()> {
+async fn keep(bot: &TelegramBot, update: &Value) -> laravel::Result<()> {
+    let mut update = update.clone();
+    // What people say to each other in a group isn't kept. Only its number is, or Telegram would send it again...
+    let is_for_us = note_name(&mut update, bot.telegram_id, &bot.username);
     let Some(id) = update["update_id"].as_i64() else {
         return Ok(());
     };
@@ -144,10 +148,10 @@ async fn keep(update: &Value) -> laravel::Result<()> {
             id: id,
             sender_id: sender.unwrap_or_default(),
             album: update["message"]["media_group_id"].as_str(),
-            payload: update.to_string(),
+            payload: is_for_us.then(|| update.to_string()),
             received_at: laravel::now(),
-            urgent: Update::deserialize(update).is_ok_and(|update| is_urgent(&update)),
-            handled: false,
+            urgent: is_for_us && Update::deserialize(&update).is_ok_and(|update| is_urgent(&update)),
+            handled: !is_for_us,
         })
         .await?;
 
@@ -295,6 +299,13 @@ impl Row {
     }
 }
 
+/// Where to answer these.
+fn place_of(rows: &[&Row], account: &TelegramAccount) -> Place {
+    let message = rows.iter().find_map(|row| row.message());
+
+    message.map_or_else(|| Place::alone(account.telegram_id), |message| message.place())
+}
+
 /// Whether these are a message for the nano with files to fetch.
 fn brings_files(rows: &[&Row]) -> bool {
     let messages: Vec<_> = rows.iter().filter_map(|row| row.message()).collect();
@@ -332,9 +343,13 @@ async fn give_up(row: &Row, together: &[&Row]) -> laravel::Result<()> {
         return Ok(());
     }
 
+    let place = row
+        .message()
+        .map_or_else(|| Place::alone(row.sender_id), |message| message.place());
+
     db::transaction(async |_tx| {
         if mark(together).await? && accounts::by_telegram(row.sender_id).await?.is_some() {
-            replies::tell(row.sender_id, FAILED).await?;
+            replies::tell_at(place, FAILED).await?;
         }
 
         Ok(())
@@ -376,14 +391,18 @@ async fn wrote(api: &Api, rows: &[&Row], messages: &[Message], sender: &Person) 
     let is_forwarded = messages.iter().any(Message::is_forwarded);
     let command = order(messages, &words);
 
+    let is_among_others = messages.iter().any(Message::is_among_others);
+
     if let Some(Command::Start(code)) = command
         && !code.is_empty()
+        // Others can read it there...
+        && !is_among_others
     {
         return start(rows, code, sender).await;
     }
 
     let Some(mut account) = accounts::by_telegram(sender.id).await? else {
-        return turn_away(rows, sender.id).await;
+        return turn_away(rows, sender.id, messages).await;
     };
 
     if account.blocked {
@@ -393,6 +412,8 @@ async fn wrote(api: &Api, rows: &[&Row], messages: &[Message], sender: &Person) 
 
     match command {
         Some(Command::Stop) => stop(rows, &account).await,
+        Some(Command::Help) if is_among_others => refuse(rows, &account, HELP_IN_GROUP).await,
+        Some(_) if is_among_others => refuse(rows, &account, ONLY_ALONE).await,
         Some(Command::Keep(_)) => kept(rows, &account).await,
         Some(command) => {
             db::transaction(async |_tx| {
@@ -417,6 +438,11 @@ async fn wrote(api: &Api, rows: &[&Row], messages: &[Message], sender: &Person) 
             let files: Vec<_> = messages.iter().filter_map(Message::file).collect();
 
             let task = to_keep_at(messages, &words);
+
+            // It says how that goes for days, and that's nothing for a group...
+            if task.is_some() && is_among_others {
+                return refuse(rows, &account, ONLY_ALONE).await;
+            }
 
             // Each nano keeps at one thing, and that's better said before anything is fetched...
             if task.is_some()
@@ -520,12 +546,13 @@ async fn start(rows: &[&Row], code: &str, sender: &Person) -> laravel::Result<()
 }
 
 /// Tell a stranger once why nobody answers. Nothing they write goes any further.
-async fn turn_away(rows: &[&Row], chat_id: i64) -> laravel::Result<()> {
-    let is_new = incoming::is_new(APP, &chat_id.to_string()).await?;
+async fn turn_away(rows: &[&Row], stranger: i64, messages: &[Message]) -> laravel::Result<()> {
+    let place = messages.first().map_or_else(|| Place::alone(stranger), Message::place);
+    let is_new = incoming::is_new(APP, &stranger.to_string()).await?;
 
     db::transaction(async |_tx| {
         if mark(rows).await? && is_new {
-            replies::tell(chat_id, NOT_LINKED).await?;
+            replies::tell_at(place, NOT_LINKED).await?;
         }
 
         Ok(())
@@ -538,6 +565,7 @@ async fn stop(rows: &[&Row], account: &TelegramAccount) -> laravel::Result<()> {
         return ask_who(rows, account).await;
     };
 
+    let place = place_of(rows, account);
     let stopped = db::transaction(async |_tx| {
         let earlier = before(rows).await?;
         // After a switch that's still waiting, it's also for the nano that answers from then on...
@@ -553,7 +581,7 @@ async fn stop(rows: &[&Row], account: &TelegramAccount) -> laravel::Result<()> {
 
         let is_dropped = drop_messages(&earlier).await?;
         let (answer, aftermath) = stops::stop(&nano, account.into(), is_dropped).await?;
-        replies::tell(account.telegram_id, &answer).await?;
+        replies::tell_at(place, &answer).await?;
 
         Ok(Some(aftermath))
     })
@@ -631,11 +659,23 @@ async fn ask_who(rows: &[&Row], account: &TelegramAccount) -> laravel::Result<()
     db::transaction(async |_tx| {
         if mark(rows).await? {
             commands::ask_who(account).await?;
+            point_to_own_chat(rows, account).await?;
         }
 
         Ok(())
     })
     .await
+}
+
+/// Say in a group that the answer is in their private chat, or it would look as if there was none.
+async fn point_to_own_chat(rows: &[&Row], account: &TelegramAccount) -> laravel::Result<()> {
+    let place = place_of(rows, account);
+
+    if place.chat_id != account.telegram_id {
+        replies::tell_at(place, WROTE_ALONE).await?;
+    }
+
+    Ok(())
 }
 
 /// Have a voice message written down, and hand the nano what it says. If that doesn't work, they hear why
@@ -677,9 +717,9 @@ async fn listen(
             deliver(api, rows, account, words.trim(), &[], how).await
         }
         Err(Unheard::Moved(listener)) => ask_to_listen(rows, account, &listener).await,
-        Err(Unheard::NotSetUp(reason)) => refuse(rows, account, &reason).await,
+        Err(Unheard::NotSetUp(reason)) => refuse_alone(rows, account, &reason).await,
         Err(Unheard::Failed(failure)) => {
-            refuse(rows, account, &format!("{} Send it again, or write.", failure.reason)).await
+            refuse_alone(rows, account, &format!("{} Send it again, or write.", failure.reason)).await
         }
     }
 }
@@ -699,6 +739,7 @@ async fn ask_to_listen(rows: &[&Row], account: &TelegramAccount, listener: &Voic
     db::transaction(async |_tx| {
         if mark(rows).await? {
             replies::put(account.telegram_id, "sendMessage", &body, None, None).await?;
+            point_to_own_chat(rows, account).await?;
         }
 
         Ok(())
@@ -708,9 +749,24 @@ async fn ask_to_listen(rows: &[&Row], account: &TelegramAccount, listener: &Voic
 
 /// Tell them why their nano didn't get something.
 async fn refuse(rows: &[&Row], account: &TelegramAccount, why: &str) -> laravel::Result<()> {
+    let place = place_of(rows, account);
+
+    db::transaction(async |_tx| {
+        if mark(rows).await? {
+            replies::tell_at(place, why).await?;
+        }
+
+        Ok(())
+    })
+    .await
+}
+
+/// `refuse`, for a reason that says how this install is set up. That's nothing for a group.
+async fn refuse_alone(rows: &[&Row], account: &TelegramAccount, why: &str) -> laravel::Result<()> {
     db::transaction(async |_tx| {
         if mark(rows).await? {
             replies::tell(account.telegram_id, why).await?;
+            point_to_own_chat(rows, account).await?;
         }
 
         Ok(())
@@ -748,7 +804,11 @@ async fn deliver(
         return ask_who(rows, account).await;
     };
 
-    if words.trim().is_empty() && files.is_empty() {
+    let sent: Vec<_> = rows.iter().filter_map(|row| row.message()).collect();
+    let quoted = sent.iter().find_map(Message::quoted);
+
+    // Only naming the bot is enough under someone else's message...
+    if words.trim().is_empty() && files.is_empty() && quoted.is_none() {
         return refuse(rows, account, UNREADABLE).await;
     }
 
@@ -772,7 +832,11 @@ async fn deliver(
         return refuse(rows, account, NO_ROOM).await;
     }
 
+    let place = place_of(rows, account);
+    let is_among_others = sent.iter().any(Message::is_among_others);
     let work = runs::Work {
+        among_others: is_among_others,
+        quoted: quoted.as_deref(),
         forwarded: how.forwarded,
         keeps_at: how.keeps_at,
         ..runs::Work::new(account, Trigger::Message, words)
@@ -789,6 +853,7 @@ async fn deliver(
         create!(MessageRequest {
             run_id: run.id,
             telegram_account_id: Some(account.id),
+            reply_to: is_among_others.then(|| place.written()),
         })
         .await?;
 
@@ -812,12 +877,13 @@ async fn deliver(
         runs::start(&nano).await?;
 
         // Only a sign that it arrived, so it doesn't matter if it fails...
-        let _ = api
-            .call::<Value>(
-                "sendChatAction",
-                &json!({ "chat_id": account.telegram_id, "action": "typing" }),
-            )
-            .await;
+        let mut typing = json!({ "chat_id": place.chat_id, "action": "typing" });
+
+        if let Some(id) = place.topic_id {
+            typing["message_thread_id"] = id.into();
+        }
+
+        let _ = api.call::<Value>("sendChatAction", &typing).await;
     }
 
     Ok(())

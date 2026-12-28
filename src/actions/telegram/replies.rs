@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 
 use crate::actions::app_offers::Offer;
 use crate::actions::messaging::answers::{self, Made, Origin, Said};
+use crate::actions::messaging::incoming::{ASKED_ALONE, FAILED_ALONE};
 use crate::actions::messaging::{chat_address, connect_address, page_address};
 use crate::actions::pages::in_one_line;
 use crate::actions::questions::in_words;
@@ -11,6 +12,7 @@ use crate::models::{
 };
 use crate::services::hidden::reveal;
 use crate::services::telegram::format::Rich;
+use crate::services::telegram::updates::Place;
 
 /// How many messages one reply can become. The rest is in the app.
 const MAX_PARTS: usize = 10;
@@ -20,13 +22,31 @@ async fn unanswered(account: &TelegramAccount) -> laravel::Result<Vec<MessageReq
     answers::unanswered(Origin::Telegram(account.id)).await
 }
 
+/// Where to answer these messages, which are all from the same chat. Nothing private joins what's asked in a group.
+fn place_of(requests: &[MessageRequest], account: &TelegramAccount) -> Place {
+    requests
+        .iter()
+        .find_map(|request| Place::read(request.reply_to.as_deref()?))
+        .unwrap_or_else(|| Place::alone(account.telegram_id))
+}
+
+fn is_among_others(place: Place, account: &TelegramAccount) -> bool {
+    place.chat_id != account.telegram_id
+}
+
 /// Send on what a run said until now, if Telegram waits for it. Returns whether it does.
 pub async fn said_so_far(run: &Run, nano: &Nano, account: &TelegramAccount) -> laravel::Result<bool> {
     let Some(so_far) = answers::said_so_far(run, nano, unanswered(account).await?).await? else {
         return Ok(false);
     };
 
-    pass_on(run, nano, account, &so_far.said).await?;
+    let place = place_of(&so_far.requests, account);
+    pass_on(run, nano, account, place, &so_far.said).await?;
+
+    // What it asks can say anything, so that's only for them...
+    if is_among_others(place, account) {
+        tell_at(place, ASKED_ALONE).await?;
+    }
 
     Ok(true)
 }
@@ -43,20 +63,32 @@ pub async fn answer(
         return Ok(false);
     };
 
-    pass_on(run, nano, account, &answer.said).await?;
-    send_cards(account, nano, &answer.made).await?;
+    let place = place_of(&answer.requests, account);
+    pass_on(run, nano, account, place, &answer.said).await?;
+    send_cards_at(account, nano, place, &answer.made).await?;
 
     if let Some(error) = answer.error {
+        // Why is only for them...
+        if status == RunStatus::Failed && is_among_others(place, account) {
+            tell_at(place, FAILED_ALONE).await?;
+        }
+
         send(account, nano, run.chat(), &headed(account, nano, Rich::plain(&error))).await?;
     }
 
     Ok(true)
 }
 
-async fn pass_on(run: &Run, nano: &Nano, account: &TelegramAccount, said: &[Said]) -> laravel::Result<()> {
+async fn pass_on(
+    run: &Run,
+    nano: &Nano,
+    account: &TelegramAccount,
+    place: Place,
+    said: &[Said],
+) -> laravel::Result<()> {
     for part in said {
-        send(
-            account,
+        send_at(
+            place,
             nano,
             run.chat(),
             &headed(account, nano, Rich::markdown(&part.content)),
@@ -70,20 +102,29 @@ async fn pass_on(run: &Run, nano: &Nano, account: &TelegramAccount, said: &[Said
 /// Say where to find the cards a run left in the app, because Telegram can't show them. A question is written out,
 /// because an answer to that is a message like any other.
 pub async fn send_cards(account: &TelegramAccount, nano: &Nano, made: &Made) -> laravel::Result<()> {
-    send_pages(account, nano, &made.pages).await?;
-    send_offers(account, nano, &made.apps).await?;
-    send_pulls(account, nano, &made.pulls).await?;
+    send_cards_at(account, nano, Place::alone(account.telegram_id), made).await
+}
+
+async fn send_cards_at(account: &TelegramAccount, nano: &Nano, place: Place, made: &Made) -> laravel::Result<()> {
+    send_pages(account, nano, place, &made.pages).await?;
+    send_offers(account, nano, place, &made.apps).await?;
+    send_pulls(account, nano, place, &made.pulls).await?;
 
     for question in &made.questions {
         let text = headed(account, nano, Rich::plain(&in_words(question)));
-        send(account, nano, question.chat(), &text).await?;
+        send_at(place, nano, question.chat(), &text).await?;
     }
 
     Ok(())
 }
 
 /// Say where to find the pull requests that came of it.
-async fn send_pulls(account: &TelegramAccount, nano: &Nano, pulls: &[PullRequest]) -> laravel::Result<()> {
+async fn send_pulls(
+    account: &TelegramAccount,
+    nano: &Nano,
+    place: Place,
+    pulls: &[PullRequest],
+) -> laravel::Result<()> {
     if pulls.is_empty() {
         return Ok(());
     }
@@ -94,11 +135,11 @@ async fn send_pulls(account: &TelegramAccount, nano: &Nano, pulls: &[PullRequest
         .collect();
     let text = Rich::plain(&lines.join("\n\n"));
 
-    send(account, nano, ChatId::Nano(nano.id), &headed(account, nano, text)).await
+    send_at(place, nano, ChatId::Nano(nano.id), &headed(account, nano, text)).await
 }
 
 /// Say where to connect the apps it offered.
-async fn send_offers(account: &TelegramAccount, nano: &Nano, apps: &[Offer]) -> laravel::Result<()> {
+async fn send_offers(account: &TelegramAccount, nano: &Nano, place: Place, apps: &[Offer]) -> laravel::Result<()> {
     if apps.is_empty() {
         return Ok(());
     }
@@ -109,11 +150,11 @@ async fn send_offers(account: &TelegramAccount, nano: &Nano, apps: &[Offer]) -> 
         .collect();
     let text = Rich::plain(&lines.join("\n\n"));
 
-    send(account, nano, ChatId::Nano(nano.id), &headed(account, nano, text)).await
+    send_at(place, nano, ChatId::Nano(nano.id), &headed(account, nano, text)).await
 }
 
 /// Say where to read the pages it made or changed.
-async fn send_pages(account: &TelegramAccount, nano: &Nano, pages: &[Page]) -> laravel::Result<()> {
+async fn send_pages(account: &TelegramAccount, nano: &Nano, place: Place, pages: &[Page]) -> laravel::Result<()> {
     if pages.is_empty() {
         return Ok(());
     }
@@ -129,7 +170,7 @@ async fn send_pages(account: &TelegramAccount, nano: &Nano, pages: &[Page]) -> l
         text.push("”");
     }
 
-    send(account, nano, ChatId::Nano(nano.id), &headed(account, nano, text)).await
+    send_at(place, nano, ChatId::Nano(nano.id), &headed(account, nano, text)).await
 }
 
 /// Say who's talking, if that isn't who they picked.
@@ -148,6 +189,10 @@ fn headed(account: &TelegramAccount, nano: &Nano, text: Rich) -> Rich {
 
 /// Send something a nano has to say in one of its chats, in as many messages as it takes.
 pub async fn send(account: &TelegramAccount, nano: &Nano, chat: ChatId, text: &Rich) -> laravel::Result<()> {
+    send_at(Place::alone(account.telegram_id), nano, chat, text).await
+}
+
+async fn send_at(place: Place, nano: &Nano, chat: ChatId, text: &Rich) -> laravel::Result<()> {
     let mut parts = text.split();
 
     if parts.len() > MAX_PARTS {
@@ -157,9 +202,9 @@ pub async fn send(account: &TelegramAccount, nano: &Nano, chat: ChatId, text: &R
 
     for part in parts {
         put(
-            account.telegram_id,
+            place.chat_id,
             "sendMessage",
-            &message(account.telegram_id, &part),
+            &message_at(place, &part),
             Some(nano.id),
             None,
         )
@@ -171,10 +216,15 @@ pub async fn send(account: &TelegramAccount, nano: &Nano, chat: ChatId, text: &R
 
 /// Say something that isn't from a nano.
 pub async fn tell(chat_id: i64, text: &str) -> laravel::Result<()> {
+    tell_at(Place::alone(chat_id), text).await
+}
+
+/// `tell`, where someone wrote.
+pub async fn tell_at(place: Place, text: &str) -> laravel::Result<()> {
     put(
-        chat_id,
+        place.chat_id,
         "sendMessage",
-        &message(chat_id, &Rich::plain(text)),
+        &message_at(place, &Rich::plain(text)),
         None,
         None,
     )
@@ -189,6 +239,21 @@ pub fn message(chat_id: i64, text: &Rich) -> Value {
         // Telegram would open whatever a nano links to...
         "link_preview_options": { "is_disabled": true },
     })
+}
+
+fn message_at(place: Place, text: &Rich) -> Value {
+    let mut body = message(place.chat_id, text);
+
+    if let Some(id) = place.message_id {
+        // They may have deleted theirs by now...
+        body["reply_parameters"] = json!({ "message_id": id, "allow_sending_without_reply": true });
+    }
+
+    if let Some(id) = place.topic_id {
+        body["message_thread_id"] = id.into();
+    }
+
+    body
 }
 
 /// Queue something for Telegram. It goes out once the transaction it's in is done.
