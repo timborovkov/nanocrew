@@ -5,6 +5,7 @@ import {
     afterMentions,
     choicesFor,
     fillMention,
+    isPlainTyping,
     keepMentions,
     typedMention,
 } from '@/lib/mentions';
@@ -126,4 +127,17 @@ test('what comes after the names at the start can pick a skill', () => {
     for (const text of ['/report @Pip', ' /report', '@Rex /report', '@Pipa /report']) {
         expect(rest(text)).toBe(text);
     }
+});
+
+test('only words that become other words are plain typing', () => {
+    expect(isPlainTyping('He', 'Hel')).toBe(true);
+    expect(isPlainTyping('Look in src', 'Look in src/')).toBe(true);
+
+    // The buttons and the lists depend on these...
+    expect(isPlainTyping('', 'H')).toBe(false);
+    expect(isPlainTyping('H', ' ')).toBe(false);
+    expect(isPlainTyping('/st', '/sto')).toBe(false);
+    expect(isPlainTyping('stop', '/stop')).toBe(false);
+    expect(isPlainTyping('Ask ', 'Ask @')).toBe(false);
+    expect(isPlainTyping('Ask @P', 'Ask P')).toBe(false);
 });

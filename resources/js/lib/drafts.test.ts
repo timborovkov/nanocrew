@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 
 import {
     changeDraft,
+    changeQuietly,
     finishSending,
     forgetDrafts,
     FILES_GONE,
@@ -11,6 +12,8 @@ import {
     readDraft,
     returnSending,
     startSending,
+    subscribe,
+    tellTyped,
 } from '@/lib/drafts';
 import { pick } from '@/lib/files';
 
@@ -227,4 +230,28 @@ describe('a reload of the page', () => {
 
         expect(readDraft('/nanos/8').text).toBe('');
     });
+});
+
+test('a typed letter is in the draft at once, and the page hears of it when they pause', async () => {
+    let heard = 0;
+    const stop = subscribe(() => {
+        heard += 1;
+    });
+
+    changeDraft('/nanos/30', () => ({ text: 'He' }));
+    changeQuietly('/nanos/30', () => ({ text: 'Hel' }));
+    changeQuietly('/nanos/30', () => ({ text: 'Hell' }));
+
+    expect(readDraft('/nanos/30').text).toBe('Hell');
+    expect(heard).toBe(1);
+
+    await Bun.sleep(400);
+    expect(heard).toBe(2);
+
+    // The page goes away before they pause...
+    changeQuietly('/nanos/30', () => ({ text: 'Hello' }));
+    tellTyped();
+    expect(heard).toBe(3);
+
+    stop();
 });

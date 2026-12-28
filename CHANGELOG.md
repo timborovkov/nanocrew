@@ -17,6 +17,7 @@ Fixed:
 - Typing in a long chat no longer freezes and then shows several letters at once. While nanos worked, your browser saved the whole chat again after each of their steps, and your letters had to wait for that. Now it saves it once, when you leave the page.
 - Typing next to a nano's live screen no longer gets slow when something moves there, such as an ad or a video. Your letters come first, and the picture catches up when you pause.
 - The same goes for HTML that's open beside a chat. In some browsers, such as Safari and Firefox, an animation in it that takes a lot of work held up every letter. Now it holds still while you type, and leaves room for the rest of the page.
+- Typing no longer falls behind when your browser has extensions such as an ad blocker. They look through the page after every change in it, and each letter made four. Now a letter only changes the box you type in.
 - A chat opens again after a model garbled a step, such as making an artifact. Before, that could keep the page from loading, and the nano from answering there.
 
 Security:
