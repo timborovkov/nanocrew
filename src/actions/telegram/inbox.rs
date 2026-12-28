@@ -13,7 +13,7 @@ use super::{bots, replies};
 use crate::actions::messaging::codes::Linked;
 use crate::actions::messaging::incoming::{
     self, BAD_CODE, BATCH, FAILED, MAX_FILE_BYTES, MAX_ROUNDS, NO_ROOM, NOT_LINKED, ONLY_ALONE, TOO_LARGE, UNLINKED,
-    is_early,
+    WROTE_ALONE, is_early,
 };
 use crate::actions::messaging::{self, pick, stops};
 use crate::actions::runs::on_heap;
@@ -659,11 +659,23 @@ async fn ask_who(rows: &[&Row], account: &TelegramAccount) -> laravel::Result<()
     db::transaction(async |_tx| {
         if mark(rows).await? {
             commands::ask_who(account).await?;
+            point_to_own_chat(rows, account).await?;
         }
 
         Ok(())
     })
     .await
+}
+
+/// Say in a group that the answer is in their private chat, or it would look as if there was none.
+async fn point_to_own_chat(rows: &[&Row], account: &TelegramAccount) -> laravel::Result<()> {
+    let place = place_of(rows, account);
+
+    if place.chat_id != account.telegram_id {
+        replies::tell_at(place, WROTE_ALONE).await?;
+    }
+
+    Ok(())
 }
 
 /// Have a voice message written down, and hand the nano what it says. If that doesn't work, they hear why
@@ -705,9 +717,9 @@ async fn listen(
             deliver(api, rows, account, words.trim(), &[], how).await
         }
         Err(Unheard::Moved(listener)) => ask_to_listen(rows, account, &listener).await,
-        Err(Unheard::NotSetUp(reason)) => refuse(rows, account, &reason).await,
+        Err(Unheard::NotSetUp(reason)) => refuse_alone(rows, account, &reason).await,
         Err(Unheard::Failed(failure)) => {
-            refuse(rows, account, &format!("{} Send it again, or write.", failure.reason)).await
+            refuse_alone(rows, account, &format!("{} Send it again, or write.", failure.reason)).await
         }
     }
 }
@@ -727,6 +739,7 @@ async fn ask_to_listen(rows: &[&Row], account: &TelegramAccount, listener: &Voic
     db::transaction(async |_tx| {
         if mark(rows).await? {
             replies::put(account.telegram_id, "sendMessage", &body, None, None).await?;
+            point_to_own_chat(rows, account).await?;
         }
 
         Ok(())
@@ -741,6 +754,19 @@ async fn refuse(rows: &[&Row], account: &TelegramAccount, why: &str) -> laravel:
     db::transaction(async |_tx| {
         if mark(rows).await? {
             replies::tell_at(place, why).await?;
+        }
+
+        Ok(())
+    })
+    .await
+}
+
+/// `refuse`, for a reason that says how this install is set up. That's nothing for a group.
+async fn refuse_alone(rows: &[&Row], account: &TelegramAccount, why: &str) -> laravel::Result<()> {
+    db::transaction(async |_tx| {
+        if mark(rows).await? {
+            replies::tell(account.telegram_id, why).await?;
+            point_to_own_chat(rows, account).await?;
         }
 
         Ok(())
@@ -778,7 +804,11 @@ async fn deliver(
         return ask_who(rows, account).await;
     };
 
-    if words.trim().is_empty() && files.is_empty() {
+    let sent: Vec<_> = rows.iter().filter_map(|row| row.message()).collect();
+    let quoted = sent.iter().find_map(Message::quoted);
+
+    // Only naming the bot is enough under someone else's message...
+    if words.trim().is_empty() && files.is_empty() && quoted.is_none() {
         return refuse(rows, account, UNREADABLE).await;
     }
 
@@ -803,9 +833,7 @@ async fn deliver(
     }
 
     let place = place_of(rows, account);
-    let sent: Vec<_> = rows.iter().filter_map(|row| row.message()).collect();
     let is_among_others = sent.iter().any(Message::is_among_others);
-    let quoted = sent.iter().find_map(Message::quoted);
     let work = runs::Work {
         among_others: is_among_others,
         quoted: quoted.as_deref(),

@@ -928,3 +928,36 @@ async fn a_nano_answers_in_the_thread_of_a_channel(app: Application) -> laravel:
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_channel_that_takes_no_answer_holds_up_nobody_else(app: Application) -> laravel::Result<()> {
+    let slack = Slack::start();
+    let _model = NanoAgent::fake().prevent_stray_prompts();
+    let (_, nano) = install(true).await?;
+    link(&nano).await?;
+
+    for chat in ["C1/1.000001", "DUADA"] {
+        create!(ChatOutgoing {
+            kind: ChatKind::Slack,
+            chat: chat,
+            text: "Hi",
+        })
+        .await?;
+    }
+
+    slack.answer(
+        "chat.postMessage",
+        200,
+        json!({ "ok": false, "error": "no_permission" }),
+    );
+    app.tick("send-chat-apps").await?;
+
+    let left = ChatOutgoing::query().get().await?;
+    assert_eq!(
+        left.iter().map(|one| one.chat.as_str()).collect::<Vec<_>>(),
+        ["C1/1.000001"]
+    );
+    assert_eq!(slack.calls("chat.postMessage").len(), 2);
+
+    Ok(())
+}

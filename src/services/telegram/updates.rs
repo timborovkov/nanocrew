@@ -196,13 +196,13 @@ impl Message {
             (None, Some(caption)) => (caption.as_str(), &self.caption_entities),
             (None, None) => return answers,
         };
-        let mut commands = entities
+        let command = entities
             .iter()
-            .filter(|entity| entity.kind == "bot_command")
-            .filter_map(|entity| entity.words(text)?.split_once('@').map(|(_, name)| name.to_owned()));
+            .find(|entity| entity.kind == "bot_command" && entity.offset == 0)
+            .and_then(|entity| entity.words(text)?.split_once('@').map(|(_, name)| name.to_owned()));
 
         // A command for another bot is none for this one, whatever it answers...
-        if let Some(meant) = commands.next() {
+        if let Some(meant) = command {
             return meant.eq_ignore_ascii_case(name);
         }
 
@@ -293,13 +293,14 @@ pub fn note_name(update: &mut Value, bot: i64, name: &str) -> bool {
     };
     sent.remove("called");
 
-    let Ok(message) = Message::deserialize(&Value::Object(sent.clone())) else {
-        return true;
-    };
-
-    if message.chat.kind == "private" {
+    if sent.get("chat").is_some_and(|chat| chat["type"] == "private") {
         return true;
     }
+
+    // One from a group that can't be read may be anyone's...
+    let Ok(message) = Message::deserialize(&Value::Object(sent.clone())) else {
+        return false;
+    };
 
     let is_for_us = message.is_in_group() && message.is_for(bot, name);
 
@@ -434,7 +435,14 @@ mod tests {
         assert!(command("/help@other_bot").is_none());
         assert!(command("/help").is_some(), "it answers the bot");
 
+        let about_another = json!({ "text": "@crew_bot see /help@other_bot", "entities": [
+            { "type": "mention", "offset": 0, "length": 9 }, { "type": "bot_command", "offset": 14, "length": 15 },
+        ] });
+        assert!(in_group(about_another).is_some());
+
         for other in [
+            // Nobody knows what this would be...
+            json!({ "text": "@crew_bot hi", "entities": "none" }),
             json!({ "text": "Hi all" }),
             json!({ "text": "Hi all", "called": "crew_bot" }),
             json!({ "text": "@other_bot hi", "entities": [{ "type": "mention", "offset": 0, "length": 10 }] }),

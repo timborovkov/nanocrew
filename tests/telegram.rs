@@ -3443,3 +3443,92 @@ async fn a_message_someone_else_wrote_in_a_group_is_no_instruction(app: Applicat
 
     Ok(())
 }
+
+#[laravel::test]
+async fn what_a_nano_goes_on_with_for_a_group_knows_that_others_read_it(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let start = Reply::call("start_subagent", json!({ "name": "one", "task": "Look" }));
+    let model = NanoAgent::fake()
+        .script([start, Reply::text("On it.")])
+        .reply("It's in May.")
+        .reply("The party is in May.")
+        .prevent_stray_prompts();
+    let (_, nano) = install(true).await?;
+    link(&nano, ADA).await?;
+
+    let asked = telegram.in_group(ADA, "@crew_bot when is the party?", json!({}));
+    hear(&app, &nano, asked).await?;
+    send_all(&app).await?;
+
+    assert_eq!(
+        telegram.sent(),
+        [(GROUP, "On it.".to_owned()), (GROUP, "The party is in May.".to_owned())]
+    );
+    let runs = runs_of(&nano).await?;
+    assert_eq!(
+        runs.iter()
+            .map(|run| (run.trigger, run.among_others))
+            .collect::<Vec<_>>(),
+        [
+            (Trigger::Message, true),
+            (Trigger::Subagent, false),
+            (Trigger::Report, true)
+        ]
+    );
+    model.assert_prompted(|prompt| prompt.text.contains("This began in a group chat"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_group_never_brings_up_what_was_not_read_yet(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let _model = NanoAgent::fake()
+        .reply("Hi all.")
+        .reply("Got it.")
+        .prevent_stray_prompts();
+    let (user, nano) = install(true).await?;
+    link(&nano, ADA).await?;
+    // It ended before the nano got to it...
+    let work = runs::Work::new(&user, Trigger::Message, "My salary is 100");
+    let mut unread = runs::save(&nano, &work, &[]).await?;
+    update!(unread {
+        status: RunStatus::Failed
+    })
+    .await?;
+
+    hear(&app, &nano, telegram.in_group(ADA, "@crew_bot say hi", json!({}))).await?;
+    assert!(!runs_of(&nano).await?[0].prompt_saved, "it still waits");
+
+    hear(&app, &nano, telegram.text(ADA, "Did you get that?")).await?;
+    assert!(runs_of(&nano).await?[0].prompt_saved, "now it's read");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn naming_the_bot_is_enough_under_a_message(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let _model = NanoAgent::fake().reply("It's a joke.").prevent_stray_prompts();
+    let (_, nano) = install(true).await?;
+    let mut account = link(&nano, ADA).await?;
+    let reply = json!({ "reply_to_message": {
+        "message_id": 70, "from": { "id": STRANGER, "is_bot": false, "first_name": "Eve" },
+        "chat": { "id": GROUP, "type": "supergroup" }, "text": "A man walks into a bar",
+    } });
+
+    hear(&app, &nano, telegram.in_group(ADA, "@crew_bot", reply)).await?;
+    assert_eq!(telegram.sent().pop(), Some((GROUP, "It's a joke.".to_owned())));
+
+    // Without a nano, the group isn't left without a word...
+    update!(account { nano_id: None::<u64> }).await?;
+    hear(&app, &nano, telegram.in_group(ADA, "@crew_bot hi", json!({}))).await?;
+    let sent = telegram.sent();
+    let [.., (own, _), (group, text)] = &sent[..] else {
+        panic!("{sent:?}");
+    };
+    assert_eq!((*own, *group), (ADA, GROUP));
+    assert!(text.contains("our own chat"), "{text}");
+
+    Ok(())
+}

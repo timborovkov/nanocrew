@@ -26,6 +26,7 @@ pub const BAD_CODE: &str = "That code doesn’t work. Get a new one in Nanocrew,
 pub const UNLINKED: &str = "Unlinked. Your nanos don’t get what you write here any more.";
 pub const ONLY_ALONE: &str = "Do that in our own chat, where nobody else reads along.";
 pub const ASKED_ALONE: &str = "I need your OK before I can go on. I asked you in our own chat.";
+pub const WROTE_ALONE: &str = "I wrote to you about this in our own chat.";
 pub const FAILED_ALONE: &str = "I couldn’t finish this. Our own chat says why.";
 pub const FAILED: &str = "Something went wrong with your last message, so your nano didn’t get it. Send it again.";
 pub const TOO_LARGE: &str = "I can only take files up to 10 MB, so your nano didn’t get this message.";

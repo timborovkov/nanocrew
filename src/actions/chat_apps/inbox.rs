@@ -9,7 +9,7 @@ use crate::actions::approvals::Sight;
 use crate::actions::messaging::codes::{CODE_CHARS, Linked};
 use crate::actions::messaging::incoming::{
     self, BAD_CODE, BATCH, FAILED, MAX_FILE_BYTES, MAX_ROUNDS, NO_ROOM, NOT_LINKED, ONLY_ALONE, TOO_LARGE, UNLINKED,
-    is_early,
+    WROTE_ALONE, is_early,
 };
 use crate::actions::messaging::written::escaped;
 use crate::actions::messaging::{self, pick, stops};
@@ -548,7 +548,19 @@ async fn switch(desk: &Desk<'_>, row: &Row, account: ChatAccount, nano: &Nano) -
 async fn ask_who(desk: &Desk<'_>, row: &Row, account: &ChatAccount) -> laravel::Result<()> {
     let text = format!("Your nano is archived or deleted. {}", names(account).await?);
 
-    only_tell(desk, row, &account.chat, &text).await
+    db::transaction(async |_tx| {
+        if mark(row).await? {
+            tell(desk, &account.chat, &text).await?;
+
+            // Or it would look there as if there was no answer...
+            if let Some(message) = row.message().filter(|message| message.among_others) {
+                tell(desk, &message.chat, WROTE_ALONE).await?;
+            }
+        }
+
+        Ok(())
+    })
+    .await
 }
 
 async fn stop(desk: &Desk<'_>, row: &Row, account: &ChatAccount, place: &str) -> laravel::Result<()> {

@@ -426,9 +426,20 @@ pub async fn add(
         place.chain
     };
 
+    // Whatever it goes on with in its own chat is answered in the group it began in...
+    let is_own = place.group_id.is_none() && place.subagent_id.is_none() && place.exchange_id.is_none();
+    let among_others = is_own
+        && Run::query()
+            .filter(Run::nano_id.eq(nano.id))
+            .filter(Run::chain.eq(chain.as_str()))
+            .filter(Run::among_others.eq(true))
+            .exists()
+            .await?;
+
     create!(Run {
         nano: nano,
         user_id: person.id(),
+        among_others: among_others,
         trigger: trigger,
         status: RunStatus::Queued,
         prompt: prompt,
@@ -1420,8 +1431,8 @@ async fn deliver(
     progress: &Progress,
     with_images: bool,
 ) -> laravel::Result<PendingPrompt<NanoAgent>> {
-    // The owner is back, so the nano can read what it missed...
-    if is_message(run) {
+    // The owner is back, so the nano can read what it missed. In a group it could answer that in front of others...
+    if is_message(run) && !run.among_others {
         for held in held_for(nano, run).await? {
             deliveries::catch_up(nano, &held).await?;
         }
