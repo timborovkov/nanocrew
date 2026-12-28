@@ -17,7 +17,8 @@ pub struct McpServer {
     pub kind: ServerKind,
     /// Where it is, and the only place its secret is sent.
     pub address: String,
-    /// Where an API is described, if that wasn't pasted.
+    /// Where an API is described, if that wasn't pasted. For one that comes with Nanocrew, `apps::key_api_at`
+    /// knows it.
     pub description_address: Option<String>,
     pub sign_in: SignIn,
     /// Which header carries the secret, for [`SignIn::Header`].

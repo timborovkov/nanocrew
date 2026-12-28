@@ -1,0 +1,218 @@
+# What nanos can do at HubSpot with a service key, because its MCP server doesn't take one. Paths and
+# inputs are from HubSpot's own descriptions, at https://api.hubspot.com/public/api/spec/v1/specs.
+openapi: 3.0.3
+info: { title: HubSpot, version: 2026-09 }
+servers: [{ url: https://api.hubapi.com }]
+security: [{ key: [] }]
+paths:
+    /crm/objects/2026-09/{objectType}/search:
+        parameters: [{ $ref: '#/components/parameters/objectType' }]
+        post:
+            operationId: search_records
+            summary: Find contacts, companies, deals, tickets and other records. It changes nothing.
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            properties:
+                                query:
+                                    type: string
+                                    description: Words to look for in the usual properties, such as a name, an email or a domain.
+                                filterGroups:
+                                    type: array
+                                    description: A record is found if it matches all filters of any one group.
+                                    items:
+                                        type: object
+                                        required: [filters]
+                                        properties:
+                                            filters:
+                                                {
+                                                    type: array,
+                                                    items: { $ref: '#/components/schemas/Filter' },
+                                                }
+                                sorts:
+                                    type: array
+                                    description: For example `createdate DESC`.
+                                    items: { type: string }
+                                properties:
+                                    type: array
+                                    description: Which properties to return. Otherwise only a few come back.
+                                    items: { type: string }
+                                limit: { type: integer, description: 200 at most. }
+                                after:
+                                    {
+                                        type: string,
+                                        description: 'Where the next page starts, from `paging.next.after`.',
+                                    }
+    /crm/objects/2026-09/{objectType}:
+        parameters: [{ $ref: '#/components/parameters/objectType' }]
+        get:
+            operationId: list_records
+            summary: List records of one type.
+            parameters:
+                - { $ref: '#/components/parameters/properties' }
+                - { $ref: '#/components/parameters/associations' }
+                - { $ref: '#/components/parameters/limit' }
+                - { $ref: '#/components/parameters/after' }
+        post:
+            operationId: create_record
+            summary: Add a record. Look up its properties first if you aren't sure what they're called.
+            description: >-
+                A note takes `hs_note_body` and a task `hs_task_subject`, and both need `hs_timestamp`, such as
+                `2026-12-28T09:00:00Z`. Use `link_records` afterwards to put one on a contact, company or deal.
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [properties, associations]
+                            properties:
+                                properties: { $ref: '#/components/schemas/Properties' }
+                                associations:
+                                    type: array
+                                    description: Leave this empty and use `link_records` instead.
+                                    maxItems: 0
+                                    items: { type: object }
+    /crm/objects/2026-09/{objectType}/{objectId}:
+        parameters:
+            - { $ref: '#/components/parameters/objectType' }
+            - { $ref: '#/components/parameters/objectId' }
+        get:
+            operationId: get_record
+            summary: Look up one record.
+            parameters:
+                - { $ref: '#/components/parameters/properties' }
+                - { $ref: '#/components/parameters/associations' }
+        patch:
+            operationId: update_record
+            summary: Change properties of a record. The ones you leave out stay as they are.
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [properties]
+                            properties:
+                                properties: { $ref: '#/components/schemas/Properties' }
+    /crm/objects/2026-09/{objectType}/{objectId}/associations/{toObjectType}:
+        parameters:
+            - { $ref: '#/components/parameters/objectType' }
+            - { $ref: '#/components/parameters/objectId' }
+            - { $ref: '#/components/parameters/toObjectType' }
+        get:
+            operationId: list_linked_records
+            summary: See which records of another type a record is linked to, such as the notes of a contact.
+            parameters:
+                - { $ref: '#/components/parameters/limit' }
+                - { $ref: '#/components/parameters/after' }
+    /crm/objects/2026-09/{fromObjectType}/{fromObjectId}/associations/default/{toObjectType}/{toObjectId}:
+        put:
+            operationId: link_records
+            summary: Link two records, such as a note to a contact or a contact to a company.
+            parameters:
+                - {
+                      name: fromObjectType,
+                      in: path,
+                      required: true,
+                      description: Such as `notes`.,
+                      schema: { type: string },
+                  }
+                - { name: fromObjectId, in: path, required: true, schema: { type: string } }
+                - { $ref: '#/components/parameters/toObjectType' }
+                - { name: toObjectId, in: path, required: true, schema: { type: string } }
+    /crm/properties/2026-09/{objectType}:
+        parameters: [{ $ref: '#/components/parameters/objectType' }]
+        get:
+            operationId: list_properties
+            summary: See which properties a type of record has, what they're called and which values they take.
+    /crm/pipelines/2026-09/{objectType}:
+        get:
+            operationId: list_pipelines
+            summary: See the pipelines of deals or tickets, with the ID of each stage.
+            parameters:
+                - name: objectType
+                  in: path
+                  required: true
+                  description: '`deals` or `tickets`.'
+                  schema: { type: string }
+    /crm/owners/2026-09:
+        get:
+            operationId: list_owners
+            summary: See who in the account can own records, with the IDs that `hubspot_owner_id` takes.
+            parameters:
+                - {
+                      name: email,
+                      in: query,
+                      description: Only the one with this email.,
+                      schema: { type: string },
+                  }
+                - { $ref: '#/components/parameters/limit' }
+                - { $ref: '#/components/parameters/after' }
+components:
+    securitySchemes:
+        key: { type: http, scheme: bearer }
+    parameters:
+        objectType:
+            name: objectType
+            in: path
+            required: true
+            description: '`contacts`, `companies`, `deals`, `tickets`, `notes`, `tasks` or another type.'
+            schema: { type: string }
+        toObjectType:
+            name: toObjectType
+            in: path
+            required: true
+            description: The type of the other record, such as `contacts`.
+            schema: { type: string }
+        objectId: { name: objectId, in: path, required: true, schema: { type: string } }
+        properties:
+            name: properties
+            in: query
+            description: Which properties to return. Otherwise only a few come back.
+            schema: { type: array, items: { type: string } }
+        associations:
+            name: associations
+            in: query
+            description: Types of records whose links to return too, such as `companies`.
+            schema: { type: array, items: { type: string } }
+        limit: { name: limit, in: query, description: 100 at most., schema: { type: integer } }
+        after:
+            name: after
+            in: query
+            description: Where the next page starts, from `paging.next.after`.
+            schema: { type: string }
+    schemas:
+        Properties:
+            type: object
+            description: The internal names of properties, with a text as the value of each.
+            additionalProperties: { type: string }
+        Filter:
+            type: object
+            required: [propertyName, operator]
+            properties:
+                propertyName: { type: string }
+                operator:
+                    type: string
+                    enum:
+                        [
+                            EQ,
+                            NEQ,
+                            LT,
+                            LTE,
+                            GT,
+                            GTE,
+                            BETWEEN,
+                            IN,
+                            NOT_IN,
+                            HAS_PROPERTY,
+                            NOT_HAS_PROPERTY,
+                            CONTAINS_TOKEN,
+                            NOT_CONTAINS_TOKEN,
+                        ]
+                value: { type: string }
+                highValue: { type: string, description: The upper end for BETWEEN. }
+                values: { type: array, description: For IN and NOT_IN., items: { type: string } }

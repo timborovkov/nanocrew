@@ -9,6 +9,8 @@ use app::models::{
     FieldKind, McpServer, McpTool, Nano, Review, Run, RunStatus, SearchService, SearchSetting, ServerKind, Space,
     SpaceMember, ToolRule, Trigger, User,
 };
+use app::services::apps::KeyApi;
+use app::services::mcp::Failure;
 use app::testing::{join, owner, settle, space_of};
 use futures_util::future::join_all;
 use laravel::ai::{Agent, Reply};
@@ -551,6 +553,75 @@ async fn a_turned_down_key_can_be_replaced(app: Application) -> laravel::Result<
         .assert_redirect();
     let api = McpServer::find_or_fail(api.id).await?;
     assert!(!api.needs_sign_in && api.problem.is_none());
+
+    Ok(())
+}
+
+/// An app whose key goes to its own API instead of its MCP server.
+fn by_key(server: &FakeServer) -> KeyApi {
+    let mut description = pets();
+    description["paths"]["/me"] = json!({ "get": { "operationId": "whoami" } });
+
+    KeyApi {
+        address: format!("{}/v1", server.origin).leak(),
+        description: description.to_string().leak(),
+        check: "whoami",
+    }
+}
+
+#[laravel::test(app = at_home)]
+async fn a_key_for_an_app_is_tried_at_its_api_first(_app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = pet_shop().await;
+    let api = by_key(&server);
+    server.change().instead.push((
+        "/v1/me".to_owned(),
+        "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n".to_owned(),
+    ));
+
+    let refused = apis::open_with_key(user.id, &api, KEY).await?;
+    assert_eq!(refused.err(), Some(Failure::NeedsSignIn));
+    assert!(server.requests("/v1/me")[0].head.contains(&format!("Bearer {KEY}")));
+
+    // One that may not see this can still be good for the rest...
+    for answer in [
+        "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n".to_owned(),
+        json_answer(&json!({})),
+    ] {
+        server.change().instead.last_mut().expect("an answer").1 = answer;
+        let (address, session) = apis::open_with_key(user.id, &api, KEY).await?.expect("a session");
+
+        assert_eq!(address.url, api.address);
+        assert_eq!(session.tools.len(), 3);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_tools_for_a_key_come_along_with_an_update(_app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = McpServer::factory()
+        .state(move |made, _| {
+            made.user_id(user.id)
+                .kind(ServerKind::Api)
+                .address("https://api.hubapi.com")
+                .description_address(Some("nanocrew:hubspot".to_owned()))
+        })
+        .create()
+        .await?;
+
+    // Nothing is asked of HubSpot for this...
+    connections::check(&server)
+        .await?
+        .map(|_| ())
+        .map_err(|_| laravel::abort(500))?;
+    let tools = connections::tools_of(&server).await?;
+    assert!(tools.iter().any(|tool| tool.name == "search_records"));
+    assert!(tools.iter().all(|tool| tool.review() == Review::New));
+
+    let label = connections::labels(&server).await?.remove(0);
+    assert_eq!(label.app.as_deref(), Some("hubspot"));
 
     Ok(())
 }

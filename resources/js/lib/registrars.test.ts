@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 
-import { redirectProblem, slackAppPage, stopsText } from '@/lib/registrars';
+import { redirectProblem, setUpOf, slackAppPage, stopsText } from '@/lib/registrars';
+import type { App } from '@/lib/connections';
 import type { Registrar } from '@/lib/registrars';
 
 const registrar = (id: string): Registrar => ({ id, name: id, scopes: ['a', 'b'], ready: false });
@@ -44,4 +45,23 @@ test('stopsText says who loses what', () => {
     expect(stopsText({ ...app, shared: true, connections: 3, people: 2 })).toBe(
         '3 connections of 2 people stop working until someone signs in again.',
     );
+});
+
+test('slackAppPage leaves out where to send people for an app that only makes a token', () => {
+    const page = new URL(slackAppPage(registrar('slack')));
+    expect(JSON.parse(page.searchParams.get('manifest_json') ?? '')).toMatchObject({
+        oauth_config: { scopes: { user: ['a', 'b'] } },
+    });
+    expect(page.search).not.toContain('redirect_urls');
+});
+
+test('setUpOf only asks for a registered app where a token is no way in', () => {
+    const app = { sign_in: 'oauth', registrar: 'slack', token_page: null } as App;
+    const withToken = { ...app, token_page: 'https://slack.test' };
+    const ready = [{ ...registrar('slack'), ready: true }];
+    const missing = [{ ...registrar('slack'), ready: false }];
+
+    expect(setUpOf(app, missing)).toBe('One-time set-up');
+    expect(setUpOf(withToken, missing)).toBe('Needs a token');
+    expect(setUpOf(withToken, ready)).toBeNull();
 });

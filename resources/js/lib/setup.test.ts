@@ -42,6 +42,8 @@ function app(id: string, more: Partial<App> = {}): App {
         read_only: null,
         sign_in: 'oauth',
         token_page: null,
+        key_about: null,
+        key_api: null,
         registrar: null,
         also: [],
         ...more,

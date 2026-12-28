@@ -16,8 +16,9 @@ use crate::models::{McpServer, SignIn};
 use crate::services::addresses::Address;
 use crate::services::api::description::{self, Description};
 use crate::services::api::{self, Api};
+use crate::services::apps::{self, KeyApi};
 use crate::services::mcp::schemas::Offered;
-use crate::services::mcp::{Failure, Session};
+use crate::services::mcp::{Credential, Failure, Session};
 
 const HAS_KEY: &str = "There seems to be a key in that address, and Nanocrew would save it where it can be read. \
      Paste the description instead.";
@@ -157,6 +158,31 @@ async fn read_in(turn: &Turn, source: &Source) -> laravel::Result<Result<Descrip
     Ok(read.map_err(Failure::Description))
 }
 
+/// Open one of the APIs whose description comes with Nanocrew, unless it turns this key down.
+pub async fn open_with_key(
+    user_id: u64,
+    api: &KeyApi,
+    key: &str,
+) -> laravel::Result<Result<(Address, Session), Failure>> {
+    let address = match connections::read_address(user_id, api.address).await? {
+        Ok(address) => address,
+        Err(reason) => return Ok(Err(Failure::Address(reason))),
+    };
+    let description = match read(user_id, &Source::Text(api.description.to_owned())).await? {
+        Ok(description) => description,
+        Err(failure) => return Ok(Err(failure)),
+    };
+    let opened = match Api::new(address.clone(), Credential::Bearer(key.to_owned())) {
+        Ok(opened) => Session::of_api(opened, description.tools),
+        Err(failure) => return Ok(Err(failure)),
+    };
+
+    Ok(opened
+        .with_key_checked(api.check)
+        .await
+        .map(|session| (address, session)))
+}
+
 impl Preview {
     pub fn of(description: &Description, source: &Source) -> Self {
         let address = description.address.as_deref().and_then(|address| match source {
@@ -227,8 +253,13 @@ pub async fn check_if_old(server: &McpServer) -> laravel::Result<()> {
 
 /// The turn lasts until everything is remembered, or an older description could replace a newer one.
 async fn check_in(turn: &Turn, server: &McpServer, place: &str) -> laravel::Result<Result<Session, Failure>> {
-    let read = match read_place(server.user_id, place).await? {
-        Ok(place) => read_in(turn, &Source::At(place)).await?,
+    // One that comes with Nanocrew may have changed with an update...
+    let source = match apps::key_api_at(place) {
+        Some(api) => Ok(Source::Text(api.description.to_owned())),
+        None => read_place(server.user_id, place).await?.map(Source::At),
+    };
+    let read = match source {
+        Ok(source) => read_in(turn, &source).await?,
         Err(reason) => Err(Failure::Address(reason)),
     };
     let opened = match read {

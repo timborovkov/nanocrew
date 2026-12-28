@@ -7,6 +7,7 @@ import {
     firstName,
     isConnected,
     pickedNanos,
+    placeOf,
     presetOfListed,
 } from '@/lib/connections';
 import type { App } from '@/lib/connections';
@@ -41,6 +42,8 @@ const app = (id: string, category: string, also: string[] = []): App => ({
     read_only: `https://${id}.test/readonly`,
     sign_in: 'oauth',
     token_page: null,
+    key_about: null,
+    key_api: null,
     registrar: null,
     also,
 });
@@ -96,6 +99,15 @@ test('isConnected knows an app by either of its addresses', () => {
 
     expect(isConnected(tasks, [{ address: 'https://tasks.test/readonly' }])).toBe(true);
     expect(isConnected(tasks, [{ address: 'https://tasks.test/other' }])).toBe(false);
+});
+
+test('an app with an API for its key is known there too, and the key goes there', () => {
+    const crm = { ...app('crm', 'Work'), key_api: { address: 'https://api.crm.test' } };
+
+    expect(isConnected(crm, [{ address: 'https://api.crm.test' }])).toBe(true);
+    expect(placeOf(crm, 'token', true)).toBe('https://api.crm.test');
+    expect(placeOf(crm, 'oauth', true)).toBe('https://crm.test/readonly');
+    expect(placeOf(crm, 'oauth', false)).toBe('https://crm.test/mcp');
 });
 
 test('firstName leaves it to people when there is one like that', () => {

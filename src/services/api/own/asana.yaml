@@ -1,0 +1,291 @@
+# What nanos can do at Asana with a personal access token, because its MCP server doesn't take one. Paths
+# and inputs are from Asana's own description, at https://github.com/Asana/openapi.
+openapi: 3.0.3
+info: { title: Asana, version: '1.0' }
+servers: [{ url: https://app.asana.com/api/1.0 }]
+security: [{ token: [] }]
+paths:
+    /users/me:
+        get:
+            operationId: get_me
+            summary: See whose account this is, and which workspaces it has.
+    /workspaces/{workspace_gid}/users:
+        parameters: [{ $ref: '#/components/parameters/workspace' }]
+        get:
+            operationId: list_users
+            summary: List the people in a workspace.
+            parameters:
+                - { $ref: '#/components/parameters/fields' }
+                - { $ref: '#/components/parameters/offset' }
+    /workspaces/{workspace_gid}/typeahead:
+        parameters: [{ $ref: '#/components/parameters/workspace' }]
+        get:
+            operationId: find_by_name
+            summary: Find a task, project, person, tag or something else by its name.
+            parameters:
+                - name: resource_type
+                  in: query
+                  required: true
+                  schema:
+                      {
+                          type: string,
+                          enum:
+                              [
+                                  custom_field,
+                                  goal,
+                                  portfolio,
+                                  project,
+                                  project_template,
+                                  tag,
+                                  task,
+                                  team,
+                                  user,
+                              ],
+                      }
+                - { name: query, in: query, required: true, schema: { type: string } }
+                - { name: count, in: query, description: 100 at most., schema: { type: integer } }
+                - { $ref: '#/components/parameters/fields' }
+    /workspaces/{workspace_gid}/projects:
+        parameters: [{ $ref: '#/components/parameters/workspace' }]
+        get:
+            operationId: list_projects
+            summary: List the projects in a workspace.
+            parameters:
+                - { name: archived, in: query, schema: { type: boolean } }
+                - { $ref: '#/components/parameters/fields' }
+                - { $ref: '#/components/parameters/limit' }
+                - { $ref: '#/components/parameters/offset' }
+    /projects/{project_gid}:
+        parameters: [{ $ref: '#/components/parameters/project' }]
+        get:
+            operationId: get_project
+            summary: Look up a project.
+            parameters: [{ $ref: '#/components/parameters/fields' }]
+    /projects/{project_gid}/sections:
+        parameters: [{ $ref: '#/components/parameters/project' }]
+        get:
+            operationId: list_sections
+            summary: List the sections of a project.
+            parameters:
+                - { $ref: '#/components/parameters/limit' }
+                - { $ref: '#/components/parameters/offset' }
+    /workspaces/{workspace_gid}/tasks/search:
+        parameters: [{ $ref: '#/components/parameters/workspace' }]
+        get:
+            operationId: search_tasks
+            summary: Search the tasks of a workspace. Asana only has this for paid workspaces.
+            parameters:
+                - {
+                      name: text,
+                      in: query,
+                      description: Words in the name or the description.,
+                      schema: { type: string },
+                  }
+                - {
+                      name: assignee.any,
+                      in: query,
+                      description: 'IDs of people, or `me`, with commas.',
+                      schema: { type: string },
+                  }
+                - {
+                      name: projects.any,
+                      in: query,
+                      description: IDs of projects with commas.,
+                      schema: { type: string },
+                  }
+                - { name: completed, in: query, schema: { type: boolean } }
+                - {
+                      name: due_on.before,
+                      in: query,
+                      description: Such as `2026-12-31`.,
+                      schema: { type: string },
+                  }
+                - {
+                      name: due_on.after,
+                      in: query,
+                      description: Such as `2026-12-01`.,
+                      schema: { type: string },
+                  }
+                - name: sort_by
+                  in: query
+                  schema:
+                      {
+                          type: string,
+                          enum: [due_date, created_at, completed_at, likes, modified_at],
+                      }
+                - { $ref: '#/components/parameters/fields' }
+                - { $ref: '#/components/parameters/limit' }
+    /tasks:
+        get:
+            operationId: list_tasks
+            summary: List tasks. Give a project, a section, or both an assignee and a workspace.
+            parameters:
+                - { name: project, in: query, schema: { type: string } }
+                - { name: section, in: query, schema: { type: string } }
+                - {
+                      name: assignee,
+                      in: query,
+                      description: 'The ID of a person, or `me`.',
+                      schema: { type: string },
+                  }
+                - { name: workspace, in: query, schema: { type: string } }
+                - name: completed_since
+                  in: query
+                  description: 'Only tasks that are open or were done after this time. `now` leaves only open ones.'
+                  schema: { type: string }
+                - { $ref: '#/components/parameters/fields' }
+                - { $ref: '#/components/parameters/limit' }
+                - { $ref: '#/components/parameters/offset' }
+        post:
+            operationId: create_task
+            summary: Add a task. It needs a workspace, a project or a parent.
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [data]
+                            properties:
+                                data:
+                                    type: object
+                                    required: [name]
+                                    properties:
+                                        name: { type: string }
+                                        notes: { type: string }
+                                        workspace:
+                                            { type: string, description: The ID of a workspace. }
+                                        projects:
+                                            {
+                                                type: array,
+                                                description: IDs of projects.,
+                                                items: { type: string },
+                                            }
+                                        parent:
+                                            {
+                                                type: string,
+                                                description: The ID of a task that this is a part of.,
+                                            }
+                                        assignee:
+                                            {
+                                                type: string,
+                                                description: 'The ID of a person, or `me`.',
+                                            }
+                                        due_on: { type: string, description: Such as `2026-12-31`. }
+                                        start_on:
+                                            {
+                                                type: string,
+                                                description: Such as `2026-12-31`. It needs `due_on` too.,
+                                            }
+                                        custom_fields: { $ref: '#/components/schemas/CustomFields' }
+    /tasks/{task_gid}:
+        parameters: [{ $ref: '#/components/parameters/task' }]
+        get:
+            operationId: get_task
+            summary: Look up a task.
+            parameters: [{ $ref: '#/components/parameters/fields' }]
+        put:
+            operationId: update_task
+            summary: Change a task, or mark it as done. What you leave out stays as it is.
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [data]
+                            properties:
+                                data:
+                                    type: object
+                                    properties:
+                                        name: { type: string }
+                                        notes: { type: string }
+                                        completed: { type: boolean }
+                                        assignee:
+                                            {
+                                                type: string,
+                                                description: 'The ID of a person, or `me`.',
+                                            }
+                                        due_on: { type: string, description: Such as `2026-12-31`. }
+                                        start_on:
+                                            {
+                                                type: string,
+                                                description: Such as `2026-12-31`. It needs `due_on` too.,
+                                            }
+                                        custom_fields: { $ref: '#/components/schemas/CustomFields' }
+    /tasks/{task_gid}/addProject:
+        parameters: [{ $ref: '#/components/parameters/task' }]
+        post:
+            operationId: add_task_to_project
+            summary: Put a task in a project, or move it to another section there.
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [data]
+                            properties:
+                                data:
+                                    type: object
+                                    required: [project]
+                                    properties:
+                                        project: { type: string }
+                                        section: { type: string }
+    /tasks/{task_gid}/subtasks:
+        parameters: [{ $ref: '#/components/parameters/task' }]
+        get:
+            operationId: list_subtasks
+            summary: List the subtasks of a task.
+            parameters:
+                - { $ref: '#/components/parameters/fields' }
+                - { $ref: '#/components/parameters/limit' }
+                - { $ref: '#/components/parameters/offset' }
+    /tasks/{task_gid}/stories:
+        parameters: [{ $ref: '#/components/parameters/task' }]
+        get:
+            operationId: list_comments
+            summary: Read the comments on a task and what was changed about it.
+            parameters:
+                - { $ref: '#/components/parameters/limit' }
+                - { $ref: '#/components/parameters/offset' }
+        post:
+            operationId: add_comment
+            summary: Comment on a task. Everyone who follows it is told.
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [data]
+                            properties:
+                                data:
+                                    type: object
+                                    required: [text]
+                                    properties: { text: { type: string } }
+components:
+    securitySchemes:
+        token: { type: http, scheme: bearer }
+    parameters:
+        workspace: { name: workspace_gid, in: path, required: true, schema: { type: string } }
+        project: { name: project_gid, in: path, required: true, schema: { type: string } }
+        task: { name: task_gid, in: path, required: true, schema: { type: string } }
+        fields:
+            name: opt_fields
+            in: query
+            description: Which fields to return, such as `name`, `due_on` and `assignee.name`. Otherwise only a few come back.
+            style: form
+            explode: false
+            schema: { type: array, items: { type: string } }
+        limit: { name: limit, in: query, description: 100 at most., schema: { type: integer } }
+        offset:
+            name: offset
+            in: query
+            description: Where the next page starts, from `next_page.offset`.
+            schema: { type: string }
+    schemas:
+        CustomFields:
+            type: object
+            description: The IDs of custom fields, with the new value of each.
+            additionalProperties: true
