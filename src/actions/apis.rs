@@ -9,6 +9,7 @@ use laravel::db::Json;
 use laravel::http::client::reqwest::Url;
 use laravel::task;
 use serde::Serialize;
+use serde_json::Map;
 use tokio::sync::{OwnedMutexGuard, Semaphore};
 
 use crate::actions::{connections, sign_ins};
@@ -172,15 +173,23 @@ pub async fn open_with_key(
         Ok(description) => description,
         Err(failure) => return Ok(Err(failure)),
     };
-    let opened = match Api::new(address.clone(), Credential::Bearer(key.to_owned())) {
-        Ok(opened) => Session::of_api(opened, description.tools),
+    let session = match Api::new(address.clone(), Credential::Bearer(key.to_owned())) {
+        Ok(opened) => Session::of_api(opened, tools_of(api, description)),
         Err(failure) => return Ok(Err(failure)),
     };
 
-    Ok(opened
-        .with_key_checked(api.check)
-        .await
-        .map(|session| (address, session)))
+    // An answer that isn't about the key is fine, but with none at all nobody knows if it works...
+    Ok(session.call(api.check, Map::new()).await.map(|_| (address, session)))
+}
+
+fn tools_of(api: &KeyApi, description: Description) -> Vec<Offered> {
+    let mut tools = description.tools;
+
+    for tool in &mut tools {
+        tool.read_only |= api.reads.contains(&tool.name.as_str());
+    }
+
+    tools
 }
 
 impl Preview {
@@ -254,7 +263,8 @@ pub async fn check_if_old(server: &McpServer) -> laravel::Result<()> {
 /// The turn lasts until everything is remembered, or an older description could replace a newer one.
 async fn check_in(turn: &Turn, server: &McpServer, place: &str) -> laravel::Result<Result<Session, Failure>> {
     // One that comes with Nanocrew may have changed with an update...
-    let source = match apps::key_api_at(place) {
+    let own = apps::key_api_at(place);
+    let source = match own {
         Some(api) => Ok(Source::Text(api.description.to_owned())),
         None => read_place(server.user_id, place).await?.map(Source::At),
     };
@@ -263,7 +273,14 @@ async fn check_in(turn: &Turn, server: &McpServer, place: &str) -> laravel::Resu
         Err(reason) => Err(Failure::Address(reason)),
     };
     let opened = match read {
-        Ok(description) => with(server, description.tools).await?,
+        Ok(description) => {
+            let tools = match own {
+                Some(api) => tools_of(api, description),
+                None => description.tools,
+            };
+
+            with(server, tools).await?
+        }
         // That's about us, and not about the API...
         Err(failure @ Failure::Busy(_)) => return Ok(Err(failure)),
         Err(failure) => Err(failure),

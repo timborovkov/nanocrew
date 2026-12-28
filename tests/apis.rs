@@ -566,6 +566,7 @@ fn by_key(server: &FakeServer) -> KeyApi {
         address: format!("{}/v1", server.origin).leak(),
         description: description.to_string().leak(),
         check: "whoami",
+        reads: &["addPet"],
     }
 }
 
@@ -593,7 +594,16 @@ async fn a_key_for_an_app_is_tried_at_its_api_first(_app: Application) -> larave
 
         assert_eq!(address.url, api.address);
         assert_eq!(session.tools.len(), 3);
+        // Its description can't say so itself, because that may be a stranger's...
+        assert!(session.tools.iter().all(|tool| tool.read_only));
     }
+
+    let gone = KeyApi {
+        address: "http://127.0.0.1:9/v1",
+        ..api
+    };
+    let refused = apis::open_with_key(user.id, &gone, KEY).await?;
+    assert_eq!(refused.err(), Some(Failure::Unreachable));
 
     Ok(())
 }
@@ -605,7 +615,7 @@ async fn the_tools_for_a_key_come_along_with_an_update(_app: Application) -> lar
         .state(move |made, _| {
             made.user_id(user.id)
                 .kind(ServerKind::Api)
-                .address("https://api.hubapi.com")
+                .address("https://api.hubapi.com/")
                 .description_address(Some("nanocrew:hubspot".to_owned()))
         })
         .create()
@@ -617,7 +627,8 @@ async fn the_tools_for_a_key_come_along_with_an_update(_app: Application) -> lar
         .map(|_| ())
         .map_err(|_| laravel::abort(500))?;
     let tools = connections::tools_of(&server).await?;
-    assert!(tools.iter().any(|tool| tool.name == "search_records"));
+    let reads = |name: &str| tools.iter().any(|tool| tool.name == name && tool.read_only);
+    assert!(reads("search_records") && !reads("update_record"));
     assert!(tools.iter().all(|tool| tool.review() == Review::New));
 
     let label = connections::labels(&server).await?.remove(0);

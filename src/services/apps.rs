@@ -80,6 +80,9 @@ pub struct KeyApi {
     /// A tool that needs no input and changes nothing, to try a key with.
     #[serde(skip)]
     pub check: &'static str,
+    /// Tools that only read, though their method says they could change something.
+    #[serde(skip)]
+    pub reads: &'static [&'static str],
 }
 
 /// How a service wants its key.
@@ -217,10 +220,9 @@ impl App {
             KeyForm::After(word) => (word, key.to_owned()),
             KeyForm::Basic => ("Basic", BASE64_STANDARD.encode(key)),
         };
-        // Someone may have copied all of it...
-        let is_whole = key.split_once(' ').is_some_and(|(first, _)| first == word);
 
-        Some(if is_whole {
+        // No key has a space in it, so then it's all of a header, maybe for another kind of key...
+        Some(if key.contains(' ') {
             key.to_owned()
         } else {
             format!("{word} {value}")
@@ -376,6 +378,7 @@ pub static APPS: &[App] = &[
         address: "https://app.asana.com/api/1.0",
         description: include_str!("api/own/asana.yaml"),
         check: "get_me",
+        reads: &[],
     })
     .also(&["tasks"]),
     App::new(
@@ -418,9 +421,10 @@ pub static APPS: &[App] = &[
     .registered_with("hubspot")
     .or_token_from("https://app.hubspot.com")
     .key_goes_to(KeyApi {
-        address: "https://api.hubapi.com",
+        address: "https://api.hubapi.com/",
         description: include_str!("api/own/hubspot.yaml"),
         check: "list_owners",
+        reads: &["search_records"],
     })
     .also(&["crm"]),
     App::new(
@@ -876,6 +880,7 @@ mod tests {
             sent("atlassian", "ada@example.com:key").as_deref(),
             Some("Basic YWRhQGV4YW1wbGUuY29tOmtleQ==")
         );
+        assert_eq!(sent("atlassian", "Bearer key").as_deref(), Some("Bearer key"));
     }
 
     #[test]
@@ -889,13 +894,18 @@ mod tests {
             found += 1;
 
             let read = description::read(api.description, None).expect(app.id);
-            assert_eq!(read.address.as_deref(), Some(api.address));
+            assert_eq!(read.address.as_deref(), Some(api.address.trim_end_matches('/')));
             assert_eq!(read.sign_in, SignIn::Token);
             assert_eq!(read.left_out, 0);
             assert!(read.tools.iter().all(|tool| tool.problem.is_none()), "{}", app.id);
 
             let check = read.tools.iter().find(|tool| tool.name == api.check).expect(api.check);
             assert!(check.read_only && check.input_schema["required"] == serde_json::json!([]));
+            assert!(
+                api.reads
+                    .iter()
+                    .all(|name| read.tools.iter().any(|tool| tool.name == *name))
+            );
 
             assert_eq!(at(api.address).map(|app| app.id), Some(app.id));
             assert_eq!(
@@ -929,7 +939,10 @@ mod tests {
                 app.id
             );
 
-            for address in std::iter::once(app.address).chain(app.read_only) {
+            for address in [Some(app.address), app.read_only, app.key_address()]
+                .into_iter()
+                .flatten()
+            {
                 // Written as it's saved, or `at` wouldn't know it again...
                 let saved = Address::parse_exact(address, false).map(|address| address.url);
                 assert_eq!(saved.as_deref(), Ok(address));
