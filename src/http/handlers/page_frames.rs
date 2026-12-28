@@ -67,7 +67,7 @@ const FRAME: &str = r#"<!doctype html>
                 // holds still while they type. Without that break, some browsers never get to telling it
                 // that they do. It asks for its next frame as always, and only gets it later...
                 const LONG = 25;
-                const LONGEST_REST = 250;
+                const LONGEST_REST = 2000;
                 const PAUSE = 400;
                 const nextFrame = requestAnimationFrame.bind(window);
                 const asked = new Map();
