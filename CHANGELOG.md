@@ -2,6 +2,12 @@
 
 Each release has a heading with its version, and what's below it goes into the release on GitHub. [Update Nanocrew](docs/updates.md) says how to get one.
 
+## Unreleased
+
+New:
+
+- **Talk to your nanos in group chats.** Add the bot to a Telegram group, a Slack channel, a Teams channel or group chat, or a Lark group, and mention it. Your nano answers there, for everyone to read. What it asks you stays in your own chat with it, and what else people say in the group isn't kept. Slack, Teams and Lark need [one more step](https://github.com/timborovkov/nanocrew/blob/main/docs/updates.md#unreleased) if you set them up before. WhatsApp doesn't let a bot into your groups.
+
 ## 0.3.0
 
 **Do you have 0.2.0?** Nothing needs a setting before you update. Read [what changes by itself](https://github.com/timborovkov/nanocrew/blob/main/docs/updates.md#from-020-to-030).

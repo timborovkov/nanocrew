@@ -7,7 +7,21 @@ Then write to the bot, with files if you like, or send a voice message. In your 
 
 For something big, write `/keep` and the task. Your nano goes on by itself until that's done, as with [Keep at it](using.md) in the app. `/keep` alone says how it's going and lets you end it, and `/stop` pauses it. You hear when it's done or needs you, unless you turned those notifications off.
 
-You can't write in a group of nanos from Telegram. You do get its notifications and can answer its questions.
+You can't write in a group of nanos from Telegram. You do get its notifications and can answer its questions. A group of people in Telegram is something else, and works as below.
+
+## In a group
+
+Add the bot to a group, and your nano answers you there too. It only hears what's meant for it:
+
+- a message that mentions it, such as `@your_bot what's on today?`
+- a reply to one of its messages
+- `/help@your_bot` and `/stop@your_bot`
+
+It answers whoever linked their account, each with their own nano. Anyone else is told once how to link theirs. What else people say in the group is never kept, and your nano doesn't know it. Reply to someone's message and mention the bot, and it gets that one message too, as a stranger's words.
+
+**Everyone in the group reads the answer.** Your nano still knows your own chat with it and its memory. It's told to keep private things out of a group, but a model can get that wrong. What it asks you and why something failed only goes to your own chat with the bot. `/switch`, `/unlink` and `/keep` only work there too.
+
+It works with the bot's privacy mode on, as BotFather sets it, so leave that on. Telegram then doesn't even send us most of what others write. Several pictures sent as one album only count if one of them has text that mentions the bot, and then only that one does.
 
 The server asks Telegram for messages, so it needs no public address. If it has one, and `APP_URL` starts with `https://`, Telegram can call it instead.
 

@@ -1,4 +1,7 @@
 use serde::Deserialize;
+use serde_json::Value;
+
+use crate::services::chat_text::without_name;
 
 /// Something that happened in Telegram. Strangers can cause any of it.
 #[derive(Debug, Deserialize)]
@@ -25,6 +28,44 @@ pub struct Chat {
     pub kind: String,
 }
 
+/// Where to answer someone. Saved with their message as text, because the answer comes much later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub chat_id: i64,
+    /// The message to answer in a group, so everyone sees who it's for.
+    pub message_id: Option<i64>,
+    /// The topic it's in, for a group that has some.
+    pub topic_id: Option<i64>,
+}
+
+impl Place {
+    /// A private chat.
+    pub const fn alone(chat_id: i64) -> Self {
+        Self {
+            chat_id,
+            message_id: None,
+            topic_id: None,
+        }
+    }
+
+    pub fn written(self) -> String {
+        let number = |id: Option<i64>| id.unwrap_or_default();
+
+        format!("{}:{}:{}", self.chat_id, number(self.message_id), number(self.topic_id))
+    }
+
+    pub fn read(text: &str) -> Option<Self> {
+        let mut numbers = text.split(':').map(|part| part.parse::<i64>().ok());
+        let mut next = || numbers.next().flatten();
+
+        Some(Self {
+            chat_id: next()?,
+            message_id: next().filter(|id| *id > 0),
+            topic_id: next().filter(|id| *id > 0),
+        })
+    }
+}
+
 /// A button someone pressed.
 #[derive(Debug, Deserialize)]
 pub struct Press {
@@ -35,7 +76,17 @@ pub struct Press {
 
 #[derive(Debug, Deserialize)]
 pub struct Message {
+    #[serde(default)]
+    message_id: i64,
     pub from: Option<Person>,
+    /// The group or channel that someone writes as, which hides who they are.
+    sender_chat: Option<serde::de::IgnoredAny>,
+    /// What the bot is called, if this is from a group and meant for it. `note_name` writes it down, never Telegram.
+    called: Option<String>,
+    reply_to_message: Option<Box<Message>>,
+    message_thread_id: Option<i64>,
+    #[serde(default)]
+    is_topic_message: bool,
     pub chat: Chat,
     text: Option<String>,
     #[serde(default)]
@@ -61,6 +112,7 @@ struct Entity {
     offset: usize,
     length: usize,
     url: Option<String>,
+    user: Option<Person>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -102,11 +154,84 @@ impl Person {
 }
 
 impl Message {
-    /// Who sent it, if that's a person in a chat of their own with the bot.
+    /// Who sent it, if that's a person in a chat of their own with the bot, or one who wrote to it in a group.
     pub fn sender(&self) -> Option<&Person> {
-        self.from
+        self.from.as_ref().filter(|from| {
+            let is_alone = self.chat.kind == "private" && self.chat.id == from.id;
+
+            !from.is_bot && self.sender_chat.is_none() && (is_alone || self.is_among_others())
+        })
+    }
+
+    pub fn is_among_others(&self) -> bool {
+        self.is_in_group() && self.called.is_some()
+    }
+
+    fn is_in_group(&self) -> bool {
+        matches!(self.chat.kind.as_str(), "group" | "supergroup")
+    }
+
+    /// Where to answer it.
+    pub fn place(&self) -> Place {
+        if !self.is_in_group() {
+            return Place::alone(self.chat.id);
+        }
+
+        Place {
+            chat_id: self.chat.id,
+            message_id: Some(self.message_id),
+            topic_id: self.message_thread_id.filter(|_| self.is_topic_message),
+        }
+    }
+
+    /// Whether it's meant for this bot: it names it, or answers something it said.
+    fn is_for(&self, bot: i64, name: &str) -> bool {
+        let answers = self
+            .reply_to_message
             .as_ref()
-            .filter(|from| !from.is_bot && self.chat.kind == "private" && self.chat.id == from.id)
+            .and_then(|answered| answered.from.as_ref())
+            .is_some_and(|from| from.id == bot);
+        let (text, entities) = match (&self.text, &self.caption) {
+            (Some(text), _) => (text.as_str(), &self.entities),
+            (None, Some(caption)) => (caption.as_str(), &self.caption_entities),
+            (None, None) => return answers,
+        };
+        let mut commands = entities
+            .iter()
+            .filter(|entity| entity.kind == "bot_command")
+            .filter_map(|entity| entity.words(text)?.split_once('@').map(|(_, name)| name.to_owned()));
+
+        // A command for another bot is none for this one, whatever it answers...
+        if let Some(meant) = commands.next() {
+            return meant.eq_ignore_ascii_case(name);
+        }
+
+        answers
+            || entities.iter().any(|entity| match entity.kind.as_str() {
+                "mention" => entity
+                    .words(text)
+                    .and_then(|words| words.strip_prefix('@').map(|called| called.eq_ignore_ascii_case(name)))
+                    .unwrap_or_default(),
+                "text_mention" => entity.user.as_ref().is_some_and(|user| user.id == bot),
+                _ => false,
+            })
+    }
+
+    /// What someone else wrote in a group that this answers.
+    pub fn quoted(&self) -> Option<String> {
+        let answered = self.reply_to_message.as_ref().filter(|_| self.is_among_others())?;
+        let is_bots = answered.from.as_ref().is_some_and(|from| {
+            let name = self.called.as_deref().unwrap_or_default();
+
+            from.is_bot
+                && from
+                    .username
+                    .as_deref()
+                    .is_some_and(|own| own.eq_ignore_ascii_case(name))
+        });
+
+        // The nano knows what it said itself...
+        Some(answered.words()).filter(|words| !is_bots && !words.trim().is_empty())
     }
 
     /// Whether someone else may have written it. Another bot can write a message for its sender.
@@ -116,10 +241,15 @@ impl Message {
 
     /// What it says, with the addresses that its links hide.
     pub fn words(&self) -> String {
-        match (&self.text, &self.caption) {
+        let words = match (&self.text, &self.caption) {
             (Some(text), _) => with_addresses(text, &self.entities),
             (None, Some(caption)) => with_addresses(caption, &self.caption_entities),
             (None, None) => String::new(),
+        };
+
+        match &self.called {
+            Some(name) => without_name(&words, &format!("@{name}")),
+            None => words,
         }
     }
 
@@ -143,6 +273,41 @@ impl Message {
 
         Some(file.attached(name))
     }
+}
+
+impl Entity {
+    /// The part of the text that it's about. Telegram counts in UTF-16 units.
+    fn words(&self, text: &str) -> Option<String> {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let end = self.offset.checked_add(self.length)?;
+
+        String::from_utf16(units.get(self.offset..end)?).ok()
+    }
+}
+
+/// Write down what the bot is called in a message from a group that's meant for it. Returns false for one that isn't,
+/// which is between the people there and none of our business.
+pub fn note_name(update: &mut Value, bot: i64, name: &str) -> bool {
+    let Some(sent) = update.get_mut("message").and_then(Value::as_object_mut) else {
+        return true;
+    };
+    sent.remove("called");
+
+    let Ok(message) = Message::deserialize(&Value::Object(sent.clone())) else {
+        return true;
+    };
+
+    if message.chat.kind == "private" {
+        return true;
+    }
+
+    let is_for_us = message.is_in_group() && message.is_for(bot, name);
+
+    if is_for_us {
+        sent.insert("called".to_owned(), name.into());
+    }
+
+    is_for_us
 }
 
 impl Sent {
@@ -235,6 +400,53 @@ mod tests {
         ] {
             assert!(message(other).sender().is_none());
         }
+    }
+
+    fn in_group(parts: serde_json::Value) -> Option<Message> {
+        let mut update = json!({ "message": {
+            "message_id": 5, "chat": { "id": -9, "type": "supergroup" }, "from": { "id": 7 },
+        } });
+
+        for (name, value) in parts.as_object().cloned().unwrap_or_default() {
+            update["message"][name] = value;
+        }
+
+        note_name(&mut update, 1, "crew_bot")
+            .then(|| serde_json::from_value(update["message"].take()).expect("a message"))
+    }
+
+    #[test]
+    fn only_what_is_meant_for_the_bot_counts_in_a_group() {
+        let mention = json!([{ "type": "mention", "offset": 3, "length": 9 }]);
+        let read = in_group(json!({ "text": "😀 @Crew_Bot hi", "entities": mention })).expect("it names the bot");
+        assert!(read.sender().is_some() && read.is_among_others());
+        assert_eq!(read.place().written(), "-9:5:0");
+        assert_eq!(Place::read("-9:5:0"), Some(read.place()));
+
+        let command = |text: &str| {
+            in_group(json!({
+                "text": text,
+                "entities": [{ "type": "bot_command", "offset": 0, "length": text.len() }],
+                "reply_to_message": { "chat": { "id": -9, "type": "supergroup" }, "from": { "id": 1, "is_bot": true } },
+            }))
+        };
+        assert_eq!(command("/help@crew_bot").expect("it's for the bot").words(), "/help");
+        assert!(command("/help@other_bot").is_none());
+        assert!(command("/help").is_some(), "it answers the bot");
+
+        for other in [
+            json!({ "text": "Hi all" }),
+            json!({ "text": "Hi all", "called": "crew_bot" }),
+            json!({ "text": "@other_bot hi", "entities": [{ "type": "mention", "offset": 0, "length": 10 }] }),
+            json!({ "text": "/help", "entities": [{ "type": "bot_command", "offset": 0, "length": 5 }] }),
+        ] {
+            assert!(in_group(other).is_none());
+        }
+
+        // Whoever writes as the group doesn't say who they are...
+        let hidden = json!({ "text": "@crew_bot hi", "entities": [{ "type": "mention", "offset": 0, "length": 9 }],
+            "sender_chat": { "id": -9 } });
+        assert!(in_group(hidden).expect("it names the bot").sender().is_none());
     }
 
     #[test]

@@ -32,6 +32,7 @@ When a nano needs a yes or no, you get a link to the app. You can't answer that 
 - What you and your nanos write goes through Meta's servers, and Meta can read it. It isn't end-to-end encrypted as between two people.
 - Whoever can use your WhatsApp can write to your nanos. Unlink it if you lose your phone.
 - What you forward counts as a stranger's words, so your nanos are more careful with it. WhatsApp doesn't say so for forwarded documents and recordings, which count as yours.
-- Files can be up to 10 MB. Messages in groups are left alone.
+- Files can be up to 10 MB.
+- Your nanos can't join your WhatsApp groups. Meta doesn't let a business number into a group that people made. It only lets some approved businesses start groups of their own, for up to 8 people. For a group, use [Telegram](telegram.md#in-a-group), [Slack](slack.md#in-a-channel), [Teams](teams.md#in-a-channel-or-group-chat) or [Lark](lark.md#in-a-group).
 - Meta tries again for a while when the server is down. Messages older than a day are left out then.
 - Meta may charge for messages. [Its prices](https://developers.facebook.com/docs/whatsapp/pricing) say when.

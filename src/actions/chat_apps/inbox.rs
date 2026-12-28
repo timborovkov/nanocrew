@@ -8,7 +8,8 @@ use super::{accounts, outbox, setup};
 use crate::actions::approvals::Sight;
 use crate::actions::messaging::codes::{CODE_CHARS, Linked};
 use crate::actions::messaging::incoming::{
-    self, BAD_CODE, BATCH, FAILED, MAX_FILE_BYTES, MAX_ROUNDS, NO_ROOM, NOT_LINKED, TOO_LARGE, UNLINKED, is_early,
+    self, BAD_CODE, BATCH, FAILED, MAX_FILE_BYTES, MAX_ROUNDS, NO_ROOM, NOT_LINKED, ONLY_ALONE, TOO_LARGE, UNLINKED,
+    is_early,
 };
 use crate::actions::messaging::written::escaped;
 use crate::actions::messaging::{self, pick, stops};
@@ -41,6 +42,12 @@ const UNREADABLE: &str = "I can’t read this kind of message yet. Send text or 
 const TOO_LONG: &str =
     "That’s too long for one message, so your nano didn’t get it. Split it up, or send it as a file.";
 const NO_NANOS: &str = "You have no nanos yet. Hire one in the app first.";
+
+/// The same in a group or a channel, where only what's named here works.
+const HELP_IN_GROUP: &str = "Mention me with a message, and your nano answers here. Everyone here can read that. \
+    I only answer people who linked their account in Nanocrew.\n\n\
+    - **stop**: stop what it’s doing\n\n\
+    Everything else works in our own chat.";
 
 /// How to use it there.
 fn help(kind: ChatKind) -> String {
@@ -130,7 +137,9 @@ pub async fn receive(app: &ChatApp, message: &Incoming) -> laravel::Result<()> {
             })
             .await?;
 
-        if let Some(mut account) = accounts::by_sender(kind, &message.sender).await?
+        // Their private chat stays the one where they wrote alone...
+        if !message.among_others
+            && let Some(mut account) = accounts::by_sender(kind, &message.sender).await?
             && (account.chat == message.chat || matches!(kind, ChatKind::Whatsapp | ChatKind::Teams))
             && !is_later(&account.read_up_to, &message.moment)
         {
@@ -320,7 +329,11 @@ async fn attempt(desk: &Desk<'_>, row: &Row) -> laravel::Result<bool> {
         if mark(row).await?
             && let Some(account) = accounts::by_sender(desk.app.kind, &row.sender).await?
         {
-            tell(desk, &account.chat, FAILED).await?;
+            let message = row.message();
+            let chat = message
+                .as_ref()
+                .map_or(account.chat.as_str(), |message| place_of(message, &account));
+            tell(desk, chat, FAILED).await?;
         }
 
         Ok(())
@@ -333,6 +346,15 @@ async fn attempt(desk: &Desk<'_>, row: &Row) -> laravel::Result<bool> {
 /// Mark a message as handled, in the transaction that acts on it. Returns false if it was already.
 async fn mark(row: &Row) -> laravel::Result<bool> {
     incoming::mark(INCOMING, vec![row.id]).await
+}
+
+/// Where to answer a message.
+fn place_of<'a>(message: &'a Incoming, account: &'a ChatAccount) -> &'a str {
+    if message.among_others {
+        &message.chat
+    } else {
+        &account.chat
+    }
 }
 
 /// Say something that isn't from a nano.
@@ -358,7 +380,10 @@ async fn take(desk: &Desk<'_>, row: &Row) -> laravel::Result<()> {
     };
     let command = order(desk.app.kind, &message);
 
-    if let Some(Command::Link(code)) = command {
+    if let Some(Command::Link(code)) = command
+        // Others can read it there...
+        && !message.among_others
+    {
         return link(desk, row, code, &message).await;
     }
 
@@ -366,8 +391,23 @@ async fn take(desk: &Desk<'_>, row: &Row) -> laravel::Result<()> {
         return turn_away(desk, row, &message).await;
     };
 
+    let place = place_of(&message, &account);
+
+    if message.among_others {
+        let answer = match &command {
+            Some(Command::Help) => Some(HELP_IN_GROUP),
+            Some(Command::Link(_) | Command::Unlink | Command::Switch("")) => Some(ONLY_ALONE),
+            Some(Command::Switch(name)) if named(&account, name).await?.is_some() => Some(ONLY_ALONE),
+            _ => None,
+        };
+
+        if let Some(answer) = answer {
+            return only_tell(desk, row, place, answer).await;
+        }
+    }
+
     match command {
-        Some(Command::Stop) => stop(desk, row, &account).await,
+        Some(Command::Stop) => stop(desk, row, &account, place).await,
         Some(Command::Unlink) => {
             db::transaction(async |_tx| {
                 if mark(row).await? {
@@ -511,7 +551,7 @@ async fn ask_who(desk: &Desk<'_>, row: &Row, account: &ChatAccount) -> laravel::
     only_tell(desk, row, &account.chat, &text).await
 }
 
-async fn stop(desk: &Desk<'_>, row: &Row, account: &ChatAccount) -> laravel::Result<()> {
+async fn stop(desk: &Desk<'_>, row: &Row, account: &ChatAccount, place: &str) -> laravel::Result<()> {
     let Some(nano) = chosen(account).await? else {
         return ask_who(desk, row, account).await;
     };
@@ -524,7 +564,7 @@ async fn stop(desk: &Desk<'_>, row: &Row, account: &ChatAccount) -> laravel::Res
         // Or it would start on what they sent just before, such as a message with a large file...
         let is_dropped = drop_earlier(desk.app.kind, row).await?;
         let (answer, aftermath) = stops::stop(&nano, account.into(), is_dropped).await?;
-        tell(desk, &account.chat, &escaped(&answer)).await?;
+        tell(desk, place, &escaped(&answer)).await?;
 
         Ok(Some(aftermath))
     })
@@ -557,7 +597,8 @@ async fn drop_earlier(kind: ChatKind, stop: &Row) -> laravel::Result<bool> {
 
 /// Hand a message to the nano.
 async fn deliver(desk: &Desk<'_>, row: &Row, account: &ChatAccount, message: &Incoming) -> laravel::Result<()> {
-    let refuse = async |why: &str| only_tell(desk, row, &account.chat, why).await;
+    let place = place_of(message, account);
+    let refuse = async |why: &str| only_tell(desk, row, place, why).await;
 
     let Some(nano) = chosen(account).await? else {
         return ask_who(desk, row, account).await;
@@ -623,6 +664,7 @@ async fn deliver(desk: &Desk<'_>, row: &Row, account: &ChatAccount, message: &In
     };
     let work = runs::Work {
         forwarded: message.forwarded,
+        among_others: message.among_others,
         seen: Sight {
             outside: trigger.brings_outside(),
             ..Sight::default()
@@ -641,6 +683,7 @@ async fn deliver(desk: &Desk<'_>, row: &Row, account: &ChatAccount, message: &In
         create!(MessageRequest {
             run_id: run.id,
             chat_account_id: Some(account.id),
+            reply_to: message.among_others.then(|| message.chat.clone()),
         })
         .await?;
 

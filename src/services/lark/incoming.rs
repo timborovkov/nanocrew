@@ -1,15 +1,15 @@
 use serde_json::Value;
 
 use crate::services::chat_apps::{Attached, Incoming};
+use crate::services::chat_text::without_name;
 
-/// Read an event, if it's a message that someone in this company wrote to the bot alone.
-pub fn from_line(call: &Value, app: &str) -> Option<Incoming> {
+/// Read an event, if it's a message that someone in this company wrote to the bot, alone or by naming it in a group.
+pub fn from_line(call: &Value, app: &str, bot: &str) -> Option<Incoming> {
     let (header, event) = (&call["header"], &call["event"]);
     let (sender, message) = (&event["sender"], &event["message"]);
 
     let is_ours = header["event_type"] == "im.message.receive_v1"
         && header["app_id"] == app
-        && message["chat_type"] == "p2p"
         && sender["sender_type"] == "user"
         // Companies can let their people write to each other's bots...
         && sender["tenant_key"].is_string()
@@ -19,12 +19,30 @@ pub fn from_line(call: &Value, app: &str) -> Option<Incoming> {
         return None;
     }
 
-    read(
+    let name = match message["chat_type"].as_str()? {
+        "p2p" => None,
+        "group" | "topic_group" => {
+            let mut named = message["mentions"].as_array()?.iter();
+
+            Some(named.find(|person| !bot.is_empty() && person["id"]["open_id"] == bot)?["name"].as_str()?)
+        }
+        _ => return None,
+    };
+    let read = read(
         message,
         sender["sender_id"]["open_id"].as_str()?,
         message["message_type"].as_str()?,
         message["content"].as_str()?,
-    )
+    )?;
+
+    Some(match name {
+        Some(name) => Incoming {
+            words: without_name(&read.words, &format!("@{name}")),
+            among_others: true,
+            ..read
+        },
+        None => read,
+    })
 }
 
 /// Read a message from the history of a chat, where it looks a bit different.
@@ -75,6 +93,7 @@ fn read(message: &Value, sender: &str, kind: &str, content: &str) -> Option<Inco
         files,
         moment: (sent / 1_000).to_string(),
         name: None,
+        among_others: false,
     })
 }
 
@@ -150,6 +169,7 @@ mod tests {
     use super::*;
 
     const APP: &str = "cli_9f5343c580712544";
+    const BOT: &str = "ou_bot";
 
     fn call(kind: &str, content: &Value) -> Value {
         json!({
@@ -167,7 +187,7 @@ mod tests {
     }
 
     fn read(kind: &str, content: &Value) -> Incoming {
-        from_line(&call(kind, content), APP).expect("a message")
+        from_line(&call(kind, content), APP, BOT).expect("a message")
     }
 
     #[test]
@@ -177,6 +197,23 @@ mod tests {
         assert_eq!(message.words, "Ask @Mia, not @Tom");
         assert_eq!((&*message.sender, &*message.chat), ("ou_84aad35d", "oc_5ce6d572"));
         assert_eq!(message.moment, "1609073151");
+    }
+
+    #[test]
+    fn a_group_only_gets_in_by_naming_the_bot() {
+        let mut call = call("text", &json!({ "text": "@_user_1 look at this with @_user_2" }));
+        call["event"]["message"]["chat_type"] = json!("group");
+        call["event"]["message"]["mentions"] = json!([
+            { "key": "@_user_1", "name": "Crew bot", "id": { "open_id": BOT } },
+            { "key": "@_user_2", "name": "Mia", "id": { "open_id": "ou_mia" } },
+        ]);
+        let message = from_line(&call, APP, BOT).expect("a message");
+        assert_eq!(
+            (&*message.words, message.among_others),
+            ("look at this with @Mia", true)
+        );
+
+        assert_eq!(from_line(&call, APP, "ou_other"), None);
     }
 
     #[test]
@@ -236,7 +273,7 @@ mod tests {
         ] {
             let mut call = call("text", &json!({ "text": "Hi" }));
             *call.pointer_mut(path).expect("a field") = value;
-            assert_eq!(from_line(&call, APP), None, "{path}");
+            assert_eq!(from_line(&call, APP, BOT), None, "{path}");
         }
     }
 }

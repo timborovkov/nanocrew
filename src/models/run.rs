@@ -97,6 +97,11 @@ pub struct Run {
     pub spoken: bool,
     /// What was said before it in that voice chat, if a voice model spoke for the nano, and what that made of it.
     pub talk: Option<String>,
+    /// They wrote it in a group of a chat app, where others read the answer.
+    #[default]
+    pub among_others: bool,
+    /// What someone had written there that it answers. That's a stranger's words.
+    pub quoted: Option<String>,
     pub attempts: u32,
     /// How many records it changed or deleted that were there already. See `Standing::changed`.
     #[default]

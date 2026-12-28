@@ -13,6 +13,36 @@ const MOST_UNITS: usize = 3_600;
 /// How much goes in a text message. Each part of about 150 characters costs, and Twilio takes ten of them.
 const MOST_IN_A_TEXT: usize = 1_500;
 
+/// What someone wrote to a bot in a group, without the name they call it by, such as `@crew_bot`. Commands and skills
+/// are only found at the start.
+pub fn without_name(words: &str, name: &str) -> String {
+    let words = words.trim();
+    let is_name = |part: &str| part.to_lowercase() == name.to_lowercase();
+    let goes_on = |char: char| char.is_alphanumeric() || char == '_';
+
+    if let Some((called, rest)) = words.split_at_checked(name.len())
+        && is_name(called)
+        && !rest.starts_with(goes_on)
+    {
+        return rest.trim_start_matches([',', ':']).trim_start().to_owned();
+    }
+
+    // Telegram puts it right after a command...
+    let (first, rest) = words
+        .find(char::is_whitespace)
+        .map_or((words, ""), |end| words.split_at(end));
+
+    if first.starts_with('/')
+        && let Some(at) = first.len().checked_sub(name.len())
+        && let Some((command, called)) = first.split_at_checked(at)
+        && is_name(called)
+    {
+        return format!("{command}{rest}");
+    }
+
+    words.to_owned()
+}
+
 /// Markdown as messages with WhatsApp's own signs, which are `*bold*`, `_italic_` and so on.
 pub fn whatsapp(markdown: &str) -> Vec<String> {
     Rich::markdown(markdown)
@@ -152,6 +182,22 @@ fn lines(units: &[u16], range: std::ops::Range<usize>) -> Vec<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bots_name_is_no_part_of_what_it_hears() {
+        for (words, left) in [
+            ("@Crew_Bot talk to me", "talk to me"),
+            ("@crew_bot, stop", "stop"),
+            ("@crew_bot", ""),
+            ("/deploy@crew_bot now", "/deploy now"),
+            ("/stop@crew_bot", "/stop"),
+            ("ask @crew_bot about it", "ask @crew_bot about it"),
+            ("@crew_bot_two hi", "@crew_bot_two hi"),
+            ("é", "é"),
+        ] {
+            assert_eq!(without_name(words, "@crew_bot"), left, "{words}");
+        }
+    }
 
     #[test]
     fn markdown_gets_whatsapps_signs() {

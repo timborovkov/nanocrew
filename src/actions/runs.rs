@@ -319,6 +319,10 @@ pub struct Work<'a> {
     pub spoken: bool,
     /// What came before it in a talk with a voice model.
     pub talk: Option<&'a str>,
+    /// Whether it was written in a group of a chat app, where others read the answer.
+    pub among_others: bool,
+    /// What someone else had written there that it answers.
+    pub quoted: Option<&'a str>,
     /// When they wrote it, if it waited before it was sent.
     pub written_at: Option<Timestamp>,
 }
@@ -335,6 +339,8 @@ impl<'a> Work<'a> {
             keeps_at: false,
             spoken: false,
             talk: None,
+            among_others: false,
+            quoted: None,
             written_at: None,
         }
     }
@@ -357,10 +363,14 @@ pub async fn save(nano: &Nano, work: &Work<'_>, kept: &[uploads::Kept]) -> larav
     let mut run = add(nano, work.person, work.trigger, work.prompt, Place::default()).await?;
 
     update!(run {
-        outside: work.seen.outside || work.forwarded,
+        // Others would read the answer to whatever private work it joined...
+        steers: run.steers && !work.among_others,
+        outside: work.seen.outside || work.forwarded || work.quoted.is_some(),
         forwarded: work.forwarded,
         spoken: work.spoken,
         talk: work.talk.map(ToOwned::to_owned),
+        among_others: work.among_others,
+        quoted: work.quoted.map(ToOwned::to_owned),
         replies: work.replies.to_vec(),
     })
     .await?;

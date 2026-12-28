@@ -97,25 +97,29 @@ impl Api {
 
     /// Write in a chat, in Markdown.
     pub async fn say(&self, chat: &str, markdown: &str) -> Result<(), Refusal> {
-        self.post(
-            "chat.postMessage",
-            &json!({
-                "channel": chat,
-                "markdown_text": markdown,
-                // Slack would open whatever a nano links to...
-                "unfurl_links": false,
-                "unfurl_media": false,
-            }),
-        )
-        .await
-        .map(drop)
+        let (channel, thread) = incoming::place(chat);
+        let mut body = json!({
+            "channel": channel,
+            "markdown_text": markdown,
+            // Slack would open whatever a nano links to...
+            "unfurl_links": false,
+            "unfurl_media": false,
+        });
+
+        if let Some(thread) = thread {
+            body["thread_ts"] = thread.into();
+        }
+
+        self.post("chat.postMessage", &body).await.map(drop)
     }
 
     /// Show on a message that it arrived.
     pub async fn mark_seen(&self, chat: &str, message: &str) -> Result<(), Refusal> {
+        let (channel, _) = incoming::place(chat);
+
         self.post(
             "reactions.add",
-            &json!({ "channel": chat, "timestamp": message, "name": "eyes" }),
+            &json!({ "channel": channel, "timestamp": message, "name": "eyes" }),
         )
         .await
         .map(drop)
@@ -204,7 +208,7 @@ impl Caller for Api {
     }
 
     fn read(app: &ChatApp, payload: &Value) -> Option<Incoming> {
-        incoming::from_line(payload, &app.workspace).filter(|message| message.sender != app.bot)
+        incoming::from_line(payload, &app.workspace, &app.bot).filter(|message| message.sender != app.bot)
     }
 
     async fn since(&self, chat: &str, moment: &str) -> Result<Vec<Incoming>, Refusal> {

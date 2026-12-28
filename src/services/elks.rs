@@ -246,6 +246,7 @@ fn incoming(message: &Value, number: &str) -> Option<Incoming> {
         message: message["id"].as_str()?.to_owned(),
         words: message["message"].as_str().unwrap_or_default().to_owned(),
         forwarded: false,
+        among_others: false,
         files: Vec::new(),
         moment: moment(message["created"].as_str()?)?.as_second().to_string(),
         name: Some(from.to_owned()),

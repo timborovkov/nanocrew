@@ -23,12 +23,21 @@ Then everyone on the install who's in that company links their own account on th
 
 When a nano needs a yes or no, you get a link to the app. You can't answer that in Teams.
 
+## In a channel or group chat
+
+Add the app to a team or a group chat, and mention it in a message there. Your nano answers in the same place. It only gets the messages that mention it, so it doesn't know what else was said.
+
+It answers whoever linked their account, each with their own nano, and tells anyone else once how to do that. `help` and `stop` work there. The rest only does in your own chat with the app.
+
+**Everyone there reads the answer.** Your nano still knows your own chat with it and its memory. It's told to keep private things out of a group, but a model can get that wrong. What it asks you and why something failed only goes to your own chat with the app.
+
+Did you set up Teams before channels worked? [Upload the new app](updates.md#unreleased) first.
+
 ## Good to know
 
 - What you and your nanos write goes through Microsoft's servers. Your company may keep it and be able to read it.
 - Only people in the company you set it up for can link an account. Guests and people from elsewhere get no answer.
 - You can send pictures, but no other files. Microsoft doesn't let bots that sign in with a client secret read those from March 2027 on. Send them in the app.
 - What you forward counts as a stranger's words, so your nanos are more careful with it.
-- Channels and group chats are left alone.
 - When the client secret runs out, the page says so. Make a new one and paste all three again.
 - It's for Microsoft's normal cloud, not the ones for governments or for China.

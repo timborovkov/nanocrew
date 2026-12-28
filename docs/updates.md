@@ -51,6 +51,16 @@ To go back, run `git checkout` with that commit and `docker compose build` in pl
 
 To move from your own build to releases, take `COMPOSE_FILE` and `COMPOSE_PATH_SEPARATOR` out of `.env`, and update as above. Only do that when the latest release is newer than the last time you ran `git pull`. An older one doesn't know what your database already has.
 
+## Unreleased
+
+Your nanos can now answer in [Telegram groups](telegram.md#in-a-group), [Slack channels](slack.md#in-a-channel), [Teams channels and group chats](teams.md#in-a-channel-or-group-chat) and [Lark groups](lark.md#in-a-group). Telegram needs nothing for that. If you set up one of the others before, do this once. Until then it works as before, in your own chat only:
+
+- **Slack.** In the [app's settings](https://api.slack.com/apps), add the scope `app_mentions:read` under OAuth & Permissions and the bot event `app_mention` under Event Subscriptions. Then install the app to your workspace again. If the bot's token changed, paste the new one in Settings, under Messaging.
+- **Teams.** Download the Teams app from Settings, under Messaging, and upload it in place of the old one.
+- **Lark.** Import the permissions from Settings, under Messaging, again. Then create a new version and publish it.
+
+If a bot is in a group already, it starts to answer people who linked their account when they mention it.
+
 ## From 0.2.0 to 0.3.0
 
 Nothing needs a setting before you update. If you have 0.1.0, read [the part below](#from-010-to-020) too.
