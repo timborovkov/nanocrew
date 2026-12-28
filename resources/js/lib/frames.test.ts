@@ -70,3 +70,102 @@ test('HTML that may have frozen the tab waits, and any other runs', async () => 
         browser.close();
     }
 });
+
+/** The script of the real frame, in a page where time only passes when a test says so. */
+async function openFrame() {
+    const file = new URL('../../../src/http/handlers/page_frames.rs', import.meta.url);
+    const [, script = ''] = /<script>([^]*?)<\/script>/.exec(await Bun.file(file).text()) ?? [];
+    const app = { postMessage: () => undefined };
+    const heard: ((event: object) => void)[] = [];
+    const later: { at: number; run: (time: number) => void }[] = [];
+    let now = 0;
+    let isInside = false;
+    const window: Record<string, unknown> = {
+        parent: app,
+        requestAnimationFrame: (run: (time: number) => void) => later.push({ at: now + 16, run }),
+    };
+    const page = {
+        window,
+        document: {
+            open: () => undefined,
+            write: () => undefined,
+            close: () => undefined,
+            hasFocus: () => isInside,
+        },
+        addEventListener: (type: string, run: (event: object) => void) =>
+            type === 'message' && heard.push(run),
+        performance: { now: () => now },
+        setTimeout: (run: () => void, wait: number) => later.push({ at: now + wait, run }),
+        requestAnimationFrame: window.requestAnimationFrame,
+    };
+    const tell = (data: object) => heard.forEach((run) => run({ source: app, data }));
+
+    // eslint-disable-next-line no-implied-eval
+    const start = new Function(...Object.keys(page), script) as (...parts: unknown[]) => void;
+    start(...Object.values(page));
+    tell({ source: '<p>Costs</p>' });
+
+    return {
+        type: () => tell({ typing: true }),
+        press: () => {
+            isInside = true;
+        },
+        /** How often an animation draws in that time, if each takes this long. */
+        draws: (cost: number, during: number) => {
+            const ask = window.requestAnimationFrame as (run: () => void) => number;
+            const until = now + during;
+            let count = 0;
+            let id: number;
+            const draw = () => {
+                count += 1;
+                now += cost;
+                id = ask(draw);
+            };
+
+            id = ask(draw);
+
+            while (now < until) {
+                const [next] = later.sort((one, other) => one.at - other.at);
+
+                if (!next || next.at > until) {
+                    break;
+                }
+
+                later.shift();
+                now = Math.max(now, next.at);
+                next.run(now);
+            }
+
+            now = Math.max(now, until);
+            (window.cancelAnimationFrame as (id: number) => void)(id);
+
+            return count;
+        },
+    };
+}
+
+describe('an animation in a frame', () => {
+    test('runs as ever if it takes no time, also while someone types', async () => {
+        const frame = await openFrame();
+        expect(frame.draws(1, 1000)).toBeGreaterThan(55);
+        frame.type();
+        expect(frame.draws(1, 1000)).toBeGreaterThan(55);
+    });
+
+    test('leaves time for the page around it if it takes long, unless they are busy in it', async () => {
+        const watched = await openFrame();
+        const used = await openFrame();
+        used.press();
+
+        expect(watched.draws(80, 4000)).toBeLessThan(23);
+        expect(used.draws(80, 4000)).toBeGreaterThan(35);
+    });
+
+    test('holds still while someone types, if it takes long', async () => {
+        const frame = await openFrame();
+        frame.draws(80, 1000);
+        frame.type();
+        expect(frame.draws(80, 300)).toBe(0);
+        expect(frame.draws(80, 1000)).toBeGreaterThan(3);
+    });
+});
