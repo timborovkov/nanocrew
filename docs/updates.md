@@ -11,7 +11,7 @@ docker compose exec nanocrew nanocrew backup &&
 
 The second line replaces `compose.yaml`. If you changed that file, make the same changes again, or keep them in a `compose.override.yaml` beside it, which Docker Compose reads too.
 
-To stay on one version, set `NANOCREW_VERSION=0.3.2` in `.env`. Change it there when you want another one.
+To stay on one version, set `NANOCREW_VERSION=0.3.3` in `.env`. Change it there when you want another one.
 
 The new version updates the database when it starts. The page is away for a few moments. Nanos get 20 seconds to finish what they're doing, and what they don't finish goes on after the update.
 
