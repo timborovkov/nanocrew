@@ -508,6 +508,7 @@ async fn standing(nano: &Nano, person: Person, run_id: Option<u64>) -> laravel::
             .collect(),
         outside: others || has_outside_content_in(&nano, &transcript).await?,
         others: others || spaces::has_been_shared(nano.space_id).await?,
+        in_public: run.as_ref().is_some_and(|run| run.among_others),
         connected: connected_tools(&nano, person, run.as_ref()).await?,
         // Its browser is everyone's here, so it could be signed in as any of them...
         own_sites: own_sites::of(&spaces::member_ids(nano.space_id).await?),
@@ -951,10 +952,17 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
 const PLANTED: &str = "This chat has content from outside or from someone else, and another nano would go by this from \
                        now on. Check that this is something you want done.";
 
+const HANDED_OUT: &str = "Everyone in the group chat gets these files, and something from outside or from someone else may \
+                          have asked for that. Check that you want them there.";
+
 /// Why a call that usually goes without asking doesn't this time.
 fn why_now(standing: &Standing, call: &PendingApproval) -> Option<String> {
     if Declared::of(&call.tool).reach == Reach::Manages && standing.outside {
         return Some(PLANTED.to_owned());
+    }
+
+    if standing.may_hand_out(&call.tool) {
+        return Some(HANDED_OUT.to_owned());
     }
 
     if standing.may_buy(&call.tool, &call.arguments) {
@@ -2017,6 +2025,7 @@ mod tests {
                 rules: Vec::new(),
                 outside: false,
                 others: false,
+                in_public: false,
                 connected: HashMap::new(),
                 own_sites: HashSet::new(),
                 awaits_takeover: false,

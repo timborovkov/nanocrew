@@ -100,7 +100,7 @@ impl Shelf {
             .await?;
 
         Ok(Self {
-            kept: read.iter().sum::<u64>() + given_to(&folder).await?,
+            kept: read.iter().sum::<u64>() + kept_in(&folder, false).await?,
             folder,
             full: format!(
                 "{} has no room for more files now. Older ones are cleared every hour. Write what matters instead.",
@@ -109,11 +109,14 @@ impl Shelf {
         })
     }
 
-    /// What a nano gives whoever it works for counts with what others gave it.
+    /// What a nano gives whoever it works for counts apart from what others gave it, as it does in `forget_old`.
     async fn of_owner(nano: &Nano) -> laravel::Result<Self> {
+        let folder = uploads::folder(nano.id);
+
         Ok(Self {
+            kept: kept_in(&folder, true).await?,
+            folder,
             full: "There's no room for more files in this chat now. Older ones are cleared every hour.".to_owned(),
-            ..Self::of_nano(nano).await?
         })
     }
 
@@ -121,7 +124,7 @@ impl Shelf {
         let folder = uploads::group_folder(group_id);
 
         Ok(Self {
-            kept: given_to(&folder).await?,
+            kept: kept_in(&folder, false).await?,
             folder,
             full: format!(
                 "This group has no room for more files now: it keeps up to {} GB. Older ones are cleared every hour, \
@@ -133,12 +136,15 @@ impl Shelf {
     }
 }
 
-/// How much is in one folder that isn't an upload, in bytes.
-async fn given_to(folder: &str) -> laravel::Result<u64> {
+/// How much is in one folder that isn't an upload, in bytes: what a nano gave whoever it works for, or the rest.
+async fn kept_in(folder: &str, for_owner: bool) -> laravel::Result<u64> {
     let start = format!("{folder}/");
-    let bytes = db::query!("SELECT COALESCE(SUM(size), 0) FROM shared_files WHERE instr(path, {start}) = 1")
-        .scalar::<u64>()
-        .await?;
+    let bytes = db::query!(
+        "SELECT COALESCE(SUM(size), 0) FROM shared_files WHERE instr(path, {start}) = 1
+        AND (exchange_id IS NULL AND group_message_id IS NULL) = {for_owner}"
+    )
+    .scalar::<u64>()
+    .await?;
 
     Ok(bytes.unwrap_or_default())
 }
@@ -182,7 +188,7 @@ async fn copy(giver: &Nano, paths: &[String], form: Form, shelf: &Shelf) -> lara
     for source in sources {
         let copied = async {
             let names_pdf = source.ends_with(".pdf");
-            let (source, bytes) = match form {
+            let (name, bytes) = match form {
                 Form::AsItIs => (source.clone(), sandbox.copy_file(&giver.sandbox, &source).await),
                 Form::Pdf => (
                     printing::named_after(&source),
@@ -214,7 +220,12 @@ async fn copy(giver: &Nano, paths: &[String], form: Form, shelf: &Shelf) -> lara
 
             shelf.has_room(size)?;
 
-            let kept = uploads::keep_in(&shelf.folder, &safe_name(&source), bytes).await?;
+            let kept = uploads::keep_in(&shelf.folder, &safe_name(&name), bytes).await?;
+            // Two files can have PDFs of the same name, and neither replaces the other...
+            let source = match form {
+                Form::AsItIs => source,
+                Form::Pdf => format!("{source} as a PDF"),
+            };
 
             Ok(Copy { source, kept })
         };

@@ -85,6 +85,8 @@ impl Meta {
                     );
 
                     json!({ "id": "88" })
+                } else if path.ends_with("/messages") {
+                    json!({ "messages": [{ "id": "wamid.sent" }] })
                 } else if path.ends_with("/phone_numbers") {
                     json!({ "data": [{ "id": PHONE_ID, "display_phone_number": "+1 555-078-3881",
                         "verified_name": "Crew" }] })
@@ -562,6 +564,43 @@ async fn files_it_gives_arrive(app: Application) -> laravel::Result<()> {
             &json!("document"),
             &json!({ "id": "88", "filename": "tea.md" })
         )
+    );
+
+    // Meta can still refuse it after that. They get the link then, once...
+    let failed = change(&json!({ "statuses": [{ "id": "wamid.sent", "status": "failed",
+        "errors": [{ "code": 131_053, "title": "Media upload error" }] }] }));
+
+    for _ in 0..2 {
+        take(&app, &nano, &failed).await?;
+    }
+
+    assert_eq!(meta.texts().len(), 2);
+    assert!(meta.last_text().contains("?shared=1"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_picture_it_may_not_show_comes_as_a_link(app: Application) -> laravel::Result<()> {
+    let meta = Meta::start();
+    let sandbox = app.swap(Sandbox::fake());
+    let _model = NanoAgent::fake()
+        .script([
+            Reply::call("give_files", json!({ "files": ["tea.webp"] })),
+            Reply::text("Here."),
+        ])
+        .prevent_stray_prompts();
+    let (_, nano) = install().await?;
+    link(&nano).await?;
+    sandbox
+        .write_file(&nano.sandbox, "tea.webp", b"RIFF\x04\0\0\0WEBPVP8 ")
+        .await?;
+
+    take(&app, &nano, &meta.text("Send me the picture")).await?;
+    assert!(
+        meta.last_text().contains("tea.webp") && meta.last_text().contains("?shared=1"),
+        "{}",
+        meta.last_text()
     );
 
     Ok(())

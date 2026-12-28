@@ -214,12 +214,12 @@ impl Api {
         }
     }
 
-    /// Send a file to a chat, if `ChatKind::takes_files`.
-    pub async fn give(&self, chat: &str, file: &Sending) -> Result<(), Refusal> {
+    /// Send a file to a chat, if `ChatKind::takes_files`. Returns its id there if the app may still refuse it.
+    pub async fn give(&self, chat: &str, file: &Sending) -> Result<Option<String>, Refusal> {
         match self {
-            Self::Slack(api) => api.give(chat, file).await,
+            Self::Slack(api) => api.give(chat, file).await.map(|()| None),
             Self::WhatsApp(api) => api.give(chat, file).await,
-            Self::Lark(api) => api.give(chat, file).await,
+            Self::Lark(api) => api.give(chat, file).await.map(|()| None),
             Self::Teams(_) | Self::Twilio(_) | Self::Telnyx(_) | Self::Elks(_) => {
                 Err(Refusal::Rejected("a file".to_owned()))
             }

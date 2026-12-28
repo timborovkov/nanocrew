@@ -1733,6 +1733,7 @@ perl /tmp/pages.pl >/dev/null 2>&1 &"#;
             .to_vec(),
         outside: false,
         others: false,
+        in_public: false,
         changed: 0,
         yes_to_lists: Vec::new(),
         connected: Default::default(),

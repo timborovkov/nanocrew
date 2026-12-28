@@ -4,10 +4,12 @@
 //! from the computer. Its pictures are put into it here, and only come from the nano's workspace.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::Path;
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
+use percent_encoding::percent_decode_str;
 use pulldown_cmark::{CowStr, Event, Options, Parser, Tag, TagEnd, html};
 
 use crate::actions::{pictures, sources};
@@ -171,8 +173,8 @@ fn beside(path: &str, address: &str) -> Option<String> {
         return None;
     }
 
-    // There can't be a space in most addresses...
-    let address = address.replace("%20", " ");
+    let address = address.split(['?', '#']).next().unwrap_or_default();
+    let address = percent_decode_str(address).decode_utf8_lossy().into_owned();
 
     if address.starts_with('/') {
         return Some(address);
@@ -203,7 +205,14 @@ fn place_of(number: usize) -> String {
 
 /// Put the pictures of the workspace into the page.
 async fn with_pictures(nano: &Nano, sandbox: &Sandbox, mut page: String, named: &[String]) -> laravel::Result<String> {
-    let in_html = sources::workspace_pictures(&page);
+    let markup = markup(&page);
+    let mut in_html = sources::workspace_pictures(&page);
+    // Text can name one too, such as code that saves it, and that has to stay as it is...
+    in_html.retain(|at| {
+        let before = markup.partition_point(|range| range.start <= at.start);
+
+        before > 0 && at.end <= markup[before - 1].end
+    });
 
     if in_html.len() + named.len() > MAX_PICTURES {
         return Err(refused(format!("A PDF can have at most {MAX_PICTURES} pictures.")));
@@ -263,8 +272,67 @@ async fn draw(nano: &Nano, sandbox: &Sandbox, path: &str) -> laravel::Result<Str
     ))
 }
 
+/// Where the tags and styles of a page are, in order. Everything else is text that people read.
+fn markup(page: &str) -> Vec<Range<usize>> {
+    const STYLE: &str = "<style";
+    const STYLE_ENDS: &str = "</style";
+
+    let is_at = |at: usize, what: &str| {
+        page.get(at..at + what.len())
+            .is_some_and(|found| found.eq_ignore_ascii_case(what))
+    };
+    let mut found = Vec::new();
+    let mut at = 0;
+
+    while let Some(next) = page[at..].find('<') {
+        let start = at + next;
+        let rest = &page[start..];
+
+        if rest.starts_with("<!--") {
+            at = rest.find("-->").map_or(page.len(), |end| start + end);
+            continue;
+        }
+
+        if !rest[1..].starts_with(|char: char| char.is_ascii_alphabetic()) {
+            at = start + 1;
+            continue;
+        }
+
+        let mut quote = None;
+        let end = rest.find(|char: char| match quote {
+            Some(open) => {
+                if char == open {
+                    quote = None;
+                }
+
+                false
+            }
+            None => {
+                if matches!(char, '"' | '\'') {
+                    quote = Some(char);
+                }
+
+                char == '>'
+            }
+        });
+        at = end.map_or(page.len(), |end| start + end + 1);
+
+        if is_at(start, STYLE) {
+            at = page[at..]
+                .match_indices("</")
+                .map(|(end, _)| at + end)
+                .find(|end| is_at(*end, STYLE_ENDS))
+                .unwrap_or(page.len());
+        }
+
+        found.push(start..at);
+    }
+
+    found
+}
+
 /// HTML that can't send the browser to another page, such as a file outside the workspace, which would be printed
-/// instead. Nothing else it may say with this attribute matters here.
+/// instead. An attribute's name can't have its hyphen written like this, and where people read it, it's still one.
 fn staying_put(html: &str) -> String {
     const ATTRIBUTE: &str = "http-equiv";
 
@@ -273,8 +341,10 @@ fn staying_put(html: &str) -> String {
     let lower = html.to_ascii_lowercase();
 
     while let Some(at) = lower[html.len() - rest.len()..].find(ATTRIBUTE) {
-        safe.push_str(&rest[..at]);
-        safe.push_str("data-was");
+        let hyphen = at + "http".len();
+        safe.push_str(&rest[..hyphen]);
+        safe.push_str("&#45;");
+        safe.push_str(&rest[hyphen + 1..at + ATTRIBUTE.len()]);
         rest = &rest[at + ATTRIBUTE.len()..];
     }
 
@@ -340,9 +410,37 @@ mod tests {
 
             let rest = html[NOTHING_LOADS.len()..].to_ascii_lowercase();
             assert!(
-                !rest.contains("http-equiv") && rest.contains("é<meta data-was=refresh"),
+                !rest.contains("http-equiv") && rest.contains("é<meta http&#45;equiv=refresh"),
                 "{rest}"
             );
+        }
+    }
+
+    #[test]
+    fn only_markup_names_pictures() {
+        let page = r#"<p title="a > b"><img alt='>' src="/workspace/1.png">
+            <pre>savefig("/workspace/2.png")</pre> 1 < 2 <!-- <img src="/workspace/3.png"> -->
+            <STYLE>p { background: url(/workspace/4.png) }</STYLE> url(/workspace/5.png)
+            <svg><image href=/workspace/6.png /></svg>"#;
+        let found: Vec<_> = markup(page).into_iter().map(|at| &page[at]).collect();
+        let has = |number: u8| {
+            let name = format!("/workspace/{number}.png");
+
+            found.iter().any(|markup| markup.contains(&name))
+        };
+
+        assert_eq!([1, 2, 3, 4, 5, 6].map(has), [true, false, false, true, false, true]);
+        assert_eq!(markup("<p x='"), vec![0..6]);
+    }
+
+    #[test]
+    fn a_picture_is_found_however_its_address_is_written() {
+        for (address, place) in [
+            ("img/caf%C3%A9%20%281%29.png", "a/img/café (1).png"),
+            ("one.png?v=2#top", "a/one.png"),
+            ("100%.png", "a/100%.png"),
+        ] {
+            assert_eq!(beside("a/b.md", address).as_deref(), Some(place));
         }
     }
 

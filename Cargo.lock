@@ -3495,6 +3495,7 @@ dependencies = [
  "mail-parser",
  "mimalloc",
  "pdf-inspector",
+ "percent-encoding",
  "pulldown-cmark",
  "regex",
  "rmcp",

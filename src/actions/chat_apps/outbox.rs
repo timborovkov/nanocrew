@@ -1,6 +1,7 @@
+use laravel::cache;
 use laravel::db;
 use laravel::model::{create, update};
-use laravel::time::Timestamp;
+use laravel::time::{Timestamp, ToSpan};
 
 use super::setup;
 use crate::actions::messaging::{outgoing, written};
@@ -33,6 +34,28 @@ pub async fn put_file(kind: ChatKind, chat: &str, file: &SharedFile, nano: &Nano
         shared_file_id: Some(file.id),
     })
     .await?;
+
+    Ok(())
+}
+
+/// Where the link to a file is while the app may still refuse it.
+fn refusable(kind: ChatKind, id: &str) -> String {
+    format!("file-sent:{}:{id}", kind.name())
+}
+
+/// The app refused something after all that it took before. If that was a file, they get the link to it.
+pub async fn link_instead(kind: ChatKind, id: &str) -> laravel::Result<()> {
+    let key = refusable(kind, id);
+
+    if let Some((chat, text)) = cache::get::<(String, String)>(&key).await? {
+        create!(ChatOutgoing {
+            kind: kind,
+            chat: chat,
+            text: text,
+        })
+        .await?;
+        cache::forget(&key).await?;
+    }
 
     Ok(())
 }
@@ -112,7 +135,12 @@ async fn deliver(app: &ChatApp, api: &Api, mut message: ChatOutgoing, now: Times
             return Ok(true);
         }
 
-        sent
+        if let Ok(Some(id)) = &sent {
+            // Trying again would send it twice, so it's only that link that could be missing...
+            let _ = cache::put(&refusable(app.kind, id), &(&message.chat, &message.text), 1.day()).await;
+        }
+
+        sent.map(drop)
     } else {
         api.say(&message.chat, &message.text).await
     };

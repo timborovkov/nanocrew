@@ -252,7 +252,7 @@ impl Declared {
             | "make_group" | "change_group" | "post_to_group" => {
                 Self::new(Reach::Manages, false)
             }
-            // Copies for whoever may read them anyway. For another nano, they count as outside content there. A PDF is
+            // Copies for whoever may read them anyway, or `may_hand_out` has a say. For another nano, they count as outside content there. A PDF is
             // made by a script of ours, of a page that can't load anything...
             "give_files" => Self::LOOKS,
             // An artifact is only for its owner's eyes until they share it, which no tool can do. The ones
@@ -616,6 +616,8 @@ pub struct Standing {
     /// Whether someone else uses the nano, or has. They can leave things where no mark follows them, such
     /// as a file on its computer.
     pub others: bool,
+    /// Whether what it says and gives goes to a group in a chat app, where people read it who can't use the nano.
+    pub in_public: bool,
     /// The tools its connections have for it, by the name models use.
     pub connected: HashMap<String, Connected>,
     /// Where its owner opens Nanocrew.
@@ -687,6 +689,11 @@ impl Standing {
         };
 
         Declared::uses_page(tool) && (self.payments.for_this || is_there())
+    }
+
+    /// Whether a call gives files to people who can't use the nano, when a stranger may have asked for that.
+    pub fn may_hand_out(&self, tool: &str) -> bool {
+        tool == "give_files" && self.in_public && self.outside
     }
 
     fn by_the_rules(&self, tool: &str, arguments: &Value) -> Verdict {
@@ -815,6 +822,7 @@ impl Standing {
             ) => Verdict::Ask,
             // The mark would end with this run, and the other nano would trust what was planted...
             (Reach::Manages, _) if self.outside => Verdict::Ask,
+            _ if self.may_hand_out(tool) => Verdict::Ask,
             // Nobody has looked at what it does now, so nothing its owner said before covers it...
             _ if connected.is_some_and(|tool| tool.review != Review::Seen) => Verdict::Ask,
             _ if rule == Some(ToolRule::Ask) => Verdict::Ask,
@@ -1039,6 +1047,7 @@ mod tests {
             rules,
             outside,
             others: false,
+            in_public: false,
             connected: HashMap::new(),
             own_sites: HashSet::new(),
             awaits_takeover: false,
@@ -1077,6 +1086,25 @@ mod tests {
         };
 
         standing.decide(SEARCH, &json!({}))
+    }
+
+    #[test]
+    fn a_stranger_cannot_have_files_handed_out() {
+        for mode in [ApprovalMode::Ask, ApprovalMode::Auto, ApprovalMode::Never] {
+            for (in_public, outside) in [(false, false), (false, true), (true, false), (true, true)] {
+                let standing = Standing {
+                    in_public,
+                    ..standing(mode, outside, Vec::new())
+                };
+                let verdict = if in_public && outside {
+                    Verdict::Ask
+                } else {
+                    Verdict::Allow
+                };
+
+                assert_eq!(standing.decide("give_files", &json!({ "files": ["a"] })), verdict);
+            }
+        }
     }
 
     #[test]

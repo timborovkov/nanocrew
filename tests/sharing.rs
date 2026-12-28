@@ -1321,3 +1321,71 @@ async fn a_nano_that_cannot_see_pictures_still_answers(app: Application) -> lara
 
     Ok(())
 }
+
+#[laravel::test]
+async fn pdfs_of_the_same_name_both_go_along(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (_, pip, scout) = pair().await?;
+    let (_, work) = at_work_for(&pip, &scout).await?;
+    sandbox.write_file(&scout.sandbox, "a.md", b"# One").await?;
+    sandbox.write_file(&scout.sandbox, "a.html", b"<p>Two").await?;
+
+    // Giving one again still brings it up to date...
+    for path in ["a.md", "a.html", "a.md"] {
+        shared_files::give(&scout, &work, &[path.to_owned()], Form::Pdf, None).await?;
+    }
+
+    let given = SharedFile::query().order_by(SharedFile::name.asc()).get().await?;
+    assert_eq!(
+        given.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(),
+        ["a (2).pdf", "a.pdf"]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn what_an_owner_got_takes_no_room_from_other_nanos(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (_, pip, scout) = pair().await?;
+    let work = running(&pip, Trigger::Message).await?;
+    sandbox.write_file(&pip.sandbox, "a.txt", b"a").await?;
+    sandbox.write_file(&scout.sandbox, "b.txt", b"b").await?;
+    shared_files::give(&pip, &work, &["a.txt".to_owned()], Form::AsItIs, None).await?;
+    let mut given = SharedFile::query().first_or_fail().await?;
+    update!(given { size: 1_u64 << 30 }).await?;
+
+    let error = shared_files::give(&pip, &work, &["a.txt".to_owned()], Form::AsItIs, None).await;
+    assert!(error.err().expect("full").to_string().contains("no room"));
+
+    let other = running(&scout, Trigger::Message).await?;
+    ask(&scout, &other, &pip, &["b.txt"]).await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_pdf_keeps_what_the_text_says(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (_, pip, _) = pair().await?;
+    let run = running(&pip, Trigger::Message).await?;
+    let code = "savefig(\"/workspace/chart.png\")";
+    sandbox.write_file(&pip.sandbox, "plot.py", code.as_bytes()).await?;
+    sandbox
+        .write_file(&pip.sandbox, "guide.md", format!("```\n{code}\n```").as_bytes())
+        .await?;
+
+    for path in ["plot.py", "guide.md"] {
+        shared_files::give(&pip, &run, &[path.to_owned()], Form::Pdf, None).await?;
+    }
+
+    for file in SharedFile::query().get().await? {
+        let pdf = storage::disk("local")?.get(&file.path).await?;
+        assert!(String::from_utf8_lossy(&pdf).contains("/workspace/chart.png"));
+    }
+
+    Ok(())
+}

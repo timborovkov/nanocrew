@@ -19,7 +19,7 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 const FILE_TIMEOUT: Duration = Duration::from_secs(60);
 const SEND_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// The pictures it shows. Any other picture is refused, also as a document.
+/// The pictures it surely shows. People get a link to any other.
 const PICTURES: [&str; 2] = ["image/jpeg", "image/png"];
 
 /// Where Meta keeps what people send. The token goes along, so it goes nowhere else.
@@ -145,7 +145,12 @@ impl Api {
     }
 
     /// Send a file. Meta only takes some kinds: PDF, plain text, office files and pictures.
-    pub async fn give(&self, chat: &str, file: &Sending) -> Result<(), Refusal> {
+    /// Returns its id, because Meta only looks at some of them after it took them.
+    pub async fn give(&self, chat: &str, file: &Sending) -> Result<Option<String>, Refusal> {
+        if file.media_type.starts_with("image/") && !PICTURES.contains(&file.media_type.as_str()) {
+            return Err(Refusal::Rejected("a kind of picture it doesn't show".to_owned()));
+        }
+
         // It knows no other text than plain, which the rest also is, such as Markdown or CSV...
         let media_type = if file.media_type.starts_with("text/") {
             "text/plain"
@@ -174,7 +179,9 @@ impl Api {
             body["document"] = json!({ "id": kept["id"], "filename": file.name });
         }
 
-        self.message(&body).await
+        let sent = self.post(&format!("{}/messages", self.keys.phone), &body).await?;
+
+        Ok(sent["messages"][0]["id"].as_str().map(str::to_owned))
     }
 
     /// Two blue ticks, and a sign that someone writes.
