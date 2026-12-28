@@ -80,6 +80,12 @@ async function openFrame() {
     const later: { at: number; run: (time: number) => void }[] = [];
     let now = 0;
     let isInside = false;
+    let slowness = 0;
+    const moving = {
+        playState: 'running',
+        pause: () => void (moving.playState = 'paused'),
+        play: () => void (moving.playState = 'running'),
+    };
     const window: Record<string, unknown> = {
         parent: app,
         requestAnimationFrame: (run: (time: number) => void) => later.push({ at: now + 16, run }),
@@ -91,12 +97,28 @@ async function openFrame() {
             write: () => undefined,
             close: () => undefined,
             hasFocus: () => isInside,
+            getAnimations: () => [moving],
         },
         addEventListener: (type: string, run: (event: object) => void) =>
             type === 'message' && heard.push(run),
         performance: { now: () => now },
         setTimeout: (run: () => void, wait: number) => later.push({ at: now + wait, run }),
         requestAnimationFrame: window.requestAnimationFrame,
+    };
+    const pass = (until: number) => {
+        while (now < until) {
+            const [next] = later.sort((one, other) => one.at - other.at);
+
+            if (!next || next.at > until) {
+                break;
+            }
+
+            later.shift();
+            now = Math.max(now, next.at) + slowness;
+            next.run(now);
+        }
+
+        now = Math.max(now, until);
     };
     const tell = (data: object) => heard.forEach((run) => run({ source: app, data }));
 
@@ -109,6 +131,14 @@ async function openFrame() {
         type: () => tell({ typing: true }),
         press: () => {
             isInside = true;
+        },
+        /** Whether what CSS moves still does after that time, if drawing a frame takes this much longer. */
+        moves: (cost: number, during: number) => {
+            slowness = cost;
+            pass(now + during);
+            slowness = 0;
+
+            return moving.playState === 'running';
         },
         /** How often an animation draws in that time, if each takes this long. */
         draws: (cost: number, during: number) => {
@@ -124,19 +154,7 @@ async function openFrame() {
 
             id = ask(draw);
 
-            while (now < until) {
-                const [next] = later.sort((one, other) => one.at - other.at);
-
-                if (!next || next.at > until) {
-                    break;
-                }
-
-                later.shift();
-                now = Math.max(now, next.at);
-                next.run(now);
-            }
-
-            now = Math.max(now, until);
+            pass(until);
             (window.cancelAnimationFrame as (id: number) => void)(id);
 
             return count;
@@ -167,5 +185,17 @@ describe('an animation in a frame', () => {
         frame.type();
         expect(frame.draws(80, 300)).toBe(0);
         expect(frame.draws(80, 1000)).toBeGreaterThan(3);
+    });
+    test('stops for someone who types if CSS moves it and that takes long', async () => {
+        const light = await openFrame();
+        light.type();
+        expect(light.moves(0, 200)).toBe(true);
+
+        const heavy = await openFrame();
+        heavy.type();
+        expect(heavy.moves(80, 300)).toBe(false);
+        heavy.type();
+        expect(heavy.moves(80, 300)).toBe(false);
+        expect(heavy.moves(80, 1000)).toBe(true);
     });
 });

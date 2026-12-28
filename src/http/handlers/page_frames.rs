@@ -111,9 +111,43 @@ const FRAME: &str = r#"<!doctype html>
                     });
                     before = isComing ? time : 0;
                 };
+
+                // What CSS moves asks for no frames, so two of them tell whether drawing it takes long...
+                let isHolding = false;
+                const goOn = (held) => {
+                    const wait = quietUntil - performance.now();
+
+                    if (wait > 0) {
+                        setTimeout(() => goOn(held), wait);
+
+                        return;
+                    }
+
+                    isHolding = false;
+                    held.filter(({ playState }) => playState === 'paused').forEach((one) => one.play());
+                };
                 const hold = (event) => {
-                    if (isFromApp(event) && event.data?.typing) {
-                        quietUntil = performance.now() + PAUSE;
+                    if (!isFromApp(event) || !event.data?.typing) {
+                        return;
+                    }
+
+                    quietUntil = performance.now() + PAUSE;
+
+                    if (!isHolding) {
+                        isHolding = true;
+                        nextFrame((first) =>
+                            nextFrame((second) => {
+                                const held =
+                                    second - first > LONG
+                                        ? document
+                                              .getAnimations()
+                                              .filter(({ playState }) => playState === 'running')
+                                        : [];
+
+                                held.forEach((one) => one.pause());
+                                goOn(held);
+                            }),
+                        );
                     }
                 };
 
