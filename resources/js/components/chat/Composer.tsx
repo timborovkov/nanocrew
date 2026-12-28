@@ -1,6 +1,6 @@
 import { router } from '@inertiajs/react';
 import { PlusIcon, SquareIcon } from 'lucide-react';
-import { useId, useRef } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
 import type { ClipboardEvent, KeyboardEvent, ReactNode, RefObject } from 'react';
 
 import { DictationLine, DictationStatus, MicButton } from '@/components/chat/Dictation';
@@ -16,7 +16,7 @@ import { NOT_HERE } from '@/lib/commands';
 import type { Command } from '@/lib/commands';
 import { useMention } from '@/lib/mention-box';
 import type { Choice } from '@/lib/mentions';
-import { MESSAGE_BOX } from '@/lib/message';
+import { fillBox, MESSAGE_BOX } from '@/lib/message';
 import type { MessageForm } from '@/lib/message';
 import { useSpeaking } from '@/lib/speaking';
 import { say } from '@/lib/toasts';
@@ -67,12 +67,14 @@ export default function Composer({
     box,
 }: Props) {
     const { message, ...speaking } = useSpeaking(chat, name, written, box);
-    const { text, picks, replies, sending, problem, write, add, remove } = message;
+    const { picks, replies, sending, problem, type, add, remove } = message;
     const label = `Message ${name}`;
     const mention = useMention(message, nanos ?? others, box, nanos !== undefined);
     const skills = useSkillPicker(message, [...commands, ...everywhere(name, chat)], nanos);
     const chipId = useId();
     const isTouch = useTouch();
+
+    useLayoutEffect(() => fillBox(box.current, chat));
 
     function send(options?: { queued: boolean }) {
         // What they're saying may still belong to it...
@@ -138,8 +140,7 @@ export default function Composer({
                     aria-describedby={replies.length > 0 ? chipId : undefined}
                     aria-label={label}
                     placeholder={replies.length > 0 ? 'Your answer' : (placeholder ?? label)}
-                    value={text}
-                    onChange={({ target }) => write(target.value, target.selectionStart)}
+                    onChange={({ target }) => type(target.value, target.selectionStart)}
                     onSelect={mention.onSelect}
                     onBlur={mention.close}
                     onKeyDown={(event) => {

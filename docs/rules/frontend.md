@@ -21,6 +21,7 @@ paths:
 - No shadows in a chat but the one under the message box, and no colour beyond the nano's own, links, a status, logos and code.
 - A nano can have any colour. Only `tint` in `lib/colors.ts` turns it into shades, and `tinted` in `tokens.css` into roles, so text stays readable. Never use `nano.color` for anything else.
 - A nano's face is always a `Face`. An uploaded one is drawn anew by `pictures::redraw_face`, and only its space gets to see it.
+- Nothing on the page may change with each letter in the message box, not even an attribute. Extensions look through the page after every change, and then letters pile up. What needs the words reads them from the draft, or hears of them when typing pauses.
 - Never prefetch a page. A nano may ask for an OK between the pointer on its row and the click, and nothing reads the older copy again.
 - `lib/theme.ts` gives the bar on top of the installed app the colour of the page under it. What can't use `tokens.css`, such as the page for no connection in `public/sw.js`, the manifest and `app.html`, repeats its values, and `logo.test.ts` compares them.
 - What a page changes shows before the server has answered: a sent message (`outgoing` in `lib/drafts.ts`), a look, where someone is going (`lib/visiting.ts`). What's new in a chat moves in with `data-enter`, and `motion.css` has every movement.
