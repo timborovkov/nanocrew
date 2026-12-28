@@ -327,3 +327,23 @@ describe('pull requests', () => {
         );
     });
 });
+
+test('what a tool gave back is only read once, however often the chat is drawn', () => {
+    let reads = 0;
+    const output = {
+        kind: 'json',
+        get value() {
+            reads += 1;
+
+            return { exit_code: 0, output: 'done' };
+        },
+    } as ToolUse['output'];
+    const entries = [used('a', 1, { output }), said('b')];
+
+    lines(entries);
+    const once = reads;
+    lines(entries);
+
+    expect(once).toBeGreaterThan(0);
+    expect(reads).toBe(once);
+});

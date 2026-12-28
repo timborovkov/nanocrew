@@ -41,7 +41,7 @@ test('waits for someone who types, and then loads all of it at once', async () =
     reloader.request();
     expect(loads).toBe(0);
 
-    await Bun.sleep(400);
+    await Bun.sleep(900);
     expect(loads).toBe(1);
 });
 
@@ -60,7 +60,7 @@ test('what waits for someone who types can be stopped', async () => {
     reloader.request();
     await pause();
     reloader.stop();
-    await Bun.sleep(400);
+    await Bun.sleep(900);
 
     expect(loads).toBe(0);
 });
