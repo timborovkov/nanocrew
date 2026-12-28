@@ -1,6 +1,7 @@
 import type RFB from '@novnc/novnc';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
+import { oncePerFrame } from '@/lib/once-per-frame';
 import type { Question } from '@/lib/types';
 
 /** How a connection to a nano's screen ended. */
@@ -170,6 +171,53 @@ export function useEnding(wanted: boolean) {
     };
 }
 
+/** How many milliseconds of a frame a picture may take, so a lot that waited isn't drawn in one go. */
+const SHARE = 6;
+
+/**
+ * Hand on what comes in once per frame, less often where drawing it takes long, and hardly while someone
+ * types. A page in a nano's browser that moves changes the picture over a thousand times a second, and no
+ * letter shows up until all of that is drawn. The computer sends less by itself when it hears back later.
+ */
+export function givePageTime(socket: WebSocket): void {
+    let waiting: MessageEvent[] = [];
+    let hear: ((event: MessageEvent) => void) | null = null;
+    const handOn = oncePerFrame(() => {
+        const end = performance.now() + SHARE;
+        let count = 0;
+
+        for (const event of waiting) {
+            hear?.(event);
+            count += 1;
+
+            if (performance.now() > end) {
+                break;
+            }
+        }
+
+        waiting = waiting.slice(count);
+
+        if (waiting.length > 0) {
+            handOn();
+        }
+    });
+
+    socket.addEventListener('message', (event) => {
+        waiting.push(event);
+        handOn();
+    });
+    socket.addEventListener('close', () => {
+        waiting = [];
+    });
+    // That's where noVNC listens...
+    Object.defineProperty(socket, 'onmessage', {
+        get: () => hear,
+        set: (listener: typeof hear) => {
+            hear = listener;
+        },
+    });
+}
+
 /** Show a nano's screen in an element, until the returned function is called. */
 export function openScreen(target: HTMLElement, options: ScreenOptions): () => void {
     let left = false;
@@ -183,6 +231,12 @@ export function openScreen(target: HTMLElement, options: ScreenOptions): () => v
 
         const address = screenAddress(options, window.location.href);
         const socket = new WebSocket(address);
+
+        // Someone who uses the screen types there, and has to see what they do at once...
+        if (!options.control) {
+            givePageTime(socket);
+        }
+
         const client = new Client(target, socket);
         client.viewOnly = !options.control;
         client.scaleViewport = true;

@@ -15,6 +15,7 @@ paths:
 ## The live screen and the browser
 
 - The live screen is `http/handlers/screens.rs`, over `services/sandbox/screen.rs`. Everyone in the nano's space gets it, until they leave (`spaces::until_they_leave`), and only from our own pages (`is_from_here`), since a browser lets any site open a WebSocket. Watching never starts a computer.
+- What a watcher's page gets goes through `givePageTime` in `lib/screen.ts`, or a page that moves in the browser holds up what they type in the chat beside it.
 - What a page sends goes through `FromPage`, which lets no key or click by from someone who only watches.
 - Control holds `Runner::reserve_nano`, so the nano waits, and wakes the runner after. Its subagents go on, except where commands can reach the browser (`Worker::take_all`). Meanwhile `services::controls` ends everyone else's picture, live and still, because codes and messages can be read while they're typed.
 - A nano must never be signed in here as anyone. Its browser says `BROWSER_MARK` in everything it asks for, and `refuse_nanos_browser` turns that away before the session, in every web route. A route that anyone may read can leave it out with `without_middleware`. `services::own_sites` only gives the nano a clear answer sooner, for wherever anyone in its space opens Nanocrew.

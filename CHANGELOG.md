@@ -11,6 +11,7 @@ Changed:
 Fixed:
 
 - Typing in a long chat no longer freezes and then shows several letters at once. While nanos worked, your browser saved the whole chat again after each of their steps, and your letters had to wait for that. Now it saves it once, when you leave the page.
+- Typing next to a nano's live screen no longer gets slow when something moves there, such as an ad or a video. Your letters come first, and the picture catches up when you pause.
 
 Security:
 
