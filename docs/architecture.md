@@ -294,6 +294,16 @@ The home folder of its commands is a volume too, `{name}-home`, so tools stay in
 - A provider charges while a machine is awake, so looking at one never wakes it or keeps it on.
 - A copy of a disk has everything that was on it. So the one that new machines on Railway start from is only made on a machine nobody used, or one nano's files and sign-ins would end up with all others.
 
+### Files for people, and PDFs
+
+`give_files` hands over copies of files: to a group, along with an answer to another nano, or to the person in the nano's own chat. That person sees them there in place of the call (`givenFiles`). If they wrote from a chat app, `answers::made` finds the files too, and they go there after the answer, or a link does.
+
+With `as_pdf`, `actions::printing` makes a PDF of each file first. Nanos could always do that with commands, but each time they looked for a way, installed programs and tried again. Now it's one call that needs no yes, so it mustn't be a way around the ones that do:
+
+- Our server makes the whole page: Markdown becomes HTML, and pictures from the workspace are redrawn and put into it. The computer only prints that, with a script of ours and a browser profile that's thrown away.
+- The page starts with a `Content-Security-Policy` that allows no scripts, frames or addresses. That can't keep a page from sending the browser elsewhere with a `<meta http-equiv="refresh">`, which could print a file from outside the workspace, so that attribute is taken out.
+- Office files aren't made into PDFs this way, because LibreOffice loads what they link to. A nano does that with a command, which goes by its rules.
+
 ### The browser
 
 Its owner signs in there, and types there while they have control. If a nano's own programs could reach it, what they leave there would still be at work in that moment. So the browser runs as another user, and:

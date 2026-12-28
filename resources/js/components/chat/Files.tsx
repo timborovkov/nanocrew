@@ -1,6 +1,7 @@
 import { Link, usePage } from '@inertiajs/react';
-import { PaperclipIcon } from 'lucide-react';
+import { DownloadIcon, PaperclipIcon } from 'lucide-react';
 
+import { buttonVariants } from '@/components/ui/button-variants';
 import { BESIDE, besideAddress, fileAt } from '@/lib/beside';
 import { fileSize } from '@/lib/files';
 import type { SentFile } from '@/lib/types';
@@ -10,31 +11,53 @@ interface Props {
     files: SentFile[];
     /** Whether they're on the side of whoever is looking. */
     own?: boolean;
+    /** Whether each can be downloaded right here, because that's what they're for. */
+    downloads?: boolean;
 }
 
 /** The files that came with a message, with pictures below the rest. Each opens beside the chat. */
-export default function Files({ files, own = false }: Props) {
+export default function Files({ files, own = false, downloads = false }: Props) {
     const isPicture = ({ image, href }: SentFile) => image && Boolean(href);
     const others = files.filter((file) => !isPicture(file));
     const pictures = files.filter(isPicture);
 
     return (
         <div className="flex max-w-full flex-col gap-2">
-            {others.length > 0 && <Row label="Files" files={others} own={own} />}
-            {pictures.length > 0 && <Row label="Pictures" files={pictures} own={own} />}
+            {others.length > 0 && (
+                <Row label="Files" files={others} own={own} downloads={downloads} />
+            )}
+            {pictures.length > 0 && (
+                <Row label="Pictures" files={pictures} own={own} downloads={downloads} />
+            )}
         </div>
     );
 }
 
-function Row({ label, files, own }: { label: string; files: SentFile[]; own: boolean }) {
+interface RowProps extends Required<Props> {
+    label: string;
+}
+
+function Row({ label, files, own, downloads }: RowProps) {
     return (
         <ul
             aria-label={label}
             className={cn('flex max-w-full flex-wrap gap-2', own && 'justify-end')}
         >
             {files.map((file) => (
-                <li key={file.id} className="max-w-full">
-                    <File {...file} />
+                <li key={file.id} className="flex max-w-full min-w-0 items-center gap-1">
+                    <div className="min-w-0">
+                        <File {...file} />
+                    </div>
+                    {downloads && file.href && (
+                        <a
+                            href={file.href}
+                            download={file.name}
+                            aria-label={`Download ${file.name}`}
+                            className={buttonVariants({ variant: 'ghost', size: 'icon' })}
+                        >
+                            <DownloadIcon />
+                        </a>
+                    )}
                 </li>
             ))}
         </ul>

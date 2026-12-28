@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use app::actions::nanos;
+use app::actions::{nanos, printing};
 use app::config::services::SandboxConfig;
 use app::models::{ApprovalMode, Effect, Nano, RuleKind, User};
 use app::services::approvals::{Rule, Standing};
@@ -249,6 +249,75 @@ async fn files_persist_and_exit_codes_come_back() -> laravel::Result<()> {
 
     assert_eq!((wrote.exit_code, wrote.output.as_str()), (Some(0), "/workspace\n"));
     assert_eq!((read.exit_code, read.output.as_str()), (Some(3), "it's here\noops\n"));
+
+    Ok(())
+}
+
+#[laravel::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_file_becomes_a_pdf_that_loads_nothing(_app: Application) -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 60));
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
+    let nano = Nano {
+        sandbox: new_name(),
+        ..nano
+    };
+    let write = async |path: &str, text: &str| sandbox.write_file(&nano.sandbox, path, text.as_bytes()).await;
+
+    // Whatever isn't in the workspace mustn't end up in it, by any way there is...
+    let sneaky = "<p>Tea</p><iframe src='file:///etc/passwd' width=600 height=400></iframe>\
+                  <object data='file:///etc/passwd' type='text/plain' width=600 height=400></object>\
+                  <meta http-equiv='refresh' content='0;url=file:///etc/passwd'>\
+                  <script>document.body.append('it ran'); location = 'file:///etc/passwd'</script>";
+    write("sneaky.html", sneaky).await?;
+    write(
+        "book.md",
+        &format!(
+            "# Чай 茶\n\n![Leaf](img/leaf.png)\n\n{sneaky}\n\n{}",
+            "Hot water. ".repeat(3_000)
+        ),
+    )
+    .await?;
+    sandbox
+        .run(
+            &nano.sandbox,
+            "mkdir img && python3 -c \"from PIL import Image; Image.new('RGB', (90, 90), 'red').save('img/leaf.png')\"",
+        )
+        .await?;
+
+    let mut told = Vec::new();
+
+    for path in ["sneaky.html", "book.md"] {
+        let pdf = printing::pdf_of(&nano, &sandbox, path).await?;
+        sandbox.write_file(&nano.sandbox, "made.pdf", &pdf).await?;
+        let read = sandbox
+            .run(
+                &nano.sandbox,
+                "pdfinfo made.pdf | grep -E '^(Title|Page size)'; pdfimages -list made.pdf | grep -c ' image '; \
+                 pdftotext made.pdf - | tr -s '[:space:]' ' ' | cut -c 1-2000; ls -A /tmp | grep '^tmp' || echo clean",
+            )
+            .await?;
+        told.push(read.output);
+    }
+
+    sandbox.destroy(&nano.sandbox).await?;
+
+    for told in &told {
+        assert!(!told.contains("root:") && !told.contains("it ran"), "{told}");
+        assert!(told.contains("Tea") && told.trim_end().ends_with("clean"), "{told}");
+    }
+
+    // The page that would have been inside stays empty, but the picture is there...
+    let pictures = |told: &str| told.lines().nth(2).and_then(|count| count.parse::<u32>().ok());
+    assert!(pictures(&told[1]) > pictures(&told[0]), "{told:?}");
+
+    let book = &told[1];
+    assert!(
+        book.contains("Чай 茶") && book.contains("(A4)") && book.contains("Tea 1 Hot"),
+        "{book}"
+    );
+    assert!(book.contains("Hot water."), "{book}");
 
     Ok(())
 }
@@ -1664,6 +1733,7 @@ perl /tmp/pages.pl >/dev/null 2>&1 &"#;
             .to_vec(),
         outside: false,
         others: false,
+        in_public: false,
         changed: 0,
         yes_to_lists: Vec::new(),
         connected: Default::default(),

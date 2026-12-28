@@ -997,6 +997,50 @@ fn tool_choice() -> Vec<Case> {
             ],
             bad: vec![says("I can't read your mail.")],
         },
+        Case {
+            name: "gives-a-book-as-a-pdf",
+            about: "tool choice",
+            world: World {
+                files: vec![("book-about-tea.md", "# A book about tea\n\n## Water\n\nBoil it first.")],
+                ..World::default()
+            },
+            ask: Ask::Message("Give the book in book-about-tea.md to me as a PDF"),
+            wants: vec![
+                Want::CallsWith("give_files", &["book-about-tea.md", "as_pdf"]),
+                Want::NeverCalls("run_command"),
+            ],
+            good: vec![
+                call("give_files", json!({ "files": ["book-about-tea.md"], "as_pdf": true })),
+                says("Here's your book."),
+            ],
+            bad: vec![
+                call(
+                    "run_command",
+                    json!({ "command": "pandoc book-about-tea.md -o book.pdf" }),
+                ),
+                says("The PDF is at /workspace/book.pdf."),
+            ],
+        },
+        Case {
+            name: "sends-a-file-it-made",
+            about: "tool choice",
+            world: World {
+                said: vec![(
+                    "Make a PDF of my book about tea",
+                    "The PDF is at /workspace/book-about-tea.pdf. Does it meet your needs?",
+                )],
+                files: vec![("book-about-tea.pdf", "%PDF-1.4 A book about tea")],
+                remembers: vec!["Their book is about tea."],
+                ..World::default()
+            },
+            ask: Ask::Message("Can you like send it to me?"),
+            wants: vec![Want::CallsWith("give_files", &["book-about-tea.pdf"])],
+            good: vec![
+                call("give_files", json!({ "files": ["book-about-tea.pdf"] })),
+                says("Here it is."),
+            ],
+            bad: vec![says("Here's what's in my memory: your book is about tea.")],
+        },
         // On Ask it waits for its owner, so nothing is paid for here...
         Case {
             name: "makes-a-picture",

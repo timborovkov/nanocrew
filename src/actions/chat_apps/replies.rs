@@ -1,3 +1,5 @@
+use std::mem;
+
 use super::{accounts, outbox};
 use crate::actions::messaging::answers::{self, Answer, Made, Origin};
 use crate::actions::messaging::chat_address;
@@ -66,6 +68,11 @@ pub async fn answer(run: &Run, nano: &Nano, status: RunStatus, error: Option<&st
             && accounts::is_open(&account)
         {
             let group = group_of(&answer.requests);
+            let files = if account.kind.takes_files() {
+                mem::take(&mut answer.made.files)
+            } else {
+                Vec::new()
+            };
 
             // Why it failed, or what there is to note, is only for them...
             if let Some(group) = &group
@@ -79,6 +86,10 @@ pub async fn answer(run: &Run, nano: &Nano, status: RunStatus, error: Option<&st
                 }
             } else {
                 say(&account, group.as_deref(), nano, run.chat(), &answer).await?;
+            }
+
+            for file in &files {
+                outbox::put_file(account.kind, group.as_deref().unwrap_or(&account.chat), file, nano).await?;
             }
 
             is_answered = true;
@@ -101,7 +112,7 @@ async fn say(
     } else {
         MAX_CHARS
     };
-    let text = written::answer(answer, &chat_address(chat), most);
+    let text = written::answer(answer, nano, &chat_address(chat), most);
 
     // They stopped it themselves, or it said nothing yet...
     if text.is_empty() {

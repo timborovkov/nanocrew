@@ -99,6 +99,8 @@ pub struct TelegramOutgoing {
     pub body: String,
     pub nano_id: Option<u64>,
     pub telegram_card_id: Option<u64>,
+    /// A file that goes instead of the words. Those only say where it is, in case the app doesn't take it.
+    pub shared_file_id: Option<u64>,
     #[default]
     pub attempts: u32,
     pub not_before: Option<Timestamp>,

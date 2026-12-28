@@ -26,7 +26,7 @@ const MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
 
 pub(super) const VIDEO: &str = "video/mp4";
 
-const BINARY: &str = "application/octet-stream";
+pub(super) const BINARY: &str = "application/octet-stream";
 
 /// A file on disk that isn't with a message in the chat yet.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -69,6 +69,14 @@ impl Sent {
             size: file.size,
             image: file.is_image(),
             href: (!file.path.is_empty()).then(|| format!("/groups/{group_id}/files/{}", file.id)),
+        }
+    }
+
+    /// One that a nano gave whoever it works for.
+    pub fn by_nano(file: &SharedFile, nano_id: u64) -> Self {
+        Self {
+            href: (!file.path.is_empty()).then(|| format!("/nanos/{nano_id}/given/{}", file.id)),
+            ..Self::in_group(file, 0)
         }
     }
 }

@@ -2,7 +2,7 @@ use laravel::db;
 
 use crate::actions::app_offers::Offer;
 use crate::actions::backup_schedules::PAGE as BACKUPS;
-use crate::models::{ChatId, Page, Person, Run};
+use crate::models::{ChatId, Page, Person, Run, SharedFile};
 use crate::services::feed::Feed;
 
 /// The page about usage.
@@ -63,6 +63,11 @@ pub fn usage_address() -> String {
 /// was shared.
 pub fn page_address(page: &Page) -> String {
     address(&format!("/pages/{}", page.id))
+}
+
+/// Where someone reads a file that a nano gave them in its own chat.
+pub fn file_address(nano_id: u64, file: &SharedFile) -> String {
+    address(&format!("/nanos/{nano_id}?shared={}", file.id))
 }
 
 /// Where the owner connects an app that a nano offers.

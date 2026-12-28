@@ -3,7 +3,7 @@ import { nanoDeed } from '@/lib/managing';
 import { offeredApp } from '@/lib/offers';
 import { savedPage } from '@/lib/pages';
 import { askedQuestion } from '@/lib/questions';
-import { describeTool } from '@/lib/tools';
+import { describeTool, givenFiles } from '@/lib/tools';
 import type {
     Card,
     Entry,
@@ -281,6 +281,7 @@ function isPlain(use: ToolUse): boolean {
         use.denied ||
         HANDS_OVER.has(use.tool) ||
         gaveAnotherNano(use) ||
+        givenFiles(use, 0) !== undefined ||
         savedPage(use) !== undefined ||
         nanoDeed(use) !== undefined ||
         offeredApp(use) !== undefined ||

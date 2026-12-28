@@ -5,12 +5,22 @@ use serde_json::Value;
 
 use super::{accounts, bots, cards};
 use crate::actions::messaging::{self, outgoing};
+use crate::actions::shared_files;
 use crate::models::{TelegramCard, TelegramOutgoing};
 use crate::services::telegram::{Api, Refusal};
 
 /// Send the next message of every chat. A tick calls it once a second, which is as fast as Telegram
 /// wants messages in one chat. They stay in order, and wait here when Telegram is down.
 pub async fn send() -> laravel::Result<()> {
+    send_next(false).await
+}
+
+/// The same for files, in a tick of their own, because they take a while and other chats shouldn't wait for them.
+pub async fn send_files() -> laravel::Result<()> {
+    send_next(true).await
+}
+
+async fn send_next(files: bool) -> laravel::Result<()> {
     let Some(bot) = bots::current().await? else {
         return Ok(());
     };
@@ -20,13 +30,18 @@ pub async fn send() -> laravel::Result<()> {
         return Ok(());
     }
 
-    cards::close_settled().await?;
+    if !files {
+        cards::close_settled().await?;
+    }
 
     let Some(api) = bots::api(&bot).await? else {
         return Ok(());
     };
 
-    for message in outgoing::due(next().await?, now, |message| message.not_before) {
+    let mut messages = next().await?;
+    messages.retain(|message| message.shared_file_id.is_some() == files);
+
+    for message in outgoing::due(messages, now, |message| message.not_before) {
         if !deliver(&api, message, now).await? {
             break;
         }
@@ -45,12 +60,34 @@ async fn next() -> laravel::Result<Vec<TelegramOutgoing>> {
 /// Send one. Returns false if the others have to wait too.
 async fn deliver(api: &Api, mut message: TelegramOutgoing, now: Timestamp) -> laravel::Result<bool> {
     let mut body: Value = serde_json::from_str(&message.body)?;
-    let mut sent = api.call::<Value>(&message.method, &body).await;
+    let mut sent;
 
-    // It may only dislike the formatting, and the words matter more...
-    if matches!(sent, Err(Refusal::Rejected(_))) && has_formatting(&body) {
-        body["entities"] = Value::Array(Vec::new());
+    if message.shared_file_id.is_some() {
+        sent = match shared_files::to_send(message.shared_file_id).await? {
+            Some(file) => api.give(&body, &file).await,
+            None => Err(Refusal::Rejected("a file that's gone".to_owned())),
+        };
+
+        // They get the link then, as the next message...
+        let is_refused = match &sent {
+            Err(Refusal::Rejected(_)) => true,
+            Err(Refusal::Down) => outgoing::gives_up_on_file(message.attempts),
+            _ => false,
+        };
+
+        if is_refused {
+            update!(message { shared_file_id: None }).await?;
+
+            return Ok(true);
+        }
+    } else {
         sent = api.call::<Value>(&message.method, &body).await;
+
+        // It may only dislike the formatting, and the words matter more...
+        if matches!(sent, Err(Refusal::Rejected(_))) && has_formatting(&body) {
+            body["entities"] = Value::Array(Vec::new());
+            sent = api.call::<Value>(&message.method, &body).await;
+        }
     }
 
     match sent {

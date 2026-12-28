@@ -30,6 +30,15 @@ impl ChatKind {
             Self::Sms => "SMS",
         }
     }
+
+    /// Whether files can be sent there. Teams only takes them from a bot that may use the company's storage, and text
+    /// messages can't hold any, so people get a link there.
+    pub const fn takes_files(self) -> bool {
+        match self {
+            Self::Slack | Self::Whatsapp | Self::Lark => true,
+            Self::Teams | Self::Sms => false,
+        }
+    }
 }
 
 /// How this install reaches an app where people chat. There's at most one of each kind.
@@ -110,6 +119,8 @@ pub struct ChatOutgoing {
     pub chat: String,
     pub text: String,
     pub nano_id: Option<u64>,
+    /// A file that goes instead of the words. Those only say where it is, in case the app doesn't take it.
+    pub shared_file_id: Option<u64>,
     #[default]
     pub attempts: u32,
     pub not_before: Option<Timestamp>,

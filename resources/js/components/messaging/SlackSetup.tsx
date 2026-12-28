@@ -26,6 +26,7 @@ const MANIFEST = {
                 'app_mentions:read',
                 'chat:write',
                 'files:read',
+                'files:write',
                 'im:history',
                 'reactions:write',
                 'users:read',

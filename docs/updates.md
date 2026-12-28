@@ -53,9 +53,9 @@ To move from your own build to releases, take `COMPOSE_FILE` and `COMPOSE_PATH_S
 
 ## Unreleased
 
-Your nanos can now answer in [Telegram groups](telegram.md#in-a-group), [Slack channels](slack.md#in-a-channel), [Teams channels and group chats](teams.md#in-a-channel-or-group-chat) and [Lark groups](lark.md#in-a-group). Telegram needs nothing for that. If you set up one of the others before, do this once. Until then it works as before, in your own chat only:
+Your nanos can now answer in [Telegram groups](telegram.md#in-a-group), [Slack channels](slack.md#in-a-channel), [Teams channels and group chats](teams.md#in-a-channel-or-group-chat) and [Lark groups](lark.md#in-a-group). Files they give you arrive in Telegram, Slack, WhatsApp and Lark too. Telegram and WhatsApp need nothing for that. If you set up one of the others before, do this once. Until then it works as before, in your own chat only and with links to files:
 
-- **Slack.** In the [app's settings](https://api.slack.com/apps), add the scope `app_mentions:read` under OAuth & Permissions and the bot event `app_mention` under Event Subscriptions. Then install the app to your workspace again. If the bot's token changed, paste the new one in Settings, under Messaging.
+- **Slack.** In the [app's settings](https://api.slack.com/apps), add the scopes `app_mentions:read` and `files:write` under OAuth & Permissions and the bot event `app_mention` under Event Subscriptions. Then install the app to your workspace again. If the bot's token changed, paste the new one in Settings, under Messaging.
 - **Teams.** Download the Teams app from Settings, under Messaging, and upload it in place of the old one.
 - **Lark.** Import the permissions from Settings, under Messaging, again. Then create a new version and publish it.
 

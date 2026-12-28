@@ -1,22 +1,25 @@
-//! Files that nanos give each other. They're copied out of one computer when they're given, and into the
-//! other when its nano next reads something there, so nothing is ever mounted and any place works.
+//! Files that nanos give each other, and the people they work for. They're copied out of one computer when
+//! they're given, and into the other when its nano next reads something there, so nothing is ever mounted and any
+//! place works.
 //!
 //! What goes along with a request or an answer is an `Upload` of the run that brings it. What a group got,
-//! and what waits for an answer to be finished, is a `SharedFile`.
+//! and what waits for an answer to be finished, is a `SharedFile`. So is what a nano gave in its own chat, and that
+//! one only has its run.
 
 use std::collections::{HashMap, HashSet};
 
+use laravel::ai::ToolOutput;
 use laravel::db::{self, FromRow, Json};
 use laravel::model::{create, update};
 use laravel::time::SignedDuration;
 
 use crate::actions::marks::Mark;
-use crate::actions::places;
 use crate::actions::uploads::{self, Kept, Sent};
-use crate::actions::{deliveries, groups};
+use crate::actions::{deliveries, groups, places, printing};
 use crate::models::{
-    ChatId, Exchange, ExchangeStatus, GroupMessage, Nano, Run, RunStatus, SharedFile, Trigger, Upload,
+    ChatId, Exchange, ExchangeStatus, GroupMessage, Nano, Person, Run, RunStatus, SharedFile, Trigger, Upload,
 };
+use crate::services::chat_apps::Sending;
 use crate::services::feed::Feed;
 use crate::services::hidden;
 use crate::services::sandbox::{Sandbox, plain_path};
@@ -97,7 +100,7 @@ impl Shelf {
             .await?;
 
         Ok(Self {
-            kept: read.iter().sum::<u64>() + given_to(&folder).await?,
+            kept: read.iter().sum::<u64>() + kept_in(&folder, false).await?,
             folder,
             full: format!(
                 "{} has no room for more files now. Older ones are cleared every hour. Write what matters instead.",
@@ -106,11 +109,22 @@ impl Shelf {
         })
     }
 
+    /// What a nano gives whoever it works for counts apart from what others gave it, as it does in `forget_old`.
+    async fn of_owner(nano: &Nano) -> laravel::Result<Self> {
+        let folder = uploads::folder(nano.id);
+
+        Ok(Self {
+            kept: kept_in(&folder, true).await?,
+            folder,
+            full: "There's no room for more files in this chat now. Older ones are cleared every hour.".to_owned(),
+        })
+    }
+
     async fn of_group(group_id: u64) -> laravel::Result<Self> {
         let folder = uploads::group_folder(group_id);
 
         Ok(Self {
-            kept: given_to(&folder).await?,
+            kept: kept_in(&folder, false).await?,
             folder,
             full: format!(
                 "This group has no room for more files now: it keeps up to {} GB. Older ones are cleared every hour, \
@@ -122,12 +136,15 @@ impl Shelf {
     }
 }
 
-/// How much is in one folder that isn't an upload, in bytes.
-async fn given_to(folder: &str) -> laravel::Result<u64> {
+/// How much is in one folder that isn't an upload, in bytes: what a nano gave whoever it works for, or the rest.
+async fn kept_in(folder: &str, for_owner: bool) -> laravel::Result<u64> {
     let start = format!("{folder}/");
-    let bytes = db::query!("SELECT COALESCE(SUM(size), 0) FROM shared_files WHERE instr(path, {start}) = 1")
-        .scalar::<u64>()
-        .await?;
+    let bytes = db::query!(
+        "SELECT COALESCE(SUM(size), 0) FROM shared_files WHERE instr(path, {start}) = 1
+        AND (exchange_id IS NULL AND group_message_id IS NULL) = {for_owner}"
+    )
+    .scalar::<u64>()
+    .await?;
 
     Ok(bytes.unwrap_or_default())
 }
@@ -138,11 +155,19 @@ pub async fn copy_for(asked: &Nano, giver: &Nano, paths: &[String]) -> laravel::
         return Ok(Copies::none());
     }
 
-    copy(giver, paths, &Shelf::of_nano(asked).await?).await
+    copy(giver, paths, Form::AsItIs, &Shelf::of_nano(asked).await?).await
+}
+
+/// What becomes of files on their way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    AsItIs,
+    /// The computer keeps the file it's made from, and nothing else.
+    Pdf,
 }
 
 /// Copy files out of a nano's computer, all or none.
-async fn copy(giver: &Nano, paths: &[String], shelf: &Shelf) -> laravel::Result<Copies> {
+async fn copy(giver: &Nano, paths: &[String], form: Form, shelf: &Shelf) -> laravel::Result<Copies> {
     let mut sources: Vec<String> = Vec::new();
 
     for path in paths {
@@ -162,10 +187,25 @@ async fn copy(giver: &Nano, paths: &[String], shelf: &Shelf) -> laravel::Result<
 
     for source in sources {
         let copied = async {
-            let bytes = sandbox
-                .copy_file(&giver.sandbox, &source)
-                .await
-                .map_err(places::told_in_chat)?;
+            let names_pdf = source.ends_with(".pdf");
+            let (name, bytes) = match form {
+                Form::AsItIs => (source.clone(), sandbox.copy_file(&giver.sandbox, &source).await),
+                Form::Pdf => (
+                    printing::named_after(&source),
+                    printing::pdf_of(giver, &sandbox, &source).await,
+                ),
+            };
+            let bytes = bytes.map_err(|error| {
+                // It thinks it has to make that itself first...
+                if error.status() == 404 && names_pdf {
+                    laravel::abort_with(
+                        404,
+                        format!("{error} To make a PDF, give the Markdown, HTML or text file it's of, with as_pdf."),
+                    )
+                } else {
+                    places::told_in_chat(error)
+                }
+            })?;
             let size = copies.bytes() + bytes.len() as u64;
 
             if size > MAX_TOGETHER {
@@ -180,11 +220,18 @@ async fn copy(giver: &Nano, paths: &[String], shelf: &Shelf) -> laravel::Result<
 
             shelf.has_room(size)?;
 
-            uploads::keep_in(&shelf.folder, &safe_name(&source), bytes).await
+            let kept = uploads::keep_in(&shelf.folder, &safe_name(&name), bytes).await?;
+            // Two files can have PDFs of the same name, and neither replaces the other...
+            let source = match form {
+                Form::AsItIs => source,
+                Form::Pdf => format!("{source} as a PDF"),
+            };
+
+            Ok(Copy { source, kept })
         };
 
         match copied.await {
-            Ok(kept) => copies.0.push(Copy { source, kept }),
+            Ok(copy) => copies.0.push(copy),
             Err(error) => {
                 copies.discard().await;
                 return Err(error);
@@ -228,33 +275,146 @@ pub struct Given {
     /// The nano that gets them, unless it's a group.
     pub to: Option<String>,
     pub note: &'static str,
+    /// What the chat shows of them right there, if they're for whoever is in the nano's own chat.
+    pub shown: Vec<Sent>,
 }
 
-/// Give files to whoever a nano works for in this run: the nano that asked, or the group. `nano` is loaded
-/// for the chat the run is in.
-pub async fn give(nano: &Nano, run: &Run, paths: &[String], message: Option<&str>) -> laravel::Result<Given> {
+/// Give files to whoever a nano works for in this run: the nano that asked, the group, or the person. `nano` is
+/// loaded for the chat the run is in.
+pub async fn give(
+    nano: &Nano,
+    run: &Run,
+    paths: &[String],
+    form: Form,
+    message: Option<&str>,
+) -> laravel::Result<Given> {
     if paths.is_empty() {
         return Err(laravel::abort_with(422, "Name at least one file."));
     }
 
     if let Some(group_id) = run.group_id {
-        return give_to_group(nano, run.id, group_id, paths, message).await;
+        return give_to_group(nano, run.id, group_id, paths, form, message).await;
     }
 
     let exchange = match run.exchange_id {
         Some(id) => Exchange::find(id).await?,
         None => None,
     };
-    let asker = match exchange.as_ref().and_then(|exchange| exchange.asker_id) {
+    // Nothing goes back to a nano that only told it something...
+    let Some(exchange) = exchange.filter(|exchange| exchange.awaits_answer) else {
+        return give_to_owner(nano, run.id, paths, form).await;
+    };
+    let asker = match exchange.asker_id {
         Some(id) => Nano::find(id).await?,
         None => None,
     };
 
-    match (exchange, asker) {
-        (Some(exchange), Some(asker)) => give_with_answer(nano, run.id, &exchange, &asker, paths).await,
-        (Some(_), None) => Err(laravel::abort_with(410, "The nano that asked isn't there any more.")),
-        (None, _) => Err(laravel::abort_with(422, "Nobody here can get files from you.")),
+    match asker {
+        Some(asker) => give_with_answer(nano, run.id, &exchange, &asker, paths, form).await,
+        None => Err(laravel::abort_with(410, "The nano that asked isn't there any more.")),
     }
+}
+
+async fn give_to_owner(nano: &Nano, run_id: u64, paths: &[String], form: Form) -> laravel::Result<Given> {
+    let copies = copy(nano, paths, form, &Shelf::of_owner(nano).await?).await?;
+
+    let saved = db::transaction(async |_tx| {
+        still_running(run_id).await?;
+        copies.fit(&Shelf::of_owner(nano).await?)?;
+
+        // It's in nobody's workspace, so there's no folder...
+        save(&copies, "", &mut Names::default(), run_id, None, None).await
+    })
+    .await;
+
+    if saved.is_err() {
+        copies.discard().await;
+    }
+
+    let files = saved?;
+
+    Ok(Given {
+        names: names_of(&files),
+        to: None,
+        note: "Your owner sees them in this chat in Nanocrew, and can open and download them. So don't send a link or the \
+               path. If they wrote from a chat app or by mail, they get them there along with your answer, or a link to \
+               them where files can't be sent.",
+        shown: files.iter().map(|file| Sent::by_nano(file, nano.id)).collect(),
+    })
+}
+
+/// The nano that gave a file in its own chat, if this person may see that there. Nobody else's calls and meetings are
+/// for them. It's nobody for a file of a group, or one that waits for an answer.
+pub async fn giver_to(file: &SharedFile, person: Person) -> laravel::Result<Option<u64>> {
+    if file.exchange_id.is_some() || file.group_message_id.is_some() {
+        return Ok(None);
+    }
+
+    let run = match file.run_id {
+        Some(id) => Run::find(id).await?,
+        None => None,
+    };
+
+    Ok(run
+        .filter(|run| !run.trigger.is_private() || run.user_id == person.id())
+        .map(|run| run.nano_id))
+}
+
+/// The files that a call gave whoever is in the nano's own chat.
+pub fn given_in(tool: &str, output: &ToolOutput) -> Vec<u64> {
+    match output {
+        ToolOutput::Json(output) if tool == "give_files" => output["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|file| file["id"].as_u64())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Those of these files that a run gave in the nano's own chat.
+pub async fn given_to_owner(run_id: u64, ids: Vec<u64>) -> laravel::Result<Vec<SharedFile>> {
+    SharedFile::query()
+        .filter(SharedFile::id.is_in(ids))
+        .filter(SharedFile::run_id.eq(Some(run_id)))
+        .filter(SharedFile::exchange_id.is_null())
+        .filter(SharedFile::group_message_id.is_null())
+        .order_by(SharedFile::id.asc())
+        .get()
+        .await
+}
+
+/// A file as it goes to a chat app, or nothing if it isn't kept any more.
+pub async fn to_send(id: Option<u64>) -> laravel::Result<Option<Sending>> {
+    let file = match id {
+        Some(id) => SharedFile::find(id).await?,
+        None => None,
+    };
+    let Some(file) = file.filter(|file| !file.path.is_empty()) else {
+        return Ok(None);
+    };
+
+    let Ok(bytes) = uploads::read(&(&file).into()).await else {
+        return Ok(None);
+    };
+
+    // Text has nothing in it that says so, and some apps only take what they know...
+    let is_text = file.media_type == uploads::BINARY && !bytes.contains(&0) && std::str::from_utf8(&bytes).is_ok();
+
+    Ok(Some(Sending {
+        name: file.name,
+        media_type: if is_text {
+            "text/plain".to_owned()
+        } else {
+            file.media_type
+        },
+        bytes,
+    }))
+}
+
+fn names_of(files: &[SharedFile]) -> Vec<String> {
+    files.iter().map(|file| file.name.clone()).collect()
 }
 
 async fn give_with_answer(
@@ -263,8 +423,9 @@ async fn give_with_answer(
     exchange: &Exchange,
     asker: &Nano,
     paths: &[String],
+    form: Form,
 ) -> laravel::Result<Given> {
-    let copies = copy(nano, paths, &Shelf::of_nano(asker).await?).await?;
+    let copies = copy(nano, paths, form, &Shelf::of_nano(asker).await?).await?;
 
     let saved = db::transaction(async |_tx| {
         still_running(run_id).await?;
@@ -314,9 +475,10 @@ async fn give_with_answer(
     }
 
     Ok(Given {
-        names: saved?,
+        names: names_of(&saved?),
         to: Some(asker.name.clone()),
         note: "They go along with your answer, once you're done.",
+        shown: Vec::new(),
     })
 }
 
@@ -325,9 +487,10 @@ async fn give_to_group(
     run_id: u64,
     group_id: u64,
     paths: &[String],
+    form: Form,
     message: Option<&str>,
 ) -> laravel::Result<Given> {
-    let mut copies = copy(nano, paths, &Shelf::of_group(group_id).await?).await?;
+    let mut copies = copy(nano, paths, form, &Shelf::of_group(group_id).await?).await?;
     let again = given_before(&Run::find_or_fail(run_id).await?, &copies).await?;
 
     // After a restart it may not know that it did...
@@ -340,6 +503,7 @@ async fn give_to_group(
             names: Vec::new(),
             to: None,
             note: "The group already has these from you, just as they are.",
+            shown: Vec::new(),
         });
     }
 
@@ -401,13 +565,14 @@ async fn give_to_group(
         copies.discard().await;
     }
 
-    let names = saved?;
+    let names = names_of(&saved?);
     laravel::resolve::<Feed>().await?.changed(nano);
 
     Ok(Given {
         names,
         to: None,
         note: "Everyone in the group has them now, so your reply needn't list them.",
+        shown: Vec::new(),
     })
 }
 
@@ -491,25 +656,23 @@ async fn save(
     run_id: u64,
     exchange_id: Option<u64>,
     group_message_id: Option<u64>,
-) -> laravel::Result<Vec<String>> {
+) -> laravel::Result<Vec<SharedFile>> {
     let mut given = Vec::with_capacity(copies.0.len());
 
     for Copy { source, kept } in &copies.0 {
-        let name = names.unused(&kept.name);
-
-        create!(SharedFile {
+        let file = create!(SharedFile {
             exchange_id: exchange_id,
             group_message_id: group_message_id,
             run_id: Some(run_id),
             source: source,
             folder: folder,
-            name: &name,
+            name: names.unused(&kept.name),
             media_type: &kept.media_type,
             size: kept.size,
             path: &kept.path,
         })
         .await?;
-        given.push(name);
+        given.push(file);
     }
 
     Ok(given)
@@ -625,11 +788,17 @@ impl Exchanged {
     }
 }
 
-/// Forget what was meant for answers that will never come.
+/// Forget what was meant for answers that will never come, and what was given in chats that are gone.
 pub async fn forget_unsent() -> laravel::Result<()> {
     let open = ExchangeStatus::Open;
 
     db::query!("DELETE FROM shared_files WHERE exchange_id IN (SELECT id FROM exchanges WHERE status <> {open})")
+        .delete()
+        .await?;
+    SharedFile::query()
+        .filter(SharedFile::exchange_id.is_null())
+        .filter(SharedFile::group_message_id.is_null())
+        .filter(SharedFile::run_id.is_null())
         .delete()
         .await?;
 
@@ -672,6 +841,30 @@ pub async fn forget_old() -> laravel::Result<()> {
                 update!(file { path: "" }).await
             })
             .await?;
+        }
+    }
+
+    let given = SharedFile::query()
+        .filter(SharedFile::exchange_id.is_null())
+        .filter(SharedFile::group_message_id.is_null())
+        .filter(SharedFile::path.ne(""))
+        .select_column(SharedFile::run_id);
+    let givers = Run::query().filter(Run::id.is_in(given));
+    let givers: HashSet<u64> = givers.pluck(Run::nano_id).await?.into_iter().collect();
+
+    for nano_id in givers {
+        let runs = Run::query().filter(Run::nano_id.eq(nano_id));
+        let files = SharedFile::query()
+            .filter(SharedFile::exchange_id.is_null())
+            .filter(SharedFile::group_message_id.is_null())
+            .filter(SharedFile::run_id.is_in(runs.select_column(Run::id)))
+            .filter(SharedFile::path.ne(""))
+            .order_by(SharedFile::id.desc())
+            .get()
+            .await?;
+
+        for mut file in past(files, STAYS, |file| file.size, |_| false) {
+            update!(file { path: "" }).await?;
         }
     }
 

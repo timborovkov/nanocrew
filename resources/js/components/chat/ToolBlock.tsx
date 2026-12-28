@@ -39,6 +39,7 @@ import NanoLine from '@/components/chat/NanoLine';
 import OfferCard from '@/components/chat/OfferCard';
 import QuestionCard from '@/components/chat/QuestionCard';
 import Sources from '@/components/chat/Sources';
+import Files from '@/components/chat/Files';
 import EmailInput from '@/components/chat/EmailInput';
 import ToolInput from '@/components/chat/ToolInput';
 import ToolLine, { ToolStatus, ToolText } from '@/components/chat/ToolLine';
@@ -52,6 +53,7 @@ import { MAKING, savedPage } from '@/lib/pages';
 import { askedQuestion } from '@/lib/questions';
 import {
     describeTool,
+    givenFiles,
     lineCount,
     shortNote,
     wasStopped,
@@ -189,6 +191,7 @@ export default function ToolBlock(props: Props) {
     const offer = offeredApp(props.use);
     const deed = nanoDeed(props.use);
     const question = askedQuestion(props.use);
+    const files = givenFiles(props.use, props.nanoId);
 
     if (deed) {
         return <NanoLine deed={deed} />;
@@ -196,6 +199,14 @@ export default function ToolBlock(props: Props) {
 
     if (question) {
         return <QuestionCard asked={question} />;
+    }
+
+    if (files) {
+        return (
+            <div data-from="tool" className="chat-tool">
+                <Files files={files} downloads />
+            </div>
+        );
     }
 
     if (offer) {

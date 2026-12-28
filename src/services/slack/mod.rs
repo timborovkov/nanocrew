@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::models::ChatApp;
-use crate::services::chat_apps::{Incoming, Me, Refusal};
+use crate::services::chat_apps::{Incoming, Me, Refusal, Sending};
 use crate::services::chat_line::Caller;
 
 pub mod incoming;
@@ -22,6 +22,7 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 /// The only place that files are fetched from. A file can say it's anywhere, and the token goes along.
 const FILES: &str = "files.slack.com";
 const FILE_TIMEOUT: Duration = Duration::from_secs(30);
+const SEND_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// How many characters one message holds.
 pub const MOST_CHARS: usize = 12_000;
@@ -111,6 +112,47 @@ impl Api {
         }
 
         self.post("chat.postMessage", &body).await.map(drop)
+    }
+
+    /// Send a file. Slack says where it goes, and shows it once it's told that it's there.
+    pub async fn give(&self, chat: &str, file: &Sending) -> Result<(), Refusal> {
+        let (channel, thread) = incoming::place(chat);
+        let size = file.bytes.len().to_string();
+        let request = self.ask(client::post(format!("{ADDRESS}/files.getUploadURLExternal")));
+        let place = read(
+            request
+                .form([("filename", file.name.as_str()), ("length", &size)])
+                .await,
+        )?;
+        let address = place["upload_url"].as_str().unwrap_or_default();
+
+        if !Self::may_fetch(address) {
+            return Err(Refusal::Rejected("a place for files somewhere else".to_owned()));
+        }
+
+        // The address is the key, so the token stays here...
+        let response = client::post(address)
+            .redact_url()
+            .configure_transport(|transport| transport.redirect(Policy::none()))
+            .timeout(SEND_TIMEOUT)
+            .attach("filename", file.attached())
+            .await
+            .map_err(|_| Refusal::Down)?;
+
+        if !response.successful() {
+            return Err(Refusal::Down);
+        }
+
+        let mut body = json!({
+            "files": [{ "id": place["file_id"], "title": file.name }],
+            "channel_id": channel,
+        });
+
+        if let Some(thread) = thread {
+            body["thread_ts"] = thread.into();
+        }
+
+        self.post("files.completeUploadExternal", &body).await.map(drop)
     }
 
     /// Show on a message that it arrived.

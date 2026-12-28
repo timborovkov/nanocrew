@@ -6,6 +6,7 @@ Each release has a heading with its version, and what's below it goes into the r
 
 New:
 
+- **Get files from your nanos right in the chat.** Ask for a file, and it's there to open or download with one press. Ask for a PDF, and a nano makes one of its Markdown, HTML or plain text in a single step, with pictures and page numbers. If you asked in Telegram, Slack, WhatsApp or Lark, the file arrives there too, and in Teams, by SMS or mail you get a link. Before, it had to find its own way each time, and could only tell you where the file was. Slack and Lark need [a new permission](https://github.com/timborovkov/nanocrew/blob/main/docs/updates.md#unreleased) for that.
 - **Talk to your nanos in group chats.** Add the bot to a Telegram group, a Slack channel, a Teams channel or group chat, or a Lark group, and mention it. Your nano answers there, for everyone to read. What it asks you stays in your own chat with it, and what else people say in the group isn't kept. Slack, Teams and Lark need [one more step](https://github.com/timborovkov/nanocrew/blob/main/docs/updates.md#unreleased) if you set them up before. WhatsApp doesn't let a bot into your groups.
 
 Changed:

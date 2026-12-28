@@ -20,11 +20,12 @@ export const BESIDE = {
 
 /** Which file is at an address the server gave a chat. One that's still being sent isn't there yet. */
 export function fileAt(href: string): Beside | undefined {
-    const [, kind, id] = /^\/(nanos\/\d+\/uploads|groups\/\d+\/files)\/(\d+)$/.exec(href) ?? [];
+    const [, kind, id] =
+        /^\/(nanos\/\d+\/uploads|nanos\/\d+\/given|groups\/\d+\/files)\/(\d+)$/.exec(href) ?? [];
 
     if (!kind) {
         return undefined;
     }
 
-    return kind.startsWith('nanos') ? { upload: Number(id) } : { shared: Number(id) };
+    return kind.endsWith('/uploads') ? { upload: Number(id) } : { shared: Number(id) };
 }

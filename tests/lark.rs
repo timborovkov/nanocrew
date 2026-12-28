@@ -11,8 +11,9 @@ use app::services::lark::frame::{DATA, Frame};
 use app::services::lark::socket::Line;
 use app::services::lark::{Keys as LarkKeys, Place};
 use app::services::runner::Runner;
+use app::services::sandbox::Sandbox;
 use futures_util::{SinkExt, StreamExt};
-use laravel::ai::Agent;
+use laravel::ai::{Agent, Reply};
 use laravel::crypt::encrypt_string;
 use laravel::db;
 use laravel::http::client::{self, Request};
@@ -78,6 +79,13 @@ impl Lark {
                     return client::response().body(vec![b'x'; 12]);
                 }
 
+                if path == "open-apis/im/v1/files" {
+                    assert!(request.has_file("file", "tea.md"));
+                    assert_eq!(request.data(), json!({ "file_type": "stream", "file_name": "tea.md" }));
+
+                    return client::response().json(json!({ "code": 0, "data": { "file_key": "file_1" } }));
+                }
+
                 seen.lock()
                     .expect("lock")
                     .push((path.clone(), request.json().unwrap_or_default()));
@@ -115,7 +123,9 @@ impl Lark {
 
         calls
             .iter()
-            .filter(|(path, _)| path == "open-apis/im/v1/messages?receive_id_type=chat_id")
+            .filter(|(path, body)| {
+                path == "open-apis/im/v1/messages?receive_id_type=chat_id" && body["msg_type"] != "file"
+            })
             .map(|(_, body)| {
                 assert_eq!((&body["receive_id"], &body["msg_type"]), (&json!(CHAT), &json!("post")));
                 let content: Value =
@@ -270,6 +280,7 @@ async fn take(app: &Application, nano: &Nano, calls: &[Value]) -> laravel::Resul
 
     for _ in 0..40 {
         app.tick("send-chat-apps").await?;
+        app.tick("send-chat-app-files").await?;
 
         if ChatOutgoing::query().count().await? == 0 {
             return Ok(());
@@ -508,6 +519,33 @@ async fn a_nano_answers_in_a_group_when_it_is_mentioned(app: Application) -> lar
         .collect();
     assert_eq!(sent, [json!("oc_group")]);
     assert_eq!(ChatAccount::query().first_or_fail().await?.chat, CHAT);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn files_it_gives_arrive(app: Application) -> laravel::Result<()> {
+    let lark = Lark::start();
+    let sandbox = app.swap(Sandbox::fake());
+    let _model = NanoAgent::fake()
+        .script([
+            Reply::call("give_files", json!({ "files": ["tea.md"] })),
+            Reply::text("Here's your book."),
+        ])
+        .prevent_stray_prompts();
+    let (_, nano) = install().await?;
+    link(&nano).await?;
+    sandbox.write_file(&nano.sandbox, "tea.md", b"Tea").await?;
+
+    take(&app, &nano, &[lark.text("Send me the book")]).await?;
+    assert_eq!(lark.texts(), ["Here's your book."]);
+
+    let calls = lark.calls.lock().expect("lock");
+    let (_, sent) = calls.last().expect("a file");
+    assert_eq!(
+        *sent,
+        json!({ "receive_id": CHAT, "msg_type": "file", "content": r#"{"file_key":"file_1"}"# })
+    );
 
     Ok(())
 }

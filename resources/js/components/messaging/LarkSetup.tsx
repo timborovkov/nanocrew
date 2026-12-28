@@ -31,6 +31,7 @@ const PERMISSIONS = JSON.stringify({
             'im:message:readonly',
             'im:message:send_as_bot',
             'im:message.reactions:write_only',
+            'im:resource:upload',
             'contact:contact.base:readonly',
             'contact:user.base:readonly',
         ],
