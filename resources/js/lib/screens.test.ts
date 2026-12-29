@@ -1,6 +1,14 @@
 import { expect, test } from 'bun:test';
 
-import { closesSheet, goesAway, isOverList, openedFromList, staysOpen, tabOf } from '@/lib/screens';
+import {
+    canBePulled,
+    closesSheet,
+    goesAway,
+    isOverList,
+    openedFromList,
+    staysOpen,
+    tabOf,
+} from '@/lib/screens';
 
 test('a chat covers the places of the app, and what is within them does not', () => {
     expect(
@@ -15,6 +23,11 @@ test('what is opened from the list lies on top of it', () => {
     expect(['/nanos/1', '/groups/2', '/nanos/new', '/import'].every(isOverList)).toBe(true);
     // They lead back to a chat, or somewhere else...
     expect(['/', '/pages/1', '/nanos/1/export', '/approvals'].some(isOverList)).toBe(false);
+});
+
+test('a finger pulls a chat away, but never a form', () => {
+    expect(['/nanos/1', '/groups/2'].every(canBePulled)).toBe(true);
+    expect(['/nanos/new', '/groups/new', '/import', '/'].some(canBePulled)).toBe(false);
 });
 
 test('going back only leads to the list if it was there right before', () => {

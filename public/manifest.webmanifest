@@ -23,14 +23,14 @@
     "screenshots": [
         {
             "src": "/icons/screen-phone.jpg",
-            "sizes": "585x1344",
+            "sizes": "585x1269",
             "type": "image/jpeg",
             "form_factor": "narrow",
             "label": "A nano reports in the morning, and gets an answer"
         },
         {
             "src": "/icons/screen-wide.jpg",
-            "sizes": "980x968",
+            "sizes": "980x1014",
             "type": "image/jpeg",
             "form_factor": "wide",
             "label": "A nano shows what last month cost, on a page of its own"

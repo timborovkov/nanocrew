@@ -68,7 +68,7 @@ export default function Sidebar({ path, className }: Props) {
                 className,
             )}
         >
-            <header className="flex flex-wrap items-center gap-x-1 gap-y-2 px-3 pt-[calc(0.75rem+var(--safe-top))] pb-2 max-md:gap-y-1 max-md:px-5 max-md:pt-[calc(0.5rem+var(--safe-top))] max-md:pb-3">
+            <header className="flex items-center gap-x-1 gap-y-2 px-3 pt-[calc(0.75rem+var(--safe-top))] pb-2 max-md:px-5 md:flex-wrap max-md:pt-[calc(0.5rem+var(--safe-top))] max-md:pb-3">
                 <Link
                     href="/"
                     className="flex min-w-0 flex-1 items-center gap-2.5 px-2 py-1 text-heading3 font-semibold max-md:hidden pointer-coarse:min-h-10"

@@ -80,7 +80,10 @@
         }
     }
 
-    /* Room for the nano's face beside its own side. A phone has none to spare. */
+    /*
+     * Room for the nano's face beside its own side. A phone has none to spare. Where there's enough beside the
+     * column, the face stands out there, so what's said is right above the message box.
+     */
     .chat-log[data-faces]
         > :is(
             [data-from='nano'],
@@ -91,6 +94,11 @@
             [data-continues]
         ) {
         @apply sm:ml-14 sm:w-[calc(100%-3.5rem)];
+        @apply @min-[57rem]/timeline:ml-0 @min-[57rem]/timeline:w-full;
+    }
+
+    .chat-log[data-faces] > :is([data-from='face'], [data-from='thinking']:not([data-continues])) {
+        @apply @min-[57rem]/timeline:-ml-14;
     }
 
     /* What someone jumped to, until they've seen it. */
