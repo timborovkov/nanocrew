@@ -37,7 +37,7 @@ export default function Import({ prompts }: Props) {
             <PageHeader>
                 <h1 className="text-heading3 font-medium">Import</h1>
             </PageHeader>
-            <div className="min-h-0 flex-1 overflow-y-auto p-5 md:p-8">
+            <div data-scroller className="min-h-0 flex-1 overflow-y-auto p-5 md:p-8">
                 <div className="mx-auto max-w-2xl">
                     {!found && (
                         <div className="space-y-8">

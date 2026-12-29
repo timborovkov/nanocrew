@@ -95,6 +95,7 @@ export function ControlDialog({
         >
             {trigger}
             <DialogContent
+                isFull
                 showCloseButton={false}
                 onBack={() => onChange(false)}
                 finalFocus={finalFocus}

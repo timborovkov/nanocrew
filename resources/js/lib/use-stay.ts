@@ -76,7 +76,7 @@ export function stepsBetween(there: number | undefined, here: number | undefined
     return there === undefined || here === undefined ? 1 : here - there || 1;
 }
 
-function entryIndex(): number | undefined {
+export function entryIndex(): number | undefined {
     const navigation = navigationOf(window);
 
     return navigation ? navigation.currentEntry?.index : numberOf(window.history);

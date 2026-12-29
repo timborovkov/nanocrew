@@ -1,23 +1,9 @@
-import { useSyncExternalStore } from 'react';
 import type { KeyboardEvent } from 'react';
 
-const QUERY = '(pointer: coarse)';
-
-function subscribe(listener: () => void): () => void {
-    const query = matchMedia(QUERY);
-    query.addEventListener('change', listener);
-
-    return () => query.removeEventListener('change', listener);
-}
+import { mediaHook } from '@/lib/media';
 
 /** Whether someone mostly uses a finger here, which can't point at something without pressing it. */
-export function useTouch(): boolean {
-    return useSyncExternalStore(
-        subscribe,
-        () => matchMedia(QUERY).matches,
-        () => false,
-    );
-}
+export const useTouch = mediaHook('(pointer: coarse)');
 
 /**
  * Whether a key sends a message. Shift starts a new line, and an input method uses Enter to pick a word.

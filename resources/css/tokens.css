@@ -69,6 +69,8 @@
     /* Things settle into place, and go a little past it first. */
     --spring: linear(0, 0.18 6%, 0.62 17%, 0.9 28%, 1.02 38%, 1.035 46%, 1.01 62%, 1);
     --glide: cubic-bezier(0.22, 1, 0.36, 1);
+    /* A whole screen on a phone, the way other apps there do it. */
+    --push: 380ms cubic-bezier(0.32, 0.72, 0, 1);
 
     --radius: 0.625rem;
 
@@ -201,4 +203,7 @@
     --text-heading1: 1.75rem;
     --text-heading1--line-height: 2.125rem;
     --text-heading1--letter-spacing: -0.02em;
+    --text-title: 2rem;
+    --text-title--line-height: 2.5rem;
+    --text-title--letter-spacing: -0.025em;
 }

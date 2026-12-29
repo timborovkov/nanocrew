@@ -5,13 +5,13 @@ import AccountMenu from '@/components/AccountMenu';
 import { dockItem } from '@/components/dock-variants';
 import type { SharedProps } from '@/lib/types';
 
-/** Where else someone can go, in one row below their chats, with their account at its end. */
+/** Where else someone can go, in one row below their chats, with their account at its end. A phone has `TabBar`. */
 export default function Dock({ path }: { path: string }) {
     const { space, toApprove } = usePage<SharedProps>().props;
     const tasks = `/spaces/${space.id}/tasks`;
 
     return (
-        <ul className="app-dock grid shrink-0 grid-cols-3 gap-1 border-t p-2">
+        <ul className="grid shrink-0 grid-cols-3 gap-1 border-t p-2 max-md:hidden">
             <li>
                 <Link
                     href={tasks}
