@@ -755,8 +755,8 @@ impl Agent for NanoAgent {
         let pictures = if self.abilities.can_draw {
             ""
         } else {
-            " You can't make pictures such as photos or illustrations: your owner can pick a model for that in \
-             Settings, under Models. Charts and drawings go in an artifact."
+            " You can't make pictures such as photos or illustrations: your owner can see what's missing \
+             for that in Settings, under Models. Charts and drawings go in an artifact."
         };
 
         let history = if self.abilities.has_history {

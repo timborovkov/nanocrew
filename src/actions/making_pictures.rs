@@ -1,4 +1,5 @@
-//! Pictures that nanos make with a model their owner picked for it. Off until then.
+//! Pictures that nanos make with a model their owner has for it. Their first provider that can make them brings one,
+//! and they can pick another or none.
 
 use laravel::db;
 use laravel::model::{create, update};
@@ -10,11 +11,13 @@ use super::approvals::Gate;
 use super::devices::Login;
 use super::models::{self, ModelGroup};
 use super::pictures::{self, Redrawn};
+use super::plan_pictures::{self, Need};
 use super::spending;
 use crate::ai::chosen_model;
 use crate::models::{ModelConnection, Nano, Person, Provider, Purpose, UsageRecord, User};
 use crate::services::feed::Feed;
 use crate::services::image_models::{self, Answer, Original, Shape, Wanted};
+use crate::services::sandbox::Sandbox;
 
 /// How many pictures one request gets, over all the nanos that work on it.
 pub const MAX_PICTURES: u32 = 10;
@@ -28,6 +31,8 @@ pub struct PictureModel {
     /// Nothing if that connection is gone. Then none makes pictures until they pick again.
     connection_id: Option<u64>,
     name: String,
+    /// What a ChatGPT plan still needs for it.
+    need: Option<Need>,
 }
 
 /// What came of it.
@@ -41,9 +46,25 @@ pub async fn card(user: &User) -> laravel::Result<Option<PictureModel>> {
     let Some(name) = user.picture_model_name.clone() else {
         return Ok(None);
     };
-    let connection_id = picked(user).await?.map(|(connection, _)| connection.id);
+    let connection = picked(user).await?.map(|(connection, _)| connection);
+    let need = match &connection {
+        Some(connection) => need(user, connection).await?,
+        None => None,
+    };
 
-    Ok(Some(PictureModel { connection_id, name }))
+    Ok(Some(PictureModel {
+        connection_id: connection.map(|connection| connection.id),
+        name,
+        need,
+    }))
+}
+
+async fn need(user: &User, connection: &ModelConnection) -> laravel::Result<Option<Need>> {
+    if connection.provider != Provider::ChatGpt {
+        return Ok(None);
+    }
+
+    plan_pictures::need(user, &*laravel::resolve::<Sandbox>().await?).await
 }
 
 /// The models to choose from, by connection.
@@ -87,7 +108,12 @@ pub async fn pick(user: &mut User, login: &Login, model: Option<(u64, String)>) 
 
 /// Whether nanos can make pictures when they work for this person.
 pub async fn is_on_for(person: Person) -> laravel::Result<bool> {
-    Ok(picked(&User::find_or_fail(person.id()).await?).await?.is_some())
+    let user = User::find_or_fail(person.id()).await?;
+
+    Ok(match picked(&user).await? {
+        Some((connection, _)) => need(&user, &connection).await?.is_none(),
+        None => false,
+    })
 }
 
 async fn picked(user: &User) -> laravel::Result<Option<(ModelConnection, String)>> {
@@ -116,9 +142,14 @@ pub async fn make(
     let person = gate.person();
     let user = User::find_or_fail(person.id()).await?;
     let (connection, model) = picked(&user).await?.ok_or_else(|| laravel::abort_with(422, OFF))?;
-    let access = chosen_model::access(&connection)
-        .await?
-        .map_err(|refusal| laravel::abort_with(422, refusal.message))?;
+    // Codex has a sign-in of its own...
+    let access = if connection.provider == Provider::ChatGpt {
+        None
+    } else {
+        let access = chosen_model::access(&connection).await?;
+
+        Some(access.map_err(|refusal| laravel::abort_with(422, refusal.message))?)
+    };
 
     if let Some(hold) = spending::before_asking(person, Some(nano.id), Some(connection.provider)).await? {
         return Err(laravel::abort_with(422, hold.reason().into_owned()));
@@ -137,7 +168,14 @@ pub async fn make(
             shape,
             original: original.as_ref(),
         };
-        let answer = image_models::make(&access, &model, &wanted).await;
+        let answer = match &access {
+            Some(access) => image_models::make(access, &model, &wanted).await,
+            None => plan_pictures::make(&user, &wanted).await.unwrap_or_else(|error| {
+                laravel::report(error);
+
+                Answer::nothing("The computer that Codex runs on didn't answer.".to_owned(), true)
+            }),
+        };
 
         if let Err(error) = settle(person, record, &answer).await {
             laravel::report(error);

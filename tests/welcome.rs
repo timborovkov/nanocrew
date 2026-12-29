@@ -191,7 +191,10 @@ async fn it_goes_on_with_what_is_not_done(app: Application) -> laravel::Result<(
     .await?;
     assert_eq!(
         steps(&app, &other, "/welcome").await,
-        ("apps".into(), vec!["model".into(), "apps".into(), "nano".into()])
+        (
+            "apps".into(),
+            vec!["model".into(), "defaults".into(), "apps".into(), "nano".into()]
+        )
     );
 
     // Any of them can be looked at again...
@@ -217,6 +220,55 @@ async fn someone_can_skip_it(app: Application) -> laravel::Result<()> {
     app.travel(laravel::time::ToSpan::hours(1));
     app.delete("/welcome").acting_as(&user).await.assert_redirect();
     assert_eq!(User::find_or_fail(user.id).await?.welcomed_at, ended);
+
+    Ok(())
+}
+
+#[laravel::test(app = without_a_model)]
+async fn whoever_connects_their_own_sees_what_each_model_does(app: Application) -> laravel::Result<()> {
+    let mut user = newcomer().await?;
+    let connection = ModelConnection::factory()
+        .for_(ModelConnection::user, &user)
+        .create()
+        .await?;
+    update!(user {
+        model_connection_id: connection.id,
+        model_name: "a-model",
+    })
+    .await?;
+
+    let page = see(&app, &user, "/welcome/defaults").await;
+    page.assert_inertia()
+        .equals("step", "defaults")
+        .equals("steps.1", "defaults")
+        .missing("listenerGroups")
+        .reload_only(&["listenerGroups", "speakerGroups", "liveGroups", "pictureGroups"])
+        .await
+        .has("listenerGroups")
+        .has("speakerGroups")
+        .has("liveGroups")
+        .has("pictureGroups");
+
+    // Whatever is picked there leads back to it...
+    for address in [
+        "main-model",
+        "picture-model",
+        "voice/model",
+        "voice/speaker",
+        "voice/live",
+    ] {
+        let pick = async |from: &str| {
+            app.put(format!("/settings/{address}"))
+                .header("referer", format!("{}?a=b", laravel::url::to(from)))
+                .acting_as(&user)
+                .json(json!({ "connection_id": null, "model": null }))
+                .await
+        };
+        pick("/welcome/defaults").await.assert_redirect_to("/welcome/defaults");
+        let elsewhere = pick("/welcomed/defaults").await;
+        let to = elsewhere.header("location").expect("a redirect");
+        assert!(to.contains("/settings/"), "{address}: {to}");
+    }
 
     Ok(())
 }

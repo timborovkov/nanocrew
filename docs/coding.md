@@ -1,6 +1,6 @@
 # Have a coding agent do the coding
 
-In Settings, under Coding, you get a computer for coding agents. It's yours alone, apart from your nanos' computers, and it stays signed in. All your nanos can then hand their coding to these:
+In Settings, under Coding, you get a computer for coding agents. It's yours alone, apart from your nanos' computers, and it stays signed in. Codex also makes [pictures on a ChatGPT plan](models.md#pictures-on-a-chatgpt-plan) there. All your nanos can then hand their coding to these:
 
 | Agent        | What you need                              |
 | ------------ | ------------------------------------------ |
