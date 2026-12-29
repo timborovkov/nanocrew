@@ -613,6 +613,43 @@ async fn a_nano_asks_before_changing_a_file_but_not_before_reading(app: Applicat
 }
 
 #[laravel::test]
+async fn a_nano_reads_a_part_of_a_file_of_any_size(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano(true).await?;
+    let lines: String = (1..=300_000).map(|line| format!("{line}\n")).collect();
+    assert!(lines.len() > 1024 * 1024);
+    sandbox.start(&nano.sandbox).await?;
+    sandbox.write_file(&nano.sandbox, "big.txt", lines.as_bytes()).await?;
+
+    let _fake = NanoAgent::fake()
+        .script([
+            Reply::call(
+                "read_file",
+                json!({ "path": "big.txt", "first_line": 200_000, "lines": 2 }),
+            ),
+            Reply::call("read_file", json!({ "path": "big.txt", "first_line": 300_000 })),
+            Reply::call(
+                "edit_file",
+                json!({ "path": "big.txt", "edits": [{ "old": "299999", "new": "" }] }),
+            ),
+            Reply::text("Done."),
+        ])
+        .prevent_stray_prompts();
+
+    send(&app, &user, &nano).await?;
+
+    let entries = entries(&nano).await?;
+    assert_eq!(
+        entries[1]["output"]["value"],
+        "200000\n200001\n[More from line 200002.]"
+    );
+    assert_eq!(entries[2]["output"]["value"], "300000\n");
+    assert_eq!(entries[3]["failed"], true, "only files up to 1 MB can be changed");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_trusted_nano_writes_and_edits_files(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
     let (user, nano) = nano(true).await?;
