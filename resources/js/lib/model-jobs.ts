@@ -15,6 +15,8 @@ export interface Job {
     about: string;
     /** Whether it doesn't work and should. */
     is_broken?: boolean;
+    /** Whether they chose that no model does it, so there's none to pick until they change that. */
+    has_no_model?: boolean;
     /** Who gets what, and what it costs. */
     terms?: string;
 }
@@ -87,7 +89,7 @@ function dictation({ listens, listener, gone }: Voice, connections: Connection[]
     const job = { key: 'dictation' as const, label: 'Dictation' };
 
     if (listens === 'off') {
-        return { ...job, by: 'Off', about: 'You turned it off.' };
+        return { ...job, by: 'Off', about: 'You turned it off.', has_no_model: true };
     }
 
     if (listens === 'model' && gone) {
@@ -107,6 +109,7 @@ function dictation({ listens, listener, gone }: Voice, connections: Connection[]
         ...job,
         by: 'This browser',
         about: `Turns what you say into text, free.${why(connections, 'for sound, so this and the next two work without it')}`,
+        has_no_model: listens === 'browser',
         terms: whereSoundGoes(null),
     };
 }
@@ -115,7 +118,7 @@ function aloud({ aloud: { speaks, speaker, gone } }: Voice): Job {
     const job = { key: 'aloud' as const, label: 'Reading aloud' };
 
     if (speaks === 'off') {
-        return { ...job, by: 'Off', about: 'You turned it off.' };
+        return { ...job, by: 'Off', about: 'You turned it off.', has_no_model: true };
     }
 
     if (speaks === 'model' && gone) {
@@ -131,10 +134,16 @@ function aloud({ aloud: { speaks, speaker, gone } }: Voice): Job {
         };
     }
 
-    return { ...job, by: 'This device’s own voice', about: 'Reads answers to you, free.' };
+    return {
+        ...job,
+        by: 'This device’s own voice',
+        about: 'Reads answers to you, free.',
+        has_no_model: speaks === 'device',
+    };
 }
 
-function talking({ listens, aloud: { speaks }, live: { model, gone } }: Voice): Job {
+function talking({ listens, gone: deaf, aloud, live: { model, gone } }: Voice): Job {
+    const { speaks, gone: mute } = aloud;
     const job = { key: 'talking' as const, label: 'Voice chat' };
 
     if (gone) {
@@ -147,6 +156,15 @@ function talking({ listens, aloud: { speaks }, live: { model, gone } }: Voice): 
             by: model.name,
             about: 'Answers at once, and you can interrupt it.',
             terms: whereTalkGoes(model),
+        };
+    }
+
+    if ((listens === 'model' && deaf) || (speaks === 'model' && mute)) {
+        return {
+            ...job,
+            by: 'The two above',
+            about: 'It can’t start while one of them has no connection.',
+            is_broken: true,
         };
     }
 

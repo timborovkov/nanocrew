@@ -165,7 +165,8 @@ function Jobs({ connections, pictureModel }: Pick<Props, 'connections' | 'pictur
     const known = useRef(count);
 
     useEffect(() => {
-        if (count > known.current) {
+        // Connected in another tab, it would only pull them away from what they do here...
+        if (count > known.current && document.hasFocus()) {
             title.current?.scrollIntoView({ block: 'start' });
             title.current?.focus({ preventScroll: true });
         }

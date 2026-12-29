@@ -32,6 +32,10 @@ pub enum Need {
 /// shell here, and nothing it does can write a file.
 const DRAW: &str = r#"id=$1 prompt=$2 original=$3
 all=/workspace/pictures work="/workspace/pictures/$id"
+failed() {
+    jq -Rr 'fromjson? | select(.type == "turn.failed" or .type == "error") | .error.message // .message' "$work/out" |
+        grep -qiE "$1"
+}
 command -v codex >/dev/null || { echo signed_out; exit; }
 is_signed_in >/dev/null 2>&1 </dev/null
 # If that took too long to tell, Codex finds out by itself...
@@ -43,19 +47,26 @@ unset OPENAI_API_KEY CODEX_API_KEY
 printf '%s' "$prompt" | timeout --kill-after=10 330 codex exec ${original:+--image="$work/$original"} \
     --json --ephemeral --skip-git-repo-check --ignore-user-config --sandbox read-only --disable apps \
     --disable plugins --disable shell_tool --disable unified_exec - >"$work/out" 2>/dev/null
+ended=$?
 thread=$(jq -Rr 'fromjson? | select(.type == "thread.started").thread_id' "$work/out" | head -n 1)
+# An old one doesn't know all of these options, and stops before it asks anyone...
+[ -n "$thread" ] || { echo never_began; exit; }
 made="${CODEX_HOME:-$HOME/.codex}/generated_images/$thread"
 picture=
-[ -n "$thread" ] && [ -d "$made" ] && picture=$(find "$made" -type f -printf '%T@ %p\n' | sort -rn | head -n 1 | cut -d ' ' -f 2-)
+[ -d "$made" ] && picture=$(find "$made" -type f -printf '%T@ %p\n' | sort -rn | head -n 1 | cut -d ' ' -f 2-)
 if [ -n "$picture" ] && mv "$picture" "$work/picture"; then
     echo made
-elif jq -Rr 'fromjson? | select(.type == "turn.failed" or .type == "error") | .error.message // .message' "$work/out" |
-    grep -qi 'usage limit'; then
+elif failed 'usage limit'; then
     echo limit
+# It only finds out that its sign-in ended once it asks...
+elif failed '401 unauthorized|(log|sign) in again'; then
+    echo signed_out
+elif [ "$ended" = 124 ] || [ "$ended" = 137 ]; then
+    echo too_slow
 else
     echo nothing
 fi
-[ -n "$thread" ] && rm -rf "$made""#;
+rm -rf "$made""#;
 
 /// What's missing, or nothing if the plan can make pictures.
 pub async fn need(user: &User, sandbox: &Sandbox) -> laravel::Result<Option<Need>> {
@@ -131,12 +142,6 @@ async fn read(
     folder: &str,
     done: CommandOutput,
 ) -> laravel::Result<Answer> {
-    if let Some(id) = done.running {
-        sandbox.stop_command(name, &id).await?;
-
-        return Ok(Answer::nothing("Codex took too long to make this.".to_owned(), true));
-    }
-
     Ok(match done.output.trim() {
         "made" => Answer {
             picture: Ok(sandbox
@@ -153,6 +158,13 @@ async fn read(
 
             Answer::nothing(NOT_SIGNED_IN.to_owned(), false)
         }
+        "too_slow" => Answer::nothing("Codex took too long to make this.".to_owned(), true),
+        "never_began" => Answer::nothing(
+            "Codex didn't start, so it may be too old. Your owner can update it in Settings, under Coding: open the \
+             terminal there and run `npm install --global @openai/codex`."
+                .to_owned(),
+            false,
+        ),
         "limit" => Answer::nothing(
             "Your owner reached a limit of their ChatGPT plan. They can see it in ChatGPT's settings, under Usage."
                 .to_owned(),
@@ -209,11 +221,14 @@ mod tests {
 [ -z "$OPENAI_API_KEY" ] || exit 1
 printf '%s\n' "$@" >"$HOME/arguments"
 said=$(tail -n 1)
+[ "$said" = old ] && { echo "error: unexpected argument" >&2; exit 2; }
 echo '{"type":"thread.started","thread_id":"thread-1"}'
 made="$HOME/.codex/generated_images/thread-1"
 case $said in
     draw) mkdir -p "$made"; printf first >"$made/a.png"; touch -d '1 minute ago' "$made/a.png"; printf last >"$made/b.png" ;;
     limit) echo '{"type":"turn.failed","error":{"message":"You have hit your usage limit."}}' ;;
+    slow) exit 124 ;;
+    expired) echo '{"type":"turn.failed","error":{"message":"Your access token could not be refreshed. Please log out and sign in again."}}' ;;
     *) echo '{"type":"item.completed","item":{"type":"agent_message","text":"made"}}' ;;
 esac
 "#;
@@ -260,6 +275,9 @@ esac
         assert!(arguments.contains("pictures/one/original.png"), "{arguments}");
 
         assert_eq!(draw(&home, "limit", "").await, "limit");
+        assert_eq!(draw(&home, "old", "").await, "never_began");
+        assert_eq!(draw(&home, "slow", "").await, "too_slow");
+        assert_eq!(draw(&home, "expired", "").await, "signed_out");
         // What it says counts for nothing...
         assert_eq!(draw(&home, "talk", "").await, "nothing");
         std::fs::write(home.join("out"), "").expect("a file");

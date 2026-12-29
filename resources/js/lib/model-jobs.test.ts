@@ -39,6 +39,34 @@ test('a ChatGPT plan alone leaves nothing to pick', () => {
     expect(jobs[2]?.about).toContain('OpenAI doesn’t let other apps use a ChatGPT plan');
 });
 
+test('has no model to pick where they chose to do without', () => {
+    const jobs = modelJobs({
+        connections: [plan],
+        mainModel,
+        pictureModel: null,
+        voice: { ...voice, listens: 'browser', aloud: { ...voice.aloud, speaks: 'off' } },
+    });
+
+    expect(jobs.filter((job) => job.has_no_model).map((job) => job.key)).toEqual([
+        'dictation',
+        'aloud',
+    ]);
+});
+
+test('a voice chat breaks with what it needs', () => {
+    const jobs = modelJobs({
+        connections: [plan],
+        mainModel,
+        pictureModel: null,
+        voice: { ...voice, gone: 'whisper' },
+    });
+
+    expect(jobs.filter((job) => job.is_broken).map((job) => job.key)).toEqual([
+        'dictation',
+        'talking',
+    ]);
+});
+
 test('says when a job has nobody', () => {
     const jobs = modelJobs({
         connections: [],

@@ -584,6 +584,8 @@ async fn a_plan_that_makes_none_says_what_to_do(app: Application) -> laravel::Re
     for (printed, said) in [
         ("limit", "limit of their ChatGPT plan"),
         ("sk-secret", "made no picture"),
+        ("too_slow", "took too long"),
+        ("never_began", "npm install --global @openai/codex"),
         ("signed_out", "isn't signed in"),
     ] {
         sandbox.answer_commands(printed);

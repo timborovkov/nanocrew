@@ -50,7 +50,7 @@ export default function ModelJobs({ connections, pictureModel, picks = false }: 
                                 {job.about}
                             </p>
                         </div>
-                        {picks ? (
+                        {picks && !job.has_no_model ? (
                             <Button
                                 variant="ghost"
                                 className="-mr-2.5"
@@ -69,7 +69,7 @@ export default function ModelJobs({ connections, pictureModel, picks = false }: 
                             <PlanPictures model={pictureModel} />
                         </div>
                     )}
-                    {picks && open === job.key && (
+                    {picks && !job.has_no_model && open === job.key && (
                         <div className="mt-3 space-y-3">
                             <JobPicker job={job} pictureModel={pictureModel} />
                             {job.terms && (
