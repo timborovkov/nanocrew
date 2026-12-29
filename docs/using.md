@@ -109,6 +109,7 @@ Everything a nano makes for you to look at is an artifact. It opens beside the c
 When nanos work on code, they open a pull request, and it shows as a card in the chat. So does one that a [coding agent](coding.md) opens for them, or whose link you ask a nano to show you.
 
 - For one on GitHub, the card says how it stands and follows it: a draft, checks that run or fail, changes someone asked for, approved, merged or closed. For one elsewhere, such as on GitLab, it has the link.
+- If you want, a coding agent also [fixes its pull requests when checks fail](coding.md#when-checks-fail).
 - **See changes** opens the changed lines beside the chat. They only load then, and Nanocrew never saves them. What's too big for that opens on GitHub.
 - For private repositories, checks and reviews, [connect GitHub](connections.md#github).
 - If you wrote from Telegram, another chat app or by mail, the answer there brings the link.

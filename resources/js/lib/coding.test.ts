@@ -21,16 +21,19 @@ test('a card says all of a new code workplace, also what the nano left out', () 
         'Starts from': 'The repository’s default branch',
         'Who may use it': 'All your nanos',
         'Asks you': 'Before each task',
+        'Fixes failed checks': 'Only when you ask',
     });
 
     const asked = { only_nanos: ['Ada', 'Pip'], asks_before_each_task: false, branch: 'next' };
-    expect(newWorkplace({ ...asked, coding_agent: 'emacs', note: 'The shop' })).toEqual({
+    const fixes = { fixes_failed_checks: true };
+    expect(newWorkplace({ ...asked, ...fixes, coding_agent: 'emacs', note: 'The shop' })).toEqual({
         Agent: 'emacs',
         Repository: '',
         'Starts from': 'next',
         'What nanos should know': 'The shop',
         'Who may use it': 'Only Ada, Pip',
         'Asks you': 'Never before a task',
+        'Fixes failed checks': 'Up to three times in a row',
     });
 });
 
@@ -45,5 +48,8 @@ test('a card says only what a change to a code workplace changes', () => {
         'New name': 'Web',
         Agent: 'Grok Build',
         'What nanos should know': 'Nothing',
+    });
+    expect(workplaceChanges({ fixes_failed_checks: false })).toEqual({
+        'Fixes failed checks': 'Only when you ask',
     });
 });

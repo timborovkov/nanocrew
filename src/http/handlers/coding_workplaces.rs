@@ -24,6 +24,7 @@ pub struct NewWorkplace {
     #[validate(max_items(1000))]
     pub nano_ids: Vec<u64>,
     pub asks: bool,
+    pub fixes_checks: bool,
 }
 
 #[laravel::input]
@@ -42,6 +43,7 @@ pub struct EditWorkplace {
     #[validate(max_items(1000))]
     pub nano_ids: Vec<u64>,
     pub asks: bool,
+    pub fixes_checks: bool,
 }
 
 pub async fn store(
@@ -55,6 +57,7 @@ pub async fn store(
         repository: &input.repository,
         branch: input.branch.as_deref(),
         note: input.note.as_deref().unwrap_or_default(),
+        fixes_checks: input.fixes_checks,
     };
     let access = Access {
         all_nanos: input.all_nanos,
@@ -76,6 +79,7 @@ pub async fn update(
         repository: &input.repository,
         branch: input.branch.as_deref(),
         note: input.note.as_deref().unwrap_or_default(),
+        fixes_checks: input.fixes_checks,
     };
     let access = Access {
         all_nanos: input.all_nanos,

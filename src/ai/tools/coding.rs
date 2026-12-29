@@ -106,6 +106,7 @@ pub(crate) async fn list_code_workplaces(agent: &NanoAgent, call: ToolContext) -
                 "nanos": nanos,
                 "you_may_use_it": workplace.all_nanos || workplace.nanos.iter().any(|nano| nano.id == agent.nano.id),
                 "asks_before_each_task": workplace.asks,
+                "fixes_failed_checks": workplace.fixes_checks,
             })
         })
         .collect();
@@ -175,6 +176,9 @@ pub(crate) async fn add_code_workplace(
     /// Whether your owner is asked before each task there. They are unless you say false, so only do that if they
     /// said they don't want to be asked.
     asks_before_each_task: Option<bool>,
+    /// Whether you hear when GitHub Actions fails on a pull request from there, to have the agent fix it. You don't
+    /// unless you say true, so only do that if your owner wants it.
+    fixes_failed_checks: Option<bool>,
 ) -> laravel::Result<Value> {
     agent.check(&call, "add_code_workplace", json!({})).await?;
 
@@ -186,6 +190,7 @@ pub(crate) async fn add_code_workplace(
         note,
         who: read_who(None, only_nanos),
         asks: asks_before_each_task,
+        fixes_checks: fixes_failed_checks,
     };
     workplaces::set_up(agent.gate.person(), None, &wanted).await?;
     let signed_in = coding::signed_in(agent.gate.person()).await?;
@@ -225,6 +230,9 @@ pub(crate) async fn change_code_workplace(
     only_nanos: Option<Vec<String>>,
     /// Whether your owner is asked before each task there. Only change it if they said so.
     asks_before_each_task: Option<bool>,
+    /// Whether nanos hear when GitHub Actions fails on a pull request from there, to have the agent fix it. Only
+    /// change it if your owner said so.
+    fixes_failed_checks: Option<bool>,
 ) -> laravel::Result<Value> {
     agent.check(&call, "change_code_workplace", json!({})).await?;
 
@@ -236,6 +244,7 @@ pub(crate) async fn change_code_workplace(
         note,
         who: read_who(all_nanos, only_nanos),
         asks: asks_before_each_task,
+        fixes_checks: fixes_failed_checks,
     };
     workplaces::set_up(agent.gate.person(), Some(&workplace), &wanted).await?;
 
