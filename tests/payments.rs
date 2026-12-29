@@ -2,7 +2,7 @@ use app::actions::approvals::Gate;
 use app::actions::edited_calls::Edit;
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, keychain, payment_cards, runs};
-use app::ai::NanoAgent;
+use app::ai::{Abilities, NanoAgent};
 use app::models::{
     ApprovalMode, ApprovalRule, Effect, Nano, Payment, PaymentCard, PaymentStatus, Person, Question, RuleKind, Run,
     RunStatus, Trigger, User,
@@ -663,11 +663,17 @@ async fn a_nano_without_a_card_has_no_way_to_pay(app: Application) -> laravel::R
     let (user, nano) = nano(ApprovalMode::Never).await?;
     let has_tool = |agent: NanoAgent| agent.tools().as_slice().iter().any(|tool| tool.name() == "pay");
     let agent = || NanoAgent::new(nano.clone(), Gate::new(&user), sandbox::Browser::Ready);
+    let with_cards = || {
+        agent().with_abilities(Abilities {
+            has_cards: true,
+            ..Abilities::default()
+        })
+    };
     assert!(!has_tool(agent()));
-    assert!(has_tool(agent().with_cards(true)));
+    assert!(has_tool(with_cards()));
     // Nobody could say yes to these...
-    assert!(!has_tool(agent().with_cards(true).as_subagent(Some(1))));
-    assert!(!has_tool(agent().with_cards(true).looking_back(true)));
+    assert!(!has_tool(with_cards().as_subagent(Some(1))));
+    assert!(!has_tool(with_cards().looking_back(true)));
     saved(&app, &user).await?;
     // Logins are another thing...
     assert!(keychain::usable(&nano, Person::from(&user)).await?.is_empty());

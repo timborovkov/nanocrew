@@ -125,6 +125,7 @@ pub async fn answer_mail(
 
 fn inbox(agent: &NanoAgent) -> laravel::Result<&MailInbox> {
     agent
+        .abilities
         .mail
         .as_ref()
         .map(|(inbox, _)| inbox)

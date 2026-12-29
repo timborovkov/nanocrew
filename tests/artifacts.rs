@@ -5,7 +5,7 @@ use app::actions::approvals::Gate;
 use app::actions::nanos::open_conversation;
 use app::actions::sources::{Replacement, Rewrite};
 use app::actions::{chats, pages, runs};
-use app::ai::NanoAgent;
+use app::ai::{Abilities, NanoAgent};
 use app::models::{Block, Nano, Page, PageKind, PagePicture, PageRevision, Run, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Browser;
@@ -798,7 +798,10 @@ async fn whoever_runs_the_install_can_keep_libraries_out(app: Application) -> la
     let person = owner(&nano).await?;
     let told = |loads| {
         NanoAgent::new(nano.clone(), Gate::new(person), Browser::Ready)
-            .loading_libraries(loads)
+            .with_abilities(Abilities {
+                loads_libraries: loads,
+                ..Abilities::default()
+            })
             .instructions()
     };
     assert!(told(false).contains("load no libraries") && !told(true).contains("load no libraries"));
