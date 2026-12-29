@@ -1,4 +1,4 @@
-import type { VisitOptions } from '@inertiajs/core';
+import type { PendingVisit, VisitOptions } from '@inertiajs/core';
 import { router } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
@@ -34,6 +34,11 @@ function showsWhatComes(href: string): boolean {
     return path !== location.pathname && path !== '/';
 }
 
+/** Whether someone goes to a page, rather than one that's there getting something new. */
+export function opensPage({ method, async, prefetch, only, except }: PendingVisit): boolean {
+    return method === 'get' && !async && !prefetch && only.length === 0 && except.length === 0;
+}
+
 /** The page that's being opened, so the rest of the screen can already be there. */
 export function useVisiting(): Visit | undefined {
     const [path, setPath] = useState<string>();
@@ -44,11 +49,10 @@ export function useVisiting(): Visit | undefined {
         let id: string | undefined;
 
         const stopStart = router.on('start', ({ detail }) => {
-            const { url, method, async, prefetch, only, except } = detail.visit;
-            const isWhole = only.length === 0 && except.length === 0;
+            const { id: started, url } = detail.visit;
 
-            if (method === 'get' && !async && !prefetch && isWhole) {
-                id = detail.visit.id;
+            if (opensPage(detail.visit)) {
+                id = started;
                 // The same page with something else in it stays as it is...
                 setPath(url.pathname === location.pathname ? undefined : url.pathname);
             }
