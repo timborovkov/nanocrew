@@ -469,8 +469,11 @@ async fn look_with(pull: &mut PullRequest, spent: &mut Spent) -> laravel::Result
 /// What a token may not see is left out, and what GitHub didn't say this time stays as it was. Without a token,
 /// each of these would be one of very few questions.
 async fn more(token: Option<&str>, pull: &PullRequest, seen: &Seen) -> (Option<PullReview>, Option<Checks>) {
+    // Those of an older commit say nothing about this one...
+    let known = pull.checks.filter(|_| pull.head.as_ref() == Some(&seen.head));
+
     if token.is_none() || seen.state.is_over() {
-        return (pull.review, if seen.state.is_over() { None } else { pull.checks });
+        return (pull.review, known.filter(|_| !seen.state.is_over()));
     }
 
     let review = match pull_requests::review(token, &pull.repository, pull.number).await {
@@ -481,8 +484,7 @@ async fn more(token: Option<&str>, pull: &PullRequest, seen: &Seen) -> (Option<P
     let checks = match pull_requests::checks(token, &pull.repository, &seen.head).await {
         Ok(checks) => checks,
         Err(Trouble::NotAllowed | Trouble::NotFound) => None,
-        // Those of an older commit say nothing about this one...
-        Err(_) => pull.checks.filter(|_| pull.head.as_ref() == Some(&seen.head)),
+        Err(_) => known,
     };
 
     (review, checks)
