@@ -12,6 +12,7 @@ New:
 Changed:
 
 - **Nanocrew feels like an app on your phone.** A chat slides in the moment you tap it, and you can pull it away with a finger. Chats, Tasks, Approvals and You stay at the bottom. The list has more room, menus come up from the bottom, and the message box is one line until you type. Pull a chat's row to the left to pin or archive it, or rest a finger on it for more. On a computer everything stays where it was.
+- **What a nano writes lines up with the message box.** In a wide window, its face now stands beside the column instead of pushing the words to the right.
 - **Nanos cost less to run.** They read much less before each step: their instructions are shorter, and they look up tools that most chats never need, such as those for routines, lists and artifacts. In our tests, they read at least a third less in each step. What a nano may do and what asks you first stays the same. If a small model of your own doesn't look tools up, set [`TOOLS_ON_DEMAND=false`](https://github.com/timborovkov/nanocrew/blob/main/docs/models.md#tools-on-demand).
 - **Long chats are summed up by the size of the model.** With one that reads around 400,000 tokens, that's now at 160,000 instead of 290,000, which costs less. With smaller ones it stays as it was. More of your own messages stay word for word.
 - Nanos can read parts of text files over 1 MB, such as logs and data, and pick how many lines.

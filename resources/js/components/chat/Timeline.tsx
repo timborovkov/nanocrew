@@ -131,7 +131,7 @@ export default function Timeline({
                 // Takes the focus from the button below, which goes away...
                 tabIndex={-1}
                 data-scroller
-                className="isolate h-full overflow-y-auto overscroll-contain outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
+                className="@container/timeline isolate h-full overflow-y-auto overscroll-contain outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
             >
                 {/* With a mouse, the last message has its buttons in the space below it... */}
                 <div ref={content} className="chat-column pt-6 pb-8 pointer-fine:pb-14">

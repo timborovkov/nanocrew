@@ -3,7 +3,7 @@ import { createContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useS
 import type { PointerEvent } from 'react';
 
 import { isStill, usePhone } from '@/lib/media';
-import { goesAway, isOverList, openedFromList, tabOf } from '@/lib/screens';
+import { canBePulled, goesAway, isOverList, openedFromList, tabOf } from '@/lib/screens';
 import type { Entry } from '@/lib/screens';
 import { followSwipe } from '@/lib/swipe';
 import type { SharedProps } from '@/lib/types';
@@ -62,7 +62,7 @@ export function useStack(here: string, visiting: Visit | undefined) {
         setLeft(here === '/' ? undefined : here);
     }
 
-    const { stage, isHeld, pull } = usePull(leave, move);
+    const { stage, isHeld, pull } = usePull(path, leave, move);
 
     return {
         goesIn,
@@ -149,7 +149,7 @@ function useLeft(here: string, isGoing: boolean, onReturn: () => void) {
 }
 
 /** Lets a finger pull the page away. */
-function usePull(leave: () => void, move: () => void) {
+function usePull(path: string, leave: () => void, move: () => void) {
     const stage = useRef<HTMLDivElement>(null);
     const [isHeld, setHeld] = useState(false);
 
@@ -161,7 +161,7 @@ function usePull(leave: () => void, move: () => void) {
     }, [isHeld]);
 
     function pull(event: PointerEvent<HTMLElement>) {
-        if (!isForPage(event)) {
+        if (!canBePulled(path) || !isForPage(event)) {
             return;
         }
 
