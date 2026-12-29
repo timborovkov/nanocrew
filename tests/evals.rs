@@ -2204,12 +2204,13 @@ async fn forget_everything() -> laravel::Result<()> {
         "model_connections",
         "search_settings",
         "lists",
+        "tasks",
     ] {
         db::table(table).delete().await?;
     }
 
     // What the scripts change has a known ID...
-    db::query!("DELETE FROM sqlite_sequence WHERE name IN ('memories', 'lists')")
+    db::query!("DELETE FROM sqlite_sequence WHERE name IN ('memories', 'lists', 'tasks')")
         .delete()
         .await?;
 
