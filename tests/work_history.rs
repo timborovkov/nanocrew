@@ -8,8 +8,8 @@ use app::actions::nanos::open_conversation;
 use app::actions::{chats, connections, history, nano_choices, routine_runs, runs, work_history};
 use app::ai::{Connections, NanoAgent};
 use app::models::{
-    ApprovalMode, HistoryService, McpServer, McpTool, Nano, PushMessage, Routine, Run, RunStatus, ToolRule, Trigger,
-    User, WorkHistory,
+    ApprovalMode, HistoryService, McpServer, McpTool, Nano, PushMessage, Routine, Run, RunStatus, SignIn, ToolRule,
+    Trigger, User, WorkHistory,
 };
 use app::testing::{login, owner, settle};
 use laravel::ai::{Agent, Reply};
@@ -464,13 +464,99 @@ async fn a_nano_with_many_apps_has_it_at_hand(app: Application) -> laravel::Resu
             .assert_redirect();
         let connections = Connections::of(&nano, &Gate::new(&user), &Default::default()).await?;
         let catalog = connections.catalog(&[], &[]);
-        let to_look_up = catalog.names();
+        let names = catalog.names();
+        let (to_look_up, at_hand) = names.split_once("you already have its").expect("what's at hand");
 
-        assert!(to_look_up.contains("projects__t0") && to_look_up.contains("timeline_crawl"));
+        assert!(at_hand.contains("timeline_search") && at_hand.contains("timeline_ask"));
+        assert!(names.contains("projects__t0") && to_look_up.contains("timeline_crawl"));
         assert!(!to_look_up.contains("timeline_search") && !to_look_up.contains("timeline_ask"));
         assert_eq!(!to_look_up.contains("timeline_remember"), notes_at_hand, "{to_look_up}");
         let guide = connections.guide(true, &catalog).expect("a guide");
         assert!(guide.contains("The Timeline is your owner's work history"), "{guide}");
+        assert!(guide.contains("only use it when they want that"), "{guide}");
+    }
+
+    Ok(())
+}
+
+async fn guide(nano: &Nano, user: &User) -> laravel::Result<String> {
+    let gate = Gate::new(user);
+    gate.refresh(nano).await?;
+    let connections = Connections::of(nano, &gate, &Default::default()).await?;
+
+    Ok(connections
+        .guide(true, &connections.catalog(&[], &[]))
+        .expect("a guide"))
+}
+
+/// Nobody may be there to say yes, such as when a routine works.
+#[laravel::test(app = at_home)]
+async fn a_nano_only_looks_there_unasked_when_it_may(app: Application) -> laravel::Result<()> {
+    let server = timeline().await;
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
+    nano_choices::set_mode(&nano, &user, Some(ApprovalMode::Ask)).await?;
+    connect(&app, &user, &server).await.assert_redirect();
+
+    let told = guide(&nano, &user).await?;
+    assert!(told.contains("has to say yes before you look there"), "{told}");
+
+    let connected = McpServer::query().first_or_fail().await?;
+    let tools = connections::tools_of(&connected).await?;
+    let seen: Vec<_> = tools.into_iter().map(|tool| (tool.id, tool.fingerprint)).collect();
+    assert!(connections::review(&connected, &login(), &seen, None).await?);
+    McpTool::query().update().rule(ToolRule::Allow).await?;
+    let told = guide(&nano, &user).await?;
+    assert!(told.contains("Look there before you go on"), "{told}");
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_nano_knows_when_the_sign_in_ended(app: Application) -> laravel::Result<()> {
+    let server = timeline().await;
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
+    connect(&app, &user, &server).await.assert_redirect();
+    assert!(guide(&nano, &user).await?.contains("You have access to all of them"));
+
+    // It only finds out as this run begins...
+    server.change().token = Some("another".to_owned());
+    app.travel(1.days());
+    let told = guide(&nano, &user).await?;
+
+    assert!(told.contains("You can't use The Timeline now"), "{told}");
+    assert!(told.contains("in Settings under Work history"), "{told}");
+    assert!(!told.contains("You have access"), "{told}");
+
+    Ok(())
+}
+
+/// Members of a team can't grant it, so they couldn't sign in at all.
+#[laravel::test(app = at_home)]
+async fn signing_in_again_only_asks_for_questions_when_chosen(app: Application) -> laravel::Result<()> {
+    let server = timeline().await;
+    let user = User::factory().create().await?;
+    connect(&app, &user, &server).await.assert_redirect();
+    McpServer::query()
+        .update()
+        .sign_in(SignIn::Oauth)
+        .scope(Some("capture agent:ask".to_owned()))
+        .await?;
+    let connected = McpServer::query().first_or_fail().await?;
+
+    for (may_ask, scope) in [(false, "notes:read capture"), (true, "notes:read capture agent:ask")] {
+        let away = app
+            .post(format!("/settings/connections/{}/sign-in", connected.id))
+            .acting_as(&user)
+            .header("X-Inertia", "true")
+            .json(json!({ "may_ask": may_ask }))
+            .await;
+        let place = away.header("x-inertia-location").expect("a sign-in page").to_string();
+        let place = laravel::http::client::reqwest::Url::parse(&place).expect("an address");
+        let asked = place.query_pairs().find(|(name, _)| name == "scope").expect("a scope");
+
+        assert_eq!(asked.1, scope);
     }
 
     Ok(())

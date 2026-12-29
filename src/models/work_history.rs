@@ -61,6 +61,28 @@ impl HistoryService {
         }
     }
 
+    /// The tool that finds something there.
+    pub fn search_tool(self) -> &'static str {
+        match self {
+            Self::Timeline => "timeline.search",
+        }
+    }
+
+    /// The tool that has the service's own agent answer, which uses its owner's plan there.
+    pub fn ask_tool(self) -> &'static str {
+        match self {
+            Self::Timeline => "timeline.ask",
+        }
+    }
+
+    /// What a sign-in has to allow for `ask_tool`. Not everyone in a team can grant it, and asking for it
+    /// keeps the others from signing in at all.
+    pub fn ask_scope(self) -> &'static str {
+        match self {
+            Self::Timeline => "agent:ask",
+        }
+    }
+
     /// The tools a nano looks things up with. It always has these at hand.
     pub fn reading_tools(self) -> &'static [&'static str] {
         match self {

@@ -94,7 +94,16 @@ pub async fn sign_in_again(session: &Session, user: &User, server: &McpServer) -
         )
     })?;
 
-    send_away(session, user, &app, Purpose::Again { server_id: server.id }).await
+    send_away(
+        session,
+        user,
+        &app,
+        Purpose::Again {
+            server_id: server.id,
+            may_ask: false,
+        },
+    )
+    .await
 }
 
 async fn send_away(session: &Session, user: &User, app: &str, purpose: Purpose) -> laravel::Result<Response> {
@@ -133,7 +142,7 @@ pub async fn show(
 
             Ok(pages::added(&server, origin).into_response())
         }
-        Purpose::Again { server_id } => {
+        Purpose::Again { server_id, .. } => {
             // Removed while its owner was away, so nobody needs the new sign-in...
             let Some(server) = McpServer::find(server_id).await? else {
                 managed_apps::end_holder(finished.holder).await?;

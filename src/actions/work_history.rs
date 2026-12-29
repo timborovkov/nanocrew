@@ -108,6 +108,25 @@ pub async fn is_at(server: &McpServer) -> laravel::Result<bool> {
         .await
 }
 
+/// What signing in to a connection again has to allow, by what it asked for before. For a work history, the scope
+/// for asking is only in there when its owner chose that, never because a nano tried it.
+pub async fn scope_to_sign_in(server: &McpServer, may_ask: bool) -> laravel::Result<Option<String>> {
+    let history = of(server.into())
+        .await?
+        .filter(|history| history.mcp_server_id == server.id);
+    let Some(history) = history else {
+        return Ok(server.scope.clone());
+    };
+    let ask = history.service.ask_scope();
+    let before = server.scope.as_deref().unwrap_or_default().split(' ');
+    let scopes: Vec<_> = before
+        .filter(|scope| !scope.is_empty() && *scope != ask)
+        .chain(may_ask.then_some(ask))
+        .collect();
+
+    Ok((!scopes.is_empty()).then(|| scopes.join(" ")))
+}
+
 /// Whether the sign-in lets nanos add something there. The rule for that tool is only about nanos that call it
 /// themselves.
 pub async fn takes_reports(history: &WorkHistory) -> laravel::Result<bool> {
