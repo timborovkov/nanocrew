@@ -9,9 +9,9 @@ use crate::services::sandbox::Sandbox;
 
 /// Make a new picture with a model for that, such as an illustration, a logo or a photo of something made up, or
 /// change one from your files. It's saved in your files as a new one, and shows in the chat by itself. Returns its
-/// path, for an artifact or another change. Each one costs your owner money, also one that didn't work, so make
-/// only what they asked for, one at a time, and never try again by yourself. For charts, diagrams and anything
-/// with exact text or figures, make an artifact instead.
+/// path, for an artifact or another change. Each one costs your owner money or some of their plan, also one that didn't
+/// work, so make only what they asked for, one at a time, and never try again by yourself. For charts, diagrams and
+/// anything with exact text or figures, make an artifact instead.
 #[ai::tool(sequential)]
 pub async fn make_picture(
     agent: &NanoAgent,

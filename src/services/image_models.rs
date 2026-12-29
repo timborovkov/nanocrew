@@ -21,6 +21,8 @@ use crate::services::providers::{Access, OPENROUTER, blames_the_key, is_model_id
 
 /// Good ones can take minutes.
 const TIMEOUT: Duration = Duration::from_secs(4 * 60);
+/// How long someone who just connected a provider waits for its list.
+const LOOK_FOR: Duration = Duration::from_secs(10);
 /// A picture of 10 MB, as text.
 const MAX_ANSWER_BYTES: usize = 16 * 1024 * 1024;
 
@@ -39,6 +41,9 @@ const XAI: [(&str, &str); 2] = [
     ("grok-imagine-image-2.0", "Grok Imagine Image 2.0"),
     ("grok-imagine-image", "Grok Imagine Image"),
 ];
+
+/// What Codex makes pictures with on a ChatGPT plan. Nobody can choose another one there.
+const ON_PLAN: (&str, &str) = ("gpt-image-2", "GPT Image 2");
 
 /// Dollars for each token, the same for all of OpenAI's models above.
 const OPENAI_TEXT: f64 = 5.0 / 1_000_000.0;
@@ -108,7 +113,7 @@ pub struct Answer {
 }
 
 impl Answer {
-    fn nothing(reason: String, charged: bool) -> Self {
+    pub fn nothing(reason: String, charged: bool) -> Self {
         Self {
             picture: Err(reason),
             charged,
@@ -121,15 +126,49 @@ impl Answer {
 
 pub fn can(provider: Provider) -> bool {
     match provider {
-        Provider::OpenAi | Provider::OpenRouter | Provider::Gemini | Provider::Xai | Provider::Compatible => true,
-        Provider::Anthropic | Provider::ChatGpt => false,
+        Provider::OpenAi
+        | Provider::ChatGpt
+        | Provider::OpenRouter
+        | Provider::Gemini
+        | Provider::Xai
+        | Provider::Compatible => true,
+        Provider::Anthropic => false,
     }
 }
 
 /// Whether what this model's pictures cost can be told, as far as its provider charges for them.
 pub fn has_price(provider: Provider, model: &str) -> bool {
-    !matches!(provider, Provider::OpenAi | Provider::Gemini)
-        || PRICED.iter().any(|(its, id, _)| *its == provider && *id == model)
+    match provider {
+        Provider::OpenAi | Provider::Gemini => PRICED.iter().any(|(its, id, _)| *its == provider && *id == model),
+        Provider::ChatGpt => model == ON_PLAN.0,
+        _ => true,
+    }
+}
+
+/// Whether a provider has a model to begin with. Someone's own server has none, because nobody knows what it can do or
+/// what that costs.
+pub fn has_usual(provider: Provider) -> bool {
+    can(provider) && provider != Provider::Compatible
+}
+
+/// The model to begin with at a provider: a quick one that costs a few cents at most for a usual picture.
+pub async fn usual(provider: Provider) -> Option<String> {
+    let id = match provider {
+        Provider::OpenAi => "gpt-image-2.6-flare",
+        Provider::ChatGpt => ON_PLAN.0,
+        Provider::Gemini => "gemini-nano-banana-3",
+        Provider::Xai => "grok-imagine-image-2.0",
+        Provider::OpenRouter => {
+            let id = "google/gemini-nano-banana-3";
+            // Its list changes often...
+            let listed = tokio::time::timeout(LOOK_FOR, openrouter()).await.ok()??;
+
+            return listed.into_iter().map(|model| model.id).find(|listed| listed == id);
+        }
+        Provider::Anthropic | Provider::Compatible => return None,
+    };
+
+    Some(id.to_owned())
 }
 
 /// The models of a provider that we know by name.
@@ -142,6 +181,7 @@ pub fn known(provider: Provider) -> Vec<ListedModel> {
 
     match provider {
         Provider::Xai => XAI.iter().map(|(id, name)| listed(id, name)).collect(),
+        Provider::ChatGpt => vec![listed(ON_PLAN.0, ON_PLAN.1)],
         _ => PRICED
             .iter()
             .filter(|(its, ..)| *its == provider)
@@ -491,5 +531,7 @@ mod tests {
         assert!(has_price(Provider::Gemini, "gemini-nano-banana-3"));
         assert!(!has_price(Provider::Gemini, "gpt-image-2.6-flare"));
         assert!(!has_price(Provider::OpenAi, "gpt-image-9"));
+        assert!(has_price(Provider::ChatGpt, "gpt-image-2"));
+        assert!(!has_price(Provider::ChatGpt, "gpt-image-2.6-flare"));
     }
 }

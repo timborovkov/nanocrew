@@ -77,6 +77,7 @@ pub mod phone_calls;
 pub mod pictures;
 pub mod pins;
 pub mod places;
+pub mod plan_pictures;
 pub mod previews;
 pub mod printing;
 pub mod pull_requests;

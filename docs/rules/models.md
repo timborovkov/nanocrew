@@ -1,7 +1,7 @@
 ---
 paths:
     - 'src/ai/{chosen_model,caching,chatgpt,mod}.rs'
-    - 'src/actions/{making_pictures,models,special_models,chatgpt,spending,usage,voice,readings,live_voice,telemetry}.rs'
+    - 'src/actions/{making_pictures,plan_pictures,models,special_models,chatgpt,spending,usage,voice,readings,live_voice,telemetry}.rs'
     - 'src/services/{providers,prices,image_models,chatgpt,error_reports,ai_traces}.rs'
     - 'src/services/voice/**'
     - 'src/models/{model_connection,special_model,usage_record,usage_report,voice_choice}.rs'
@@ -26,7 +26,8 @@ paths:
 - `spending::pause` ends all of someone's work, and pauses what their nanos keep at (`goals::stop_all`), in the transaction that saves the pause. After that it has them leave their meetings. Setting a limit or letting nanos go on saves in `Login::transaction`.
 - What someone says goes only where they were told, and only through `voice::hear` in `actions/voice.rs`. If the model they picked is gone, never use another one. Sound is never kept or logged, and a provider's own words about it aren't shown.
 - What a nano wrote is only read aloud through `actions/readings.rs`, by the same rules. The browser sends a message's key and never its text. In the interface, everything that's heard goes through `lib/aloud.ts`, so only one thing is at a time, and nothing while the microphone listens.
-- Pictures are only made through `actions::making_pictures`, with the model the run's person picked for that, and never with another one. Each is counted before it's asked for (`paid_pictures`), for all of a `chain` together, and asked for once: one that failed may have been charged. A model whose price nobody tells can't be picked (`image_models::has_price`), except on someone's own server.
+- Pictures are only made through `actions::making_pictures`, with the model the run's person picked for that, and never with another one. Each is counted before it's asked for (`paid_pictures`), for all of a `chain` together, and asked for once: one that failed may have been charged. A model whose price nobody tells can't be picked (`image_models::has_price`), except on someone's own server. Someone's first provider that has a usual one (`image_models::usual`) brings it, and after that only they change it.
+- On a ChatGPT plan, pictures are only made by Codex itself (`actions::plan_pictures`), on the coding computer of the run's person. OpenAI allows a plan's sign-in for nothing but text, so never use it for pictures or sound. What to draw can be a stranger's words, and their sign-ins are there. So Codex gets no shell, no apps and nothing it may write to, and only the fixed script's own word is read, never what Codex said.
 - A ChatGPT plan only takes requests shaped as in `ai/chatgpt.rs`, and only through OpenAI's sign-in for open-source apps. Never use the Codex client ID or ChatGPT's own endpoints. Its tokens change on every refresh, so get one with `actions::chatgpt::token` for each request, and hold `changing` when you save an account.
 
 ## What Nanocrew reports

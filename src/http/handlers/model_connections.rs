@@ -117,7 +117,7 @@ pub async fn destroy(
 
 /// The page a form about models was on: this one, or the welcome.
 pub fn back(headers: &HeaderMap) -> Redirect {
-    welcome::back(welcome::is_from(headers), Step::Model, redirect!(index))
+    welcome::back_from(headers, Step::Model, redirect!(index))
 }
 
 /// Nothing is saved until the provider has answered.

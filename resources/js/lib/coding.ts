@@ -3,6 +3,13 @@ export type CodingState = 'offline' | 'none' | 'ready';
 
 export type CodingAgent = 'claude' | 'codex' | 'grok' | 'vibe';
 
+/** Opens the terminal of someone's coding computer to sign in to the agent that follows. */
+export const SIGN_IN_PATH = '/settings/coding/terminal?sign_in=';
+
+/** What takes so long until that's there. */
+export const STARTING =
+    'Connecting. If the coding computer is off, it starts first, which can take a few minutes.';
+
 const BY_LINK = 'Open the link it shows, sign in there, and enter the code from here.';
 
 export const AGENTS: Record<CodingAgent, { name: string; plan: string; signIn: string }> = {

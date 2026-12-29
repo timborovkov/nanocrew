@@ -6,7 +6,7 @@ test('only some providers make pictures', () => {
     expect(canMakePictures({ provider: 'open_router' })).toBe(true);
     expect(canMakePictures({ provider: 'compatible' })).toBe(true);
     expect(canMakePictures({ provider: 'anthropic' })).toBe(false);
-    expect(canMakePictures({ provider: 'chat_gpt' })).toBe(false);
+    expect(canMakePictures({ provider: 'chat_gpt' })).toBe(true);
 });
 
 test('says who gets it and what it costs', () => {
@@ -23,4 +23,8 @@ test('says who gets it and what it costs', () => {
 
     const own = wherePicturesGo({ provider: 'compatible', label: 'nas.local' }, 'flux');
     expect(own).toContain('doesn’t count towards your spending limit');
+
+    const plan = wherePicturesGo({ provider: 'chat_gpt', label: 'ChatGPT' }, 'gpt-image-2');
+    expect(plan).toContain('limits of your plan');
+    expect(plan).not.toContain('costs');
 });

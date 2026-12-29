@@ -20,6 +20,8 @@ const ANSWER_LIMIT: Duration = Duration::from_mins(1);
 #[serde(rename_all = "snake_case")]
 pub enum Step {
     Model,
+    /// What each model does, once they connected their own.
+    Defaults,
     Computer,
     Apps,
     Nano,
@@ -29,6 +31,7 @@ impl Step {
     pub fn read(name: &str) -> Option<Self> {
         match name {
             "model" => Some(Self::Model),
+            "defaults" => Some(Self::Defaults),
             "computer" => Some(Self::Computer),
             "apps" => Some(Self::Apps),
             "nano" => Some(Self::Nano),
@@ -56,6 +59,9 @@ pub async fn way(user: &User, runs_install: bool, has_nano: bool, wanted: Option
 
     if runs_install || !has_model || has_own || wanted == Some(Step::Model) {
         steps.push(Step::Model);
+    }
+    if has_own {
+        steps.push(Step::Defaults);
     }
     if runs_install {
         steps.push(Step::Computer);

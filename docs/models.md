@@ -4,6 +4,18 @@ Nanos think with a model from a provider you choose. Nanocrew asks for one after
 
 While you're setting up, **Try it** asks the model one short question, so you know that it answers. Your provider may charge a tiny amount for that.
 
+## What each model does
+
+One provider is enough to start. Once it's connected, Nanocrew shows what does each job and you change only what you want different, while you set up or later in Settings, under Models:
+
+| Job           | Without picking anything                                                                         |
+| ------------- | ------------------------------------------------------------------------------------------------ |
+| Thinking      | A model of the first provider you connect.                                                       |
+| Pictures      | A model of the first one that has any. See [Pictures](#pictures).                                |
+| Dictation     | The first of your providers that [can listen](voice.md), or else your browser, free.             |
+| Reading aloud | The first that [can speak](voice.md#listen-to-an-answer), or else your device's own voice, free. |
+| Voice chat    | Those two together. A real-time model costs more, so you pick that yourself.                     |
+
 Everyone connects their own. A key is only used for the work of the person it belongs to.
 
 ## How much it thinks
@@ -22,16 +34,17 @@ You can also pick a backup model in Settings, under Models. When yours still doe
 
 ## Pictures
 
-Your nanos can make pictures, such as illustrations, logos and made-up photos, and change ones you send them. They can't until you pick a model for it in Settings, under Models, because every picture costs you money. It has to come from a provider you've connected:
+Your nanos can make pictures, such as illustrations, logos and made-up photos, and change ones you send them. The first provider you connect that has a model for it brings one that costs a few cents for a usual picture. In Settings, under Models, you can pick another, or **None** to have no pictures. If you connected your providers before Nanocrew did this, pick one there.
 
 | Provider              | Models                                                                                                                       |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | OpenRouter            | Any on its list, except free and batch ones. Only companies that don't train on what you send are asked.                     |
 | OpenAI, Google Gemini | The ones on the list. Nanocrew knows what those cost, and your [spending limit](costs.md#set-a-limit) couldn't count others. |
 | xAI                   | The ones on the list, or type another.                                                                                       |
+| ChatGPT plan          | GPT Image 2, made by [Codex](#pictures-on-a-chatgpt-plan).                                                                   |
 | Your own server       | Any that works like OpenAI's for pictures. What it costs isn't counted.                                                      |
 
-Anthropic and a ChatGPT plan can't make pictures here.
+Anthropic can't make pictures here. Your own server is never picked by itself.
 
 - **What it costs.** Mostly a few cents, sometimes more than ten, depending on the model. It counts towards your spending limit, and the nano hears what each one cost.
 - **At most 10 for each request**, over all the nanos that work on it.
@@ -87,6 +100,20 @@ A small model may not think of looking them up. Then set `TOOLS_ON_DEMAND=false`
 ## A ChatGPT plan
 
 With a Go, Plus, Pro or Business plan you don't need a key. Choose ChatGPT plan among the providers and sign in. This uses OpenAI's [sign-in for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source), which is a preview.
+
+OpenAI lets other apps use a plan [only for text](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations). So a plan covers these:
+
+- **Thinking**, and everything else your nanos do in text.
+- **Pictures**, through Codex. [One more sign-in](#pictures-on-a-chatgpt-plan) is needed.
+- **Not dictation, reading aloud or real-time voice chats.** They work all the same, with your browser and your device's own voice, both free. For better ones, connect OpenRouter, xAI or Gemini too.
+
+### Pictures on a ChatGPT plan
+
+Codex, OpenAI's coding agent, makes pictures on a plan. So Nanocrew has it make yours, on your [coding computer](coding.md). Press **Sign in to Codex** in Settings, under Models, and follow [the steps](coding.md#sign-in). Computers need [internet access](computers.md#internet-access) for it.
+
+Pictures use the plan's Codex limits [three to five times faster](https://learn.chatgpt.com/docs/pricing#image-generation-usage-limits) than text does, and the free plan has none. When you reach a limit, your nano says so. Codex gets the description your nano writes and the picture to change, but no way to run commands.
+
+### Signing in
 
 OpenAI only sends you back to `127.0.0.1`. So if Nanocrew runs on another machine, your browser ends up at a page that can't load. Copy that page's address into Nanocrew to finish.
 

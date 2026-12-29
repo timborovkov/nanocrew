@@ -16,12 +16,12 @@ Everything saved is in one SQLite database and in files under `storage/`. The ru
 
 ## The welcome
 
-A new account starts at `/welcome`, which takes it through a model, the place for computers, apps and a first nano. `nanos::index` sends people there until `users.welcomed_at` is set, by skipping it or by hiring or importing a nano.
+A new account starts at `/welcome`, which takes it through a model, what each model does, the place for computers, apps and a first nano. `nanos::index` sends people there until `users.welcomed_at` is set, by skipping it or by hiring or importing a nano.
 
-- **Its steps.** `actions::welcome::way` works them out from what's there, so nothing has to remember how far someone got. Only whoever runs the install gets the one about computers, and hears what a provider said. Whoever may use the server's model isn't asked for one. Each step has a path of its own, because Inertia would let a save that ends late bring people back to a step with the same path.
+- **Its steps.** `actions::welcome::way` works them out from what's there, so nothing has to remember how far someone got. Only whoever runs the install gets the one about computers, and hears what a provider said. Whoever may use the server's model isn't asked for one. Only those with a provider of their own get the one about what each model does. It has everything filled in, so it's never what's left to do. Each step has a path of its own, because Inertia would let a save that ends late bring people back to a step with the same path.
 - **The check of computers** only asks whether the place answers (`places::check`). It starts nothing, because that can take minutes and cost money. So a computer can still fail to start, which the test in Settings finds out.
 - **Trying out a model** is a real request for one short answer. It counts as that person's use, and their spending limit holds for it.
-- **Its forms** are those of the settings. They lead back to the welcome when they were sent from there. Someone who signs in elsewhere has no such trace when they come back, so that's saved with the sign-in itself. Another one that began in the settings still ends there.
+- **Its forms** are those of the settings. They lead back to the step of the welcome they were sent from. Someone who signs in elsewhere has no such trace when they come back, so that's saved with the sign-in itself. Another one that began in the settings still ends there.
 - **What's left to do** is the shared prop `setup`, until someone puts the list away (`users.setup_ended_at`). After that no page asks for it. `wasAnswered` is apart from it, because the offer to install the app is for everyone a nano has answered, also those who put the list away or never had it. Accounts from before the welcome have both times set.
 
 ## A run, step by step
@@ -118,6 +118,7 @@ Sound and pictures don't go through the framework, so `voice::hear`, `readings::
 - **Asked once.** After a timeout nobody can tell whether the provider made it and charged. So the error says that, and tells the nano not to try again.
 - **A task of its own** asks and writes down the cost, because Stop drops the run but not what the provider charges. The record is there before the request, without a cost, so a restart can't lose it. It goes again if nothing was charged.
 - **What it cost** comes from OpenRouter and xAI with each picture. OpenAI and Google only say how many tokens it took, so their prices are in the code, and only models with one can be picked. Otherwise a limit wouldn't count them.
+- **On a ChatGPT plan** `actions::plan_pictures` has Codex make it with the tool it has built in, as OpenAI's own way to do that on a plan. A fixed script on the coding computer takes the newest file from Codex's folder for that thread and prints one word. `PictureModel::need` says what's missing, and until then nanos don't have the tool.
 - The computer is turned on before that, because a picture that can't be saved is paid for all the same.
 
 A run never waits for the price list. When it's slow, runs go on without it for ten minutes, but what works out the costs still gets it, or a limit would count too late. Before each request with a limit, `before_asking` prices what's already written down with the list the server has. `tell_reached` finds who reached a limit in a tick of its own, because their routines stop without a run that could say so.

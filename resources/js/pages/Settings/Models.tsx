@@ -1,6 +1,6 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { PlusIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import Intro from '@/components/settings/Intro';
@@ -9,6 +9,7 @@ import ChatGptSignIn from '@/components/models/ChatGptSignIn';
 import ConnectionForm from '@/components/models/ConnectionForm';
 import ConnectionRow from '@/components/models/ConnectionRow';
 import EffortField from '@/components/models/EffortField';
+import ModelJobs from '@/components/models/ModelJobs';
 import ModelPicker from '@/components/models/ModelPicker';
 import PictureModel from '@/components/models/PictureModel';
 import SummariesField from '@/components/models/SummariesField';
@@ -26,7 +27,14 @@ import type { Summaries } from '@/lib/models';
 import { PROVIDER_IDS, PROVIDERS } from '@/lib/providers';
 import { inBackground, inTurn } from '@/lib/saves';
 import { orToast } from '@/lib/toasts';
-import type { Connection, Effort, MainModel, Provider, SharedProps } from '@/lib/types';
+import type {
+    Connection,
+    Effort,
+    MainModel,
+    PictureModel as PictureModelCard,
+    Provider,
+    SharedProps,
+} from '@/lib/types';
 
 interface PickedModel {
     connection_id: number;
@@ -39,7 +47,7 @@ interface Props extends LimitsProps {
     connections: Connection[];
     backupModel: PickedModel | null;
     /** Without a connection, that one is gone. */
-    pictureModel: { connection_id: number | null; name: string } | null;
+    pictureModel: PictureModelCard | null;
     /** Without those that each nano's own model does. */
     specialModels: Partial<Record<Specialty, PickedModel>>;
     summaries: Summaries;
@@ -66,6 +74,7 @@ export default function Models({
         <>
             <Head title="Models" />
             <Intro>What your nanos think with, and where it comes from.</Intro>
+            <Jobs connections={connections} pictureModel={pictureModel} />
             <Setting
                 id="main-model"
                 title="Main model"
@@ -146,6 +155,37 @@ export default function Models({
             </Setting>
             <Limits plans={plans} keys={keys} allowances={allowances} />
         </>
+    );
+}
+
+/** What each model does. It takes someone who just connected a provider back up to see what that changed. */
+function Jobs({ connections, pictureModel }: Pick<Props, 'connections' | 'pictureModel'>) {
+    const title = useRef<HTMLHeadingElement>(null);
+    const count = connections.length;
+    const known = useRef(count);
+
+    useEffect(() => {
+        if (count > known.current) {
+            title.current?.scrollIntoView({ block: 'start' });
+            title.current?.focus({ preventScroll: true });
+        }
+
+        known.current = count;
+    }, [count]);
+
+    if (count === 0) {
+        return null;
+    }
+
+    return (
+        <Setting
+            id="model-jobs"
+            titleRef={title}
+            title="What your models do"
+            about="Set from what you connect, so you only change what you want different."
+        >
+            <ModelJobs connections={connections} pictureModel={pictureModel} />
+        </Setting>
     );
 }
 

@@ -94,6 +94,7 @@ pub async fn backup(
 pub async fn pictures(
     Authenticated(mut user): Authenticated<User>,
     session: Session,
+    headers: HeaderMap,
     Valid(input): Valid<ModelChoice>,
 ) -> laravel::Result<Redirect> {
     let picked = read(&user, input).await?;
@@ -114,7 +115,7 @@ pub async fn pictures(
 
     making_pictures::pick(&mut user, &Login::of(&session), picked.map(by_id)).await?;
 
-    Ok(redirect!(model_connections::index))
+    Ok(model_connections::back(&headers))
 }
 
 /// Set the model that does one kind of work for someone, whichever nano it's from.

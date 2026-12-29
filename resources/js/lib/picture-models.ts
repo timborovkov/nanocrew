@@ -1,4 +1,4 @@
-import type { Connection } from '@/lib/types';
+import type { Connection, PictureModel } from '@/lib/types';
 
 /** What a picture costs, for the models whose maker asks a fixed price for one. */
 const COSTS: Record<string, string> = {
@@ -10,7 +10,19 @@ const COSTS: Record<string, string> = {
 
 /** The server has the same list, in `services/image_models.rs`. */
 export function canMakePictures({ provider }: Pick<Connection, 'provider'>): boolean {
-    return provider !== 'anthropic' && provider !== 'chat_gpt';
+    return provider !== 'anthropic';
+}
+
+/** Why a ChatGPT plan can't make pictures yet, and what to do about it. */
+export function planNeeds(need: PictureModel['need']): string | undefined {
+    switch (need) {
+        case 'sign_in':
+            return 'One step left: Codex makes the pictures on a ChatGPT plan, and it has a sign-in of its own.';
+        case 'internet':
+            return 'Codex makes the pictures on a ChatGPT plan, but computers have no internet access here. Whoever runs this server can turn it on.';
+        default:
+            return undefined;
+    }
 }
 
 /** Who gets what a nano wants drawn, and who pays, in words for people who don't know the companies. */
@@ -22,6 +34,10 @@ export function wherePicturesGo(
 
     if (provider === 'compatible') {
         return `${sent} ${label}. Nanocrew doesn’t know what that costs, so it doesn’t count towards your spending limit.`;
+    }
+
+    if (provider === 'chat_gpt') {
+        return `${sent} OpenAI, through Codex on your coding computer. It uses the Codex limits of your plan faster than text does, and the free plan has no pictures. One request gets 10 at most.`;
     }
 
     const cost = COSTS[model];

@@ -215,6 +215,8 @@ async fn signing_in_connects_the_plan_and_keeps_its_tokens_secret(app: Applicati
 
     let user = User::find_or_fail(user.id).await?;
     assert_eq!(user.model_name.as_deref(), Some("gpt-new"));
+    assert_eq!(user.picture_connection_id, Some(connection.id));
+    assert_eq!(user.picture_model_name.as_deref(), Some("gpt-image-2"));
 
     Ok(())
 }
