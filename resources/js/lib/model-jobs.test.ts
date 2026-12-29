@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { modelJobs } from '@/lib/model-jobs';
+import { modelJobs, whatPlanLeavesOut } from '@/lib/model-jobs';
 import type { Connection, MainModel, PictureModel, Voice } from '@/lib/types';
 
 const plan = { id: 1, provider: 'chat_gpt', label: 'ChatGPT' } as Connection;
@@ -31,12 +31,13 @@ test('a ChatGPT plan alone leaves nothing to pick', () => {
         thinking: 'gpt',
         pictures: 'gpt-image-2',
         dictation: 'This browser',
-        aloud: 'This device’s own voice',
+        aloud: 'This device',
         talking: 'The two above',
     });
     // What's missing, and what a plan never covers...
-    expect(jobs[1]?.about).toContain('One step left');
-    expect(jobs[2]?.about).toContain('OpenAI doesn’t let other apps use a ChatGPT plan');
+    expect(jobs[1]?.problem).toContain('sign in to Codex');
+    expect(whatPlanLeavesOut(jobs, [plan])).toContain('ChatGPT plan for sound');
+    expect(whatPlanLeavesOut(jobs, [])).toBeUndefined();
 });
 
 test('has no model to pick where they chose to do without', () => {

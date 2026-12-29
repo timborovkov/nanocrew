@@ -13,6 +13,8 @@ export interface Job {
     by: string;
     /** What that means, in a sentence or two. */
     about: string;
+    /** What's wrong with it or still missing, in a few words. */
+    problem?: string;
     /** Whether it doesn't work and should. */
     is_broken?: boolean;
     /** Whether they chose that no model does it, so there's none to pick until they change that. */
@@ -20,6 +22,16 @@ export interface Job {
     /** Who gets what, and what it costs. */
     terms?: string;
 }
+
+const BROWSER = 'This browser';
+const DEVICE = 'This device';
+const GONE = 'Its connection is gone';
+
+/** What a ChatGPT plan still needs for pictures. */
+const MISSING: Record<NonNullable<PictureModel['need']>, string> = {
+    sign_in: 'One step left: sign in to Codex',
+    internet: 'Computers have no internet access here',
+};
 
 interface Models {
     connections: Connection[];
@@ -33,7 +45,7 @@ export function modelJobs({ connections, mainModel, pictureModel, voice }: Model
     return [
         thinking(mainModel),
         pictures(pictureModel, connections),
-        ...(voice ? [dictation(voice, connections), aloud(voice), talking(voice)] : []),
+        ...(voice ? [dictation(voice), aloud(voice), talking(voice)] : []),
     ];
 }
 
@@ -44,9 +56,8 @@ function thinking(mainModel: MainModel | null): Job {
         key: 'thinking',
         label: 'Thinking',
         by: name ?? 'None',
-        about: name
-            ? 'Everything your nanos do, unless you give one its own model.'
-            : 'Your nanos can’t work until you pick one.',
+        about: 'Everything your nanos do, unless you give one its own model.',
+        problem: name ? undefined : 'Your nanos can’t work without one',
         is_broken: !name,
     };
 }
@@ -67,25 +78,28 @@ function pictures(model: PictureModel | null, connections: Connection[]): Job {
     const connection = connections.find(({ id }) => id === model.connection_id);
 
     if (!connection) {
-        return { ...job, by: model.name, about: 'Its connection is gone.', is_broken: true };
+        return { ...job, by: model.name, about: GONE, problem: GONE, is_broken: true };
     }
 
     return {
         ...job,
         by: model.name,
         about: planNeeds(model.need) ?? 'Your nanos make and change pictures when you ask.',
+        problem: model.need ? MISSING[model.need] : undefined,
         terms: wherePicturesGo(connection, model.name),
     };
 }
 
-/** A plan covers less than many expect, so it says so where it matters. */
-function why(connections: Connection[], what: string): string {
-    return connections.some(({ provider }) => provider === 'chat_gpt')
-        ? ` OpenAI doesn’t let other apps use a ChatGPT plan ${what}.`
-        : '';
+/** A plan covers less than many expect, so the list says it once. Nothing if other providers do the rest. */
+export function whatPlanLeavesOut(jobs: Job[], connections: Connection[]): string | undefined {
+    const isLeftOut = jobs.some(({ by }) => by === BROWSER || by === DEVICE);
+
+    return isLeftOut && connections.some(({ provider }) => provider === 'chat_gpt')
+        ? 'OpenAI doesn’t let other apps use a ChatGPT plan for sound, so your browser and device do that, free.'
+        : undefined;
 }
 
-function dictation({ listens, listener, gone }: Voice, connections: Connection[]): Job {
+function dictation({ listens, listener, gone }: Voice): Job {
     const job = { key: 'dictation' as const, label: 'Dictation' };
 
     if (listens === 'off') {
@@ -93,7 +107,7 @@ function dictation({ listens, listener, gone }: Voice, connections: Connection[]
     }
 
     if (listens === 'model' && gone) {
-        return { ...job, by: gone, about: 'Its connection is gone.', is_broken: true };
+        return { ...job, by: gone, about: GONE, problem: GONE, is_broken: true };
     }
 
     if (listens === 'model' && listener) {
@@ -107,8 +121,8 @@ function dictation({ listens, listener, gone }: Voice, connections: Connection[]
 
     return {
         ...job,
-        by: 'This browser',
-        about: `Turns what you say into text, free.${why(connections, 'for sound, so this and the next two work without it')}`,
+        by: BROWSER,
+        about: 'Turns what you say into text, free.',
         has_no_model: listens === 'browser',
         terms: whereSoundGoes(null),
     };
@@ -122,7 +136,7 @@ function aloud({ aloud: { speaks, speaker, gone } }: Voice): Job {
     }
 
     if (speaks === 'model' && gone) {
-        return { ...job, by: gone, about: 'Its connection is gone.', is_broken: true };
+        return { ...job, by: gone, about: GONE, problem: GONE, is_broken: true };
     }
 
     if (speaks === 'model' && speaker) {
@@ -136,8 +150,8 @@ function aloud({ aloud: { speaks, speaker, gone } }: Voice): Job {
 
     return {
         ...job,
-        by: 'This device’s own voice',
-        about: 'Reads answers to you, free.',
+        by: DEVICE,
+        about: 'Reads answers to you with its own voice, free.',
         has_no_model: speaks === 'device',
     };
 }
@@ -147,7 +161,7 @@ function talking({ listens, gone: deaf, aloud, live: { model, gone } }: Voice): 
     const job = { key: 'talking' as const, label: 'Voice chat' };
 
     if (gone) {
-        return { ...job, by: gone, about: 'Its connection is gone.', is_broken: true };
+        return { ...job, by: gone, about: GONE, problem: GONE, is_broken: true };
     }
 
     if (model) {
@@ -164,6 +178,7 @@ function talking({ listens, gone: deaf, aloud, live: { model, gone } }: Voice): 
             ...job,
             by: 'The two above',
             about: 'It can’t start while one of them has no connection.',
+            problem: 'One of them has no connection',
             is_broken: true,
         };
     }

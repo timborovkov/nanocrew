@@ -1,12 +1,26 @@
 import { Link, usePage } from '@inertiajs/react';
-import { useState } from 'react';
+import {
+    AudioLinesIcon,
+    ChevronRightIcon,
+    ImageIcon,
+    MicIcon,
+    SparklesIcon,
+    Volume2Icon,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import type { ComponentProps } from 'react';
 
 import ModelPicker from '@/components/models/ModelPicker';
 import PlanPictures from '@/components/models/PlanPictures';
-import { Button } from '@/components/ui/button';
-import { buttonVariants } from '@/components/ui/button-variants';
-import { modelJobs } from '@/lib/model-jobs';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogHeader,
+    DialogTitle,
+    DialogTrigger,
+} from '@/components/ui/dialog';
+import { modelJobs, whatPlanLeavesOut } from '@/lib/model-jobs';
 import type { Job, JobKey } from '@/lib/model-jobs';
 import type { Connection, PictureModel, SharedProps } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -14,7 +28,7 @@ import { cn } from '@/lib/utils';
 interface Props {
     connections: Connection[];
     pictureModel: PictureModel | null;
-    /** Whether models are picked right here. Otherwise each job says where that is. */
+    /** Whether models are picked right here. Otherwise each job leads to where that is. */
     picks?: boolean;
 }
 
@@ -27,86 +41,109 @@ const PLACES: Record<JobKey, string> = {
     talking: '/settings/voice#talking',
 };
 
+const ICONS: Record<JobKey, LucideIcon> = {
+    thinking: SparklesIcon,
+    pictures: ImageIcon,
+    dictation: MicIcon,
+    aloud: Volume2Icon,
+    talking: AudioLinesIcon,
+};
+
+const ROW =
+    'flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset';
+
 /** Everything a model can do for someone's nanos, and which one does it now. */
 export default function ModelJobs({ connections, pictureModel, picks = false }: Props) {
     const { mainModel, voice } = usePage<SharedProps>().props;
     const jobs = modelJobs({ connections, pictureModel, mainModel, voice });
-    const [open, setOpen] = useState<JobKey>();
+    const leftOut = whatPlanLeavesOut(jobs, connections);
 
     return (
-        <ul className="divide-y rounded-xl border">
-            {jobs.map((job) => (
-                <li key={job.key} className="px-4 py-3">
-                    <div className="flex items-start gap-4">
-                        <div className="min-w-0 flex-1">
-                            <h3 className="text-body-sm text-muted-foreground">{job.label}</h3>
-                            <p className="text-body font-medium wrap-anywhere">{job.by}</p>
-                            <p
-                                className={cn(
-                                    'mt-0.5 text-body-sm',
-                                    job.is_broken ? 'text-destructive' : 'text-muted-foreground',
-                                )}
-                            >
-                                {job.about}
-                            </p>
-                        </div>
+        <>
+            <ul className="divide-y overflow-hidden rounded-xl border">
+                {jobs.map((job) => (
+                    <li key={job.key}>
                         {picks && !job.has_no_model ? (
-                            <Button
-                                variant="ghost"
-                                className="-mr-2.5"
-                                aria-expanded={open === job.key}
-                                aria-label={`Change ${job.label.toLowerCase()}`}
-                                onClick={() => setOpen(open === job.key ? undefined : job.key)}
-                            >
-                                {open === job.key ? 'Done' : 'Change'}
-                            </Button>
+                            <JobDialog job={job} pictureModel={pictureModel} />
                         ) : (
                             <Place job={job} />
                         )}
-                    </div>
-                    {job.key === 'pictures' && pictureModel?.need === 'sign_in' && (
-                        <div className="mt-3">
-                            <PlanPictures model={pictureModel} />
-                        </div>
-                    )}
-                    {picks && !job.has_no_model && open === job.key && (
-                        <div className="mt-3 space-y-3">
-                            <JobPicker job={job} pictureModel={pictureModel} />
-                            {job.terms && (
-                                <p className="text-body-sm text-muted-foreground">{job.terms}</p>
-                            )}
-                        </div>
-                    )}
-                </li>
-            ))}
-        </ul>
+                    </li>
+                ))}
+            </ul>
+            {leftOut && <p className="mt-3 text-body-sm text-muted-foreground">{leftOut}</p>}
+        </>
     );
 }
 
-function Place({ job: { key, label } }: { job: Job }) {
-    const place = PLACES[key];
-    const look = {
-        className: buttonVariants({ variant: 'ghost', className: '-mr-2.5' }),
-        'aria-label': `Change ${label.toLowerCase()}`,
-    };
+/** What a row says: the job, who does it, and what's wrong with that, if anything. */
+function Summary({ job }: { job: Job }) {
+    const Icon = ICONS[job.key];
+
+    return (
+        <>
+            <Icon aria-hidden className="size-5 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1">
+                <span className="flex items-baseline justify-between gap-4">
+                    <span className="shrink-0 text-body font-medium">{job.label}</span>
+                    <span className="truncate text-body text-muted-foreground">{job.by}</span>
+                </span>
+                {job.problem && (
+                    <span
+                        className={cn(
+                            'block text-body-sm',
+                            job.is_broken ? 'text-destructive' : 'text-warning',
+                        )}
+                    >
+                        {job.problem}
+                    </span>
+                )}
+            </span>
+            <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        </>
+    );
+}
+
+function Place({ job }: { job: Job }) {
+    const place = PLACES[job.key];
 
     return place.startsWith('#') ? (
-        <a href={place} {...look}>
-            Change
+        <a href={place} className={ROW}>
+            <Summary job={job} />
         </a>
     ) : (
-        <Link href={place} {...look}>
-            Change
+        <Link href={place} className={ROW}>
+            <Summary job={job} />
         </Link>
     );
 }
 
-interface JobPickerProps {
+interface JobProps {
     job: Job;
     pictureModel: PictureModel | null;
 }
 
-function JobPicker({ job, pictureModel }: JobPickerProps) {
+/** A row that opens what there is to know and pick about its job. */
+function JobDialog({ job, pictureModel }: JobProps) {
+    return (
+        <Dialog>
+            <DialogTrigger className={ROW}>
+                <Summary job={job} />
+            </DialogTrigger>
+            <DialogContent>
+                <DialogHeader>
+                    <DialogTitle>{job.label}</DialogTitle>
+                    <DialogDescription>{job.about}</DialogDescription>
+                </DialogHeader>
+                {job.key === 'pictures' && <PlanPictures model={pictureModel} />}
+                <JobPicker job={job} pictureModel={pictureModel} />
+                {job.terms && <p className="text-body-sm text-muted-foreground">{job.terms}</p>}
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+function JobPicker({ job, pictureModel }: JobProps) {
     const { mainModel, voice } = usePage<SharedProps>().props;
     const pickers: Record<JobKey, ComponentProps<typeof ModelPicker>> = {
         thinking: {

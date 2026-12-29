@@ -11,12 +11,7 @@ export default function DefaultsStep(props: WelcomeProps) {
             step={step}
             steps={steps}
             title="What your models do"
-            about={
-                <p>
-                    These are set from what you connected, so you can just go on. Change any of them
-                    here, or later in Settings.
-                </p>
-            }
+            about={<p>All set from what you connected. Pick one to change it, or just go on.</p>}
             done
         >
             <ModelJobs connections={connections} pictureModel={pictureModel} picks />

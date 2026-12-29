@@ -17,7 +17,7 @@ export function canMakePictures({ provider }: Pick<Connection, 'provider'>): boo
 export function planNeeds(need: PictureModel['need']): string | undefined {
     switch (need) {
         case 'sign_in':
-            return 'One step left: Codex makes the pictures on a ChatGPT plan, and it has a sign-in of its own.';
+            return 'Codex makes the pictures on a ChatGPT plan, and it has a sign-in of its own.';
         case 'internet':
             return 'Codex makes the pictures on a ChatGPT plan, but computers have no internet access here. Whoever runs this server can turn it on.';
         default:
@@ -37,7 +37,7 @@ export function wherePicturesGo(
     }
 
     if (provider === 'chat_gpt') {
-        return `${sent} OpenAI, through Codex on your coding computer. It uses the Codex limits of your plan faster than text does, and the free plan has no pictures. One request gets 10 at most.`;
+        return `${sent} OpenAI, through Codex on your coding computer. Pictures use up the limits of your plan faster than text does, and the free plan has none.`;
     }
 
     const cost = COSTS[model];
