@@ -78,7 +78,7 @@ export default function PanelButtons({ openPanel, onOpenPanel }: Props) {
                             key={id}
                             closeOnClick
                             checked={id === openPanel}
-                            className="pointer-coarse:min-h-11"
+                            className="md:pointer-coarse:min-h-11"
                             onCheckedChange={() => toggle(id)}
                         >
                             <Icon /> {label}

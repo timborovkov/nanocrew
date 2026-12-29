@@ -31,7 +31,7 @@ export default function Create() {
             <PageHeader>
                 <h1 className="text-heading3 font-medium">New group</h1>
             </PageHeader>
-            <div className="min-h-0 flex-1 overflow-y-auto p-5 md:p-8">
+            <div data-scroller className="min-h-0 flex-1 overflow-y-auto p-5 md:p-8">
                 {crew.length < MIN_MEMBERS ? (
                     <div className="mx-auto max-w-lg space-y-4">
                         <p className="text-body text-muted-foreground">

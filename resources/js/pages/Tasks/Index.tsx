@@ -214,7 +214,9 @@ export default function Index({ task, entries, deleted, people, asked, ...rest }
         <div className="flex h-full min-w-0 flex-col">
             <Head title="Tasks" />
             <PageHeader>
-                <h1 className="min-w-0 flex-1 truncate text-body font-medium">Tasks</h1>
+                <h1 className="min-w-0 flex-1 truncate text-body font-medium max-md:text-heading1 max-md:font-bold">
+                    Tasks
+                </h1>
                 {look.view !== 'deleted' && (board.total > SEARCH_FROM || isFiltered) && (
                     <TaskFilters
                         // The search keeps what someone types, so it starts anew...

@@ -31,7 +31,9 @@ export default function Index({ approvals: all, services }: Props) {
         <div className="flex h-full min-h-0 flex-col">
             <Head title="Approvals" />
             <PageHeader>
-                <h1 className="text-heading3 font-medium">Approvals</h1>
+                <h1 className="text-heading3 font-medium max-md:text-heading1 max-md:font-bold">
+                    Approvals
+                </h1>
                 <p
                     role="status"
                     className="min-w-0 flex-1 truncate text-body-sm text-muted-foreground"

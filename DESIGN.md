@@ -63,15 +63,16 @@ Colour never says something alone. A status also has a word or an icon.
 
 System fonts, so it looks at home on each device and loads at once. `font-mono` is for code, paths and commands.
 
-| Name            | Size and line | Use it for                                           |
-| --------------- | ------------- | ---------------------------------------------------- |
-| `text-heading1` | 28 / 34       | The title of a page someone reads, and of signing in |
-| `text-heading2` | 22 / 28       | An empty screen's title, and the number on a card    |
-| `text-heading3` | 18 / 26       | A screen's title in its bar, and a section           |
-| `text-body-lg`  | 17 / 28       | What's said in a chat, and the title of a panel      |
-| `text-body`     | 15 / 22       | Everything else                                      |
-| `text-body-sm`  | 14 / 20       | Hints and details                                    |
-| `text-label`    | 13 / 18       | Times, small labels, code in a line                  |
+| Name            | Size and line | Use it for                                                                             |
+| --------------- | ------------- | -------------------------------------------------------------------------------------- |
+| `text-title`    | 32 / 40       | The space, above the list of chats on a phone                                          |
+| `text-heading1` | 28 / 34       | The title of a page someone reads, of signing in, and of a place in a phone's `TabBar` |
+| `text-heading2` | 22 / 28       | An empty screen's title, and the number on a card                                      |
+| `text-heading3` | 18 / 26       | A screen's title in its bar, and a section                                             |
+| `text-body-lg`  | 17 / 28       | What's said in a chat, and the title of a panel                                        |
+| `text-body`     | 15 / 22       | Everything else                                                                        |
+| `text-body-sm`  | 14 / 20       | Hints and details                                                                      |
+| `text-label`    | 13 / 18       | Times, small labels, code in a line                                                    |
 
 Weight is `font-medium` for titles and names, and `font-semibold` for the two largest sizes. Numbers in a column get `tabular-nums`. No capitals for whole words, and no wider letters.
 
@@ -92,7 +93,8 @@ It shows where something came from, or that someone is at work. `resources/css/m
 - **What keeps moving costs nothing.** It only changes `translate`, `scale`, `rotate` or `opacity`, and inside a drawing `transform` with a `will-change`. Browsers move those by themselves. Anything else, like a background, is painted again with every frame, and then typing stutters for as long as a nano works.
 - **Little is drawn again.** A key in the message box, a card in the hand or an update from the server only draws what changed. Nothing that changes often is an attribute of `html` or in a `:has()` on it, because then the browser works out the look of the whole page again.
 - **Buttons give a little** when they're pressed, and a logo tilts under the pointer.
-- **Never wait for a movement.** Everything can be used while it moves. Menus and dialogs take 75 to 150 ms, colours 100 ms, and nothing takes more than 240 ms. Only what goes on while a nano works is slower.
+- **Never wait for a movement.** Everything can be used while it moves. Menus and dialogs take 75 to 150 ms, colours 100 ms, and nothing takes more than 240 ms. Only what goes on while a nano works is slower, and what covers most of a phone's screen: a sheet from its bottom takes 320 ms, and a whole screen 380 ms (`--push`), as in other apps there.
+- **On a phone, a finger holds what it moves.** A chat slides in from the right the moment it's pressed, over the list, which goes along a little. A finger pulls it away again, and what it lets go of goes on from there. The rest is the phone's own: where it goes back by a gesture of its own, nothing of ours moves (`lib/use-stack.ts`).
 - With `prefers-reduced-motion`, nothing moves. `app.css` sees to that for all of CSS. What JavaScript moves has to ask for itself.
 
 ### While something loads
@@ -133,8 +135,8 @@ Look here before you make one. Controls are in `components/ui/`, the others besi
 | One of a few                        | `Choice`. With two that are on and off, `SwitchField`, which also says what it does                             |
 | A few ways to look at something     | `Segments`, all in sight                                                                                        |
 | Several of a few                    | `Checkbox`                                                                                                      |
-| More things to do with one item     | `DropdownMenu` on a button with three dots                                                                      |
-| Something short to fill in          | `Dialog`                                                                                                        |
+| More things to do with one item     | `DropdownMenu` on a button with three dots. On a phone it's a sheet from the bottom, by itself                  |
+| Something short to fill in          | `Dialog`, also a sheet on a phone. With `isFull` it fills the screen there                                      |
 | Something to look at beside a chat  | `SidePanel`. It covers the screen below 1024 px                                                                 |
 | What went wrong                     | `Problem`, next to what caused it. It's read out at once                                                        |
 | A state in a word or two            | `Badge`                                                                                                         |
@@ -158,7 +160,7 @@ Look here before you make one. Controls are in `components/ui/`, the others besi
 | `MessageQueue` | What waits for its turn, right above the message box, about four rows high at most |
 | `Timeline`     | The part that scrolls                                                              |
 
-The message box has a line for the text and, below it, one for the buttons, so the text has all the room there is. One round button sends, black like every main button. While a nano works there's Stop, and once there's something to send, Queue and Send now in words, because an arrow can't say which. On a phone, Stop is there again once the box is empty. The button with the slash opens the same list as typing `/`, and makes room once there's text. A command in that list goes in `commands` of `Composer`.
+The message box has a line for the text and, below it, one for the buttons, so the text has all the room there is. One round button sends, black like every main button. While a nano works there's Stop, and once there's something to send, Queue and Send now in words, because an arrow can't say which. On a phone, Stop is there again once the box is empty. The button with the slash opens the same list as typing `/`, and makes room once there's text. On a phone the box is one line until there's something in it, and the buttons that are only for a message come with its first letter. A command in that list goes in `commands` of `Composer`.
 
 The card of an artifact shows how it starts, except HTML, which only runs once someone opens it. While that artifact is open beside the chat, it's only its title and a line, so nothing is there twice.
 
@@ -203,13 +205,15 @@ Build for 1280 px and 390 px, and look at both. Nothing may scroll sideways but 
 
 From 768 px the sidebar folds away, with the button in its top corner. While it's folded, the same button is at the start of each page's bar (`ShowSidebar`, in `PageHeader`), so a page without that bar needs it too. The browser remembers it.
 
-In the sidebar, Approvals has a number beside its icon once something waits, in plain text, because a count isn't something to press. On that page, each card is just as its chat shows it, under the nano's face and name.
+In the sidebar, Approvals has a number beside its icon once something waits, in plain text, because a count isn't something to press. In a phone's `TabBar` there's no room beside it, so it's a badge on the icon. On that page, each card is just as its chat shows it, under the nano's face and name.
 
-On a phone the space is the title beside the logo, so more of the nanos are in sight.
+On a phone the list has the same ground as every page, up to the top edge, and room: rows of 72 px with a face of 52 px, 20 px at the sides, and the space as its title, without the logo.
 
-What someone pinned is on top, in the order they put it, with a little space below it instead of a title. Below that, the nano or group used last comes first. The pin is under the time of its row. With several, dragging a row moves it, with a finger after a long press, and so does the menu that its pin opens. From six chats on there's a search, because a field above three rows would only be in the way.
+What someone pinned is on top, in the order they put it, with a little space below it instead of a title. Below that, the nano or group used last comes first. The pin is under the time of its row. With several, dragging a row moves it, with a finger after a long press, and so does the menu that its pin opens. On a touch screen only what's pinned has one. Pulling a row to the left shows Pin and Archive (`SwipeRow`), and resting a finger on it opens a menu with both, which has a button for screen readers. From six chats on there's a search, because a field above three rows would only be in the way.
 
-The sidebar is for chats, so they begin right under the search. All other places are in one row at its bottom, the `Dock`, on a phone and on a computer alike: an icon over a word for each, and last whoever is logged in, with a menu for their apps, their settings and the way out. It's for places people come back to all the time, and has room for four. What they set up once, like apps, goes in that menu or in the settings, and any other new place in a page that's there. What's left to set up is a card above it.
+The sidebar is for chats, so they begin right under the search. All other places are in one row at its bottom, the `Dock`: an icon over a word for each, and last whoever is logged in, with a menu for their apps, their settings and the way out. It's for places people come back to all the time, and has room for four. What they set up once, like apps, goes in that menu or in the settings, and any other new place in a page that's there. What's left to set up is a card above it.
+
+On a phone that row is the `TabBar`, with Chats, Tasks, Approvals and You, which is the settings with the way out below them. It stays where it is on all of these pages, so they have no way back in their bar. Only what's opened from a chat or the list covers it. `lib/screens.ts` says which page is which.
 
 The settings are one list, where every page is in sight with an icon. Its groups say who or what something is for: you, your nanos, what they can use, the space or the whole install. A group has at least two pages, because a title above a single one says the same thing twice. Something new goes on a page that's there, as a `Setting`. Only what fits in none gets a page. From 1024 px the list is beside the page, and below that it's a page of its own.
 

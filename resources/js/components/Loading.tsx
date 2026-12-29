@@ -1,8 +1,10 @@
 import Face from '@/components/Face';
 import GroupFace from '@/components/groups/GroupFace';
+import { Back } from '@/components/PageHeader';
 import { ShowSidebar } from '@/components/SidebarButton';
 import { Spinner } from '@/components/ui/spinner';
 import type { ListedGroup, Look } from '@/lib/types';
+import { isOverList } from '@/lib/screens';
 import { cn } from '@/lib/utils';
 
 interface Props {
@@ -21,10 +23,11 @@ export default function Loading({ path, nano, group }: Props) {
         <div className="flex h-full flex-col bg-background">
             <div
                 className={cn(
-                    'app-bar flex shrink-0 items-center gap-2 px-4',
+                    'app-bar flex shrink-0 items-center gap-2 px-4 max-md:px-5',
                     !isChat && 'border-b',
                 )}
             >
+                {isOverList(path) && <Back className="mr-1 md:hidden" />}
                 <ShowSidebar className="-ml-2" />
                 {nano && <Face nano={nano} className="size-8" />}
                 {group && <GroupFace members={group.members} className="size-8" />}
@@ -33,7 +36,7 @@ export default function Loading({ path, nano, group }: Props) {
             <LateSpinner className="min-h-0 flex-1" />
             {isChat && (
                 <div className="chat-column pb-3 md:pb-4">
-                    <div className="chat-box h-24" />
+                    <div className="chat-box h-24 max-md:h-15" />
                 </div>
             )}
         </div>

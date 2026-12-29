@@ -3,7 +3,7 @@ import { router } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
 /** Where someone is on their way to. */
-interface Visit {
+export interface Visit {
     path: string;
     /** Whether it takes long enough to show what's coming. A quick one would only flicker. */
     slow: boolean;
