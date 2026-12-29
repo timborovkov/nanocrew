@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent } from 'react';
 
 import { watchBack } from '@/lib/back';
+import { pressEscape } from '@/lib/escape';
 
 /** Put it in something that covers the page, so Back on a phone closes that and stays on the page. */
 export default function BackCloses({ onBack }: { onBack: () => void }) {
@@ -23,13 +24,9 @@ export function DialogBack({ onBack }: DialogBackProps) {
             onBack={() => {
                 if (onBack) {
                     onBack();
-
-                    return;
+                } else {
+                    pressEscape();
                 }
-
-                const escape = { key: 'Escape', bubbles: true, cancelable: true };
-
-                document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', escape));
             }}
         />
     );

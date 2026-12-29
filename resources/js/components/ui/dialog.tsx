@@ -24,7 +24,7 @@ function DialogOverlay({ className, ...props }: DialogPrimitive.Backdrop.Props) 
         <DialogPrimitive.Backdrop
             data-slot="dialog-overlay"
             className={cn(
-                'fixed inset-0 isolate z-50 bg-overlay duration-75 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0',
+                'sheet-scrim fixed inset-0 isolate z-50 bg-overlay duration-75 md:supports-backdrop-filter:backdrop-blur-xs md:data-open:animate-in data-open:fade-in-0 md:data-closed:animate-out data-closed:fade-out-0',
                 className,
             )}
             {...props}
@@ -37,10 +37,13 @@ function DialogContent({
     children,
     showCloseButton = true,
     size = 'sm',
+    isFull = false,
     onBack,
     ...props
 }: DialogPrimitive.Popup.Props & {
     size?: 'sm' | 'md';
+    /** Whether it's as big as the screen on a phone, and no sheet from its bottom. */
+    isFull?: boolean;
     showCloseButton?: boolean;
     /** What Back on a phone does, where Escape doesn't close it. */
     onBack?: () => void;
@@ -51,7 +54,9 @@ function DialogContent({
             <DialogPrimitive.Popup
                 data-slot="dialog-content"
                 className={cn(
-                    'fixed top-[calc(var(--visible)/2)] left-1/2 max-h-[calc(var(--visible)-2rem-var(--safe-top)-var(--safe-bottom))] z-50 grid w-full grid-cols-1 max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-xl bg-popover p-4 text-body text-popover-foreground ring-1 ring-foreground/10 duration-75 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+                    'sheet fixed top-[calc(var(--visible)/2)] left-1/2 max-h-[calc(var(--visible)-2rem-var(--safe-top)-var(--safe-bottom))] z-50 grid w-full grid-cols-1 max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-xl bg-popover p-4 text-body text-popover-foreground ring-1 ring-foreground/10 duration-75 outline-none md:data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 md:data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+                    !isFull &&
+                        'max-sm:top-auto max-sm:bottom-(--keyboard) max-sm:left-0 max-sm:max-w-full max-sm:translate-0 max-sm:rounded-t-4xl max-sm:rounded-b-none max-sm:p-5 max-sm:pb-[calc(1.25rem+var(--safe-bottom))]',
                     size === 'md' ? 'sm:max-w-xl' : 'sm:max-w-sm',
                     className,
                 )}
@@ -101,7 +106,7 @@ function DialogFooter({
         <div
             data-slot="dialog-footer"
             className={cn(
-                '-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 p-4 sm:flex-row sm:justify-end',
+                '-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 p-4 max-sm:-mx-5 max-sm:-mb-[calc(1.25rem+var(--safe-bottom))] max-sm:rounded-none max-sm:px-5 max-sm:pb-[calc(1rem+var(--safe-bottom))] sm:flex-row sm:justify-end',
                 className,
             )}
             {...props}

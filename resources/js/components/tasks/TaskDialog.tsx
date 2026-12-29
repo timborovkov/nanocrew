@@ -90,6 +90,7 @@ export default function TaskDialog({
                 }
             >
                 <DialogContent
+                    isFull
                     initialFocus={false}
                     className="h-(--visible) max-h-(--visible) max-w-full content-start gap-0 rounded-none p-0 pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) max-sm:*:data-[slot=dialog-close]:top-[calc(0.5rem+var(--safe-top))] max-sm:*:data-[slot=dialog-close]:right-[calc(0.5rem+var(--safe-right))] sm:h-auto sm:max-h-[min(calc(var(--visible)-4rem),52rem)] sm:max-w-4xl sm:rounded-2xl sm:p-0"
                 >

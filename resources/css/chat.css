@@ -256,6 +256,42 @@
     }
 }
 
+/*
+ * On a phone the box is one line until there's something in it, so the chat gets the room. That goes by the
+ * placeholder, which only comes and goes with the first letter, never with the next ones. Outside of a layer,
+ * because it takes apart what the box has on a wider screen.
+ */
+@media (width < 48rem) {
+    .chat-box {
+        @apply p-2;
+    }
+
+    .chat-box:has(> textarea:first-child:placeholder-shown) {
+        @apply flex items-center gap-1 rounded-full;
+
+        > textarea {
+            @apply order-1 w-auto min-w-0 flex-1 p-1;
+
+            &::placeholder {
+                @apply truncate;
+            }
+        }
+
+        > .chat-buttons {
+            @apply contents;
+
+            > :last-child {
+                @apply order-2 ml-0;
+            }
+        }
+
+        .chat-later,
+        &:not(:focus-within) .chat-focused {
+            @apply hidden;
+        }
+    }
+}
+
 /* What a nano wrote, already turned into HTML. */
 @layer components {
     /* The numbers of footnotes and the heading above them, which are no words of whoever wrote it... */

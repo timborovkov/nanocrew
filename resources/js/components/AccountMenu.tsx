@@ -1,7 +1,8 @@
-import { Link, router, usePage } from '@inertiajs/react';
+import { Link, usePage } from '@inertiajs/react';
 import { LayoutGridIcon, LogOutIcon, SettingsIcon } from 'lucide-react';
 
 import { dockItem } from '@/components/dock-variants';
+import Initial from '@/components/Initial';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -9,17 +10,13 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { forgetDictation } from '@/lib/dictation';
-import { forgetDrafts } from '@/lib/drafts';
+import { logOut } from '@/lib/log-out';
 import type { SharedProps } from '@/lib/types';
 import { cn } from '@/lib/utils';
-import { forgetVoiceChat } from '@/lib/voice-chat';
 
 /** Who is logged in, with their apps, their settings and the way out. */
 export default function AccountMenu() {
     const userName = usePage<SharedProps>().props.userName ?? '';
-    // One letter, also when it takes more than one code unit...
-    const [initial = ''] = userName.trim().toLocaleUpperCase();
 
     return (
         <DropdownMenu>
@@ -27,12 +24,7 @@ export default function AccountMenu() {
                 aria-label={`Account: ${userName}`}
                 className={cn(dockItem, 'w-full')}
             >
-                <span
-                    aria-hidden="true"
-                    className="flex size-5 items-center justify-center rounded-full bg-primary text-label font-medium text-primary-foreground"
-                >
-                    {initial}
-                </span>
+                <Initial name={userName} />
                 Account
             </DropdownMenuTrigger>
             <DropdownMenuContent side="top" align="end" className="min-w-52">
@@ -54,19 +46,5 @@ export default function AccountMenu() {
                 </DropdownMenuItem>
             </DropdownMenuContent>
         </DropdownMenu>
-    );
-}
-
-function logOut() {
-    router.post(
-        '/logout',
-        {},
-        {
-            onSuccess: () => {
-                forgetDrafts();
-                forgetDictation();
-                forgetVoiceChat();
-            },
-        },
     );
 }

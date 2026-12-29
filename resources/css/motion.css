@@ -158,6 +158,92 @@
         }
     }
 
+    /*
+     * On a phone, what's opened from the list of chats comes from the right, and the list goes along a
+     * little. Only what someone presses or pulls here does that: a phone that goes back by its own gesture
+     * already moved the page.
+     */
+    @media (width < 48rem) {
+        .app-body > .app-page::before {
+            @apply pointer-events-none absolute inset-y-0 right-full w-screen bg-overlay opacity-0;
+
+            content: '';
+        }
+
+        .app-body:is([data-moves], [data-held]) > .app-page::before {
+            opacity: 1;
+        }
+
+        .app-body[data-shown='list'] > .app-page {
+            translate: 100%;
+        }
+
+        .app-body[data-shown='top'] > .app-under {
+            translate: -28%;
+        }
+
+        .app-body[data-moves] {
+            > .app-page,
+            > .app-under {
+                transition:
+                    translate var(--push),
+                    display var(--push) allow-discrete;
+            }
+
+            > .app-page::before {
+                transition: opacity var(--push);
+
+                @starting-style {
+                    opacity: 0;
+                }
+            }
+
+            &[data-shown='list'] > .app-page::before {
+                opacity: 0;
+            }
+
+            &[data-shown='top'] > .app-page {
+                @starting-style {
+                    translate: 100%;
+                }
+            }
+
+            &[data-shown='list'] > .app-under {
+                @starting-style {
+                    translate: -28%;
+                }
+            }
+        }
+    }
+
+    /* A row that a finger pulled to the side, once it lets go. */
+    .swipe-row:not([data-held]) {
+        transition: translate 240ms var(--glide);
+    }
+
+    /* A menu or a dialog on a phone, from the bottom. A finger can pull a menu away again. */
+    @media (width < 48rem) {
+        .sheet {
+            animation: sheet-in 320ms cubic-bezier(0.32, 0.72, 0, 1);
+
+            &:not([data-held]) {
+                transition: translate 240ms var(--glide);
+            }
+
+            &[data-closed] {
+                animation: sheet-out 200ms ease-in forwards;
+            }
+        }
+
+        .sheet-scrim {
+            animation: scrim-in 200ms ease-out;
+
+            &[data-closed] {
+                animation: scrim-out 200ms ease-in forwards;
+            }
+        }
+    }
+
     /* A panel beside a chat comes from its side. Below 1024 px it covers the chat. */
     .side-panel {
         transition:
@@ -177,7 +263,7 @@
     }
 
     /* What just happened, in a line at the bottom of the page, or above the box where messages are written.
-       On a phone's start page it's above the dock. */
+       On a phone it's above the bar with the app's places. */
     .toast-place {
         @apply pointer-events-none fixed right-0 left-0 z-40 flex justify-center px-4;
 
@@ -186,7 +272,7 @@
 
         @supports (bottom: anchor(--chat-box top, 0px)) {
             right: anchor(--chat-box right, anchor(--page right, 0px));
-            bottom: calc(1rem + anchor(--chat-box top, anchor(--dock top, var(--bottom))));
+            bottom: calc(1rem + anchor(--chat-box top, anchor(--tab-bar top, var(--bottom))));
             left: anchor(--chat-box left, anchor(--page left, 0px));
         }
     }
@@ -195,10 +281,8 @@
         anchor-name: --page;
     }
 
-    .app-dock {
-        @media (width < 48rem) {
-            anchor-name: --dock;
-        }
+    .app-tabs {
+        anchor-name: --tab-bar;
     }
 
     .toast {
@@ -235,6 +319,31 @@
 
 @keyframes fade-late {
     from {
+        opacity: 0;
+    }
+}
+
+/* `transform`, so it adds to where a finger has it. */
+@keyframes sheet-in {
+    from {
+        transform: translateY(100%);
+    }
+}
+
+@keyframes sheet-out {
+    to {
+        transform: translateY(100%);
+    }
+}
+
+@keyframes scrim-in {
+    from {
+        opacity: 0;
+    }
+}
+
+@keyframes scrim-out {
+    to {
         opacity: 0;
     }
 }

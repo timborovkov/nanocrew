@@ -218,7 +218,10 @@ export function SlashButton({
             aria-label="Skills and commands"
             aria-expanded={isOpen}
             title="Skills and commands (/)"
-            className={cn('text-muted-foreground', isOpen && 'bg-muted text-foreground')}
+            className={cn(
+                'chat-focused text-muted-foreground',
+                isOpen && 'bg-muted text-foreground',
+            )}
             onClick={() => {
                 write(isOpen ? '' : '/', isOpen ? 0 : 1);
                 onPress();
