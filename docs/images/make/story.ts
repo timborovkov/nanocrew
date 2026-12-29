@@ -115,6 +115,8 @@ export const PLANS: Record<Name, [asked: string, steps: Step[]][]> = {
         [
             ASKED.costs,
             [
+                // Most chats never need a page, so it gets the tools for one first...
+                use('find_tools', { query: 'artifacts' }),
                 use('make_page', { title: 'Costs in November', blocks: costs }),
                 'November came to **€18,640**, 9% more than October. Two things stand out:\n\n- **Green coffee** is up by €1,380. The Colombian went from €7.10 to €8.45 a kilo.\n- **The courier** charged us twice for 14 parcels to Norway, €212 in all.\n\nThe page has the rest, by month and by supplier. Shall I ask the courier for the €212 back?',
             ],
