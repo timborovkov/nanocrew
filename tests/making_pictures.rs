@@ -1,9 +1,12 @@
 //! Pictures that nanos make. No test sends anything to a real provider.
 
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, runs};
+use app::actions::{chats, coding, runs};
 use app::ai::NanoAgent;
-use app::models::{ApprovalMode, ModelConnection, Nano, Provider, Purpose, Run, Trigger, UsageRecord, User};
+use app::models::{
+    ApprovalMode, CodingAgent, CodingComputer, ModelConnection, Nano, Provider, Purpose, Run, Trigger, UsageRecord,
+    User,
+};
 use app::services::addresses::Address;
 use app::services::image_models::{self, Wanted};
 use app::services::providers::Access;
@@ -12,6 +15,7 @@ use app::testing::{owner, settle};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use laravel::ai::{Agent, Reply};
+use laravel::db::Json;
 use laravel::http::client::{self, FakeResponse, HttpFake, Request};
 use laravel::model::update;
 use laravel::testing::prelude::*;
@@ -459,6 +463,8 @@ async fn only_models_whose_cost_is_known_can_be_picked(app: Application) -> lara
         (Provider::OpenAi, "gpt-image-9", false),
         (Provider::Gemini, "gemini-9-image", false),
         (Provider::OpenRouter, "maker/painter:free", false),
+        (Provider::ChatGpt, "gpt-image-2", true),
+        (Provider::ChatGpt, "gpt-image-2.6-flare", false),
         (Provider::Anthropic, "claude-a", false),
         (Provider::Compatible, "flux", true),
     ] {
@@ -475,6 +481,121 @@ async fn only_models_whose_cost_is_known_can_be_picked(app: Application) -> lara
             answer.assert_invalid(&["model"]);
         }
     }
+
+    Ok(())
+}
+
+async fn sign_in_to_codex(sandbox: &Sandbox, user: &User) -> laravel::Result<String> {
+    let computer = coding::computer_for(user, &app::testing::login()).await?;
+    sandbox.start(&computer.sandbox).await?;
+    CodingComputer::query()
+        .filter(CodingComputer::id.eq(computer.id))
+        .update()
+        .agents(Json(vec![CodingAgent::Codex]))
+        .await?;
+
+    Ok(computer.sandbox)
+}
+
+async fn need(app: &Application, user: &User) -> Value {
+    let page = app.get("/settings/models").acting_as(user).await;
+
+    page.assert_inertia().page().props["pictureModel"]["need"].clone()
+}
+
+#[laravel::test]
+async fn a_chatgpt_plan_has_codex_make_the_picture(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano, connection) = artist(Provider::ChatGpt, "gpt-image-2").await?;
+    let http = client::fake().prevent_stray_requests();
+    sandbox.paint(&png(40, 20));
+    sandbox.answer_commands("made\n");
+
+    // Without a sign-in nothing is tried...
+    assert_eq!(need(&app, &user).await, "sign_in");
+    let answers = work(&nano, vec![draw(json!({ "prompt": "A red fox" }))]).await?;
+    assert!(answers.iter().all(|answer| answer["path"].is_null()), "{answers:?}");
+    assert_eq!(
+        UsageRecord::query()
+            .filter(UsageRecord::purpose.eq(Purpose::Draw))
+            .count()
+            .await?,
+        0
+    );
+
+    let computer = sign_in_to_codex(&sandbox, &user).await?;
+    assert_eq!(need(&app, &user).await, Value::Null);
+    let answer = work(&nano, vec![draw(json!({ "prompt": "A red fox", "shape": "tall" }))])
+        .await?
+        .pop()
+        .expect("an answer");
+    let path = answer["path"].as_str().expect("a path").to_owned();
+    assert_eq!((&answer["width"], &answer["height"]), (&json!(40), &json!(20)));
+
+    // The next one changes it, and what it was made from doesn't stay on that computer...
+    let changed = work(&nano, vec![draw(json!({ "prompt": "Make it blue", "picture": path }))])
+        .await?
+        .pop()
+        .expect("an answer");
+    assert!(changed["path"].is_string(), "{changed}");
+    let asked: Vec<String> = sandbox
+        .commands()
+        .into_iter()
+        .filter(|command| command.contains("$imagegen"))
+        .collect();
+    assert!(
+        asked[0].contains("A red fox") && asked[0].contains("9:16"),
+        "{}",
+        asked[0]
+    );
+    assert!(
+        asked[1].contains("Make it blue") && asked[1].contains("original."),
+        "{}",
+        asked[1]
+    );
+
+    for command in &asked {
+        let id = command.split('\'').nth(1).expect("an ID");
+        for file in ["picture", "original.png", "original.jpg"] {
+            let left = sandbox
+                .read_file(&computer, &format!("pictures/{id}/{file}"), 1_000_000)
+                .await;
+            assert!(left.is_err(), "{file}");
+        }
+    }
+
+    let record = paid().await?;
+    assert_eq!(
+        (record.user_id, record.connection_id, record.provider, record.cost),
+        (user.id, Some(connection.id), Some(Provider::ChatGpt), None)
+    );
+    http.assert_nothing_sent();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_plan_that_makes_none_says_what_to_do(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano, _) = artist(Provider::ChatGpt, "gpt-image-2").await?;
+    sign_in_to_codex(&sandbox, &user).await?;
+
+    // Whatever else it prints never gets to the chat...
+    for (printed, said) in [
+        ("limit", "limit of their ChatGPT plan"),
+        ("sk-secret", "made no picture"),
+        ("too_slow", "took too long"),
+        ("never_began", "npm install --global @openai/codex"),
+        ("signed_out", "isn't signed in"),
+    ] {
+        sandbox.answer_commands(printed);
+        let answers = work(&nano, vec![draw(json!({ "prompt": "A red fox" }))]).await?;
+        let last = answers.last().expect("an answer").to_string();
+        assert!(last.contains(said) && !last.contains("sk-secret"), "{last}");
+    }
+
+    // It has to be done again first, and the page says so...
+    assert_eq!(need(&app, &user).await, "sign_in");
 
     Ok(())
 }

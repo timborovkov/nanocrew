@@ -1,10 +1,11 @@
 import Setting from '@/components/settings/Setting';
 import ModelPicker from '@/components/models/ModelPicker';
-import { canMakePictures, wherePicturesGo } from '@/lib/picture-models';
-import type { Connection } from '@/lib/types';
+import PlanPictures from '@/components/models/PlanPictures';
+import { canMakePictures, planNeeds, wherePicturesGo } from '@/lib/picture-models';
+import type { Connection, PictureModel as Model } from '@/lib/types';
 
 interface Props {
-    model: { connection_id: number | null; name: string } | null;
+    model: Model | null;
     connections: Connection[];
 }
 
@@ -18,7 +19,7 @@ export default function PictureModel(props: Props) {
         <Setting
             id="picture-model"
             title="Pictures"
-            about="Pick a model and your nanos can make pictures and change ones you have. They can’t until you do."
+            about="The model your nanos make pictures with, and change ones you have. With none, they can’t."
         >
             <Picker {...props} />
         </Setting>
@@ -28,12 +29,13 @@ export default function PictureModel(props: Props) {
 /** Picks the model that makes pictures, and says who gets what for it. */
 function Picker({ model, connections }: Props) {
     const connection = connections.find(({ id }) => id === model?.connection_id);
+    const need = planNeeds(model?.need ?? null);
 
     if (!model && !connections.some(canMakePictures)) {
         return (
             <p className="text-body-sm text-muted-foreground">
                 None of your connections can make pictures. Connect OpenAI, OpenRouter, Google
-                Gemini or xAI below.
+                Gemini, xAI or a ChatGPT plan below.
             </p>
         );
     }
@@ -48,6 +50,12 @@ function Picker({ model, connections }: Props) {
                 model={model?.name ?? null}
                 fallback="None"
             />
+            {need && (
+                <div className="space-y-3 rounded-xl border px-4 py-3">
+                    <p className="text-body">{need}</p>
+                    <PlanPictures model={model} />
+                </div>
+            )}
             {model &&
                 (connection ? (
                     <p className="text-body-sm text-muted-foreground">

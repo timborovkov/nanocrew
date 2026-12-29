@@ -498,6 +498,15 @@ export interface MainModel {
 export type Provider =
     'anthropic' | 'open_ai' | 'chat_gpt' | 'open_router' | 'gemini' | 'xai' | 'compatible';
 
+/** The model that makes pictures. */
+export interface PictureModel {
+    /** Empty if that connection is gone. */
+    connection_id: number | null;
+    name: string;
+    /** What a ChatGPT plan still needs for it: computers with internet access, or a sign-in to Codex. */
+    need: 'internet' | 'sign_in' | null;
+}
+
 /** A provider someone connected. Its key stays on the server. */
 export interface Connection {
     id: number;

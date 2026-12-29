@@ -335,6 +335,7 @@ const LIVE_PROPS = [
     'mayManage',
     'isShared',
     'approvalModel',
+    'pictureModel',
     'approvalRules',
     'group',
     'groupChat',

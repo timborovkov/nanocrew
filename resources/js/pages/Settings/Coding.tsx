@@ -7,14 +7,12 @@ import ConfirmButton from '@/components/ConfirmButton';
 import Problem from '@/components/Problem';
 import Intro from '@/components/settings/Intro';
 import Setting from '@/components/settings/Setting';
-import { AGENTS, AGENT_KEYS } from '@/lib/coding';
+import { AGENTS, AGENT_KEYS, SIGN_IN_PATH, STARTING } from '@/lib/coding';
 import type { CodingAgent, CodingState, Workplace } from '@/lib/coding';
 import { ifOffline } from '@/lib/saves';
 import type { Pickable } from '@/lib/types';
 
 const TERMINAL = '/settings/coding/terminal';
-const STARTING =
-    'Connecting. If the coding computer is off, it starts first, which can take a few minutes.';
 
 interface Props {
     coding: CodingState;
@@ -74,7 +72,7 @@ function AgentRow({ agent, isSignedIn }: { agent: CodingAgent; isSignedIn: boole
             <OpenTerminal
                 label={isSignedIn ? 'Sign in again' : 'Sign in'}
                 variant="outline"
-                path={`${TERMINAL}?sign_in=${agent}`}
+                path={`${SIGN_IN_PATH}${agent}`}
                 title={`Sign in to ${name}`}
                 about={signIn}
                 starting={STARTING}

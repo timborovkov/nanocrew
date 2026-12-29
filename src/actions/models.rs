@@ -10,6 +10,7 @@ use crate::ai::chosen_model::{self, ChosenModel, access};
 use crate::ai::room::Limits;
 use crate::models::{Effort, ListedModel, ModelConnection, NanoChoice, Provider, Specialty, User, VoiceChoice};
 use crate::services::addresses::Address;
+use crate::services::image_models;
 use crate::services::providers::{Access, Connected, Refusal};
 
 /// The shortest key that still keeps most of itself secret when its last characters are shown.
@@ -260,16 +261,28 @@ pub async fn read_access(
         .map_err(Refusal::address))
 }
 
-/// Save a provider that answered. Someone's first one becomes their main model.
+/// Save a provider that answered. Someone's first one becomes their main model, and the first that can make pictures
+/// makes theirs. Whoever picked none since then, or lost the one they had, isn't given another.
 pub async fn save(user: &User, login: &Login, connected: Connected) -> laravel::Result<ModelConnection> {
     let Connected { access, models } = connected;
     let checked = models.is_some();
     let models = models.unwrap_or_default();
     let first_model = first_model(&access, &models);
     let secret = Secret::of(&access)?;
+    let picture_model = if is_without_pictures(user.id).await? {
+        image_models::usual(access.provider).await
+    } else {
+        None
+    };
 
     login
         .transaction(async || {
+            // They may have connected another one while this one's list was read...
+            let picture_model = if is_without_pictures(user.id).await? {
+                picture_model
+            } else {
+                None
+            };
             let connection = create!(ModelConnection {
                 user: user,
                 provider: access.provider,
@@ -292,9 +305,28 @@ pub async fn save(user: &User, login: &Login, connected: Connected) -> laravel::
                 .await?;
             }
 
+            if let Some(model) = picture_model {
+                update!(user {
+                    picture_connection_id: Some(connection.id),
+                    picture_model_name: Some(model),
+                })
+                .await?;
+            }
+
             Ok(connection)
         })
         .await
+}
+
+/// Whether someone has no model for pictures, and also never had a provider that brings one.
+async fn is_without_pictures(user_id: u64) -> laravel::Result<bool> {
+    let user = User::find_or_fail(user_id).await?;
+
+    Ok(user.picture_model_name.is_none()
+        && !connections(user_id)
+            .await?
+            .iter()
+            .any(|connection| image_models::has_usual(connection.provider)))
 }
 
 /// Use a new key or address. Returns false if someone else changed the connection in the meantime,

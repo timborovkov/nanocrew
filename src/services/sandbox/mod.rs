@@ -1042,6 +1042,11 @@ impl Sandbox {
         self.with_fake(|fake| fake.answer_commands(printed));
     }
 
+    /// Have Codex make this picture on the fake whenever it's asked for one.
+    pub fn paint(&self, picture: &[u8]) {
+        self.with_fake(|fake| fake.paint(picture));
+    }
+
     /// Whether a fake's commands take so long that they go on in the background.
     pub fn go_on(&self, goes_on: bool) {
         self.with_fake(|fake| fake.go_on(goes_on));

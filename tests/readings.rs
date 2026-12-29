@@ -145,6 +145,20 @@ fn sent(http: &HttpFake) -> Vec<Value> {
         .collect()
 }
 
+/// The same, once the piece after the first is there too. That's asked for in the background, so it can take a moment
+/// longer, and would otherwise get to whatever fake comes next.
+async fn both_sent(http: &HttpFake) -> Vec<Value> {
+    for _ in 0..500 {
+        if sent(http).len() > 1 {
+            break;
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    sent(http)
+}
+
 #[laravel::test(app = without_keys)]
 async fn openrouter_reads_without_any_settings(app: Application) -> laravel::Result<()> {
     let chat = chat(&app).await?;
@@ -425,7 +439,7 @@ async fn a_nano_can_have_its_own_voice(app: Application) -> laravel::Result<()> 
         let url = begin(&app, &chat, SPEAKER).await;
         hear(&app, &chat.user, &url).await.assert_ok();
 
-        sent(&http)[0]["voice"].as_str().expect("a voice").to_owned()
+        both_sent(&http).await[0]["voice"].as_str().expect("a voice").to_owned()
     };
 
     app.patch("/settings/voice")
@@ -514,16 +528,7 @@ async fn a_browser_can_ask_for_a_part(app: Application) -> laravel::Result<()> {
     assert_eq!(all.bytes().len(), 52);
     assert!(all.bytes().ends_with(b"samples!"));
 
-    // The one after it is asked for in the background, so it can take a moment longer...
-    for _ in 0..500 {
-        if sent(&http).len() > 1 {
-            break;
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    assert_eq!(sent(&http).len(), 2, "this piece once, and the one after it");
+    assert_eq!(both_sent(&http).await.len(), 2, "this piece once, and the one after it");
 
     Ok(())
 }

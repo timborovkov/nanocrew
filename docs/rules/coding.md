@@ -1,6 +1,6 @@
 ---
 paths:
-    - 'src/actions/{coding,coding_agents,coding_sessions,workplaces,own_computers,own_commands,pull_requests,github_access}.rs'
+    - 'src/actions/{plan_pictures,coding,coding_agents,coding_sessions,workplaces,own_computers,own_commands,pull_requests,github_access}.rs'
     - 'src/services/{own_computers,pull_requests,github}.rs'
     - 'src/ai/tools/{coding,own_computers,pull_requests}.rs'
     - 'src/models/{coding_*,own_*,pull_request}.rs'
@@ -27,6 +27,7 @@ paths:
 - A nano that can't use an agent is told what's missing (`Coding::guide`), or it says that there are none.
 - Whether that asks is up to the workplace (`Reach::Codes`), in every mode, and no rule allows it for all.
 - What runs there is the fixed script in `actions::coding_sessions`, with what `coding_agents` has for the agent, and everything else as quoted arguments. No agent gets MCP servers or its account's apps. Try a new one with a repository that names an MCP server, and see that it doesn't start.
+- Codex also makes pictures there, without a workplace: [Models](models.md) has the rules for that.
 - What an agent said is outside content, and a session belongs to its person and nano. Whatever ends a nano's work ends its sessions too (`coding_sessions::stopped` and `stopped_all`).
 - A nano only hears of failed checks where the workplace says so (`fixes_checks`, off by default), for a pull request its agent opened (`CodingSession::pull_request_id`). It hears once for each commit, `MAX_FIXES` times in a row, and then its owner has to look. Whatever ends its sessions also empties `pull_request_id`.
 - What a card shows of a workplace is what a yes is for (`Reviewed::workplace`), and a session keeps the agent and the repository it began with.

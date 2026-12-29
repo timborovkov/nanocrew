@@ -4,12 +4,14 @@ import Logo from '@/components/Logo';
 import { buttonVariants } from '@/components/ui/button-variants';
 import AppsStep from '@/components/welcome/AppsStep';
 import ComputerStep from '@/components/welcome/ComputerStep';
+import DefaultsStep from '@/components/welcome/DefaultsStep';
 import ModelStep from '@/components/welcome/ModelStep';
 import NanoStep from '@/components/welcome/NanoStep';
 import type { Step, WelcomeProps } from '@/lib/setup';
 
 const STEPS: Record<Step, typeof ModelStep> = {
     model: ModelStep,
+    defaults: DefaultsStep,
     computer: ComputerStep,
     apps: AppsStep,
     nano: NanoStep,
