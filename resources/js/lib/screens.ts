@@ -23,9 +23,9 @@ export function isOverList(path: string): boolean {
     return /^\/((nanos|groups)\/(\d+|new)|import)$/.test(path);
 }
 
-/** Whether a finger can pull it away again. What someone typed into a form would be gone with it. */
+/** Whether a finger can pull it away again. Only a chat: what someone filled in elsewhere would be gone. */
 export function canBePulled(path: string): boolean {
-    return isOverList(path) && !path.endsWith('/new');
+    return /^\/(nanos|groups)\/\d+$/.test(path);
 }
 
 /** Where a page is in what the browser went through. */

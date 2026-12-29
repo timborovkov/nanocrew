@@ -26,8 +26,8 @@ test('what is opened from the list lies on top of it', () => {
 });
 
 test('a finger pulls a chat away, but never a form', () => {
-    expect(['/nanos/1', '/groups/2', '/import'].every(canBePulled)).toBe(true);
-    expect(['/nanos/new', '/groups/new', '/', '/approvals'].some(canBePulled)).toBe(false);
+    expect(['/nanos/1', '/groups/2'].every(canBePulled)).toBe(true);
+    expect(['/nanos/new', '/groups/new', '/import', '/'].some(canBePulled)).toBe(false);
 });
 
 test('going back only leads to the list if it was there right before', () => {
