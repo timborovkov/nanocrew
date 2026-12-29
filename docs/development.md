@@ -121,7 +121,7 @@ TEST_PROVIDER=anthropic TEST_MODEL=… TEST_KEY=… TEST_BUDGET=2 \
 ```
 
 - `TEST_CASES=recall,needs-no-tool` runs only those, by what they're about or by name.
-- `TEST_TIMES=3` runs each three times, because a model doesn't always do the same.
+- `TEST_TIMES=3` runs each three times. Use it to compare two models, because a model doesn't always do the same, and one run each mostly shows luck. At the end you see how often each case went well, and what one try cost on average.
 - `TEST_PROVIDER` and `TEST_ADDRESS` are as below.
 
 ## Usage reports

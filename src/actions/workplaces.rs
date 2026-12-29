@@ -26,6 +26,7 @@ pub struct WorkplaceCard {
     all_nanos: bool,
     nano_ids: Vec<u64>,
     asks: bool,
+    fixes_checks: bool,
 }
 
 /// What someone typed for a workplace.
@@ -35,6 +36,7 @@ pub struct Typed<'a> {
     pub repository: &'a str,
     pub branch: Option<&'a str>,
     pub note: &'a str,
+    pub fixes_checks: bool,
 }
 
 /// What's wrong with a workplace, by the field it's about.
@@ -68,6 +70,7 @@ pub async fn cards(person: impl Into<Person>) -> laravel::Result<Vec<WorkplaceCa
             note: workplace.note,
             all_nanos: workplace.all_nanos,
             asks: workplace.asks,
+            fixes_checks: workplace.fixes_checks,
         })
         .collect())
 }
@@ -159,6 +162,7 @@ async fn write(
             .note(read.note)
             .all_nanos(access.all_nanos)
             .asks(access.asks)
+            .fixes_checks(typed.fixes_checks)
             .await?;
 
         CodingWorkplace::find_or_fail(id).await?
@@ -176,6 +180,7 @@ async fn write(
             note: read.note,
             all_nanos: access.all_nanos,
             asks: access.asks,
+            fixes_checks: typed.fixes_checks,
         })
         .await?
     };
@@ -196,6 +201,7 @@ pub struct Wanted {
     pub note: Option<String>,
     pub who: Option<Who>,
     pub asks: Option<bool>,
+    pub fixes_checks: Option<bool>,
 }
 
 /// Which nanos may use a workplace, as a nano says it.
@@ -240,6 +246,10 @@ pub async fn set_up(person: Person, current: Option<&str>, wanted: &Wanted) -> l
                 .note
                 .as_deref()
                 .or(old.map(|old| old.note.as_str()))
+                .unwrap_or_default(),
+            fixes_checks: wanted
+                .fixes_checks
+                .or(old.map(|old| old.fixes_checks))
                 .unwrap_or_default(),
         };
         let access = Access {
@@ -386,6 +396,7 @@ mod tests {
                 repository: typed,
                 branch: Some(" "),
                 note: "",
+                fixes_checks: false,
             };
             let read = read(&typed).map(|read| (read.repository, read.branch.is_none()));
             assert_eq!(read, Ok(("mara/shop".to_owned(), true)));

@@ -6,6 +6,8 @@ Each release has a heading with its version, and what's below it goes into the r
 
 New:
 
+- **Coding agents can fix their own failed checks.** Turn on **Fix failed checks** for a code workplace, and when GitHub Actions fails on a pull request from there, your nano sends the agent back to fix it. After three tries it tells you instead. It's off until you turn it on. [How that goes](https://github.com/timborovkov/nanocrew/blob/main/docs/coding.md#when-checks-fail)
+
 Changed:
 
 Fixed:

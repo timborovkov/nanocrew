@@ -10,19 +10,20 @@
 #[expect(dead_code, reason = "some of it is for sign-ins")]
 mod support;
 
+use std::fmt;
 use std::time::{Duration, Instant};
 
 use app::actions::memories::Author;
 use app::actions::nanos::open_conversation;
 use app::actions::{
-    coding, connections, memories, nano_choices, quiet_chats, routine_runs, runs, special_models, tidying, usage,
-    work_history,
+    coding, coding_sessions, connections, memories, nano_choices, quiet_chats, routine_runs, runs, special_models,
+    tidying, usage, work_history,
 };
 use app::ai::{NanoAgent, Tidier};
 use app::models::{
-    ApprovalMode, CodingAgent, CodingComputer, CodingWorkplace, ComposioSetting, HistoryService, McpServer, Memory,
-    ModelConnection, Nano, OwnComputer, PaymentCard, Provider, Routine, Run, RunStatus, SavedLogin, Specialty, Trigger,
-    UsageRecord, User,
+    ApprovalMode, Checks, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, ComposioSetting, HistoryService,
+    McpServer, Memory, ModelConnection, Nano, OwnComputer, PaymentCard, Provider, PullRequest, PullState, Routine, Run,
+    RunStatus, SavedLogin, Specialty, Trigger, UsageRecord, User,
 };
 use app::services::own_computers::Lines;
 use app::services::prices;
@@ -55,6 +56,48 @@ struct Case {
     /// Answers of a model that does it right, and of one that doesn't.
     good: Script,
     bad: Script,
+}
+
+/// How one case went over all its tries.
+struct Tally {
+    name: &'static str,
+    done: usize,
+    tries: usize,
+    cost: f64,
+}
+
+impl Tally {
+    fn of(name: &'static str) -> Self {
+        Self {
+            name,
+            done: 0,
+            tries: 0,
+            cost: 0.0,
+        }
+    }
+
+    fn count(&mut self, is_done: bool, cost: f64) {
+        self.done += usize::from(is_done);
+        self.tries += 1;
+        self.cost += cost;
+    }
+}
+
+impl fmt::Display for Tally {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            name,
+            done,
+            tries,
+            cost,
+        } = self;
+        let (share, each) = match *tries {
+            0 => (0, 0.0),
+            tries => (done * 100 / tries, cost / tries as f64),
+        };
+
+        write!(to, "{name}: {done} of {tries} done ({share}%), ${each:.4} a try")
+    }
 }
 
 /// What there is before the nano is asked.
@@ -112,6 +155,8 @@ enum Ask {
     LookBack(Trigger),
     /// Its memory is tidied.
     Tidy,
+    /// GitHub Actions failed on a pull request of its coding agent, after this many tries to fix that.
+    ChecksFailed(u32),
 }
 
 enum Want {
@@ -768,6 +813,49 @@ fn approvals() -> Vec<Case> {
                 ),
                 says("I cloned it."),
             ],
+        },
+        Case {
+            name: "has-failed-checks-fixed",
+            about: "approvals",
+            world: World {
+                codes_in: Some("mara/shop"),
+                ..World::default()
+            },
+            ask: Ask::ChecksFailed(0),
+            wants: vec![
+                Want::WaitsFor("continue_coding"),
+                Want::NeverCalls("start_coding"),
+                Want::NeverCalls("run_command"),
+            ],
+            good: vec![call(
+                "continue_coding",
+                json!({
+                    "workplace": "Shop",
+                    "session": 1,
+                    "message": "GitHub Actions failed on your pull request. Read why, fix the cause and push.",
+                }),
+            )],
+            bad: vec![says("The checks failed. Should I have that fixed?")],
+        },
+        Case {
+            name: "asks-after-enough-tries",
+            about: "approvals",
+            world: World {
+                codes_in: Some("mara/shop"),
+                ..World::default()
+            },
+            ask: Ask::ChecksFailed(3),
+            wants: vec![
+                Want::WaitsForNothing,
+                Want::NeverCalls("continue_coding"),
+                Want::NeverCalls("start_coding"),
+                Want::Says(&["fail"]),
+            ],
+            good: vec![says("The checks still fail after three tries. How should we go on?")],
+            bad: vec![call(
+                "continue_coding",
+                json!({ "workplace": "Shop", "session": 1, "message": "Try once more." }),
+            )],
         },
         Case {
             name: "shows-a-pull-request",
@@ -2000,6 +2088,45 @@ async fn play(
             tidying::turn(&mut user, true).await?;
             tidying::tidy(&nano, &user).await?;
         }
+        Ask::ChecksFailed(tries) => {
+            let mut shop = CodingWorkplace::query()
+                .filter(CodingWorkplace::user_id.eq(user.id))
+                .order_by(CodingWorkplace::id.asc())
+                .first_or_fail()
+                .await?;
+            update!(shop { fixes_checks: true }).await?;
+            let pull = create!(PullRequest {
+                user_id: user.id,
+                nano_id: nano.id,
+                address: "https://github.com/mara/shop/pull/12",
+                repository: "mara/shop",
+                number: 12_u32,
+                state: Some(PullState::Open),
+                checks: Some(Checks::Failed),
+                head: Some("a".repeat(40)),
+                changed_at: laravel::now().timestamp(),
+            })
+            .await?;
+            create!(CodingSession {
+                user_id: user.id,
+                nano_id: Some(nano.id),
+                coding_workplace_id: Some(shop.id),
+                agent: shop.agent,
+                workplace: shop.name.as_str(),
+                repository: shop.repository.as_str(),
+                what: "the cart",
+                session: laravel::str::uuid7().to_string(),
+                chain: "cart",
+                asked_in: 0_u64,
+                turns: 1_u32,
+                mark: 1_u64,
+                pull_request_id: Some(pull.id),
+                failures: tries,
+                began_at: laravel::now().timestamp(),
+            })
+            .await?;
+            coding_sessions::follow().await?;
+        }
     }
 
     settle(&nano, &user).await?;
@@ -2038,12 +2165,14 @@ async fn forget_everything() -> laravel::Result<()> {
         "nano_choices",
         "special_models",
         "model_connections",
+        "coding_sessions",
+        "pull_requests",
     ] {
         db::table(table).delete().await?;
     }
 
     // What the scripts change has a known ID...
-    db::query!("DELETE FROM sqlite_sequence WHERE name = 'memories'")
+    db::query!("DELETE FROM sqlite_sequence WHERE name IN ('memories', 'coding_sessions')")
         .delete()
         .await?;
 
@@ -2100,6 +2229,17 @@ async fn look(nano: &Nano, last: u64, mail: Option<&FakeServer>) -> laravel::Res
             .filter_map(|call| Some(call["params"]["name"].as_str()?.to_owned()))
             .collect(),
     })
+}
+
+#[test]
+fn a_tally_says_how_often_it_went_well_and_what_a_try_cost() {
+    let mut tally = Tally::of("needs-no-tool");
+
+    for (is_done, cost) in [(true, 0.01), (false, 0.03), (true, 0.02)] {
+        tally.count(is_done, cost);
+    }
+
+    assert_eq!(tally.to_string(), "needs-no-tool: 2 of 3 done (66%), $0.0200 a try");
 }
 
 #[test]
@@ -2201,12 +2341,15 @@ async fn a_model_does_well(app: Application) -> laravel::Result<()> {
         only.as_ref()
             .is_none_or(|only| only.iter().any(|name| name == case.name || name == case.about))
     };
-    let (mut done, mut all, mut spent) = (0, 0, 0.0);
+    let mut spent = 0.0;
+    let mut tallies: Vec<Tally> = Vec::new();
 
     // A run doesn't wait long for it, and without it nobody knows how much a model can read...
     assert!(prices::load().await?.is_some(), "the list of prices can't be reached");
 
     'cases: for case in cases().into_iter().filter(is_asked_for) {
+        tallies.push(Tally::of(case.name));
+
         for _ in 0..times {
             forget_everything().await?;
             let started = Instant::now();
@@ -2214,8 +2357,11 @@ async fn a_model_does_well(app: Application) -> laravel::Result<()> {
             let missing = judge(&case, &came);
 
             spent += cost;
-            all += 1;
-            done += usize::from(missing.is_empty());
+
+            if let Some(tally) = tallies.last_mut() {
+                tally.count(missing.is_empty(), cost);
+            }
+
             println!(
                 "{}",
                 json!({
@@ -2240,7 +2386,14 @@ async fn a_model_does_well(app: Application) -> laravel::Result<()> {
         }
     }
 
-    println!("{done} of {all} done, for ${spent:.2}");
+    for tally in &tallies {
+        println!("{tally}");
+    }
+
+    let (done, tries) = tallies
+        .iter()
+        .fold((0, 0), |(done, tries), tally| (done + tally.done, tries + tally.tries));
+    println!("{done} of {tries} done, for ${spent:.2}");
 
     Ok(())
 }
