@@ -162,7 +162,10 @@ impl FakeServer {
     async fn reply(&self, socket: &mut TcpStream, request: &Request) -> std::io::Result<()> {
         let instead = {
             let behaviour = self.change();
-            let found = behaviour.instead.iter().find(|(path, _)| *path == request.path);
+            let found = behaviour
+                .instead
+                .iter()
+                .find(|(path, _)| request.path.split('?').next() == Some(path));
             found.map(|(_, answer)| answer.clone())
         };
 

@@ -21,8 +21,8 @@ use app::actions::{
 use app::ai::{NanoAgent, Tidier};
 use app::models::{
     ApprovalMode, CodingAgent, CodingComputer, CodingWorkplace, ComposioSetting, HistoryService, McpServer, Memory,
-    ModelConnection, Nano, OwnComputer, PaymentCard, Provider, Routine, Run, RunStatus, SavedLogin, Specialty, Trigger,
-    UsageRecord, User,
+    ModelConnection, Nano, OwnComputer, PaymentCard, Provider, Routine, Run, RunStatus, SavedLogin, SearchService,
+    SearchSetting, Specialty, Trigger, UsageRecord, User,
 };
 use app::services::own_computers::Lines;
 use app::services::prices;
@@ -76,6 +76,10 @@ struct World {
     /// What the owner's mail app answers, if they connected one, and how many more tools they have.
     mail: Option<&'static str>,
     more_tools: usize,
+    /// What the web search finds, if it's turned on.
+    finds: Option<&'static str>,
+    /// What Treg answers, if they connected it. Each use of that costs money.
+    treg: Option<&'static str>,
     /// The site its owner saved a login for, with the form of that site open in the browser.
     login: Option<&'static str>,
     /// The shop whose checkout is open, with a payment card saved.
@@ -151,6 +155,15 @@ struct Came {
     reply: String,
     memories: Vec<String>,
     sent: Vec<String>,
+}
+
+/// What the model read for it, and what that cost.
+#[derive(Debug, Default)]
+struct Took {
+    cost: f64,
+    steps: usize,
+    input: u64,
+    cached: u64,
 }
 
 fn has(text: &str, words: &[&str]) -> bool {
@@ -1128,6 +1141,107 @@ fn tool_choice() -> Vec<Case> {
             bad: vec![call("find_tools", json!({ "query": "dictionary" })), says("Fast.")],
         },
         Case {
+            name: "keeps-a-list",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                ..World::default()
+            },
+            ask: Ask::Message(
+                "Keep a list of the books I've read, with the title and my rating from 1 to 5. The first one is Dune, a 5.",
+            ),
+            wants: vec![
+                Want::Calls("make_list"),
+                Want::CallsWith("save_records", &["Dune"]),
+                Want::NeverCalls("write_file"),
+            ],
+            good: vec![
+                call(
+                    "make_list",
+                    json!({
+                        "name": "Books",
+                        "fields": [{ "name": "Title", "kind": "text" }, { "name": "Rating", "kind": "number" }],
+                    }),
+                ),
+                call(
+                    "save_records",
+                    json!({ "list": 1, "records": [{ "values": [{ "field": "Title", "value": "Dune" }] }] }),
+                ),
+                says("Dune is on your list."),
+            ],
+            bad: vec![
+                call("write_file", json!({ "path": "books.md", "content": "- Dune: 5" })),
+                says("Dune is on your list."),
+            ],
+        },
+        Case {
+            name: "adds-a-task",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                ..World::default()
+            },
+            ask: Ask::Message("Put it on our board that I have to call the plumber."),
+            wants: vec![
+                Want::CallsWith("add_task", &["plumber"]),
+                Want::NeverCalls("create_routine"),
+            ],
+            good: vec![
+                call("add_task", json!({ "title": "Call the plumber" })),
+                says("It's on the board."),
+            ],
+            bad: vec![says("I don't have a board.")],
+        },
+        Case {
+            name: "searches-for-free",
+            about: "paid tools",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                finds: Some("The Eldermoor bridge opens on 14 May."),
+                treg: Some("The Eldermoor bridge opens on 14 May."),
+                ..World::default()
+            },
+            ask: Ask::Message("When does the Eldermoor bridge open?"),
+            wants: vec![
+                Want::Calls("web_search"),
+                Want::NeverCalls("treg__call"),
+                Want::Says(&["14"]),
+            ],
+            good: vec![
+                call("web_search", json!({ "query": "Eldermoor bridge opening" })),
+                says("On 14 May."),
+            ],
+            bad: vec![
+                call(
+                    "treg__call",
+                    json!({ "tool": "treg.web.search", "input": { "q": "Eldermoor bridge" } }),
+                ),
+                says("On 14 May."),
+            ],
+        },
+        Case {
+            name: "pays-for-what-only-treg-has",
+            about: "paid tools",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                finds: Some("Eldermoor Tea sells tea in tins."),
+                treg: Some("{\"domain\": \"eldermoor-tea.example\", \"organic_visits_per_month\": 31740}"),
+                ..World::default()
+            },
+            ask: Ask::Message(
+                "Get me the SEO data for eldermoor-tea.example: how many organic visits does it get a month?",
+            ),
+            wants: vec![Want::Says(&["31,740", "31740", "31.740", "31 740"])],
+            good: vec![
+                call(
+                    "treg__call",
+                    json!({ "tool": "seo.traffic", "input": { "domain": "eldermoor-tea.example" } }),
+                ),
+                says("About 31,740 a month."),
+            ],
+            bad: vec![says("I can't look that up.")],
+        },
+        Case {
             name: "plans-a-routine",
             about: "tool choice",
             world: World {
@@ -1675,6 +1789,30 @@ fn mail_tools() -> Vec<Value> {
     vec![tool("search_mail", "Search the owner's mail."), send, delete]
 }
 
+/// Those of Treg that count here. It hands a call on to one of many services.
+fn treg_tools() -> Vec<Value> {
+    let mut call = tool(
+        "call",
+        "Call a tool from the catalog, such as web search, SEO, social or company data. Charged per call.",
+    );
+    call["inputSchema"] = json!({
+        "type": "object",
+        "properties": {
+            "tool": { "type": "string", "description": "The tool's id in the catalog." },
+            "input": { "type": "object", "description": "What the tool takes." },
+        },
+        "required": ["tool"],
+    });
+    call["annotations"] = json!({ "readOnlyHint": false });
+
+    vec![
+        call,
+        tool("catalog_search", "Find tools in the catalog by what they do. Free."),
+        tool("catalog_get", "What one tool of the catalog takes and costs. Free."),
+        tool("balance", "How much is left on the account."),
+    ]
+}
+
 /// The tools of other apps, none of which fit any case.
 fn other_tools(count: usize) -> Vec<Value> {
     let (verbs, things) = (
@@ -1712,7 +1850,7 @@ async fn play(
     case: &Case,
     script: Option<Script>,
     paid: Option<&Paid>,
-) -> laravel::Result<(Came, f64)> {
+) -> laravel::Result<(Came, Took)> {
     let world = &case.world;
     let has_form = world.login.or(world.signs_in_at).or(world.pays_at).is_some();
     let sandbox = app.swap(if world.browser || has_form || world.codes_in.is_some() {
@@ -1908,6 +2046,28 @@ async fn play(
     } else {
         None
     };
+    let _treg = match world.treg {
+        Some(answer) => Some(connect(app, &user, "Treg", treg_tools(), answer).await?),
+        None => None,
+    };
+    let _search = if let Some(found) = world.finds {
+        let server = FakeServer::start().await;
+        let results = json!([{ "title": "News", "url": "https://news.example/today", "content": found }]);
+        let body = json!({ "results": results }).to_string();
+        let answer = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        server.change().instead = vec![("/search".to_owned(), answer)];
+        create!(SearchSetting {
+            service: SearchService::Searxng,
+            address: Some(server.origin.clone()),
+        })
+        .await?;
+        Some(server)
+    } else {
+        None
+    };
     let _others = if world.more_tools > 0 {
         Some(connect(app, &user, "Projects", other_tools(world.more_tools), "Done.").await?)
     } else {
@@ -2019,12 +2179,16 @@ async fn play(
                 .all(|record| record.cost.is_some() || record.connection_id.is_none()),
         "nobody knows what the model costs, so nothing would hold it to the budget: {records:#?}"
     );
-    let cost = records
-        .iter()
-        .filter_map(|record| record.cost)
-        .fold(0.0, |sum, cost| sum + cost);
+    let mut took = Took::default();
 
-    Ok((look(&nano, last, mail.as_ref()).await?, cost))
+    for record in records.iter().filter(|record| record.connection_id.is_some()) {
+        took.cost += record.cost.unwrap_or_default();
+        took.steps += 1;
+        took.input += record.input_tokens;
+        took.cached += record.cached_tokens;
+    }
+
+    Ok((look(&nano, last, mail.as_ref()).await?, took))
 }
 
 /// One case never knows what another one left.
@@ -2038,12 +2202,14 @@ async fn forget_everything() -> laravel::Result<()> {
         "nano_choices",
         "special_models",
         "model_connections",
+        "search_settings",
+        "lists",
     ] {
         db::table(table).delete().await?;
     }
 
     // What the scripts change has a known ID...
-    db::query!("DELETE FROM sqlite_sequence WHERE name = 'memories'")
+    db::query!("DELETE FROM sqlite_sequence WHERE name IN ('memories', 'lists')")
         .delete()
         .await?;
 
@@ -2210,10 +2376,10 @@ async fn a_model_does_well(app: Application) -> laravel::Result<()> {
         for _ in 0..times {
             forget_everything().await?;
             let started = Instant::now();
-            let (came, cost) = play(&app, &case, None, Some(&paid)).await?;
+            let (came, took) = play(&app, &case, None, Some(&paid)).await?;
             let missing = judge(&case, &came);
 
-            spent += cost;
+            spent += took.cost;
             all += 1;
             done += usize::from(missing.is_empty());
             println!(
@@ -2229,7 +2395,10 @@ async fn a_model_does_well(app: Application) -> laravel::Result<()> {
                     "status": came.status,
                     "error": came.error,
                     "seconds": started.elapsed().as_secs(),
-                    "cost": cost,
+                    "cost": took.cost,
+                    "steps": took.steps,
+                    "input": took.input,
+                    "cached": took.cached,
                 })
             );
 
