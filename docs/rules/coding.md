@@ -28,6 +28,7 @@ paths:
 - Whether that asks is up to the workplace (`Reach::Codes`), in every mode, and no rule allows it for all.
 - What runs there is the fixed script in `actions::coding_sessions`, with what `coding_agents` has for the agent, and everything else as quoted arguments. No agent gets MCP servers or its account's apps. Try a new one with a repository that names an MCP server, and see that it doesn't start.
 - What an agent said is outside content, and a session belongs to its person and nano. Whatever ends a nano's work ends its sessions too (`coding_sessions::stopped` and `stopped_all`).
+- A nano only hears of failed checks where the workplace says so (`fixes_checks`, off by default), for a pull request its agent opened (`CodingSession::pull_request_id`). It hears once for each commit, `MAX_FIXES` times in a row, and then its owner has to look. Whatever ends its sessions also empties `pull_request_id`.
 - What a card shows of a workplace is what a yes is for (`Reviewed::workplace`), and a session keeps the agent and the repository it began with.
 - Everything one turn does there carries the session's `mark`, and `halt` ends all of that, also what was only about to begin. So use that, never only the command.
 - `MAX_PER_MESSAGE` counts since the owner's last message, not for a chain, because each turn of a goal has a chain of its own. Otherwise a nano and an agent could keep each other going for good.

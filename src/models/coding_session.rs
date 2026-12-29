@@ -40,6 +40,13 @@ pub struct CodingSession {
     pub command: Option<String>,
     /// How it went, for the nano.
     pub outcome: Option<String>,
+    /// The pull request whose checks the nano hears about when they fail. None while nobody wants that.
+    pub pull_request_id: Option<u64>,
+    /// How often in a row it heard that they failed.
+    #[default]
+    pub failures: u32,
+    /// The commit it last heard that for, so it hears it once.
+    pub failed_head: Option<String>,
     pub began_at: Timestamp,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

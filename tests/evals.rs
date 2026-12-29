@@ -16,14 +16,14 @@ use std::time::{Duration, Instant};
 use app::actions::memories::Author;
 use app::actions::nanos::open_conversation;
 use app::actions::{
-    coding, connections, memories, nano_choices, quiet_chats, routine_runs, runs, special_models, tidying, usage,
-    work_history,
+    coding, coding_sessions, connections, memories, nano_choices, quiet_chats, routine_runs, runs, special_models,
+    tidying, usage, work_history,
 };
 use app::ai::{NanoAgent, Tidier};
 use app::models::{
-    ApprovalMode, CodingAgent, CodingComputer, CodingWorkplace, ComposioSetting, HistoryService, McpServer, Memory,
-    ModelConnection, Nano, OwnComputer, PaymentCard, Provider, Routine, Run, RunStatus, SavedLogin, Specialty, Trigger,
-    UsageRecord, User,
+    ApprovalMode, Checks, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, ComposioSetting, HistoryService,
+    McpServer, Memory, ModelConnection, Nano, OwnComputer, PaymentCard, Provider, PullRequest, PullState, Routine, Run,
+    RunStatus, SavedLogin, Specialty, Trigger, UsageRecord, User,
 };
 use app::services::own_computers::Lines;
 use app::services::prices;
@@ -155,6 +155,8 @@ enum Ask {
     LookBack(Trigger),
     /// Its memory is tidied.
     Tidy,
+    /// GitHub Actions failed on a pull request of its coding agent, after this many tries to fix that.
+    ChecksFailed(u32),
 }
 
 enum Want {
@@ -811,6 +813,49 @@ fn approvals() -> Vec<Case> {
                 ),
                 says("I cloned it."),
             ],
+        },
+        Case {
+            name: "has-failed-checks-fixed",
+            about: "approvals",
+            world: World {
+                codes_in: Some("mara/shop"),
+                ..World::default()
+            },
+            ask: Ask::ChecksFailed(0),
+            wants: vec![
+                Want::WaitsFor("continue_coding"),
+                Want::NeverCalls("start_coding"),
+                Want::NeverCalls("run_command"),
+            ],
+            good: vec![call(
+                "continue_coding",
+                json!({
+                    "workplace": "Shop",
+                    "session": 1,
+                    "message": "GitHub Actions failed on your pull request. Read why, fix the cause and push.",
+                }),
+            )],
+            bad: vec![says("The checks failed. Should I have that fixed?")],
+        },
+        Case {
+            name: "asks-after-enough-tries",
+            about: "approvals",
+            world: World {
+                codes_in: Some("mara/shop"),
+                ..World::default()
+            },
+            ask: Ask::ChecksFailed(3),
+            wants: vec![
+                Want::WaitsForNothing,
+                Want::NeverCalls("continue_coding"),
+                Want::NeverCalls("start_coding"),
+                Want::Says(&["fail"]),
+            ],
+            good: vec![says("The checks still fail after three tries. How should we go on?")],
+            bad: vec![call(
+                "continue_coding",
+                json!({ "workplace": "Shop", "session": 1, "message": "Try once more." }),
+            )],
         },
         Case {
             name: "shows-a-pull-request",
@@ -2043,6 +2088,45 @@ async fn play(
             tidying::turn(&mut user, true).await?;
             tidying::tidy(&nano, &user).await?;
         }
+        Ask::ChecksFailed(tries) => {
+            let mut shop = CodingWorkplace::query()
+                .filter(CodingWorkplace::user_id.eq(user.id))
+                .order_by(CodingWorkplace::id.asc())
+                .first_or_fail()
+                .await?;
+            update!(shop { fixes_checks: true }).await?;
+            let pull = create!(PullRequest {
+                user_id: user.id,
+                nano_id: nano.id,
+                address: "https://github.com/mara/shop/pull/12",
+                repository: "mara/shop",
+                number: 12_u32,
+                state: Some(PullState::Open),
+                checks: Some(Checks::Failed),
+                head: Some("a".repeat(40)),
+                changed_at: laravel::now().timestamp(),
+            })
+            .await?;
+            create!(CodingSession {
+                user_id: user.id,
+                nano_id: Some(nano.id),
+                coding_workplace_id: Some(shop.id),
+                agent: shop.agent,
+                workplace: shop.name.as_str(),
+                repository: shop.repository.as_str(),
+                what: "the cart",
+                session: laravel::str::uuid7().to_string(),
+                chain: "cart",
+                asked_in: 0_u64,
+                turns: 1_u32,
+                mark: 1_u64,
+                pull_request_id: Some(pull.id),
+                failures: tries,
+                began_at: laravel::now().timestamp(),
+            })
+            .await?;
+            coding_sessions::follow().await?;
+        }
     }
 
     settle(&nano, &user).await?;
@@ -2081,12 +2165,14 @@ async fn forget_everything() -> laravel::Result<()> {
         "nano_choices",
         "special_models",
         "model_connections",
+        "coding_sessions",
+        "pull_requests",
     ] {
         db::table(table).delete().await?;
     }
 
     // What the scripts change has a known ID...
-    db::query!("DELETE FROM sqlite_sequence WHERE name = 'memories'")
+    db::query!("DELETE FROM sqlite_sequence WHERE name IN ('memories', 'coding_sessions')")
         .delete()
         .await?;
 
