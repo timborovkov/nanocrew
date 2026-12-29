@@ -65,9 +65,21 @@ Its provider reads that work, and handing it over costs a bit more than having o
 
 ## How much a model can read
 
-Each model can only read so much at once. Nanocrew knows how much from the [public list](configure.md) or from your own model server, and learns it when a provider says that something was too long. Without any of that, it goes by 128,000 tokens. It never uses more than 400,000, because everything is read, and paid for, again in each step.
+Each model can only read so much at once. Nanocrew knows how much from the [public list](configure.md) or from your own model server, and learns it when a provider says that something was too long. Without any of that, it goes by 128,000 tokens.
+When a chat gets long, a nano first shortens what its tools returned a while ago. If that isn't enough, it sums up the older part and goes on from there. If the model gives no summary, it goes on with an excerpt. What people wrote stays word for word. Nothing is deleted from the chat.
 
-When a task gets long, a nano first shortens what its tools returned a while ago. If that isn't enough, it sums up the older part and goes on from there. If the model gives no summary, it goes on with an excerpt. What people wrote stays word for word. Nothing is deleted from the chat.
+You choose when that happens in Settings, under Models, with "Summarize long chats at". It's for all work nanos do for you, whichever model does it:
+
+- **Automatic** is at 40% of what the model can read, but at least 150,000 tokens and at most 300,000. With a model that reads 200,000 or less, it's at 60 to 70%, because that leaves room for an answer.
+- **20% to 80%** is of what the model can read, without those limits. A small model may have to do it a bit earlier than at 80%.
+
+Later means that a nano has more of the chat in mind word for word. But all of it is read, and paid for, again in each step, and models get worse at finding things in very long chats. The page says how many tokens each choice comes to with your main model.
+
+## Tools on demand
+
+Nanos have many tools, and everything about them goes to the model in each step. So a nano only gets those it needs in most chats, and the names of the others: routines, artifacts, lists, tasks, managing other nanos, code workplaces, recording and the desktop. It looks up the rest when it needs them, like those of [connected apps](connections.md) that have many. That makes a usual chat cheaper. It changes nothing about what a nano may do or what asks you first.
+
+A small model may not think of looking them up. Then set `TOOLS_ON_DEMAND=false` in `.env`, and nanos get all of their own tools each time.
 
 A model on your own server is often loaded with less room than it was made for. Give it at least 32,000 tokens, or nanos with many tools have little left to work with.
 

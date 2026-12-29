@@ -11,6 +11,7 @@ import ConnectionRow from '@/components/models/ConnectionRow';
 import EffortField from '@/components/models/EffortField';
 import ModelPicker from '@/components/models/ModelPicker';
 import PictureModel from '@/components/models/PictureModel';
+import SummariesField from '@/components/models/SummariesField';
 import { Button } from '@/components/ui/button';
 import {
     DropdownMenu,
@@ -21,6 +22,7 @@ import {
 import Limits from '@/components/usage/Limits';
 import type { LimitsProps } from '@/components/usage/Limits';
 import { MODELS_CHOICE } from '@/lib/models';
+import type { Summaries } from '@/lib/models';
 import { PROVIDER_IDS, PROVIDERS } from '@/lib/providers';
 import { inBackground, inTurn } from '@/lib/saves';
 import { orToast } from '@/lib/toasts';
@@ -40,6 +42,7 @@ interface Props extends LimitsProps {
     pictureModel: { connection_id: number | null; name: string } | null;
     /** Without those that each nano's own model does. */
     specialModels: Partial<Record<Specialty, PickedModel>>;
+    summaries: Summaries;
     /** Why the last ChatGPT sign-in didn't work. */
     chatGptRefusal: string | null;
 }
@@ -49,6 +52,7 @@ export default function Models({
     backupModel,
     pictureModel,
     specialModels,
+    summaries,
     chatGptRefusal,
     plans,
     keys,
@@ -89,6 +93,9 @@ export default function Models({
                         hint="More effort is more careful, but slower, and uses more tokens. It changes nothing for models that can’t be told."
                         onChange={saveEffort}
                     />
+                </div>
+                <div className="mt-4">
+                    <SummariesField summaries={summaries} />
                 </div>
             </Setting>
             {connections.length > 0 && (

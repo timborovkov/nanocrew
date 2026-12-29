@@ -38,7 +38,7 @@ use crate::ai::room::TooLong;
 use crate::ai::summary::Summarizer;
 use crate::ai::thinking::Thinking;
 use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure};
-use crate::models::{ChatId, Group, Nano, Pause, Person, Purpose, Reply, Reviewed, Run, RunStatus, Trigger};
+use crate::models::{ChatId, Group, Nano, Pause, Person, Purpose, Reply, Reviewed, Run, RunStatus, Trigger, User};
 use crate::services::approvals::{Declared, Versions};
 use crate::services::feed::Feed;
 use crate::services::runner::{Progress, Runner};
@@ -1137,7 +1137,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let mut tries = Tries::default();
     let model = tries.first_model(&nano, run).await?;
     let computer = Computer::of(&nano).await?;
-    let summarizer = Arc::new(Summarizer::new(Arc::clone(&model), nano.clone(), run.id).await?);
+    let sum_up_at = User::find_or_fail(run.user_id).await?.summarize_at.into();
+    let summarizer = Arc::new(Summarizer::new(Arc::clone(&model), sum_up_at, nano.clone(), run.id).await?);
     let gate = Gate::of(run);
     let gate = if run.subagent_id.is_some() { gate.apart() } else { gate };
 

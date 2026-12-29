@@ -10,6 +10,7 @@ use app::services::sandbox::Sandbox;
 use app::testing::{join, settle};
 use laravel::db;
 use laravel::http::client::{self, Request};
+use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
@@ -221,6 +222,26 @@ async fn a_long_run_goes_on_from_a_summary(app: Application) -> laravel::Result<
     runs::enqueue(&nano, &ben, Trigger::Message, "What did you do?").await?;
     settle(&nano).await?;
     assert!(!asked.lock().expect("lock").last().contains(SUMMARY));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_chat_is_summed_up_when_its_person_chose(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+
+    for (at, summaries) in [(None, 0), (Some(20), 1)] {
+        let (mut user, nano) = nano().await?;
+        update!(user { summarize_at: at }).await?;
+        let (_model, asked) = model(80, |_| true);
+
+        runs::enqueue(&nano, &user, Trigger::Message, "Sort my files").await?;
+        settle(&nano).await?;
+
+        let asked = asked.lock().expect("lock");
+        assert_eq!(asked.summaries.len().min(1), summaries, "{at:?}");
+        assert!(asked.last().contains("sort 80.txt"));
+    }
 
     Ok(())
 }

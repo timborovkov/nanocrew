@@ -55,6 +55,25 @@ pub async fn effort(
     Ok(redirect!(model_connections::index))
 }
 
+/// How full a chat gets before its older part is summed up, or nothing to go by the model.
+#[laravel::input]
+#[validate(authenticated)]
+pub struct SummaryChoice {
+    /// In percent of what the model can read.
+    #[validate(between(20, 80))]
+    pub at: Option<u32>,
+}
+
+/// Set when long chats are summed up in someone's runs.
+pub async fn summaries(
+    Authenticated(mut user): Authenticated<User>,
+    Valid(input): Valid<SummaryChoice>,
+) -> laravel::Result<Redirect> {
+    update!(user { summarize_at: input.at }).await?;
+
+    Ok(redirect!(model_connections::index))
+}
+
 /// Set the model someone's nanos go on with when theirs doesn't answer.
 pub async fn backup(
     Authenticated(mut user): Authenticated<User>,

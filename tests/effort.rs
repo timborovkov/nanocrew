@@ -122,6 +122,44 @@ fn asked_with(model: &str, effort: Option<&str>) -> (String, Option<String>) {
     (model.to_owned(), effort.map(str::to_owned))
 }
 
+#[laravel::test]
+async fn someone_chooses_when_long_chats_are_summed_up(app: Application) -> laravel::Result<()> {
+    let id = User::factory().create().await?.id;
+    let choose = async |at: Value| -> laravel::Result<_> {
+        let user = User::find_or_fail(id).await?;
+        let answer = app
+            .put("/settings/summaries")
+            .acting_as(&user)
+            .json(json!({ "at": at }))
+            .await;
+
+        Ok(answer)
+    };
+    let summaries = async || -> laravel::Result<Value> {
+        let user = User::find_or_fail(id).await?;
+        let page = app.get("/settings/models").acting_as(&user).await;
+
+        Ok(page.assert_inertia().page().props["summaries"].clone())
+    };
+
+    let automatic = summaries().await?;
+    assert_eq!(automatic["at"], Value::Null);
+    assert_eq!(automatic["points"][0], json!({ "at": null, "tokens": 76_800 }));
+    assert_eq!(automatic["points"][1], json!({ "at": 20, "tokens": 25_600 }));
+
+    choose(json!(50)).await?.assert_redirect_to("/settings/models");
+    assert_eq!(summaries().await?["at"], 50);
+
+    for wrong in [10, 90] {
+        choose(json!(wrong)).await?.assert_invalid(&["at"]);
+    }
+
+    choose(Value::Null).await?.assert_redirect_to("/settings/models");
+    assert_eq!(summaries().await?["at"], Value::Null);
+
+    Ok(())
+}
+
 #[laravel::test(app = with_list)]
 async fn a_nanos_own_effort_wins_over_the_account(_app: Application) -> laravel::Result<()> {
     let (mut user, nano, _) = nano(Provider::Anthropic, "claude-a").await?;

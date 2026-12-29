@@ -45,6 +45,7 @@ pub async fn index(
             backupModel => models::backup_model(&user),
             pictureModel => making_pictures::card(&user).await?,
             specialModels => models::special_models(&user).await?,
+            summaries => models::summaries(&user).await?,
             chatGptReturnsHere => chatgpt_sign_ins::returns_here(&request),
             chatGptRefusal => session.get::<String>(chatgpt_sign_ins::REFUSAL),
             plans => inertia::lazy(async move || usage::plans(user_id).await),
