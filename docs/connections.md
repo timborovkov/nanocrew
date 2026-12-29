@@ -127,4 +127,4 @@ If a server only lets in registered apps, choose “Use my own app”.
 
 ## Many tools at once
 
-You can connect many services without slowing your nanos down. Once a nano has more than 20 connected tools, or a few very long ones, it only gets their names, and looks up the ones it needs. What you set for each tool stays the same. A nano can use up to 500 of them. What's left out says so on the connection's page, where you can block tools it doesn't need.
+You can connect many services without slowing your nanos down. Once a nano has more than 12 connected tools, or a few very long ones, it only gets their names, and looks up the ones it needs. What you set for each tool stays the same. A nano can use up to 500 of them. What's left out says so on the connection's page, where you can block tools it doesn't need.

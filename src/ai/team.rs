@@ -125,6 +125,11 @@ impl Team {
         self.manages
     }
 
+    /// Whether there are other nanos to share work with.
+    pub fn has_peers(&self) -> bool {
+        !self.peers.is_empty()
+    }
+
     /// What the system prompt says about working together, with what a subagent can do.
     pub fn guide(&self, subagents: &str) -> String {
         let mut guide = format!("{GUIDE} {subagents}");
@@ -258,11 +263,11 @@ pub async fn tell_nano(
 }
 
 /// Give or send copies of your files to whoever you work with here. Your owner gets them right in the chat, to open and
-/// download. It's the only way they get a file from you, so use it whenever they want one. For a PDF, write it in
-/// Markdown or HTML, or take a file you have, and set as_pdf. In a group, everyone there gets them right away as a
-/// message from you: people can download them, and the other nanos find them on their computers. If another nano
-/// asked you for something, it gets them along with your answer once you're done, and
-/// giving the same file again replaces it there.
+/// download. It's the only way they get a file from you, so use it whenever they want one. Don't look for the file
+/// first, because this says if it isn't there. For a PDF, write it in Markdown or HTML, or take a file you have, and
+/// set as_pdf. In a group, everyone there gets them right away as a message from you: people can download them, and the
+/// other nanos find them on their computers. If another nano asked you for something, it gets them along with your
+/// answer once you're done, and giving the same file again replaces it there.
 #[ai::tool(sequential)]
 pub async fn give_files(
     agent: &NanoAgent,

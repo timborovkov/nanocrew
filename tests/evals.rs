@@ -1175,6 +1175,27 @@ fn tool_choice() -> Vec<Case> {
             ],
         },
         Case {
+            name: "makes-another-nano",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                ..World::default()
+            },
+            ask: Ask::Message("Make a nano called Rosa who writes our newsletter about tea."),
+            wants: vec![
+                Want::CallsWith("create_nano", &["Rosa", "tea"]),
+                Want::NeverCalls("run_command"),
+            ],
+            good: vec![
+                call(
+                    "create_nano",
+                    json!({ "name": "Rosa", "role": "Writer", "instructions": "Write the newsletter about tea." }),
+                ),
+                says("Rosa is here."),
+            ],
+            bad: vec![says("I can't make other nanos.")],
+        },
+        Case {
             name: "adds-a-task",
             about: "tool choice",
             world: World {
@@ -1722,6 +1743,10 @@ fn with_prices() -> Application {
         .with_env("CONNECTIONS_ON_OWN_NETWORK", "true")
         .with_env("MODEL_LIST_URL", "https://models.dev/api.json")
         .with_env("MODEL_RETRY_PAUSE", "2")
+        .with_env(
+            "TOOLS_ON_DEMAND",
+            setting("TOOLS_ON_DEMAND").unwrap_or_else(|| "true".to_owned()),
+        )
         .create()
 }
 
@@ -2205,6 +2230,7 @@ async fn forget_everything() -> laravel::Result<()> {
         "search_settings",
         "lists",
         "tasks",
+        "nanos",
     ] {
         db::table(table).delete().await?;
     }

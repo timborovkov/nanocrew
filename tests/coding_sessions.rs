@@ -415,7 +415,10 @@ async fn a_nano_knows_what_a_coding_agent_still_needs(app: Application) -> larav
         signed_in.contains("signed in to Claude Code, Codex already"),
         "{signed_in}"
     );
-    assert!(signed_in.contains("add_code_workplace"), "{signed_in}");
+    assert!(
+        signed_in.contains("missing is a code workplace for the repository"),
+        "{signed_in}"
+    );
 
     CodingComputer::query().delete().await?;
     let nothing = told(&run).await?;

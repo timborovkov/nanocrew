@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::join_all;
-use laravel::ai::{Tool, ToolOutput};
+use laravel::ai::{Tool, ToolDefinition, ToolOutput};
 use laravel::db::Json;
 use laravel::task;
 use serde_json::{Value, json};
@@ -11,9 +11,10 @@ use tokio::sync::Mutex;
 use crate::actions::approvals::Gate;
 use crate::actions::{apis, connections, github_access, managed_apps, tool_places};
 use crate::ai::NanoAgent;
-use crate::ai::tool_catalog::Catalog;
+use crate::ai::tool_catalog::{Catalog, Loaded, Offer};
 use crate::models::{McpServer, McpTool, Nano, Review, ServerKind, SignIn};
 use crate::services::approvals::{self, CHANGED, GONE, Versions};
+use crate::services::apps;
 use crate::services::mcp::schemas::model_name;
 use crate::services::mcp::{Failure, Returned, Session, SharedSession};
 
@@ -30,7 +31,8 @@ const REFRESH_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Clone, Default)]
 pub struct Connections {
     lines: Vec<Arc<Line>>,
-    catalog: Arc<Catalog>,
+    /// What this run looked up of all its tools.
+    loaded: Loaded,
     signs_in_to_github: bool,
 }
 
@@ -109,21 +111,9 @@ impl Connections {
                 })
             });
         let lines: Vec<Arc<Line>> = lines.collect();
-        let tools: Vec<_> = lines
-            .iter()
-            .flat_map(|line| {
-                line.tools
-                    .iter()
-                    .map(|tool| (line.server.name.as_str(), line.tool(tool).definition()))
-            })
-            .collect();
-        let catalog = Catalog::new(tools.iter().map(|(server, tool)| (*server, tool)));
-
-        drop(tools);
-
         Ok(Self {
             lines,
-            catalog: Arc::new(catalog),
+            loaded: Loaded::default(),
             signs_in_to_github: false,
         })
     }
@@ -141,8 +131,28 @@ impl Connections {
             .collect()
     }
 
-    pub fn catalog(&self) -> &Catalog {
-        &self.catalog
+    /// What there is to look up: of its own tools those that most chats never need, except what's `right_away`, and
+    /// the connected ones if there are many.
+    pub fn catalog(&self, own: &[ToolDefinition], right_away: &[&str]) -> Catalog {
+        let offers: Vec<_> = self
+            .lines
+            .iter()
+            .map(|line| Offer {
+                server: &line.server.name,
+                about: apps::router_at(&line.server.address).map(|app| app.about),
+                tools: line
+                    .tools
+                    .iter()
+                    .map(|tool| {
+                        let costs = apps::is_costly(&line.server.address, &tool.name);
+
+                        (line.tool(tool).definition(), costs)
+                    })
+                    .collect(),
+            })
+            .collect();
+
+        Catalog::new(own, right_away, &offers, Arc::clone(&self.loaded))
     }
 
     /// The tools the model gets or can look up, each in the version it is now.
@@ -162,7 +172,7 @@ impl Connections {
     }
 
     /// What a nano should know about them. Whether it can also search the web itself decides which it tries first.
-    pub fn guide(&self, can_search: bool) -> Option<String> {
+    pub fn guide(&self, can_search: bool, catalog: &Catalog) -> Option<String> {
         let names: Vec<_> = self
             .lines
             .iter()
@@ -210,11 +220,11 @@ impl Connections {
             ""
         };
 
-        let about_looking_up = if self.catalog.is_lazy() {
+        let about_looking_up = if catalog.has_connected() {
             format!(
                 " They have too many tools to send you all of them, so you only have their names here. Before you use \
                  one, get it with find_tools. Don't say that you can't do something before you looked there. They are:{}",
-                self.catalog.names()
+                catalog.names()
             )
         } else {
             String::new()

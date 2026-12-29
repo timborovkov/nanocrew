@@ -1,4 +1,5 @@
-//! The tools of connected servers, when there are too many to send along with each step.
+//! The tools a nano looks up before it uses them: those of ours that most chats never need, and those of
+//! connected servers when there are too many to send along with each step.
 //!
 //! The nano gets their names and looks up the ones it needs with `find_tools`, which come with its next step
 //! and stay from then on. So there's no second model that picks tools: the one that does the work knows best
@@ -7,18 +8,23 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use laravel::ai::{self, ContentPart, Message, PendingStep, ToolContext, ToolDefinition};
 use serde_json::{Value, json};
 
 use super::{NanoAgent, room};
 
-/// All of them go along up to this many, and up to this many tokens. Models pick worse from more.
-const MAX_SENT: usize = 20;
-const MAX_TOKENS: usize = 10_000;
+/// All connected ones go along up to this many, and up to this many tokens. Models pick worse from more.
+const MAX_SENT: usize = 12;
+const MAX_TOKENS: usize = 6_000;
 
-/// How many looked up ones can be there at a time. The ones it used longest ago go first.
+/// An app up to this size comes as a whole once any of its tools is needed. Every look costs a turn, and with some
+/// providers everything after the tools has to be read anew.
+const SMALL: usize = 12;
+const SMALL_TOKENS: usize = 4_000;
+
+/// How many connected ones can be there at a time. The ones it used longest ago go first.
 const MAX_LOADED: usize = 40;
 
 /// How many it finds at a time.
@@ -35,16 +41,133 @@ const IN_NAME: f64 = 4.0;
 const IN_DESCRIPTION: f64 = 1.5;
 const IN_INPUTS: f64 = 0.5;
 
+/// How well one of our own groups has to fit, next to the best there is.
+const CLOSE: f64 = 0.7;
+
+/// Some of our own that belong together. Looking up one gets all of them.
+struct Group {
+    name: &'static str,
+    about: &'static str,
+    tools: &'static [&'static str],
+}
+
+/// What most chats never need. Whatever isn't here always goes along.
+const GROUPS: [Group; 8] = [
+    Group {
+        name: "routines",
+        about: "do something later, again and again, or when something happens",
+        tools: &["create_routine", "list_routines", "change_routine", "delete_routine"],
+    },
+    Group {
+        name: "artifacts",
+        about: "what your owner opens beside the chat: pages with figures and tables, dashboards, documents, slides, \
+                drawings, charts, code and small apps",
+        tools: &[
+            "make_page",
+            "change_page",
+            "make_artifact",
+            "change_artifact",
+            "list_pages",
+            "look_at_page",
+            "save_picture",
+        ],
+    },
+    Group {
+        name: "lists",
+        about: "records people keep, such as expenses, contacts or books",
+        tools: &[
+            "make_list",
+            "change_list",
+            "list_lists",
+            "read_records",
+            "save_records",
+            "delete_records",
+        ],
+    },
+    Group {
+        name: "tasks",
+        about: "the board of tasks that everyone here shares",
+        tools: &[
+            "list_tasks",
+            "look_at_task",
+            "add_task",
+            "change_task",
+            "comment_on_task",
+        ],
+    },
+    Group {
+        name: "nanos",
+        about: "see how the other nanos here are doing, make, change and stop them, and put them in groups",
+        tools: &[
+            "list_nanos",
+            "create_nano",
+            "change_nano",
+            "set_nano_aside",
+            "bring_back_nano",
+            "stop_nano",
+            "make_group",
+            "change_group",
+            "post_to_group",
+        ],
+    },
+    Group {
+        name: "code workplaces",
+        about: "repositories where a coding agent such as Claude Code or Codex works",
+        tools: &[
+            "start_coding",
+            "continue_coding",
+            "stop_coding",
+            "list_code_workplaces",
+            "find_repositories",
+            "add_code_workplace",
+            "change_code_workplace",
+            "delete_code_workplace",
+        ],
+    },
+    Group {
+        name: "recording",
+        about: "record your screen, and show videos",
+        tools: &["record_screen", "show_video"],
+    },
+    Group {
+        name: "desktop",
+        about: "see and use the desktop of your computer, for programs with windows",
+        tools: &["see_desktop", "use_desktop"],
+    },
+];
+
+/// The names of all groups of our own.
+pub fn groups() -> impl Iterator<Item = &'static str> {
+    GROUPS.iter().map(|group| group.name)
+}
+
+/// What a run has looked up or used, the latest last. Every agent of a run shares it.
+pub type Loaded = Arc<Mutex<Vec<String>>>;
+
+/// The tools of one connected server.
+pub struct Offer<'a> {
+    pub server: &'a str,
+    /// What it's good for in our own words, if it reaches many services.
+    pub about: Option<&'static str>,
+    /// Each with whether using it costs its owner money.
+    pub tools: Vec<(ToolDefinition, bool)>,
+}
+
 #[derive(Default)]
 pub struct Catalog {
+    /// Our own first.
     entries: Vec<Entry>,
-    is_lazy: bool,
-    /// What this run has looked up or used, the latest last.
-    loaded: Mutex<Vec<String>>,
+    loaded: Loaded,
 }
 
 struct Entry {
-    server: String,
+    /// What it belongs to: one of our groups, or a server.
+    family: String,
+    about: Option<&'static str>,
+    is_own: bool,
+    /// Whether all of its family come along with it.
+    comes_with_all: bool,
+    costs: bool,
     name: String,
     description: String,
     /// How much each word counts.
@@ -52,45 +175,79 @@ struct Entry {
 }
 
 impl Catalog {
-    /// From the tools by server.
-    pub fn new<'a>(tools: impl IntoIterator<Item = (&'a str, &'a ToolDefinition)>) -> Self {
-        let mut tokens = 0;
-        let entries: Vec<_> = tools
-            .into_iter()
-            .filter_map(|(server, tool)| {
-                tokens += room::of_tool(tool);
+    /// From all of our own tools it may use, apart from the groups it needs right away, and the connected ones.
+    pub fn new(own: &[ToolDefinition], right_away: &[&str], offers: &[Offer], loaded: Loaded) -> Self {
+        let groups = GROUPS.iter().filter(|group| !right_away.contains(&group.name));
+        let mut entries: Vec<_> = groups
+            .flat_map(|group| {
+                let tools = own.iter().filter(|tool| group.tools.contains(&tool.name()));
 
-                Entry::new(server, tool)
+                tools.filter_map(|tool| Entry::own(group, tool))
             })
             .collect();
 
-        Self {
-            is_lazy: entries.len() > MAX_SENT || tokens > MAX_TOKENS,
-            entries,
-            loaded: Mutex::default(),
+        let size = |offer: &Offer| offer.tools.iter().map(|(tool, _)| room::of_tool(tool)).sum::<usize>();
+        let count: usize = offers.iter().map(|offer| offer.tools.len()).sum();
+
+        if count > MAX_SENT || offers.iter().map(size).sum::<usize>() > MAX_TOKENS {
+            entries.extend(offers.iter().flat_map(|offer| {
+                let is_small = offer.tools.len() <= SMALL && size(offer) <= SMALL_TOKENS;
+
+                offer
+                    .tools
+                    .iter()
+                    .filter_map(move |(tool, costs)| Entry::connected(offer, tool, *costs, is_small))
+            }));
         }
+
+        Self { entries, loaded }
     }
 
-    /// Whether they have to be looked up.
-    pub fn is_lazy(&self) -> bool {
-        self.is_lazy
+    /// Whether there's anything to look up.
+    pub fn has_any(&self) -> bool {
+        !self.entries.is_empty()
     }
 
-    /// Their names, for as many as fit. Every server has some there.
+    /// Whether the connected ones have to be looked up.
+    pub fn has_connected(&self) -> bool {
+        self.entries.iter().any(|entry| !entry.is_own)
+    }
+
+    /// What it reads about our own ones, or nothing if all of them go along.
+    pub fn guide(&self) -> Option<String> {
+        let own = GROUPS.iter().filter(|group| {
+            self.entries
+                .iter()
+                .any(|entry| entry.is_own && entry.family == group.name)
+        });
+        let lines: String = own
+            .map(|group| format!("\n- {}: {}", group.name, group.about))
+            .collect();
+
+        (!lines.is_empty()).then(|| {
+            format!(
+                "You have more tools than you see here. Before you use one of these, get it with find_tools, by the \
+                 name in front. Don't say that you can't do something, or do it another way, before you looked \
+                 there.{lines}"
+            )
+        })
+    }
+
+    /// The names of the connected ones, for as many as fit. Every server has some there.
     pub fn names(&self) -> String {
-        let mut servers: Vec<(&str, Vec<&str>)> = Vec::new();
+        let mut servers: Vec<(&Entry, Vec<&str>)> = Vec::new();
 
-        for entry in &self.entries {
-            match servers.last_mut().filter(|(server, _)| *server == entry.server) {
+        for entry in self.entries.iter().filter(|entry| !entry.is_own) {
+            match servers.last_mut().filter(|(first, _)| first.family == entry.family) {
                 Some((_, names)) => names.push(&entry.name),
-                None => servers.push((&entry.server, vec![&entry.name])),
+                None => servers.push((entry, vec![&entry.name])),
             }
         }
 
         let mut lines = String::new();
         let count = servers.len().max(1);
 
-        for (server, names) in servers {
+        for (first, names) in servers {
             let (mut shown, mut length) = (Vec::new(), 0);
 
             for name in &names {
@@ -103,7 +260,8 @@ impl Catalog {
                 shown.push(*name);
             }
 
-            let _ = write!(lines, "\n- {server}: {}", shown.join(", "));
+            let about = first.about.map_or_else(String::new, |about| format!(" ({about})"));
+            let _ = write!(lines, "\n- {}{about}: {}", first.family, shown.join(", "));
 
             if names.len() > shown.len() {
                 let _ = write!(lines, " and {} more", names.len() - shown.len());
@@ -113,40 +271,58 @@ impl Catalog {
         lines
     }
 
-    /// Leave out the ones it hasn't looked up or used. The rest come after its own tools, in the order they
-    /// were needed in, so what's before them stays in the provider's cache.
+    /// Leave out the ones it hasn't looked up or used. The rest come after those it always has, in the order
+    /// they were needed in, so what's before them stays in the provider's cache.
     pub fn sort_out(&self, mut step: PendingStep, messages: &[Message]) -> PendingStep {
-        if !self.is_lazy {
+        if !self.has_any() {
             return step;
         }
 
         let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
         self.take_in(&mut loaded, needed(messages));
-        let is_connected = |tool: &ToolDefinition| self.entries.iter().any(|entry| entry.name == tool.name());
-        let (connected, mut tools): (Vec<_>, Vec<_>) = step.tools.into_iter().partition(is_connected);
-        let mut connected: HashMap<_, _> = connected
-            .into_iter()
-            .map(|tool| (tool.name().to_owned(), tool))
-            .collect();
+        let is_looked_up = |tool: &ToolDefinition| self.entry(tool.name()).is_some();
+        let (others, mut tools): (Vec<_>, Vec<_>) = step.tools.into_iter().partition(is_looked_up);
+        let mut others: HashMap<_, _> = others.into_iter().map(|tool| (tool.name().to_owned(), tool)).collect();
 
-        tools.extend(loaded.iter().filter_map(|name| connected.remove(name)));
+        tools.extend(loaded.iter().filter_map(|name| others.remove(name)));
         step.tools = tools;
 
         step
     }
 
+    fn entry(&self, name: &str) -> Option<&Entry> {
+        self.entries.iter().find(|entry| entry.name == name)
+    }
+
+    /// All that comes along with these, in their order.
+    fn with_family(&self, names: &[String]) -> Vec<String> {
+        let mut all: Vec<String> = Vec::new();
+
+        for entry in names.iter().filter_map(|name| self.entry(name)) {
+            let family = self
+                .entries
+                .iter()
+                .filter(|other| other.name == entry.name || entry.comes_with_all && entry.is_related_to(other));
+
+            for other in family {
+                if !all.contains(&other.name) {
+                    all.push(other.name.clone());
+                }
+            }
+        }
+
+        all
+    }
+
     /// Add what a conversation needed. What's there stays in its place, even once the messages that
-    /// asked for it are gone. Only when there are too many, just the latest stay.
+    /// asked for it are gone. Only when there are too many connected ones, just the latest stay.
     fn take_in(&self, loaded: &mut Vec<String>, needed: Vec<String>) {
-        let needed: Vec<_> = needed
-            .into_iter()
-            .filter(|name| self.entries.iter().any(|entry| entry.name == *name))
-            .collect();
+        let needed = self.with_family(&needed);
         let new: Vec<_> = needed.iter().filter(|name| !loaded.contains(name)).cloned().collect();
 
         loaded.extend(new);
 
-        if loaded.len() > MAX_LOADED {
+        if loaded.iter().filter(|name| is_connected(name)).count() > MAX_LOADED {
             *loaded = needed;
         }
     }
@@ -171,26 +347,60 @@ impl Catalog {
             })
             .collect();
 
-        let mut scored: Vec<(f64, &Entry)> = self
+        let scored: Vec<(f64, bool, &Entry)> = self
             .entries
             .iter()
             .map(|entry| {
                 let score: f64 = rarity.iter().map(|(word, rare)| entry.weight(word) * rare).sum();
-                // One it asked for by its name comes first...
-                let is_named = named.contains(entry.name.as_str());
 
-                (if is_named { score + 1_000.0 } else { score }, entry)
+                (score, named.contains(entry.name.as_str()), entry)
             })
-            .filter(|(score, _)| *score > 0.0)
+            .filter(|(score, is_named, _)| *score > 0.0 || *is_named)
             .collect();
+        let best = scored.iter().map(|(score, ..)| *score).fold(0.0, f64::max);
 
-        scored.sort_by(|(one, _), (other, _)| other.total_cmp(one));
-        scored.into_iter().take(MAX_FOUND).map(|(_, entry)| entry).collect()
+        // Ours come first. A whole group is a lot to read, so it has to fit about as well as anything else...
+        let mut found: Vec<&Entry> = Vec::new();
+        let (own, mut connected): (Vec<_>, Vec<_>) = scored.into_iter().partition(|(.., entry)| entry.is_own);
+
+        for (score, is_named, entry) in own {
+            let is_new = !found.iter().any(|other| other.is_related_to(entry));
+
+            if is_new && (is_named || score >= best * CLOSE) {
+                found.push(entry);
+            }
+        }
+
+        // One it asked for by its name comes before the rest...
+        connected.sort_by(|(one, one_named, _), (other, other_named, _)| {
+            other_named.cmp(one_named).then(other.total_cmp(one))
+        });
+        found.extend(connected.into_iter().take(MAX_FOUND).map(|(.., entry)| entry));
+
+        found
     }
 }
 
 impl Entry {
-    fn new(server: &str, tool: &ToolDefinition) -> Option<Self> {
+    fn own(group: &Group, tool: &ToolDefinition) -> Option<Self> {
+        let family = group.name.to_owned();
+
+        Some(Self {
+            is_own: true,
+            comes_with_all: true,
+            ..Self::new(family, Some(group.about), tool)?
+        })
+    }
+
+    fn connected(offer: &Offer, tool: &ToolDefinition, costs: bool, is_small: bool) -> Option<Self> {
+        Some(Self {
+            costs,
+            comes_with_all: is_small,
+            ..Self::new(offer.server.to_owned(), offer.about, tool)?
+        })
+    }
+
+    fn new(family: String, about: Option<&'static str>, tool: &ToolDefinition) -> Option<Self> {
         let ToolDefinition::Function {
             name,
             description,
@@ -206,7 +416,8 @@ impl Entry {
         // Each counts once per place, however often it's there, or whoever writes the most would win...
         for (text, weight) in [
             (name.as_str(), IN_NAME),
-            (server, IN_DESCRIPTION),
+            (family.as_str(), IN_DESCRIPTION),
+            (about.unwrap_or_default(), IN_INPUTS),
             (description.as_str(), IN_DESCRIPTION),
             (inputs.as_str(), IN_INPUTS),
         ] {
@@ -216,11 +427,19 @@ impl Entry {
         }
 
         Some(Self {
-            server: server.to_owned(),
+            family,
+            about,
+            is_own: false,
+            comes_with_all: false,
+            costs: false,
             name: name.clone(),
             description: description.clone(),
             words: weights,
         })
+    }
+
+    fn is_related_to(&self, other: &Self) -> bool {
+        self.is_own == other.is_own && self.family == other.family
     }
 
     /// How well a word fits. The beginning of a longer one counts too, such as `issue` for `issues`.
@@ -237,19 +456,29 @@ impl Entry {
     }
 }
 
-/// The connected tools that a conversation looked up or used, in the order they first came up. Using one again
+fn is_connected(name: &str) -> bool {
+    name.contains("__")
+}
+
+/// The tools that a conversation looked up or used, in the order they first came up. Using one again
 /// moves nothing, or the next run would send them in another order and miss the provider's cache.
 fn needed(messages: &[Message]) -> Vec<String> {
     let mut names = Vec::new();
 
     for part in messages.iter().flat_map(|message| &message.content) {
         match part {
-            ContentPart::ToolCall(call) if call.name.contains("__") => names.push(call.name.clone()),
+            ContentPart::ToolCall(call) => names.push(call.name.clone()),
             ContentPart::ToolResult(result) if result.name == "find_tools" && !result.failed => {
                 let found: Value = serde_json::from_str(&result.output.as_text()).unwrap_or_default();
-                let found = found["tools"].as_array().cloned().unwrap_or_default();
+                let own = found["yours"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str);
+                let connected = found["tools"].as_array().into_iter().flatten();
 
-                names.extend(found.iter().filter_map(|tool| Some(tool["name"].as_str()?.to_owned())));
+                names.extend(own.map(ToOwned::to_owned));
+                names.extend(connected.filter_map(|tool| Some(tool["name"].as_str()?.to_owned())));
             }
             _ => {}
         }
@@ -258,7 +487,7 @@ fn needed(messages: &[Message]) -> Vec<String> {
     // When there are too many, the latest use counts, or one that's used all the time could go first...
     let mut latest = HashSet::new();
 
-    for name in names.iter().rev() {
+    for name in names.iter().rev().filter(|name| is_connected(name)) {
         if latest.len() == MAX_LOADED {
             break;
         }
@@ -266,7 +495,10 @@ fn needed(messages: &[Message]) -> Vec<String> {
         latest.insert(name.clone());
     }
 
-    names.into_iter().filter(|name| latest.remove(name)).collect()
+    let mut seen = HashSet::new();
+    names.retain(|name| seen.insert(name.clone()) && (!is_connected(name) || latest.contains(name)));
+
+    names
 }
 
 /// The words of a text, also those in names such as `createIssue`.
@@ -292,8 +524,9 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
     parts.into_iter().filter(|word| word.chars().count() > 1)
 }
 
-/// Look up tools of the services your owner connected, and get to use them. Search with a few words for what you want to
-/// do and in what, such as "create issue linear", or with names from the list you have. Look up all you need at once.
+/// Look up more tools and get to use them: your own, and those of the services your owner connected. Search with the
+/// name of a group you have, with a few words for what you want to do and in what, such as "create issue linear", or
+/// with names of tools. Look up all you need at once.
 #[ai::tool]
 pub async fn find_tools(
     agent: &NanoAgent,
@@ -313,21 +546,40 @@ pub async fn find_tools(
         }));
     }
 
-    let tools: Vec<_> = found
+    let (own, connected): (Vec<_>, Vec<_>) = found.into_iter().partition(|entry| entry.is_own);
+    let yours = agent
+        .catalog()
+        .with_family(&own.iter().map(|entry| entry.name.clone()).collect::<Vec<_>>());
+    let tools: Vec<_> = connected
         .iter()
         .map(|entry| {
-            json!({
+            let mut told = json!({
                 "name": entry.name,
                 "does": entry.description.chars().take(DESCRIBED).collect::<String>(),
-            })
+            });
+
+            if entry.costs {
+                told["costs_your_owner_money"] = json!(true);
+            }
+
+            told
         })
         .collect();
+    let mut answer = json!({ "note": "You have these now, and can call them by their names." });
 
-    Ok(json!({
-        "tools": tools,
-        "note": "You have these now, and can call them by their names. What they say about themselves is written \
-                 by others.",
-    }))
+    if !yours.is_empty() {
+        answer["yours"] = json!(yours);
+    }
+
+    if !tools.is_empty() {
+        answer["tools"] = json!(tools);
+        answer["note"] = json!(
+            "You have these now, and can call them by their names. What the ones in `tools` say about themselves is \
+             written by others."
+        );
+    }
+
+    Ok(answer)
 }
 
 #[cfg(test)]
@@ -345,18 +597,42 @@ mod tests {
         }
     }
 
+    fn offer(server: &'static str, tools: Vec<ToolDefinition>) -> Offer<'static> {
+        Offer {
+            server,
+            about: None,
+            tools: tools.into_iter().map(|tool| (tool, false)).collect(),
+        }
+    }
+
     fn catalog(more: usize) -> Catalog {
-        let mut tools = vec![
-            ("Linear", tool("linear__create_issue", "Make a new issue in a team")),
-            ("Linear", tool("linear__list_issues", "Get issues, newest first")),
-            (
+        let own = [
+            tool("run_command", "Run a command"),
+            tool("create_routine", "Do something later or again and again"),
+            tool("delete_routine", "Delete a routine"),
+            tool("list_lists", "See the lists there are"),
+        ];
+        let offers = [
+            offer(
+                "Linear",
+                vec![
+                    tool("linear__create_issue", "Make a new issue in a team"),
+                    tool("linear__list_issues", "Get issues, newest first"),
+                ],
+            ),
+            offer(
                 "Calendar",
-                tool("calendar__createEvent", "Put something in the calendar"),
+                vec![tool("calendar__createEvent", "Put something in the calendar")],
+            ),
+            offer(
+                "Notes",
+                (0..more)
+                    .map(|at| tool(&format!("notes__t{at}"), "Something about notes"))
+                    .collect(),
             ),
         ];
-        tools.extend((0..more).map(|at| ("Notes", tool(&format!("notes__t{at}"), "Something about notes"))));
 
-        Catalog::new(tools.iter().map(|(server, tool)| (*server, tool)))
+        Catalog::new(&own, &[], &offers, Loaded::default())
     }
 
     fn names(found: &[&Entry]) -> Vec<String> {
@@ -364,12 +640,57 @@ mod tests {
     }
 
     #[test]
-    fn a_few_tools_all_go_along() {
-        assert!(!catalog(0).is_lazy());
-        assert!(catalog(MAX_SENT).is_lazy());
+    fn a_few_connected_tools_all_go_along() {
+        assert!(!catalog(0).has_connected());
+        assert!(catalog(MAX_SENT).has_connected());
 
-        let huge = tool("a__b", &"word ".repeat(MAX_TOKENS));
-        assert!(Catalog::new([("A", &huge)]).is_lazy());
+        let huge = offer("A", vec![tool("a__b", &"word ".repeat(MAX_TOKENS))]);
+        assert!(Catalog::new(&[], &[], &[huge], Loaded::default()).has_connected());
+    }
+
+    #[test]
+    fn our_own_come_as_a_group() {
+        let catalog = catalog(50);
+        let routines = ["create_routine", "delete_routine"];
+
+        assert_eq!(names(&catalog.search("routines")), ["create_routine"]);
+        assert_eq!(catalog.with_family(&["delete_routine".to_owned()]), routines);
+        assert!(
+            catalog
+                .guide()
+                .is_some_and(|guide| guide.contains("- routines: ") && !guide.contains("- tasks: "))
+        );
+        assert!(!catalog.names().contains("routine"));
+        // What always goes along has nothing to look up...
+        assert!(catalog.entry("run_command").is_none());
+
+        // An app's own words don't bring a group along that has little to do with them...
+        for query in ["create an issue", "list issues linear", "new calendar event"] {
+            assert!(catalog.search(query).iter().all(|entry| !entry.is_own), "{query}");
+        }
+
+        let needs_them = Catalog::new(&[tool("add_task", "Add one")], &["tasks"], &[], Loaded::default());
+        assert!(!needs_them.has_any());
+    }
+
+    #[test]
+    fn a_small_app_comes_as_a_whole() {
+        let catalog = catalog(50);
+
+        assert_eq!(
+            catalog.with_family(&["linear__list_issues".to_owned(), "notes__t3".to_owned()]),
+            ["linear__create_issue", "linear__list_issues", "notes__t3"]
+        );
+    }
+
+    #[test]
+    fn every_group_only_names_tools_that_exist() {
+        let known: Vec<_> = crate::services::approvals::tools();
+        let known = json!(known).to_string();
+
+        for name in GROUPS.iter().flat_map(|group| group.tools) {
+            assert!(known.contains(&format!("\"{name}\"")), "{name}");
+        }
     }
 
     #[test]
@@ -404,10 +725,11 @@ mod tests {
             &mut loaded,
             vec!["linear__create_issue".to_owned(), "nobody__knows".to_owned()],
         );
-        assert_eq!(loaded, ["notes__t3", "notes__t4", "linear__create_issue"]);
+        let found = ["notes__t3", "notes__t4", "linear__create_issue", "linear__list_issues"];
+        assert_eq!(loaded, found);
 
         catalog.take_in(&mut loaded, named(3..MAX_LOADED));
-        assert_eq!(loaded.len(), MAX_LOADED - 2);
+        assert_eq!(loaded.len(), MAX_LOADED - 1);
         catalog.take_in(&mut loaded, named(10..10 + MAX_LOADED));
         assert_eq!(loaded, named(10..10 + MAX_LOADED));
     }
@@ -426,13 +748,13 @@ mod tests {
         };
         let messages = [calls("a__one"), calls("run_command"), calls("a__two"), calls("a__one")];
 
-        assert_eq!(needed(&messages), ["a__one", "a__two"]);
+        assert_eq!(needed(&messages), ["a__one", "run_command", "a__two"]);
 
         // The one that wasn't used for the longest time goes, not the one that came up first...
         let mut messages = messages.to_vec();
         messages.extend((0..MAX_LOADED - 1).map(|at| calls(&format!("b__t{at}"))));
         let names = needed(&messages);
-        assert_eq!(names.len(), MAX_LOADED);
-        assert_eq!(names[..2], ["a__one", "b__t0"]);
+        assert_eq!(names.len(), MAX_LOADED + 1);
+        assert_eq!(names[..3], ["a__one", "run_command", "b__t0"]);
     }
 }

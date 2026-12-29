@@ -165,7 +165,7 @@ impl FakeServer {
             let found = behaviour
                 .instead
                 .iter()
-                .find(|(path, _)| request.path.split('?').next() == Some(path));
+                .find(|(path, _)| *path == request.path || request.path.split('?').next() == Some(path));
             found.map(|(_, answer)| answer.clone())
         };
 
