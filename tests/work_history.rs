@@ -3,9 +3,10 @@
 #[expect(dead_code, reason = "most of it is for connections")]
 mod support;
 
+use app::actions::approvals::Gate;
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, connections, history, nano_choices, routine_runs, runs, work_history};
-use app::ai::NanoAgent;
+use app::ai::{Connections, NanoAgent};
 use app::models::{
     ApprovalMode, HistoryService, McpServer, McpTool, Nano, PushMessage, Routine, Run, RunStatus, ToolRule, Trigger,
     User, WorkHistory,
@@ -431,6 +432,46 @@ async fn its_tools_have_a_page_of_their_own(app: Application) -> laravel::Result
     // The rules there aren't about reports...
     McpTool::query().update().rule(ToolRule::Block).await?;
     assert_eq!(page(&app, &user).await?["takesReports"], true);
+
+    Ok(())
+}
+
+/// A nano with many apps only gets the names of most tools, and once told its owner that it had no Timeline.
+#[laravel::test(app = at_home)]
+async fn a_nano_with_many_apps_has_it_at_hand(app: Application) -> laravel::Result<()> {
+    let server = timeline().await;
+    server
+        .change()
+        .tools
+        .extend([tool("timeline.ask", "Ask it."), tool("timeline.crawl", "Read a site.")]);
+    let others = FakeServer::start().await;
+    others.change().tools = (0..30).map(|n| tool(&format!("t{n}"), "One of many.")).collect();
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
+    connect(&app, &user, &server).await.assert_redirect();
+    app.post("/settings/connections")
+        .acting_as(&user)
+        .json(json!({ "name": "Projects", "address": others.address(), "sign_in": "none" }))
+        .await
+        .assert_redirect();
+
+    // Without report_work, it adds notes with the service's own tool...
+    for (reports, notes_at_hand) in [(true, false), (false, true)] {
+        app.patch(PAGE)
+            .acting_as(&user)
+            .json(json!({ "reports": reports }))
+            .await
+            .assert_redirect();
+        let connections = Connections::of(&nano, &Gate::new(&user), &Default::default()).await?;
+        let catalog = connections.catalog(&[], &[]);
+        let to_look_up = catalog.names();
+
+        assert!(to_look_up.contains("projects__t0") && to_look_up.contains("timeline_crawl"));
+        assert!(!to_look_up.contains("timeline_search") && !to_look_up.contains("timeline_ask"));
+        assert_eq!(!to_look_up.contains("timeline_remember"), notes_at_hand, "{to_look_up}");
+        let guide = connections.guide(true, &catalog).expect("a guide");
+        assert!(guide.contains("The Timeline is your owner's work history"), "{guide}");
+    }
 
     Ok(())
 }

@@ -25,6 +25,14 @@ pub struct WorkHistory {
     pub user: BelongsTo<User>,
 }
 
+impl WorkHistory {
+    /// Whether a nano always has this tool of the service at hand. Adding a note only counts while nanos don't
+    /// report, because `report_work` is for that.
+    pub fn is_at_hand(&self, tool: &str) -> bool {
+        self.service.reading_tools().contains(&tool) || !self.reports && tool == self.service.note_tool()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum HistoryService {
@@ -50,6 +58,13 @@ impl HistoryService {
     pub fn note_tool(self) -> &'static str {
         match self {
             Self::Timeline => "timeline.remember",
+        }
+    }
+
+    /// The tools a nano looks things up with. It always has these at hand.
+    pub fn reading_tools(self) -> &'static [&'static str] {
+        match self {
+            Self::Timeline => &["timeline.search", "timeline.get", "timeline.subject", "timeline.ask"],
         }
     }
 }

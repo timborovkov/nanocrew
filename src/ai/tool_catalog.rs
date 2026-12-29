@@ -151,6 +151,8 @@ pub struct Offer<'a> {
     pub about: Option<&'static str>,
     /// Each with whether using it costs its owner money.
     pub tools: Vec<(ToolDefinition, bool)>,
+    /// The names of those that always go along, however many there are.
+    pub at_hand: Vec<String>,
 }
 
 #[derive(Default)]
@@ -196,6 +198,7 @@ impl Catalog {
                 offer
                     .tools
                     .iter()
+                    .filter(|(tool, _)| !offer.at_hand.iter().any(|name| name == tool.name()))
                     .filter_map(move |(tool, costs)| Entry::connected(offer, tool, *costs, is_small))
             }));
         }
@@ -611,6 +614,7 @@ mod tests {
             server,
             about: None,
             tools: tools.into_iter().map(|tool| (tool, false)).collect(),
+            at_hand: Vec::new(),
         }
     }
 
@@ -655,6 +659,25 @@ mod tests {
 
         let huge = offer("A", vec![tool("a__b", &"word ".repeat(MAX_TOKENS))]);
         assert!(Catalog::new(&[], &[], &[huge], Loaded::default()).has_connected());
+    }
+
+    #[test]
+    fn what_is_at_hand_is_never_looked_up() {
+        let history = Offer {
+            at_hand: vec!["history__search".to_owned()],
+            ..offer(
+                "History",
+                vec![
+                    tool("history__search", "Search it"),
+                    tool("history__crawl", "Read a site"),
+                ],
+            )
+        };
+        let notes = (0..MAX_SENT).map(|at| tool(&format!("notes__t{at}"), "Something about notes"));
+        let catalog = Catalog::new(&[], &[], &[history, offer("Notes", notes.collect())], Loaded::default());
+
+        assert!(catalog.entry("history__search").is_none());
+        assert!(catalog.names().contains("- History: history__crawl"));
     }
 
     #[test]

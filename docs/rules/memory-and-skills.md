@@ -36,6 +36,6 @@ paths:
 
 - Where nanos report what they worked on is a `WorkHistory`, one person's, like the connection it goes through. It's off until they connect a service. A new service is a `HistoryService`, never a second way to report.
 - `work_history::for_nano` is the one place that says whether a nano reports for someone. Which nanos may use the connection decides that too, and `for_run` leaves out work that a nano without it asked for.
-- A nano reports only through `report_work`, which goes to that one place without asking (`Reach::Reports`), so it takes nothing else. Never let it hear what the service said, not even an error, or every chat would have outside content in sight. Reading there goes through the service's own tools, like any connected ones.
+- A nano reports only through `report_work`, which goes to that one place without asking (`Reach::Reports`), so it takes nothing else. Never let it hear what the service said, not even an error, or every chat would have outside content in sight. Reading there goes through the service's own tools, like any connected ones, except that a nano never has to look those up (`WorkHistory::is_at_hand`).
 - What looks like a key is taken out before a report leaves (`work_history::report`).
 - `actions::quiet_chats` starts what a nano does by itself once a chat is quiet (`Trigger::LOOKS_BACK`): first the report, then the learning. Ask `Trigger::looks_back` for what holds for both. A report's run only has `report_work` and what reads the chat.

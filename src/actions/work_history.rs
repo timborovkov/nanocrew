@@ -21,8 +21,7 @@ use crate::services::mcp::Failure;
 pub const GUIDE: &str = " Your owner keeps a work history, where they, their team and other nanos read what was done and \
                          why. You report there by yourself once your chat has gone quiet, so you don't have to while \
                          you work. Use report_work only when someone asks you to put something there, or at the end of a \
-                         routine or work in a group that came to a result others will need. Before you go on with \
-                         something that began elsewhere, look there first, if you have tools to read it.";
+                         routine or work in a group that came to a result others will need.";
 
 const TOLD: &str = "\
 This is an automatic note, not a message from your owner. The chat has gone quiet. Report what you worked on here for \
