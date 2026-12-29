@@ -16,6 +16,10 @@ const AUTOMATIC: usize = 40;
 const AUTOMATIC_LEAST: usize = 150_000;
 const AUTOMATIC_MOST: usize = 300_000;
 
+/// The least that a choice comes to. What goes along with a chat takes a good part of that, and with too little left,
+/// it would be summed up again in every step.
+const LEAST_CHOSEN: usize = 40_000;
+
 /// The most of what a model can read that's ever used before that, in hundredths. It has to go on until then if
 /// summing up fails once, so there's some more after it.
 const FULL: usize = 80;
@@ -90,7 +94,7 @@ impl Limits {
     pub fn full(self, at: SumUpAt) -> usize {
         let wanted = match at {
             SumUpAt::Automatic => (self.window * AUTOMATIC / 100).clamp(AUTOMATIC_LEAST, AUTOMATIC_MOST),
-            SumUpAt::Percent(percent) => self.window * percent as usize / 100,
+            SumUpAt::Percent(percent) => (self.window * percent as usize / 100).max(LEAST_CHOSEN),
         };
 
         wanted.min(self.readable() * FULL / 100)
@@ -372,7 +376,7 @@ mod tests {
         let limits = |window| Limits { window, answer: None };
 
         for (window, automatic, at_half) in [
-            (8_000, 4_800, 4_000),
+            (8_000, 4_800, 4_800),
             (128_000, 76_800, 64_000),
             (200_000, 134_400, 100_000),
             (400_000, 160_000, 200_000),
@@ -383,6 +387,12 @@ mod tests {
             assert_eq!(limits(window).full(SumUpAt::Percent(50)), at_half, "{window}");
         }
 
+        // A small share of a small one would leave nothing for the chat...
+        assert_eq!(limits(128_000).full(SumUpAt::Percent(20)), LEAST_CHOSEN);
+        assert_eq!(
+            limits(32_000).full(SumUpAt::Percent(20)),
+            limits(32_000).full(SumUpAt::Automatic)
+        );
         // There's always room left for an answer and for another try...
         assert_eq!(limits(128_000).full(SumUpAt::Percent(80)), 76_800);
         assert_eq!(limits(128_000).fullest(SumUpAt::Percent(80)), 91_200);

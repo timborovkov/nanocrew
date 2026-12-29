@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use app::actions::nanos::open_conversation;
+use app::actions::transcripts::Transcript;
 use app::actions::{groups, memories, nano_choices, runs, skills};
 use app::models::{ApprovalMode, ModelConnection, Nano, Provider, Trigger, UsageRecord, User};
 use app::services::sandbox::Sandbox;
@@ -286,6 +287,43 @@ async fn a_group_it_looks_up_comes_last_and_stays(app: Application) -> laravel::
         requests[4]["messages"]
     );
     assert_eq!(sent[5], sent[4]);
+
+    Ok(())
+}
+
+#[laravel::test(app = on_demand)]
+async fn one_it_looked_up_still_asks_first(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, Provider::Anthropic, "claude-a").await?;
+    nano_choices::set_mode(&nano, &user, Some(ApprovalMode::Ask)).await?;
+    let rosa = json!({ "name": "Rosa", "role": "Writer", "instructions": "Write our newsletter about tea." });
+    let (_provider, requests) = anthropic_that(vec![
+        Says::Calls("find_tools", json!({ "query": "nanos" })),
+        Says::Calls("create_nano", rosa),
+        Says::Text("Rosa is here."),
+    ]);
+
+    runs::enqueue(
+        &nano,
+        owner(&nano).await?,
+        Trigger::Message,
+        "Make a nano for our newsletter",
+    )
+    .await?;
+    settle(&nano).await?;
+    let transcript = Transcript::load(&nano).await?;
+    let calls: Vec<_> = transcript.pending_approvals().into_iter().map(|call| call.id).collect();
+    assert_eq!((calls.len(), Nano::query().count().await?), (1, 1));
+
+    app.post(format!("/nanos/{}/approvals", nano.id))
+        .acting_as(&user)
+        .json(json!({ "message_id": transcript.latest_reply(), "calls": calls, "approve": true }))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+
+    assert_eq!(Nano::query().count().await?, 2);
+    let requests = requests.lock().expect("lock");
+    assert_eq!(tools_in(&requests[2]), tools_in(&requests[1]));
 
     Ok(())
 }

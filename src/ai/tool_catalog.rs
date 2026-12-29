@@ -359,14 +359,23 @@ impl Catalog {
             .collect();
         let best = scored.iter().map(|(score, ..)| *score).fold(0.0, f64::max);
 
-        // Ours come first. A whole group is a lot to read, so it has to fit about as well as anything else...
+        // Ours come first. A whole group is a lot to read, so it has to fit about as well as anything else, and once
+        // it asked for one by its name, the others only have a word in common with what it's for...
+        let asks_for = |entry: &Entry| words(&entry.family).all(|word| wanted.contains(&word));
+        let has_named = self.entries.iter().any(|entry| entry.is_own && asks_for(entry));
         let mut found: Vec<&Entry> = Vec::new();
         let (own, mut connected): (Vec<_>, Vec<_>) = scored.into_iter().partition(|(.., entry)| entry.is_own);
 
         for (score, is_named, entry) in own {
             let is_new = !found.iter().any(|other| other.is_related_to(entry));
 
-            if is_new && (is_named || score >= best * CLOSE) {
+            let fits = if has_named {
+                asks_for(entry)
+            } else {
+                score >= best * CLOSE
+            };
+
+            if is_new && (is_named || fits) {
                 found.push(entry);
             }
         }
@@ -660,6 +669,16 @@ mod tests {
                 .guide()
                 .is_some_and(|guide| guide.contains("- routines: ") && !guide.contains("- tasks: "))
         );
+        // Once a group is named, another doesn't come along for a word they share...
+        for (query, own) in [
+            ("routines, and see the lists", vec!["create_routine", "list_lists"]),
+            ("routines again, and see the list", vec!["create_routine"]),
+        ] {
+            let mut found = catalog.search(query);
+            found.retain(|entry| entry.is_own);
+            assert_eq!(names(&found), own, "{query}");
+        }
+
         assert!(!catalog.names().contains("routine"));
         // What always goes along has nothing to look up...
         assert!(catalog.entry("run_command").is_none());

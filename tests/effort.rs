@@ -145,7 +145,7 @@ async fn someone_chooses_when_long_chats_are_summed_up(app: Application) -> lara
     let automatic = summaries().await?;
     assert_eq!(automatic["at"], Value::Null);
     assert_eq!(automatic["points"][0], json!({ "at": null, "tokens": 76_800 }));
-    assert_eq!(automatic["points"][1], json!({ "at": 20, "tokens": 25_600 }));
+    assert_eq!(automatic["points"][1], json!({ "at": 20, "tokens": 40_000 }));
 
     choose(json!(50)).await?.assert_redirect_to("/settings/models");
     assert_eq!(summaries().await?["at"], 50);

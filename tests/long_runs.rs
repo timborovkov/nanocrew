@@ -234,8 +234,9 @@ async fn a_chat_is_summed_up_when_its_person_chose(app: Application) -> laravel:
         let (mut user, nano) = nano().await?;
         update!(user { summarize_at: at }).await?;
         let (_model, asked) = model(80, |_| true);
+        let message = format!("Sort my files: {}", "one more, ".repeat(5_000));
 
-        runs::enqueue(&nano, &user, Trigger::Message, "Sort my files").await?;
+        runs::enqueue(&nano, &user, Trigger::Message, &message).await?;
         settle(&nano).await?;
 
         let asked = asked.lock().expect("lock");
