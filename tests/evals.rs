@@ -10,6 +10,7 @@
 #[expect(dead_code, reason = "some of it is for sign-ins")]
 mod support;
 
+use std::fmt;
 use std::time::{Duration, Instant};
 
 use app::actions::memories::Author;
@@ -55,6 +56,48 @@ struct Case {
     /// Answers of a model that does it right, and of one that doesn't.
     good: Script,
     bad: Script,
+}
+
+/// How one case went over all its tries.
+struct Tally {
+    name: &'static str,
+    done: usize,
+    tries: usize,
+    cost: f64,
+}
+
+impl Tally {
+    fn of(name: &'static str) -> Self {
+        Self {
+            name,
+            done: 0,
+            tries: 0,
+            cost: 0.0,
+        }
+    }
+
+    fn count(&mut self, is_done: bool, cost: f64) {
+        self.done += usize::from(is_done);
+        self.tries += 1;
+        self.cost += cost;
+    }
+}
+
+impl fmt::Display for Tally {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            name,
+            done,
+            tries,
+            cost,
+        } = self;
+        let (share, each) = match *tries {
+            0 => (0, 0.0),
+            tries => (done * 100 / tries, cost / tries as f64),
+        };
+
+        write!(to, "{name}: {done} of {tries} done ({share}%), ${each:.4} a try")
+    }
 }
 
 /// What there is before the nano is asked.
@@ -2103,6 +2146,17 @@ async fn look(nano: &Nano, last: u64, mail: Option<&FakeServer>) -> laravel::Res
 }
 
 #[test]
+fn a_tally_says_how_often_it_went_well_and_what_a_try_cost() {
+    let mut tally = Tally::of("needs-no-tool");
+
+    for (is_done, cost) in [(true, 0.01), (false, 0.03), (true, 0.02)] {
+        tally.count(is_done, cost);
+    }
+
+    assert_eq!(tally.to_string(), "needs-no-tool: 2 of 3 done (66%), $0.0200 a try");
+}
+
+#[test]
 fn every_case_has_a_name_of_its_own() {
     let mut names: Vec<_> = cases().iter().map(|case| case.name).collect();
     let count = names.len();
@@ -2201,12 +2255,15 @@ async fn a_model_does_well(app: Application) -> laravel::Result<()> {
         only.as_ref()
             .is_none_or(|only| only.iter().any(|name| name == case.name || name == case.about))
     };
-    let (mut done, mut all, mut spent) = (0, 0, 0.0);
+    let mut spent = 0.0;
+    let mut tallies: Vec<Tally> = Vec::new();
 
     // A run doesn't wait long for it, and without it nobody knows how much a model can read...
     assert!(prices::load().await?.is_some(), "the list of prices can't be reached");
 
     'cases: for case in cases().into_iter().filter(is_asked_for) {
+        tallies.push(Tally::of(case.name));
+
         for _ in 0..times {
             forget_everything().await?;
             let started = Instant::now();
@@ -2214,8 +2271,11 @@ async fn a_model_does_well(app: Application) -> laravel::Result<()> {
             let missing = judge(&case, &came);
 
             spent += cost;
-            all += 1;
-            done += usize::from(missing.is_empty());
+
+            if let Some(tally) = tallies.last_mut() {
+                tally.count(missing.is_empty(), cost);
+            }
+
             println!(
                 "{}",
                 json!({
@@ -2240,7 +2300,14 @@ async fn a_model_does_well(app: Application) -> laravel::Result<()> {
         }
     }
 
-    println!("{done} of {all} done, for ${spent:.2}");
+    for tally in &tallies {
+        println!("{tally}");
+    }
+
+    let (done, tries) = tallies
+        .iter()
+        .fold((0, 0), |(done, tries), tally| (done + tally.done, tries + tally.tries));
+    println!("{done} of {tries} done, for ${spent:.2}");
 
     Ok(())
 }
