@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { effortOfAll, hasModel, sections } from '@/lib/models';
+import { effortOfAll, hasModel, sections, summaryChoices, summaryHint } from '@/lib/models';
 import type { ModelGroup } from '@/lib/types';
 
 const group = (id: number, ...models: string[]): ModelGroup => ({
@@ -95,4 +95,18 @@ test('a nano says how much it thinks without an effort of its own', () => {
 
     expect(effortOfAll(main)).toBe('Same as my account (The model’s own default)');
     expect(effortOfAll({ ...main, effort: 'high' })).toBe('Same as my account (High)');
+});
+
+test('says when a long chat is summed up', () => {
+    const points = [
+        { at: null, tokens: 300_000 },
+        { at: 50, tokens: 499_600 },
+    ];
+
+    expect(summaryChoices({ at: null, points }).map(({ label }) => label)).toEqual([
+        'Automatic',
+        '50% of what the model can read',
+    ]);
+    expect(summaryHint({ at: null, points })).toContain('about 300k tokens');
+    expect(summaryHint({ at: 50, points })).toContain('about 500k tokens');
 });

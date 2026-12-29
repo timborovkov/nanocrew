@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use app::actions::nanos::open_conversation;
+use app::actions::transcripts::Transcript;
 use app::actions::{groups, memories, nano_choices, runs, skills};
 use app::models::{ApprovalMode, ModelConnection, Nano, Provider, Trigger, UsageRecord, User};
 use app::services::sandbox::Sandbox;
@@ -58,22 +59,36 @@ fn stream(events: &[Value]) -> client::FakeResponse {
         .body(body)
 }
 
+enum Says {
+    Text(&'static str),
+    Calls(&'static str, Value),
+}
+
 /// Anthropic, which answers with these, or calls `ls` where there's nothing.
 fn anthropic(answers: Vec<Option<&'static str>>) -> (client::HttpFake, Asked) {
+    let answers = answers.into_iter().map(|answer| match answer {
+        Some(text) => Says::Text(text),
+        None => Says::Calls("run_command", json!({ "command": "ls" })),
+    });
+
+    anthropic_that(answers.collect())
+}
+
+fn anthropic_that(answers: Vec<Says>) -> (client::HttpFake, Asked) {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&requests);
 
     let fake = client::fake().with("*", move |request: &Request| {
         let mut seen = seen.lock().expect("lock");
-        let (block, delta, stop) = match answers[seen.len()] {
-            Some(text) => (
+        let (block, delta, stop) = match &answers[seen.len()] {
+            Says::Text(text) => (
                 json!({ "type": "text", "text": "" }),
                 json!({ "type": "text_delta", "text": text }),
                 "end_turn",
             ),
-            None => (
-                json!({ "type": "tool_use", "id": format!("call_{}", seen.len()), "name": "run_command", "input": {} }),
-                json!({ "type": "input_json_delta", "partial_json": "{\"command\":\"ls\"}" }),
+            Says::Calls(name, input) => (
+                json!({ "type": "tool_use", "id": format!("call_{}", seen.len()), "name": name, "input": {} }),
+                json!({ "type": "input_json_delta", "partial_json": input.to_string() }),
                 "tool_use",
             ),
         };
@@ -188,6 +203,127 @@ async fn each_step_finds_everything_before_it_in_the_cache(app: Application) -> 
     // The memories and skills are in there, after everything that stays...
     let first = requests[0].to_string();
     assert!(first.contains("Likes oats") && first.contains("For the report"));
+
+    Ok(())
+}
+
+fn tools_in(request: &Value) -> Vec<&str> {
+    let tools = request["tools"].as_array().expect("tools");
+
+    tools.iter().filter_map(|tool| tool["name"].as_str()).collect()
+}
+
+/// In characters of what's sent, for a nano with a browser that has nothing connected.
+const MOST_INSTRUCTIONS: usize = 8_500;
+const MOST_TOOLS: usize = 34_000;
+
+/// It pays for these in every step. So whoever gets here with something new says it once: how to use a tool in its
+/// own description, and only what's about several of them in the instructions. What most chats never need goes in a
+/// group of `ai::tool_catalog`.
+#[laravel::test(app = on_demand)]
+async fn what_every_step_starts_with_stays_short(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano(&app, Provider::Anthropic, "claude-a").await?;
+    app.swap(Sandbox::fake_with_browser());
+    let (_provider, requests) = anthropic(vec![Some("Hi.")]);
+
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Hello").await?;
+    settle(&nano).await?;
+
+    let requests = requests.lock().expect("lock");
+    let (system, tools) = (&requests[0]["system"], &requests[0]["tools"]);
+    let sizes: Vec<_> = tools
+        .as_array()
+        .expect("tools")
+        .iter()
+        .map(|tool| (tool.to_string().len(), &tool["name"]))
+        .collect();
+    assert!(
+        system.to_string().len() <= MOST_INSTRUCTIONS,
+        "{} characters: {system}",
+        system.to_string().len()
+    );
+    assert!(
+        tools.to_string().len() <= MOST_TOOLS,
+        "{} characters: {sizes:?}",
+        tools.to_string().len()
+    );
+    assert!(tools_in(&requests[0]).contains(&"open_page"));
+
+    Ok(())
+}
+
+#[laravel::test(app = on_demand)]
+async fn a_group_it_looks_up_comes_last_and_stays(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano(&app, Provider::Anthropic, "claude-a").await?;
+    let (_provider, requests) = anthropic_that(vec![
+        Says::Calls("find_tools", json!({ "query": "routines" })),
+        Says::Calls("list_routines", json!({})),
+        Says::Text("You have none."),
+        // Calling one it only knows the name of doesn't work yet, but brings its group...
+        Says::Calls("list_tasks", json!({})),
+        Says::Calls("list_tasks", json!({})),
+        Says::Text("Nothing to do."),
+    ]);
+
+    for message in ["Which routines do I have?", "And what's on the board?"] {
+        runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, message).await?;
+        settle(&nano).await?;
+    }
+
+    let requests = requests.lock().expect("lock");
+    let sent: Vec<_> = requests.iter().map(tools_in).collect();
+    let always = sent[0].len();
+    let routines = ["create_routine", "list_routines", "change_routine", "delete_routine"];
+    assert_eq!(sent.len(), 6);
+    assert!(sent[0].contains(&"find_tools") && !sent[0].contains(&"list_routines"));
+    assert_eq!(sent[1][..always], sent[0]);
+    assert_eq!(sent[1][always..], routines);
+    assert_eq!((&sent[2], &sent[3]), (&sent[1], &sent[1]));
+    assert_eq!(sent[4][..sent[1].len()], sent[1]);
+    assert!(
+        sent[4][sent[1].len()..].contains(&"add_task"),
+        "{:?} {}",
+        sent[4],
+        requests[4]["messages"]
+    );
+    assert_eq!(sent[5], sent[4]);
+
+    Ok(())
+}
+
+#[laravel::test(app = on_demand)]
+async fn one_it_looked_up_still_asks_first(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, Provider::Anthropic, "claude-a").await?;
+    nano_choices::set_mode(&nano, &user, Some(ApprovalMode::Ask)).await?;
+    let rosa = json!({ "name": "Rosa", "role": "Writer", "instructions": "Write our newsletter about tea." });
+    let (_provider, requests) = anthropic_that(vec![
+        Says::Calls("find_tools", json!({ "query": "nanos" })),
+        Says::Calls("create_nano", rosa),
+        Says::Text("Rosa is here."),
+    ]);
+
+    runs::enqueue(
+        &nano,
+        owner(&nano).await?,
+        Trigger::Message,
+        "Make a nano for our newsletter",
+    )
+    .await?;
+    settle(&nano).await?;
+    let transcript = Transcript::load(&nano).await?;
+    let calls: Vec<_> = transcript.pending_approvals().into_iter().map(|call| call.id).collect();
+    assert_eq!((calls.len(), Nano::query().count().await?), (1, 1));
+
+    app.post(format!("/nanos/{}/approvals", nano.id))
+        .acting_as(&user)
+        .json(json!({ "message_id": transcript.latest_reply(), "calls": calls, "approve": true }))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+
+    assert_eq!(Nano::query().count().await?, 2);
+    let requests = requests.lock().expect("lock");
+    assert_eq!(tools_in(&requests[2]), tools_in(&requests[1]));
 
     Ok(())
 }
@@ -607,6 +743,10 @@ async fn only_providers_that_take_a_key_get_one(app: Application) -> laravel::Re
     }
 
     Ok(())
+}
+
+fn on_demand() -> Application {
+    app::testing::configure().with_env("TOOLS_ON_DEMAND", "true").create()
 }
 
 fn with_server_model(settings: [(&'static str, &'static str); 4]) -> Application {

@@ -1,3 +1,4 @@
+pub mod abilities;
 pub(crate) mod caching;
 pub mod chatgpt;
 pub mod checker;
@@ -19,6 +20,7 @@ pub(crate) mod tidier;
 pub mod tool_catalog;
 pub mod tools;
 
+pub use abilities::Abilities;
 pub use chosen_model::{ChosenModel, Remedy, RunFailure};
 pub use connections::Connections;
 pub use nano_agent::NanoAgent;

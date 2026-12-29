@@ -6,7 +6,8 @@ use serde::Serialize;
 
 use super::{chatgpt, special_models};
 use crate::actions::devices::Login;
-use crate::ai::chosen_model::{self, access};
+use crate::ai::chosen_model::{self, ChosenModel, access};
+use crate::ai::room::Limits;
 use crate::models::{Effort, ListedModel, ModelConnection, NanoChoice, Provider, Specialty, User, VoiceChoice};
 use crate::services::addresses::Address;
 use crate::services::providers::{Access, Connected, Refusal};
@@ -121,6 +122,38 @@ pub async fn special_models(user: &User) -> laravel::Result<HashMap<Specialty, P
     });
 
     Ok(picked.collect())
+}
+
+/// When long chats are summed up, and about how many tokens each choice comes to with someone's main model.
+#[derive(Serialize)]
+pub struct Summaries {
+    at: Option<u32>,
+    points: Vec<SummaryPoint>,
+}
+
+#[derive(Serialize)]
+struct SummaryPoint {
+    at: Option<u32>,
+    tokens: usize,
+}
+
+pub async fn summaries(user: &User) -> laravel::Result<Summaries> {
+    // Without a model it goes by a usual one...
+    let limits = match ChosenModel::main(user).await {
+        Ok(model) => model.limits().await?,
+        Err(_) => Limits::default(),
+    };
+    let choices = std::iter::once(None).chain((20..=80).step_by(10).map(Some));
+
+    Ok(Summaries {
+        at: user.summarize_at,
+        points: choices
+            .map(|at| SummaryPoint {
+                at,
+                tokens: limits.full(at.into()),
+            })
+            .collect(),
+    })
 }
 
 impl MainModel {

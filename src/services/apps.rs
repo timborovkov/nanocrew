@@ -742,6 +742,14 @@ pub fn is_costly(address: &str, tool: &str) -> bool {
     host(address).is_some_and(|host| APPS.iter().any(|app| app.is_costly_at(&host, tool)))
 }
 
+/// The app at an address, if it's one that reaches many services.
+pub fn router_at(address: &str) -> Option<&'static App> {
+    let host_there = host(address)?;
+
+    APPS.iter()
+        .find(|app| app.category == Category::Routers && host(app.address).as_deref() == Some(host_there.as_str()))
+}
+
 /// Where an address leads, however it's written.
 fn host(address: &str) -> Option<String> {
     let url = Url::parse(address).ok()?;

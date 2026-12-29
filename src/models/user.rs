@@ -27,6 +27,9 @@ pub struct User {
     pub model_name: Option<String>,
     /// How much their nanos think, unless a nano says otherwise. Empty leaves it to the model.
     pub effort: Option<Effort>,
+    /// How full a chat gets before its older part is summed up, in percent of what the model can read. Empty
+    /// leaves it to `ai::room`.
+    pub summarize_at: Option<u32>,
     /// Where their day starts. It's the browser's until they choose one.
     pub timezone: Option<String>,
     /// When their nanos ask first, unless a nano says otherwise.

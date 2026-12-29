@@ -22,9 +22,8 @@ use crate::ai::memory::Shown;
 use crate::ai::repeats::Repeats;
 use crate::ai::summary::Summarizer;
 use crate::ai::thinking::Thinking;
-use crate::ai::tools::coding::Coding;
-use crate::ai::{Connections, NanoAgent, Team};
-use crate::models::{Goal, MailInbox, Nano, OwnComputer, Person, Run, SubagentKind, Trigger, User};
+use crate::ai::{Abilities, Connections, NanoAgent, Team};
+use crate::models::{Goal, Nano, Person, Run, SubagentKind, Trigger, User};
 use crate::services::runner::Progress;
 use crate::services::sandbox::{Browser, Sandbox};
 
@@ -69,18 +68,7 @@ pub struct Kit {
     working_for: Option<String>,
     kind: SubagentKind,
     in_routine: bool,
-    has_history: bool,
-    has_heard: bool,
-    has_logins: bool,
-    has_cards: bool,
-    coding: Coding,
-    own_computers: Vec<OwnComputer>,
-    can_search: bool,
-    can_draw: bool,
-    loads_libraries: bool,
-    joins_meetings: bool,
-    calls_people: bool,
-    mail: Option<(MailInbox, Option<String>)>,
+    abilities: Abilities,
 }
 
 impl Kit {
@@ -99,21 +87,23 @@ impl Kit {
             working_for: working_for(&nano, run, transcript).await?,
             team: Team::of(&nano, run).await?,
             in_routine: routine_runs::is_behind(run).await?,
-            has_logins: !on_heap(|| keychain::usable(&nano, person)).await?.is_empty(),
-            has_cards: !on_heap(|| payment_cards::usable(&nano, person)).await?.is_empty(),
-            coding: on_heap(|| coding_sessions::for_run(&nano, run)).await?,
-            own_computers: on_heap(|| own_computers::for_run(&nano, run)).await?,
-            can_search: web_search::is_on_for(person).await?,
-            can_draw: making_pictures::is_on_for(person).await?,
-            loads_libraries: super::libraries::may_load().await?,
-            joins_meetings: meeting_settings::for_person(person).await?.is_some(),
-            calls_people: call_settings::for_person(person).await?.is_some(),
-            // A run that learns only looks at what it can learn...
-            has_history: run.trigger != Trigger::Learning && work_history::for_run(&nano, run).await?.is_some(),
-            has_heard: heard::is_any(&nano, person).await?,
-            mail: match others::for_run(run).await? {
-                Some(inbox) => Some((inbox.clone(), others::address(&inbox, &nano).await?)),
-                None => None,
+            abilities: Abilities {
+                has_logins: !on_heap(|| keychain::usable(&nano, person)).await?.is_empty(),
+                has_cards: !on_heap(|| payment_cards::usable(&nano, person)).await?.is_empty(),
+                coding: on_heap(|| coding_sessions::for_run(&nano, run)).await?,
+                own_computers: on_heap(|| own_computers::for_run(&nano, run)).await?,
+                can_search: web_search::is_on_for(person).await?,
+                can_draw: making_pictures::is_on_for(person).await?,
+                loads_libraries: super::libraries::may_load().await?,
+                joins_meetings: meeting_settings::for_person(person).await?.is_some(),
+                calls_people: call_settings::for_person(person).await?.is_some(),
+                // A run that learns only looks at what it can learn...
+                has_history: run.trigger != Trigger::Learning && work_history::for_run(&nano, run).await?.is_some(),
+                has_heard: heard::is_any(&nano, person).await?,
+                mail: match others::for_run(run).await? {
+                    Some(inbox) => Some((inbox.clone(), others::address(&inbox, &nano).await?)),
+                    None => None,
+                },
             },
             kind: subagents::kind_of(run).await?,
             shown: Shown::default(),
@@ -157,18 +147,8 @@ impl Kit {
             .keeping_at(self.goal.clone())
             .asking(may_ask)
             .looking_back(run.trigger == Trigger::Learning)
-            .reporting(self.has_history, run.trigger == Trigger::WorkReport)
-            .with_logins(self.has_logins)
-            .with_cards(self.has_cards)
-            .coding_in(self.coding.clone())
-            .on_computers(self.own_computers.clone())
-            .searching(self.can_search)
-            .drawing(self.can_draw)
-            .loading_libraries(self.loads_libraries)
-            .joining_meetings(self.joins_meetings)
-            .having_heard(self.has_heard)
-            .calling_people(self.calls_people)
-            .getting_mail(self.mail.clone())
+            .only_reporting(run.trigger == Trigger::WorkReport)
+            .with_abilities(self.abilities.clone())
     }
 
     /// The nano, ready for the next thing in its conversation.

@@ -274,6 +274,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("PUT /settings/picture-model", SignedIn),
     ("PUT /settings/special-models/{specialty}", SignedIn),
     ("PUT /settings/effort", SignedIn),
+    ("PUT /settings/summaries", SignedIn),
     ("GET /settings/timezone", SignedIn),
     ("PUT /settings/timezone", SignedIn),
     ("GET /settings/approvals", SignedIn),

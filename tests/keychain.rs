@@ -1,7 +1,7 @@
 use app::actions::approvals::{self, Gate};
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, keychain, runs};
-use app::ai::NanoAgent;
+use app::ai::{Abilities, NanoAgent};
 use app::models::{ApprovalMode, Nano, Run, RunStatus, SavedLogin, Trigger, User};
 use app::services::sandbox::{Browser, Page, Sandbox, ScreenOf, Secret};
 use app::testing::{owner, settle};
@@ -336,10 +336,16 @@ async fn only_the_nanos_someone_chose_hear_of_a_login(_app: Application) -> lara
 
     let has_tool = |agent: NanoAgent| agent.tools().as_slice().iter().any(|tool| tool.name() == "sign_in");
     let agent = || NanoAgent::new(nano.clone(), Gate::new(&user), Browser::Ready);
+    let with_logins = || {
+        agent().with_abilities(Abilities {
+            has_logins: true,
+            ..Abilities::default()
+        })
+    };
     assert!(!has_tool(agent()));
-    assert!(has_tool(agent().with_logins(true)));
-    assert!(!has_tool(agent().with_logins(true).as_subagent(Some(1))));
-    assert!(!has_tool(agent().with_logins(true).looking_back(true)));
+    assert!(has_tool(with_logins()));
+    assert!(!has_tool(with_logins().as_subagent(Some(1))));
+    assert!(!has_tool(with_logins().looking_back(true)));
 
     // Without one, it can ask...
     let can_ask = |agent: NanoAgent| {

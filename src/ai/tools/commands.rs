@@ -9,11 +9,31 @@ use serde_json::{Value, json};
 
 use crate::actions::{awaited_commands, github_access, steering};
 use crate::ai::NanoAgent;
-use crate::services::sandbox::{CommandOutput, Sandbox, With};
+use crate::services::sandbox::{Browser, CommandOutput, Sandbox, With};
 
 /// How long one look at a command may wait for it to end.
 const DEFAULT_WAIT: u64 = 60;
 const LOOKS_FOR_MESSAGES_EVERY: Duration = Duration::from_secs(2);
+
+/// What programs say when they need an account, in small letters.
+const NEEDS_SIGN_IN: [&str; 7] = [
+    "auth login",
+    "not logged in",
+    "not authenticated",
+    "authentication required",
+    "authentication failed",
+    "could not read username",
+    "permission denied (publickey",
+];
+
+/// How to sign in from a command line. It's only said once a command needs it, because most never do.
+const SIGN_IN: &str = "If this needs your owner's account, use the tool's sign-in with a code for another device, such \
+    as `glab auth login --hostname gitlab.com --device`. It waits, so run it with a wait of 5 seconds, and it goes on \
+    in the background. Send your owner the address and the code it shows, and end your turn. Once they say it's done, \
+    use check_command to see that it worked. If a tool can only sign in through a browser on the same computer, open \
+    the address it prints in yours and use request_takeover.";
+const SIGN_IN_TO_GITHUB: &str = "For GitHub that's `gh auth login --hostname github.com --git-protocol https --web`, and \
+    then `gh auth setup-git`.";
 
 /// Run a shell command on your computer: a private Linux container whose files persist in
 /// /workspace. Returns the exit code with stdout and stderr combined. One that takes long goes on in the
@@ -60,7 +80,31 @@ pub(crate) async fn run_command(
         )
         .await;
 
-    Ok(json!(hide(agent.used(result)?, token.as_deref())))
+    let said = hide(agent.used(result)?, token.as_deref());
+    let mut told = json!(said);
+
+    if agent.browser == Browser::Ready
+        && let Some(note) = how_to_sign_in(&said, token.is_some())
+    {
+        told["note"] = json!(note);
+    }
+
+    Ok(told)
+}
+
+fn how_to_sign_in(said: &CommandOutput, is_on_github: bool) -> Option<String> {
+    let output = said.output.to_lowercase();
+    let failed = said.exit_code.is_some_and(|code| code != 0);
+
+    if !failed || !NEEDS_SIGN_IN.iter().any(|words| output.contains(words)) {
+        return None;
+    }
+
+    Some(if is_on_github {
+        SIGN_IN.to_owned()
+    } else {
+        format!("{SIGN_IN} {SIGN_IN_TO_GITHUB}")
+    })
 }
 
 async fn github_token(agent: &NanoAgent) -> laravel::Result<Option<String>> {
@@ -156,4 +200,28 @@ pub(crate) async fn stop_command(
     awaited_commands::heard(&agent.nano, &command).await?;
 
     Ok(json!(seen))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_only_tells_how_to_sign_in_when_it_needs_that() {
+        let said = |exit_code, output: &str| CommandOutput {
+            exit_code: Some(exit_code),
+            output: output.to_owned(),
+            truncated: false,
+            running: None,
+        };
+        let needs_it = said(
+            1,
+            "You are not logged into any GitHub hosts. To log in, run: gh auth login",
+        );
+
+        assert!(how_to_sign_in(&needs_it, false).is_some_and(|note| note.contains("gh auth login")));
+        assert!(how_to_sign_in(&needs_it, true).is_some_and(|note| !note.contains("gh auth login")));
+        assert_eq!(how_to_sign_in(&said(1, "No such file"), false), None);
+        assert_eq!(how_to_sign_in(&said(0, "docs: gh auth login"), false), None);
+    }
 }

@@ -2,7 +2,7 @@ use app::actions::approvals::Gate;
 use app::actions::github_access::{self, Repositories};
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, coding, coding_sessions, groups, history, runs, spending};
-use app::ai::NanoAgent;
+use app::ai::{Abilities, NanoAgent};
 use app::models::{
     ApprovalMode, ChatId, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, McpServer, Nano, Run, RunStatus,
     SignIn, Trigger, User,
@@ -395,7 +395,10 @@ async fn a_nano_knows_what_a_coding_agent_still_needs(app: Application) -> larav
     .await?;
     let told = async |run: &Run| {
         let coding = coding_sessions::for_run(&nano, run).await?;
-        let agent = NanoAgent::new(nano.clone(), Gate::new(&user), Browser::Offline).coding_in(coding);
+        let agent = NanoAgent::new(nano.clone(), Gate::new(&user), Browser::Offline).with_abilities(Abilities {
+            coding,
+            ..Abilities::default()
+        });
 
         Ok::<_, laravel::Error>(agent.instructions())
     };
@@ -412,7 +415,10 @@ async fn a_nano_knows_what_a_coding_agent_still_needs(app: Application) -> larav
         signed_in.contains("signed in to Claude Code, Codex already"),
         "{signed_in}"
     );
-    assert!(signed_in.contains("add_code_workplace"), "{signed_in}");
+    assert!(
+        signed_in.contains("missing is a code workplace for the repository"),
+        "{signed_in}"
+    );
 
     CodingComputer::query().delete().await?;
     let nothing = told(&run).await?;

@@ -38,7 +38,7 @@ use crate::ai::room::TooLong;
 use crate::ai::summary::Summarizer;
 use crate::ai::thinking::Thinking;
 use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure};
-use crate::models::{ChatId, Group, Nano, Pause, Person, Purpose, Reply, Reviewed, Run, RunStatus, Trigger};
+use crate::models::{ChatId, Group, Nano, Pause, Person, Purpose, Reply, Reviewed, Run, RunStatus, Trigger, User};
 use crate::services::approvals::{Declared, Versions};
 use crate::services::feed::Feed;
 use crate::services::runner::{Progress, Runner};
@@ -92,8 +92,8 @@ pub struct SoFar {
     steps: usize,
     /// How many of them the model got to the end of.
     pub(super) finished: usize,
-    /// Whether the last answer broke off, and what there is of it was saved.
-    broke_off: bool,
+    /// What the last answer said before it broke off, which was saved.
+    cut_off: Option<String>,
     calls: usize,
     refused: usize,
     began: Instant,
@@ -108,7 +108,7 @@ impl SoFar {
             asked: None,
             steps: 0,
             finished: 0,
-            broke_off: false,
+            cut_off: None,
             calls: 0,
             refused: 0,
             began: Instant::now(),
@@ -128,7 +128,13 @@ impl SoFar {
         Ok(())
     }
 
-    fn reached_limit(&self, said: String, problem: Option<&'static str>) -> Outcome {
+    /// What comes of a run that went round in circles.
+    fn reached_limit(&self, last: LastTurn) -> Outcome {
+        let (said, problem) = match last {
+            LastTurn::Answered(said) => (said, None),
+            LastTurn::CutOff(said) => (said, Some(CUT_OFF_AT_LIMIT)),
+            LastTurn::Silent => (String::new(), Some(NO_ANSWER_AT_LIMIT)),
+        };
         let is_blocked = self.refused * 2 > self.calls;
         let note = if is_blocked {
             Some(BLOCKED_TO_THE_LIMIT)
@@ -144,6 +150,24 @@ impl SoFar {
                 is_blocked,
                 may_pass: None,
             },
+        }
+    }
+}
+
+/// How the last turn of a run went.
+enum LastTurn {
+    Answered(String),
+    CutOff(String),
+    Silent,
+}
+
+impl LastTurn {
+    /// One without an end, which may have said something before.
+    fn unfinished(said: String) -> Self {
+        if said.trim().is_empty() {
+            Self::Silent
+        } else {
+            Self::CutOff(said)
         }
     }
 }
@@ -1113,7 +1137,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let mut tries = Tries::default();
     let model = tries.first_model(&nano, run).await?;
     let computer = Computer::of(&nano).await?;
-    let summarizer = Arc::new(Summarizer::new(Arc::clone(&model), nano.clone(), run.id).await?);
+    let sum_up_at = User::find_or_fail(run.user_id).await?.summarize_at.into();
+    let summarizer = Arc::new(Summarizer::new(Arc::clone(&model), sum_up_at, nano.clone(), run.id).await?);
     let gate = Gate::of(run);
     let gate = if run.subagent_id.is_some() { gate.apart() } else { gate };
 
@@ -1170,7 +1195,9 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             Err(error) if kit.repeats.is_over() => {
                 laravel::report(with.model.explain(error));
 
-                return Ok(so_far.reached_limit(String::new(), Some(NO_ANSWER_AT_LIMIT)));
+                let said = so_far.cut_off.take().unwrap_or_default();
+
+                return Ok(so_far.reached_limit(LastTurn::unfinished(said)));
             }
             Err(error) => {
                 on_heap(|| go_on_after(error, run, &kit, &mut with, &mut tries, &mut so_far, progress)).await?
@@ -1416,7 +1443,7 @@ async fn again(
 
     let agent = kit.resume(with, run, progress);
 
-    Ok(if std::mem::take(&mut so_far.broke_off) {
+    Ok(if so_far.cut_off.take().is_some() {
         agent.prompt(BROKE_OFF).meta(meta(run, Trigger::Recovery))
     } else {
         agent.meta(meta(run, run.trigger))
@@ -1500,13 +1527,7 @@ async fn follow(
             // The framework drops what did arrive...
             Err(error) if RunFailure::is_broken_off(&error) && !draft.text.trim().is_empty() => {
                 deliveries::save_cut_short(nano, run, &draft.text).await?;
-                so_far.broke_off = true;
-
-                if so_far.repeats.is_over() {
-                    laravel::report(model.explain(error));
-
-                    return Ok(so_far.reached_limit(draft.text, Some(CUT_OFF_AT_LIMIT)));
-                }
+                so_far.cut_off = Some(draft.text);
 
                 return Err(error);
             }
@@ -1554,13 +1575,7 @@ async fn follow(
 
                 if let Err(failure) = model.check_finished(&step) {
                     deliveries::mark_cut_short(nano).await?;
-                    so_far.broke_off = true;
-
-                    if so_far.repeats.is_over() && !step.text.trim().is_empty() {
-                        laravel::report(failure);
-
-                        return Ok(so_far.reached_limit(step.text, Some(CUT_OFF_AT_LIMIT)));
-                    }
+                    so_far.cut_off = Some(step.text);
 
                     return Err(failure.into());
                 }
@@ -1579,7 +1594,7 @@ async fn follow(
 
                 // Its nano has to know that there's more to it. A person sees that for themselves...
                 if run.subagent_id.is_some() && response.finish_reason == FinishReason::Length {
-                    return Ok(so_far.reached_limit(response.text, Some(CUT_OFF_AT_LIMIT)));
+                    return Ok(so_far.reached_limit(LastTurn::CutOff(response.text)));
                 }
 
                 // After some work, that can be all there is to it, such as when it gave files. It may have done that
@@ -1595,13 +1610,10 @@ async fn follow(
                 }
 
                 // It can still call a tool on its last turn. That never runs, and isn't an answer...
-                let problem = match (response.text.trim(), response.stopped_by) {
-                    ("", _) => Some(NO_ANSWER_AT_LIMIT),
-                    (_, StoppedBy::Model) => None,
-                    _ => Some(CUT_OFF_AT_LIMIT),
-                };
-
-                return Ok(so_far.reached_limit(response.text, problem));
+                return Ok(so_far.reached_limit(match response.stopped_by {
+                    StoppedBy::Model if !response.text.trim().is_empty() => LastTurn::Answered(response.text),
+                    _ => LastTurn::unfinished(response.text),
+                }));
             }
             _ => {}
         }

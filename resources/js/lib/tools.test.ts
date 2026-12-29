@@ -437,9 +437,13 @@ describe('describeTool', () => {
         });
         expect(
             describeTool(
-                use('find_tools', { query: 'issue' }, { tools: [{ name: 'linear__add' }] }),
+                use(
+                    'find_tools',
+                    { query: 'issue' },
+                    { yours: ['add_task'], tools: [{ name: 'linear__add' }] },
+                ),
             ),
-        ).toMatchObject({ title: 'Look up tools for “issue”', output: 'linear__add' });
+        ).toMatchObject({ title: 'Look up tools for “issue”', output: 'add_task\nlinear__add' });
     });
 
     test('says what a nano waits for', () => {

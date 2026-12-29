@@ -788,6 +788,30 @@ async fn another_network_never_waits_and_a_stop_says_so() -> laravel::Result<()>
 
 #[tokio::test]
 #[ignore = "needs Docker"]
+async fn a_part_of_a_file_of_any_size_can_be_read() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox(20);
+    let made = sandbox
+        .run(&name, "seq 1 400000 > big.txt; ln -s /etc/passwd out.txt")
+        .await?;
+    assert_eq!(made.exit_code, Some(0), "{made:?}");
+
+    let part = sandbox.read_lines(&name, "big.txt", 399_999, 5, 1_000).await?;
+    let cut_off = sandbox.read_lines(&name, "big.txt", 1, 1_000, 5).await?;
+    let after = sandbox.read_lines(&name, "big.txt", 500_000, 5, 1_000).await?;
+    let outside = sandbox.read_lines(&name, "out.txt", 1, 5, 1_000).await;
+    let whole = sandbox.read_file(&name, "big.txt", 1_000).await;
+    sandbox.destroy(&name).await?;
+
+    assert_eq!(part, b"399999\n400000\n");
+    assert_eq!(cut_off, b"1\n2\n3");
+    assert_eq!(after, b"");
+    assert!(outside.is_err() && whole.is_err());
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
 async fn files_come_and_go() -> laravel::Result<()> {
     let (sandbox, name) = sandbox(20);
     let odd = "-odd 'name'\n$(id).bin";

@@ -241,7 +241,9 @@ export function describeTool(
         case 'find_tools':
             return {
                 title: `Look up tools for “${text('query')}”`,
-                output: plain || namesIn(result.tools),
+                output:
+                    plain ||
+                    [ownNames(result.yours), namesIn(result.tools)].filter(Boolean).join('\n'),
             };
         case 'start_coding':
             return {
@@ -966,13 +968,17 @@ export function toolNames(uses: NamedCall[], others: NamedCall[]): string {
     return [...new Set(uses.map((use) => `“${isAlone(use) ? use.tool : use.call}”`))].join(', ');
 }
 
-/** Inputs as lines of `name: value`, with everything in them on screen. */
 function namesIn(listed: unknown): string {
     return asList(listed)
         .map(({ name }) => reveal(asText(name)))
         .join('\n');
 }
 
+function ownNames(listed: unknown): string {
+    return Array.isArray(listed) ? listed.map((name) => reveal(asText(name))).join('\n') : '';
+}
+
+/** Inputs as lines of `name: value`, with everything in them on screen. */
 function readable(input: Record<string, unknown>): string {
     return Object.entries(input)
         .map(([name, value]) => {

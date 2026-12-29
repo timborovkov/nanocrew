@@ -58,6 +58,14 @@ case $action in
         echo "$size"
         exec head -c "$size" <&3
         ;;
+    lines)
+        # Some lines out of a file of any size. The limit is the first of them, how many, and the most bytes.
+        [ -f "$name" ] || exit $NOT_FOUND
+        exec 3<"$name"
+        check_inside "$(readlink /proc/self/fd/3)"
+        first=${limit%% *} rest=${limit#* }
+        tail -n "+$first" <&3 | head -n "${rest% *}" | head -c "${rest#* }"
+        ;;
     copy)
         # Like `read`, for a copy that has to be whole.
         [ -f "$name" ] || exit $NOT_FOUND

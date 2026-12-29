@@ -47,7 +47,7 @@ const TOOLS: Record<string, string> = {
     read_result: 'Read older results again',
     search_chat: 'Search this chat',
     read_chat: 'Read older messages',
-    find_tools: 'Look up tools of your apps',
+    find_tools: 'Look up more tools',
     write_file: 'Write files',
     edit_file: 'Edit files',
     web_search: 'Search the web',

@@ -46,6 +46,8 @@ pub fn configure_without_database() -> ApplicationBuilder {
         ("MODEL_LIST_URL", "off"),
         ("DO_NOT_TRACK", ""),
         ("MODEL_RETRY_PAUSE", "0"),
+        // Most tests are about what a tool does, and not how a nano gets to it...
+        ("TOOLS_ON_DEMAND", "false"),
         ("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
         ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", ""),
         ("OTEL_SDK_DISABLED", "true"),
