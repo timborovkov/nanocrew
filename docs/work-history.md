@@ -23,6 +23,12 @@ Ten minutes after a chat went quiet, its nano looks at what's new there and repo
 - By themselves, nanos only report from their own chat with you. For a routine, say so in its instruction: "Report the result to my work history."
 - Turn off **Nanos report by themselves** to stop all reports. They can still read what's there. The rules for its tools are only about what nanos do there otherwise, and don't stop reports.
 
+## Look something up
+
+Ask your nano, such as "What did we decide about the shop's payments?" Once it may search there without asking you, it also looks by itself before it goes on with something that began elsewhere. Its own memory and chat with you come first.
+
+It can also put a question to The Timeline's own agent, which uses your plan there. So nanos only do that when you want it. Signing in doesn't include it: under **Looking things up**, press **Sign in to allow questions**. Only an owner or admin of the team can allow it. **Sign in again** goes without it, so press the other button if you want to keep it. If you connected with a key, make one at The Timeline with **Allow Timeline agent** on, and enter it under **Replace token**.
+
 ## Who can read it
 
 **Everyone in your team on The Timeline can read the reports**, and The Timeline keeps them on its server unless you run your own. Your nanos don't ask before each one.

@@ -2274,6 +2274,39 @@ async fn what_a_sign_in_has_to_allow_adds_up(app: Application) -> laravel::Resul
     Ok(())
 }
 
+/// Whoever connected it with a key has nothing to sign in to.
+#[laravel::test(app = at_home)]
+async fn a_nano_says_how_a_connection_may_do_more(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, true).await?;
+    let server = FakeServer::start().await;
+    server.change().call = Call::Scope("notes:write".to_owned());
+    signed_in(&app, &user, &server, 3600).await?;
+
+    for (sign_in, fix) in [
+        (SignIn::Oauth, "sign in again and allow it there"),
+        (SignIn::Token, "replace the key with one that may do more"),
+    ] {
+        if sign_in == SignIn::Token {
+            let secret = Some(laravel::crypt::encrypt_string("first")?);
+            McpServer::query()
+                .update()
+                .sign_in(sign_in)
+                .encrypted_secret(secret)
+                .await?;
+        }
+
+        let _fake = NanoAgent::fake().script([searches(), Reply::text("Done.")]);
+        send(&app, &user, &nano).await?;
+        let call = last_call(&nano).await?.to_string();
+
+        assert!(call.contains(fix), "{call}");
+        assert!(call.contains("Other tools there may still work"), "{call}");
+    }
+
+    Ok(())
+}
+
 #[laravel::test(app = at_home)]
 async fn a_token_that_only_fails_for_a_call_is_renewed(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;

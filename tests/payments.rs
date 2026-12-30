@@ -352,7 +352,9 @@ async fn a_nano_pays_after_one_yes_in_every_mode_and_never_sees_the_number(app: 
 
         for said in [after, prompts, rows.join("\n"), format!("{reviews:?}")] {
             assert!(!said.contains(NUMBER) && !said.contains("4242 4242"), "{said}");
-            assert!(!said.contains(CODE), "{said}");
+            // The parts of a second can have the same digits...
+            let mut words = said.split(|letter: char| !letter.is_alphanumeric());
+            assert!(!words.any(|word| word == CODE), "{said}");
         }
     }
 

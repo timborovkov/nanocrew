@@ -149,8 +149,9 @@ impl Team {
 
         if !self.peers.is_empty() {
             guide.push_str(
-                "\n\nThere are other nanos here, and ask_nano sends one a request. Ask when a job fits \
-                 another nano better than you, not for what you can do yourself. Its answer arrives \
+                "\n\nThere are other nanos here, and ask_nano sends one a request. Ask when another nano \
+                 fits a job better than you, or would know what you don't, such as its figures or what it decided. \
+                 Don't ask for what you can do yourself. Its answer arrives \
                  later as a new message, so say in a few words what you're waiting for and end your \
                  turn. It has its own computer and can't see your files, so list the ones it needs in \
                  files. tell_nano sends a message in the same way, but nothing comes back. Use it to hand over \
