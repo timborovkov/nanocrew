@@ -242,7 +242,7 @@ When a meeting is over, what was said becomes a file and a run of its own (`Trig
 
 ## Phone calls
 
-A phone company (`Carrier`) rings the number, and once someone answers it opens a WebSocket to `/api/calls/line`. Anyone can open one there, so theirs has to name a call that's ringing, with a token that's good for one time. `services::calls::talk` then carries the sound between that line and a voice model at OpenRouter. It's one loop without a database, so it's tested with both sides made up.
+A phone company (`Carrier`) rings the number, and once someone answers it opens a WebSocket to `/api/calls/line`. Anyone can open one there, with as little room as for [strangers with a computer](#peoples-own-computers), so theirs has to name a call that's ringing, with a token that's good for one time. `services::calls::talk` then carries the sound between that line and a voice model at OpenRouter. It's one loop without a database, so it's tested with both sides made up.
 
 What the model said counts once it was played. Until then someone may have spoken over it, and the text says so. On hold nothing is played at all.
 

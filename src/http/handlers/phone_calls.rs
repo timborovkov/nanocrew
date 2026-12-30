@@ -16,7 +16,10 @@ use crate::services::calls::incoming::TO_NANO;
 use crate::services::calls::line::{FromPhone, Opened, ToPhone, Wire};
 use crate::services::calls::live::Openings;
 use crate::services::calls::talk::Phone;
+use crate::services::strangers::{self, Stranger, Strangers};
 
+/// Anyone can open a line, and has ten seconds to say which call it's for.
+static STRANGERS: Strangers = Strangers::new();
 /// They send 20 milliseconds of sound at a time.
 const MOST_BYTES: usize = 64 * 1024;
 /// How long it gets to say which call this is.
@@ -51,6 +54,7 @@ pub struct OnTheLine {
 pub async fn line(
     Query(about): Query<OnTheLine>,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+    request: Request,
 ) -> laravel::Result<Response> {
     let Ok(upgrade) = upgrade else {
         return Err(laravel::abort_with(426, "This address is only for phone calls."));
@@ -68,12 +72,15 @@ pub async fn line(
         Wire::twilio()
     };
 
+    let Some(stranger) = STRANGERS.let_in(strangers::visitor(&request)) else {
+        return Err(laravel::abort(503));
+    };
     let (opened, socket) = oneshot::channel();
 
     // Its own task, because what was said has to be saved after the line is gone too...
     task::spawn(async move {
         if let Ok(socket) = socket.await {
-            answer(socket, wire).await;
+            answer(socket, wire, stranger).await;
         }
     });
 
@@ -87,7 +94,7 @@ pub async fn line(
     ))
 }
 
-async fn answer(mut socket: WebSocket, mut wire: Wire) {
+async fn answer(mut socket: WebSocket, mut wire: Wire, stranger: Stranger) {
     let opened = timeout(SAYS_WHO_WITHIN, async {
         loop {
             match socket.recv().await {
@@ -104,6 +111,8 @@ async fn answer(mut socket: WebSocket, mut wire: Wire) {
     let Ok(Some(opened)) = opened.await else {
         return;
     };
+    // If it's for no call after all, it's closed at once...
+    drop(stranger);
 
     if let Err(error) = begin(socket, wire, opened).await {
         laravel::report(error);
