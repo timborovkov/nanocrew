@@ -192,18 +192,35 @@ async fn the_built_in_search_only_fails_when_no_engine_answers(app: Application)
     let finds = json!({ "results": [{ "title": "Oats", "url": "https://oats.test/", "content": "Kept." }] });
     let nothing = json!({ "results": [], "unresponsive_engines": [] });
     let refuses = json!({ "results": [], "unresponsive_engines": [["one", "CAPTCHA"]] });
+    let answers_with = |answer: &Value| client::response().json(answer.clone());
+    let breaks = || client::response().status(500);
 
-    // What Google and DuckDuckGo say, how many of them are asked, and how many results that makes...
-    for (google, duckduckgo, asked, results) in [
-        (&finds, &refuses, 1, Some(1)),
-        (&nothing, &refuses, 2, Some(0)),
-        (&refuses, &finds, 2, Some(1)),
-        (&refuses, &refuses, 2, None),
+    // What Google and DuckDuckGo say, how many of them are asked, how many results that makes, and who the
+    // nano hears was missing...
+    for (google, duckduckgo, asked, results, missing) in [
+        (&finds, answers_with(&refuses), 1, Some(1), None),
+        (
+            &nothing,
+            answers_with(&refuses),
+            2,
+            Some(0),
+            Some("DuckDuckGo didn't answer"),
+        ),
+        (&nothing, breaks(), 2, Some(0), Some("DuckDuckGo didn't answer")),
+        (
+            &refuses,
+            answers_with(&nothing),
+            2,
+            Some(0),
+            Some("Google didn't answer"),
+        ),
+        (&refuses, answers_with(&finds), 2, Some(1), None),
+        (&refuses, answers_with(&refuses), 2, None, None),
     ] {
         let http = client::fake()
             .with("127.0.0.1:18088/healthz", "OK")
             .with("127.0.0.1:18088/search*engines=google+cse", google.clone())
-            .with("127.0.0.1:18088/search*engines=duckduckgo", duckduckgo.clone());
+            .with("127.0.0.1:18088/search*engines=duckduckgo", duckduckgo);
         let chat = work(&nano, vec![search("oats")]).await?;
         let answer = answers(&chat).pop().expect("an answer");
 
@@ -211,6 +228,11 @@ async fn the_built_in_search_only_fails_when_no_engine_answers(app: Application)
         assert_eq!(
             answer.to_string().contains("Neither Google nor DuckDuckGo answered"),
             results.is_none(),
+            "{answer}"
+        );
+        assert_eq!(answer["note"].is_string(), missing.is_some(), "{answer}");
+        assert!(
+            missing.is_none_or(|missing| answer["note"].as_str().is_some_and(|note| note.contains(missing))),
             "{answer}"
         );
         http.assert_sent_count(1 + asked);

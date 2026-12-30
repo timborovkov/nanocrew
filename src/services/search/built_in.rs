@@ -28,6 +28,17 @@ const NO_ANSWER: &str = "Neither Google nor DuckDuckGo answered, so this wasn't 
     searches a lot, for minutes or for an hour. Don't search again right away, also not in other words. Go on with pages \
     whose address you know, and tell your owner what you couldn't look up.";
 
+const TOO_MANY: &str = "Google didn't answer, and too many searches are waiting for DuckDuckGo, so this wasn't done. Try \
+    again in a few minutes, or go on with pages whose address you know.";
+
+/// What a nano should know about finding nothing when only one of them looked.
+const WITHOUT_GOOGLE: &str = "Only DuckDuckGo looked, because Google didn't answer. So this doesn't say that there's \
+    nothing.";
+const WITHOUT_DUCKDUCKGO: &str = "Only Google looked, because DuckDuckGo didn't answer. So this doesn't say that there's \
+    nothing.";
+const WITHOUT_A_TURN: &str = "Only Google looked, because too many searches are waiting for DuckDuckGo. So this doesn't \
+    say that there's nothing.";
+
 /// As in `docker/search/settings.yml`.
 const GOOGLE: &str = "google cse";
 const DUCKDUCKGO: &str = "duckduckgo";
@@ -49,8 +60,9 @@ pub fn is_here() -> bool {
 }
 
 /// Ask Google, and DuckDuckGo only when Google finds nothing or doesn't answer. Asked every time,
-/// DuckDuckGo would refuse just when it's needed.
-pub async fn search(query: &str) -> Result<Vec<Found>, String> {
+/// DuckDuckGo would refuse just when it's needed. When nothing is found and only one of them looked,
+/// a note says so.
+pub async fn search(query: &str) -> Result<(Vec<Found>, Option<&'static str>), String> {
     start().await?;
 
     let server = Address::parse(ADDRESS, true).map_err(ToOwned::to_owned)?;
@@ -58,16 +70,37 @@ pub async fn search(query: &str) -> Result<Vec<Found>, String> {
     let google = searxng::search_engine(&server, query, GOOGLE).await?;
 
     if let Some(found) = google.as_ref().filter(|found| !found.is_empty()) {
-        return Ok(found.clone());
+        return Ok((found.clone(), None));
     }
 
     let duckduckgo = match tokio::time::timeout(TURN, wait_for_turn()).await {
-        Ok(()) => searxng::search_engine(&server, query, DUCKDUCKGO).await?,
-        Err(_) => None,
+        Ok(()) => match searxng::search_engine(&server, query, DUCKDUCKGO).await {
+            Ok(Some(found)) => Ok(found),
+            Ok(None) => Err((NO_ANSWER.to_owned(), WITHOUT_DUCKDUCKGO)),
+            Err(reason) => {
+                tracing::warn!(%reason, "couldn't ask DuckDuckGo with the built-in search");
+
+                Err((reason, WITHOUT_DUCKDUCKGO))
+            }
+        },
+        Err(_) => {
+            tracing::warn!("too many searches are waiting for DuckDuckGo, so one went without it");
+
+            Err((TOO_MANY.to_owned(), WITHOUT_A_TURN))
+        }
     };
 
     // That one of them found nothing is an answer too, whatever the other did.
-    duckduckgo.or(google).ok_or_else(|| NO_ANSWER.to_owned())
+    match (google, duckduckgo) {
+        (Some(_), Ok(found)) => Ok((found, None)),
+        (None, Ok(found)) => {
+            let note = found.is_empty().then_some(WITHOUT_GOOGLE);
+
+            Ok((found, note))
+        }
+        (Some(found), Err((_, note))) => Ok((found, Some(note))),
+        (None, Err((reason, _))) => Err(reason),
+    }
 }
 
 async fn wait_for_turn() {
