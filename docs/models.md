@@ -121,6 +121,20 @@ A sign-in is only ever used for its owner's nanos. To end it, remove it in Setti
 
 A paid or hosted service built on Nanocrew needs OpenAI's approval first.
 
+## A Claude plan
+
+Nanos need an API key for Claude. You can't sign in with a Claude plan, because Anthropic [doesn't let other apps offer that](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use).
+
+But Max, Ultra and Team plans include [API credits each month](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers), and your nanos can use those:
+
+1. In Claude's settings, under Billing, press **Link organization** and pick an organization in the Claude Console. You can't change it yourself later.
+2. Make an API key in that same organization.
+3. In Nanocrew, connect Anthropic with that key in Settings, under Models.
+
+What you don't use expires at the end of each billing month. When the credits run out, Claude stops answering until the next ones come, unless you bought more. A [backup model](#when-a-model-doesnt-answer) can step in. Nanocrew doesn't know about the credits, so what they pay for still counts as [spent](costs.md).
+
+Claude Code is different. You [sign in to it](coding.md#sign-in) with your plan, and it uses the plan's own limits, not these credits.
+
 ## Ollama
 
 Ollama on the same machine is at `http://host.docker.internal:11434/v1`, once it [listens on more than localhost](https://docs.ollama.com/faq). If you run Nanocrew [from source](development.md) without Docker Compose, it's at `http://localhost:11434/v1`.

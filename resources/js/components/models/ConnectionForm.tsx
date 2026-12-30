@@ -5,7 +5,7 @@ import { SecretField } from '@/components/connections/SecretFields';
 import Field from '@/components/Field';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { PROVIDERS } from '@/lib/providers';
+import { CLAUDE_CREDITS_GUIDE, PROVIDERS } from '@/lib/providers';
 import type { Connection, Provider } from '@/lib/types';
 
 interface Props {
@@ -92,6 +92,20 @@ export default function ConnectionForm({ provider, connection, onClose }: Props)
                         {keyPage}
                     </a>
                     .
+                </p>
+            )}
+            {provider === 'anthropic' && (
+                <p className="text-body-sm text-muted-foreground">
+                    On a Claude Max, Ultra or Team plan? It includes API credits each month that
+                    your nanos can use.{' '}
+                    <a
+                        href={CLAUDE_CREDITS_GUIDE}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-link hover:underline"
+                    >
+                        How to use them
+                    </a>
                 </p>
             )}
             <div className="flex gap-2">
