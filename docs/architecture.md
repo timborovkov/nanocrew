@@ -291,6 +291,7 @@ The home folder of its commands is a volume too, `{name}-home`, so tools stay in
 
 - The token for GitHub goes with each command instead of into the home folder, so turning it off, or changing who may use it, counts from the next command on, and it isn't there for someone else's run. A program that stays in the background keeps it, because it has the same user.
 - Tailscale runs beside a nano's commands as a user of its own, with its state in `{name}-tailscale`. So a nano can use the connection, but can't read its key, turn off its shields or stay in after someone disconnected it. It needs no rights of its own, because it only offers a proxy, which `ssh` finds through `tailnet.conf`. A key without a tag is refused, because that would make the nano's computer as trusted as its owner's own laptop.
+- Within a run, commands over SSH to the same machine share one connection (`shared-ssh.conf`), because signing in takes several round trips each time. Each run has its own, or stopping one would cut off another. `ssh` writes over its environment there, so `KILL_RUN` finds it by the run in its socket's name. It closes after two minutes without use. A tunnel without a command never shares, because it would close with the connection.
 - Without a umask of our own, everyone in a container could change each other's files.
 - Switching places keeps all computers from starting. One that started meanwhile could stay on in an account nobody has a key for any more.
 - After a reset, files from an old computer don't come back. Otherwise anyone could undo it.
