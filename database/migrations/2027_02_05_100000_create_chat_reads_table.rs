@@ -19,6 +19,13 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         })
         .await?;
 
+    tx.schema()
+        .alter("runs", |table| {
+            table.timestamp("news_at").nullable();
+            table.index(["user_id", "news_at"]);
+        })
+        .await?;
+
     // Or every chat there is would be unread after the update...
     let now = Timestamp::from(laravel::now());
 

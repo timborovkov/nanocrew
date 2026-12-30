@@ -1,7 +1,7 @@
 use std::future::pending;
 use std::time::Duration;
 
-use laravel::http::sse::{Event, EventStream};
+use laravel::http::sse::{Event, EventStream, Sender};
 use laravel::prelude::*;
 use laravel::session::Session;
 use tokio::select;
@@ -50,7 +50,8 @@ async fn watch_chat(user: User, session: &Session, chat: ChatId, space_id: u64) 
     watch(user, session, chat.into(), Some(Reading { chat, space_id, news })).await
 }
 
-/// A chat in front of someone, who reads what comes in there.
+/// A chat in front of someone, whose page is told when there may be something new. Only its answer marks the chat as
+/// read (`chat_reads`), because a connection that broke off can look open here for minutes.
 struct Reading {
     chat: ChatId,
     space_id: u64,
@@ -58,8 +59,8 @@ struct Reading {
 }
 
 impl Reading {
-    async fn go_on(mut self, user: &User) -> laravel::Result<()> {
-        chat_reads::read(self.chat, self.space_id, user).await?;
+    async fn go_on(mut self, user: &User, sender: &Sender) -> laravel::Result<()> {
+        self.tell(user, sender).await?;
 
         while let Some(event) = self.news.next().await? {
             let is_about_it = match (self.chat, event) {
@@ -71,16 +72,26 @@ impl Reading {
             };
 
             if is_about_it {
-                chat_reads::read(self.chat, self.space_id, user).await?;
+                self.tell(user, sender).await?;
             }
         }
 
         Ok(())
     }
+
+    async fn tell(&self, user: &User, sender: &Sender) -> laravel::Result<()> {
+        // A group hears of every nano, so it only answers if something is there...
+        if let ChatId::Group(id) = self.chat
+            && !chat_reads::unread_groups(self.space_id, user).await?.contains(&id)
+        {
+            return Ok(());
+        }
+
+        sender.send(Event::new("news", Json(()))).await
+    }
 }
 
-/// Held open while a page is in front of someone, so nothing notifies them about it, and what's in a chat counts
-/// as read.
+/// Held open while a page is in front of someone, so nothing notifies them about it.
 async fn watch(user: User, session: &Session, page: Looking, reading: Option<Reading>) -> laravel::Result<EventStream> {
     let watching = laravel::resolve::<Watchers>().await?.watch(&user, page);
     let device_id = devices::current(session);
@@ -92,7 +103,7 @@ async fn watch(user: User, session: &Session, page: Looking, reading: Option<Rea
 
         let looks = async {
             match reading {
-                Some(reading) => reading.go_on(&user).await,
+                Some(reading) => reading.go_on(&user, &sender).await,
                 None => pending().await,
             }
         };
