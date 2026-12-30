@@ -36,6 +36,7 @@ Fixed:
 Security:
 
 - **Pictures in Teams come as links.** Teams could load a picture in an answer by itself, and its address can hold words from the chat. So a nano that a page or a file had tricked could have sent some out. Now nothing loads until you open the link.
+- A rule that blocks the desktop, or always asks about it, also counts for the commands of subagents that open windows there.
 
 ## 0.3.3
 
