@@ -176,10 +176,11 @@ impl Session {
         self.token.as_deref()
     }
 
-    /// Close it again if this tool says the key is wrong. Whatever else goes wrong says nothing about that.
+    /// Close it again if this tool says the key is wrong, or isn't for this service. Whatever else goes wrong
+    /// says nothing about that.
     pub async fn with_key_checked(self, tool: &str) -> Result<Self, Failure> {
         match tokio::time::timeout(CONNECT_TIMEOUT, self.call(tool, JsonObject::new())).await {
-            Ok(Err(Failure::NeedsSignIn)) => Err(Failure::NeedsSignIn),
+            Ok(Err(failure)) if failure.says_about_sign_in() => Err(failure),
             Ok(Ok(returned)) if turns_key_down(&returned.text) => Err(Failure::NeedsSignIn),
             _ => Ok(self),
         }
@@ -371,8 +372,15 @@ fn turns_key_down(text: &str) -> bool {
     })
 }
 
+/// What Google says of a wrong key, with a status that would otherwise blame the request.
+const GOOGLE_TURNS_DOWN: &str = "API key not valid.";
+
 /// A status without a challenge comes back as text that starts with it, such as `HTTP 401`.
 fn read_unexpected(text: &str) -> Failure {
+    if text.starts_with("HTTP 400") && text.contains(GOOGLE_TURNS_DOWN) {
+        return Failure::NeedsSignIn;
+    }
+
     let status = text
         .split(|c: char| !c.is_ascii_digit())
         .find(|part| part.len() == 3)

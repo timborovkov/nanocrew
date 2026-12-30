@@ -178,22 +178,30 @@ async fn someone_connects_a_server(app: Application) -> laravel::Result<()> {
 #[laravel::test]
 async fn a_server_that_lets_everyone_in_is_asked_about_the_key(_app: Application) -> laravel::Result<()> {
     let wrong = r#"{ "error": "not signed in, or this token is invalid or expired", "detail": "invalid token" }"#;
+    let google = "API key not valid. Please pass a valid API key.";
     let answers = [
-        (Call::Says(wrong.to_owned()), false),
-        (Call::Says(r#"{ "balance_usd": 4.2, "error": null }"#.to_owned()), true),
-        (Call::Says(r#"{ "error": "try again later" }"#.to_owned()), true),
+        (Call::Says(wrong.to_owned()), Some(Failure::NeedsSignIn)),
+        (Call::Refuses(400, google.to_owned()), Some(Failure::NeedsSignIn)),
+        // It's right, but nobody turned the service on for it...
+        (
+            Call::Refuses(403, "Permission denied on the service.".to_owned()),
+            Some(Failure::NeedsMore(None)),
+        ),
+        (Call::Refuses(400, "Add at least one query.".to_owned()), None),
+        (Call::Says(r#"{ "balance_usd": 4.2, "error": null }"#.to_owned()), None),
+        (Call::Says(r#"{ "error": "try again later" }"#.to_owned()), None),
         // It may be down for a moment, which says nothing about the key...
-        (Call::Status(503), true),
+        (Call::Status(503), None),
     ];
 
-    for (answer, works) in answers {
+    for (answer, problem) in answers {
         let server = FakeServer::start().await;
         server.change().call = answer;
         let address = Address::parse_exact(&server.address(), true).expect("an address");
         let session = Session::open(&address, &Credential::Bearer(TOKEN.to_owned())).await;
         let checked = session.expect("a session").with_key_checked("balance").await;
 
-        assert_eq!(checked.err(), (!works).then_some(Failure::NeedsSignIn));
+        assert_eq!(checked.err(), problem);
         assert_eq!(server.calls("tools/call")[0]["params"]["name"], "balance");
     }
 

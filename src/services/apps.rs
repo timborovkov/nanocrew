@@ -94,7 +94,11 @@ enum KeyForm {
     After(&'static str),
     /// Someone's email, a colon and the key, in Base64.
     Basic,
+    /// In a header of its own.
+    In(&'static str),
 }
+
+const AUTHORIZATION: &str = "authorization";
 
 /// Stands before an app's ID where other APIs have the address of their description.
 const OWN: &str = "nanocrew:";
@@ -213,20 +217,23 @@ impl App {
         Self { also, ..self }
     }
 
-    /// The whole value of the `Authorization` header for a key, if it isn't a plain token.
-    pub fn authorization(&self, key: &str) -> Option<String> {
+    /// The header that carries a key and the whole of its value, if it isn't a plain token.
+    pub fn header(&self, key: &str) -> Option<(&'static str, String)> {
         let (word, value) = match self.key_form {
             KeyForm::Bearer => return None,
+            KeyForm::In(name) => return Some((name, key.to_owned())),
             KeyForm::After(word) => (word, key.to_owned()),
             KeyForm::Basic => ("Basic", BASE64_STANDARD.encode(key)),
         };
 
         // No key has a space in it, so then it's all of a header, maybe for another kind of key...
-        Some(if key.contains(' ') {
+        let value = if key.contains(' ') {
             key.to_owned()
         } else {
             format!("{word} {value}")
-        })
+        };
+
+        Some((AUTHORIZATION, value))
     }
 
     fn key_address(&self) -> Option<&'static str> {
@@ -667,6 +674,47 @@ pub static APPS: &[App] = &[
     .open()
     .also(&["azure", "docs"]),
     App::new(
+        "google-maps",
+        "Google Maps",
+        Category::Knowledge,
+        "Places, ratings and routes. Free up to a monthly limit.",
+        "https://mapstools.googleapis.com/mcp",
+    )
+    .with_token_from("https://console.cloud.google.com/google/maps-apis/credentials")
+    .key_as(KeyForm::In("x-goog-api-key"))
+    // Asked for nothing, it only says whether the key is right...
+    .checks_key_with("resolve_names")
+    .costs_except(&["resolve_names", "resolve_maps_urls"])
+    .also(&["maps", "places", "directions", "routes", "weather"]),
+    App::new(
+        "mapbox",
+        "Mapbox",
+        Category::Knowledge,
+        "Places and routes. Free up to a monthly limit.",
+        "https://mcp.mapbox.com/mcp",
+    )
+    // The ones it works out by itself, without asking its paid services...
+    .costs_except(&[
+        "area_tool",
+        "bbox_tool",
+        "bearing_tool",
+        "buffer_tool",
+        "centroid_tool",
+        "convex_tool",
+        "destination_tool",
+        "difference_tool",
+        "distance_tool",
+        "intersect_tool",
+        "length_tool",
+        "midpoint_tool",
+        "nearest_point_on_line_tool",
+        "nearest_point_tool",
+        "points_within_polygon_tool",
+        "simplify_tool",
+        "union_tool",
+    ])
+    .also(&["maps", "places", "directions", "routes"]),
+    App::new(
         "treg",
         "Treg",
         Category::Routers,
@@ -865,6 +913,20 @@ mod tests {
     }
 
     #[test]
+    fn looking_something_up_on_a_map_costs_money() {
+        for (app, tool) in [
+            ("google maps", "search_places"),
+            ("google maps", "lookup_weather"),
+            ("mapbox", "search_and_geocode_tool"),
+            ("mapbox", "directions_tool"),
+        ] {
+            assert!(is_costly(named(app)[0].address, tool), "{app} {tool}");
+        }
+
+        assert!(!is_costly(named("mapbox")[0].address, "distance_tool"));
+    }
+
+    #[test]
     fn someone_is_asked_for_no_more_than_the_tools_need() {
         let calendar = named("google calendar")[0];
         let scope = scope_at(calendar.address).unwrap_or_default();
@@ -876,7 +938,13 @@ mod tests {
 
     #[test]
     fn a_key_is_sent_the_way_its_service_wants_it() {
-        let sent = |app: &str, key| named(app)[0].authorization(key);
+        let header = |app: &str, key| named(app)[0].header(key);
+        let sent = |app: &str, key| {
+            header(app, key).map(|(name, value)| {
+                assert_eq!(name, "authorization");
+                value
+            })
+        };
 
         assert_eq!(sent("linear", "key"), None);
         assert_eq!(sent("sentry", "key").as_deref(), Some("Sentry-Bearer key"));
@@ -889,6 +957,7 @@ mod tests {
             Some("Basic YWRhQGV4YW1wbGUuY29tOmtleQ==")
         );
         assert_eq!(sent("atlassian", "Bearer key").as_deref(), Some("Bearer key"));
+        assert_eq!(header("google maps", "key"), Some(("x-goog-api-key", "key".to_owned())));
     }
 
     #[test]
