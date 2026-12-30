@@ -25,7 +25,7 @@ Ten minutes after a chat went quiet, its nano looks at what's new there and repo
 
 ## Look something up
 
-Ask your nano, such as "What did we decide about the shop's payments?" Once it may search there without asking you, it also looks by itself before it goes on with something that began elsewhere.
+Ask your nano, such as "What did we decide about the shop's payments?" Once it may search there without asking you, it also looks by itself before it goes on with something that began elsewhere. Its own memory and chat with you come first.
 
 It can also put a question to The Timeline's own agent, which uses your plan there. So nanos only do that when you want it. Signing in doesn't include it: under **Looking things up**, press **Sign in to allow questions**. Only an owner or admin of the team can allow it. **Sign in again** goes without it, so press the other button if you want to keep it. If you connected with a key, make one at The Timeline with **Allow Timeline agent** on, and enter it under **Replace token**.
 

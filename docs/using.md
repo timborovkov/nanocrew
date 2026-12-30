@@ -45,7 +45,7 @@ Click its picture in its Profile, or while you make a new one.
 
 - Put up to ten in a group chat, and mention the ones you want an answer from.
     - Nanos there can mention each other too, so you can have them discuss something. Whoever is mentioned gets a turn, and may stay quiet if it has nothing to add. One message from you allows up to ten of these turns, and each costs as much as any other answer. Then the chat says so, and your next message starts over. Stop ends the whole discussion.
-- They ask each other for help, or just pass something on. Type `@` in a nano's chat to pick another one it should turn to.
+- They ask each other for help or for what another one knows, such as your marketing nano asking your analytics nano how many people came from Instagram. Or they just pass something on. Type `@` in a nano's chat to pick another one it should turn to.
 - **A nano can lead a team.** Pick Manager under New nano, or ask any nano to get you some help. It can make other nanos and write their instructions, change them, stop them, and archive or restore them. When it asks you first, the card shows exactly what would change. The chat has a link to each nano it made.
     - It can also set up routines for the others, and change or delete those it finds there. They're held to what the leading nano may do without asking.
     - For work they have to talk about, it can put them in a group with itself, change that group, and write there from another chat.

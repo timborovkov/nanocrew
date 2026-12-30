@@ -38,6 +38,6 @@ paths:
 - `work_history::for_nano` is the one place that says whether a nano reports for someone. Which nanos may use the connection decides that too, and `for_run` leaves out work that a nano without it asked for.
 - A nano reports only through `report_work`, which goes to that one place without asking (`Reach::Reports`), so it takes nothing else. Never let it hear what the service said, not even an error, or every chat would have outside content in sight. Reading there goes through the service's own tools, like any connected ones, except that a nano never has to look those up (`WorkHistory::is_at_hand`).
 - Signing in to it again only asks for `HistoryService::ask_scope` when its owner pressed the button for that (`work_history::scope_to_sign_in`). Members of a team can't grant it, so asking for it because a nano tried would lock them out.
-- A nano is only told to look there by itself while that needs no yes from its owner, or routines would wait for one.
+- A nano is only told to look there by itself while that needs no yes from its owner, or routines would wait for one. Its own memory and chat come first, and without a connected work history it hears nothing about one.
 - What looks like a key is taken out before a report leaves (`work_history::report`).
 - `actions::quiet_chats` starts what a nano does by itself once a chat is quiet (`Trigger::LOOKS_BACK`): first the report, then the learning. Ask `Trigger::looks_back` for what holds for both. A report's run only has `report_work` and what reads the chat.

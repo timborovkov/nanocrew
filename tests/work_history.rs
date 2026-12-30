@@ -489,6 +489,45 @@ async fn guide(nano: &Nano, user: &User) -> laravel::Result<String> {
         .expect("a guide"))
 }
 
+#[laravel::test(app = at_home)]
+async fn nothing_is_said_about_it_while_it_is_not_connected(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
+    let gate = Gate::new(&user);
+    gate.refresh(&nano).await?;
+    let none = Connections::of(&nano, &gate, &Default::default()).await?;
+    assert!(none.tools().is_empty());
+    assert_eq!(none.guide(true, &none.catalog(&[], &[])), None);
+
+    // So many that it only gets their names...
+    let notes = McpServer::factory()
+        .for_(McpServer::user, &user)
+        .state(|server, _| server.checked_at(Some(laravel::now().timestamp())))
+        .create()
+        .await?;
+    for n in 0..20 {
+        McpTool::factory()
+            .for_(McpTool::mcp_server, &notes)
+            .state(move |tool, _| tool.name(format!("t{n}")))
+            .create()
+            .await?;
+    }
+    let before = guide(&nano, &user).await?;
+    for said in ["work history", "Timeline", "you already have"] {
+        assert!(!before.contains(said), "{said}: {before}");
+    }
+
+    let server = timeline().await;
+    connect(&app, &user, &server).await.assert_redirect();
+    let connected = guide(&nano, &user).await?;
+    assert!(connected.contains("Your own memory and chat come first"), "{connected}");
+
+    app.delete(PAGE).acting_as(&user).await.assert_redirect();
+    assert_eq!(guide(&nano, &user).await?, before);
+
+    Ok(())
+}
+
 /// Nobody may be there to say yes, such as when a routine works.
 #[laravel::test(app = at_home)]
 async fn a_nano_only_looks_there_unasked_when_it_may(app: Application) -> laravel::Result<()> {

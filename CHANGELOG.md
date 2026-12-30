@@ -19,6 +19,7 @@ Changed:
 - **Long chats are summed up by the size of the model.** With one that reads around 400,000 tokens, that's now at 160,000 instead of 290,000, which costs less. With smaller ones it stays as it was. More of your own messages stay word for word.
 - **Your first provider also brings a model for pictures**, if it has one, so nanos can make them without more setup. Each costs a few cents, and your nano asks first on Ask. Pick None in Settings, under Models, if you don't want that. If you connected a provider before this update, nothing changes for you.
 - Nanos can read parts of text files over 1 MB, such as logs and data, and pick how many lines.
+- **Nanos ask the nano that would know.** Before one says that it doesn't know something, it asks a nano that's more likely to, such as the one that looks after your analytics.
 
 Fixed:
 
