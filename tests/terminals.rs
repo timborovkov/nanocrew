@@ -5,9 +5,10 @@ use std::time::Duration;
 
 use app::actions::members;
 use app::http::handlers::screens::{Viewer, close};
-use app::http::handlers::terminals::attend;
+use app::http::handlers::terminals::{Page, attend};
 use app::models::{Nano, Place, SpaceMember, User};
 use app::services::feed::Feed;
+use app::services::open_terminals::{Back, Had, OpenTerminals, Whose};
 use app::services::runner::Runner;
 use app::services::sandbox::{Sandbox, Size};
 use app::testing::{join, space_of};
@@ -29,22 +30,68 @@ const SOON: Duration = Duration::from_secs(10);
 type Ended = Result<u16, String>;
 
 async fn open(person: &User, nano: &Nano) -> laravel::Result<(TcpStream, JoinHandle<Ended>)> {
+    open_as(person, nano, None).await
+}
+
+/// The same with an ID, so that its page can come back.
+async fn open_as(
+    person: &User,
+    nano: &Nano,
+    id: Option<&'static str>,
+) -> laravel::Result<(TcpStream, JoinHandle<Ended>)> {
     let sandbox = laravel::resolve::<Sandbox>().await?;
     let feed = laravel::resolve::<Feed>().await?;
+    let all = laravel::resolve::<OpenTerminals>().await?;
+    let kept = id.and_then(|id| all.keep(id, whose(person, nano)));
     let (person, nano) = (person.clone(), nano.clone());
-    let (mut socket, page) = connection(true).await;
+    let (socket, page) = connection(true).await;
     let shown = task::spawn(async move {
         let viewer = Viewer {
             user: &person,
             device_id: None,
         };
 
-        attend(&mut socket, viewer, &nano, &sandbox, &feed, Size::new(100, 30))
-            .await
-            .map_err(|error| error.to_string())
+        attend(
+            &mut Page::new(socket, kept),
+            viewer,
+            &nano,
+            &sandbox,
+            &feed,
+            Size::new(100, 30),
+        )
+        .await
+        .map_err(|error| error.to_string())
     });
 
     Ok((page, shown))
+}
+
+fn whose(person: &User, nano: &Nano) -> Whose {
+    Whose {
+        user_id: person.id,
+        device_id: 1,
+        sandbox: nano.sandbox.clone(),
+    }
+}
+
+/// Come back to a terminal, with this much of what it said. Nothing, if that's not possible.
+async fn come_back(id: &str, whose: &Whose, got: u64, drawn: u64) -> laravel::Result<Option<TcpStream>> {
+    let (socket, page) = connection(true).await;
+    let had = Had { got, drawn };
+    let all = laravel::resolve::<OpenTerminals>().await?;
+    let is_back = all
+        .come_back(
+            id,
+            whose,
+            Back {
+                socket: Box::new(socket),
+                had,
+            },
+        )
+        .await
+        .is_ok();
+
+    Ok(is_back.then_some(page))
 }
 
 async fn end(shown: JoinHandle<Ended>) -> Ended {
@@ -274,6 +321,267 @@ async fn a_terminal_ends_when_nanos_get_their_computers_elsewhere(app: Applicati
     sandbox.choose(Place::Railway);
 
     assert_eq!(end(shown).await, Ok(1000));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_page_that_lost_its_connection_comes_back_to_all_it_missed(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = hired().await?;
+    let whose = whose(&user, &nano);
+    let (mut page, shown) = open_as(&user, &nano, Some("mine")).await?;
+    assert_eq!(says(&mut page).await, b"$ ");
+
+    // It has drawn the first, got the second, and never sees the third...
+    page.write_all(&framed(TEXT, br#"{"read":2}"#)).await?;
+    page.write_all(&framed(BINARY, b"ls\r")).await?;
+    assert_eq!(says(&mut page).await, b"ls\r");
+    page.write_all(&framed(BINARY, b"pwd\r")).await?;
+    assert_eq!(says(&mut page).await, b"pwd\r");
+    drop(page);
+
+    let mut page = come_back("mine", &whose, 5, 2).await?.expect("its terminal");
+    assert_eq!(says(&mut page).await, b"pwd\r");
+    page.write_all(&framed(BINARY, b"id\r")).await?;
+    assert_eq!(says(&mut page).await, b"id\r");
+
+    // The server may not know yet that the connection is gone, and one that a page gives up on ends nothing...
+    let mut again = come_back("mine", &whose, 12, 12).await?.expect("its terminal");
+    again.write_all(&framed(TEXT, br#""asks""#)).await?;
+    let mut answer = [0; 6];
+    timeout(SOON, again.read_exact(&mut answer)).await??;
+    assert_eq!(&answer[2..], b"here");
+    again.write_all(&framed(CLOSE, &4010_u16.to_be_bytes())).await?;
+    let mut last = come_back("mine", &whose, 12, 12).await?.expect("its terminal");
+    last.write_all(&framed(BINARY, b"w\r")).await?;
+    assert_eq!(says(&mut last).await, b"w\r");
+    assert_eq!(sandbox.terminals(), ["shell 100x30"]);
+
+    // Closing it ends it, and then there's nothing to come back to...
+    last.write_all(&framed(CLOSE, &1001_u16.to_be_bytes())).await?;
+    assert_eq!(end(shown).await, Ok(1000));
+    assert!(come_back("mine", &whose, 0, 0).await?.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_the_same_login_comes_back_to_a_terminal_and_only_on_its_computer(
+    app: Application,
+) -> laravel::Result<()> {
+    app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = hired().await?;
+    let (mut page, _shown) = open_as(&user, &nano, Some("mine")).await?;
+    says(&mut page).await;
+    let mine = whose(&user, &nano);
+
+    for other in [
+        Whose {
+            user_id: user.id + 1,
+            ..mine.clone()
+        },
+        Whose {
+            device_id: 2,
+            ..mine.clone()
+        },
+        Whose {
+            sandbox: "another".to_owned(),
+            ..mine.clone()
+        },
+    ] {
+        assert!(come_back("mine", &other, 0, 0).await?.is_none(), "{other:?}");
+    }
+
+    let all = laravel::resolve::<OpenTerminals>().await?;
+    assert!(all.keep("mine", mine.clone()).is_none());
+    assert!(come_back("yours", &mine, 0, 0).await?.is_none());
+    assert!(come_back("mine", &mine, 2, 2).await?.is_some());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_terminal_that_waits_for_its_page_ends_as_any_other_does(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (ann, nano) = hired().await?;
+    let ben = User::factory().create().await?;
+    join(&ben, space_of(&ann)).await?;
+    let left = async |person: &User, id| {
+        let (mut page, shown) = open_as(person, &nano, Some(id)).await?;
+        says(&mut page).await;
+        page.write_all(&framed(TEXT, br#"{"read":2}"#)).await?;
+        page.write_all(&framed(BINARY, b"x")).await?;
+        says(&mut page).await;
+        drop(page);
+        task::sleep(Duration::from_millis(100)).await;
+        assert!(!shown.is_finished());
+
+        Ok::<_, laravel::Error>(shown)
+    };
+
+    // Someone who isn't a member any more...
+    let shown = left(&ben, "left").await?;
+    let membership = SpaceMember::query()
+        .filter(SpaceMember::space_id.eq(nano.space_id))
+        .filter(SpaceMember::user_id.eq(ben.id))
+        .first_or_fail()
+        .await?;
+    assert!(members::remove(&membership, &ann).await?);
+    assert!(end(shown).await.is_err());
+
+    let shown = left(&ann, "over").await?;
+    sandbox.end_terminals(true);
+    assert_eq!(end(shown).await, Ok(1000));
+
+    let shown = left(&ann, "moved").await?;
+    sandbox.choose(Place::Railway);
+    assert_eq!(end(shown).await, Ok(1000));
+
+    // One that nobody ever saw doesn't wait...
+    let (page, shown) = open_as(&ann, &nano, Some("unseen")).await?;
+    drop(page);
+    assert_eq!(end(shown).await, Ok(1000));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_terminal_does_not_wait_for_ever(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = hired().await?;
+    let (mut page, shown) = open_as(&user, &nano, Some("mine")).await?;
+    says(&mut page).await;
+    page.write_all(&framed(TEXT, br#"{"read":2}"#)).await?;
+    page.write_all(&framed(BINARY, b"x")).await?;
+    says(&mut page).await;
+    drop(page);
+    task::sleep(Duration::from_millis(100)).await;
+
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_mins(9)).await;
+    assert!(!shown.is_finished());
+    tokio::time::advance(Duration::from_mins(2)).await;
+    tokio::time::resume();
+    assert_eq!(end(shown).await, Ok(1000));
+
+    Ok(())
+}
+
+/// What the server sends next, with its kind. This also takes what's too long for `says`.
+async fn next_frame(page: &mut TcpStream) -> (u8, Vec<u8>) {
+    let next = async {
+        loop {
+            let kind = page.read_u8().await.expect("more to come");
+            let length = match page.read_u8().await.expect("a length") {
+                126 => page.read_u16().await.expect("a length").into(),
+                127 => usize::try_from(page.read_u64().await.expect("a length")).expect("room"),
+                length => length.into(),
+            };
+            let mut said = vec![0; length];
+            page.read_exact(&mut said).await.expect("the rest");
+
+            if matches!(kind, 0x82 | 0x88) {
+                return (kind & 0xf, said);
+            }
+        }
+    };
+
+    timeout(SOON, next).await.expect("something new")
+}
+
+#[laravel::test]
+async fn what_a_page_missed_comes_in_small_pieces(app: Application) -> laravel::Result<()> {
+    const PART: usize = 60_000;
+
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = hired().await?;
+    let (mut page, _shown) = open_as(&user, &nano, Some("mine")).await?;
+    says(&mut page).await;
+    page.write_all(&framed(TEXT, br#"{"read":2}"#)).await?;
+
+    for _ in 0..3 {
+        page.write_all(&framed(BINARY, &vec![b'x'; PART])).await?;
+    }
+
+    while sandbox.typed_in_terminals().len() < 3 * PART {
+        task::sleep(Duration::from_millis(10)).await;
+    }
+
+    drop(page);
+
+    // On a slow connection, a page only knows by whole ones that something still comes...
+    let mut page = come_back("mine", &whose(&user, &nano), 2, 2)
+        .await?
+        .expect("its terminal");
+    let mut got = 0;
+
+    while got < 3 * PART {
+        let (_, piece) = next_frame(&mut page).await;
+        assert!(piece.len() <= 16 * 1024, "{}", piece.len());
+        got += piece.len();
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_page_hears_how_its_terminal_ended_while_it_was_away(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = hired().await?;
+    let whose = whose(&user, &nano);
+    let open = async || {
+        let feed = laravel::resolve::<Feed>().await?;
+        let all = laravel::resolve::<OpenTerminals>().await?;
+        let (socket, mut page) = connection(true).await;
+        let mut terminal = Page::new(socket, all.keep("mine", whose.clone()));
+        let (user, nano, sandbox) = (user.clone(), nano.clone(), sandbox.clone());
+        let shown = task::spawn(async move {
+            let viewer = Viewer {
+                user: &user,
+                device_id: None,
+            };
+            let attended = attend(&mut terminal, viewer, &nano, &sandbox, &feed, Size::new(100, 30)).await;
+            terminal.close(attended, &user).await;
+        });
+        says(&mut page).await;
+        page.write_all(&framed(TEXT, br#"{"read":2}"#)).await?;
+        page.write_all(&framed(BINARY, b"done")).await?;
+        assert_eq!(says(&mut page).await, b"done");
+
+        Ok::<_, laravel::Error>((page, shown))
+    };
+    let ended = (CLOSE, 1000_u16.to_be_bytes().to_vec());
+
+    // The first is gone, and nobody can tell yet that nothing reaches the second...
+    for is_noticed in [true, false] {
+        let (page, shown) = open().await?;
+        let silent = (!is_noticed).then_some(page);
+        task::sleep(Duration::from_millis(100)).await;
+        sandbox.end_terminals(true);
+        task::sleep(Duration::from_millis(100)).await;
+
+        let mut page = come_back("mine", &whose, 2, 2).await?.expect("its terminal");
+        assert_eq!(next_frame(&mut page).await, (BINARY, b"done".to_vec()));
+        assert_eq!(next_frame(&mut page).await, ended);
+        page.write_all(&framed(CLOSE, &1000_u16.to_be_bytes())).await?;
+        timeout(SOON, shown).await?.expect("no panic");
+        assert!(come_back("mine", &whose, 6, 6).await?.is_none());
+        drop(silent);
+    }
+
+    // One that heard it, or that was closed, isn't waited for...
+    for is_closed in [true, false] {
+        let (mut page, shown) = open().await?;
+
+        if !is_closed {
+            sandbox.end_terminals(true);
+            assert_eq!(next_frame(&mut page).await, ended);
+        }
+
+        page.write_all(&framed(CLOSE, &1000_u16.to_be_bytes())).await?;
+        timeout(SOON, shown).await?.expect("no panic");
+    }
 
     Ok(())
 }

@@ -13,6 +13,7 @@ interface Props extends TerminalOptions {
 export default function Terminal({
     path,
     onOpen,
+    onAway,
     onEnd,
     onAddress,
     onLeave,
@@ -22,6 +23,7 @@ export default function Terminal({
 }: Props) {
     const target = useRef<HTMLDivElement>(null);
     const opened = useEffectEvent(onOpen);
+    const away = useEffectEvent(onAway);
     const ended = useEffectEvent(onEnd);
     const picked = useEffectEvent(onAddress);
     const leaving = useEffectEvent(onLeave);
@@ -35,6 +37,7 @@ export default function Terminal({
         return openTerminal(target.current, {
             path,
             onOpen: (terminal) => opened(terminal),
+            onAway: (isAway) => away(isAway),
             onEnd: (reason) => ended(reason),
             onAddress: (address) => picked(address),
             onLeave: () => leaving(),
