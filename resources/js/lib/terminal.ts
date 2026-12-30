@@ -43,8 +43,6 @@ export interface OpenTerminal {
 }
 
 const SCROLLBACK = 5000;
-/** Far below what the server takes at once, so a large paste holds up nothing else. */
-const PIECE_BYTES = 64 * 1024;
 
 export function terminalAddress(
     path: string,
@@ -85,13 +83,6 @@ export function endingOf(
                 ? 'The connection was lost, and what was started here has ended.'
                 : 'The terminal couldn’t connect. Try again in a moment.';
     }
-}
-
-/** What someone typed or pasted, in pieces that the server takes. */
-export function piecesOf(typed: Uint8Array, size = PIECE_BYTES): Uint8Array<ArrayBuffer>[] {
-    return Array.from({ length: Math.ceil(typed.length / size) }, (_, index) =>
-        typed.slice(index * size, (index + 1) * size),
-    );
 }
 
 /** What was pasted, without what a terminal would take for a key someone pressed. */
@@ -284,7 +275,6 @@ function start(
         hints: connectionHints,
     });
 
-    const type = (typed: Uint8Array) => piecesOf(typed).forEach((piece) => line.type(piece));
     const resize = () => line.tell({ resize: [terminal.cols, terminal.rows] });
     const letGoOfControl = () => {
         holdsControl = false;
@@ -299,10 +289,10 @@ function start(
             letGoOfControl();
         }
 
-        type(new TextEncoder().encode(changed ?? typed));
+        line.type(new TextEncoder().encode(changed ?? typed));
     });
     // Where the mouse is, for old programs, which isn't text...
-    terminal.onBinary((typed) => type(Uint8Array.from(typed, (byte) => byte.charCodeAt(0))));
+    terminal.onBinary((typed) => line.type(Uint8Array.from(typed, (byte) => byte.charCodeAt(0))));
     terminal.registerLinkProvider({
         provideLinks: (line, give) => give(linksIn(terminal, line, options.onAddress)),
     });

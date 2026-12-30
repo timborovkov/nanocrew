@@ -22,21 +22,24 @@ const ARROWS: { key: Key; label: string; icon: ReactNode }[] = [
 
 interface Props {
     terminal: OpenTerminal;
-    /** Nothing can be typed now, but still copied. */
-    locked: boolean;
+    /** The connection is lost, so nothing can be typed until it's back, but still copied. */
+    away: boolean;
+    /** The same, for good. */
+    ended: boolean;
     /** Whether the next key is pressed together with Ctrl. */
     control: boolean;
     onControl: (held: boolean) => void;
 }
 
 /** The keys that a phone's keyboard doesn't have, and what only a menu there does with text. */
-export default function TerminalKeys({ terminal, locked, control, onControl }: Props) {
+export default function TerminalKeys({ terminal, away, ended, control, onControl }: Props) {
     const [pasting, setPasting] = useState(false);
 
     return (
         <div className="border-t">
-            {pasting && !locked && (
+            {pasting && !ended && (
                 <PasteForm
+                    away={away}
                     onPaste={(text) => {
                         terminal.paste(text);
                         setPasting(false);
@@ -50,7 +53,7 @@ export default function TerminalKeys({ terminal, locked, control, onControl }: P
                 // The phone's keyboard stays as it is...
                 onMouseDown={(event) => event.preventDefault()}
             >
-                {!locked && (
+                {!away && !ended && (
                     <>
                         <Button variant="ghost" onClick={() => terminal.press('Escape')}>
                             Esc
@@ -93,8 +96,9 @@ export default function TerminalKeys({ terminal, locked, control, onControl }: P
     );
 }
 
-/** A page may not read the clipboard by itself on a plain http address, so people paste in a field. */
-function PasteForm({ onPaste }: { onPaste: (text: string) => void }) {
+/** A page may not read the clipboard by itself on a plain http address, so people paste in a field. What's in
+ *  it stays there while the connection is lost. */
+export function PasteForm({ away, onPaste }: { away: boolean; onPaste: (text: string) => void }) {
     const field = useRef<HTMLTextAreaElement>(null);
 
     function send(event: SubmitEvent) {
@@ -116,7 +120,7 @@ function PasteForm({ onPaste }: { onPaste: (text: string) => void }) {
                 autoComplete="off"
                 spellCheck={false}
             />
-            <Button type="submit" variant="secondary">
+            <Button type="submit" variant="secondary" disabled={away}>
                 Paste
             </Button>
         </form>

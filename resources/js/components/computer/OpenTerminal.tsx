@@ -153,7 +153,8 @@ function TerminalSession({ path, title, about, starting, onClose }: SessionProps
             {touch && terminal && (
                 <TerminalKeys
                     terminal={terminal}
-                    locked={away || ending !== null}
+                    away={away}
+                    ended={ending !== null}
                     control={control}
                     onControl={(held) => {
                         terminal.holdControl(held);

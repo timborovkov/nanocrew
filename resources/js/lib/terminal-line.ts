@@ -22,7 +22,7 @@ export interface LineOptions {
 /** A page's connection to its terminal, which can be lost and made again. */
 export interface Line {
     /** What's typed while the connection is lost goes nowhere, because nobody sees what it would do. */
-    type: (typed: Uint8Array<ArrayBuffer>) => void;
+    type: (typed: Uint8Array) => void;
     tell: (what: Told) => void;
     /** Close it, which ends the terminal. */
     close: () => void;
@@ -39,7 +39,16 @@ const ASK_EVERY = 20_000;
 const ANSWERS_WITHIN = 10_000;
 /** As long as the server waits. */
 const GIVE_UP_AFTER = 10 * 60_000;
+/** So small that one gets through within `ANSWERS_WITHIN` on a slow connection too. */
+const PIECE_BYTES = 16 * 1024;
 const PAUSES = [500, 1000, 2000, 4000, 8000];
+
+/** What someone typed or pasted, in pieces. */
+export function piecesOf(typed: Uint8Array, size = PIECE_BYTES): Uint8Array<ArrayBuffer>[] {
+    return Array.from({ length: Math.ceil(typed.length / size) }, (_, index) =>
+        typed.slice(index * size, (index + 1) * size),
+    );
+}
 
 export function connectLine(options: LineOptions): Line {
     const id = randomId();
@@ -200,8 +209,15 @@ export function connectLine(options: LineOptions): Line {
 
     return {
         type: (typed) => {
-            if (lostAt === null) {
-                send(typed);
+            const pieces = lostAt === null ? piecesOf(typed) : [];
+
+            for (const piece of pieces) {
+                send(piece);
+
+                // With an answer to each, a large paste isn't taken for a connection that nothing comes from...
+                if (pieces.length > 1) {
+                    tell('asks');
+                }
             }
         },
         tell,

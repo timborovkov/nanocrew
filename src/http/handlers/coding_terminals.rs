@@ -59,10 +59,10 @@ pub async fn show(
             return;
         };
         let attended = attend(&mut page, &user, &login, &sandbox, &opening).await;
-        page.close(attended, &user).await;
+        // They may have signed in or out, however it ended. The page can take a while to hear that it did...
+        let ((), looked) = tokio::join!(page.close(attended, &user), coding::look_at_sign_in(&user, &sandbox));
 
-        // They may have signed in or out, however it ended...
-        if let Err(error) = coding::look_at_sign_in(&user, &sandbox).await {
+        if let Err(error) = looked {
             laravel::report(error);
         }
     });

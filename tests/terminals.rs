@@ -467,3 +467,121 @@ async fn a_terminal_does_not_wait_for_ever(app: Application) -> laravel::Result<
 
     Ok(())
 }
+
+/// What the server sends next, with its kind. This also takes what's too long for `says`.
+async fn next_frame(page: &mut TcpStream) -> (u8, Vec<u8>) {
+    let next = async {
+        loop {
+            let kind = page.read_u8().await.expect("more to come");
+            let length = match page.read_u8().await.expect("a length") {
+                126 => page.read_u16().await.expect("a length").into(),
+                127 => usize::try_from(page.read_u64().await.expect("a length")).expect("room"),
+                length => length.into(),
+            };
+            let mut said = vec![0; length];
+            page.read_exact(&mut said).await.expect("the rest");
+
+            if matches!(kind, 0x82 | 0x88) {
+                return (kind & 0xf, said);
+            }
+        }
+    };
+
+    timeout(SOON, next).await.expect("something new")
+}
+
+#[laravel::test]
+async fn what_a_page_missed_comes_in_small_pieces(app: Application) -> laravel::Result<()> {
+    const PART: usize = 60_000;
+
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = hired().await?;
+    let (mut page, _shown) = open_as(&user, &nano, Some("mine")).await?;
+    says(&mut page).await;
+    page.write_all(&framed(TEXT, br#"{"read":2}"#)).await?;
+
+    for _ in 0..3 {
+        page.write_all(&framed(BINARY, &vec![b'x'; PART])).await?;
+    }
+
+    while sandbox.typed_in_terminals().len() < 3 * PART {
+        task::sleep(Duration::from_millis(10)).await;
+    }
+
+    drop(page);
+
+    // On a slow connection, a page only knows by whole ones that something still comes...
+    let mut page = come_back("mine", &whose(&user, &nano), 2, 2)
+        .await?
+        .expect("its terminal");
+    let mut got = 0;
+
+    while got < 3 * PART {
+        let (_, piece) = next_frame(&mut page).await;
+        assert!(piece.len() <= 16 * 1024, "{}", piece.len());
+        got += piece.len();
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_page_hears_how_its_terminal_ended_while_it_was_away(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = hired().await?;
+    let whose = whose(&user, &nano);
+    let open = async || {
+        let feed = laravel::resolve::<Feed>().await?;
+        let all = laravel::resolve::<OpenTerminals>().await?;
+        let (socket, mut page) = connection(true).await;
+        let mut terminal = Page::new(socket, all.keep("mine", whose.clone()));
+        let (user, nano, sandbox) = (user.clone(), nano.clone(), sandbox.clone());
+        let shown = task::spawn(async move {
+            let viewer = Viewer {
+                user: &user,
+                device_id: None,
+            };
+            let attended = attend(&mut terminal, viewer, &nano, &sandbox, &feed, Size::new(100, 30)).await;
+            terminal.close(attended, &user).await;
+        });
+        says(&mut page).await;
+        page.write_all(&framed(TEXT, br#"{"read":2}"#)).await?;
+        page.write_all(&framed(BINARY, b"done")).await?;
+        assert_eq!(says(&mut page).await, b"done");
+
+        Ok::<_, laravel::Error>((page, shown))
+    };
+    let ended = (CLOSE, 1000_u16.to_be_bytes().to_vec());
+
+    // The first is gone, and nobody can tell yet that nothing reaches the second...
+    for is_noticed in [true, false] {
+        let (page, shown) = open().await?;
+        let silent = (!is_noticed).then_some(page);
+        task::sleep(Duration::from_millis(100)).await;
+        sandbox.end_terminals(true);
+        task::sleep(Duration::from_millis(100)).await;
+
+        let mut page = come_back("mine", &whose, 2, 2).await?.expect("its terminal");
+        assert_eq!(next_frame(&mut page).await, (BINARY, b"done".to_vec()));
+        assert_eq!(next_frame(&mut page).await, ended);
+        page.write_all(&framed(CLOSE, &1000_u16.to_be_bytes())).await?;
+        timeout(SOON, shown).await?.expect("no panic");
+        assert!(come_back("mine", &whose, 6, 6).await?.is_none());
+        drop(silent);
+    }
+
+    // One that heard it, or that was closed, isn't waited for...
+    for is_closed in [true, false] {
+        let (mut page, shown) = open().await?;
+
+        if !is_closed {
+            sandbox.end_terminals(true);
+            assert_eq!(next_frame(&mut page).await, ended);
+        }
+
+        page.write_all(&framed(CLOSE, &1000_u16.to_be_bytes())).await?;
+        timeout(SOON, shown).await?.expect("no panic");
+    }
+
+    Ok(())
+}

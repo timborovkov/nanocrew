@@ -1,6 +1,6 @@
 use axum::body::Bytes;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::http::HeaderMap;
 use laravel::prelude::*;
 use laravel::session::Session;
@@ -28,6 +28,8 @@ const MAX_UNREAD_BYTES: usize = 512 * 1024;
 /// How long a terminal waits for a page that lost its connection, such as on a laptop that sleeps. Its computer
 /// stays on meanwhile, which can cost money.
 const BACK_WITHIN: Duration = Duration::from_mins(10);
+/// A page gives up on a connection that nothing comes from, and on a slow one it only sees whole messages.
+const PIECE_BYTES: usize = 16 * 1024;
 const MAX_ID_BYTES: usize = 64;
 /// What a page closes a connection with that it gave up on. Any other way to close it ends the terminal.
 const COMES_BACK: u16 = 4010;
@@ -202,7 +204,12 @@ pub(super) async fn relay(
                 },
                 // It gave up on this connection, and makes another...
                 Next::Heard(Message::Close(Some(frame))) if frame.code == COMES_BACK => page.lose(),
-                Next::Heard(Message::Close(_)) => return Ok(ENDED),
+                Next::Heard(Message::Close(_)) => {
+                    // It wants no more of this...
+                    page.kept = None;
+
+                    return Ok(ENDED);
+                }
                 Next::Lost => page.lose(),
                 Next::Heard(_) => {}
             },
@@ -241,13 +248,48 @@ impl Page {
         }
     }
 
-    /// Tell it why the terminal ended, if it's there.
+    /// Tell it why the terminal ended. One that's away hears that, and the last of what was said, when it's back.
     pub async fn close(mut self, attended: laravel::Result<u16>, user: &User) {
-        // Whoever comes back from now on is too late...
-        self.kept = None;
+        let code = match attended {
+            Ok(code @ (ENDED | PAUSED)) if self.kept.is_some() && self.drawn > 0 => code,
+            attended => {
+                // Whoever comes back from now on is too late...
+                self.kept = None;
 
-        if let Some(mut socket) = self.socket {
-            close(&mut socket, attended, user).await;
+                if let Some(mut socket) = self.socket {
+                    close(&mut socket, attended, user).await;
+                }
+
+                return;
+            }
+        };
+        let until = self.awaited_until();
+
+        loop {
+            let reason = "".into();
+            self.send(Message::Close(Some(CloseFrame { code, reason }))).await;
+
+            let Some(back) = self.missed_the_end(until).await else {
+                return;
+            };
+            self.take(back).await;
+        }
+    }
+
+    /// Wait until the page is back. Nothing, if it heard that this is over, or isn't back in time.
+    async fn missed_the_end(&mut self, until: Instant) -> Option<Back> {
+        loop {
+            tokio::select! {
+                next = self.next() => match next {
+                    Next::Back(back) => return Some(back),
+                    Next::Heard(Message::Close(Some(frame))) if frame.code == COMES_BACK => self.lose(),
+                    // A browser answers this by itself...
+                    Next::Heard(Message::Close(_)) => return None,
+                    Next::Heard(_) => {}
+                    Next::Lost => self.lose(),
+                },
+                () = sleep_until(until) => return None,
+            }
         }
     }
 
@@ -313,8 +355,13 @@ impl Page {
         let got = usize::try_from(got).unwrap_or(usize::MAX).min(self.unread.len());
         let missed: Vec<u8> = self.unread.range(got..).copied().collect();
 
-        if !missed.is_empty() {
-            self.send(Message::Binary(missed.into())).await;
+        for piece in missed.chunks(PIECE_BYTES) {
+            self.send(Message::Binary(Bytes::copy_from_slice(piece))).await;
+
+            // It's back once more, and says anew what it has...
+            if self.back.is_some() {
+                return;
+            }
         }
     }
 

@@ -4,12 +4,12 @@ import {
     bytesOf,
     endingOf,
     hexOf,
-    piecesOf,
     terminalAddress,
     themeOf,
     withControl,
     withoutKeys,
 } from '@/lib/terminal';
+import { piecesOf } from '@/lib/terminal-line';
 
 test('a terminal is on the same server as the page, over the same kind of connection', () => {
     const size = { columns: 100, rows: 30 };
@@ -53,7 +53,8 @@ test('a large paste goes in pieces, and nothing of it gets lost', () => {
     const typed = new TextEncoder().encode('ü'.repeat(50_000));
     const pieces = piecesOf(typed);
 
-    expect(pieces.map((piece) => piece.length)).toEqual([65_536, 34_464]);
+    expect(pieces).toHaveLength(7);
+    expect(pieces.every((piece) => piece.length <= 16_384)).toBe(true);
     expect(new Uint8Array(Buffer.concat(pieces))).toEqual(typed);
     expect(piecesOf(new Uint8Array())).toEqual([]);
 });

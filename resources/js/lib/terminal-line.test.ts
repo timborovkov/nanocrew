@@ -115,7 +115,9 @@ test('a lost connection is made again, and says what the page has', () => {
     line.type(typed);
 
     expect(heard.at(-1)).toBe('back');
-    expect(made.flatMap(({ sent }) => sent).filter((what) => what === typed)).toHaveLength(1);
+    expect(
+        made.flatMap(({ sent }) => sent).filter((what) => typeof what !== 'string'),
+    ).toHaveLength(1);
 });
 
 test('a connection that nothing comes from any more is given up', () => {
@@ -190,5 +192,31 @@ test('closing it ends the terminal, and nothing connects again', () => {
     look();
     jest.advanceTimersByTime(60_000);
     expect(made).toHaveLength(1);
+    expect(heard).toEqual(['open', '$ ']);
+});
+
+test('a large paste is not taken for a connection that nothing comes from', () => {
+    const { line, heard } = opened();
+    const before = made[0]?.sent.length ?? 0;
+    line.type(new Uint8Array(40_000));
+
+    // The server answers after each piece, however slowly they get there...
+    const sent = made[0]?.sent.slice(before) ?? [];
+    expect(sent.map((what) => (typeof what === 'string' ? what : what.length))).toEqual([
+        16_384,
+        '"asks"',
+        16_384,
+        '"asks"',
+        7232,
+        '"asks"',
+    ]);
+
+    jest.advanceTimersByTime(20_000);
+
+    for (let second = 0; second < 24; second += 8) {
+        jest.advanceTimersByTime(8000);
+        made[0]?.answers();
+    }
+
     expect(heard).toEqual(['open', '$ ']);
 });
