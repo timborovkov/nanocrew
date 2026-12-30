@@ -13,7 +13,9 @@ use std::time::Duration;
 
 use laravel::http::client::reqwest;
 use laravel::http::client::reqwest::header::{AUTHORIZATION, HeaderName, HeaderValue};
-use rmcp::model::{CallToolRequestParams, CallToolResponse, ClientConfig, Implementation, JsonObject, ProtocolVersion};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ClientConfig, Implementation, JsonObject, ProtocolVersion,
+};
 use rmcp::service::{ClientInitializeError, ClientLifecycleMode, ClientServiceExt, RunningService, ServiceError};
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::streamable_http_client::{
@@ -24,6 +26,7 @@ use rmcp::{RoleClient, model::ClientCapabilities};
 
 use crate::services::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
 use crate::services::api::Api;
+use crate::services::apps::KeyCheck;
 use meter::{Meter, MeteredClient};
 use results::Results;
 pub use results::cut;
@@ -34,6 +37,8 @@ use schemas::Offered;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
 const CALL_TIMEOUT: Duration = Duration::from_secs(180);
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+/// Enough for a tool's whole answer when it comes with an error status.
+const MAX_ERROR_BYTES: usize = 16 * 1024;
 const MAX_PAGES: usize = 20;
 pub const MAX_TOOLS: usize = 200;
 
@@ -89,6 +94,7 @@ pub struct Session {
     way: Way,
     /// The token it was opened with, to say which one was turned down.
     token: Option<String>,
+    key_check: Option<KeyCheck>,
     pub tools: Vec<Offered>,
 }
 
@@ -127,7 +133,7 @@ impl Session {
         let mut config = StreamableHttpClientTransportConfig::with_uri(address.url.as_str())
             .max_json_response_size(MAX_RESPONSE_BYTES)
             .max_sse_event_size(MAX_RESPONSE_BYTES)
-            .max_error_response_size(1024);
+            .max_error_response_size(MAX_ERROR_BYTES);
 
         if let Some((name, value)) = credential.header()? {
             config = config.custom_headers([(name, value)].into());
@@ -159,6 +165,7 @@ impl Session {
                 Credential::Bearer(token) => Some(token.clone()),
                 _ => None,
             },
+            key_check: None,
             tools: schemas::read(listed.items),
         })
     }
@@ -168,6 +175,7 @@ impl Session {
         Self {
             way: Way::Api(api),
             token: None,
+            key_check: None,
             tools,
         }
     }
@@ -176,11 +184,14 @@ impl Session {
         self.token.as_deref()
     }
 
-    /// Close it again if this tool says the key is wrong, or isn't for this service. Whatever else goes wrong
+    /// Close it again if the check says the key is wrong, or isn't for this service. Whatever else goes wrong
     /// says nothing about that.
-    pub async fn with_key_checked(self, tool: &str) -> Result<Self, Failure> {
-        match tokio::time::timeout(CONNECT_TIMEOUT, self.call(tool, JsonObject::new())).await {
-            Ok(Err(failure)) if failure.says_about_sign_in() => Err(failure),
+    pub async fn with_key_checked(mut self, check: KeyCheck) -> Result<Self, Failure> {
+        self.key_check = Some(check);
+
+        match tokio::time::timeout(CONNECT_TIMEOUT, self.call(check.tool, JsonObject::new())).await {
+            Ok(Err(Failure::NeedsSignIn)) => Err(Failure::NeedsSignIn),
+            Ok(Err(failure @ Failure::NeedsMore(_))) if check.speaks_for_all => Err(failure),
             Ok(Ok(returned)) if turns_key_down(&returned.text) => Err(Failure::NeedsSignIn),
             _ => Ok(self),
         }
@@ -202,7 +213,7 @@ impl Session {
         let answer = tokio::select! {
             biased;
             () = meter.overflowed() => return Err(Failure::TooLarge),
-            answer = running.call_tool_once(request) => answer.map_err(|error| read_error(&error))?,
+            answer = running.call_tool_once(request) => answer.map_err(|error| self.read_refusal(read_error(&error)))?,
             () = tokio::time::sleep(CALL_TIMEOUT) => return Err(Failure::TimedOut),
         };
 
@@ -220,6 +231,16 @@ impl Session {
                 failed: true,
             },
         })
+    }
+
+    /// Some turn a key down like any input that doesn't fit, so only their words tell.
+    fn read_refusal(&self, failure: Failure) -> Failure {
+        let refusals = self.key_check.map_or(&[][..], |check| check.refusals);
+
+        match failure {
+            Failure::Refused(text) if refusals.iter().any(|start| text.starts_with(start)) => Failure::NeedsSignIn,
+            failure => failure,
+        }
     }
 }
 
@@ -372,24 +393,32 @@ fn turns_key_down(text: &str) -> bool {
     })
 }
 
-/// What Google says of a wrong key, with a status that would otherwise blame the request.
-const GOOGLE_TURNS_DOWN: &str = "API key not valid.";
-
-/// A status without a challenge comes back as text that starts with it, such as `HTTP 401`.
+/// A status without a challenge comes back as text that starts with it, such as `HTTP 401`, and ends with
+/// what the server sent.
 fn read_unexpected(text: &str) -> Failure {
-    if text.starts_with("HTTP 400") && text.contains(GOOGLE_TURNS_DOWN) {
-        return Failure::NeedsSignIn;
-    }
-
     let status = text
         .split(|c: char| !c.is_ascii_digit())
         .find(|part| part.len() == 3)
         .and_then(|status| status.parse().ok());
 
     match status {
-        Some(status) if text.starts_with("HTTP ") => read_status(status),
+        Some(status) if text.starts_with("HTTP ") => match read_status(status) {
+            failure if failure.says_about_sign_in() => failure,
+            failure if (400..500).contains(&status) => read_reason(text).map_or(failure, Failure::Refused),
+            failure => failure,
+        },
         _ => Failure::NotMcp,
     }
+}
+
+/// Why a tool turned a call down, if its answer came with an error status, as Google's do.
+fn read_reason(text: &str) -> Option<String> {
+    let (_, body) = text.split_once(": ")?;
+    let mut answer: serde_json::Value = serde_json::from_str(body).ok()?;
+    let result: CallToolResult = serde_json::from_value(answer.get_mut("result")?.take()).ok()?;
+    let returned = Results::read(result);
+
+    (returned.failed && !returned.text.trim().is_empty()).then(|| shorten(&returned.text))
 }
 
 fn read_status(status: u16) -> Failure {
@@ -408,3 +437,25 @@ fn shorten(text: &str) -> String {
 
 /// Sessions are shared by calls that a nano makes at the same time.
 pub type SharedSession = Arc<Session>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_error_without_a_tools_answer_goes_by_its_status() {
+        for body in [
+            "",
+            "[]",
+            "\"no\"",
+            "null",
+            "{}",
+            r#"{ "result": [] }"#,
+            r#"{ "result": { "content": [] } }"#,
+        ] {
+            let text = format!("HTTP 400 Bad Request: {body}");
+
+            assert_eq!(read_unexpected(&text), Failure::Status(400), "{body}");
+        }
+    }
+}

@@ -60,7 +60,7 @@ pub struct App {
     /// A free tool that turns down a wrong key, for a server that lets everyone in and lists its tools
     /// whichever key it gets.
     #[serde(skip)]
-    pub key_check: Option<&'static str>,
+    pub key_check: Option<KeyCheck>,
     /// For an app that costs its owner money, the tools that are known not to.
     #[serde(skip)]
     free: Option<&'static [&'static str]>,
@@ -83,6 +83,16 @@ pub struct KeyApi {
     /// Tools that only read, though their method says they could change something.
     #[serde(skip)]
     pub reads: &'static [&'static str],
+}
+
+/// How to find out whether a key is right.
+#[derive(Clone, Copy, Debug)]
+pub struct KeyCheck {
+    pub tool: &'static str,
+    /// How it starts when it turns a key down in the words of a tool's answer.
+    pub refusals: &'static [&'static str],
+    /// Whether a key that may not use this tool may use none of them.
+    pub speaks_for_all: bool,
 }
 
 /// How a service wants its key.
@@ -176,7 +186,23 @@ impl App {
 
     const fn checks_key_with(self, tool: &'static str) -> Self {
         Self {
-            key_check: Some(tool),
+            key_check: Some(KeyCheck {
+                tool,
+                refusals: &[],
+                speaks_for_all: false,
+            }),
+            ..self
+        }
+    }
+
+    /// The same, where a key works for all of its tools or for none, and is turned down in these words.
+    const fn checks_every_key_with(self, tool: &'static str, refusals: &'static [&'static str]) -> Self {
+        Self {
+            key_check: Some(KeyCheck {
+                tool,
+                refusals,
+                speaks_for_all: true,
+            }),
             ..self
         }
     }
@@ -683,7 +709,10 @@ pub static APPS: &[App] = &[
     .with_token_from("https://console.cloud.google.com/google/maps-apis/credentials")
     .key_as(KeyForm::In("x-goog-api-key"))
     // Asked for nothing, it only says whether the key is right...
-    .checks_key_with("resolve_names")
+    .checks_every_key_with(
+        "resolve_names",
+        &["API key not valid.", "API key expired.", "API Key not found."],
+    )
     .costs_except(&["resolve_names", "resolve_maps_urls"])
     .also(&["maps", "places", "directions", "routes", "weather"]),
     App::new(
@@ -1011,7 +1040,8 @@ mod tests {
             assert!(app.sign_in != SignIn::Token || app.token_page.is_some(), "{}", app.id);
             // Nobody should pay for a check...
             assert!(
-                app.key_check.is_none_or(|tool| !app.is_costly(app.address, tool)),
+                app.key_check
+                    .is_none_or(|check| !app.is_costly(app.address, check.tool)),
                 "{}",
                 app.id
             );

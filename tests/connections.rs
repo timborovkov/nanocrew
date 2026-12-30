@@ -18,6 +18,7 @@ use app::models::{
     Routine, RuleKind, Run, RunStatus, SignIn, Space, SpaceInvite, SpaceMember, ToolRule, Trigger, User, When,
 };
 use app::services::addresses::Address;
+use app::services::apps;
 use app::services::feed::{Audience, Feed, FeedEvent};
 use app::services::mcp::{Credential, Failure, MAX_TOOLS, Session};
 use app::services::sandbox::Sandbox;
@@ -177,33 +178,82 @@ async fn someone_connects_a_server(app: Application) -> laravel::Result<()> {
 
 #[laravel::test]
 async fn a_server_that_lets_everyone_in_is_asked_about_the_key(_app: Application) -> laravel::Result<()> {
+    let check = |app| apps::named(app)[0].key_check.expect("a check");
+    let (treg, google) = (check("treg"), check("google maps"));
     let wrong = r#"{ "error": "not signed in, or this token is invalid or expired", "detail": "invalid token" }"#;
-    let google = "API key not valid. Please pass a valid API key.";
+    let refuses = |status, text: &str| Call::Refuses(status, text.to_owned());
+    let says = |text: &str| Call::Says(text.to_owned());
     let answers = [
-        (Call::Says(wrong.to_owned()), Some(Failure::NeedsSignIn)),
-        (Call::Refuses(400, google.to_owned()), Some(Failure::NeedsSignIn)),
+        (treg, says(wrong), Some(Failure::NeedsSignIn)),
+        (treg, says(r#"{ "balance_usd": 4.2, "error": null }"#), None),
+        (treg, says(r#"{ "error": "try again later" }"#), None),
+        // It may be down for a moment, which says nothing about the key...
+        (treg, Call::Status(503), None),
+        // A key may be for other tools than this one...
+        (treg, refuses(403, "This key can't read the balance."), None),
+        // Not its own words, so it may be about a key of the server's...
+        (
+            treg,
+            refuses(400, "API key not valid. Please pass a valid API key."),
+            None,
+        ),
+        (
+            google,
+            refuses(400, "API key not valid. Please pass a valid API key."),
+            Some(Failure::NeedsSignIn),
+        ),
+        (
+            google,
+            refuses(400, "API key expired. Please renew the API key."),
+            Some(Failure::NeedsSignIn),
+        ),
+        (
+            google,
+            refuses(400, "API Key not found. Please pass a valid API key."),
+            Some(Failure::NeedsSignIn),
+        ),
         // It's right, but nobody turned the service on for it...
         (
-            Call::Refuses(403, "Permission denied on the service.".to_owned()),
+            google,
+            refuses(403, "Permission denied on the service."),
             Some(Failure::NeedsMore(None)),
         ),
-        (Call::Refuses(400, "Add at least one query.".to_owned()), None),
-        (Call::Says(r#"{ "balance_usd": 4.2, "error": null }"#.to_owned()), None),
-        (Call::Says(r#"{ "error": "try again later" }"#.to_owned()), None),
-        // It may be down for a moment, which says nothing about the key...
-        (Call::Status(503), None),
+        (google, refuses(400, "Add at least one query."), None),
     ];
 
-    for (answer, problem) in answers {
+    for (check, answer, problem) in answers {
         let server = FakeServer::start().await;
         server.change().call = answer;
         let address = Address::parse_exact(&server.address(), true).expect("an address");
         let session = Session::open(&address, &Credential::Bearer(TOKEN.to_owned())).await;
-        let checked = session.expect("a session").with_key_checked("balance").await;
+        let checked = session.expect("a session").with_key_checked(check).await;
 
         assert_eq!(checked.err(), problem);
-        assert_eq!(server.calls("tools/call")[0]["params"]["name"], "balance");
+        assert_eq!(server.calls("tools/call")[0]["params"]["name"], check.tool);
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_tool_says_why_it_refused_also_with_an_error_status(_app: Application) -> laravel::Result<()> {
+    let server = FakeServer::start().await;
+    let address = Address::parse_exact(&server.address(), true).expect("an address");
+    let session = Session::open(&address, &Credential::None).await.expect("a session");
+    // Longer than what's usually kept of an error...
+    let reason = format!("The radius is too large. {}", "x".repeat(2000));
+
+    for status in [400, 422] {
+        server.change().call = Call::Refuses(status, reason.clone());
+        let answer = session.call("search_places", serde_json::Map::new()).await;
+
+        assert_eq!(answer, Err(Failure::Refused(reason[..1000].to_owned())));
+    }
+
+    server.change().call = Call::Refuses(500, reason);
+    let answer = session.call("search_places", serde_json::Map::new()).await;
+
+    assert_eq!(answer, Err(Failure::Status(500)));
 
     Ok(())
 }
