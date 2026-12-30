@@ -1,9 +1,10 @@
 # The SearXNG in Nanocrew's image, which only Nanocrew asks. See docs/web-search.md.
 use_default_settings:
     engines:
-        # These get the words of every search, so docs/web-search.md and lib/search.ts name them too. Try a
-        # new one with a dozen searches first. `google` and `brave` give addresses that lead nowhere, and
-        # `bing` often finds something else entirely.
+        # Nanocrew asks them one at a time, by these names: see src/services/search/built_in.rs. They get the
+        # words of searches, so docs/web-search.md and lib/search.ts name them too. Try a new one with a
+        # dozen searches first. `google` and `brave` give addresses that lead nowhere, and `bing` often finds
+        # something else entirely.
         keep_only: [google cse, duckduckgo]
 general:
     enable_metrics: false
