@@ -28,8 +28,8 @@ use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::tries::{Next, Tries, With};
 use crate::actions::waiting::{self, Step};
 use crate::actions::{
-    awaited_commands, coding_sessions, computers, connections, delegation, goals, groups, message_queue, own_commands,
-    pull_requests, questions, quiet_chats, subagents, unread_tools, uploads,
+    awaited_commands, chat_reads, coding_sessions, computers, connections, delegation, goals, groups, message_queue,
+    own_commands, pull_requests, questions, quiet_chats, subagents, unread_tools, uploads,
 };
 use crate::ai::memory::Shown;
 use crate::ai::nano_agent::ANSWER_TIME;
@@ -907,10 +907,13 @@ async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> 
             .or(limited.as_deref())
             .filter(|_| status != RunStatus::Stopped);
 
+        let has_news = chat_reads::has_news(run, nano, status, &ending.said).await?;
+
         Run::query()
             .filter(Run::id.eq(run.id))
             .update()
             .status(status)
+            .news_at(has_news.then(|| Timestamp::from(laravel::now())))
             .error(error.map(ToOwned::to_owned))
             .reached_limit(run.reached_limit)
             .await?;

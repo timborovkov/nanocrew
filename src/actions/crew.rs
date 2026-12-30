@@ -4,7 +4,7 @@ use laravel::db;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::actions::{pins, previews, runs};
+use crate::actions::{chat_reads, pins, previews, runs};
 use crate::models::{Nano, Person, Run, RunStatus, Trigger};
 
 const PREVIEW_CHARS: usize = 120;
@@ -30,6 +30,8 @@ pub struct Member {
     used_at: Timestamp,
     /// Where it is among what they pinned, if they did.
     pinned: Option<u32>,
+    /// Whether it finished something they haven't looked at yet.
+    unread: bool,
 }
 
 /// One nano set aside, in the shelf below the crew.
@@ -123,6 +125,7 @@ pub async fn load(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
     let ids: Vec<u64> = nanos.iter().map(|nano| nano.id).collect();
     let unfinished = runs::unfinished(ids).await?;
     let pins = pins::of(viewer).await?;
+    let unread = chat_reads::unread_nanos(space_id, viewer).await?;
 
     // Looks back from the end of each chat, because a chat can hold years of messages...
     let latest: Vec<Latest> = db::query!(
@@ -178,6 +181,7 @@ pub async fn load(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
                 picture: nano.picture,
                 status: Status::of(runs, viewer),
                 pinned: pins.nano(nano.id),
+                unread: unread.contains(&nano.id),
                 at: latest.as_ref().map(|message| message.created_at),
                 used_at,
                 preview: latest.map_or_else(String::new, |message| message.preview()),

@@ -15,7 +15,8 @@ use crate::actions::nanos::PARTICIPANT;
 use crate::actions::replies;
 use crate::actions::runs::{self, Place};
 use crate::actions::{
-    delegation, message_queue, people, pins, previews, questions, shared_files, spaces, subagents, uploads, waiting,
+    chat_reads, delegation, message_queue, people, pins, previews, questions, shared_files, spaces, subagents, uploads,
+    waiting,
 };
 use crate::ai::skills;
 use crate::models::{
@@ -59,6 +60,8 @@ pub struct Listed {
     used_at: Timestamp,
     /// Where it is among what they pinned, if they did.
     pinned: Option<u32>,
+    /// Whether a nano wrote something they haven't looked at yet.
+    unread: bool,
 }
 
 #[derive(Serialize)]
@@ -104,6 +107,7 @@ pub async fn list(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
         .get()
         .await?;
     let pins = pins::of(viewer).await?;
+    let unread = chat_reads::unread_groups(space_id, viewer).await?;
     // All at once, because the sidebar has them on every page...
     let ids: Vec<u64> = groups.iter().map(|group| group.id).collect();
     let mut unfinished = Run::unfinished()
@@ -151,6 +155,7 @@ pub async fn list(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
                     .map(|message| preview(message, viewer, &writers))
                     .unwrap_or_default(),
                 pinned: pins.group(group.id),
+                unread: unread.contains(&group.id),
             }
         })
         .collect())

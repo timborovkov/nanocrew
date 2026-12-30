@@ -164,6 +164,9 @@ pub struct Run {
     /// How many pictures it asked a model for.
     #[default]
     pub paid_pictures: u32,
+    /// When it ended with something for its person that no message says: it failed, or left a question, a page or
+    /// a picture without a word. See `actions::chat_reads`.
+    pub news_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[belongs_to]

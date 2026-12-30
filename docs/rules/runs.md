@@ -12,6 +12,7 @@ paths:
 
 - What someone sets for one nano, its mode, its model and what they hear about it, is in `nano_choices` and only counts for them.
 - A `Pin` is only for whoever set it. It keeps a nano or a group on top of one person's sidebar.
+- So is a `ChatRead`: until when someone has read a chat. Only a page that's in front of them moves it: an open `/watch` tells it of news, and it answers (`chat_reads::read`). The connection alone says nothing, because one that broke off can look open for minutes. What a run leaves without words, a failure for example, is in `runs.news_at`. What a nano says while it's still at it isn't unread yet, and neither is what it does when it looks back.
 - What was asked in a group of a chat app (`runs.among_others`) never joins a run, and nothing joins it. Or others would read the answer to private work. `runs::add` passes it on to what the nano goes on with in that chain, and such a run leaves private messages that weren't read yet to the next private one.
 - A message never joins a run for someone else. If it was held, only its writer's next run reads it.
 - Work keeps its person through every nano it's handed to: `delegation` saves them with the `Exchange`, and all runs of one `chain` are for them.

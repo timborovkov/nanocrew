@@ -585,6 +585,7 @@ function Row({ chat, selected, onOpen, onGrab }: RowProps) {
                 href={chat.path}
                 selected={selected}
                 pinned={group.pinned !== null}
+                unread={group.unread}
                 onOpen={onOpen}
                 onGrab={onGrab}
                 face={
@@ -609,6 +610,7 @@ function Row({ chat, selected, onOpen, onGrab }: RowProps) {
             href={chat.path}
             selected={selected}
             pinned={nano.pinned !== null}
+            unread={nano.unread}
             onOpen={onOpen}
             onGrab={onGrab}
             face={
@@ -630,6 +632,7 @@ interface RowLinkProps {
     href: string;
     selected: boolean;
     pinned: boolean;
+    unread: boolean;
     onOpen: () => void;
     onGrab: (event: PointerEvent) => void;
     face: ReactNode;
@@ -641,6 +644,8 @@ interface RowLinkProps {
 
 function RowLink(props: RowLinkProps) {
     const { href, selected, pinned, onOpen, onGrab, face, name, at, status, preview } = props;
+    // They look at what's open, and the server may not know yet...
+    const isUnread = props.unread && !selected;
 
     return (
         <Link
@@ -655,19 +660,31 @@ function RowLink(props: RowLinkProps) {
             {face}
             <span className="min-w-0 flex-1">
                 <span className="flex items-baseline gap-2">
-                    <span className="min-w-0 flex-1 truncate text-body font-medium max-md:text-body-lg max-md:leading-6 max-md:font-semibold">
+                    <span
+                        className={cn(
+                            'min-w-0 flex-1 truncate text-body font-medium max-md:text-body-lg max-md:leading-6 max-md:font-semibold',
+                            isUnread && 'font-semibold max-md:font-bold',
+                        )}
+                    >
                         {name}
                     </span>
                     {at && (
-                        <time dateTime={at} className="shrink-0 text-label text-muted-foreground">
+                        <time
+                            dateTime={at}
+                            className={cn(
+                                'shrink-0 text-label text-muted-foreground',
+                                isUnread && 'font-medium text-foreground',
+                            )}
+                        >
                             {shortTime(at)}
                         </time>
                     )}
                 </span>
                 <span
                     className={cn(
-                        'block truncate text-body-sm text-muted-foreground max-md:text-body',
+                        'flex items-center gap-2 text-body-sm text-muted-foreground max-md:text-body',
                         {
+                            'font-medium text-foreground': isUnread,
                             // Room for the pin...
                             'pr-6': pinned,
                             'group-hover/row:pr-6 group-has-[button:focus-visible]/row:pr-6':
@@ -677,7 +694,12 @@ function RowLink(props: RowLinkProps) {
                         },
                     )}
                 >
-                    {activity[status] || preview}
+                    <span className="min-w-0 flex-1 truncate">{activity[status] || preview}</span>
+                    {isUnread && (
+                        <span className="size-2.5 shrink-0 rounded-full bg-primary max-md:size-3">
+                            <span className="sr-only">Unread</span>
+                        </span>
+                    )}
                 </span>
             </span>
         </Link>

@@ -209,6 +209,8 @@ In the sidebar, Approvals has a number beside its icon once something waits, in 
 
 On a phone the list has the same ground as every page, up to the top edge, and room: rows of 72 px with a face of 52 px, 20 px at the sides, and the space as its title, without the logo.
 
+A chat with something new since someone last looked has a dot at the end of its second line, before the pin, in `primary` like the badge in the `TabBar`. Its name is one step bolder, and its time and what it says are in the colour of the text instead of the muted one. A status keeps its own colour. The chat that's open never has it.
+
 What someone pinned is on top, in the order they put it, with a little space below it instead of a title. Below that, the nano or group used last comes first. The pin is under the time of its row. With several, dragging a row moves it, with a finger after a long press, and so does the menu that its pin opens. On a touch screen only what's pinned has one. Pulling a row to the left shows Pin and Archive (`SwipeRow`), and resting a finger on it opens a menu with both, which has a button for screen readers. From six chats on there's a search, because a field above three rows would only be in the way.
 
 The sidebar is for chats, so they begin right under the search. All other places are in one row at its bottom, the `Dock`: an icon over a word for each, and last whoever is logged in, with a menu for their apps, their settings and the way out. It's for places people come back to all the time, and has room for four. What they set up once, like apps, goes in that menu or in the settings, and any other new place in a page that's there. What's left to set up is a card above it.

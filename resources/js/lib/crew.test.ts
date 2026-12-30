@@ -15,6 +15,7 @@ const nano = (id: number, name: string, role = '', pinned: number | null = null)
     at: null,
     used_at: '2026-12-26T09:00:00Z',
     pinned,
+    unread: false,
 });
 const group = (
     id: number,
@@ -31,6 +32,7 @@ const group = (
     at: null,
     used_at: '2026-12-26T09:00:00Z',
     pinned,
+    unread: false,
 });
 
 const scout = nano(1, 'Scout', 'Finds suppliers');

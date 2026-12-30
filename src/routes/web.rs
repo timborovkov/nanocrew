@@ -6,7 +6,7 @@ use laravel::session::StartSession;
 use crate::actions::{managed_apps as managed, sign_ins, sso};
 use crate::http::handlers::{
     answers, apis, approval_queue, approval_rules, approval_settings, approvals, archives, artifact_settings,
-    backup_downloads, backups, call_settings, chat_accounts, chat_apps, chatgpt_sign_ins, coding_computers,
+    backup_downloads, backups, call_settings, chat_accounts, chat_apps, chat_reads, chatgpt_sign_ins, coding_computers,
     coding_terminals, coding_workplaces, computer_places, computers, confirmations, connection_checks,
     connection_sign_ins, connection_tests, connection_tools, connections, devices, dictations, feed, files,
     given_files, given_logins, goals, group_files, group_messages, group_stops, groups, history_tools, images, imports,
@@ -173,6 +173,7 @@ pub fn routes(route: &mut Router) {
         route.get("/nanos/{nano}/given/{shared_file}", given_files::show);
         route.post("/nanos/{nano}/archive", archives::store);
         route.delete("/nanos/{nano}/archive", archives::destroy);
+        route.post("/nanos/{nano}/read", chat_reads::nano);
         route.post("/nanos/{nano}/pin", pins::nano);
         route.delete("/nanos/{nano}/pin", pins::unpin_nano);
         route.put("/nanos/{nano}/pin/place", pin_places::nano);
@@ -204,6 +205,7 @@ pub fn routes(route: &mut Router) {
         route.post("/questions/{question}/answer", answers::store);
         route.get("/groups/{group}/files/{shared_file}", group_files::show);
         route.post("/groups/{group}/stop", group_stops::store);
+        route.post("/groups/{group}/read", chat_reads::group);
         route.post("/groups/{group}/pin", pins::group);
         route.delete("/groups/{group}/pin", pins::unpin_group);
         route.put("/groups/{group}/pin/place", pin_places::group);

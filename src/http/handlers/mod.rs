@@ -16,6 +16,7 @@ pub mod backups;
 pub mod call_settings;
 pub mod chat_accounts;
 pub mod chat_apps;
+pub mod chat_reads;
 pub mod chatgpt_sign_ins;
 pub mod coding_computers;
 pub mod coding_terminals;
