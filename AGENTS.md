@@ -25,6 +25,16 @@ A nano has a conversation of its own, one per group and one per `Subagent`. `Run
 
 The `runs` table is the source of truth. [A run, step by step](docs/architecture.md#a-run-step-by-step) has the rest.
 
+## How nanos reach other services
+
+Check these before you say that an app is missing, or plan an integration for it:
+
+- **The list of apps** is in `src/services/apps.rs`, and people connect them in Settings, under Apps. Gmail, Google Calendar and Google Drive are on it. Outlook, OneDrive and Dropbox aren't yet: #276 and #277.
+- **Any other app** goes through Composio, if whoever runs the install turned it on, or through the address of an MCP server or an API that someone adds. Composio sees all that nanos send to an app and get from it, so never call that way private.
+- **Sites and web apps without any of that**, such as local accounting software, work in the nano's browser, with a login from the keychain. They need no integration. A person only steps in for things like a CAPTCHA or a code sent to their phone.
+
+[docs/connections.md](docs/connections.md) and [docs/keychain.md](docs/keychain.md) have the details.
+
 ## Rules to keep
 
 Each area has its rules in a file of its own in [docs/rules](docs/rules). A change often touches several, so read all that fit. Each says at its top which files it's for, and Claude Code opens it by itself with those. A new rule goes into the file of its area, and only what holds for almost every change goes here.
