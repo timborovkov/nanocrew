@@ -23,6 +23,9 @@ Changed:
 
 Fixed:
 
+- **Going back on an iPhone shows your chats.** When you pulled a chat back from the edge of the screen, an empty copy of it was underneath, and your list only jumped in at the end.
+- A long chat could open away from its latest message on an iPhone. It now stays at the end while the rest loads.
+
 Security:
 
 ## 0.3.3
