@@ -23,6 +23,8 @@ pub struct Results {
     pub service: &'static str,
     pub results: Vec<Found>,
     pub cost: Option<String>,
+    /// What to know about them, such as that not everyone who should have looked did.
+    pub note: Option<&'static str>,
 }
 
 /// Where searches go.
@@ -182,9 +184,13 @@ pub async fn search(gate: &Gate, query: &str) -> laravel::Result<Results> {
     }
 
     let free = |found| Lookup { found, cost: None };
+    let mut note = None;
     let answer = match service {
         SearchService::Off => Err(OFF.to_owned()),
-        SearchService::BuiltIn => built_in::search(query).await.map(free),
+        SearchService::BuiltIn => built_in::search(query).await.map(|(found, incomplete)| {
+            note = incomplete;
+            free(found)
+        }),
         SearchService::Keenable => keenable::search(query).await.map(free),
         SearchService::Searxng => match own_server(&current.address.unwrap_or_default()) {
             Ok(server) => searxng::search(&server, query).await.map(free),
@@ -201,6 +207,7 @@ pub async fn search(gate: &Gate, query: &str) -> laravel::Result<Results> {
         service: service.label(),
         results: found,
         cost,
+        note,
     })
 }
 
