@@ -3,6 +3,7 @@ import { afterAll, expect, mock, test } from 'bun:test';
 import * as inertia from '@inertiajs/react';
 
 import { fakeBrowser } from '@/lib/browser.fake';
+import * as entries from '@/lib/entries';
 import * as goingBack from '@/lib/goingBack';
 import * as refusals from '@/lib/refusals';
 import * as share from '@/lib/share';
@@ -14,6 +15,7 @@ const real = [
     ['@/lib/refusals', { ...refusals }],
     ['@/lib/share', { ...share }],
     ['@/lib/use-stay', { ...stay }],
+    ['@/lib/entries', { ...entries }],
 ] as const;
 
 // A page for people with only a link has nothing else that starts first...
@@ -40,6 +42,7 @@ test('what looks after the Back button is there before Inertia listens to it', a
         { readRefusals: note('refusals') },
         { resumeSharing: note('what they shared') },
         { guardTyping: note('what they typed') },
+        { shareEntries: note('entries') },
     ];
 
     for (const [at, [name, all]] of real.entries()) {
@@ -51,6 +54,7 @@ test('what looks after the Back button is there before Inertia listens to it', a
         'refusals',
         'whose page it is',
         'what they typed',
+        'entries',
         'what they shared',
         'Inertia',
     ]);
