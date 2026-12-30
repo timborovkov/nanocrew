@@ -4,10 +4,12 @@ use std::sync::{Arc, Mutex};
 
 use app::actions::nanos::open_conversation;
 use app::actions::transcripts::Transcript;
-use app::actions::{groups, memories, nano_choices, runs, skills};
-use app::models::{ApprovalMode, ModelConnection, Nano, Provider, Trigger, UsageRecord, User};
+use app::actions::{groups, memories, nano_choices, runs, skills, work_history};
+use app::models::{
+    ApprovalMode, HistoryService, McpServer, McpTool, ModelConnection, Nano, Provider, Trigger, UsageRecord, User,
+};
 use app::services::sandbox::Sandbox;
-use app::testing::{hand_off, join, owner, settle, settle_all, space_of};
+use app::testing::{hand_off, join, login, owner, settle, settle_all, space_of};
 use laravel::db;
 use laravel::http::client::{self, Request};
 use laravel::model::update;
@@ -287,6 +289,39 @@ async fn a_group_it_looks_up_comes_last_and_stays(app: Application) -> laravel::
         requests[4]["messages"]
     );
     assert_eq!(sent[5], sent[4]);
+
+    Ok(())
+}
+
+/// The others are only names until it looks them up.
+#[laravel::test(app = on_demand)]
+async fn the_tools_of_a_work_history_are_always_sent(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, Provider::Anthropic, "claude-a").await?;
+    let server = McpServer::factory()
+        .for_(McpServer::user, &user)
+        .state(|server, _| server.checked_at(Some(laravel::now().timestamp())))
+        .create()
+        .await?;
+    let names = ["timeline.search".to_owned(), "timeline.crawl".to_owned()];
+
+    for name in names.into_iter().chain((0..20).map(|n| format!("t{n}"))) {
+        McpTool::factory()
+            .for_(McpTool::mcp_server, &server)
+            .state(move |tool, _| tool.name(name.clone()))
+            .create()
+            .await?;
+    }
+
+    work_history::begin(&server, &login(), HistoryService::Timeline).await?;
+    let (_provider, requests) = anthropic_that(vec![Says::Text("Hello.")]);
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Hello").await?;
+    settle(&nano).await?;
+
+    let requests = requests.lock().expect("lock");
+    let sent = tools_in(&requests[0]);
+    let has = |part: &str| sent.iter().any(|name| name.contains(part));
+    assert!(has("timeline_search"), "{sent:?}");
+    assert!(!has("timeline_crawl") && !has("__t1"), "{sent:?}");
 
     Ok(())
 }

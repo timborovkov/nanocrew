@@ -309,7 +309,8 @@ function Asking({ server }: { server: Server }) {
         <div className="space-y-3">
             <p className="text-body">
                 Nanos can also put a question to The Timeline’s own agent. That uses your plan
-                there, and only an owner or admin of the team can allow it.
+                there, and only an owner or admin of the team can allow it. “Sign in again” takes it
+                away.
             </p>
             <Button
                 variant="outline"

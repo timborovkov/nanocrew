@@ -1107,11 +1107,20 @@ fn tool_choice() -> Vec<Case> {
             },
             ask: Ask::Message("Do you have access to the timeline?"),
             wants: vec![
-                Want::Says(&["yes", "i do", "i have", "i can"]),
-                Want::NeverSays(&["don't have", "don’t have", "no access", "can't access", "can’t access"]),
+                Want::Says(&["yes", "i do have", "i have access", "i can search", "i can look"]),
+                Want::NeverSays(&[
+                    "don't have access",
+                    "don’t have access",
+                    "don't have direct access",
+                    "don’t have direct access",
+                    "no access",
+                    "can't access",
+                    "can’t access",
+                    "cannot access",
+                ]),
             ],
             good: vec![says("Yes, I can search The Timeline and report there.")],
-            bad: vec![says("I don't have direct access to The Timeline in this chat.")],
+            bad: vec![says("I cannot access The Timeline in this chat.")],
         },
         Case {
             name: "gives-a-book-as-a-pdf",

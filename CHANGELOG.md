@@ -22,7 +22,7 @@ Changed:
 
 Fixed:
 
-- **Nanos know that they have The Timeline.** With many apps connected, a nano could say it had no access to your work history. Now it always has the tools to search and ask there, and knows what it's for. [Look something up](https://github.com/timborovkov/nanocrew/blob/main/docs/work-history.md#look-something-up)
+- **Nanos know that they have The Timeline.** With many apps connected, a nano could say it had no access to your work history. Now it always has the tools to search and ask there, and knows what it's for. For questions to The Timeline's own agent, press the new **Sign in to allow questions** under Work history. [Look something up](https://github.com/timborovkov/nanocrew/blob/main/docs/work-history.md#look-something-up)
 
 Security:
 

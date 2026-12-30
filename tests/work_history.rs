@@ -18,7 +18,7 @@ use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::Value;
-use support::{FakeServer, json_answer, tool};
+use support::{Call, FakeServer, json_answer, tool};
 
 const PAGE: &str = "/settings/history";
 const MORNING: &str = "2027-01-08T08:00:00Z";
@@ -501,10 +501,7 @@ async fn a_nano_only_looks_there_unasked_when_it_may(app: Application) -> larave
     let told = guide(&nano, &user).await?;
     assert!(told.contains("has to say yes before you look there"), "{told}");
 
-    let connected = McpServer::query().first_or_fail().await?;
-    let tools = connections::tools_of(&connected).await?;
-    let seen: Vec<_> = tools.into_iter().map(|tool| (tool.id, tool.fingerprint)).collect();
-    assert!(connections::review(&connected, &login(), &seen, None).await?);
+    look_at_all().await?;
     McpTool::query().update().rule(ToolRule::Allow).await?;
     let told = guide(&nano, &user).await?;
     assert!(told.contains("Look there before you go on"), "{told}");
@@ -520,16 +517,63 @@ async fn a_nano_knows_when_the_sign_in_ended(app: Application) -> laravel::Resul
     connect(&app, &user, &server).await.assert_redirect();
     assert!(guide(&nano, &user).await?.contains("You have access to all of them"));
 
-    // It only finds out as this run begins...
+    // Whoever connected it with a key has nothing to sign in to. It only finds out as this run begins...
     server.change().token = Some("another".to_owned());
     app.travel(1.days());
     let told = guide(&nano, &user).await?;
 
     assert!(told.contains("You can't use The Timeline now"), "{told}");
-    assert!(told.contains("in Settings under Work history"), "{told}");
+    assert!(
+        told.contains("replace the key, in Settings under Work history"),
+        "{told}"
+    );
     assert!(!told.contains("You have access"), "{told}");
 
     Ok(())
+}
+
+/// The first sign-in doesn't allow it, and nothing else is wrong then.
+#[laravel::test(app = at_home)]
+async fn a_question_nobody_allowed_leaves_the_connection_as_it_is(app: Application) -> laravel::Result<()> {
+    let server = timeline().await;
+    server.change().tools.push(tool("timeline.ask", "Ask it."));
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).trusted().create().await?;
+    open_conversation(&nano).await?;
+    connect(&app, &user, &server).await.assert_redirect();
+    let connected = look_at_all().await?;
+    let ask = nano_tool("timeline.ask", &nano, &user).await?;
+    server.change().call = Call::Scope("read agent:ask".to_owned());
+
+    let _fake = NanoAgent::fake().script([Reply::call(ask, json!({})), Reply::text("Not allowed.")]);
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Ask The Timeline").await?;
+    settle(&nano).await?;
+
+    assert_eq!(server.calls("tools/call").len(), 1);
+    let after = McpServer::find_or_fail(connected.id).await?;
+    assert_eq!((after.problem, after.scope), (None, None));
+
+    Ok(())
+}
+
+/// As if its owner read what the tools say about themselves.
+async fn look_at_all() -> laravel::Result<McpServer> {
+    let connected = McpServer::query().first_or_fail().await?;
+    let tools = connections::tools_of(&connected).await?;
+    let seen: Vec<_> = tools.into_iter().map(|tool| (tool.id, tool.fingerprint)).collect();
+    assert!(connections::review(&connected, &login(), &seen, None).await?);
+
+    Ok(connected)
+}
+
+/// The name a model calls a tool of the service by.
+async fn nano_tool(name: &str, nano: &Nano, user: &User) -> laravel::Result<String> {
+    let connections = Connections::of(nano, &Gate::new(user), &Default::default()).await?;
+    let like = name.replace('.', "_");
+    let tools = connections.tools();
+    let tool = tools.iter().find(|tool| tool.name().contains(&like));
+
+    Ok(tool.expect("the tool").name().to_owned())
 }
 
 /// Members of a team can't grant it, so they couldn't sign in at all.

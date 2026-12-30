@@ -354,8 +354,9 @@ impl Catalog {
 
     /// The ones it has already that these words are about, or it would take what's found for all there is.
     fn already_there(&self, query: &str) -> Vec<&str> {
-        let wanted: HashSet<_> = words(query).collect();
-        let fits = |entry: &&Entry| wanted.iter().any(|word| entry.weight(word) >= IN_DESCRIPTION);
+        // A short one, such as `the`, can be in a name without saying anything...
+        let wanted: HashSet<_> = words(query).filter(|word| word.chars().count() > 3).collect();
+        let fits = |entry: &&Entry| wanted.iter().any(|word| entry.weight(word) >= IN_NAME);
 
         self.at_hand
             .iter()
@@ -594,7 +595,7 @@ pub async fn find_tools(
                 "note": "Nothing fits these words. Try others, or a name from your list.",
             })
         } else {
-            json!({ "tools": [], "you_had_already": at_hand, "note": "You have these already. Call them by their names." })
+            json!({ "tools": [], "you_had_already": at_hand, "note": "Nothing else fits these words. The ones in `you_had_already` you can call by their names." })
         });
     }
 
@@ -729,6 +730,19 @@ mod tests {
         assert_eq!(names(&catalog.search("search history")), ["history__crawl"]);
         assert_eq!(catalog.already_there("search history"), ["history__search"]);
         assert!(catalog.already_there("notes").is_empty());
+
+        let the_history = Offer {
+            at_hand: vec!["the_history__search".to_owned()],
+            ..offer("The History", vec![tool("the_history__search", "Search the history")])
+        };
+        let notes = (0..MAX_SENT).map(|at| tool(&format!("notes__t{at}"), "Something about notes"));
+        let catalog = Catalog::new(
+            &[],
+            &[],
+            &[the_history, offer("Notes", notes.collect())],
+            Loaded::default(),
+        );
+        assert!(catalog.already_there("read the weather").is_empty());
     }
 
     #[test]
