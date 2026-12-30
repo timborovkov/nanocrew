@@ -373,6 +373,8 @@ export interface Member extends Look {
     used_at: string;
     /** Where it is among what someone pinned, or null if they didn’t. */
     pinned: number | null;
+    /** Whether something was finished there that they haven’t looked at yet. */
+    unread: boolean;
 }
 
 /** The parts of a nano that say who it is. */
@@ -392,6 +394,8 @@ export interface ListedGroup {
     used_at: string;
     /** Where it is among what someone pinned, or null if they didn’t. */
     pinned: number | null;
+    /** Whether something was finished there that they haven’t looked at yet. */
+    unread: boolean;
 }
 
 /** One nano set aside. */

@@ -12,6 +12,7 @@ pub mod browser_files;
 pub mod call_settings;
 pub mod challenges;
 pub mod chat_apps;
+pub mod chat_reads;
 pub mod chat_search;
 pub mod chatgpt;
 pub mod chats;
