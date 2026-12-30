@@ -1,6 +1,6 @@
 import { router } from '@inertiajs/react';
 import { PlusIcon, SquareIcon } from 'lucide-react';
-import { useId, useRef } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
 import type { ClipboardEvent, KeyboardEvent, ReactNode, RefObject } from 'react';
 
 import { DictationLine, DictationStatus, MicButton } from '@/components/chat/Dictation';
@@ -16,9 +16,11 @@ import { NOT_HERE } from '@/lib/commands';
 import type { Command } from '@/lib/commands';
 import { useMention } from '@/lib/mention-box';
 import type { Choice } from '@/lib/mentions';
-import { MAX_TEXT, MESSAGE_BOX } from '@/lib/message';
+import { fillBox, MESSAGE_BOX } from '@/lib/message';
 import type { MessageForm } from '@/lib/message';
 import { useSpeaking } from '@/lib/speaking';
+import { say } from '@/lib/toasts';
+import { isSend, useTouch } from '@/lib/touch';
 import { cn } from '@/lib/utils';
 
 interface Props {
@@ -46,6 +48,8 @@ interface Props {
     box: RefObject<HTMLTextAreaElement | null>;
 }
 
+const NO_FILES_HERE = 'A group only takes text. Send files in a nano’s own chat.';
+
 /** Where a message is written, with its files and what's going on with the last one. */
 export default function Composer({
     name,
@@ -63,11 +67,14 @@ export default function Composer({
     box,
 }: Props) {
     const { message, ...speaking } = useSpeaking(chat, name, written, box);
-    const { text, picks, replies, sending, problem, write, add, remove } = message;
+    const { picks, replies, sending, problem, type, add, remove } = message;
     const label = `Message ${name}`;
     const mention = useMention(message, nanos ?? others, box, nanos !== undefined);
     const skills = useSkillPicker(message, [...commands, ...everywhere(name, chat)], nanos);
     const chipId = useId();
+    const isTouch = useTouch();
+
+    useLayoutEffect(() => fillBox(box.current, chat));
 
     function send(options?: { queued: boolean }) {
         // What they're saying may still belong to it...
@@ -78,7 +85,7 @@ export default function Composer({
 
     /** Whether the key sent it. */
     function sendWith(event: KeyboardEvent): boolean {
-        if (!isSend(event)) {
+        if (!isSend(event, isTouch)) {
             return false;
         }
 
@@ -133,9 +140,7 @@ export default function Composer({
                     aria-describedby={replies.length > 0 ? chipId : undefined}
                     aria-label={label}
                     placeholder={replies.length > 0 ? 'Your answer' : (placeholder ?? label)}
-                    maxLength={MAX_TEXT}
-                    value={text}
-                    onChange={({ target }) => write(target.value, target.selectionStart)}
+                    onChange={({ target }) => type(target.value, target.selectionStart)}
                     onSelect={mention.onSelect}
                     onBlur={mention.close}
                     onKeyDown={(event) => {
@@ -151,16 +156,23 @@ export default function Composer({
                         }
                     }}
                     onPaste={(event) => {
-                        const files = nanos ? [] : filesIn(event);
+                        const files = filesIn(event);
 
-                        if (files.length > 0) {
-                            event.preventDefault();
+                        if (files.length === 0) {
+                            return;
+                        }
+
+                        event.preventDefault();
+
+                        if (nanos) {
+                            say({ text: NO_FILES_HERE, isProblem: true });
+                        } else {
                             add(files);
                         }
                     }}
                     className="block field-sizing-content max-h-52 w-full resize-none bg-transparent px-2.5 pt-1.5 pb-3 text-body-lg outline-none placeholder:text-muted-foreground"
                 />
-                <div className="flex flex-wrap items-center gap-1 pointer-fine:[&_button]:h-9 pointer-fine:[&_button]:min-w-9 [&_button]:rounded-full">
+                <div className="chat-buttons flex flex-wrap items-center gap-1 pointer-fine:[&_button]:h-9 pointer-fine:[&_button]:min-w-9 [&_button]:rounded-full">
                     {!nanos && <FileButton onFiles={add} />}
                     {tools}
                     <div className="ml-auto flex gap-1">
@@ -254,11 +266,6 @@ function StopButton({ name, chat }: { name: string; chat: string }) {
             <SquareIcon className="size-3 fill-current" />
         </Button>
     );
-}
-
-/** Enter sends, unless it starts a new line or picks a word in an input method. */
-function isSend({ key, shiftKey, nativeEvent }: KeyboardEvent): boolean {
-    return key === 'Enter' && !shiftKey && !nativeEvent.isComposing;
 }
 
 /** Escape also closes the list of an input method. */

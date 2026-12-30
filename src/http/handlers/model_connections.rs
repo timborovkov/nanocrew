@@ -6,7 +6,7 @@ use laravel::validation::InvalidInput;
 
 use crate::actions::devices::Login;
 use crate::actions::welcome::Step;
-use crate::actions::{models, usage};
+use crate::actions::{making_pictures, models, usage};
 use crate::http::handlers::{chatgpt_sign_ins, welcome};
 use crate::models::{ModelConnection, ModelConnectionPolicy, Provider, User};
 use crate::services::providers::{Access, Connected, Refusal};
@@ -37,13 +37,16 @@ pub async fn index(
 ) -> laravel::Result<Page> {
     let user_id = user.id;
     let connections = models::cards(user_id).await?;
+    let reader = user.clone();
 
     Ok(inertia::render(
         "Settings/Models",
         props! {
             connections => connections,
             backupModel => models::backup_model(&user),
+            pictureModel => making_pictures::card(&user).await?,
             specialModels => models::special_models(&user).await?,
+            summaries => inertia::lazy(async move || models::summaries(&reader).await),
             chatGptReturnsHere => chatgpt_sign_ins::returns_here(&request),
             chatGptRefusal => session.get::<String>(chatgpt_sign_ins::REFUSAL),
             plans => inertia::lazy(async move || usage::plans(user_id).await),
@@ -51,6 +54,7 @@ pub async fn index(
             // Asks the provider, so the page doesn't wait for it...
             allowances => inertia::defer(async move || usage::allowances(user_id).await),
             modelGroups => inertia::optional(async move || models::groups(user_id).await),
+            pictureGroups => inertia::optional(async move || making_pictures::choices(user_id).await),
         },
     ))
 }
@@ -113,7 +117,7 @@ pub async fn destroy(
 
 /// The page a form about models was on: this one, or the welcome.
 pub fn back(headers: &HeaderMap) -> Redirect {
-    welcome::back(welcome::is_from(headers), Step::Model, redirect!(index))
+    welcome::back_from(headers, Step::Model, redirect!(index))
 }
 
 /// Nothing is saved until the provider has answered.

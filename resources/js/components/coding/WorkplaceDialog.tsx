@@ -68,6 +68,7 @@ function WorkplaceForm({ signedIn, workplace, onSaved }: FormProps) {
         all_nanos: workplace?.all_nanos ?? true,
         nano_ids: workplace?.nano_ids ?? [],
         asks: workplace?.asks ?? true,
+        fixes_checks: workplace?.fixes_checks ?? false,
     });
 
     function save(event: FormEvent) {
@@ -164,6 +165,12 @@ function WorkplaceForm({ signedIn, workplace, onSaved }: FormProps) {
                 hint="You see each task and say yes before the agent starts, in every mode."
                 checked={data.asks}
                 onChange={(asks) => setData('asks', asks)}
+            />
+            <SwitchField
+                label="Fix failed checks"
+                hint="When GitHub Actions fails on a pull request from here, your nano has the agent fix it, up to three times. Then it asks you. Needs GitHub connected."
+                checked={data.fixes_checks}
+                onChange={(fixes) => setData('fixes_checks', fixes)}
             />
             <Problem text={offline} />
             <DialogFooter>

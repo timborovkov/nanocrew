@@ -9,6 +9,8 @@ use app::models::{
     FieldKind, McpServer, McpTool, Nano, Review, Run, RunStatus, SearchService, SearchSetting, ServerKind, Space,
     SpaceMember, ToolRule, Trigger, User,
 };
+use app::services::apps::KeyApi;
+use app::services::mcp::Failure;
 use app::testing::{join, owner, settle, space_of};
 use futures_util::future::join_all;
 use laravel::ai::{Agent, Reply};
@@ -551,6 +553,86 @@ async fn a_turned_down_key_can_be_replaced(app: Application) -> laravel::Result<
         .assert_redirect();
     let api = McpServer::find_or_fail(api.id).await?;
     assert!(!api.needs_sign_in && api.problem.is_none());
+
+    Ok(())
+}
+
+/// An app whose key goes to its own API instead of its MCP server.
+fn by_key(server: &FakeServer) -> KeyApi {
+    let mut description = pets();
+    description["paths"]["/me"] = json!({ "get": { "operationId": "whoami" } });
+
+    KeyApi {
+        address: format!("{}/v1", server.origin).leak(),
+        description: description.to_string().leak(),
+        check: "whoami",
+        reads: &["addPet"],
+    }
+}
+
+#[laravel::test(app = at_home)]
+async fn a_key_for_an_app_is_tried_at_its_api_first(_app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = pet_shop().await;
+    let api = by_key(&server);
+    server.change().instead.push((
+        "/v1/me".to_owned(),
+        "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n".to_owned(),
+    ));
+
+    let refused = apis::open_with_key(user.id, &api, KEY).await?;
+    assert_eq!(refused.err(), Some(Failure::NeedsSignIn));
+    assert!(server.requests("/v1/me")[0].head.contains(&format!("Bearer {KEY}")));
+
+    // One that may not see this can still be good for the rest...
+    for answer in [
+        "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n".to_owned(),
+        json_answer(&json!({})),
+    ] {
+        server.change().instead.last_mut().expect("an answer").1 = answer;
+        let (address, session) = apis::open_with_key(user.id, &api, KEY).await?.expect("a session");
+
+        assert_eq!(address.url, api.address);
+        assert_eq!(session.tools.len(), 3);
+        // Its description can't say so itself, because that may be a stranger's...
+        assert!(session.tools.iter().all(|tool| tool.read_only));
+    }
+
+    let gone = KeyApi {
+        address: "http://127.0.0.1:9/v1",
+        ..api
+    };
+    let refused = apis::open_with_key(user.id, &gone, KEY).await?;
+    assert_eq!(refused.err(), Some(Failure::Unreachable));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_tools_for_a_key_come_along_with_an_update(_app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = McpServer::factory()
+        .state(move |made, _| {
+            made.user_id(user.id)
+                .kind(ServerKind::Api)
+                .address("https://api.hubapi.com/")
+                .description_address(Some("nanocrew:hubspot".to_owned()))
+        })
+        .create()
+        .await?;
+
+    // Nothing is asked of HubSpot for this...
+    connections::check(&server)
+        .await?
+        .map(|_| ())
+        .map_err(|_| laravel::abort(500))?;
+    let tools = connections::tools_of(&server).await?;
+    let reads = |name: &str| tools.iter().any(|tool| tool.name == name && tool.read_only);
+    assert!(reads("search_records") && !reads("update_record"));
+    assert!(tools.iter().all(|tool| tool.review() == Review::New));
+
+    let label = connections::labels(&server).await?.remove(0);
+    assert_eq!(label.app.as_deref(), Some("hubspot"));
 
     Ok(())
 }
@@ -1137,6 +1219,7 @@ async fn leave(person: &User, nano: &Nano, by: &User) -> laravel::Result<()> {
 #[laravel::test(app = at_home)]
 async fn the_api_of_an_app_that_costs_money_asks_too(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
     let described = json!({
         "openapi": "3.1.0",
         "info": { "title": "Monid", "version": "1" },
@@ -1161,11 +1244,8 @@ async fn the_api_of_an_app_that_costs_money_asks_too(app: Application) -> larave
     .await?;
     look_at_all(&api).await?;
 
-    let tools = connections::tools_of(&api).await?;
-    let rules: Vec<_> = tools
-        .iter()
-        .map(|tool| (tool.name.as_str(), connections::connected_tool(&api, tool).rule))
-        .collect();
+    let tools = connections::connected_tools(&nano, &user).await?;
+    let rules: Vec<_> = tools.values().map(|tool| (tool.tool.as_str(), tool.rule)).collect();
     assert_eq!(rules, [("post_v1_run", ToolRule::Ask)]);
 
     Ok(())

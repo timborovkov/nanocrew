@@ -19,10 +19,10 @@ A nano asks first when the words look private, such as an email address, a phone
 
 ## The built-in search
 
-Nanocrew's image has [SearXNG](https://docs.searxng.org) in it, which asks Google and DuckDuckGo and puts together what they find. It runs on your server, keeps no searches, and tells them nothing about you or your nanos. They do get the words, and your server's address.
+Nanocrew's image has [SearXNG](https://docs.searxng.org) in it, which asks Google. Only when Google finds nothing or doesn't answer does it ask DuckDuckGo too. It runs on your server, keeps no searches, and tells them nothing about you or your nanos. Whoever is asked does get the words, and your server's address.
 
 - It starts with the first search, which takes a few seconds longer. From then on it takes about 100 MB of memory, until Nanocrew restarts or you choose another service.
-- **Search engines refuse servers that search a lot,** for minutes or for an hour. At a cloud provider that can happen after a few dozen searches, because others there use the same addresses. Nanos then hear that the search failed. If that happens often, choose another service.
+- **Search engines refuse servers that search a lot,** for minutes or for an hour. At a cloud provider that can happen after a few dozen searches, because others there use the same addresses. DuckDuckGo wants a CAPTCHA after a few searches in a row, so Nanocrew leaves five seconds between those. When only one of them looked and found nothing, nanos hear that too. When neither answers, they hear that the search failed, and Nanocrew's log says why. If that happens often, choose another service.
 - It's updated with Nanocrew, because search engines change.
 - Only Nanocrew can reach it. It runs as a user of its own, which can't read your database or keys.
 

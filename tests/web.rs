@@ -184,6 +184,63 @@ async fn the_built_in_search_works_from_the_start(app: Application) -> laravel::
     Ok(())
 }
 
+#[laravel::test(app = with_built_in_search)]
+async fn the_built_in_search_only_fails_when_no_engine_answers(app: Application) -> laravel::Result<()> {
+    std::fs::write(concat!(env!("CARGO_TARGET_TMPDIR"), "/search"), "")?;
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (_, nano) = nano(ApprovalMode::Never).await?;
+    let finds = json!({ "results": [{ "title": "Oats", "url": "https://oats.test/", "content": "Kept." }] });
+    let nothing = json!({ "results": [], "unresponsive_engines": [] });
+    let refuses = json!({ "results": [], "unresponsive_engines": [["one", "CAPTCHA"]] });
+    let answers_with = |answer: &Value| client::response().json(answer.clone());
+    let breaks = || client::response().status(500);
+
+    // What Google and DuckDuckGo say, how many of them are asked, how many results that makes, and who the
+    // nano hears was missing...
+    for (google, duckduckgo, asked, results, missing) in [
+        (&finds, answers_with(&refuses), 1, Some(1), None),
+        (
+            &nothing,
+            answers_with(&refuses),
+            2,
+            Some(0),
+            Some("DuckDuckGo didn't answer"),
+        ),
+        (&nothing, breaks(), 2, Some(0), Some("DuckDuckGo didn't answer")),
+        (
+            &refuses,
+            answers_with(&nothing),
+            2,
+            Some(0),
+            Some("Google didn't answer"),
+        ),
+        (&refuses, answers_with(&finds), 2, Some(1), None),
+        (&refuses, answers_with(&refuses), 2, None, None),
+    ] {
+        let http = client::fake()
+            .with("127.0.0.1:18088/healthz", "OK")
+            .with("127.0.0.1:18088/search*engines=google+cse", google.clone())
+            .with("127.0.0.1:18088/search*engines=duckduckgo", duckduckgo);
+        let chat = work(&nano, vec![search("oats")]).await?;
+        let answer = answers(&chat).pop().expect("an answer");
+
+        assert_eq!(answer["results"].as_array().map(Vec::len), results, "{answer}");
+        assert_eq!(
+            answer.to_string().contains("Neither Google nor DuckDuckGo answered"),
+            results.is_none(),
+            "{answer}"
+        );
+        assert_eq!(answer["note"].is_string(), missing.is_some(), "{answer}");
+        assert!(
+            missing.is_none_or(|missing| answer["note"].as_str().is_some_and(|note| note.contains(missing))),
+            "{answer}"
+        );
+        http.assert_sent_count(1 + asked);
+    }
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn a_nano_searches_and_reads_without_its_computer(app: Application) -> laravel::Result<()> {
     use_keenable().await?;
@@ -860,7 +917,8 @@ async fn nothing_takes_over_for_someones_own_search(app: Application) -> laravel
         ),
         (
             client::response().json(json!({ "results": [], "unresponsive_engines": [["bing", "timeout"]] })),
-            "None of the search engines that SearXNG asks answered, so this wasn't done.",
+            "SearXNG found nothing, but not all of the search engines it asks answered. So this doesn't say that there's \
+             nothing.",
         ),
     ] {
         let http = client::fake().with("*", answer);

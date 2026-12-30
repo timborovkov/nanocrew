@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use app::actions::deliveries::CUT_SHORT;
 use app::actions::nanos::open_conversation;
+use app::actions::shared_files::Form;
 use app::actions::subagents::MAX_PER_REQUEST;
 use app::actions::transcripts::Transcript;
 use app::actions::{
@@ -2298,17 +2299,17 @@ async fn reports_share_what_one_request_may_give_a_group(app: Application) -> la
         sandbox.write_file(&nano.sandbox, name, name.as_bytes()).await?;
     }
 
-    shared_files::give(&member, &run, &names[..6], None).await?;
-    let error = shared_files::give(&member, &report, &names[6..], None)
+    shared_files::give(&member, &run, &names[..6], Form::AsItIs, None).await?;
+    let error = shared_files::give(&member, &report, &names[6..], Form::AsItIs, None)
         .await
         .err()
         .expect("too many")
         .to_string();
     assert!(error.contains("You gave 6 so far"), "{error}");
-    shared_files::give(&member, &report, &names[6..10], None).await?;
+    shared_files::give(&member, &report, &names[6..10], Form::AsItIs, None).await?;
 
     // The next request has its own...
-    shared_files::give(&member, &later, &names[10..], None).await?;
+    shared_files::give(&member, &later, &names[10..], Form::AsItIs, None).await?;
     let messages = GroupMessage::query().pluck(GroupMessage::id).await?;
     let requests: std::collections::HashSet<_> = shared_files::requests_of(messages).await?.into_values().collect();
     assert_eq!(requests.len(), 2);

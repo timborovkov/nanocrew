@@ -12,8 +12,16 @@
     .chat-log {
         @apply flex flex-col items-start;
 
-        > * + * {
+        /*
+         * Never end a rule in `+ *` here. When a line comes or goes, a browser then styles everything in the
+         * lines after it again, and no letter someone types shows up until that's done.
+         */
+        > * {
             @apply mt-8;
+        }
+
+        > :first-child {
+            @apply mt-0;
         }
 
         > :is([data-from='nano'], [data-from='tool']) + :is([data-from='tool'], [data-from='nano']),
@@ -39,7 +47,7 @@
         > [data-from='face'] {
             @apply relative h-0 w-10 max-sm:invisible;
 
-            + * {
+            + :where([data-from], .chat-note) {
                 @apply mt-0;
             }
 
@@ -58,7 +66,7 @@
         }
 
         > * + [data-from='note'],
-        > [data-from='speaker'] + * {
+        > [data-from='speaker'] + :where([data-from], .chat-note) {
             @apply mt-1;
         }
     }
@@ -72,7 +80,10 @@
         }
     }
 
-    /* Room for the nano's face beside its own side. A phone has none to spare. */
+    /*
+     * Room for the nano's face beside its own side. A phone has none to spare. Where there's enough beside the
+     * column, the face stands out there, so what's said is right above the message box.
+     */
     .chat-log[data-faces]
         > :is(
             [data-from='nano'],
@@ -83,6 +94,11 @@
             [data-continues]
         ) {
         @apply sm:ml-14 sm:w-[calc(100%-3.5rem)];
+        @apply @min-[57rem]/timeline:ml-0 @min-[57rem]/timeline:w-full;
+    }
+
+    .chat-log[data-faces] > :is([data-from='face'], [data-from='thinking']:not([data-continues])) {
+        @apply @min-[57rem]/timeline:-ml-14;
     }
 
     /* What someone jumped to, until they've seen it. */
@@ -245,6 +261,42 @@
         anchor-name: --chat-box;
 
         @apply rounded-4xl border bg-popover p-2.5 shadow-box transition-colors focus-within:border-input;
+    }
+}
+
+/*
+ * On a phone the box is one line until there's something in it, so the chat gets the room. That goes by the
+ * placeholder, which only comes and goes with the first letter, never with the next ones. Outside of a layer,
+ * because it takes apart what the box has on a wider screen.
+ */
+@media (width < 48rem) {
+    .chat-box {
+        @apply p-2;
+    }
+
+    .chat-box:has(> textarea:first-child:placeholder-shown) {
+        @apply flex items-center gap-1 rounded-full;
+
+        > textarea {
+            @apply order-1 w-auto min-w-0 flex-1 p-1;
+
+            &::placeholder {
+                @apply truncate;
+            }
+        }
+
+        > .chat-buttons {
+            @apply contents;
+
+            > :last-child {
+                @apply order-2 ml-0;
+            }
+        }
+
+        .chat-later,
+        &:not(:focus-within) .chat-focused {
+            @apply hidden;
+        }
     }
 }
 

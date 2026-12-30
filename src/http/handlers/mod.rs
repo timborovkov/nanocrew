@@ -1,3 +1,8 @@
+use std::sync::Arc;
+
+use laravel::inertia::{self, Prop};
+use serde::Serialize;
+
 pub mod answers;
 pub mod apis;
 pub mod approval_queue;
@@ -11,6 +16,7 @@ pub mod backups;
 pub mod call_settings;
 pub mod chat_accounts;
 pub mod chat_apps;
+pub mod chat_reads;
 pub mod chatgpt_sign_ins;
 pub mod coding_computers;
 pub mod coding_terminals;
@@ -28,6 +34,7 @@ pub mod dictations;
 pub mod feed;
 pub mod files;
 pub mod github_deliveries;
+pub mod given_files;
 pub mod given_logins;
 pub mod goals;
 pub mod group_files;
@@ -153,3 +160,16 @@ pub mod webhooks;
 pub mod welcome;
 pub mod whatsapp;
 pub mod work_histories;
+
+/// A prop that's only read when a page asks for it, as most do for a few at a time. `state` is what it's read for.
+fn lazy<S, T, F, Fut>(state: &Arc<S>, read: F) -> Prop
+where
+    S: Send + Sync + 'static,
+    T: Serialize + Send + 'static,
+    F: FnOnce(Arc<S>) -> Fut + Send + 'static,
+    Fut: Future<Output = laravel::Result<T>> + Send + 'static,
+{
+    let state = state.clone();
+
+    inertia::lazy(move || read(state))
+}

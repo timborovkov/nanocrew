@@ -17,7 +17,7 @@ export function KeepAtItButton({ isOn, onToggle }: Props) {
             aria-label="Keep at it"
             aria-pressed={isOn}
             title="Keep at it until it’s done, for days if it takes that"
-            className={cn('text-muted-foreground', isOn && 'bg-muted text-foreground')}
+            className={cn('chat-later text-muted-foreground', isOn && 'bg-muted text-foreground')}
             onClick={onToggle}
         >
             <InfinityIcon />

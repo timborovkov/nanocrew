@@ -48,12 +48,19 @@ export default function Connection({ server, tools, ...signIn }: Props) {
 /** Where the tools of an API come from. */
 function Described({ address }: { address: string | null }) {
     return (
-        <p className="text-body-sm wrap-anywhere text-muted-foreground">
-            {address
-                ? `Its tools come from the description at ${address}`
-                : 'Its tools come from a description you pasted. If that changes, add the API again.'}
-        </p>
+        <p className="text-body-sm wrap-anywhere text-muted-foreground">{describedText(address)}</p>
     );
+}
+
+function describedText(address: string | null): string {
+    if (!address) {
+        return 'Its tools come from a description you pasted. If that changes, add the API again.';
+    }
+
+    // As in `services::apps::own_description`...
+    return address.startsWith('nanocrew:')
+        ? 'It has the tools that Nanocrew brings along for a key. Signing in with your account can give you more.'
+        : `Its tools come from the description at ${address}`;
 }
 
 function Name({ server }: { server: Server }) {

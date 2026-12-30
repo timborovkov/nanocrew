@@ -4,15 +4,15 @@ use serde_json::Value;
 
 use super::{is_id, is_theirs};
 use crate::services::chat_apps::{Attached, Incoming};
+use crate::services::chat_text::without_name;
 
-/// Read a message that someone in this company wrote to the bot alone. Everything else Teams tells a bot
-/// is nothing: that someone added it, reacted or changed a message, or wrote in a group.
+/// Read a message that someone in this company wrote to the bot, alone or by naming it in a group or a channel.
+/// Everything else Teams tells a bot is nothing: that someone added it, reacted or changed a message.
 pub fn read(call: &Value, tenant: &str) -> Option<Incoming> {
     let text = |value: &Value| value.as_str().filter(|text| !text.is_empty()).map(ToOwned::to_owned);
 
     let is_ours = call["type"] == "message"
         && call["channelId"] == "msteams"
-        && call["conversation"]["conversationType"] == "personal"
         && call["channelData"]["tenant"]["id"]
             .as_str()
             .is_some_and(|from| from.eq_ignore_ascii_case(tenant));
@@ -20,6 +20,12 @@ pub fn read(call: &Value, tenant: &str) -> Option<Incoming> {
     if !is_ours {
         return None;
     }
+
+    let name = match call["conversation"]["conversationType"].as_str()? {
+        "personal" => None,
+        "groupChat" | "channel" => Some(name_in(call)?),
+        _ => return None,
+    };
 
     // The other id is only for this bot, and this one stays the same...
     let sender = text(&call["from"]["aadObjectId"]).filter(|id| is_id(id))?;
@@ -30,12 +36,30 @@ pub fn read(call: &Value, tenant: &str) -> Option<Incoming> {
         sender: sender.to_lowercase(),
         chat: conversation(call["serviceUrl"].as_str()?, call["conversation"]["id"].as_str()?)?,
         message: text(&call["id"])?,
-        words: text(&call["text"]).unwrap_or_default(),
-        forwarded: files.iter().any(is_forwarded),
+        words: match name {
+            Some(name) => without_name(call["text"].as_str().unwrap_or_default(), name),
+            None => text(&call["text"]).unwrap_or_default(),
+        },
+        // An answer to someone in a group can come with their words in the text...
+        forwarded: files
+            .iter()
+            .any(|file| is_forwarded(file) || name.is_some() && is_reply(file)),
         files: files.iter().filter_map(file).collect(),
         moment: sent.as_second().to_string(),
         name: text(&call["from"]["name"]),
+        among_others: name.is_some(),
     })
+}
+
+/// How a message names the bot, exactly as it's in the text, if it does.
+fn name_in(call: &Value) -> Option<&str> {
+    let bot = call["recipient"]["id"].as_str().filter(|id| !id.is_empty())?;
+
+    call["entities"]
+        .as_array()?
+        .iter()
+        .find(|entity| entity["type"] == "mention" && entity["mentioned"]["id"] == bot)?["text"]
+        .as_str()
 }
 
 /// Where to write to a conversation.
@@ -63,11 +87,18 @@ fn is_forwarded(attached: &Value) -> bool {
             .is_some_and(|html| html.contains("schema.skype.com/Forward"))
 }
 
+fn is_reply(attached: &Value) -> bool {
+    attached["content"]
+        .as_str()
+        .is_some_and(|html| html.contains("schema.skype.com/Reply"))
+}
+
 /// Pictures in a message can be read. Teams keeps other files elsewhere, where the bot has no way in.
 fn file(attached: &Value) -> Option<Attached> {
     let kind = attached["contentType"].as_str().unwrap_or_default();
 
-    if kind == "text/html" || kind.contains("forwarded") {
+    // The second is what it answers...
+    if matches!(kind, "text/html" | "messageReference") || kind.contains("forwarded") {
         return None;
     }
 
@@ -137,6 +168,35 @@ mod tests {
             *call.pointer_mut(path).expect("a field") = value;
             assert_eq!(read(&call, TENANT), None, "{path}");
         }
+    }
+
+    #[test]
+    fn a_group_only_gets_in_by_naming_the_bot() {
+        let mut call = call();
+        call["recipient"] = json!({ "id": "28:bot", "name": "Nanocrew" });
+        call["conversation"] = json!({ "conversationType": "channel", "id": "19:a@thread.tacv2;messageid=14" });
+        call["text"] = json!("<at>Nanocrew</at> hello");
+        assert_eq!(read(&call, TENANT), None);
+
+        let naming = |id: &str| json!([{ "type": "mention", "mentioned": { "id": id }, "text": "<at>Nanocrew</at>" }]);
+        call["entities"] = naming("29:someone");
+        assert_eq!(read(&call, TENANT), None);
+
+        call["entities"] = naming("28:bot");
+        let message = read(&call, TENANT).expect("a message");
+        assert_eq!((&*message.words, message.among_others), ("hello", true));
+        assert!(
+            message
+                .chat
+                .ends_with("/v3/conversations/19:a@thread.tacv2;messageid=14"),
+            "{}",
+            message.chat
+        );
+        assert!(!message.forwarded);
+
+        call["attachments"][0]["content"] =
+            json!("<blockquote itemtype=\"http://schema.skype.com/Reply\">x</blockquote>");
+        assert!(read(&call, TENANT).expect("a message").forwarded);
     }
 
     #[test]

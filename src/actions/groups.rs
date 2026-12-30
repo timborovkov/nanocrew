@@ -15,7 +15,8 @@ use crate::actions::nanos::PARTICIPANT;
 use crate::actions::replies;
 use crate::actions::runs::{self, Place};
 use crate::actions::{
-    delegation, message_queue, people, pins, previews, questions, shared_files, spaces, subagents, uploads, waiting,
+    chat_reads, delegation, message_queue, people, pins, previews, questions, shared_files, spaces, subagents, uploads,
+    waiting,
 };
 use crate::ai::skills;
 use crate::models::{
@@ -59,6 +60,8 @@ pub struct Listed {
     used_at: Timestamp,
     /// Where it is among what they pinned, if they did.
     pinned: Option<u32>,
+    /// Whether a nano wrote something they haven't looked at yet.
+    unread: bool,
 }
 
 #[derive(Serialize)]
@@ -104,47 +107,69 @@ pub async fn list(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
         .get()
         .await?;
     let pins = pins::of(viewer).await?;
-    let mut listed = Vec::with_capacity(groups.len());
+    let unread = chat_reads::unread_groups(space_id, viewer).await?;
+    // All at once, because the sidebar has them on every page...
+    let ids: Vec<u64> = groups.iter().map(|group| group.id).collect();
+    let mut unfinished = Run::unfinished()
+        .filter(Run::group_id.is_in(ids.clone()))
+        .filter(Run::subagent_id.is_null())
+        .order_by(Run::id.asc())
+        .get()
+        .await?;
+    let mut members = seated(ids).await?;
+    let mut latest: HashMap<u64, GroupMessage> = GroupMessage::query()
+        .filter(db::raw!(
+            "group_messages.id IN (
+                SELECT (SELECT MAX(id) FROM group_messages WHERE group_id = groups.id)
+                FROM groups WHERE space_id = {space_id}
+            )"
+        ))
+        .get()
+        .await?
+        .into_iter()
+        .map(|message| (message.group_id, message))
+        .collect();
+    let writers = writers(latest.values().filter(|message| !message.is_theirs(viewer))).await?;
 
-    for group in groups {
-        let mut unfinished = unfinished(&group).await?;
-        unfinished.retain(|run| run.subagent_id.is_none());
-        let latest = GroupMessage::query()
-            .filter(GroupMessage::group_id.eq(group.id))
-            .order_by(GroupMessage::id.desc())
-            .first()
-            .await?;
-        let members = members(&group).await?;
-        let preview = match &latest {
-            Some(message) => preview(message, viewer).await?,
-            None => String::new(),
-        };
+    Ok(groups
+        .into_iter()
+        .map(|group| {
+            let unfinished: Vec<Run> = unfinished
+                .extract_if(.., |run| run.group_id == Some(group.id))
+                .collect();
+            let latest = latest.remove(&group.id);
 
-        listed.push(Listed {
-            id: group.id,
-            name: group.name,
-            members: members.into_iter().map(|(_, nano)| Face::from(nano)).collect(),
-            status: Status::of(&unfinished, viewer),
-            working: unfinished.iter().any(|run| run.status != RunStatus::Waiting),
-            at: latest.as_ref().map(|message| message.created_at),
-            used_at: latest.as_ref().map_or(group.created_at, |message| message.created_at),
-            preview,
-            pinned: pins.group(group.id),
-        });
-    }
-
-    Ok(listed)
+            Listed {
+                id: group.id,
+                name: group.name,
+                members: members
+                    .extract_if(.., |(seat, _)| seat.group_id == group.id)
+                    .map(|(_, nano)| Face::from(nano))
+                    .collect(),
+                status: Status::of(&unfinished, viewer),
+                working: unfinished.iter().any(|run| run.status != RunStatus::Waiting),
+                at: latest.as_ref().map(|message| message.created_at),
+                used_at: latest.as_ref().map_or(group.created_at, |message| message.created_at),
+                preview: latest
+                    .as_ref()
+                    .map(|message| preview(message, viewer, &writers))
+                    .unwrap_or_default(),
+                pinned: pins.group(group.id),
+                unread: unread.contains(&group.id),
+            }
+        })
+        .collect())
 }
 
-async fn preview(message: &GroupMessage, viewer: Person) -> laravel::Result<String> {
+fn preview(message: &GroupMessage, viewer: Person, writers: &Writers) -> String {
     let start: String = message.words().chars().take(1_000).collect();
     let line = match &message.author {
         Some(author) => format!("{author}: {}", previews::plain(&start)),
         None if message.is_theirs(viewer) => start,
-        None => format!("{}: {start}", writers([message]).await?.name(message)),
+        None => format!("{}: {start}", writers.name(message)),
     };
 
-    Ok(line.chars().take(PREVIEW_CHARS).collect())
+    line.chars().take(PREVIEW_CHARS).collect()
 }
 
 /// The names of whoever wrote in a group, by their ID.
@@ -187,8 +212,13 @@ pub async fn with(nano_id: u64) -> laravel::Result<Vec<u64>> {
 
 /// A group's nanos with their seats, archived ones too, in the order they joined.
 pub async fn members(group: &Group) -> laravel::Result<Vec<(Seat, Nano)>> {
+    seated(vec![group.id]).await
+}
+
+/// The same for several groups at once.
+async fn seated(group_ids: Vec<u64>) -> laravel::Result<Vec<(Seat, Nano)>> {
     let seats = Seat::query()
-        .filter(Seat::group_id.eq(group.id))
+        .filter(Seat::group_id.is_in(group_ids))
         .order_by(Seat::id.asc())
         .get()
         .await?;
@@ -207,9 +237,8 @@ pub async fn members(group: &Group) -> laravel::Result<Vec<(Seat, Nano)>> {
 
 /// The group's runs that haven't ended yet, oldest first.
 pub async fn unfinished(group: &Group) -> laravel::Result<Vec<Run>> {
-    Run::query()
+    Run::unfinished()
         .filter(Run::group_id.eq(group.id))
-        .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running, RunStatus::Waiting]))
         .order_by(Run::id.asc())
         .get()
         .await
@@ -1235,7 +1264,7 @@ async fn withdraw(group: &Group, nano: &Nano) -> laravel::Result<Aftermath> {
     let mut left = unfinished(group).await?;
     left.retain(|run| run.nano_id == nano.id);
     let asked = delegation::open_from(nano, Some(group.id)).await?;
-    delegation::close_mentions(&left).await?;
+    delegation::close_mentions(nano, group.id).await?;
 
     delegation::withdraw(left, asked).await
 }

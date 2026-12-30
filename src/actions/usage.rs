@@ -150,6 +150,9 @@ fn write_down(record: impl Future<Output = laravel::Result<()>> + Send + 'static
 /// Wait until every answer so far is written down. The runner does after each run, because a server
 /// that's shutting down only waits for the runner.
 pub async fn settle() {
+    // Or the second of two that wait would find nothing left, and go on before it's saved...
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _turn = ONE_AT_A_TIME.lock().await;
     let saving = std::mem::take(&mut *SAVING.lock().unwrap_or_else(PoisonError::into_inner));
 
     for record in saving {

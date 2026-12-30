@@ -5,7 +5,7 @@ use app::actions::approvals::Gate;
 use app::actions::nanos::open_conversation;
 use app::actions::sources::{Replacement, Rewrite};
 use app::actions::{chats, pages, runs};
-use app::ai::NanoAgent;
+use app::ai::{Abilities, NanoAgent};
 use app::models::{Block, Nano, Page, PageKind, PagePicture, PageRevision, Run, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Browser;
@@ -798,7 +798,10 @@ async fn whoever_runs_the_install_can_keep_libraries_out(app: Application) -> la
     let person = owner(&nano).await?;
     let told = |loads| {
         NanoAgent::new(nano.clone(), Gate::new(person), Browser::Ready)
-            .loading_libraries(loads)
+            .with_abilities(Abilities {
+                loads_libraries: loads,
+                ..Abilities::default()
+            })
             .instructions()
     };
     assert!(told(false).contains("load no libraries") && !told(true).contains("load no libraries"));
@@ -807,6 +810,28 @@ async fn whoever_runs_the_install_can_keep_libraries_out(app: Application) -> la
 
     choose(&user, true).await.assert_redirect();
     assert_eq!(misses(&page).await, false);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_chat_opens_after_a_call_nobody_can_read(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+
+    for (tool, arguments) in [
+        ("make_artifact", json!("{\"title\": \"Tea\", \"source\": \"<p>")),
+        ("change_artifact", json!(["edits"])),
+        ("change_artifact", json!({ "id": 1, "edits": "all" })),
+        ("run_command", json!("{\"command\": ")),
+    ] {
+        let shown = used(&nano, tool, arguments.clone()).await?;
+        let fields = if arguments.is_object() { arguments } else { json!({}) };
+
+        assert_eq!(shown["arguments"], fields, "{shown}");
+        assert_eq!(shown["failed"], true, "{shown}");
+        open(&app, &user, &format!("/nanos/{}", nano.id)).await;
+    }
 
     Ok(())
 }

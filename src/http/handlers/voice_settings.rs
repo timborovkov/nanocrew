@@ -1,11 +1,14 @@
+use axum::http::HeaderMap;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::validation::{Sometimes, invalid};
 
 use crate::actions::devices::Login;
+use crate::actions::welcome::Step;
 use crate::actions::{live_voice, voice};
 use crate::http::handlers::model_choices::{ModelChoice, read};
+use crate::http::handlers::welcome;
 use crate::models::{Listens, Provider, Speaks, User};
 use crate::services::voice::Part;
 
@@ -76,6 +79,7 @@ pub async fn update(
 pub async fn model(
     Authenticated(user): Authenticated<User>,
     session: Session,
+    headers: HeaderMap,
     Valid(input): Valid<ModelChoice>,
 ) -> laravel::Result<Redirect> {
     let picked = read(&user, input).await?;
@@ -97,13 +101,14 @@ pub async fn model(
     let picked = picked.map(|(connection, id)| (connection.id, id));
     voice::pick(&user, &Login::of(&session), picked).await?;
 
-    Ok(redirect!(show))
+    Ok(back(&headers))
 }
 
 /// Pick the model that reads aloud.
 pub async fn speaker(
     Authenticated(user): Authenticated<User>,
     session: Session,
+    headers: HeaderMap,
     Valid(input): Valid<ModelChoice>,
 ) -> laravel::Result<Redirect> {
     let picked = read(&user, input).await?;
@@ -125,13 +130,14 @@ pub async fn speaker(
     let picked = picked.as_ref().map(|(connection, id)| (connection, id.clone()));
     voice::pick_speaker(&user, &Login::of(&session), picked).await?;
 
-    Ok(redirect!(show))
+    Ok(back(&headers))
 }
 
 /// Pick the model that talks in a voice chat, or none.
 pub async fn live(
     Authenticated(user): Authenticated<User>,
     session: Session,
+    headers: HeaderMap,
     Valid(input): Valid<ModelChoice>,
 ) -> laravel::Result<Redirect> {
     let picked = read(&user, input).await?;
@@ -146,5 +152,10 @@ pub async fn live(
     let picked = picked.map(|(connection, id)| (connection.id, id));
     live_voice::pick(&user, &Login::of(&session), picked).await?;
 
-    Ok(redirect!(show))
+    Ok(back(&headers))
+}
+
+/// The page the model was picked on: this one, or the welcome.
+fn back(headers: &HeaderMap) -> Redirect {
+    welcome::back_from(headers, Step::Defaults, redirect!(show))
 }

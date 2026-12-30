@@ -13,3 +13,10 @@ test('no rule asks what all of the page has in it', async () => {
 
     expect(rules).not.toMatch(/(^|[\s,(])(html|body|:root)[^\s,{]*:has\(/);
 });
+
+/** When a line comes or goes, browsers style everything in the lines after it again for such a rule. */
+test('no rule for the lines of a chat is for whatever comes after another', async () => {
+    const chat = await Bun.file(`${root}/resources/css/chat.css`).text();
+
+    expect(chat.replaceAll(/\/\*[\s\S]*?\*\//g, '')).not.toMatch(/[+~]\s*\*/);
+});

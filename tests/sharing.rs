@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use app::actions::deliveries::Delivery;
 use app::actions::nanos::open_conversation;
+use app::actions::shared_files::Form;
 use app::actions::{approvals, chats, delegation, group_chats, groups, nano_choices, runs, shared_files};
 use app::ai::NanoAgent;
 use app::models::{
@@ -137,7 +138,7 @@ async fn ask(nano: &Nano, run: &Run, other: &Nano, files: &[&str]) -> laravel::R
 async fn give(nano: &Nano, run: &Run, files: &[&str]) -> laravel::Result<Vec<String>> {
     let files: Vec<String> = files.iter().map(|&file| file.to_owned()).collect();
 
-    Ok(shared_files::give(nano, run, &files, None).await?.names)
+    Ok(shared_files::give(nano, run, &files, Form::AsItIs, None).await?.names)
 }
 
 #[laravel::test]
@@ -183,6 +184,114 @@ async fn files_go_along_with_a_request_and_come_back_with_the_answer(app: Applic
     assert!(approvals::has_outside_content(&pip).await? && approvals::has_outside_content(&scout).await?);
     assert_eq!(SharedFile::query().count().await?, 0);
     assert_eq!(on_disk().await?.len(), 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn whoever_it_works_for_gets_files_in_the_chat(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, pip, scout) = pair().await?;
+    sandbox
+        .write_file(&pip.sandbox, "books/tea.md", b"# Tea\n\nHot.")
+        .await?;
+    let fake = NanoAgent::fake()
+        .script([
+            Reply::call(
+                "give_files",
+                json!({ "files": ["/workspace/books/tea.md"], "as_pdf": true }),
+            ),
+            gives(&["books/tea.md"]),
+            Reply::text("Here's your book."),
+        ])
+        .prevent_stray_prompts();
+
+    say(&pip, "Give the book to me as a PDF").await?;
+    assert_eq!(fake.recorded().len(), 1);
+
+    let shown = chat(&pip).await?;
+    let given = |entry: usize| shown["entries"][entry]["output"]["value"]["files"][0].clone();
+    assert_eq!(given(1)["name"], "tea.pdf", "{shown}");
+    assert_eq!(given(2)["name"], "tea.md", "{shown}");
+
+    // Its own words and nothing else are in it, and the workspace is as it was...
+    let href = format!("/nanos/{}/given/{}", pip.id, given(1)["id"]);
+    let response = app.get(&href).acting_as(&user).await;
+    response
+        .assert_ok()
+        .assert_header("content-type", "application/octet-stream");
+    let files = SharedFile::query().order_by(SharedFile::id.asc()).get().await?;
+    let pdf = storage::disk("local")?.get(&files[0].path).await?;
+    let pdf = String::from_utf8_lossy(&pdf).into_owned();
+    assert!(pdf.starts_with("%PDF-") && pdf.contains("<h1>Tea</h1>"), "{pdf}");
+    assert!(sandbox.view_file(&pip.sandbox, "books/tea.pdf", 10_000).await.is_err());
+
+    // Only through its own nano, and only for whoever uses that...
+    let stranger = User::factory().create().await?;
+    app.get(&href).acting_as(&stranger).await.assert_not_found();
+    app.get(format!("/nanos/{}/given/{}", scout.id, files[0].id))
+        .acting_as(&user)
+        .await
+        .assert_not_found();
+    app.get(format!("/nanos/{}?shared={}", pip.id, files[1].id))
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("openedFile.name", "tea.md")
+        .equals("openedFile.kind", "document")
+        .equals("openedFile.href", format!("/nanos/{}/given/{}", pip.id, files[1].id));
+
+    // The sweep keeps what the chat still shows, and lets go of what no chat has any more...
+    shared_files::forget_unsent().await?;
+    shared_files::forget_old().await?;
+    assert!(
+        SharedFile::query()
+            .get()
+            .await?
+            .iter()
+            .all(|file| !file.path.is_empty())
+    );
+    let mut lost = files.into_iter().next().expect("a file");
+    update!(lost { run_id: None }).await?;
+    shared_files::forget_unsent().await?;
+    assert_eq!(SharedFile::query().count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_pdf_says_why_it_cant_be_made(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (_, pip, _) = pair().await?;
+    let run = running(&pip, Trigger::Message).await?;
+    sandbox.write_file(&pip.sandbox, "a.docx", b"PK\x03\x04\0\0").await?;
+    sandbox.write_file(&pip.sandbox, "b.md", b"![Tea](tea.png)").await?;
+    sandbox.write_file(&pip.sandbox, "c.pdf", b"%PDF-1.7 mine").await?;
+
+    let print = async |path: &str| shared_files::give(&pip, &run, &[path.to_owned()], Form::Pdf, None).await;
+    let error = print("a.docx").await.err().expect("not text");
+    assert!(error.to_string().contains("soffice"), "{error}");
+    assert!(print("b.md").await.is_err());
+
+    // A picture that's no picture...
+    sandbox.write_file(&pip.sandbox, "tea.png", PNG).await?;
+    let error = print("b.md").await.err().expect("no picture");
+    assert!(error.to_string().contains("tea.png"), "{error}");
+    assert_eq!(on_disk().await?, Vec::<String>::new());
+
+    let error = print("b.pdf").await.err().expect("not there");
+    assert!(error.to_string().contains("with as_pdf"), "{error}");
+
+    let given = print("c.pdf").await?;
+    assert_eq!(given.names, ["c.pdf"]);
+    let kept = SharedFile::query().first_or_fail().await?;
+    assert_eq!(
+        storage::disk("local")?.get(&kept.path).await?.as_ref(),
+        b"%PDF-1.7 mine"
+    );
 
     Ok(())
 }
@@ -277,9 +386,6 @@ async fn what_cannot_be_given_leaves_nothing_behind(app: Application) -> laravel
     refused(&scout, &["ok.txt"], "archived").await?;
     update!(scout { archived_at: None }).await?;
     assert_eq!(Exchange::query().count().await?, 0);
-
-    // Whoever isn't working with anyone has nobody to give files to...
-    assert!(give(&pip, &run, &["ok.txt"]).await.is_err());
 
     // Someone else's files leave no room, but what people send has its own...
     let mut full = running(&scout, Trigger::Message).await?;
@@ -1212,6 +1318,74 @@ async fn a_nano_that_cannot_see_pictures_still_answers(app: Application) -> lara
     // The message is there once, with where the file is...
     let entries = chat(&scout).await?["entries"].clone();
     assert_eq!(entries.as_array().map(Vec::len), Some(2), "{entries}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn pdfs_of_the_same_name_both_go_along(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (_, pip, scout) = pair().await?;
+    let (_, work) = at_work_for(&pip, &scout).await?;
+    sandbox.write_file(&scout.sandbox, "a.md", b"# One").await?;
+    sandbox.write_file(&scout.sandbox, "a.html", b"<p>Two").await?;
+
+    // Giving one again still brings it up to date...
+    for path in ["a.md", "a.html", "a.md"] {
+        shared_files::give(&scout, &work, &[path.to_owned()], Form::Pdf, None).await?;
+    }
+
+    let given = SharedFile::query().order_by(SharedFile::name.asc()).get().await?;
+    assert_eq!(
+        given.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(),
+        ["a (2).pdf", "a.pdf"]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn what_an_owner_got_takes_no_room_from_other_nanos(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (_, pip, scout) = pair().await?;
+    let work = running(&pip, Trigger::Message).await?;
+    sandbox.write_file(&pip.sandbox, "a.txt", b"a").await?;
+    sandbox.write_file(&scout.sandbox, "b.txt", b"b").await?;
+    shared_files::give(&pip, &work, &["a.txt".to_owned()], Form::AsItIs, None).await?;
+    let mut given = SharedFile::query().first_or_fail().await?;
+    update!(given { size: 1_u64 << 30 }).await?;
+
+    let error = shared_files::give(&pip, &work, &["a.txt".to_owned()], Form::AsItIs, None).await;
+    assert!(error.err().expect("full").to_string().contains("no room"));
+
+    let other = running(&scout, Trigger::Message).await?;
+    ask(&scout, &other, &pip, &["b.txt"]).await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_pdf_keeps_what_the_text_says(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (_, pip, _) = pair().await?;
+    let run = running(&pip, Trigger::Message).await?;
+    let code = "savefig(\"/workspace/chart.png\")";
+    sandbox.write_file(&pip.sandbox, "plot.py", code.as_bytes()).await?;
+    sandbox
+        .write_file(&pip.sandbox, "guide.md", format!("```\n{code}\n```").as_bytes())
+        .await?;
+
+    for path in ["plot.py", "guide.md"] {
+        shared_files::give(&pip, &run, &[path.to_owned()], Form::Pdf, None).await?;
+    }
+
+    for file in SharedFile::query().get().await? {
+        let pdf = storage::disk("local")?.get(&file.path).await?;
+        assert!(String::from_utf8_lossy(&pdf).contains("/workspace/chart.png"));
+    }
 
     Ok(())
 }

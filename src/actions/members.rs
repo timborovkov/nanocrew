@@ -10,8 +10,8 @@ use serde::Serialize;
 use crate::actions::delegation::{self, Aftermath};
 use crate::actions::devices::Login;
 use crate::actions::{
-    chat_apps, mail, message_queue, nanos, own_computers, pins, push, routines, runs, spaces, tailnets, tasks,
-    telegram, uploads,
+    chat_apps, chat_reads, mail, message_queue, nanos, own_computers, pins, push, routines, runs, spaces, tailnets,
+    tasks, telegram, uploads,
 };
 use crate::models::{
     Group, List, Memory, Nano, NanoChoice, Person, Role, Routine, Space, SpaceInvite, SpaceMember, User,
@@ -174,6 +174,7 @@ pub async fn remove(member: &SpaceMember, by: impl Into<Person>) -> laravel::Res
         message_queue::forget(person, space_id).await?;
         forget_choices(&nanos, person).await?;
         pins::forget(person, space_id).await?;
+        chat_reads::forget(person, space_id).await?;
         push::forget(person, &nanos).await?;
         telegram::accounts::leave(person, &nanos).await?;
         mail::accounts::leave(person, &nanos).await?;
@@ -319,28 +320,21 @@ async fn forget_choices(nanos: &[Nano], person: Person) -> laravel::Result<()> {
         .filter(NanoChoice::nano_id.is_in(ids.clone()))
         .delete()
         .await?;
-    db::table("mcp_server_nano")
-        .filter(db::col("nano_id").is_in(ids.clone()))
-        .filter(db::raw!(
-            "mcp_server_id IN (SELECT id FROM mcp_servers WHERE user_id = {user_id})"
-        ))
-        .delete()
-        .await?;
-    // The cards stay with whoever they belong to, like their logins...
-    db::table("nano_payment_card")
-        .filter(db::col("nano_id").is_in(ids.clone()))
-        .filter(db::raw!(
-            "payment_card_id IN (SELECT id FROM payment_cards WHERE user_id = {user_id})"
-        ))
-        .delete()
-        .await?;
-    db::table("nano_skill")
-        .filter(db::col("nano_id").is_in(ids))
-        .filter(db::raw!(
-            "skill_id IN (SELECT id FROM skills WHERE user_id = {user_id})"
-        ))
-        .delete()
-        .await?;
+
+    // What's theirs stays with them, but not which nanos here may use it...
+    for (choices, of, theirs) in [
+        ("mcp_server_nano", "mcp_server_id", "mcp_servers"),
+        ("nano_payment_card", "payment_card_id", "payment_cards"),
+        ("nano_saved_login", "saved_login_id", "saved_logins"),
+        ("coding_workplace_nano", "coding_workplace_id", "coding_workplaces"),
+        ("nano_skill", "skill_id", "skills"),
+    ] {
+        db::table(choices)
+            .filter(db::col("nano_id").is_in(ids.clone()))
+            .filter(db::col(of).is_in(db::table(theirs).select(["id"]).filter(db::col("user_id").eq(user_id))))
+            .delete()
+            .await?;
+    }
 
     Ok(())
 }

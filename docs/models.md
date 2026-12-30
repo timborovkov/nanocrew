@@ -4,6 +4,18 @@ Nanos think with a model from a provider you choose. Nanocrew asks for one after
 
 While you're setting up, **Try it** asks the model one short question, so you know that it answers. Your provider may charge a tiny amount for that.
 
+## What each model does
+
+One provider is enough to start. Once it's connected, Nanocrew shows what does each job and you change only what you want different, while you set up or later in Settings, under Models:
+
+| Job           | Without picking anything                                                                         |
+| ------------- | ------------------------------------------------------------------------------------------------ |
+| Thinking      | A model of the first provider you connect.                                                       |
+| Pictures      | A model of the first one that has any. See [Pictures](#pictures).                                |
+| Dictation     | The first of your providers that [can listen](voice.md), or else your browser, free.             |
+| Reading aloud | The first that [can speak](voice.md#listen-to-an-answer), or else your device's own voice, free. |
+| Voice chat    | Those two together. A real-time model costs more, so you pick that yourself.                     |
+
 Everyone connects their own. A key is only used for the work of the person it belongs to.
 
 ## How much it thinks
@@ -19,6 +31,28 @@ Nanocrew only tells a model what the [public list](configure.md) says it takes. 
 If a provider is busy or can't be reached, or a model breaks off or says nothing, a nano tries again up to three times. Each time it waits a bit longer, and nothing it did before is lost or done twice.
 
 You can also pick a backup model in Settings, under Models. When yours still doesn't answer, has no credit left or turns the key down, your nanos finish what they're doing with the backup. The next task starts with your usual model again. There's no backup until you pick one, because its provider reads the work too and may cost you money.
+
+## Pictures
+
+Your nanos can make pictures, such as illustrations, logos and made-up photos, and change ones you send them. The first provider you connect that has a model for it brings one that costs a few cents for a usual picture. In Settings, under Models, you can pick another, or **None** to have no pictures. If you connected your providers before Nanocrew did this, pick one there.
+
+| Provider              | Models                                                                                                                       |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| OpenRouter            | Any on its list, except free and batch ones. Only companies that don't train on what you send are asked.                     |
+| OpenAI, Google Gemini | The ones on the list. Nanocrew knows what those cost, and your [spending limit](costs.md#set-a-limit) couldn't count others. |
+| xAI                   | The ones on the list, or type another.                                                                                       |
+| ChatGPT plan          | GPT Image 2, made by [Codex](#pictures-on-a-chatgpt-plan).                                                                   |
+| Your own server       | Any that works like OpenAI's for pictures. What it costs isn't counted.                                                      |
+
+Anthropic can't make pictures here. Your own server is never picked by itself.
+
+- **What it costs.** Mostly a few cents, sometimes more than ten, depending on the model. It counts towards your spending limit, and the nano hears what each one cost.
+- **At most 10 for each request**, over all the nanos that work on it.
+- **Never twice.** One that fails isn't tried again by itself, because the provider may have charged for it. Your nano tells you, and you decide.
+- **Where it goes.** The provider gets the description your nano writes, and the picture if you want one changed, without what a photo says about where it was taken. The new one is saved in the nano's files, in `pictures`, and the old one stays.
+- **When it asks.** On Ask, before every picture. On Auto, the model that checks decides, or you do.
+
+If you remove the connection, your nanos stop making pictures until you pick another model. None is ever used in its place.
 
 ## The model that checks actions
 
@@ -44,21 +78,62 @@ Its provider reads that work, and handing it over costs a bit more than having o
 
 ## How much a model can read
 
-Each model can only read so much at once. Nanocrew knows how much from the [public list](configure.md) or from your own model server, and learns it when a provider says that something was too long. Without any of that, it goes by 128,000 tokens. It never uses more than 400,000, because everything is read, and paid for, again in each step.
-
-When a task gets long, a nano first shortens what its tools returned a while ago. If that isn't enough, it sums up the older part and goes on from there. If the model gives no summary, it goes on with an excerpt. What people wrote stays word for word. Nothing is deleted from the chat.
+Each model can only read so much at once. Nanocrew knows how much from the [public list](configure.md) or from your own model server, and learns it when a provider says that something was too long. Without any of that, it goes by 128,000 tokens.
 
 A model on your own server is often loaded with less room than it was made for. Give it at least 32,000 tokens, or nanos with many tools have little left to work with.
+
+When a chat gets long, a nano first shortens what its tools returned a while ago. If that isn't enough, it sums up the older part and goes on from there. If the model gives no summary, it goes on with an excerpt. What people wrote stays word for word. Nothing is deleted from the chat.
+
+You choose when that happens in Settings, under Models, with "Summarize long chats at". It's for all work nanos do for you, whichever model does it:
+
+- **Automatic** is at 40% of what the model can read, but at least 150,000 tokens and at most 300,000. With a model that reads 200,000 or less, it's at 60 to 70%, because that leaves room for an answer.
+- **20% to 80%** is of what the model can read, without those limits, but at least 40,000 tokens. A small model does it earlier than what you picked if it needs the room for an answer.
+
+Later means that a nano has more of the chat in mind word for word. But all of it is read, and paid for, again in each step, and models get worse at finding things in very long chats. The page says how many tokens each choice comes to with your main model.
+
+## Tools on demand
+
+Nanos have many tools, and everything about them goes to the model in each step. So a nano only gets those it needs in most chats, and the names of the others: routines, artifacts, lists, tasks, managing other nanos, code workplaces, recording and the desktop. It looks up the rest when it needs them, like those of [connected apps](connections.md) that have many. That makes a usual chat cheaper. It changes nothing about what a nano may do or what asks you first.
+
+A small model may not think of looking them up. Then set `TOOLS_ON_DEMAND=false` in `.env`, and nanos get all of their own tools each time.
 
 ## A ChatGPT plan
 
 With a Go, Plus, Pro or Business plan you don't need a key. Choose ChatGPT plan among the providers and sign in. This uses OpenAI's [sign-in for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source), which is a preview.
+
+OpenAI lets other apps use a plan [only for text](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations). So a plan covers these:
+
+- **Thinking**, and everything else your nanos do in text.
+- **Pictures**, through Codex. [One more sign-in](#pictures-on-a-chatgpt-plan) is needed.
+- **Not dictation, reading aloud or real-time voice chats.** They work all the same, with your browser and your device's own voice, both free. For better ones, connect OpenRouter, xAI or Gemini too.
+
+### Pictures on a ChatGPT plan
+
+Codex, OpenAI's coding agent, makes pictures on a plan. So Nanocrew has it make yours, on your [coding computer](coding.md). Press **Sign in to Codex** in Settings, under Models, and follow [the steps](coding.md#sign-in). Computers need [internet access](computers.md#internet-access) for it.
+
+Pictures use the plan's Codex limits [three to five times faster](https://learn.chatgpt.com/docs/pricing#image-generation-usage-limits) than text does, and the free plan has none. When you reach a limit, your nano says so. Codex gets the description your nano writes and the picture to change, but no way to run commands.
+
+### Signing in
 
 OpenAI only sends you back to `127.0.0.1`. So if Nanocrew runs on another machine, your browser ends up at a page that can't load. Copy that page's address into Nanocrew to finish.
 
 A sign-in is only ever used for its owner's nanos. To end it, remove it in Settings, under Models, or disconnect Nanocrew in ChatGPT's settings.
 
 A paid or hosted service built on Nanocrew needs OpenAI's approval first.
+
+## A Claude plan
+
+Nanos need an API key for Claude. You can't sign in with a Claude plan, because Anthropic [doesn't let other apps offer that](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use).
+
+But Max, Ultra and Team plans include [API credits each month](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers), and your nanos can use those:
+
+1. In Claude's settings, under Billing, press **Link organization** and pick an organization in the Claude Console. You can't change it yourself later.
+2. Make an API key in that same organization.
+3. In Nanocrew, connect Anthropic with that key in Settings, under Models.
+
+What you don't use expires at the end of each billing month. When the credits run out, Claude stops answering until the next ones come, unless you bought more. A [backup model](#when-a-model-doesnt-answer) can step in. Nanocrew doesn't know about the credits, so what they pay for still counts as [spent](costs.md).
+
+Claude Code is different. You [sign in to it](coding.md#sign-in) with your plan, and it uses the plan's own limits, not these credits.
 
 ## Ollama
 

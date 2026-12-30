@@ -6,9 +6,11 @@ use serde::Serialize;
 
 use super::{chatgpt, special_models};
 use crate::actions::devices::Login;
-use crate::ai::chosen_model::{self, access};
+use crate::ai::chosen_model::{self, ChosenModel, access};
+use crate::ai::room::Limits;
 use crate::models::{Effort, ListedModel, ModelConnection, NanoChoice, Provider, Specialty, User, VoiceChoice};
 use crate::services::addresses::Address;
+use crate::services::image_models;
 use crate::services::providers::{Access, Connected, Refusal};
 
 /// The shortest key that still keeps most of itself secret when its last characters are shown.
@@ -123,6 +125,38 @@ pub async fn special_models(user: &User) -> laravel::Result<HashMap<Specialty, P
     Ok(picked.collect())
 }
 
+/// When long chats are summed up, and about how many tokens each choice comes to with someone's main model.
+#[derive(Serialize)]
+pub struct Summaries {
+    at: Option<u32>,
+    points: Vec<SummaryPoint>,
+}
+
+#[derive(Serialize)]
+struct SummaryPoint {
+    at: Option<u32>,
+    tokens: usize,
+}
+
+pub async fn summaries(user: &User) -> laravel::Result<Summaries> {
+    // Without a model it goes by a usual one...
+    let limits = match ChosenModel::main(user).await {
+        Ok(model) => model.limits().await?,
+        Err(_) => Limits::default(),
+    };
+    let choices = std::iter::once(None).chain((20..=80).step_by(10).map(Some));
+
+    Ok(Summaries {
+        at: user.summarize_at,
+        points: choices
+            .map(|at| SummaryPoint {
+                at,
+                tokens: limits.full(at.into()),
+            })
+            .collect(),
+    })
+}
+
 impl MainModel {
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
@@ -227,16 +261,28 @@ pub async fn read_access(
         .map_err(Refusal::address))
 }
 
-/// Save a provider that answered. Someone's first one becomes their main model.
+/// Save a provider that answered. Someone's first one becomes their main model, and the first that can make pictures
+/// makes theirs. Whoever picked none since then, or lost the one they had, isn't given another.
 pub async fn save(user: &User, login: &Login, connected: Connected) -> laravel::Result<ModelConnection> {
     let Connected { access, models } = connected;
     let checked = models.is_some();
     let models = models.unwrap_or_default();
     let first_model = first_model(&access, &models);
     let secret = Secret::of(&access)?;
+    let picture_model = if is_without_pictures(user.id).await? {
+        image_models::usual(access.provider).await
+    } else {
+        None
+    };
 
     login
         .transaction(async || {
+            // They may have connected another one while this one's list was read...
+            let picture_model = if is_without_pictures(user.id).await? {
+                picture_model
+            } else {
+                None
+            };
             let connection = create!(ModelConnection {
                 user: user,
                 provider: access.provider,
@@ -259,9 +305,28 @@ pub async fn save(user: &User, login: &Login, connected: Connected) -> laravel::
                 .await?;
             }
 
+            if let Some(model) = picture_model {
+                update!(user {
+                    picture_connection_id: Some(connection.id),
+                    picture_model_name: Some(model),
+                })
+                .await?;
+            }
+
             Ok(connection)
         })
         .await
+}
+
+/// Whether someone has no model for pictures, and also never had a provider that brings one.
+async fn is_without_pictures(user_id: u64) -> laravel::Result<bool> {
+    let user = User::find_or_fail(user_id).await?;
+
+    Ok(user.picture_model_name.is_none()
+        && !connections(user_id)
+            .await?
+            .iter()
+            .any(|connection| image_models::has_usual(connection.provider)))
 }
 
 /// Use a new key or address. Returns false if someone else changed the connection in the meantime,
@@ -376,6 +441,12 @@ async fn forget(connection: ModelConnection) -> laravel::Result<()> {
             .await?;
 
         // The model stays, so they hear that it's gone instead of another one doing its work...
+        User::query()
+            .filter(User::picture_connection_id.eq(connection.id))
+            .update()
+            .picture_connection_id(None::<u64>)
+            .await?;
+
         VoiceChoice::query()
             .filter(VoiceChoice::listen_connection_id.eq(connection.id))
             .update()

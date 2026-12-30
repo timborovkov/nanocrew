@@ -5,6 +5,7 @@ import AppLayout from '@/layouts/AppLayout';
 import PageLayout from '@/layouts/PageLayout';
 import SettingsLayout from '@/layouts/SettingsLayout';
 import { watchWork } from '@/lib/busy';
+import { shareEntries } from '@/lib/entries';
 import { guardGoingBack } from '@/lib/goingBack';
 import { watchPointing } from '@/lib/focus-ring';
 import { watchInstall } from '@/lib/install';
@@ -13,6 +14,8 @@ import { readRefusals } from '@/lib/refusals';
 import { keepSameProps } from '@/lib/same';
 import { resumeSharing } from '@/lib/share';
 import { tabTitle } from '@/lib/titles';
+import { watchTyping } from '@/lib/typing';
+import { watchLeaving } from '@/lib/unsaved';
 import { watchVersion } from '@/lib/updates';
 import { guardTyping } from '@/lib/use-stay';
 import { visitOptions } from '@/lib/visiting';
@@ -20,6 +23,7 @@ import { isForMembers, startWorker } from '@/lib/worker';
 
 readRefusals();
 watchPointing();
+watchTyping();
 
 if (isForMembers(window.location.pathname)) {
     watchWork();
@@ -31,7 +35,9 @@ if (isForMembers(window.location.pathname)) {
 
 if (guardGoingBack()) {
     keepSameProps();
+    watchLeaving();
     guardTyping();
+    shareEntries();
     resumeSharing();
     void createInertiaApp({
         serverHead: true,

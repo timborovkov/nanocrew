@@ -5,7 +5,7 @@ use laravel::rate_limit::{self, Limit};
 use serde_json::{Value, json};
 use subtle::ConstantTimeEq;
 
-use crate::actions::chat_apps::{inbox, setup};
+use crate::actions::chat_apps::{inbox, outbox, setup};
 use crate::models::{ChatApp, ChatKind};
 use crate::services::chat_apps::Keys;
 use crate::services::whatsapp::Keys as WhatsappKeys;
@@ -87,10 +87,13 @@ pub async fn store(request: Request) -> laravel::Result<(StatusCode, Json<Value>
     for news in incoming::read(&body, &keys.phone) {
         match news {
             News::Message(message) => inbox::receive(&app, &message).await?,
-            News::Failed { code, reason } => laravel::report(laravel::abort_with(
-                502,
-                format!("WhatsApp couldn’t deliver a message: error {code}, {reason}"),
-            )),
+            News::Failed { id, code, reason } => {
+                laravel::report(laravel::abort_with(
+                    502,
+                    format!("WhatsApp couldn’t deliver a message: error {code}, {reason}"),
+                ));
+                outbox::link_instead(ChatKind::Whatsapp, &id).await?;
+            }
         }
     }
 

@@ -8,6 +8,8 @@ pub enum News {
     Message(Incoming),
     /// Something we sent won't arrive, and what Meta says about that.
     Failed {
+        /// The id it got when we sent it.
+        id: String,
         code: i64,
         reason: String,
     },
@@ -48,6 +50,7 @@ fn status(status: &Value) -> Option<News> {
             let error = &status["errors"][0];
 
             Some(News::Failed {
+                id: status["id"].as_str().unwrap_or_default().to_owned(),
                 code: error["code"].as_i64().unwrap_or_default(),
                 reason: error["title"].as_str().unwrap_or_default().chars().take(150).collect(),
             })
@@ -98,6 +101,7 @@ fn message(message: &Value, people: &[Value]) -> Option<Incoming> {
         files,
         moment: text(&message["timestamp"]).unwrap_or_default(),
         name: person.and_then(|person| text(&person["profile"]["name"])),
+        among_others: false,
     })
 }
 

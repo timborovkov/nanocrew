@@ -7,8 +7,9 @@ use app::actions::transcripts::Transcript;
 use app::actions::{chats, members, memories, nano_choices, runs, spaces, tasks};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, FieldKind, Memory, Nano, NanoChoice, Person, Role, Routine, Run, RunStatus, Space, SpaceMember,
-    TaskStatus, TelegramAccount, TelegramCode, TelegramOutgoing, Trigger, User, When,
+    ApprovalMode, CodingAgent, CodingWorkplace, FieldKind, Memory, Nano, NanoChoice, Person, Role, Routine, Run,
+    RunStatus, SavedLogin, Space, SpaceMember, TaskStatus, TelegramAccount, TelegramCode, TelegramOutgoing, Trigger,
+    User, When,
 };
 use app::services::feed::{Feed, FeedEvent};
 use app::services::runner::Runner;
@@ -97,6 +98,29 @@ async fn what_a_leaver_made_stays_and_what_was_theirs_goes(app: Application) -> 
     for person in [&ann, &ben] {
         nano_choices::set_mode(&nano, person, Some(ApprovalMode::Never)).await?;
     }
+    for person in [&ann, &ben] {
+        let login = create!(SavedLogin {
+            user_id: person.id,
+            site: "https://example.com",
+            username: "",
+            encrypted_password: "",
+            all_nanos: false,
+            asks: true,
+        })
+        .await?;
+        login.nanos().sync([nano.id]).await?;
+        let workplace = create!(CodingWorkplace {
+            user_id: person.id,
+            name: "Shop",
+            agent: CodingAgent::Claude,
+            repository: "acme/shop",
+            note: "",
+            all_nanos: false,
+            asks: true,
+        })
+        .await?;
+        workplace.nanos().sync([nano.id]).await?;
+    }
     spaces::open(&ben, nano.space_id).await?;
 
     app.delete(format!("/members/{}", member(&ben, nano.space_id).await?.id))
@@ -122,6 +146,10 @@ async fn what_a_leaver_made_stays_and_what_was_theirs_goes(app: Application) -> 
     // And their own choices are forgotten, but nobody else's...
     let choices = NanoChoice::query().pluck(NanoChoice::user_id).await?;
     assert_eq!(choices, [ann.id]);
+    let logins = SavedLogin::query().with(SavedLogin::nanos).get().await?;
+    assert_eq!(logins.iter().map(|login| login.nanos.len()).collect::<Vec<_>>(), [1, 0]);
+    let workplaces = CodingWorkplace::query().with(CodingWorkplace::nanos).get().await?;
+    assert_eq!(workplaces.iter().map(|one| one.nanos.len()).collect::<Vec<_>>(), [1, 0]);
 
     let ben = User::find_or_fail(ben.id).await?;
     app.get(format!("/nanos/{}", nano.id))

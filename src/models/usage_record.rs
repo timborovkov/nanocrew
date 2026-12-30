@@ -63,4 +63,6 @@ pub enum Purpose {
     Test,
     /// Talking with its person.
     Talk,
+    /// Making or changing a picture.
+    Draw,
 }

@@ -14,7 +14,7 @@ If it's a hole that could hurt someone, don't open an issue. [SECURITY.md](SECUR
 
 1. Fork the repository, and [set it up](docs/development.md).
 2. Run `bun run hooks` once.
-3. Read [AGENTS.md](AGENTS.md). Its rules count for people and for coding agents. For a screen, read [DESIGN.md](DESIGN.md) too.
+3. Read [AGENTS.md](AGENTS.md), and the rules it names for the part you change. They count for people and for coding agents. For a screen, read [DESIGN.md](DESIGN.md) too.
 4. Make the change on a branch, and [check it](docs/development.md#check-it).
 5. Open a pull request against `main`.
 

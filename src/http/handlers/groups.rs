@@ -1,10 +1,15 @@
+use std::sync::Arc;
+
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::{Sometimes, invalid};
+use tokio::sync::OnceCell;
 
+use super::lazy;
+use crate::actions::group_chats::GroupChat;
 use crate::actions::opened_files::{self, Which};
 use crate::actions::{self, pull_requests, spaces};
-use crate::models::{Group, GroupPolicy, Person, User};
+use crate::models::{Group, GroupPolicy, Nano, Person, User};
 use crate::services::feed::Feed;
 
 #[laravel::input]
@@ -82,10 +87,9 @@ pub async fn show(
 
     spaces::open(&user, group.space_id).await?;
 
-    let chat = actions::group_chats::load(&group, &user).await?;
-    let services = actions::connections::labels(&user).await?;
     let members = actions::groups::members(&group).await?;
-    let nano_ids: Vec<u64> = members.iter().map(|(_, nano)| nano.id).collect();
+    let nanos: Vec<Nano> = members.into_iter().map(|(_, nano)| nano).collect();
+    let nano_ids: Vec<u64> = nanos.iter().map(|nano| nano.id).collect();
     let subagent = match place.subagent {
         Some(id) => actions::subagents::open(id, &nano_ids, Some(group.id), &user).await?,
         None => None,
@@ -95,41 +99,77 @@ pub async fn show(
         place.subagent.is_some() && subagent.is_none() && request.header("x-inertia-partial-data").is_none(),
         404,
     )?;
-    let pull = pull_requests::open(place.pull, &nano_ids, Person::from(&user)).await?;
-    let opened_pull = pull.clone();
-    let pages = actions::pages::list_carded(nano_ids, &chat.pages()).await?;
-    let present: Vec<_> = members
-        .into_iter()
-        .map(|(_, nano)| nano)
-        .filter(|nano| nano.archived_at.is_none())
-        .collect();
-    let skills = actions::skills::choices(&present, &user).await?;
 
     let file = Which {
         upload: place.upload,
         shared: place.shared,
     };
-    let may_delete = user.can(GroupPolicy::delete, &group).await?;
+    let card = group.clone();
+    let shown = &Arc::new(Shown {
+        user,
+        group,
+        nanos,
+        chat: OnceCell::new(),
+    });
 
     Ok(inertia::render(
         "Groups/Show",
         props! {
-            group => &group,
-            groupChat => chat,
+            group => card,
+            groupChat => lazy(shown, async move |shown| Ok(serde_json::to_value(shown.chat().await?)?)),
             subagent => subagent,
-            openedFile => inertia::lazy(async move || opened_files::open(&user, file).await),
-            pull => pull.map(pull_requests::Shown::from),
-            changes => inertia::optional(async move || match opened_pull {
-                Some(pull) => pull_requests::changes(pull).await,
-                None => Ok(None),
+            openedFile => lazy(shown, async move |shown| opened_files::open(&shown.user, file).await),
+            pull => lazy(shown, async move |shown| {
+                let pull = pull_requests::open(place.pull, &shown.nano_ids(), Person::from(&shown.user)).await?;
+
+                Ok(pull.map(pull_requests::Shown::from))
             }),
-            services => services,
-            skills => skills,
-            pages => pages,
-            mayDelete => may_delete,
-            isShared => spaces::is_shared(group.space_id).await?,
+            // Asks GitHub, and can be a lot, so only for a page that has it open...
+            changes => lazy(shown, async move |shown| {
+                match pull_requests::open(place.pull, &shown.nano_ids(), Person::from(&shown.user)).await? {
+                    Some(pull) => pull_requests::changes(pull).await,
+                    None => Ok(None),
+                }
+            }).optional(),
+            services => lazy(shown, async move |shown| actions::connections::labels(&shown.user).await),
+            skills => lazy(shown, async move |shown| {
+                let present: Vec<Nano> = shown
+                    .nanos
+                    .iter()
+                    .filter(|nano| nano.archived_at.is_none())
+                    .cloned()
+                    .collect();
+
+                actions::skills::choices(&present, &shown.user).await
+            }),
+            pages => lazy(shown, async move |shown| {
+                actions::pages::list_carded(shown.nano_ids(), &shown.chat().await?.pages()).await
+            }),
+            mayDelete => lazy(shown, async move |shown| shown.user.can(GroupPolicy::delete, &shown.group).await),
+            isShared => lazy(shown, async move |shown| spaces::is_shared(shown.group.space_id).await),
         },
     ))
+}
+
+/// What the props of a group's page are read for.
+struct Shown {
+    user: User,
+    group: Group,
+    nanos: Vec<Nano>,
+    chat: OnceCell<GroupChat>,
+}
+
+impl Shown {
+    fn nano_ids(&self) -> Vec<u64> {
+        self.nanos.iter().map(|nano| nano.id).collect()
+    }
+
+    /// Read once, also when several props need it.
+    async fn chat(&self) -> laravel::Result<&GroupChat> {
+        self.chat
+            .get_or_try_init(|| actions::group_chats::load(&self.group, &self.user))
+            .await
+    }
 }
 
 pub async fn update(

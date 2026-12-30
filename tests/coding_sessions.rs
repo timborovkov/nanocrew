@@ -2,7 +2,7 @@ use app::actions::approvals::Gate;
 use app::actions::github_access::{self, Repositories};
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, coding, coding_sessions, groups, history, runs, spending};
-use app::ai::NanoAgent;
+use app::ai::{Abilities, NanoAgent};
 use app::models::{
     ApprovalMode, ChatId, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, McpServer, Nano, Run, RunStatus,
     SignIn, Trigger, User,
@@ -395,7 +395,10 @@ async fn a_nano_knows_what_a_coding_agent_still_needs(app: Application) -> larav
     .await?;
     let told = async |run: &Run| {
         let coding = coding_sessions::for_run(&nano, run).await?;
-        let agent = NanoAgent::new(nano.clone(), Gate::new(&user), Browser::Offline).coding_in(coding);
+        let agent = NanoAgent::new(nano.clone(), Gate::new(&user), Browser::Offline).with_abilities(Abilities {
+            coding,
+            ..Abilities::default()
+        });
 
         Ok::<_, laravel::Error>(agent.instructions())
     };
@@ -412,7 +415,10 @@ async fn a_nano_knows_what_a_coding_agent_still_needs(app: Application) -> larav
         signed_in.contains("signed in to Claude Code, Codex already"),
         "{signed_in}"
     );
-    assert!(signed_in.contains("add_code_workplace"), "{signed_in}");
+    assert!(
+        signed_in.contains("missing is a code workplace for the repository"),
+        "{signed_in}"
+    );
 
     CodingComputer::query().delete().await?;
     let nothing = told(&run).await?;
@@ -554,6 +560,7 @@ async fn someone_sets_up_a_workplace(app: Application) -> laravel::Result<()> {
         "all_nanos": false,
         "nano_ids": [nano.id, stranger.id],
         "asks": true,
+        "fixes_checks": true,
     });
     let save = async |given: &Value| {
         app.post("/settings/coding/workplaces")
@@ -576,6 +583,7 @@ async fn someone_sets_up_a_workplace(app: Application) -> laravel::Result<()> {
             "all_nanos": false,
             "nano_ids": [nano.id],
             "asks": true,
+            "fixes_checks": true,
         }]),
     );
 
@@ -648,6 +656,7 @@ async fn a_nano_sets_up_code_workplaces_once_its_owner_says_yes(app: Application
                 "repository": "https://github.com/mara/web",
                 "only_nanos": [],
                 "asks_before_each_task": false,
+                "fixes_failed_checks": true,
             }),
         )])
         // It can use it right away...
@@ -679,6 +688,7 @@ async fn a_nano_sets_up_code_workplaces_once_its_owner_says_yes(app: Application
         ("Web", CodingAgent::Codex, "mara/web")
     );
     assert_eq!((made.all_nanos, made.asks, made.branch), (true, false, None));
+    assert!(made.fixes_checks);
     assert_eq!(session().await?.workplace, "Web");
 
     say(&nano, &user, "Only Pip may, from next, and ask me").await?;
@@ -689,6 +699,8 @@ async fn a_nano_sets_up_code_workplaces_once_its_owner_says_yes(app: Application
         ("mara/web", CodingAgent::Codex)
     );
     assert_eq!((changed.all_nanos, changed.asks), (false, true));
+    // What it said nothing about stays...
+    assert!(changed.fixes_checks);
     assert_eq!(changed.branch.as_deref(), Some("next"));
     assert_eq!(changed.nanos.iter().map(|nano| nano.id).collect::<Vec<_>>(), [pip.id]);
 

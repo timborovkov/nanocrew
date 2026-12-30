@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use super::NanoAgent;
 use super::tools::nanos::GUIDE as MANAGING;
 use crate::actions::delegation::{self, Peer, plain};
+use crate::actions::shared_files::Form;
 use crate::actions::{shared_files, spaces, special_models, subagents};
 use crate::models::{Group, Nano, Run, Specialty, SubagentKind};
 
@@ -115,11 +116,6 @@ impl Team {
         })
     }
 
-    /// Whether anyone but its owner can get files from the nano in this run.
-    pub fn gets_files(&self) -> bool {
-        self.run.group_id.is_some() || self.is_awaited
-    }
-
     /// Whether ask_nano and tell_nano are any use to it.
     pub fn writes_to_others(&self) -> bool {
         self.can_ask && (self.manages || !self.peers.is_empty())
@@ -127,6 +123,11 @@ impl Team {
 
     pub fn manages(&self) -> bool {
         self.manages
+    }
+
+    /// Whether there are other nanos to share work with.
+    pub fn has_peers(&self) -> bool {
+        !self.peers.is_empty()
     }
 
     /// What the system prompt says about working together, with what a subagent can do.
@@ -148,8 +149,9 @@ impl Team {
 
         if !self.peers.is_empty() {
             guide.push_str(
-                "\n\nThere are other nanos here, and ask_nano sends one a request. Ask when a job fits \
-                 another nano better than you, not for what you can do yourself. Its answer arrives \
+                "\n\nThere are other nanos here, and ask_nano sends one a request. Ask when another nano \
+                 fits a job better than you, or would know what you don't, such as its figures or what it decided. \
+                 Don't ask for what you can do yourself. Its answer arrives \
                  later as a new message, so say in a few words what you're waiting for and end your \
                  turn. It has its own computer and can't see your files, so list the ones it needs in \
                  files. tell_nano sends a message in the same way, but nothing comes back. Use it to hand over \
@@ -261,10 +263,12 @@ pub async fn tell_nano(
     }))
 }
 
-/// Give copies of your files to whoever you work with here. In a group, everyone there gets them right away as a
-/// message from you: people can download them, and the other nanos find them on their computers. If another nano
-/// asked you for something, it gets them along with your answer once you're done, and
-/// giving the same file again replaces it there.
+/// Give or send copies of your files to whoever you work with here. Your owner gets them right in the chat, to open and
+/// download. It's the only way they get a file from you, so use it whenever they want one. Don't look for the file
+/// first, because this says if it isn't there. For a PDF, write it in Markdown or HTML, or take a file you have, and
+/// set as_pdf. In a group, everyone there gets them right away as a message from you: people can download them, and the
+/// other nanos find them on their computers. If another nano asked you for something, it gets them along with your
+/// answer once you're done, and giving the same file again replaces it there.
 #[ai::tool(sequential)]
 pub async fn give_files(
     agent: &NanoAgent,
@@ -272,15 +276,30 @@ pub async fn give_files(
     /// The paths of the files in /workspace. For one request, you can give up to 10 of 25 MB each and 100 MB together.
     /// Pack a folder into one file first.
     files: Vec<String>,
+    /// Whether each of them goes out as a PDF: Markdown, HTML or plain text, up to 5 MB each. That's all there is to
+    /// do, so don't install or run anything to convert them. Pictures have to be in /workspace: PNG, JPEG, GIF or
+    /// WebP, in HTML by their whole path. HTML can't run scripts or load anything from the web there, so draw charts
+    /// as pictures or SVG.
+    as_pdf: Option<bool>,
     /// In a group, a short message to go with them, such as what they are.
     #[validate(max_length = 800)]
     message: Option<String>,
 ) -> laravel::Result<Value> {
     agent.check(&call, "give_files", json!({})).await?;
 
-    let given = shared_files::give(&agent.nano, &team(agent)?.run, &files, message.as_deref()).await?;
+    let form = if as_pdf == Some(true) { Form::Pdf } else { Form::AsItIs };
+    let given = shared_files::give(&agent.nano, &team(agent)?.run, &files, form, message.as_deref()).await?;
+    let mut told = json!({ "given": given.names, "to": given.to, "note": given.note });
 
-    Ok(json!({ "given": given.names, "to": given.to, "note": given.note }))
+    if !given.shown.is_empty() {
+        told["files"] = given
+            .shown
+            .iter()
+            .map(|file| json!({ "id": file.id, "name": file.name, "size": file.size, "image": file.image }))
+            .collect();
+    }
+
+    Ok(told)
 }
 
 /// Give a task to a subagent: a copy of you that works on it by itself, on your computer, while you go on. It reports

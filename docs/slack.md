@@ -18,10 +18,21 @@ Then everyone on the install links their own Slack account on the same page, wit
 
 When a nano needs a yes or no, you get a link to the app. You can't answer that in Slack.
 
+## In a channel
+
+Invite the app to a channel, and mention it in a message there. Your nano answers in a thread. Mention it each time, also in that thread. It only gets the messages that mention it, so it doesn't know what else was said.
+
+It answers whoever linked their account, each with their own nano, and tells anyone else once how to do that. `help` and `stop` work there. The rest only does in your own chat with the app.
+
+**Everyone in the channel reads the answer.** Your nano still knows your own chat with it and its memory. It's told to keep private things out of a channel, but a model can get that wrong. What it asks you and why something failed only goes to your own chat with the app.
+
+Did you set up Slack before channels worked? [Update the app](updates.md#from-031-to-032) first.
+
 ## Good to know
 
 - What you and your nanos write goes through Slack's servers. Whoever runs the workspace may be able to read direct messages there.
 - Whoever can use your Slack account can write to your nanos. Unlink it if you lose a device.
 - What you forward counts as a stranger's words, so your nanos are more careful with it. Files you send yourself count as yours.
+- Files a nano gives you arrive right there, in a channel in the same thread. Did you set up Slack before that worked? [Update the app](updates.md#from-031-to-032) first. Until then you get a link.
 - People from other workspaces can't use it, also not in a shared channel.
-- What you write while the server is down arrives once it's back, up to a day later.
+- What you write to the app alone while the server is down arrives once it's back, up to a day later. A mention in a channel doesn't, so send it again.

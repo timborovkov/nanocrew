@@ -5,7 +5,7 @@ use serde_json::json;
 use crate::services::zip;
 
 /// Raise it when anything here changes, because Teams only takes a newer one then.
-const VERSION: &str = "1.0.0";
+const VERSION: &str = "1.1.0";
 
 const COLOR: &[u8] = include_bytes!("../../../resources/teams/color.png");
 const OUTLINE: &[u8] = include_bytes!("../../../resources/teams/outline.png");
@@ -32,7 +32,7 @@ pub fn build(app: &str, url: &str) -> Vec<u8> {
         "accentColor": "#15171A",
         "bots": [{
             "botId": app,
-            "scopes": ["personal"],
+            "scopes": ["personal", "team", "groupChat"],
             "supportsFiles": false,
             "isNotificationOnly": false,
         }],

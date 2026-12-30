@@ -27,9 +27,11 @@ const PERMISSIONS = JSON.stringify({
     scopes: {
         tenant: [
             'im:message.p2p_msg:readonly',
+            'im:message.group_at_msg:readonly',
             'im:message:readonly',
             'im:message:send_as_bot',
             'im:message.reactions:write_only',
+            'im:resource:upload',
             'contact:contact.base:readonly',
             'contact:user.base:readonly',
         ],

@@ -1,6 +1,6 @@
 # Have a coding agent do the coding
 
-In Settings, under Coding, you get a computer for coding agents. It's yours alone, apart from your nanos' computers, and it stays signed in. All your nanos can then hand their coding to these:
+In Settings, under Coding, you get a computer for coding agents. It's yours alone, apart from your nanos' computers, and it stays signed in. Codex also makes [pictures on a ChatGPT plan](models.md#pictures-on-a-chatgpt-plan) there. All your nanos can then hand their coding to these:
 
 | Agent        | What you need                              |
 | ------------ | ------------------------------------------ |
@@ -35,6 +35,7 @@ Or press **New code workplace** on the same page:
 - **What nanos should know:** what's in it, and when to use it. They read this in every chat.
 - **Who may use it:** all your nanos, unless you pick some.
 - **Ask me each time:** on by default. You see each task and say yes before the agent starts, in every [mode](using.md). With it off, nanos only ask once they've read something from outside, and on Never ask they don't then either.
+- **Fix failed checks:** off by default. With it on, your nano hears when GitHub Actions fails on a pull request the agent opened, and has the agent fix it. [How that goes](#when-checks-fail)
 
 Through Composio, nanos can use GitHub, but agents can't, and you type the repository yourself. So for a private repository, or to have it push and open pull requests, [connect GitHub](connections.md#github), let those nanos use it, and turn on **Sign in git and gh with this token**. The agent then gets that token while it works. The token's permissions say what it may do on GitHub.
 
@@ -50,6 +51,17 @@ Ask a nano in its own chat, such as “Have the login in the shop fixed, and a p
 - A session's files are deleted two weeks after it last worked, once a new one starts. What was pushed stays on GitHub.
 - It works in a nano's own chat, not in groups, routines or subagents.
 - It counts towards your plan or account with the agent's company, not towards [what you may spend](costs.md) in Nanocrew.
+
+### When checks fail
+
+With **Fix failed checks** on, you don't have to watch the pull requests an agent opens there. When GitHub Actions fails on one, the nano that sent the agent off sends it back to find out why and fix it, in the same session.
+
+- It tries up to three times in a row. If the checks still fail then, the nano tells you and waits for you.
+- Each try counts as one of the five times a nano may send agents off until you write again, and towards your plan with the agent's company.
+- With **Ask me each time** on, or in the mode Ask, you still say yes before each try. On Auto, a model checks it first.
+- It's for pull requests that agents open or work on after you turned it on, not for those a nano opened itself.
+- **Stop** in the chat, or pausing your nanos, ends it for the pull requests there are. It starts again once an agent works on one again.
+- Nanocrew has to see the checks, so [connect GitHub](connections.md#github) with a token that may read Actions, and let that nano use it.
 
 ## Use its terminal
 

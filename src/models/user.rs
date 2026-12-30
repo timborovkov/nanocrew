@@ -27,6 +27,9 @@ pub struct User {
     pub model_name: Option<String>,
     /// How much their nanos think, unless a nano says otherwise. Empty leaves it to the model.
     pub effort: Option<Effort>,
+    /// How full a chat gets before its older part is summed up, in percent of what the model can read. Empty
+    /// leaves it to `ai::room`.
+    pub summarize_at: Option<u32>,
     /// Where their day starts. It's the browser's until they choose one.
     pub timezone: Option<String>,
     /// When their nanos ask first, unless a nano says otherwise.
@@ -39,6 +42,10 @@ pub struct User {
     /// The model their nanos go on with when theirs doesn't answer.
     pub backup_connection_id: Option<u64>,
     pub backup_model_name: Option<String>,
+    /// The model their nanos make pictures with. They can't without one. The name stays when the connection
+    /// goes, so its owner hears that it's gone.
+    pub picture_connection_id: Option<u64>,
+    pub picture_model_name: Option<String>,
     /// The space they opened last.
     pub space_id: Option<u64>,
     /// Whether notifications leave out who it's about and what it says. Anyone can read a locked screen.

@@ -6,7 +6,7 @@ use crate::services::hidden::reveal;
 /// Stop what a nano does for someone who said so outside the app, and say in words what came of it. `is_dropped`
 /// is whether something they sent just before won't be passed on.
 ///
-/// Do it in a transaction, and then hand what it left to `runs::end_stopped`.
+/// Do it in a transaction, and then hand what it left to `finish`.
 pub async fn stop(nano: &Nano, person: Person, is_dropped: bool) -> laravel::Result<(String, Aftermath)> {
     // It ends what's in progress for whoever it is, and otherwise only what's theirs...
     let mut open = runs::unfinished(vec![nano.id]).await?;
@@ -58,4 +58,10 @@ pub async fn stop(nano: &Nano, person: Person, is_dropped: bool) -> laravel::Res
     }
 
     Ok((answer, aftermath))
+}
+
+/// End what a stop left, and go on with what's still queued. For after its transaction.
+pub async fn finish(nano: &Nano, aftermath: Aftermath) -> laravel::Result<()> {
+    runs::end_stopped(nano, aftermath).await?;
+    runs::start(nano).await
 }

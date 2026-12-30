@@ -9,8 +9,21 @@ use serde::{Deserialize, Serialize};
 /// What a model can read when nobody says. Most that nanos can work with take at least that.
 const USUAL_WINDOW: usize = 128_000;
 
-/// The most of a window that's used, however large it is. All of it is paid for again in each step.
-const MAX_WINDOW: usize = 400_000;
+/// How much of a window a chat may take before its older part is summed up, in hundredths, unless its person chose
+/// something else. A chat should have room to go on, but all of it is paid for again in each step, and models get
+/// worse at finding things in a very long one.
+const AUTOMATIC: usize = 40;
+const AUTOMATIC_LEAST: usize = 150_000;
+const AUTOMATIC_MOST: usize = 300_000;
+
+/// The least that a choice comes to. What goes along with a chat takes a good part of that, and with too little left,
+/// it would be summed up again in every step.
+const LEAST_CHOSEN: usize = 40_000;
+
+/// The most of what a model can read that's ever used before that, in hundredths. It has to go on until then if
+/// summing up fails once, so there's some more after it.
+const FULL: usize = 80;
+const FULLEST: usize = 95;
 
 /// The longest answer to leave room for.
 const MAX_ANSWER: usize = 32_000;
@@ -31,6 +44,21 @@ pub struct Limits {
     pub window: usize,
     /// The longest answer it can give, if that's known.
     pub answer: Option<u32>,
+}
+
+/// When the older part of a long chat is summed up.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SumUpAt {
+    #[default]
+    Automatic,
+    /// Of what the model can read.
+    Percent(u32),
+}
+
+impl From<Option<u32>> for SumUpAt {
+    fn from(percent: Option<u32>) -> Self {
+        percent.map_or(Self::Automatic, Self::Percent)
+    }
 }
 
 impl Default for Limits {
@@ -59,7 +87,22 @@ impl Limits {
 
     /// What's left for everything it reads.
     pub fn readable(self) -> usize {
-        self.window.min(MAX_WINDOW) - self.answer().min(self.window.min(MAX_WINDOW) / 4)
+        self.window - self.answer()
+    }
+
+    /// How long a chat gets before its older part is summed up, with all that goes along.
+    pub fn full(self, at: SumUpAt) -> usize {
+        let wanted = match at {
+            SumUpAt::Automatic => (self.window * AUTOMATIC / 100).clamp(AUTOMATIC_LEAST, AUTOMATIC_MOST),
+            SumUpAt::Percent(percent) => (self.window * percent as usize / 100).max(LEAST_CHOSEN),
+        };
+
+        wanted.min(self.readable() * FULL / 100)
+    }
+
+    /// How long it may get while nobody can sum it up.
+    pub fn fullest(self, at: SumUpAt) -> usize {
+        self.full(at) * FULLEST / FULL
     }
 }
 
@@ -321,12 +364,39 @@ mod tests {
 
         assert_eq!(limits(200_000, Some(64_000)).readable(), 168_000);
         assert_eq!(limits(200_000, Some(8_000)).readable(), 192_000);
-        // A small one isn't used up by that, and a huge one isn't used whole...
+        // A small one isn't used up by that...
         assert_eq!(limits(8_000, None).readable(), 6_000);
-        assert_eq!(limits(1_000_000, None).readable(), 368_000);
         assert_eq!(limits(200_000, None).asked_answer(), 16_000);
         assert_eq!(limits(200_000, Some(128_000)).asked_answer(), 32_000);
         assert_eq!(limits(200_000, Some(4_096)).asked_answer(), 4_096);
+    }
+
+    #[test]
+    fn a_chat_is_summed_up_by_the_size_of_the_model() {
+        let limits = |window| Limits { window, answer: None };
+
+        for (window, automatic, at_half) in [
+            (8_000, 4_800, 4_800),
+            (128_000, 76_800, 64_000),
+            (200_000, 134_400, 100_000),
+            (400_000, 160_000, 200_000),
+            (1_000_000, 300_000, 500_000),
+            (2_000_000, 300_000, 1_000_000),
+        ] {
+            assert_eq!(limits(window).full(SumUpAt::Automatic), automatic, "{window}");
+            assert_eq!(limits(window).full(SumUpAt::Percent(50)), at_half, "{window}");
+        }
+
+        // A small share of a small one would leave nothing for the chat...
+        assert_eq!(limits(128_000).full(SumUpAt::Percent(20)), LEAST_CHOSEN);
+        assert_eq!(
+            limits(32_000).full(SumUpAt::Percent(20)),
+            limits(32_000).full(SumUpAt::Automatic)
+        );
+        // There's always room left for an answer and for another try...
+        assert_eq!(limits(128_000).full(SumUpAt::Percent(80)), 76_800);
+        assert_eq!(limits(128_000).fullest(SumUpAt::Percent(80)), 91_200);
+        assert_eq!(limits(1_000_000).fullest(SumUpAt::Automatic), 356_250);
     }
 
     #[test]

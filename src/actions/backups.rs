@@ -365,32 +365,11 @@ pub async fn restore(
     let key_file = laravel::config().app.storage_path(KEY_FILE);
     let current_key = finish_key(&home, &key_file)?;
 
-    let (own, is_damaged) = match read_own(database, &live).await {
-        Ok(own) => (own, false),
-        Err(error) if !is_damage(&error) => return Err(unreadable(error, &live)),
-        Err(_) if options.replace => (Contents::default(), true),
-        Err(error) => {
-            return Err(Error::msg(format!(
-                "The database here is damaged: {error}. Nothing was changed. To put the backup in its place, add \
-                 --replace. The damaged one is kept beside it, with its key."
-            )));
-        }
-    };
+    let (own, is_damaged) = what_is_here(database, &live, options.replace).await?;
 
     // Files without anyone they belong to are from a restore that was killed. The server deletes those...
     if !options.replace && own.has_users {
-        let computers = match own.here().len() {
-            count if count > 0 => format!(
-                " That can also delete the computers its nanos have here ({count}), with their files, unless you add \
-                 --without-workspaces."
-            ),
-            _ => String::new(),
-        };
-
-        return Err(Error::msg(format!(
-            "This install has data already. Nothing was changed. To delete what's here and put the backup in its \
-             place, add --replace.{computers}"
-        )));
+        return Err(has_data(&own));
     }
 
     // Nothing else restores here now, so any that are left were killed. What can't be removed is tried
@@ -404,35 +383,11 @@ pub async fn restore(
 
     let unfinished = Unfinished::new(&home)?;
     let staged = unfinished.0.join(STAGED);
-    let max_bytes = options.max_bytes;
-
-    let (about, staged) = task::spawn_blocking(move || -> laravel::Result<_> {
-        archive::create_folder(&staged)?;
-        let about = archive::unpack(source, &staged, max_bytes)?;
-
-        Ok((about, staged))
-    })
-    .await??;
-
-    for needed in [DATABASE, KEY] {
-        if !staged.join(needed).is_file() {
-            return Err(Error::msg(format!("This backup has no {needed}.")));
-        }
-    }
-
+    let about = unpack(source, &staged, options.max_bytes).await?;
     let new_database = staged.join(DATABASE);
     let contents = check_database(&open(database, &new_database, "rw")?, &about).await?;
     let new_key = new_key(&fs::read_to_string(staged.join(KEY))?, &current_key, &key_file)?;
-    let packed: BTreeSet<String> = files_in(&staged.join("workspaces"))?
-        .iter()
-        .filter_map(|path| Some(path.file_name()?.to_str()?.strip_suffix(".tar")?.to_owned()))
-        .collect();
-
-    if let Some(stranger) = packed.iter().find(|name| !contents.nanos.contains_key(*name)) {
-        return Err(Error::msg(format!(
-            "This backup has files for {stranger}, but no such nano."
-        )));
-    }
+    let packed = packed_in(&staged, &contents)?;
 
     let mut warnings = Vec::new();
     let without_workspaces = options.without_workspaces || !about.workspaces;
@@ -451,58 +406,20 @@ pub async fn restore(
         }
     }
 
-    // Every nano gets new names for its files, so it never shares them with whatever the backup was made
-    // of, which may be on this machine too. Only without the files, a nano that's still here keeps them...
-    let keeps_files = options.replace && without_workspaces;
-    let keeps_names = options.keep_computers && without_workspaces;
-    let new_names: BTreeMap<String, String> = contents
-        .nanos
-        .iter()
-        .map(|(old, nano)| {
-            let current = own.nanos.iter().find(|(_, own)| keeps_files && *own == nano);
-            let new = match current {
-                _ if keeps_names => old.clone(),
-                Some((name, _)) => name.clone(),
-                None => nanos::new_sandbox(),
-            };
-
-            (old.clone(), new)
-        })
-        .collect();
-    let leftovers = match (keeps_names, keeps_files) {
-        (true, _) => contents.leftovers(),
-        (_, true) => own.leftovers(),
-        _ => BTreeSet::new(),
-    };
-    let restored = workspaces.as_ref().map_or(0, |_| packed.len());
-    let used: BTreeSet<String> = new_names.values().chain(&leftovers).cloned().collect();
-    let computers = if contents.knows_places {
-        let kept = contents.computers.iter().filter(|_| keeps_names);
-        let unpacked = new_names
-            .iter()
-            .filter(|(old, _)| workspaces.is_some() && packed.contains(*old))
-            .map(|(_, new)| (new.clone(), stored(Place::Local)));
-        // With another account's key, those of this install would count as gone...
-        let still_here = own.computers.iter().filter(|(_, place)| {
-            *place == stored(Place::Local) || own.accounts.get(place) == contents.accounts.get(place)
-        });
-
-        kept.chain(still_here)
-            .cloned()
-            .chain(unpacked)
-            .filter(|(name, _)| used.contains(name))
-            .collect()
-    } else {
-        // The migration will say so...
-        let place = stored(places::server_choice());
-        used.iter().map(|name| (name.clone(), place.clone())).collect()
-    };
+    let unpacked = if workspaces.is_some() { packed } else { BTreeSet::new() };
+    let naming = Naming::of(
+        &own,
+        &contents,
+        &unpacked,
+        options.replace && without_workspaces,
+        options.keep_computers && without_workspaces,
+    );
 
     adjust(
         &open(database, &new_database, "rw")?,
-        &new_names,
-        &leftovers,
-        &computers,
+        &naming.new_names,
+        &naming.leftovers,
+        &naming.computers,
         &own.own_computers,
         options.pause_routines,
     )
@@ -519,59 +436,20 @@ pub async fn restore(
     if workspaces.is_some() {
         // Only this install's own. Names in the backup could be those of another install...
         let replaced = own.here().into_iter().filter(|name| !strangers.contains(name));
-        let made: Vec<String> = new_names.values().cloned().collect();
+        let made: Vec<String> = naming.new_names.values().cloned().collect();
         fs::write(unfinished.0.join(OLD), replaced.collect::<Vec<_>>().join("\n"))?;
         fs::write(unfinished.0.join(MADE), made.join("\n"))?;
     }
 
     // Without the files nothing is deleted, also not what the same nanos had here...
-    let mut staying: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let here = own.here();
     let stays = |name: &String| workspaces.is_none() || strangers.contains(name);
-
-    for name in here.iter().filter(|name| !used.contains(*name) && stays(name)) {
-        staying.entry(stored(Place::Local)).or_default().insert(name.clone());
-    }
-
-    // Whatever else the new database doesn't name would be forgotten, and may cost money...
-    for (name, place) in own.computers.difference(&computers) {
-        if *place != stored(Place::Local) || !here.contains(name) || stays(name) {
-            staying.entry(place.clone()).or_default().insert(name.clone());
-        }
-    }
-
-    for (place, names) in &staying {
-        let names = names.iter().map(String::as_str).collect::<Vec<_>>().join(" ");
-
-        warnings.push(if *place == stored(Place::Local) {
-            format!(
-                "These computers were in use here, and no nano in the backup has them. Once you're sure, delete them \
-                 with `docker volume rm`: {names}. What a nano's browser and tools are signed in to is in other volumes, \
-                 with `-profile`, `-browser` or `-home` after the name."
-            )
-        } else {
-            format!(
-                "These computers were in use at {}, and Nanocrew forgets them now. You may go on paying for them \
-                 until you delete them there: {names}.",
-                label(place)
-            )
-        });
-    }
+    warnings.extend(forgotten(&own, &naming, stays));
 
     let aside = is_damaged.then(|| unused(&live, "damaged"));
 
     let switched = async {
         if let Some(workspaces) = workspaces {
-            let staged = staged.clone();
-
-            task::spawn_blocking(move || -> laravel::Result<()> {
-                for (old, new) in new_names.iter().filter(|(old, _)| packed.contains(*old)) {
-                    workspaces.unpack(new, File::open(staged.join(archive::workspace(old)))?)?;
-                }
-
-                Ok(())
-            })
-            .await??;
+            fill(workspaces, &naming, &unpacked, &staged).await?;
         }
 
         // Only more files, whose names are never used twice. The server's own sweep removes them if the
@@ -588,7 +466,7 @@ pub async fn restore(
 
     // From here on `clear_leftovers` removes it, because it knows which computers can go...
     unfinished.keep();
-    let used = if switched.is_ok() { used } else { own.sandboxes() };
+    let used = if switched.is_ok() { naming.used } else { own.sandboxes() };
     let mut left = Vec::new();
 
     match clear_leftovers(database, &live, Some(Workspaces::here()), &used).await {
@@ -638,16 +516,7 @@ pub async fn restore(
     }
 
     if let Err(error) = key_moved {
-        let waiting = home.join(READY).join(KEY);
-
-        return Err(Error::msg(format!(
-            "The backup is in place, but its key isn't, so saved keys can't be read yet: {error}. Starting Nanocrew's \
-             image tries again. To do it yourself, first rename the app.key that's there, if any, and then move {} to \
-             {}. Don't delete either, because each may be the only copy.\n{}",
-            waiting.display(),
-            key_file.display(),
-            [warnings, left].concat().join("\n")
-        )));
+        return Err(without_key(&error, &home, &key_file, &[warnings, left].concat()));
     }
 
     let saved = task::spawn_blocking(saved).await?.unwrap_or_default();
@@ -666,9 +535,215 @@ pub async fn restore(
 
     Ok(Restored {
         version: about.version,
-        workspaces: restored,
+        workspaces: unpacked.len(),
         warnings,
     })
+}
+
+/// What this install has, and whether its database is damaged. Nobody can say what was in one that is, so it only
+/// gets that far when it's to be replaced.
+async fn what_is_here(database: &DatabaseManager, live: &Path, replace: bool) -> laravel::Result<(Contents, bool)> {
+    match read_own(database, live).await {
+        Ok(own) => Ok((own, false)),
+        Err(error) if !is_damage(&error) => Err(unreadable(error, live)),
+        Err(_) if replace => Ok((Contents::default(), true)),
+        Err(error) => Err(Error::msg(format!(
+            "The database here is damaged: {error}. Nothing was changed. To put the backup in its place, add \
+             --replace. The damaged one is kept beside it, with its key."
+        ))),
+    }
+}
+
+fn has_data(own: &Contents) -> Error {
+    let computers = match own.here().len() {
+        count if count > 0 => format!(
+            " That can also delete the computers its nanos have here ({count}), with their files, unless you add \
+             --without-workspaces."
+        ),
+        _ => String::new(),
+    };
+
+    Error::msg(format!(
+        "This install has data already. Nothing was changed. To delete what's here and put the backup in its place, \
+         add --replace.{computers}"
+    ))
+}
+
+async fn unpack(source: impl Read + Send + 'static, staged: &Path, max_bytes: u64) -> laravel::Result<About> {
+    let to = staged.to_path_buf();
+    let about = task::spawn_blocking(move || -> laravel::Result<_> {
+        archive::create_folder(&to)?;
+
+        archive::unpack(source, &to, max_bytes)
+    })
+    .await??;
+
+    for needed in [DATABASE, KEY] {
+        if !staged.join(needed).is_file() {
+            return Err(Error::msg(format!("This backup has no {needed}.")));
+        }
+    }
+
+    Ok(about)
+}
+
+/// The nanos whose own files are in an unpacked backup.
+fn packed_in(staged: &Path, contents: &Contents) -> laravel::Result<BTreeSet<String>> {
+    let packed: BTreeSet<String> = files_in(&staged.join("workspaces"))?
+        .iter()
+        .filter_map(|path| Some(path.file_name()?.to_str()?.strip_suffix(".tar")?.to_owned()))
+        .collect();
+
+    match packed.iter().find(|name| !contents.nanos.contains_key(*name)) {
+        Some(stranger) => Err(Error::msg(format!(
+            "This backup has files for {stranger}, but no such nano."
+        ))),
+        None => Ok(packed),
+    }
+}
+
+/// What the computers of restored nanos are called, and where they are.
+struct Naming {
+    /// By what they're called in the backup.
+    new_names: BTreeMap<String, String>,
+    /// Those of nanos that are gone, and still have to be deleted.
+    leftovers: BTreeSet<String>,
+    used: BTreeSet<String>,
+    /// With the place of each.
+    computers: BTreeSet<(String, String)>,
+}
+
+impl Naming {
+    /// Every nano gets new names for its files, so it never shares them with whatever the backup was made of, which
+    /// may be on this machine too. Only without the files, a nano that's still here keeps them.
+    fn of(
+        own: &Contents,
+        backup: &Contents,
+        unpacked: &BTreeSet<String>,
+        keeps_files: bool,
+        keeps_names: bool,
+    ) -> Self {
+        let new_names: BTreeMap<String, String> = backup
+            .nanos
+            .iter()
+            .map(|(old, nano)| {
+                let current = own.nanos.iter().find(|(_, own)| keeps_files && *own == nano);
+                let new = match current {
+                    _ if keeps_names => old.clone(),
+                    Some((name, _)) => name.clone(),
+                    None => nanos::new_sandbox(),
+                };
+
+                (old.clone(), new)
+            })
+            .collect();
+        let leftovers = match (keeps_names, keeps_files) {
+            (true, _) => backup.leftovers(),
+            (_, true) => own.leftovers(),
+            _ => BTreeSet::new(),
+        };
+        let used: BTreeSet<String> = new_names.values().chain(&leftovers).cloned().collect();
+        let computers = if backup.knows_places {
+            let kept = backup.computers.iter().filter(|_| keeps_names);
+            let made = new_names
+                .iter()
+                .filter(|(old, _)| unpacked.contains(*old))
+                .map(|(_, new)| (new.clone(), stored(Place::Local)));
+            // With another account's key, those of this install would count as gone...
+            let still_here = own.computers.iter().filter(|(_, place)| {
+                *place == stored(Place::Local) || own.accounts.get(place) == backup.accounts.get(place)
+            });
+
+            kept.chain(still_here)
+                .cloned()
+                .chain(made)
+                .filter(|(name, _)| used.contains(name))
+                .collect()
+        } else {
+            // The migration will say so...
+            let place = stored(places::server_choice());
+            used.iter().map(|name| (name.clone(), place.clone())).collect()
+        };
+
+        Self {
+            new_names,
+            leftovers,
+            used,
+            computers,
+        }
+    }
+}
+
+/// What to say about computers that stay, though nothing in the restored database names them.
+fn forgotten(own: &Contents, naming: &Naming, stays: impl Fn(&String) -> bool) -> Vec<String> {
+    let mut staying: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let here = own.here();
+
+    for name in here.iter().filter(|name| !naming.used.contains(*name) && stays(name)) {
+        staying.entry(stored(Place::Local)).or_default().insert(name.clone());
+    }
+
+    // Whatever else the new database doesn't name would be forgotten, and may cost money...
+    for (name, place) in own.computers.difference(&naming.computers) {
+        if *place != stored(Place::Local) || !here.contains(name) || stays(name) {
+            staying.entry(place.clone()).or_default().insert(name.clone());
+        }
+    }
+
+    let say = |(place, names): (&String, &BTreeSet<String>)| {
+        let names = names.iter().map(String::as_str).collect::<Vec<_>>().join(" ");
+
+        if *place == stored(Place::Local) {
+            format!(
+                "These computers were in use here, and no nano in the backup has them. Once you're sure, delete them \
+                 with `docker volume rm`: {names}. What a nano's browser and tools are signed in to is in other \
+                 volumes, with `-profile`, `-browser` or `-home` after the name."
+            )
+        } else {
+            format!(
+                "These computers were in use at {}, and Nanocrew forgets them now. You may go on paying for them \
+                 until you delete them there: {names}.",
+                label(place)
+            )
+        }
+    };
+
+    staying.iter().map(say).collect()
+}
+
+/// Put the nanos' own files into their new computers.
+async fn fill(
+    workspaces: Workspaces,
+    naming: &Naming,
+    unpacked: &BTreeSet<String>,
+    staged: &Path,
+) -> laravel::Result<()> {
+    let files: Vec<_> = naming
+        .new_names
+        .iter()
+        .filter(|(old, _)| unpacked.contains(*old))
+        .map(|(old, new)| (staged.join(archive::workspace(old)), new.clone()))
+        .collect();
+
+    task::spawn_blocking(move || {
+        for (file, new) in files {
+            workspaces.unpack(&new, File::open(file)?)?;
+        }
+
+        Ok(())
+    })
+    .await?
+}
+
+fn without_key(error: &io::Error, home: &Path, key_file: &Path, more: &[String]) -> Error {
+    Error::msg(format!(
+        "The backup is in place, but its key isn't, so saved keys can't be read yet: {error}. Starting Nanocrew's \
+         image tries again. To do it yourself, first rename the app.key that's there, if any, and then move {} to {}. \
+         Don't delete either, because each may be the only copy.\n{}",
+        home.join(READY).join(KEY).display(),
+        key_file.display(),
+        more.join("\n")
+    ))
 }
 
 /// What a backup always leaves free. The server is still writing to the same disk.

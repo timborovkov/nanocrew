@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 use laravel::http::UploadedFile;
@@ -9,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::actions::{message_queue, shared_files};
 use crate::models::{Nano, Person, Recording, Run, SharedFile, Trigger, Upload};
+use crate::services::pdf;
 
 /// The disk that nothing on the web can reach, except through `serve`.
 const DISK: &str = "local";
@@ -26,7 +28,7 @@ const MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
 
 pub(super) const VIDEO: &str = "video/mp4";
 
-const BINARY: &str = "application/octet-stream";
+pub(super) const BINARY: &str = "application/octet-stream";
 
 /// A file on disk that isn't with a message in the chat yet.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -69,6 +71,14 @@ impl Sent {
             size: file.size,
             image: file.is_image(),
             href: (!file.path.is_empty()).then(|| format!("/groups/{group_id}/files/{}", file.id)),
+        }
+    }
+
+    /// One that a nano gave whoever it works for.
+    pub fn by_nano(file: &SharedFile, nano_id: u64) -> Self {
+        Self {
+            href: (!file.path.is_empty()).then(|| format!("/nanos/{nano_id}/given/{}", file.id)),
+            ..Self::in_group(file, 0)
         }
     }
 }
@@ -204,6 +214,24 @@ pub async fn keep_bytes(nano: &Nano, name: &str, bytes: Vec<u8>) -> laravel::Res
     keep_in(&folder(nano.id), name, bytes).await
 }
 
+/// Keep all of these, or none if one of them fails.
+pub async fn keep_all(nano: &Nano, files: Vec<(&str, Vec<u8>)>) -> laravel::Result<Vec<Kept>> {
+    let mut kept = Vec::with_capacity(files.len());
+
+    for (name, bytes) in files {
+        match keep_bytes(nano, name, bytes).await {
+            Ok(file) => kept.push(file),
+            Err(error) => {
+                discard(&kept).await;
+
+                return Err(error);
+            }
+        }
+    }
+
+    Ok(kept)
+}
+
 pub(super) async fn keep_in(folder: &str, name: &str, bytes: Vec<u8>) -> laravel::Result<Kept> {
     let media_type = infer::get(&bytes).map(|found| found.mime_type());
 
@@ -319,6 +347,21 @@ pub fn serve(file: &Stored) -> laravel::Result<FileResponse> {
         disk()?.download(&file.path)?.content_type(BINARY)
     }
     .name(&file.name))
+}
+
+/// A picture of one page of a PDF, counted from 1. The PDF itself never opens in the browser.
+pub async fn page(file: &Stored, number: usize) -> laravel::Result<Vec<u8>> {
+    laravel::abort_if(file.path.is_empty(), 404)?;
+
+    let _turn = pdf::turn_to_draw().await;
+    let bytes = read(file).await?;
+    let number = number.checked_sub(1).filter(|_| pdf::is_one(&bytes));
+    let picture = match number {
+        Some(number) => pdf::page(Arc::new(bytes), number).await,
+        None => None,
+    };
+
+    picture.ok_or_else(|| laravel::abort(404))
 }
 
 pub async fn remove_all(nano_id: u64) -> laravel::Result<()> {

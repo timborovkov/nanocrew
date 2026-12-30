@@ -37,6 +37,8 @@ pub struct Fake {
     was_stopped: AtomicBool,
     /// What every command prints.
     printed: Mutex<Option<String>>,
+    /// What Codex makes when it's asked for a picture.
+    painted: Mutex<Option<Vec<u8>>>,
     pub browser: bool,
     commands: Mutex<Vec<String>>,
     github_tokens: Mutex<Vec<Option<String>>>,
@@ -110,6 +112,12 @@ impl Fake {
             return Ok(going_on());
         }
 
+        if let Some(picture) = lock(&self.painted).clone()
+            && let Some((id, _)) = command.strip_prefix("set -- '").and_then(|rest| rest.split_once('\''))
+        {
+            self.write(format!("pictures/{id}/picture"), &picture, true);
+        }
+
         let output = if self.endless {
             tokio::select! {
                            () = self.finished.notified() => "finished".to_owned(),
@@ -139,6 +147,10 @@ impl Fake {
     /// Have commands go on in the background from now on, or be over.
     pub fn answer_commands(&self, printed: &str) {
         *lock(&self.printed) = Some(printed.to_owned());
+    }
+
+    pub fn paint(&self, picture: &[u8]) {
+        *lock(&self.painted) = Some(picture.to_vec());
     }
 
     pub fn go_on(&self, goes_on: bool) {
@@ -436,7 +448,13 @@ impl Fake {
             .keys()
             .any(|kept| kept.strip_prefix(&path).is_some_and(|rest| rest.starts_with('/')));
 
-        if !self.is_running() || is_folder || (!replace && files.contains_key(&path)) {
+        // Like on a real computer, nothing can be in a file...
+        let in_a_file = files.keys().any(|kept| {
+            path.strip_prefix(kept.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+        });
+
+        if !self.is_running() || is_folder || in_a_file || (!replace && files.contains_key(&path)) {
             return false;
         }
 

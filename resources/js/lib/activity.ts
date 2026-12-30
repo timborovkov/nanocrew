@@ -3,7 +3,7 @@ import { nanoDeed } from '@/lib/managing';
 import { offeredApp } from '@/lib/offers';
 import { savedPage } from '@/lib/pages';
 import { askedQuestion } from '@/lib/questions';
-import { describeTool } from '@/lib/tools';
+import { describeTool, givenFiles } from '@/lib/tools';
 import type {
     Card,
     Entry,
@@ -273,14 +273,34 @@ function gaveAnotherNano({ tool, output }: ToolUse): boolean {
     );
 }
 
-/** Whether a call simply went well. Everything else is something its owner should see. */
+/** What was found out about each call. A call that changes is another object (`lib/same.ts`). */
+const plain = new WeakMap<ToolUse, boolean>();
+
+/**
+ * Whether a call simply went well. Everything else is something its owner should see. Finding out reads all
+ * that came of it, and a chat asks for hundreds of calls with every word of a reply.
+ */
 function isPlain(use: ToolUse): boolean {
+    const known = plain.get(use);
+
+    if (known !== undefined) {
+        return known;
+    }
+
+    const found = wentWell(use);
+    plain.set(use, found);
+
+    return found;
+}
+
+function wentWell(use: ToolUse): boolean {
     if (
         !use.output ||
         use.failed ||
         use.denied ||
         HANDS_OVER.has(use.tool) ||
         gaveAnotherNano(use) ||
+        givenFiles(use, 0) !== undefined ||
         savedPage(use) !== undefined ||
         nanoDeed(use) !== undefined ||
         offeredApp(use) !== undefined ||
@@ -290,9 +310,13 @@ function isPlain(use: ToolUse): boolean {
         return false;
     }
 
-    const { exitCode, screenshot, video } = describeTool(use);
+    const { exitCode, screenshot, video, made } = describeTool(use);
 
-    return !exitCode && exitCode !== null && screenshot === undefined && video === undefined;
+    return (
+        !exitCode &&
+        exitCode !== null &&
+        [screenshot, video, made].every((shown) => shown === undefined)
+    );
 }
 
 function isAtWork(run: Work | undefined): boolean {

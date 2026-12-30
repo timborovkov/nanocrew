@@ -17,6 +17,7 @@ export function followPointer(
     down: PointerEvent,
     element: Element,
     follower: Follower,
+    hold = HOLD,
 ): () => void {
     const isMouse = down.pointerType === 'mouse';
     const listening = new AbortController();
@@ -30,7 +31,7 @@ export function followPointer(
         follower.onStart();
         follower.onMove(x, y);
     };
-    const waiting = isMouse ? undefined : setTimeout(pickUp, HOLD);
+    const waiting = isMouse ? undefined : setTimeout(pickUp, hold);
     const end = (isDropped: boolean) => {
         if (signal.aborted) {
             return;
@@ -103,7 +104,7 @@ export function followPointer(
 }
 
 /** Letting go of what was dragged isn't a click on it. */
-function swallowClick(): void {
+export function swallowClick(): void {
     const listening = new AbortController();
     const { signal } = listening;
 
@@ -120,5 +121,10 @@ function swallowClick(): void {
         },
         { signal, capture: true },
     );
+    // Once a finger lets go, browsers act out a mouse too, which would close what it just opened...
+    window.addEventListener('mousedown', (event) => event.stopPropagation(), {
+        signal,
+        capture: true,
+    });
     window.addEventListener('pointerdown', () => listening.abort(), { signal, capture: true });
 }

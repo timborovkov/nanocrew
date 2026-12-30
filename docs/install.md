@@ -57,6 +57,6 @@ docker compose up --build --detach --wait
 
 The lines in `.env` make every `docker compose` command use your own build. `.env` can hold secrets, and `chmod 600` makes sure that only you can read it.
 
-This builds what's on `main`, which can be newer than the latest release. For exactly a release, run `git checkout v0.2.0` before the last line, with the version you want.
+This builds what's on `main`, which can be newer than the latest release. For exactly a release, run `git checkout v0.3.3` before the last line, with the version you want.
 
 If the build stops without a clear reason, or something was "killed", it ran out of memory. Raise Docker Desktop's limit, or close other programs.

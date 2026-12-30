@@ -53,7 +53,7 @@ cargo test -- --include-ignored
 Before the tag:
 
 - Merge what goes in, and nothing else until the release is out.
-- In [`CHANGELOG.md`](../CHANGELOG.md), rename "Unreleased" to exactly the version, like `## 0.2.0`. Compare it with every change since the last tag, put what matters most first, and take out empty groups. If someone has to do something when they update, say that before anything else.
+- In [`CHANGELOG.md`](../CHANGELOG.md), rename "Unreleased" to exactly the version, like `## 0.2.0`, and put a new, empty "Unreleased" with its groups above it. What gets merged from then on goes there. Compare it with every change since the last tag, put what matters most first, and take out empty groups. If someone has to do something when they update, say that before anything else.
 - Say in [the update guide](updates.md) what changes for whoever has the last version.
 - Set the version in `Cargo.toml`, and run `cargo check` so that `Cargo.lock` has it too. Look for the old version in the guides and tests.
 - Update a copy of the last release that has some data, and open its pages. Install the new version from nothing too.
@@ -61,7 +61,7 @@ Before the tag:
 
 The release:
 
-- Tag that commit, from a computer that may push tags. Coding agents in the cloud often may only push their own branch. This publishes it:
+- Tag that commit, from a computer that may push tags. The hook before a push checks the files in that folder, so run `bun install` there first. Coding agents in the cloud often may only push their own branch. This publishes it:
 
     ```sh
     git switch main && git pull
@@ -75,7 +75,6 @@ After it:
 - Read the [release on GitHub](https://github.com/timborovkov/nanocrew/releases). It has the notes and `compose.yaml`, and is marked as the latest.
 - Download the image without being logged in, and start it.
 - Publish the post on the website, with the day of the release.
-- Put a new "Unreleased" on top of `CHANGELOG.md`, with its groups: new, changed, fixed and security.
 
 [The release workflow](../.github/workflows/release.yml) checks all of that, builds the image for both kinds of processor, and publishes it. Then it makes the release on GitHub, with what `CHANGELOG.md` says and the `compose.yaml` that [the install guide](install.md) downloads.
 
@@ -106,7 +105,7 @@ It also makes the two pictures in `public/icons/` that Android and Chrome show w
 
 ## Find your way
 
-[AGENTS.md](../AGENTS.md) has the rules every change keeps to, for people and for coding agents. [How it works inside](architecture.md) explains them, and [DESIGN.md](../DESIGN.md) how screens look. [CONTRIBUTING.md](../CONTRIBUTING.md) says how to send a change.
+[AGENTS.md](../AGENTS.md) has the rules every change keeps to, for people and for coding agents, and leads to those of each part. [How it works inside](architecture.md) explains them, and [DESIGN.md](../DESIGN.md) how screens look. [CONTRIBUTING.md](../CONTRIBUTING.md) says how to send a change.
 
 Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust), and its docs for the version we use come with the source of the `laravel-rust` crate.
 
@@ -122,7 +121,7 @@ TEST_PROVIDER=anthropic TEST_MODEL=… TEST_KEY=… TEST_BUDGET=2 \
 ```
 
 - `TEST_CASES=recall,needs-no-tool` runs only those, by what they're about or by name.
-- `TEST_TIMES=3` runs each three times, because a model doesn't always do the same.
+- `TEST_TIMES=3` runs each three times. Use it to compare two models, because a model doesn't always do the same, and one run each mostly shows luck. At the end you see how often each case went well, and what one try cost on average.
 - `TEST_PROVIDER` and `TEST_ADDRESS` are as below.
 
 ## Usage reports

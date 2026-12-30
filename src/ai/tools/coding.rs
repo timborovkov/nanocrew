@@ -106,6 +106,7 @@ pub(crate) async fn list_code_workplaces(agent: &NanoAgent, call: ToolContext) -
                 "nanos": nanos,
                 "you_may_use_it": workplace.all_nanos || workplace.nanos.iter().any(|nano| nano.id == agent.nano.id),
                 "asks_before_each_task": workplace.asks,
+                "fixes_failed_checks": workplace.fixes_checks,
             })
         })
         .collect();
@@ -175,6 +176,9 @@ pub(crate) async fn add_code_workplace(
     /// Whether your owner is asked before each task there. They are unless you say false, so only do that if they
     /// said they don't want to be asked.
     asks_before_each_task: Option<bool>,
+    /// Whether you hear when GitHub Actions fails on a pull request from there, to have the agent fix it. You don't
+    /// unless you say true, so only do that if your owner wants it.
+    fixes_failed_checks: Option<bool>,
 ) -> laravel::Result<Value> {
     agent.check(&call, "add_code_workplace", json!({})).await?;
 
@@ -186,6 +190,7 @@ pub(crate) async fn add_code_workplace(
         note,
         who: read_who(None, only_nanos),
         asks: asks_before_each_task,
+        fixes_checks: fixes_failed_checks,
     };
     workplaces::set_up(agent.gate.person(), None, &wanted).await?;
     let signed_in = coding::signed_in(agent.gate.person()).await?;
@@ -225,6 +230,9 @@ pub(crate) async fn change_code_workplace(
     only_nanos: Option<Vec<String>>,
     /// Whether your owner is asked before each task there. Only change it if they said so.
     asks_before_each_task: Option<bool>,
+    /// Whether nanos hear when GitHub Actions fails on a pull request from there, to have the agent fix it. Only
+    /// change it if your owner said so.
+    fixes_failed_checks: Option<bool>,
 ) -> laravel::Result<Value> {
     agent.check(&call, "change_code_workplace", json!({})).await?;
 
@@ -236,6 +244,7 @@ pub(crate) async fn change_code_workplace(
         note,
         who: read_who(all_nanos, only_nanos),
         asks: asks_before_each_task,
+        fixes_checks: fixes_failed_checks,
     };
     workplaces::set_up(agent.gate.person(), Some(&workplace), &wanted).await?;
 
@@ -287,17 +296,15 @@ fn began(session: &CodingSession) -> Value {
 }
 
 /// Otherwise it looks for the repository or the agent on its own computer first.
-const ANSWER_FIRST: &str = "If your owner asks for one, your answer is what's missing, exactly, and never that you \
-    have no such thing. Give it right away, without a command or any other tool before it: no agent is on your \
-    computer, and where the repository is doesn't change the answer. Offer to do the work yourself meanwhile, and \
-    only begin once they want that.";
+const ANSWER_FIRST: &str = "If your owner asks for one, say right away exactly what's missing, before you use any tool, \
+    and never that you have no such thing. None is on your computer. Offer to do the work yourself meanwhile, and only \
+    begin once they want that.";
 
 /// Its owner would rather say it than go through Settings.
-const SET_UP: &str = "You set up code workplaces yourself, with add_code_workplace, change_code_workplace and \
-    delete_code_workplace. Do that right away when your owner wants one, without sending them to Settings. If you don't \
-    know which repository they mean, look with find_repositories, never on your computer. A workplace \
-    itself keeps what's set for it, such as whether they're asked before each task, so never save that to your memory \
-    too. Only signing in to an agent is up to them, in Settings, under Coding.";
+const SET_UP: &str = "Set up and change code workplaces yourself when your owner wants that, without sending them to \
+    Settings. If you don't know which repository they mean, look with find_repositories, never on your computer. What's \
+    set for a workplace stays with it, so never save that to your memory too. Only signing in to an agent is up to \
+    them, in Settings, under Coding.";
 
 /// Whether a nano can have a coding agent work.
 #[derive(Clone, Debug)]
@@ -328,27 +335,25 @@ impl Coding {
             ),
             Self::Nowhere(agents) if agents.is_empty() => format!(
                 "\n\nYou can have a coding agent do work on code, but only once your owner signs in to one ({}), in \
-                 Settings, under Coding, and there's a code workplace for the repository. {SET_UP} If they ask for an \
-                 agent, say right away that they have to sign in first, and that you add the repository as a code \
-                 workplace for them. Never say that you have no such thing, and don't look for one on your computer. \
-                 Offer to do the work yourself meanwhile, and only begin once they want that.",
+                 Settings, under Coding. None is signed in yet, and no tool or command changes that or says more \
+                 about it. So if they ask for an agent, use no tool. Say right away that they have to sign in first, \
+                 and that you then add the repository as a code workplace for them. Never say that you have no such \
+                 thing. Offer to do the work yourself meanwhile, and only begin once they want that.",
                 names(&CodingAgent::ALL)
             ),
             Self::Nowhere(agents) => format!(
                 "\n\nYou can have a coding agent do work on code. Your owner is signed in to {} already, and all \
                  that's missing is a code workplace for the repository. {SET_UP} If they ask for an agent, add the \
-                 repository first, and then have the work done there with start_coding. Never say that you have no such \
-                 thing, and don't look for one on your computer.",
+                 repository first, and then have the work done there with start_coding. Don't look for an agent on \
+                 your computer.",
                 names(agents)
             ),
             Self::In(workplaces) => format!(
                 "\n\nFor work on code in these code workplaces, such as a change, a review or a search for bugs, call \
-                 start_coding right away, which has the workplace's coding agent do it. Always do that when your \
-                 owner asks for an agent by name. The agent has the repository and looks around in it itself, so \
-                 don't look for it on your computer or write that code yourself. Then tell it more in the same \
-                 session with continue_coding. It opens a pull request with what it changed, and your owner gets a \
-                 card for that by itself. If the repository or the agent they want isn't listed, add it as a \
-                 code workplace first. {SET_UP}\n{}",
+                 start_coding right away. Always do that when your owner asks for an agent by name. The agent has the \
+                 repository, so don't look for it on your computer or write that code yourself. It opens a pull \
+                 request, and your owner gets a card for that by itself. If the repository or the agent they want \
+                 isn't listed, add it as a code workplace first. {SET_UP}\n{}",
                 workplaces.iter().map(listed).collect::<Vec<_>>().join("\n")
             ),
         }

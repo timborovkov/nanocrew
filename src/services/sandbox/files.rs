@@ -171,6 +171,33 @@ impl Sandbox {
         self.view_file(name, path, limit).await
     }
 
+    /// Read `count` lines from the `first` one on, which is 1 at the top, however large the file is. It ends after
+    /// `limit` bytes, also in the middle of a letter.
+    pub async fn read_lines(
+        &self,
+        name: &str,
+        path: &str,
+        first: usize,
+        count: usize,
+        limit: usize,
+    ) -> laravel::Result<Vec<u8>> {
+        let _on = self.keep_on(name).await?;
+        let path = WorkspacePath::file(path)?;
+
+        match &*self.here()? {
+            Mode::Docker(docker) => {
+                let lines = format!("{first} {count} {limit}");
+                script(&docker.for_looking(), name, "lines", &path, &lines, &[], limit).await
+            }
+            Mode::Fake(fake) => {
+                let bytes = fake.read(&path.full()).ok_or_else(|| path.explain(Some(40)))?;
+                let lines = bytes.split_inclusive(|byte| *byte == b'\n').skip(first - 1).take(count);
+
+                Ok(lines.flatten().copied().take(limit).collect())
+            }
+        }
+    }
+
     /// Save a file, replacing what was there. Creates the folders it needs.
     pub async fn write_file(&self, name: &str, path: &str, bytes: &[u8]) -> laravel::Result<()> {
         let _on = self.keep_on(name).await?;

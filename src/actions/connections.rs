@@ -10,7 +10,7 @@ use crate::actions::{
     apis, connection_names, github_access, managed_apps, registered_apps, sign_ins, spaces, tool_places, unread_tools,
 };
 use crate::config::services::Connections as Settings;
-use crate::models::{McpServer, McpTool, Nano, Person, Review, ServerKind, SignIn, ToolRule, User};
+use crate::models::{McpServer, McpTool, Nano, Person, Review, ServerKind, SignIn, ToolFacts, ToolRule, User};
 use crate::services::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
 use crate::services::approvals::Connected;
 use crate::services::apps;
@@ -118,17 +118,26 @@ pub struct NewServer {
 }
 
 pub async fn cards(person: impl Into<Person>) -> laravel::Result<Vec<ServerCard>> {
+    let servers = servers(person).await?;
+    let mut tools = facts_of(&servers).await?;
     let mut cards = Vec::new();
 
-    for server in servers(person).await? {
-        cards.push(card(server).await?);
+    for server in servers {
+        let tools = tools.remove(&server.id).unwrap_or_default();
+        cards.push(card_with(server, &tools).await?);
     }
 
     Ok(cards)
 }
 
 pub async fn card(server: McpServer) -> laravel::Result<ServerCard> {
-    let tools = tools_of(&server).await?;
+    let mut tools = facts_of(std::slice::from_ref(&server)).await?;
+    let tools = tools.remove(&server.id).unwrap_or_default();
+
+    card_with(server, &tools).await
+}
+
+async fn card_with(server: McpServer, tools: &[ToolFacts]) -> laravel::Result<ServerCard> {
     let nanos = server.nanos().get().await?;
 
     Ok(ServerCard {
@@ -168,7 +177,7 @@ pub async fn tool_cards(server: &McpServer) -> laravel::Result<Vec<ToolCard>> {
             ToolCard {
                 review: tool.review(),
                 read_only: tool.read_only && !apps::is_costly(&server.address, &tool.name),
-                rule: rule_of(server, &tool),
+                rule: rule_of(server, &tool.name, tool.rule),
                 inputs: inputs(&tool.input_schema),
                 left_out: left_out.contains(&tool.id),
                 says_more,
@@ -261,12 +270,12 @@ fn inputs(schema: &Value) -> Vec<InputCard> {
 }
 
 pub async fn labels(person: impl Into<Person>) -> laravel::Result<Vec<Label>> {
-    let mut labels = Vec::new();
+    let servers = servers(person).await?;
+    let tools = facts_of(&servers).await?;
+    let labels = servers.into_iter().map(|server| {
+        let tools = tools.get(&server.id).map_or(&[][..], Vec::as_slice);
 
-    for server in servers(person).await? {
-        let tools = tools_of(&server).await?;
-
-        labels.push(Label {
+        Label {
             to_review: tools
                 .iter()
                 .filter(|tool| tool.review() != Review::Seen)
@@ -281,10 +290,10 @@ pub async fn labels(person: impl Into<Person>) -> laravel::Result<Vec<Label>> {
             slug: server.slug,
             name: server.name,
             needs_sign_in: server.needs_sign_in,
-        });
-    }
+        }
+    });
 
-    Ok(labels)
+    Ok(labels.collect())
 }
 
 pub async fn servers(person: impl Into<Person>) -> laravel::Result<Vec<McpServer>> {
@@ -304,39 +313,71 @@ pub async fn tools_of(server: &McpServer) -> laravel::Result<Vec<McpTool>> {
         .await
 }
 
+/// What these servers have, by the server's id.
+async fn facts_of(servers: &[McpServer]) -> laravel::Result<HashMap<u64, Vec<ToolFacts>>> {
+    let mut of_each: HashMap<u64, Vec<ToolFacts>> = HashMap::new();
+
+    if servers.is_empty() {
+        return Ok(of_each);
+    }
+
+    let ids: Vec<u64> = servers.iter().map(|server| server.id).collect();
+    let tools: Vec<ToolFacts> = db::table("mcp_tools")
+        .select([
+            "id",
+            "mcp_server_id",
+            "name",
+            "operation",
+            "problem",
+            "fingerprint",
+            "approved_fingerprint",
+            "rule",
+        ])
+        .filter(db::col("mcp_server_id").is_in(ids))
+        .filter(db::col("offered").eq(true))
+        .order_by(db::col("id").asc())
+        .get()
+        .await?;
+
+    for tool in tools {
+        of_each.entry(tool.mcp_server_id).or_default().push(tool);
+    }
+
+    Ok(of_each)
+}
+
 pub async fn usable_tools(server: &McpServer) -> laravel::Result<Vec<McpTool>> {
     Ok(tools_of(server).await?.into_iter().filter(McpTool::is_usable).collect())
 }
 
-/// The servers a nano may use when it works for this person.
-pub async fn usable_servers(nano: &Nano, person: Person) -> laravel::Result<HashSet<u64>> {
-    let mut usable = HashSet::new();
+/// The servers a nano may use when it works for this person, as in `may_use`.
+pub async fn servers_for(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Vec<McpServer>> {
+    let nano_id = nano.id;
 
-    for server in servers(person).await? {
-        if may_use(nano, person, &server).await? {
-            usable.insert(server.id);
-        }
-    }
-
-    Ok(usable)
+    McpServer::query()
+        .filter(McpServer::user_id.eq(person.into().id()))
+        .filter(db::raw!(
+            "(mcp_servers.all_nanos OR mcp_servers.id IN \
+            (SELECT mcp_server_id FROM mcp_server_nano WHERE nano_id = {nano_id}))"
+        ))
+        .order_by(McpServer::id.asc())
+        .get()
+        .await
 }
 
 /// What this person's connections have for a nano now, by the name models use, blocked tools included.
 /// `Standing::decide` says which of them it may use.
 pub async fn connected_tools(nano: &Nano, person: impl Into<Person>) -> laravel::Result<HashMap<String, Connected>> {
-    let person = person.into();
+    let servers = servers_for(nano, person).await?;
+    let mut tools = facts_of(&servers).await?;
     let mut connected = HashMap::new();
 
-    for server in servers(person).await? {
-        if !may_use(nano, person, &server).await? {
-            continue;
-        }
-
-        for tool in tools_of(&server).await? {
+    for server in &servers {
+        for tool in tools.remove(&server.id).unwrap_or_default() {
             if tool.problem.is_none() {
                 connected.insert(
                     schemas::model_name(&server.slug, &tool.name),
-                    connected_tool(&server, &tool),
+                    connected_tool(server, tool),
                 );
             }
         }
@@ -346,25 +387,25 @@ pub async fn connected_tools(nano: &Nano, person: impl Into<Person>) -> laravel:
 }
 
 /// What someone chose for a tool. One that costs money asks in every mode, until they always allow it.
-fn rule_of(server: &McpServer, tool: &McpTool) -> ToolRule {
-    match tool.rule {
-        ToolRule::Default if apps::is_costly(&server.address, &tool.name) => ToolRule::Ask,
+fn rule_of(server: &McpServer, name: &str, rule: ToolRule) -> ToolRule {
+    match rule {
+        ToolRule::Default if apps::is_costly(&server.address, name) => ToolRule::Ask,
         rule => rule,
     }
 }
 
-pub fn connected_tool(server: &McpServer, tool: &McpTool) -> Connected {
+fn connected_tool(server: &McpServer, tool: ToolFacts) -> Connected {
     Connected {
+        rule: rule_of(server, &tool.name, tool.rule),
+        review: tool.review(),
         server_id: server.id,
         server: server.name.clone(),
         tool_id: tool.id,
-        tool: tool.name.clone(),
-        fingerprint: tool.fingerprint.clone(),
-        rule: rule_of(server, tool),
-        review: tool.review(),
+        tool: tool.name,
+        fingerprint: tool.fingerprint,
         is_news: false,
         lent_to: None,
-        operation: tool.operation.as_ref().map(|Json(operation)| operation.clone()),
+        operation: tool.operation.map(|Json(operation)| operation),
     }
 }
 
@@ -414,8 +455,9 @@ pub async fn connect(
             Ok(Err(Failure::Address(advise(reason, is_owner, trusted))))
         }
         Ok(session) => Ok(match apps::at(&address.url).and_then(|app| app.key_check) {
-            Some(tool) => session.with_key_checked(tool).await,
-            None => Ok(session),
+            // Some work without a key too, and then there's none to check...
+            Some(tool) if !matches!(credential, Credential::None) => session.with_key_checked(tool).await,
+            _ => Ok(session),
         }),
         failed => Ok(failed),
     }

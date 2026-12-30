@@ -106,6 +106,8 @@ A nano can work on your other machines, for example over SSH. There are two ways
 
 The nano is a device of its own in your network. Nothing there can connect to its computer. `ssh`, `scp`, `rsync` and Git over SSH find your machines by name, and other programs can use the proxy at `socks5h://127.0.0.1:1055`. The nano's browser and its other tools for the web don't go through it.
 
+While a nano works on something, its commands over SSH share one connection to each machine, so only the first has to sign in. If you add its user to a group meanwhile, that counts once the nano signs in again, with its next message or after `ssh -O exit NAME`.
+
 It stays connected when the computer slept, stopped or was replaced. It ends when you press Disconnect, reset the computer, switch [where computers run](places.md) or leave the space, and it isn't in backups. The device can stay in Tailscale's list after that. Remove it there. Before you connect one, read [what a nano can do with that](security.md#your-own-machines).
 
 If Connect says that the image is too old, download or build it again.
@@ -122,7 +124,7 @@ Connect only a computer you'd trust the nano with, and read [what can go wrong](
 4. Start it with `nanocrew-link install`, which also starts it with every login, or with `nanocrew-link run` until you close it.
 5. Pick who may use it. The computer's note tells your nanos what's on it.
 
-The program is in the release of your version of Nanocrew, beginning with the first one after 0.2.0. If you run Nanocrew from its source, build it with `cargo build --release --manifest-path link/Cargo.toml`.
+The program is in the release of your version of Nanocrew, beginning with 0.3.0. If you run Nanocrew from its source, build it with `cargo build --release --manifest-path link/Cargo.toml`.
 
 **It connects out only.** Your computer opens one connection to Nanocrew, so no port has to be open on it, and it can be anywhere that reaches Nanocrew's address. If that begins with `http://`, connect only in a network you trust. The program refuses such an address on the public internet.
 
@@ -154,6 +156,7 @@ In a nano's Computer panel, press Desktop under the screen, then Open desktop. T
 In a nano's Computer panel, press Terminal to run commands yourself, in the same folder and as the same user as the nano. That turns the computer on. The nano goes on working meanwhile, and what it installed or signed in to is there for you too.
 
 - Each time you open one, it's a new shell. What you started in it ends when you close it, when you type nothing for 30 minutes, or when the computer turns off. Stopping the nano can turn it off too.
+- If you lose the connection, because your laptop sleeps or your phone changes networks, the terminal waits for you for 10 minutes. It connects again by itself and shows what you missed. A program that says a lot stops until then. Loading the page again ends the terminal, and so does restarting Nanocrew.
 - To keep something going after that, start it with `setsid`, such as `setsid ./server > server.log 2>&1 &`. It ends with the computer.
 - Everyone in the space can open one. Nobody else sees yours, and Nanocrew doesn't save what's in it.
 - Your GitHub connection isn't in it, only in the nano's own commands.

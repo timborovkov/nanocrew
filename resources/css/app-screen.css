@@ -23,6 +23,47 @@
     padding-top: var(--safe-top);
 }
 
+/*
+ * On a phone there's one thing at a time: the list of chats, a page of another place in the bar at the
+ * bottom, or what was opened from the list, which lies on top of it and the bar (`lib/use-stack.ts`).
+ */
+@media (width < 48rem) {
+    .app-body {
+        --tabs: calc(4rem + var(--safe-bottom));
+    }
+
+    .app-body > * {
+        position: absolute;
+        inset: 0;
+    }
+
+    .app-body > .app-tabs {
+        top: auto;
+        height: var(--tabs);
+        /* The keyboard covers it, and it would only take room from what's typed... */
+        bottom: calc(-1 * min(var(--keyboard), var(--tabs)));
+    }
+
+    .app-body > .sidebar,
+    .app-body[data-shown='tab'] > .app-page {
+        --safe-bottom: 0px;
+
+        bottom: max(0px, var(--tabs) - var(--keyboard));
+    }
+
+    .app-body[data-shown='list'] > .app-page,
+    .app-body[data-shown='tab'] > .sidebar,
+    .app-body[data-shown='top']:not([data-held]) > .app-under {
+        display: none;
+    }
+
+    /* Only up and down scrolls there, so a finger can pull the page away... */
+    .app-body[data-shown='top'] > .app-page,
+    .app-body[data-shown='top'] > .app-page [data-scroller] {
+        touch-action: pan-y pinch-zoom;
+    }
+}
+
 /* Beside a page, or over all of it on a small screen. A notice above the page stays in sight. */
 @utility app-cover {
     @apply absolute inset-0 z-20 bg-background pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) lg:static lg:shrink-0 lg:border-l lg:p-0;

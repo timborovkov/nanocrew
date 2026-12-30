@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import CopyLine from '@/components/CopyLine';
+import { Fact, Page, Steps } from '@/components/connections/GuideParts';
 import { slackAppPage } from '@/lib/registrars';
 import type { Registrar } from '@/lib/registrars';
 
@@ -162,25 +163,5 @@ function Asana({ redirect }: { redirect: ReactNode }) {
             </li>
             <li>Copy the client ID and secret from “OAuth” below.</li>
         </Steps>
-    );
-}
-
-function Steps({ children }: { children: ReactNode }) {
-    return (
-        <ol className="list-decimal space-y-3 pl-5 text-body marker:text-muted-foreground [&>li>div]:mt-2">
-            {children}
-        </ol>
-    );
-}
-
-function Fact({ children }: { children: ReactNode }) {
-    return <p className="text-body-sm text-muted-foreground">{children}</p>;
-}
-
-function Page({ href, children }: { href: string; children: ReactNode }) {
-    return (
-        <a href={href} target="_blank" rel="noreferrer" className="text-link hover:underline">
-            {children}
-        </a>
     );
 }

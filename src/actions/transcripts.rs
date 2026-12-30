@@ -465,6 +465,20 @@ pub fn is_public(tool: &str, answered: bool, denied: bool) -> bool {
     !is_connected(tool) && !PERSONAL_TOOLS.contains(&tool) && answered && !denied
 }
 
+/// Take out what's only for whoever pays, before others or their models see what came of a call: what a picture
+/// cost, and why there is none, which can be their spending limit.
+pub fn keep_costs_private(tool: &str, failed: bool, output: &mut ToolOutput) {
+    if tool != "make_picture" {
+        return;
+    }
+
+    if failed {
+        *output = ToolOutput::text("That didn't work.");
+    } else if let ToolOutput::Json(Value::Object(told)) = output {
+        told.remove("cost");
+    }
+}
+
 /// What others see a tool called. Which connection it's from is only for whoever has that.
 pub fn name_for_others(tool: &str) -> &str {
     tool.split_once(SEPARATOR).map_or(tool, |(_, name)| name)
@@ -472,11 +486,15 @@ pub fn name_for_others(tool: &str) -> &str {
 
 impl ToolUse {
     fn new(key: String, run_id: Option<u64>, mut call: ToolCall) -> Self {
+        only_fields(&mut call.arguments);
+
         // The artifact has these, and a chat with every version of one in it would take long to load...
         if matches!(call.name.as_str(), "make_artifact" | "change_artifact") {
             shorten(&mut call.arguments, "source");
 
-            for edit in call.arguments["edits"].as_array_mut().into_iter().flatten() {
+            let edits = call.arguments.get_mut("edits").and_then(Value::as_array_mut);
+
+            for edit in edits.into_iter().flatten() {
                 shorten(edit, "find");
                 shorten(edit, "replace");
             }
@@ -500,8 +518,12 @@ impl ToolUse {
     /// What someone other than its run's person gets to see. What was done on the computer is there for
     /// everyone, but not what was only asked for, and never what went to or came from a connected server.
     /// `person` is who it was for, if there's a name to go by.
-    fn for_others(self, person: Option<&str>) -> Self {
+    fn for_others(mut self, person: Option<&str>) -> Self {
         if is_public(&self.tool, self.output.is_some(), self.denied) {
+            if let Some(output) = &mut self.output {
+                keep_costs_private(&self.tool, self.failed, output);
+            }
+
             return self;
         }
 
@@ -526,6 +548,7 @@ impl ToolUse {
         // What its owner made of it is what it ran with...
         if !Declared::editable(&self.tool).is_empty() {
             self.arguments.clone_from(&result.arguments);
+            only_fields(&mut self.arguments);
         }
 
         if let ToolOutput::Json(value) = &mut output
@@ -541,6 +564,14 @@ impl ToolUse {
 }
 
 /// Say only how many characters a text has.
+/// A call that a model wrote so badly that nobody can read it is saved as plain text. The page and the
+/// providers expect fields, so it has none. Its result says what was wrong.
+pub fn only_fields(arguments: &mut Value) {
+    if !arguments.is_object() {
+        *arguments = json!({});
+    }
+}
+
 fn shorten(value: &mut Value, field: &str) {
     if let Some(text) = value.get_mut(field)
         && let Some(length) = text.as_str().map(|text| text.chars().count())
@@ -1366,5 +1397,21 @@ pub fn interrupted(call: ToolCall) -> ToolResult {
         result_id: call.result_id,
         failed: true,
         denied: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn why_there_is_no_picture_is_only_for_whoever_pays() {
+        let limit = "You reached your spending limit of $20.00 for this month.";
+
+        for (tool, told) in [("make_picture", "That didn't work."), ("read_file", limit)] {
+            let mut output = ToolOutput::text(limit);
+            keep_costs_private(tool, true, &mut output);
+            assert_eq!(output, ToolOutput::text(told));
+        }
     }
 }

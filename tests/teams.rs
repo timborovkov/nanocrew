@@ -7,13 +7,14 @@ use app::ai::NanoAgent;
 use app::models::{ChatAccount, ChatApp, ChatKind, ChatOutgoing, Nano, Run, Trigger, User};
 use app::services::chat_apps::Keys;
 use app::services::runner::Runner;
+use app::services::sandbox::Sandbox;
 use app::services::teams::Keys as TeamsKeys;
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::rsa::KeySize;
 use aws_lc_rs::signature::{KeyPair, RSA_PKCS1_SHA256, RsaKeyPair};
 use base64::Engine as _;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
-use laravel::ai::Agent;
+use laravel::ai::{Agent, Reply};
 use laravel::crypt::encrypt_string;
 use laravel::http::client::{self, Request};
 use laravel::model::{create, update};
@@ -428,6 +429,74 @@ async fn trouble_is_said_to_whoever_set_it_up(app: Application) -> laravel::Resu
     app.tick("send-chat-apps").await?;
     assert_eq!(ChatOutgoing::query().count().await?, 0);
     assert_eq!(problem().await, None);
+
+    Ok(())
+}
+
+#[laravel::test(app = public_app)]
+async fn a_nano_answers_in_a_channel_when_it_is_mentioned(app: Application) -> laravel::Result<()> {
+    let microsoft = Microsoft::start();
+    let _model = NanoAgent::fake()
+        .reply("Hi all!")
+        .reply("Only for you.")
+        .prevent_stray_prompts();
+    let (_, nano) = install().await?;
+    link(&nano).await?;
+    let thread = "19:abc@thread.tacv2;messageid=5";
+    let in_channel = |text: &str, mentioned: &str| {
+        let mut call = microsoft.message(text);
+        call["conversation"] = json!({ "conversationType": "channel", "isGroup": true, "id": thread });
+        call["recipient"] = json!({ "id": format!("28:{APP}"), "name": "Crew" });
+        call["entities"] =
+            json!([{ "type": "mention", "text": "<at>Crew</at>", "mentioned": { "id": mentioned, "name": "Crew" } }]);
+        call
+    };
+
+    take(&app, &nano, &in_channel("<at>Crew</at> say hi", "28:another")).await?;
+    assert!(microsoft.calls.lock().expect("lock").is_empty());
+
+    take(&app, &nano, &in_channel("<at>Crew</at> say hi", &format!("28:{APP}"))).await?;
+    let said = |microsoft: &Microsoft| {
+        let calls = microsoft.calls.lock().expect("lock");
+        let (address, body) = calls
+            .iter()
+            .rfind(|(_, body)| body["type"] == "message")
+            .expect("an answer");
+
+        (address.clone(), body["text"].clone())
+    };
+    let (address, text) = said(&microsoft);
+    assert_eq!(text, json!("Hi all!"));
+    assert!(address.contains("abc") && !address.starts_with(CHAT), "{address}");
+    let account = ChatAccount::query().first_or_fail().await?;
+    assert_eq!(account.chat, CHAT, "news still go to their own chat");
+
+    take(&app, &nano, &microsoft.message("Psst")).await?;
+    assert_eq!(said(&microsoft), (format!("{CHAT}/activities"), json!("Only for you.")));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn files_it_gives_come_as_a_link(app: Application) -> laravel::Result<()> {
+    let microsoft = Microsoft::start();
+    let sandbox = app.swap(Sandbox::fake());
+    let _model = NanoAgent::fake()
+        .script([
+            Reply::call("give_files", json!({ "files": ["tea.md"] })),
+            Reply::text("Here's your book."),
+        ])
+        .prevent_stray_prompts();
+    let (_, nano) = install().await?;
+    link(&nano).await?;
+    sandbox.write_file(&nano.sandbox, "tea.md", b"Tea").await?;
+
+    take(&app, &nano, &microsoft.message("Send me the book")).await?;
+    let last = microsoft.last();
+    assert!(
+        last.starts_with("Here's your book.") && last.contains("tea.md") && last.contains("?shared=1"),
+        "{last}"
+    );
 
     Ok(())
 }

@@ -1,5 +1,6 @@
 import { Link, router, usePage } from '@inertiajs/react';
 import {
+    ArchiveIcon,
     ArchiveRestoreIcon,
     ArrowDownIcon,
     ArrowUpIcon,
@@ -21,6 +22,7 @@ import GroupFace from '@/components/groups/GroupFace';
 import { Mark } from '@/components/Logo';
 import Problem from '@/components/Problem';
 import { HideSidebar } from '@/components/SidebarButton';
+import SwipeRow from '@/components/SwipeRow';
 import SpaceMenu from '@/components/spaces/SpaceMenu';
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
@@ -36,10 +38,12 @@ import { hasMany, listCrew, nameOf, pinnedOf, placeBehind, withPin, withPlace } 
 import type { Crew, Listed } from '@/lib/crew';
 import { useSidebarFolded } from '@/lib/folding';
 import { neighbour } from '@/lib/order';
-import { restore } from '@/lib/archive';
+import { archive, restore } from '@/lib/archive';
+import { followPointer } from '@/lib/drag';
 import { inBackground, inTurn, orSay } from '@/lib/saves';
 import { shortTime } from '@/lib/time';
-import type { Archived, SharedProps, Status } from '@/lib/types';
+import { useTouch } from '@/lib/touch';
+import type { Archived, Member, SharedProps, Status } from '@/lib/types';
 import { useListDrag } from '@/lib/use-list-drag';
 import { cn } from '@/lib/utils';
 
@@ -59,22 +63,28 @@ export default function Sidebar({ path, className }: Props) {
         <nav
             aria-label="Your crew"
             data-folded={isFolded || undefined}
-            className={cn('sidebar flex min-h-0 flex-col bg-sidebar', className)}
+            className={cn(
+                'sidebar flex min-h-0 flex-col bg-sidebar max-md:bg-background',
+                className,
+            )}
         >
-            <header className="flex flex-wrap items-center gap-x-1 gap-y-2 px-3 pt-[calc(0.75rem+var(--safe-top))] pb-2 max-md:pt-[calc(0.25rem+var(--safe-top))] max-md:pb-0">
+            <header className="flex items-center gap-x-1 gap-y-2 px-3 pt-[calc(0.75rem+var(--safe-top))] pb-2 max-md:px-5 md:flex-wrap max-md:pt-[calc(0.5rem+var(--safe-top))] max-md:pb-3">
                 <Link
                     href="/"
-                    className="flex min-w-0 flex-1 items-center gap-2.5 px-2 py-1 text-heading3 font-semibold max-md:flex-none pointer-coarse:min-h-10"
+                    className="flex min-w-0 flex-1 items-center gap-2.5 px-2 py-1 text-heading3 font-semibold max-md:hidden pointer-coarse:min-h-10"
                 >
                     <Mark />
-                    <span className="truncate max-md:sr-only">{props.appName}</span>
+                    <span className="truncate">{props.appName}</span>
                 </Link>
                 <DropdownMenu>
                     <DropdownMenuTrigger
                         aria-label="Create"
-                        className={cn(iconLink, 'max-md:order-last')}
+                        className={cn(
+                            iconLink,
+                            'max-md:-mr-2 max-md:ml-auto max-md:text-foreground',
+                        )}
                     >
-                        <PlusIcon />
+                        <PlusIcon className="max-md:size-6" />
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-40">
                         <DropdownMenuItem onClick={() => router.visit('/nanos/new')}>
@@ -92,7 +102,7 @@ export default function Sidebar({ path, className }: Props) {
                     </DropdownMenuContent>
                 </DropdownMenu>
                 <HideSidebar />
-                {/* On a phone it's the title, beside the logo... */}
+                {/* On a phone it's the title... */}
                 <SpaceMenu />
             </header>
             {/* A search is only for the space it was typed in... */}
@@ -112,8 +122,12 @@ function Chats({ path }: { path: string }) {
     const found = listCrew({ crew, groups, archived }, query);
     // What a search finds has an order of its own...
     const pinned = isSearching ? [] : found.chats.filter((chat) => pinnedOf(chat) !== null);
-    const { list, dragged, grab, lineAt } = useListDrag<HTMLUListElement>((path, after) =>
-        movePin(path, after, setProblem),
+    /** The row whose menu is open on a touch screen. */
+    const [chosen, setChosen] = useState<string>();
+    const isTouch = useTouch();
+    const { list, dragged, grab, lineAt } = useListDrag<HTMLUListElement>(
+        (path, after) => movePin(path, after, setProblem),
+        setChosen,
     );
     const ground = useGlider(list);
     const clear = () => setQuery('');
@@ -138,17 +152,17 @@ function Chats({ path }: { path: string }) {
     return (
         <>
             {(isSearching || hasMany({ crew, groups, archived })) && (
-                <div className="relative mx-2 mb-2 shrink-0">
+                <div className="relative mx-2 mb-2 shrink-0 max-md:mx-5 max-md:mb-3">
                     <SearchIcon
                         aria-hidden="true"
-                        className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+                        className="pointer-events-none absolute top-1/2 left-3 size-4 max-md:left-3.5 max-md:size-4.5 -translate-y-1/2 text-muted-foreground"
                     />
                     <Input
                         type="search"
                         aria-label="Search nanos and groups"
                         placeholder="Search"
                         autoComplete="off"
-                        className="border-transparent bg-sidebar-accent/60 pl-9 dark:bg-sidebar-accent/60"
+                        className="border-transparent bg-sidebar-accent/60 pl-9 max-md:h-11 max-md:rounded-xl max-md:pl-10.5 max-md:text-body-lg dark:bg-sidebar-accent/60"
                         value={query}
                         onChange={(event) => setQuery(event.target.value)}
                         onKeyDown={press}
@@ -156,13 +170,13 @@ function Chats({ path }: { path: string }) {
                 </div>
             )}
             {problem && (
-                <div className="mx-2 mb-2 shrink-0 px-3">
+                <div className="mx-2 mb-2 shrink-0 px-3 max-md:mx-5 max-md:px-0">
                     <Problem text={problem} />
                 </div>
             )}
             <ul
                 ref={list}
-                className="relative isolate min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-2"
+                className="relative isolate min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-2 max-md:space-y-0 max-md:pb-6 overscroll-contain"
             >
                 <li
                     ref={ground}
@@ -174,25 +188,43 @@ function Chats({ path }: { path: string }) {
                         key={chat.path}
                         data-id={index < pinned.length ? chat.path : undefined}
                         className={cn('group/row relative', lineAt(index, pinned.length), {
-                            'mb-3': index === pinned.length - 1,
+                            'mb-3 max-md:mb-2': index === pinned.length - 1,
                             'opacity-50': chat.path === dragged,
                         })}
                     >
-                        <Row
-                            chat={chat}
-                            selected={path === chat.path}
-                            onOpen={clear}
-                            onGrab={
-                                index < pinned.length
-                                    ? (event) => grab(event, chat.path)
-                                    : undefined
-                            }
-                        />
-                        <PinButton
-                            chat={chat}
-                            pinned={pinned.map((other) => other.path)}
-                            onProblem={setProblem}
-                        />
+                        <SwipeRow
+                            actions={(close) => (
+                                <Actions chat={chat} close={close} say={setProblem} />
+                            )}
+                        >
+                            <Row
+                                chat={chat}
+                                selected={path === chat.path}
+                                onOpen={clear}
+                                onGrab={(event) => {
+                                    if (pinned.length > 1 && index < pinned.length) {
+                                        grab(event, chat.path);
+                                    } else {
+                                        rest(event, () => setChosen(chat.path));
+                                    }
+                                }}
+                            />
+                            {isTouch ? (
+                                <RowMenu
+                                    chat={chat}
+                                    pinned={pinned.map((other) => other.path)}
+                                    isOpen={chosen === chat.path}
+                                    onChange={(opens) => setChosen(opens ? chat.path : undefined)}
+                                    onProblem={setProblem}
+                                />
+                            ) : (
+                                <PinButton
+                                    chat={chat}
+                                    pinned={pinned.map((other) => other.path)}
+                                    onProblem={setProblem}
+                                />
+                            )}
+                        </SwipeRow>
                     </li>
                 ))}
                 {crew.length === 0 && !isSearching && (
@@ -257,7 +289,7 @@ function movePin(path: string, after: string | null, onProblem: Say) {
 }
 
 const pinButton =
-    'absolute right-1 bottom-1 grid size-7 place-items-center rounded-lg text-muted-foreground outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:right-0 pointer-coarse:bottom-0 pointer-coarse:size-10';
+    'absolute right-1 bottom-1 grid size-7 place-items-center rounded-lg text-muted-foreground outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring';
 
 interface PinButtonProps {
     chat: Listed;
@@ -278,10 +310,7 @@ function PinButton({ chat, pinned, onProblem }: PinButtonProps) {
             <button
                 type="button"
                 aria-label={`${isPinned ? 'Unpin' : 'Pin'} ${nameOf(chat)}`}
-                className={cn(
-                    pinButton,
-                    !isPinned && 'opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-60',
-                )}
+                className={cn(pinButton, !isPinned && 'opacity-0 group-hover/row:opacity-100')}
                 onClick={() => togglePin(chat, onProblem)}
             >
                 <PinIcon className={cn('size-3.5', isPinned && 'fill-current')} />
@@ -289,30 +318,145 @@ function PinButton({ chat, pinned, onProblem }: PinButtonProps) {
         );
     }
 
-    const up = neighbour(pinned, chat.path, 'up');
-    const down = neighbour(pinned, chat.path, 'down');
-
     return (
         <DropdownMenu>
             <DropdownMenuTrigger aria-label={`Move or unpin ${nameOf(chat)}`} className={pinButton}>
                 <PinIcon className="size-3.5 fill-current" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-40">
-                {up !== undefined && (
-                    <DropdownMenuItem onClick={() => movePin(chat.path, up, onProblem)}>
-                        <ArrowUpIcon /> Move up
-                    </DropdownMenuItem>
-                )}
-                {down !== undefined && (
-                    <DropdownMenuItem onClick={() => movePin(chat.path, down, onProblem)}>
-                        <ArrowDownIcon /> Move down
-                    </DropdownMenuItem>
-                )}
-                <DropdownMenuItem onClick={() => togglePin(chat, onProblem)}>
-                    <PinOffIcon /> Unpin
-                </DropdownMenuItem>
+                <PinItems chat={chat} pinned={pinned} onProblem={onProblem} />
             </DropdownMenuContent>
         </DropdownMenu>
+    );
+}
+
+/** What a pin can do in a menu. */
+function PinItems({ chat, pinned, onProblem }: PinButtonProps) {
+    const isPinned = pinnedOf(chat) !== null;
+    const up = isPinned ? neighbour(pinned, chat.path, 'up') : undefined;
+    const down = isPinned ? neighbour(pinned, chat.path, 'down') : undefined;
+
+    return (
+        <>
+            {up !== undefined && (
+                <DropdownMenuItem onClick={() => movePin(chat.path, up, onProblem)}>
+                    <ArrowUpIcon /> Move up
+                </DropdownMenuItem>
+            )}
+            {down !== undefined && (
+                <DropdownMenuItem onClick={() => movePin(chat.path, down, onProblem)}>
+                    <ArrowDownIcon /> Move down
+                </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onClick={() => togglePin(chat, onProblem)}>
+                {isPinned ? <PinOffIcon /> : <PinIcon />} {isPinned ? 'Unpin' : 'Pin'}
+            </DropdownMenuItem>
+        </>
+    );
+}
+
+interface RowMenuProps extends PinButtonProps {
+    isOpen: boolean;
+    onChange: (opens: boolean) => void;
+}
+
+/**
+ * What can be done with a chat on a touch screen, for a finger that rests on its row. Its button is the pin
+ * of what's pinned. On the others only a screen reader or a keyboard finds it.
+ */
+function RowMenu({ chat, pinned, isOpen, onChange, onProblem }: RowMenuProps) {
+    const isPinned = pinnedOf(chat) !== null;
+
+    return (
+        <DropdownMenu open={isOpen} onOpenChange={onChange}>
+            <DropdownMenuTrigger
+                aria-label={`Options for ${nameOf(chat)}`}
+                className={cn(
+                    'absolute right-0 bottom-0 grid size-10 place-items-center rounded-lg text-muted-foreground outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring max-md:bottom-1',
+                    !isPinned && 'pointer-events-none opacity-0',
+                )}
+            >
+                <PinIcon className="size-3.5 fill-current" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52">
+                <p className="truncate px-2 py-1.5 text-body-sm text-muted-foreground max-md:px-4">
+                    {nameOf(chat)}
+                </p>
+                <PinItems chat={chat} pinned={pinned} onProblem={onProblem} />
+                {chat.kind === 'nano' && (
+                    <DropdownMenuItem
+                        disabled={chat.nano.status === 'working'}
+                        onClick={() => setAside(chat.nano, onProblem)}
+                    >
+                        <ArchiveIcon /> Archive
+                    </DropdownMenuItem>
+                )}
+            </DropdownMenuContent>
+        </DropdownMenu>
+    );
+}
+
+/** What's behind a row that a finger pulled to the side. The menu has the same for everyone else. */
+function Actions({ chat, close, say }: { chat: Listed; close: () => void; say: Say }) {
+    const isPinned = pinnedOf(chat) !== null;
+
+    return (
+        <>
+            <button
+                type="button"
+                className={cn(rowAction, 'bg-secondary text-secondary-foreground')}
+                onClick={() => {
+                    close();
+                    togglePin(chat, say);
+                }}
+            >
+                {isPinned ? <PinOffIcon /> : <PinIcon />}
+                {isPinned ? 'Unpin' : 'Pin'}
+            </button>
+            {chat.kind === 'nano' && (
+                <button
+                    type="button"
+                    disabled={chat.nano.status === 'working'}
+                    className={cn(
+                        rowAction,
+                        'bg-primary text-primary-foreground disabled:bg-muted disabled:text-muted-foreground',
+                    )}
+                    onClick={() => {
+                        close();
+                        setAside(chat.nano, say);
+                    }}
+                >
+                    <ArchiveIcon />
+                    Archive
+                </button>
+            )}
+        </>
+    );
+}
+
+const rowAction =
+    'flex w-21 flex-col items-center justify-center gap-1 text-label font-medium outline-none [&_svg]:size-5';
+
+function setAside(nano: Member, onProblem: Say) {
+    onProblem(undefined);
+    archive(nano, () =>
+        onProblem(`${nano.name} is working. Stop it first, or wait until it’s done.`),
+    );
+}
+
+/** A finger that rests on a row which can't be moved. */
+function rest(event: PointerEvent, onRest: () => void) {
+    if (event.pointerType === 'mouse' || !event.isPrimary) {
+        return;
+    }
+
+    const nothing = () => undefined;
+
+    followPointer(
+        event.nativeEvent,
+        event.currentTarget,
+        { onStart: onRest, onMove: nothing, onEnd: nothing },
+        450,
     );
 }
 
@@ -383,7 +527,7 @@ function Shelf({
 }) {
     return (
         <details open={open} className="group/shelf shrink-0 px-2">
-            <summary className="flex cursor-pointer list-none items-center gap-1 rounded-lg px-3 py-2 text-body-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+            <summary className="flex cursor-pointer list-none items-center gap-1 rounded-lg px-3 py-2 text-body-sm text-muted-foreground outline-none max-md:py-3 max-md:text-body hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
                 <ChevronRightIcon className="size-3.5 group-open/shelf:rotate-90" />
                 Archived
             </summary>
@@ -428,8 +572,8 @@ interface RowProps {
     chat: Listed;
     selected: boolean;
     onOpen: () => void;
-    /** Only for a row that people can move. */
-    onGrab?: (event: PointerEvent) => void;
+    /** Picks it up, or opens its menu. */
+    onGrab: (event: PointerEvent) => void;
 }
 
 function Row({ chat, selected, onOpen, onGrab }: RowProps) {
@@ -441,9 +585,16 @@ function Row({ chat, selected, onOpen, onGrab }: RowProps) {
                 href={chat.path}
                 selected={selected}
                 pinned={group.pinned !== null}
+                unread={group.unread}
                 onOpen={onOpen}
                 onGrab={onGrab}
-                face={<GroupFace members={group.members} busy={group.working} />}
+                face={
+                    <GroupFace
+                        members={group.members}
+                        className="size-10 max-md:size-13"
+                        busy={group.working}
+                    />
+                }
                 name={group.name}
                 at={group.at}
                 status={group.status}
@@ -459,9 +610,16 @@ function Row({ chat, selected, onOpen, onGrab }: RowProps) {
             href={chat.path}
             selected={selected}
             pinned={nano.pinned !== null}
+            unread={nano.unread}
             onOpen={onOpen}
             onGrab={onGrab}
-            face={<Face nano={nano} className="size-10" busy={nano.status === 'working'} />}
+            face={
+                <Face
+                    nano={nano}
+                    className="size-10 max-md:size-13"
+                    busy={nano.status === 'working'}
+                />
+            }
             name={nano.name}
             at={nano.at}
             status={nano.status}
@@ -474,8 +632,9 @@ interface RowLinkProps {
     href: string;
     selected: boolean;
     pinned: boolean;
+    unread: boolean;
     onOpen: () => void;
-    onGrab?: (event: PointerEvent) => void;
+    onGrab: (event: PointerEvent) => void;
     face: ReactNode;
     name: string;
     at: string | null;
@@ -485,6 +644,8 @@ interface RowLinkProps {
 
 function RowLink(props: RowLinkProps) {
     const { href, selected, pinned, onOpen, onGrab, face, name, at, status, preview } = props;
+    // They look at what's open, and the server may not know yet...
+    const isUnread = props.unread && !selected;
 
     return (
         <Link
@@ -492,27 +653,38 @@ function RowLink(props: RowLinkProps) {
             onStart={onOpen}
             aria-current={selected ? 'page' : undefined}
             // The browser would drag its address instead...
-            draggable={onGrab ? false : undefined}
+            draggable={false}
             onPointerDown={onGrab}
-            className={cn(
-                'flex items-center gap-3 rounded-xl px-2.5 py-2 max-md:py-1.5 outline-none not-aria-[current=page]:hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-ring',
-                onGrab && 'select-none [-webkit-touch-callout:none]',
-            )}
+            className="flex touch-pan-y items-center gap-3 rounded-xl px-2.5 py-2 outline-none select-none [-webkit-touch-callout:none] not-aria-[current=page]:hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-ring max-md:h-18 max-md:gap-3.5 max-md:px-3"
         >
             {face}
             <span className="min-w-0 flex-1">
                 <span className="flex items-baseline gap-2">
-                    <span className="min-w-0 flex-1 truncate text-body font-medium">{name}</span>
+                    <span
+                        className={cn(
+                            'min-w-0 flex-1 truncate text-body font-medium max-md:text-body-lg max-md:leading-6 max-md:font-semibold',
+                            isUnread && 'font-semibold max-md:font-bold',
+                        )}
+                    >
+                        {name}
+                    </span>
                     {at && (
-                        <time dateTime={at} className="shrink-0 text-label text-muted-foreground">
+                        <time
+                            dateTime={at}
+                            className={cn(
+                                'shrink-0 text-label text-muted-foreground',
+                                isUnread && 'font-medium text-foreground',
+                            )}
+                        >
                             {shortTime(at)}
                         </time>
                     )}
                 </span>
                 <span
                     className={cn(
-                        'block truncate text-body-sm text-muted-foreground pointer-coarse:pr-8',
+                        'flex items-center gap-2 text-body-sm text-muted-foreground max-md:text-body',
                         {
+                            'font-medium text-foreground': isUnread,
                             // Room for the pin...
                             'pr-6': pinned,
                             'group-hover/row:pr-6 group-has-[button:focus-visible]/row:pr-6':
@@ -522,7 +694,12 @@ function RowLink(props: RowLinkProps) {
                         },
                     )}
                 >
-                    {activity[status] || preview}
+                    <span className="min-w-0 flex-1 truncate">{activity[status] || preview}</span>
+                    {isUnread && (
+                        <span className="size-2.5 shrink-0 rounded-full bg-primary max-md:size-3">
+                            <span className="sr-only">Unread</span>
+                        </span>
+                    )}
                 </span>
             </span>
         </Link>

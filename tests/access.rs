@@ -120,11 +120,13 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /nanos/{nano}/files/video", Members),
     ("GET /nanos/{nano}/screenshots/{screenshot}", Members),
     ("GET /nanos/{nano}/recordings/{recording}", Members),
+    ("GET /nanos/{nano}/given/{shared_file}", Members),
     ("GET /nanos/{nano}/screen", Members),
     ("GET /nanos/{nano}/terminal", Members),
     ("GET /nanos/{nano}/talk", Members),
     ("POST /nanos/{nano}/archive", Members),
     ("DELETE /nanos/{nano}/archive", Members),
+    ("POST /nanos/{nano}/read", Members),
     ("POST /nanos/{nano}/pin", Members),
     ("DELETE /nanos/{nano}/pin", Members),
     ("PUT /nanos/{nano}/pin/place", Members),
@@ -154,6 +156,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /groups/{group}/messages", Members),
     ("GET /groups/{group}/files/{shared_file}", Members),
     ("POST /groups/{group}/stop", Members),
+    ("POST /groups/{group}/read", Members),
     ("POST /groups/{group}/pin", Members),
     ("DELETE /groups/{group}/pin", Members),
     ("PUT /groups/{group}/pin/place", Members),
@@ -270,8 +273,10 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /settings/chatgpt/sign-in", SignedIn),
     ("PUT /settings/main-model", SignedIn),
     ("PUT /settings/backup-model", SignedIn),
+    ("PUT /settings/picture-model", SignedIn),
     ("PUT /settings/special-models/{specialty}", SignedIn),
     ("PUT /settings/effort", SignedIn),
+    ("PUT /settings/summaries", SignedIn),
     ("GET /settings/timezone", SignedIn),
     ("PUT /settings/timezone", SignedIn),
     ("GET /settings/approvals", SignedIn),
@@ -433,6 +438,8 @@ struct World {
     picture: String,
     /// What someone has read to them.
     reading: String,
+    /// A file that the nano gave in its own chat.
+    given: u64,
     ids: Vec<(&'static str, u64)>,
 }
 
@@ -563,6 +570,16 @@ impl World {
             group_message_id: Some(given.id),
             source: "/workspace/a.txt",
             folder: "shared/Pip-1",
+            name: "a.txt",
+            media_type: "text/plain",
+            size: 2_u64,
+            path: FILE,
+        })
+        .await?;
+        let given_file = create!(SharedFile {
+            run_id: Some(run.id),
+            source: "/workspace/a.txt",
+            folder: "",
             name: "a.txt",
             media_type: "text/plain",
             size: 2_u64,
@@ -862,6 +879,7 @@ impl World {
             owner,
             picture: format!("{PICTURE}{}", page.id),
             reading,
+            given: given_file.id,
             ids: vec![
                 ("{nano}", nano.id),
                 ("{group}", group.id),
@@ -919,10 +937,11 @@ impl World {
 
     async fn ask(&self, app: &Application, route: &str, person: Option<&User>) -> TestResponse {
         let (method, path) = route.split_once(' ').expect("a method and a path");
+        let path = path.replace("given/{shared_file}", &format!("given/{}", self.given));
         let path = self
             .ids
             .iter()
-            .fold(path.to_owned(), |path, (name, id)| path.replace(name, &id.to_string()))
+            .fold(path, |path, (name, id)| path.replace(name, &id.to_string()))
             .replace("{picture}", &self.picture)
             .replace("{reading}/{piece}", &format!("{}/0", self.reading))
             .replace("{reading}", &self.reading)
@@ -930,7 +949,7 @@ impl World {
             .replace("{specialty}", "review")
             .replace("{step}", "apps")
             .replace("{chat_app}", "slack")
-            .replace("{backup}", "nanocrew-0.2.0-20261230-030000.tar")
+            .replace("{backup}", "nanocrew-0.3.0-20261230-030000.tar")
             .replace("starters/{name}", "starters/weekly-report");
         let path = if path.contains("/files") {
             path + "?path=a.txt"

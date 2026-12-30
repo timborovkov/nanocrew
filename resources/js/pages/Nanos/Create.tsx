@@ -11,10 +11,11 @@ import { Textarea } from '@/components/ui/textarea';
 import { tint } from '@/lib/colors';
 import { shrink } from '@/lib/files';
 import { useNewNano } from '@/lib/new-nano';
+import { STARTERS } from '@/lib/starters';
 
 export default function Create() {
     const { data, setData, errors, processing, starter, pick, photo, setPhoto, create } =
-        useNewNano();
+        useNewNano(STARTERS[0], { keeps: true });
 
     return (
         <div
@@ -28,7 +29,7 @@ export default function Create() {
                     Import instead
                 </Link>
             </PageHeader>
-            <div className="min-h-0 flex-1 overflow-y-auto p-5 md:p-8">
+            <div data-scroller className="min-h-0 flex-1 overflow-y-auto p-5 md:p-8">
                 <form autoComplete="off" onSubmit={create} className="mx-auto max-w-lg space-y-5">
                     <StarterPicker
                         legend="Pick a starting point, then change anything you like."

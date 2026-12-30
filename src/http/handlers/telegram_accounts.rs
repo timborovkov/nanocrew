@@ -7,6 +7,7 @@ use serde_json::json;
 
 use crate::actions::devices::Login;
 use crate::actions::mail;
+use crate::actions::messaging;
 use crate::actions::telegram::{accounts, bots};
 use crate::http::handlers::{chat_accounts, chat_apps, mail_accounts, mailboxes};
 use crate::models::{ChatKind, InstallPolicy, Nano, NanoPolicy, User};
@@ -74,7 +75,7 @@ pub async fn update(
 
     if let Some(notices) = input.notices.present().copied() {
         update!(account { notices: notices }).await?;
-        accounts::tell(&user).await?;
+        messaging::tell(&user).await?;
     }
 
     if let Some(nano_id) = input.nano_id.present().copied() {

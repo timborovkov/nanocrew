@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use laravel::db::Json;
+use laravel::db::{self, Json};
 use laravel::model::{BelongsTo, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
@@ -97,6 +97,11 @@ pub struct Run {
     pub spoken: bool,
     /// What was said before it in that voice chat, if a voice model spoke for the nano, and what that made of it.
     pub talk: Option<String>,
+    /// They wrote it in a group of a chat app, where others read the answer, or it goes on with that.
+    #[default]
+    pub among_others: bool,
+    /// What someone had written there that it answers. That's a stranger's words.
+    pub quoted: Option<String>,
     pub attempts: u32,
     /// How many records it changed or deleted that were there already. See `Standing::changed`.
     #[default]
@@ -156,6 +161,12 @@ pub struct Run {
     /// How many searches and pages this run asked a service for that costs money.
     #[default]
     pub paid_lookups: u32,
+    /// How many pictures it asked a model for.
+    #[default]
+    pub paid_pictures: u32,
+    /// When it ended with something for its person that no message says: it failed, or left a question, a page or
+    /// a picture without a word. See `actions::chat_reads`.
+    pub news_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[belongs_to]
@@ -165,6 +176,12 @@ pub struct Run {
 }
 
 impl Run {
+    /// The runs that haven't ended yet. The condition is that of the index `unfinished_runs`, word for word, or
+    /// SQLite goes through every run there ever was.
+    pub fn unfinished() -> db::Builder<Self> {
+        Self::query().filter(db::raw!("runs.status IN ('queued', 'running', 'waiting')"))
+    }
+
     /// Whether all it waits for is that its owner uses the nano's browser, or gives it a login.
     pub fn only_wants_takeover(&self) -> bool {
         let mut asked = self

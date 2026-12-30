@@ -673,3 +673,27 @@ async fn it_still_knows_what_it_was_asked_about(app: Application) -> laravel::Re
 
     Ok(())
 }
+
+#[laravel::test]
+async fn it_waits_for_a_command_it_wants_to_hear_about(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    app.swap(Sandbox::fake()).go_on(true);
+    let _model = NanoAgent::fake()
+        .script([
+            work(),
+            Reply::call(
+                "check_command",
+                json!({ "command": "abcdefgh1234", "wake_me": "the build" }),
+            ),
+            Reply::text("I'll go on once it's built."),
+        ])
+        .prevent_stray_prompts();
+
+    keep_at(&app, &user, &nano).await?;
+    go_on(&nano).await?;
+
+    assert_eq!(triggers(&nano).await?, [Trigger::Message]);
+    assert_eq!(latest().await?.status, GoalStatus::Active);
+
+    Ok(())
+}

@@ -438,6 +438,68 @@ async fn the_first_connection_becomes_the_main_model(app: Application) -> larave
 }
 
 #[laravel::test]
+async fn the_first_provider_that_draws_brings_a_model_for_it(app: Application) -> laravel::Result<()> {
+    let _http = client::fake()
+        .with("localhost:11434/v1/models", list(&["qwen"]))
+        .with("api.anthropic.com/*", list(&["claude-x"]))
+        .with("api.openai.com/*", list(&["gpt-x"]))
+        .with("openrouter.ai/api/v1/key", json!({ "data": {} }))
+        .with(
+            "openrouter.ai/api/v1/models",
+            json!({ "data": [{ "id": "a/tools", "name": "A", "created": 1, "supported_parameters": ["tools"] }] }),
+        )
+        .with(
+            "openrouter.ai/api/v1/images/models",
+            json!({ "data": [{
+                "id": "google/gemini-nano-banana-3",
+                "architecture": { "input_modalities": ["text", "image"] },
+            }] }),
+        )
+        .prevent_stray_requests();
+    let picked = async |user: &User, body: serde_json::Value| -> laravel::Result<Option<String>> {
+        app.post("/settings/models")
+            .acting_as(user)
+            .json(body)
+            .await
+            .assert_redirect_to("/settings/models");
+
+        Ok(User::find_or_fail(user.id).await?.picture_model_name)
+    };
+    let key = |provider: &str| json!({ "provider": provider, "key": KEY });
+
+    // Nobody knows what someone's own server can do, and Anthropic has none...
+    let user = User::factory().create().await?;
+    let own = json!({ "provider": "compatible", "address": "http://localhost:11434/v1" });
+    assert_eq!(picked(&user, own).await?, None);
+    assert_eq!(picked(&user, key("anthropic")).await?, None);
+    assert_eq!(
+        picked(&user, key("open_ai")).await?.as_deref(),
+        Some("gpt-image-2.6-flare")
+    );
+    assert_eq!(
+        picked(&user, key("open_router")).await?.as_deref(),
+        Some("gpt-image-2.6-flare")
+    );
+
+    let other = User::factory().create().await?;
+    assert_eq!(
+        picked(&other, key("open_router")).await?.as_deref(),
+        Some("google/gemini-nano-banana-3")
+    );
+
+    // Whoever wants none isn't given another...
+    let other = User::find_or_fail(other.id).await?;
+    app.put("/settings/picture-model")
+        .acting_as(&other)
+        .json(json!({ "connection_id": null, "model": null }))
+        .await
+        .assert_redirect();
+    assert_eq!(picked(&other, key("open_ai")).await?, None);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_saved_key_is_never_sent_to_a_changed_address(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let mut connection = ModelConnection::factory()

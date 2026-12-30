@@ -294,6 +294,7 @@ pub fn incoming(event: &Value, number: &str) -> Option<Incoming> {
         message: message["id"].as_str()?.to_owned(),
         words: words.to_owned(),
         forwarded: false,
+        among_others: false,
         // They aren't read, so whoever sent one hears that...
         files: has_pictures
             .then(|| Attached {

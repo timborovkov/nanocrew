@@ -2,7 +2,10 @@ import { choose, pick, release, shrink } from '@/lib/files';
 import type { Picked } from '@/lib/files';
 import { inOne } from '@/lib/replies';
 import type { Answered, Words } from '@/lib/replies';
+import { forgetNewNano } from '@/lib/new-nano-draft';
 import { forgetEdits } from '@/lib/queue-edits';
+import { forgetRoutineDrafts } from '@/lib/routine-drafts';
+import { whenQuiet } from '@/lib/typing';
 
 interface Written extends Words {
     picks: Picked[];
@@ -69,6 +72,43 @@ export function changeDraft(
 
     drafts.set(chat, changed);
     remember(chat, changed);
+    listeners.forEach((listener) => listener());
+}
+
+/** How long someone has to stop typing before the page hears of it, and how long that takes at most. */
+const PAUSE = 300;
+const LONGEST_WAIT = 2000;
+
+/** The chats with words that aren't kept for a reload yet, and that the page hasn't heard of. */
+const typedIn = new Set<string>();
+let stopWaiting: (() => void) | undefined;
+
+/**
+ * The same for a letter that nothing on the page depends on. It's in the draft at once, but the page only
+ * hears of it when they pause. So a letter changes nothing on the page but the box it's in.
+ */
+export function changeQuietly(
+    chat: string,
+    change: (draft: MessageDraft) => Partial<MessageDraft>,
+): void {
+    const draft = readDraft(chat);
+
+    drafts.set(chat, { ...draft, ...change(draft) });
+    typedIn.add(chat);
+    stopWaiting ??= whenQuiet(tellTyped, PAUSE, LONGEST_WAIT);
+}
+
+/** Keep and tell what was typed until now. Also called as the page goes away. */
+export function tellTyped(): void {
+    stopWaiting?.();
+    stopWaiting = undefined;
+
+    if (typedIn.size === 0) {
+        return;
+    }
+
+    typedIn.forEach((chat) => remember(chat, readDraft(chat)));
+    typedIn.clear();
     listeners.forEach((listener) => listener());
 }
 
@@ -222,11 +262,15 @@ function restored(chat: string): MessageDraft {
 /** Nothing someone was writing stays behind for the next person in this tab. */
 export function forgetDrafts(): void {
     forgetEdits();
+    forgetRoutineDrafts();
+    forgetNewNano();
+
     for (const { picks } of drafts.values()) {
         picks.forEach(release);
     }
 
     drafts.clear();
+    typedIn.clear();
     round += 1;
 
     try {

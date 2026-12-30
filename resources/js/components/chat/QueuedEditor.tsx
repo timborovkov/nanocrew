@@ -3,9 +3,10 @@ import { useEffect, useRef } from 'react';
 
 import QuoteLine from '@/components/chat/QuoteLine';
 import { Button } from '@/components/ui/button';
-import { MAX_TEXT } from '@/lib/message';
+import { MAX_TEXT, TOO_LONG } from '@/lib/message';
 import { changeQueued, filesOf } from '@/lib/queue';
 import { idsOf, namesIn } from '@/lib/replies';
+import { isSend, useTouch } from '@/lib/touch';
 import type { QueuedMessage } from '@/lib/types';
 
 interface Props {
@@ -37,6 +38,7 @@ export default function QueuedEditor({
     onAnew,
 }: Props) {
     const box = useRef<HTMLTextAreaElement>(null);
+    const isTouch = useTouch();
     const files = filesOf(message);
     const ids = idsOf(message.replies);
     const names = namesIn(
@@ -56,6 +58,8 @@ export default function QueuedEditor({
             onAnew();
         } else if (text === message.text) {
             onClose();
+        } else if (text.length > MAX_TEXT) {
+            onProblem(TOO_LONG);
         } else if (!isEmpty) {
             changeQueued(message.id, text, onProblem, onClose);
         }
@@ -80,7 +84,6 @@ export default function QueuedEditor({
                 ref={box}
                 aria-label="Queued message"
                 rows={1}
-                maxLength={MAX_TEXT}
                 value={text}
                 onChange={({ target }) => onText(target.value)}
                 onFocus={({ target }) => target.setSelectionRange(text.length, text.length)}
@@ -89,7 +92,7 @@ export default function QueuedEditor({
                         return;
                     }
 
-                    if (event.key === 'Enter' && !event.shiftKey) {
+                    if (isSend(event, isTouch)) {
                         event.preventDefault();
                         save();
                     } else if (event.key === 'Escape') {

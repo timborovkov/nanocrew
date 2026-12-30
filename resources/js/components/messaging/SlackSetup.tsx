@@ -22,11 +22,19 @@ const MANIFEST = {
     },
     oauth_config: {
         scopes: {
-            bot: ['chat:write', 'files:read', 'im:history', 'reactions:write', 'users:read'],
+            bot: [
+                'app_mentions:read',
+                'chat:write',
+                'files:read',
+                'files:write',
+                'im:history',
+                'reactions:write',
+                'users:read',
+            ],
         },
     },
     settings: {
-        event_subscriptions: { bot_events: ['message.im'] },
+        event_subscriptions: { bot_events: ['app_mention', 'message.im'] },
         socket_mode_enabled: true,
         org_deploy_enabled: false,
         token_rotation_enabled: false,

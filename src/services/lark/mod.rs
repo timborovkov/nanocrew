@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::actions::invites::hash;
 use crate::models::ChatApp;
-use crate::services::chat_apps::{Incoming, Me, Refusal, read_file};
+use crate::services::chat_apps::{Incoming, Me, Refusal, Sending, read_file};
 use crate::services::chat_line::{self, Caller};
 
 pub mod frame;
@@ -23,9 +23,12 @@ pub mod socket;
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 const FILE_TIMEOUT: Duration = Duration::from_secs(60);
+const SEND_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// How much one message holds, as it's sent. Lark takes 30 KB, and counts formatting as more than it is.
 const MOST_BYTES: usize = 28_000;
+/// How long a line that begins code may be to begin it again in the next message, with its language.
+const LONGEST_FENCE: usize = 40;
 
 /// How often to say that we're still there, if Lark doesn't say.
 const USUAL_PING: u64 = 120;
@@ -117,11 +120,33 @@ impl Api {
 
     /// Write in a chat, in Markdown.
     pub async fn say(&self, chat: &str, markdown: &str) -> Result<(), Refusal> {
+        self.write(chat, "post", &content(markdown)).await
+    }
+
+    /// Send a file.
+    pub async fn give(&self, chat: &str, file: &Sending) -> Result<(), Refusal> {
+        let kind = if file.media_type == "application/pdf" {
+            "pdf"
+        } else {
+            "stream"
+        };
+        let request = client::post(self.address("im/v1/files"))
+            .token(self.token().await?)
+            .timeout(SEND_TIMEOUT)
+            .form([("file_type", kind), ("file_name", &file.name)])
+            .attach("file", file.attached());
+        let kept = self.watched(read(request.await)).await?;
+        let content = json!({ "file_key": kept["data"]["file_key"] }).to_string();
+
+        self.write(chat, "file", &content).await
+    }
+
+    async fn write(&self, chat: &str, kind: &str, content: &str) -> Result<(), Refusal> {
         let request = client::post(self.address("im/v1/messages?receive_id_type=chat_id"));
 
         self.send(
             request,
-            &json!({ "receive_id": chat, "msg_type": "post", "content": content(markdown) }),
+            &json!({ "receive_id": chat, "msg_type": kind, "content": content }),
         )
         .await
     }
@@ -279,7 +304,7 @@ impl Caller for Api {
     }
 
     fn read(app: &ChatApp, payload: &Value) -> Option<Incoming> {
-        incoming::from_line(payload, &app.app)
+        incoming::from_line(payload, &app.app, &app.bot)
     }
 
     async fn since(&self, chat: &str, moment: &str) -> Result<Vec<Incoming>, Refusal> {
@@ -366,8 +391,10 @@ fn split(text: &str, pieces: &mut Vec<String>) {
 
     // Code that goes on in the next message is code there too...
     if let Some(fence) = fence {
+        // All that's on a long line can't be the language, and would come along for good...
+        let again = if fence.len() <= LONGEST_FENCE { fence } else { "```" };
         split(&format!("{first}\n```"), pieces);
-        split(&format!("{fence}\n{second}"), pieces);
+        split(&format!("{again}\n{second}"), pieces);
     } else {
         split(first, pieces);
         split(second, pieces);
@@ -453,5 +480,19 @@ mod tests {
 
         assert_eq!(pieces.concat().matches("漢字").count(), 9_000);
         assert_eq!(pieces.concat().matches("let é").count(), 2_000);
+    }
+
+    #[test]
+    fn a_line_of_code_can_be_longer_than_a_message() {
+        for text in ["漢".repeat(30_000), "\\\"".repeat(30_000)] {
+            let pieces = pieces(&format!("```{text}\n```"));
+
+            assert!(
+                pieces
+                    .iter()
+                    .all(|piece| json!(content(piece)).to_string().len() <= MOST_BYTES)
+            );
+            assert_eq!(pieces.concat().replace("```", "").replace('\n', ""), text);
+        }
     }
 }

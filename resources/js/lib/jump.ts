@@ -3,6 +3,9 @@ const FOUND_FOR = 1600;
 /** Tells the timeline to stop following what's new, because someone goes to something older. */
 export const LEAVE = 'leave-latest';
 
+/** Tells the timeline right before and after older lines are drawn, so it doesn't take them for new ones. */
+export const GROWS_ABOVE = 'grows-above';
+
 export function messageId(key: string): string {
     return `message-${key}`;
 }
@@ -33,6 +36,11 @@ export function jumpTo(id: string, smoothly = true): boolean {
     }, FOUND_FOR);
 
     return true;
+}
+
+/** Whether something is on the page yet. */
+export function isDrawn(id: string): boolean {
+    return document.getElementById(id) !== null;
 }
 
 /** Unlike `scrollIntoView`, this never moves the page around the chat. */

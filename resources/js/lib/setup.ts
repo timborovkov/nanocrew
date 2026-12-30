@@ -2,10 +2,10 @@ import { isConnected } from '@/lib/connections';
 import type { App } from '@/lib/connections';
 import { setUpOf } from '@/lib/registrars';
 import type { Registrar } from '@/lib/registrars';
-import type { Connection, MainModel, Server } from '@/lib/types';
+import type { Connection, MainModel, PictureModel, Server } from '@/lib/types';
 
 /** The parts of the welcome, in their order. Someone only gets the ones that are for them. */
-export type Step = 'model' | 'computer' | 'apps' | 'nano';
+export type Step = 'model' | 'defaults' | 'computer' | 'apps' | 'nano';
 
 /** Whether nanos' computers can work, for whoever runs the install. */
 export interface ComputerCheck {
@@ -23,6 +23,7 @@ export interface WelcomeProps {
     step: Step;
     steps: Step[];
     connections: Connection[];
+    pictureModel: PictureModel | null;
     chatGptRefusal: string | null;
     chatGptReturnsHere: boolean;
     /** The model that just answered a test, once there was one. */

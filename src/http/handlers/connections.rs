@@ -1,4 +1,5 @@
 use axum::http::HeaderMap;
+use axum::http::header::AUTHORIZATION;
 use laravel::http::Response;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
@@ -8,11 +9,11 @@ use crate::actions::connections::{self, NewServer};
 use crate::actions::devices::Login;
 use crate::actions::sign_ins::{self, Origin, Purpose};
 use crate::actions::welcome::Step;
-use crate::actions::{connection_names, managed_apps, registered_apps, spaces, work_history};
+use crate::actions::{apis, connection_names, managed_apps, registered_apps, spaces, work_history};
 use crate::http::handlers::connection_sign_ins::{self, read_client, read_secret};
 use crate::http::handlers::{history_tools, welcome, work_histories};
 use crate::models::{McpServer, McpServerPolicy, ServerKind, SignIn, User};
-use crate::services::apps::APPS;
+use crate::services::apps::{self, APPS, App, KeyApi};
 use crate::services::mcp::{Credential, Failure, read_header_name};
 use crate::services::registry;
 
@@ -120,7 +121,23 @@ pub async fn store(
         return connection_sign_ins::send_away(&session, user.id, &address, purpose, client, None).await;
     }
 
+    let app = apps::at(&address.url).filter(|_| input.sign_in == SignIn::Token);
     let WayIn { secret, header_name } = read_way_in(input.sign_in, input.header_name, input.secret)?;
+
+    if let Some((app, api)) = app.and_then(|app| Some((app, app.key_api.as_ref()?)))
+        && let Some(key) = secret
+    {
+        let server = add_with_key(&user, &Login::of(&session), (app, api), name, key, input.nano_ids).await?;
+
+        return Ok(added(&server, Origin::of(&headers)).into_response());
+    }
+
+    // Some want a key in another way than as a plain token...
+    let written = app.and_then(|app| app.authorization(secret.as_deref()?));
+    let (sign_in, header_name, secret) = match written {
+        Some(written) => (SignIn::Header, Some(AUTHORIZATION.to_string()), Some(written)),
+        None => (input.sign_in, header_name, secret),
+    };
     let credential = match (secret.clone(), header_name.clone()) {
         (Some(secret), Some(name)) => Credential::Header(name, secret),
         (Some(secret), None) => Credential::Bearer(secret),
@@ -134,7 +151,7 @@ pub async fn store(
         kind: ServerKind::Mcp,
         address,
         description_address: None,
-        sign_in: input.sign_in,
+        sign_in,
         header_name,
         secret,
         nano_ids: input.nano_ids,
@@ -143,6 +160,33 @@ pub async fn store(
     let server = connections::add(&user, &Login::of(&session), new, Ok(&line)).await?;
 
     Ok(added(&server, Origin::of(&headers)).into_response())
+}
+
+/// Connect a service by its own API, because its MCP server doesn't take a key.
+async fn add_with_key(
+    user: &User,
+    login: &Login,
+    (app, api): (&App, &KeyApi),
+    name: String,
+    key: String,
+    nano_ids: Option<Vec<u64>>,
+) -> laravel::Result<McpServer> {
+    let (address, opened) = apis::open_with_key(user.id, api, &key)
+        .await?
+        .map_err(|failure| no_way_in(&failure, SignIn::Token))?;
+    let new = NewServer {
+        name,
+        kind: ServerKind::Api,
+        address,
+        description_address: Some(app.own_description()),
+        sign_in: SignIn::Token,
+        header_name: None,
+        secret: Some(key),
+        nano_ids,
+        on_computers: false,
+    };
+
+    connections::add(user, login, new, Ok(&opened)).await
 }
 
 impl Origin {

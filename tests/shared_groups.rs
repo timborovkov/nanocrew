@@ -501,6 +501,89 @@ async fn a_nano_that_leaves_a_group_only_ends_its_own_work(app: Application) -> 
 }
 
 #[laravel::test]
+async fn a_nano_that_leaves_while_it_waits_for_another_keeps_nothing_open(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let home = home().await?;
+    let rex = named(&home.ann, "Rex").await?;
+    let ada = named(&home.ann, "Ada").await?;
+    let _fake = NanoAgent::fake()
+        .reply("@Scout, can you check?")
+        .script([asks(&rex), Reply::text("NO_RESPONSE")])
+        .script([command("ls")])
+        .prevent_stray_prompts();
+
+    home.say(&home.ben, "Go", &home.pip).await?;
+    assert_eq!(statuses(&rex).await?, [RunStatus::Waiting]);
+
+    app.patch(home.url())
+        .acting_as(&home.ann)
+        .json(json!({ "nanos": { "join": [ada.id], "leave": [home.scout.id] } }))
+        .await
+        .assert_redirect();
+    settle_all().await?;
+
+    assert_eq!(statuses(&rex).await?, [RunStatus::Stopped]);
+    let ended = Exchange::query().pluck(Exchange::status).await?;
+    assert_eq!(ended, [ExchangeStatus::Stopped, ExchangeStatus::Stopped]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_sidebar_keeps_groups_apart(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let home = home().await?;
+    let Home { ann, ben, pip, .. } = &home;
+    let rex = named(ann, "Rex").await?;
+    let trip = groups::start(pip.space_id, ann, "Trip", &[rex.id, pip.id])
+        .await?
+        .expect("a group");
+    groups::start(pip.space_id, ann, "Quiet", &[pip.id, rex.id])
+        .await?
+        .expect("a group");
+    let _fake = NanoAgent::fake()
+        .script([command("ls")])
+        .reply("Found it.")
+        .prevent_stray_prompts();
+
+    home.say(ben, "Look", pip).await?;
+    groups::post(&trip, ann, "@Rex where?", &[rex.id]).await?.expect("sent");
+    settle_all().await?;
+    groups::post(&trip, ann, "Thanks", &[]).await?.expect("sent");
+    settle_all().await?;
+
+    let listed = |sidebar: Value| -> Vec<Value> {
+        sidebar
+            .as_array()
+            .expect("groups")
+            .iter()
+            .map(|group| {
+                let members: Vec<&Value> = group["members"]
+                    .as_array()
+                    .expect("members")
+                    .iter()
+                    .map(|member| &member["name"])
+                    .collect();
+
+                json!([group["name"], members, group["status"], group["preview"]])
+            })
+            .collect()
+    };
+    let sidebar = serde_json::to_value(groups::list(pip.space_id, ben).await?)?;
+
+    assert_eq!(
+        listed(sidebar),
+        [
+            json!(["Launch", ["Pip", "Scout"], "waiting", "@Pip Look"]),
+            json!(["Trip", ["Pip", "Rex"], "ready", "Ann: Thanks"]),
+            json!(["Quiet", ["Pip", "Rex"], "ready", ""]),
+        ]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_deleted_space_takes_its_groups_along(app: Application) -> laravel::Result<()> {
     app.swap(Sandbox::fake());
     let home = home().await?;

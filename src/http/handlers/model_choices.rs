@@ -1,13 +1,16 @@
 use axum::http::HeaderMap;
 use laravel::model::update;
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::validation::invalid;
 
-use crate::actions::{nano_choices, special_models};
+use crate::actions::devices::Login;
+use crate::actions::{making_pictures, nano_choices, special_models};
 use crate::ai::chosen_model::server_model_for;
 use crate::http::handlers::{approval_settings, model_connections, nanos};
-use crate::models::{Effort, ModelConnection, ModelConnectionPolicy, Nano, NanoPolicy, Specialty, User};
+use crate::models::{Effort, ModelConnection, ModelConnectionPolicy, Nano, NanoPolicy, Provider, Specialty, User};
 use crate::services::feed::Feed;
+use crate::services::image_models;
 use crate::services::providers::is_model_id;
 
 /// A model from one of your connections, or neither field to go back to the default.
@@ -52,6 +55,25 @@ pub async fn effort(
     Ok(redirect!(model_connections::index))
 }
 
+/// How full a chat gets before its older part is summed up, or nothing to go by the model.
+#[laravel::input]
+#[validate(authenticated)]
+pub struct SummaryChoice {
+    /// In percent of what the model can read.
+    #[validate(between(20, 80))]
+    pub at: Option<u32>,
+}
+
+/// Set when long chats are summed up in someone's runs.
+pub async fn summaries(
+    Authenticated(mut user): Authenticated<User>,
+    Valid(input): Valid<SummaryChoice>,
+) -> laravel::Result<Redirect> {
+    update!(user { summarize_at: input.at }).await?;
+
+    Ok(redirect!(model_connections::index))
+}
+
 /// Set the model someone's nanos go on with when theirs doesn't answer.
 pub async fn backup(
     Authenticated(mut user): Authenticated<User>,
@@ -66,6 +88,34 @@ pub async fn backup(
     .await?;
 
     Ok(redirect!(model_connections::index))
+}
+
+/// Pick the model someone's nanos make pictures with, or none.
+pub async fn pictures(
+    Authenticated(mut user): Authenticated<User>,
+    session: Session,
+    headers: HeaderMap,
+    Valid(input): Valid<ModelChoice>,
+) -> laravel::Result<Redirect> {
+    let picked = read(&user, input).await?;
+
+    if let Some((connection, id)) = &picked {
+        if !image_models::can(connection.provider) {
+            invalid!(model => "This one can't make pictures.");
+        }
+
+        if !image_models::has_price(connection.provider, id) {
+            invalid!(model => "Nanocrew doesn't know what pictures cost with this model, so your spending limit couldn't count them. Pick one from the list.");
+        }
+
+        if connection.provider == Provider::OpenRouter && id.contains(':') {
+            invalid!(model => "Free and batch models can't make pictures here. Free ones may train on what they get, and batch ones answer hours later.");
+        }
+    }
+
+    making_pictures::pick(&mut user, &Login::of(&session), picked.map(by_id)).await?;
+
+    Ok(model_connections::back(&headers))
 }
 
 /// Set the model that does one kind of work for someone, whichever nano it's from.

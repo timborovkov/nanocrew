@@ -335,6 +335,12 @@ impl Gate {
             .unwrap_or(true)
     }
 
+    /// Whether someone has to answer before a call, or it isn't allowed. On Auto, the checking model answers.
+    pub fn needs_a_yes(&self, tool: &str, arguments: &Value) -> bool {
+        self.read(|standing| matches!(standing.decide(tool, arguments), Verdict::Ask | Verdict::Refuse(_)))
+            .unwrap_or(true)
+    }
+
     pub fn refuses_page(&self, address: &str) -> Option<String> {
         if let Some(reason) = self.read(|standing| standing.refuses_page(address)).flatten() {
             return Some(reason);
@@ -487,7 +493,8 @@ async fn standing(nano: &Nano, person: Person, run_id: Option<u64>) -> laravel::
         return Err(RunFailure::no_longer_here().into());
     }
 
-    let others = people::others_wrote(&nano, person, &Transcript::load(&nano).await?).await?;
+    let transcript = Transcript::load(&nano).await?;
+    let others = people::others_wrote(&nano, person, &transcript).await?;
     let run = match run_id {
         Some(id) => Run::find(id).await?,
         None => None,
@@ -505,8 +512,9 @@ async fn standing(nano: &Nano, person: Person, run_id: Option<u64>) -> laravel::
                 effect: rule.effect,
             })
             .collect(),
-        outside: others || has_outside_content(&nano).await?,
+        outside: others || has_outside_content_in(&nano, &transcript).await?,
         others: others || spaces::has_been_shared(nano.space_id).await?,
+        in_public: run.as_ref().is_some_and(|run| run.among_others),
         connected: connected_tools(&nano, person, run.as_ref()).await?,
         // Its browser is everyone's here, so it could be signed in as any of them...
         own_sites: own_sites::of(&spaces::member_ids(nano.space_id).await?),
@@ -594,7 +602,11 @@ pub async fn lent(run: &Run, person: Person) -> laravel::Result<Option<Lent>> {
         None => None,
     };
     let own = match first {
-        Some(first) => connections::usable_servers(&first, person).await?,
+        Some(first) => {
+            let servers = connections::servers_for(&first, person).await?;
+
+            servers.into_iter().map(|server| server.id).collect()
+        }
         None => HashSet::new(),
     };
 
@@ -612,10 +624,12 @@ pub async fn lent(run: &Run, person: Person) -> laravel::Result<Option<Lent>> {
 /// messages as the model gets, so by then the replies that were written while the model could
 /// still see it are gone too.
 pub async fn has_outside_content(nano: &Nano) -> laravel::Result<bool> {
-    let transcript = Transcript::load(nano).await?;
+    has_outside_content_in(nano, &Transcript::load(nano).await?).await
+}
 
-    Ok(outside_in(nano, &transcript, None).await?
-        || runs_in_sight(nano, &transcript, None)
+async fn has_outside_content_in(nano: &Nano, transcript: &Transcript) -> laravel::Result<bool> {
+    Ok(outside_in(nano, transcript, None).await?
+        || runs_in_sight(nano, transcript, None)
             .filter(db::raw!("EXISTS (SELECT 1 FROM unread_tools WHERE run_id = runs.id)"))
             .exists()
             .await?)
@@ -944,10 +958,17 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
 const PLANTED: &str = "This chat has content from outside or from someone else, and another nano would go by this from \
                        now on. Check that this is something you want done.";
 
+const HANDED_OUT: &str = "Everyone in the group chat gets these files, and something from outside or from someone else may \
+                          have asked for that. Check that you want them there.";
+
 /// Why a call that usually goes without asking doesn't this time.
 fn why_now(standing: &Standing, call: &PendingApproval) -> Option<String> {
     if Declared::of(&call.tool).reach == Reach::Manages && standing.outside {
         return Some(PLANTED.to_owned());
+    }
+
+    if standing.may_hand_out(&call.tool) {
+        return Some(HANDED_OUT.to_owned());
     }
 
     if standing.may_buy(&call.tool, &call.arguments) {
@@ -2010,6 +2031,7 @@ mod tests {
                 rules: Vec::new(),
                 outside: false,
                 others: false,
+                in_public: false,
                 connected: HashMap::new(),
                 own_sites: HashSet::new(),
                 awaits_takeover: false,

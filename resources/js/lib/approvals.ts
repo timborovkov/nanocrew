@@ -47,7 +47,7 @@ const TOOLS: Record<string, string> = {
     read_result: 'Read older results again',
     search_chat: 'Search this chat',
     read_chat: 'Read older messages',
-    find_tools: 'Look up tools of your apps',
+    find_tools: 'Look up more tools',
     write_file: 'Write files',
     edit_file: 'Edit files',
     web_search: 'Search the web',
@@ -98,7 +98,7 @@ const TOOLS: Record<string, string> = {
     make_group: 'Make groups of nanos',
     change_group: 'Change its groups',
     post_to_group: 'Write to its groups from another chat',
-    give_files: 'Give files to other nanos and groups',
+    give_files: 'Give files to you, other nanos and groups',
     start_subagent: 'Start subagents',
     message_subagent: 'Give its subagents more to do',
     look_at_subagents: 'Check on its subagents',
@@ -119,6 +119,7 @@ const TOOLS: Record<string, string> = {
     list_pages: 'List artifacts',
     look_at_page: 'Read artifacts',
     save_picture: 'Save pictures from the web',
+    make_picture: 'Make and change pictures',
     make_list: 'Make lists',
     change_list: 'Change lists',
     list_lists: 'Look at which lists there are',
@@ -237,6 +238,8 @@ export function ruleScope({ kind, value, effect }: RuleTarget & Pick<Rule, 'effe
             return 'Every nano can do this with any task on the board of its space without asking, even after reading something from outside.';
         case 'web_search':
             return 'Every nano can search for anything without asking, also when the words look private.';
+        case 'make_picture':
+            return 'Every nano can make pictures with the model you picked without asking, up to 10 for each request. You pay for each.';
         default:
             return 'Every nano can do this on any site without asking.';
     }
@@ -345,6 +348,7 @@ const QUESTIONS: Record<string, string> = {
     make_page: 'Make this page?',
     change_page: 'Change this page?',
     save_picture: 'Save this picture?',
+    make_picture: 'Make this picture? It can cost money.',
     make_list: 'Make this list?',
     change_list: 'Change this list?',
     save_records: 'Save this to a list?',

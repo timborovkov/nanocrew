@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
     describeTool,
+    givenFiles,
     lineCount,
     memoryNote,
     serviceCall,
@@ -109,6 +110,18 @@ describe('describeTool', () => {
         expect(give({ given: ['a\u202Eb.md'], to: null }).title).not.toContain('\u202E');
         expect(give({ given: [], to: null, note: 'Already there.' }).output).toBe('Already there.');
         expect(give(undefined).input).not.toContain('\u202E');
+    });
+
+    test('files for whoever is in the chat can be opened there', () => {
+        const file = { id: 7, name: 'b\u202Eook.pdf', size: 1200, image: false };
+        const give = (value: unknown) =>
+            givenFiles(use('give_files', { files: ['book.md'], as_pdf: true }, value), 4);
+
+        expect(give({ given: ['book.pdf'], to: null, files: [file] })).toEqual([
+            { ...file, name: 'b⟨U+202E⟩ook.pdf', href: '/nanos/4/given/7' },
+        ]);
+        expect(give({ given: ['book.pdf'], to: 'Pip' })).toBeUndefined();
+        expect(give(undefined)).toBeUndefined();
     });
 
     test('what was for someone else only has a name', () => {
@@ -424,9 +437,13 @@ describe('describeTool', () => {
         });
         expect(
             describeTool(
-                use('find_tools', { query: 'issue' }, { tools: [{ name: 'linear__add' }] }),
+                use(
+                    'find_tools',
+                    { query: 'issue' },
+                    { yours: ['add_task'], tools: [{ name: 'linear__add' }] },
+                ),
             ),
-        ).toMatchObject({ title: 'Look up tools for “issue”', output: 'linear__add' });
+        ).toMatchObject({ title: 'Look up tools for “issue”', output: 'add_task\nlinear__add' });
     });
 
     test('says what a nano waits for', () => {
@@ -537,6 +554,33 @@ describe('describeTool', () => {
         ).toMatchObject({
             title: 'Save the picture at https://a.test/b',
             output: '/workspace/pictures/a.jpg',
+        });
+    });
+
+    test('shows a picture it made, and all that was asked for', () => {
+        const made = use(
+            'make_picture',
+            { prompt: 'A fox\u202E', shape: 'wide' },
+            { path: 'pictures/a.jpg', width: 1600, height: 900, cost: '$0.034' },
+        );
+
+        expect(describeTool(made)).toEqual({
+            title: 'Make a wide picture',
+            input: 'A fox⟨U+202E⟩',
+            output: 'Cost $0.034',
+            made: { path: 'pictures/a.jpg', width: 1600, height: 900 },
+        });
+
+        const change = use(
+            'make_picture',
+            { prompt: 'Red', picture: 'a.png', shape: 'tall' },
+            'No',
+        );
+        expect(describeTool(change)).toMatchObject({
+            title: 'Change the picture /workspace/a.png',
+            input: 'Red\n\nShape: tall',
+            output: 'No',
+            made: undefined,
         });
     });
 
@@ -674,6 +718,7 @@ describe('describeTool', () => {
             'make_page',
             'look_at_page',
             'save_picture',
+            'make_picture',
             'make_list',
             'read_records',
             'save_records',

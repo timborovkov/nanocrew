@@ -1,0 +1,57 @@
+---
+paths:
+    - 'src/actions/{plan_pictures,coding,coding_agents,coding_sessions,workplaces,own_computers,own_commands,pull_requests,github_access}.rs'
+    - 'src/services/{own_computers,pull_requests,github}.rs'
+    - 'src/ai/tools/{coding,own_computers,pull_requests}.rs'
+    - 'src/models/{coding_*,own_*,pull_request}.rs'
+    - 'src/http/handlers/{coding_*,own_computer*}.rs'
+    - 'link/**'
+    - 'resources/js/components/{coding,own-computers}/**'
+    - 'resources/js/lib/{coding,pulls,own-computers}.ts'
+---
+
+# Coding, people's own computers and pull requests
+
+## The coding computer
+
+- Coding agents (`CodingAgent`) such as Claude Code and Codex run on a `CodingComputer`, one for each person, never on a nano's. `actions::coding` has all of it, `actions::coding_agents` what's different for each agent, and `coding::computer_of` only ever takes the person it's for.
+- No nano gets a shell or a file there, or its name: the sign-ins are in its home folder, where every command could read it.
+- People sign in with the agent's own program, in a terminal. Never take a password, code or token for one ourselves, never read its files, and never save or log what that terminal shows. We only ask the program whether it's signed in.
+- Its terminal is always for whoever asks (`coding_terminals`), so its address has no ID. It says which agent to sign in to, and never which command.
+- It's a computer without a nano. Whatever goes through all computers has to know that, such as `remove_leftover_computers`, `places::left_in` and `backups`.
+- A restored database only keeps those this install already has. A copy would otherwise get into the original's, with the sign-in on it.
+- A computer in another place starts empty, so a switch empties `CodingComputer::agents`.
+- A nano only hands work over with `start_coding` and `continue_coding`, by the name of a `CodingWorkplace`. `workplaces::usable` is the one place that says which ones it can use, and only for the person it works for. The agent, the repository and the branch come from the workplace, never from that call.
+- A nano adds, changes and deletes those for its person with `add_code_workplace` and the like, through `workplaces::set_up`. That always goes to the owner, in every mode (`Reach::SetsUp`), or it could stop itself from being asked. The card says all of it, also what's the usual where the nano said nothing (`newWorkplace` in `lib/coding.ts`). People read "code workplace" everywhere.
+- Someone's repositories come from `github_access::repositories`, for them or for a nano that may use the connection. The token only goes to GitHub, and what it lists counts as outside content for a nano.
+- A nano that can't use an agent is told what's missing (`Coding::guide`), or it says that there are none.
+- Whether that asks is up to the workplace (`Reach::Codes`), in every mode, and no rule allows it for all.
+- What runs there is the fixed script in `actions::coding_sessions`, with what `coding_agents` has for the agent, and everything else as quoted arguments. No agent gets MCP servers or its account's apps. Try a new one with a repository that names an MCP server, and see that it doesn't start.
+- Codex also makes pictures there, without a workplace: [Models](models.md) has the rules for that.
+- What an agent said is outside content, and a session belongs to its person and nano. Whatever ends a nano's work ends its sessions too (`coding_sessions::stopped` and `stopped_all`).
+- A nano only hears of failed checks where the workplace says so (`fixes_checks`, off by default), for a pull request its agent opened (`CodingSession::pull_request_id`). It hears once for each commit, `MAX_FIXES` times in a row, and then its owner has to look. Whatever ends its sessions also empties `pull_request_id`.
+- What a card shows of a workplace is what a yes is for (`Reviewed::workplace`), and a session keeps the agent and the repository it began with.
+- Everything one turn does there carries the session's `mark`, and `halt` ends all of that, also what was only about to begin. So use that, never only the command.
+- `MAX_PER_MESSAGE` counts since the owner's last message, not for a chain, because each turn of a goal has a chain of its own. Otherwise a nano and an agent could keep each other going for good.
+- How a session went is only for its person. `coding_sessions::without` keeps it from others' models, and finds it by its first words (`opening`), so those of an agent never change.
+
+## People's own computers
+
+- An `OwnComputer` is one person's, never the space's. `own_computers::usable` is the one place that says which ones a nano can use, and only for the person it works for. A new one is for no nano.
+- `own_commands::can_run` says in which runs: a nano's own chat and that person's routines. Never a group, a subagent, another nano's request or a run that looks back.
+- Nobody but its owner runs anything there. So `run_on_computer` asks each time or, once its owner turned that off, goes to the checking model, in every mode (`Reach::OnOwnComputer`). No rule allows it, and what a mail, a webhook or GitHub started always asks.
+- A yes counts once, for the exact command on the computer with the key that was shown (`AskedComputer`). The tool compares that again before it sends.
+- A command is sent once, with a number that's saved first. After a break, only ask what became of it. Never send one again.
+- Whatever ends a nano's work ends its commands there too (`own_commands::stopped`, `stopped_in` and `stopped_all`), and `Aftermath` says it to the computer once that's saved.
+- What's said there is outside content, and only for its person (`PERSONAL_TOOLS`). Never log it.
+- `carry` answers nobody who hasn't shown a code or that they know our key. A code is only in the answer to whoever made it, never in a prop, a session, a log or a command line.
+- A restore keeps only computers that this install still has, with both keys the same.
+- `link/src/protocol.rs` is compiled into both sides, and people update the program late. So a change there has to work with the version before, or raise `VERSION`.
+- `nanocrew-link` runs as its user, never as root, sends nothing to anyone but its Nanocrew, never updates itself, and ends every command after two minutes without the line.
+
+## Pull requests
+
+- Work on code ends in a pull request that its owner sees as a card: nanos and coding agents are told so (`PULL_REQUESTS` in `ai/nano_agent.rs`, `ABOUT` in `actions::coding_sessions`), and `pull_requests::made_in` and `notice` find those that nobody showed. Whatever else can open one goes through `pull_requests::show`.
+- Changed lines can be huge and are someone's code. Never save, cache or log them, and never send them unasked: only `pull_requests::changes` loads them, for the optional prop `changes`, within its limits. What's over them is a link. In the browser only `useChanges` holds them, and only while the panel is open.
+- A card is only for the run's person (`pull_requests::shown` and `open`), because their token read it. Only tokens that the nano may use for them count (`github_access::readers`).
+- A title, a branch and a file's name are a stranger's words. The page reveals them, and no model gets them from us.

@@ -8,7 +8,7 @@ import { withoutMarks } from '@/lib/markdown';
 import { reveal } from '@/lib/reveal';
 import { describeSchedules } from '@/lib/schedules';
 import { changedLines, skillNote, whoElse } from '@/lib/skills';
-import type { Entry, ListChange, Question, Service, ToolUse } from '@/lib/types';
+import type { Entry, ListChange, Question, SentFile, Service, ToolUse } from '@/lib/types';
 
 const LINES_ON_SCREEN = 12;
 
@@ -41,6 +41,8 @@ export interface ToolView {
     video?: number;
     /** The picture of a page that it goes by, and where on it. */
     picture?: Seen;
+    /** The picture it made. */
+    made?: MadePicture;
     /** The pages on the web that this came from. */
     sources?: Source[];
 }
@@ -52,6 +54,13 @@ export interface Source {
     /** The site it's on, which is what a title can lie about. */
     site: string;
     text: string;
+}
+
+/** A picture that a nano had a model make, by its path in `/workspace`. */
+export interface MadePicture {
+    path: string;
+    width?: number;
+    height?: number;
 }
 
 /** A picture of a page as a nano saw it. */
@@ -232,7 +241,9 @@ export function describeTool(
         case 'find_tools':
             return {
                 title: `Look up tools for “${text('query')}”`,
-                output: plain || namesIn(result.tools),
+                output:
+                    plain ||
+                    [ownNames(result.yours), namesIn(result.tools)].filter(Boolean).join('\n'),
             };
         case 'start_coding':
             return {
@@ -541,7 +552,11 @@ export function describeTool(
 
             return {
                 title: given.length > 0 ? `Gave ${gifts(given, to)}` : 'Give files',
-                input: [text('message'), filePaths(use.arguments.files)]
+                input: [
+                    text('message'),
+                    filePaths(use.arguments.files),
+                    use.arguments.as_pdf === true ? 'As a PDF' : '',
+                ]
                     .filter(Boolean)
                     .join('\n\n'),
                 output: given.length > 0 ? '' : asText(result.note) || plain,
@@ -757,6 +772,27 @@ export function describeTool(
                 title: `Save the picture at ${text('address')}`,
                 output: result.path ? workspacePath(reveal(asText(result.path))) : plain,
             };
+        case 'make_picture': {
+            const { prompt: _, picture, shape, ...rest } = use.arguments;
+            const from = asText(picture);
+
+            return {
+                title: from
+                    ? `Change the picture ${workspacePath(reveal(from))}`
+                    : `Make a ${SHAPES[asText(shape)] ?? ''}picture`,
+                input: [
+                    text('prompt'),
+                    from && shape ? `Shape: ${text('shape')}` : '',
+                    readable(rest),
+                ]
+                    .filter(Boolean)
+                    .join('\n\n'),
+                output: madePicture(use)
+                    ? asText(result.cost) && `Cost ${reveal(asText(result.cost))}`
+                    : plain,
+                made: madePicture(use),
+            };
+        }
         case 'offer_app':
             return {
                 title: `Offer to connect ${text('app')}`,
@@ -932,13 +968,17 @@ export function toolNames(uses: NamedCall[], others: NamedCall[]): string {
     return [...new Set(uses.map((use) => `“${isAlone(use) ? use.tool : use.call}”`))].join(', ');
 }
 
-/** Inputs as lines of `name: value`, with everything in them on screen. */
 function namesIn(listed: unknown): string {
     return asList(listed)
         .map(({ name }) => reveal(asText(name)))
         .join('\n');
 }
 
+function ownNames(listed: unknown): string {
+    return Array.isArray(listed) ? listed.map((name) => reveal(asText(name))).join('\n') : '';
+}
+
+/** Inputs as lines of `name: value`, with everything in them on screen. */
 function readable(input: Record<string, unknown>): string {
     return Object.entries(input)
         .map(([name, value]) => {
@@ -952,6 +992,23 @@ function readable(input: Record<string, unknown>): string {
                 : `${reveal(name)}: ${text}`;
         })
         .join('\n');
+}
+
+/** The files a nano gave whoever it works for, which the chat shows in place of the call. */
+export function givenFiles({ tool, output }: ToolUse, nanoId: number): SentFile[] | undefined {
+    const { files } = asRecord(output?.value);
+
+    if (tool !== 'give_files' || !Array.isArray(files) || files.length === 0) {
+        return undefined;
+    }
+
+    return files.map(asRecord).map((file) => ({
+        id: Number(file.id),
+        name: reveal(asText(file.name)),
+        size: Number(file.size),
+        image: file.image === true,
+        href: `/nanos/${nanoId}/given/${Number(file.id)}`,
+    }));
 }
 
 /** Files that a nano gave, and who got them, unless that's the group. */
@@ -1140,6 +1197,22 @@ function recorded(
     };
 }
 
+const SHAPES: Record<string, string> = { square: 'square ', wide: 'wide ', tall: 'tall ' };
+
+function madePicture({ output }: ToolUse): MadePicture | undefined {
+    const { path, width, height } = asRecord(output?.value);
+
+    if (typeof path !== 'string') {
+        return undefined;
+    }
+
+    return {
+        path,
+        width: typeof width === 'number' ? width : undefined,
+        height: typeof height === 'number' ? height : undefined,
+    };
+}
+
 /** Whether a call was cut off. Goes by what the server fills in for one without a result. */
 export function wasStopped(use: ToolUse): boolean {
     return use.failed && asText(use.output?.value).startsWith('Interrupted before finishing.');
@@ -1164,6 +1237,7 @@ const ON_THE_COMPUTER = new Set([
     'take_screenshot',
     'record_screen',
     'show_video',
+    'make_picture',
     'give_files',
 ]);
 

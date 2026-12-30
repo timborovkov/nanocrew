@@ -6,24 +6,117 @@ Each release has a heading with its version, and what's below it goes into the r
 
 New:
 
-- **Models for coding, writing and reviews.** Pick one for each in Settings, under Models, and your nanos hand it that work. The one for reviews also checks whether a nano is done with what it keeps at. The chat shows which model did what. Until you pick one, nothing changes.
-- **Artifacts from files.** A nano can make an artifact of a file on its computer as it is, up to 200 KB, instead of writing all of it out again.
+- **Pictures on your ChatGPT plan.** Codex makes them on your coding computer, and they count towards your plan. Sign in to Codex once in Settings, under Models. Computers need internet access for it. OpenAI doesn't let other apps use a plan for sound, so dictation and reading aloud stay with your browser and device, or another provider. [What a plan covers](https://github.com/timborovkov/nanocrew/blob/main/docs/models.md#a-chatgpt-plan)
+- **See what each of your models does.** After you connect a provider, Nanocrew shows what does the thinking, pictures, dictation, reading aloud and voice chats, already filled in. Change what you like, while you set up or in Settings, under Models.
+- **Coding agents can fix their own failed checks.** Turn on **Fix failed checks** for a code workplace, and when GitHub Actions fails on a pull request from there, your nano sends the agent back to fix it. After three tries it tells you instead. It's off until you turn it on. [How that goes](https://github.com/timborovkov/nanocrew/blob/main/docs/coding.md#when-checks-fail)
+- **Choose when long chats are summed up.** In Settings, under Models, pick "Summarize long chats at": Automatic, or 20% to 80% of what the model can read. Later means that a nano has more of the chat in mind, but each step costs more. The page says how many tokens that is with your main model.
+- **A terminal survives a lost connection.** Close your laptop for a moment or change networks, and what runs in a nano's terminal goes on. The page connects again by itself, within 10 minutes, and shows what you missed. The same goes for signing in to a coding agent on your phone, when you switch to another app for the code.
+- **See which chats you haven't read.** When a nano is done, or couldn't finish, its row in the list gets a dot and bolder text until you open the chat, on your phone and on a computer. Reading it on one device clears it on the others.
+- **Use the API credits of your Claude plan.** Max, Ultra and Team plans include some each month, and your nanos can use them with an ordinary API key. Settings now says so where you connect Anthropic. [How to use them](https://github.com/timborovkov/nanocrew/blob/main/docs/models.md#a-claude-plan)
+
+Changed:
+
+- **Nanocrew feels like an app on your phone.** A chat slides in the moment you tap it, and you can pull it away with a finger. Chats, Tasks, Approvals and You stay at the bottom. The list has more room, menus come up from the bottom, and the message box is one line until you type. Pull a chat's row to the left to pin or archive it, or rest a finger on it for more. A computer keeps its layout.
+- **What a nano writes lines up with the message box.** In a wide window, its face now stands beside the column instead of pushing the words to the right.
+- **Nanos cost less to run.** They read much less before each step: their instructions are shorter, and they look up tools that most chats never need, such as those for routines, lists and artifacts. In our tests, they read at least a third less in each step. What a nano may do and what asks you first stays the same. If a small model of your own doesn't look tools up, set [`TOOLS_ON_DEMAND=false`](https://github.com/timborovkov/nanocrew/blob/main/docs/models.md#tools-on-demand).
+- **Long chats are summed up by the size of the model.** With one that reads around 400,000 tokens, that's now at 160,000 instead of 290,000, which costs less. With smaller ones it stays as it was. More of your own messages stay word for word.
+- **Your first provider also brings a model for pictures**, if it has one, so nanos can make them without more setup. Each costs a few cents, and your nano asks first on Ask. Pick None in Settings, under Models, if you don't want that. If you connected a provider before this update, nothing changes for you.
+- **Nanos work faster on your servers.** Within one task, commands over SSH to the same machine share a connection, so only the first has to sign in. It needs the newest computer image.
+- Nanos can read parts of text files over 1 MB, such as logs and data, and pick how many lines.
+- **Nanos ask the nano that would know.** Before one says that it doesn't know something, it asks a nano that's more likely to, such as the one that looks after your analytics.
+
+Fixed:
+
+- **Nanos know that they have The Timeline.** With many apps connected, a nano could say it had no access to your work history. Now it knows that it has it and what it's for. For questions to The Timeline's own agent, press the new **Sign in to allow questions** under Work history. [Look something up](https://github.com/timborovkov/nanocrew/blob/main/docs/work-history.md#look-something-up)
+- **Going back on an iPhone shows your chats.** When you pulled a chat back from the edge of the screen, an empty copy of it was underneath, and your list only jumped in at the end.
+- A long chat could open away from its latest message on an iPhone. It now stays at the end while the rest loads.
+- **The built-in search fails far less often.** A search showed as failed when Google had answered that there's nothing and only DuckDuckGo refused. Now it only fails when neither answers. DuckDuckGo is only asked when Google finds nothing, and never twice within five seconds, so it refuses less. When both refuse, nanos are told to stop searching for a while.
+
+Security:
+
+## 0.3.3
+
+Nothing needs a setting before you update. Apps you connected before stay as they are.
+
+New:
+
+- **Connect apps with an API key.** HubSpot, Slack and Asana no longer need a client ID and secret: make a key on their page, paste it, and it works. Another 17 apps in the list take a key too if you'd rather not sign in, such as Notion, Linear, Stripe and Sentry. Google has no keys for this, so Calendar, Gmail and Drive still need their set-up. [Which apps take one](https://github.com/timborovkov/nanocrew/blob/main/docs/connections.md#with-an-api-key)
+
+Changed:
+
+- **PDFs open as their real pages.** Press one in a chat, and you see its pages beside it, also when it was scanned. Before, you only got the text in it, without its layout or pictures. That text is still in the menu, to read or copy.
+
+Fixed:
+
+- Typing in a long chat no longer freezes and then shows several letters at once. While nanos worked, your browser saved the whole chat again after each of their steps, and your letters had to wait for that. Now it saves it once, when you leave the page.
+- Typing next to a nano's live screen no longer gets slow when something moves there, such as an ad or a video. Your letters come first, and the picture catches up when you pause.
+- The same goes for HTML that's open beside a chat. In some browsers, such as Safari and Firefox, an animation in it that takes a lot of work held up every letter. Now it holds still while you type, and leaves room for the rest of the page.
+- Typing no longer falls behind when your browser has extensions such as an ad blocker. They look through the page after every change in it, and each letter made four. Now a letter only changes the box you type in.
+- A chat opens again after a model garbled a step, such as making an artifact. Before, that could keep the page from loading, and the nano from answering there.
+
+## 0.3.2
+
+Nothing needs a setting before you update. **Do you use Slack, Teams or Lark?** They need [one more step](https://github.com/timborovkov/nanocrew/blob/main/docs/updates.md#from-031-to-032) for what's new here. Until then they work as before.
+
+New:
+
+- **Get files from your nanos right in the chat.** Ask for a file, and it's there to open or download with one press. Ask for a PDF, and a nano makes one of its Markdown, HTML or plain text in a single step, with pictures and page numbers. If you asked in Telegram, Slack, WhatsApp or Lark, the file arrives there too, and in Teams, by SMS or mail you get a link. Before, it had to find its own way each time, and could only tell you where the file was. Slack and Lark need [a new permission](https://github.com/timborovkov/nanocrew/blob/main/docs/updates.md#from-031-to-032) for that.
+- **Talk to your nanos in group chats.** Add the bot to a Telegram group, a Slack channel, a Teams channel or group chat, or a Lark group, and mention it. Your nano answers there, for everyone to read. What it asks you stays in your own chat with it, and what else people say in the group isn't kept. Slack, Teams and Lark need [one more step](https://github.com/timborovkov/nanocrew/blob/main/docs/updates.md#from-031-to-032) if you set them up before. WhatsApp doesn't let a bot into your groups.
+
+## 0.3.1
+
+Nothing needs a setting before you update.
+
+Fixed:
+
+- While nanos worked, what you typed could still freeze for a few letters in a long chat, each time one finished a step or a message came in. Now your letters come first there too.
+
+## 0.3.0
+
+**Do you have 0.2.0?** Nothing needs a setting before you update. Read [what changes by itself](https://github.com/timborovkov/nanocrew/blob/main/docs/updates.md#from-020-to-030).
+
+New:
+
+- **Let it work on your own computer.** Connect your Mac or Linux computer in Settings, under My computers, and the nanos you pick can run commands there. You see each command and say yes first, unless you turn that off. The program connects out only, and one command there stops everything.
 - **See pull requests in the chat.** When a coding agent or a nano opens one, it gets a card in the chat that says how it stands: draft, checks, review, merged. Look at the changed lines beside the chat, or go to GitHub from there. Coding agents now push their work and open a pull request by themselves, unless you say not to.
+- **Let it pay, one yes at a time.** Save a payment card in your keychain, and a nano can pay at some shops with its browser. You say yes to every payment and it never sees the number. Where that doesn't work, you pay in its browser yourself.
+- **Have pictures made.** Pick a picture model in Settings, under Models, and your nanos can make pictures and change ones you send. It works with OpenRouter, OpenAI, Google Gemini, xAI or your own server, and is off until you pick one. Each picture counts towards your spending limit, one request gets 10 at most, and a failed one is never tried again by itself.
+- **Models for coding, writing and reviews.** Pick one for each in Settings, under Models, and your nanos hand it that work. The one for reviews also checks whether a nano is done with what it keeps at. The chat shows which model did what. Until you pick one, nothing changes.
+- **Answer with a click.** When a nano needs you to choose, it can ask with two to four options, in its own chat or in a group. Click one or write your own answer. In Telegram and other chat apps, the options come as a list.
 - **Correct a mail before it goes out.** When a nano wants to answer someone's mail, press **Edit** on the card, change the text and send it. What you leave there is what goes out, and your nano is told.
 - **Give a nano to someone else.** Save it as a file from the menu in its profile, with the skills, routines and memories you tick, and they can import it into their own Nanocrew. Keys and connections never go in.
 - **Have memories tidied at night.** Turn it on in Settings, under Shared memory, and a model merges what your nanos remember twice, updates what changed and forgets what's over. What you wrote yourself stays as it is. Each nano's memory shows what changed and why, and you can undo it for seven days.
-- **Answer with a click.** When a nano needs you to choose, it can ask with two to four options, in its own chat or in a group. Click one or write your own answer. In Telegram and other chat apps, the options come as a list.
-- **Let it pay, one yes at a time.** Save a payment card in your keychain, and a nano can pay at some shops with its browser. You say yes to every payment and it never sees the number. Where that doesn't work, you pay in its browser yourself.
-- **Let it work on your own computer.** Connect your Mac or Linux computer in Settings, under My computers, and the nanos you pick can run commands there. You see each command and say yes first, unless you turn that off. The program connects out only, and one command there stops everything.
+- **Artifacts from files.** A nano can make an artifact of a file on its computer as it is, up to 200 KB, instead of writing all of it out again.
 
 Changed:
 
 - Apps moved from the row below your chats into the Account menu, above Settings.
+- On a phone or tablet, Enter starts a new line in your message, and the button sends it. Ctrl+Enter or ⌘+Enter still sends with a keyboard.
+- A nano you began to make is still there when you leave the form and come back.
+- In Settings, People is now called Name and people, because that's where you rename a space.
+- Chats, groups and saving answer faster, most of all with several groups, because a page only looks up what it shows.
+- With many connected tools, a nano's steps begin sooner. Limits on spending and chats with many pictures cost less time too.
 - **Providers get a key for each chat.** OpenAI, OpenRouter, xAI, Mistral, Fireworks, Kimi and Together can use it to find what they still have of a chat, which costs less than reading it again. It's a random-looking text that says nothing about you or the chat. If you use OpenRouter, its log now groups requests by it.
 
 Fixed:
 
+- While a nano was writing, what you typed could show up only once you stopped, in a long chat that was just opened or during a very long reply. Now the chat waits for you, and your letters come first.
+- With about five tabs open and no HTTPS, the next one didn't load any more. Now all tabs share one connection.
+- Pasting a very long text into a message cut off its end without a word. Now all of it stays, and you hear that it's too long to send.
+- A nano that keeps at a goal took its next turn at once, though it was waiting for a command to finish.
+- What you asked for on a voice call could get lost if you hung up right after.
+- Chats in Telegram that had to wait could hold up the messages for everyone else.
+- A line of code longer than a message in Lark could crash the server.
+- A list with a field that leads to the same list showed no titles there on a page.
+- On a phone, scrolling through the names after an @ picked one.
+- Screen readers didn't say when a nano had answered. Now they read out its answer.
+- Pasting a picture into a group's message did nothing. Now you hear that groups only take text.
+- Someone who left a space kept some of their settings for its nanos, and had them again on coming back.
+
 Security:
+
+- What you had typed for a routine stayed in the browser after logging out, until the page was loaded again.
+- A card's number could get into the name you give it, if more digits stood right next to it.
 
 ## 0.2.0
 

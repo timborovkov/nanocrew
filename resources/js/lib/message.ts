@@ -4,6 +4,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import {
     addFiles,
     changeDraft,
+    changeQuietly,
     finishSending,
     land,
     leaveDraft,
@@ -12,12 +13,13 @@ import {
     shrinkAll,
     startSending,
     subscribe,
+    tellTyped,
 } from '@/lib/drafts';
 import type { MessageDraft } from '@/lib/drafts';
 import { fileCount, MAX_FILES, release } from '@/lib/files';
 import type { Picked } from '@/lib/files';
 import type { Outgoing } from '@/lib/drafts';
-import { keepMentions } from '@/lib/mentions';
+import { isPlainTyping, keepMentions } from '@/lib/mentions';
 import type { Mention } from '@/lib/mentions';
 import { answerNext, dropReply, MAX_REPLIES, pickedIn, rewrite, wholeText } from '@/lib/replies';
 import type { Answered, Reply } from '@/lib/replies';
@@ -25,6 +27,8 @@ import { isSharing, takeFor, watchShares } from '@/lib/share';
 
 /** The server has the same limit, in `messages.rs`. */
 export const MAX_TEXT = 20_000;
+/** The box takes more than that, or it would cut off what someone pastes without a word. */
+export const TOO_LONG = 'That message is too long. Split it up.';
 
 /** The ID of the field it's written in. */
 export const MESSAGE_BOX = 'message-box';
@@ -53,6 +57,8 @@ export interface MessageForm {
     isEmpty: boolean;
     canSend: boolean;
     write: (text: string, cursor: number, mention?: Mention) => void;
+    /** The same for what they type, which is in the box already. */
+    type: (text: string, cursor: number) => void;
     add: (files: File[]) => void;
     remove: (pick: Picked) => void;
     /** Change what's written under an earlier one. `cursor` is where the change ended. */
@@ -84,9 +90,11 @@ export function useOpenChat(chat: string): Outgoing | undefined {
 
         // What someone shared with this chat may only get here after the page was loaded again...
         const stop = watchShares(() => fill(chat, () => open.has(chat)));
+        window.addEventListener('pagehide', tellTyped);
 
         return () => {
             stop();
+            window.removeEventListener('pagehide', tellTyped);
             open.delete(chat);
             leave(chat);
         };
@@ -108,6 +116,30 @@ export function writeIn(chat: string, text: string, cursor: number, mention?: Me
         text,
         mentions: keepMentions(draft.mentions, draft.text, text, cursor, mention),
     }));
+}
+
+/** What they type. The page only hears of it at once if something there may depend on it. */
+function typeIn(chat: string, text: string, cursor: number): void {
+    const { text: before, mentions } = readDraft(chat);
+
+    if (mentions.length === 0 && isPlainTyping(before, text)) {
+        changeQuietly(chat, () => ({ text }));
+    } else {
+        writeIn(chat, text, cursor);
+    }
+}
+
+/**
+ * Put the words in the box if they came from somewhere else. React would write into it again with every letter,
+ * and extensions look through the page each time something in it changes. It goes by the draft, because what the
+ * box was drawn with can be older than what they typed since.
+ */
+export function fillBox(box: HTMLTextAreaElement | null, chat: string): void {
+    const { text } = readDraft(chat);
+
+    if (box && box.value !== text) {
+        box.value = text;
+    }
 }
 
 export function addTo(chat: string, files: File[]): void {
@@ -172,6 +204,7 @@ export function useMessage(
         isEmpty: isBlank(draft),
         canSend,
         write: (text, cursor, mention) => writeIn(chat, text, cursor, mention),
+        type: (text, cursor) => typeIn(chat, text, cursor),
         add: (files) => addTo(chat, files),
         remove,
         rewrite: (reply, text, cursor) =>
@@ -231,9 +264,7 @@ function whyTooMuch(draft: MessageDraft): string | undefined {
         return `One message can answer up to ${MAX_REPLIES} others.`;
     }
 
-    return wholeText(draft).length > MAX_TEXT
-        ? 'That message is too long. Split it up.'
-        : undefined;
+    return wholeText(draft).length > MAX_TEXT ? TOO_LONG : undefined;
 }
 
 /** Send the draft. It carries on if they open another page, and ends in exactly one way. */

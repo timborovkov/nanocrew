@@ -13,6 +13,7 @@ test('what opens beside a chat takes the place of what was there', () => {
 test('fileAt tells the files of nanos from those of groups', () => {
     expect(fileAt('/nanos/1/uploads/23')).toEqual({ upload: 23 });
     expect(fileAt('/groups/4/files/5')).toEqual({ shared: 5 });
+    expect(fileAt('/nanos/1/given/6')).toEqual({ shared: 6 });
     expect(fileAt('blob:http://localhost/1')).toBeUndefined();
     expect(fileAt('https://elsewhere.example/nanos/1/uploads/23')).toBeUndefined();
 });

@@ -65,19 +65,32 @@ impl OldResults {
             // It's here already, under the ID that it says...
             Some((start, id)) => (start.trim_end().to_owned(), id.trim_end_matches("].").to_owned()),
             None => {
-                let mut old = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-                old.push(Old {
-                    tool: result.name.clone(),
-                    text: text.clone(),
-                });
+                let id = self.keep(&result.name, &text);
 
-                (text, old.len().to_string())
+                (text, id.to_string())
             }
         };
 
         result.output = ToolOutput::text(format!("{}\n\n{SHORTENED}{id}].", shorter(&text, each)));
 
         true
+    }
+
+    /// Keep one, and return its ID. That stays the same when it's shortened again, because the first time may have come
+    /// to too little to send it like that.
+    fn keep(&self, tool: &str, text: &str) -> usize {
+        let mut old = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+
+        if let Some(at) = old.iter().position(|old| old.tool == tool && old.text == text) {
+            return at + 1;
+        }
+
+        old.push(Old {
+            tool: tool.to_owned(),
+            text: text.to_owned(),
+        });
+
+        old.len()
     }
 
     /// A part of one, from this character on. Nothing if there's no such result.
@@ -162,6 +175,8 @@ mod tests {
         let long = format!("START{}END", "é".repeat(30_000));
         let mut messages = [returned("run_command", &long), returned("run_command", "short")];
 
+        // The first try may have come to too little...
+        assert!(old.shorten(&mut messages.clone(), SHORT));
         assert!(old.shorten(&mut messages, SHORT));
         let short = text(&messages[0]);
         assert!(short.starts_with("START") && short.contains("END\n\n[This older") && short.ends_with("id 1]."));

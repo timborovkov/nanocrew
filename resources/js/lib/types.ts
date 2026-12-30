@@ -373,6 +373,8 @@ export interface Member extends Look {
     used_at: string;
     /** Where it is among what someone pinned, or null if they didn’t. */
     pinned: number | null;
+    /** Whether something was finished there that they haven’t looked at yet. */
+    unread: boolean;
 }
 
 /** The parts of a nano that say who it is. */
@@ -392,6 +394,8 @@ export interface ListedGroup {
     used_at: string;
     /** Where it is among what someone pinned, or null if they didn’t. */
     pinned: number | null;
+    /** Whether something was finished there that they haven’t looked at yet. */
+    unread: boolean;
 }
 
 /** One nano set aside. */
@@ -498,6 +502,15 @@ export interface MainModel {
 export type Provider =
     'anthropic' | 'open_ai' | 'chat_gpt' | 'open_router' | 'gemini' | 'xai' | 'compatible';
 
+/** The model that makes pictures. */
+export interface PictureModel {
+    /** Empty if that connection is gone. */
+    connection_id: number | null;
+    name: string;
+    /** What a ChatGPT plan still needs for it: computers with internet access, or a sign-in to Codex. */
+    need: 'internet' | 'sign_in' | null;
+}
+
 /** A provider someone connected. Its key stays on the server. */
 export interface Connection {
     id: number;
@@ -530,11 +543,15 @@ export interface SentFile {
 
 /** A file that's open beside the chat it's in. */
 export interface OpenedFile extends SentFile {
-    /** What it is, going by its name and what's in it. A PDF only comes as its text. */
+    /** What it is, going by its name and what's in it. */
     kind: 'image' | 'document' | 'html' | 'drawing' | 'pdf' | 'text' | 'other';
     text: string;
     /** Whether that's only the start of it. */
     is_cut: boolean;
+    /** How wide each page of a PDF is for its height. Empty if they can't be drawn. */
+    pages: number[];
+    /** Whether it has more than those. */
+    has_more_pages: boolean;
     /** Whether it's HTML that uses a library or a font this install doesn't load. */
     misses_libraries: boolean;
 }

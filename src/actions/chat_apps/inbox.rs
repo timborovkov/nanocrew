@@ -2,34 +2,28 @@ use std::collections::HashSet;
 
 use laravel::db::{self, values};
 use laravel::model::{create, update};
-use laravel::rate_limit::{self, Limit};
 use laravel::time::{SignedDuration, Timestamp};
 
-use super::accounts::{self, CODE_CHARS, Linked};
-use super::{outbox, setup};
+use super::{accounts, outbox, setup};
 use crate::actions::approvals::Sight;
+use crate::actions::messaging::codes::{CODE_CHARS, Linked};
+use crate::actions::messaging::incoming::{
+    self, BAD_CODE, BATCH, FAILED, MAX_FILE_BYTES, MAX_ROUNDS, NO_ROOM, NOT_LINKED, ONLY_ALONE, TOO_LARGE, UNLINKED,
+    WROTE_ALONE, is_early,
+};
 use crate::actions::messaging::written::escaped;
-use crate::actions::messaging::{pick, stops};
+use crate::actions::messaging::{self, pick, stops};
 use crate::actions::{runs, uploads};
 use crate::models::{ChatAccount, ChatApp, ChatKind, MessageRequest, Nano, Trigger};
 use crate::services::chat_apps::{Api, Incoming, Refusal};
 
 const INCOMING: &str = "chat_incoming";
 
-/// How long to remember a message, so it doesn't count again. Nobody looks back further than a day.
-const REMEMBERED: SignedDuration = SignedDuration::from_hours(6 * 24);
-
-/// How often to try a message. The pauses in between double, so this is about a minute.
-const MAX_ATTEMPTS: u32 = 6;
-
-/// How many people one round gets to, and how many rounds there are before the next tick.
-const BATCH: u64 = 100;
-const MAX_ROUNDS: usize = 100;
+/// What limits on guessing and on strangers are kept under.
+const APP: &str = "chat";
 
 /// As much as fits in a message in the app.
 const MAX_CHARS: usize = 20_000;
-
-const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
 
 /// How old a message can be. Whoever couldn't reach us for longer doesn't expect an answer any more.
 const TOO_OLD: SignedDuration = SignedDuration::from_hours(24);
@@ -39,14 +33,7 @@ const HELP: &str = "Write to your nano here, or send files. It’s the same chat
     - **stop**: stop what it’s doing\n\
     - **unlink**: unlink this account\n\n\
     When a nano needs a yes or no from you, you get a link to the app.";
-const NOT_LINKED: &str =
-    "This bot only answers people who linked their account. In Nanocrew, open Settings, then Messaging, to get a code.";
-const BAD_CODE: &str = "That code doesn’t work. Get a new one in Nanocrew, under Settings, then Messaging.";
 const TAKEN: &str = "This account is linked to someone else in Nanocrew. Send **unlink** first.";
-const FAILED: &str = "Something went wrong with your last message, so your nano didn’t get it. Send it again.";
-const TOO_LARGE: &str = "I can only take files up to 10 MB, so your nano didn’t get this message.";
-const NO_ROOM: &str = "This chat has no room for more files, so your nano didn’t get this message. All the files in \
-    it can be up to 1 GB together.";
 const ELSEWHERE: &str = "I can only take files that are uploaded here, so your nano didn’t get this message.";
 const ONLY_PICTURES: &str =
     "I can only take pictures here, so your nano didn’t get this message. Send other files in the app.";
@@ -55,6 +42,12 @@ const UNREADABLE: &str = "I can’t read this kind of message yet. Send text or 
 const TOO_LONG: &str =
     "That’s too long for one message, so your nano didn’t get it. Split it up, or send it as a file.";
 const NO_NANOS: &str = "You have no nanos yet. Hire one in the app first.";
+
+/// The same in a group or a channel, where only what's named here works.
+const HELP_IN_GROUP: &str = "Mention me with a message, and your nano answers here. Everyone here can read that. \
+    I only answer people who linked their account in Nanocrew.\n\n\
+    - **stop**: stop what it’s doing\n\n\
+    Everything else works in our own chat.";
 
 /// How to use it there.
 fn help(kind: ChatKind) -> String {
@@ -106,7 +99,7 @@ impl<'a> Command<'a> {
 /// A message on its way to being handled.
 #[derive(db::FromRow)]
 struct Row {
-    id: u64,
+    id: i64,
     sender: String,
     payload: Option<String>,
     attempts: u32,
@@ -144,7 +137,9 @@ pub async fn receive(app: &ChatApp, message: &Incoming) -> laravel::Result<()> {
             })
             .await?;
 
-        if let Some(mut account) = accounts::by_sender(kind, &message.sender).await?
+        // Their private chat stays the one where they wrote alone...
+        if !message.among_others
+            && let Some(mut account) = accounts::by_sender(kind, &message.sender).await?
             && (account.chat == message.chat || matches!(kind, ChatKind::Whatsapp | ChatKind::Teams))
             && !is_later(&account.read_up_to, &message.moment)
         {
@@ -230,6 +225,10 @@ async fn work_on(desk: &Desk<'_>, with_files: bool) -> laravel::Result<()> {
 
     if !with_files {
         for row in stops_in(kind).await? {
+            if is_early(row.not_before, now) {
+                continue;
+            }
+
             attempt(desk, &row).await?;
         }
     }
@@ -243,11 +242,10 @@ async fn work_on(desk: &Desk<'_>, with_files: bool) -> laravel::Result<()> {
         }
 
         for row in next {
-            let is_early = row.not_before.is_some_and(|after| after > now);
             let brings_files = row.message().is_some_and(|message| !message.files.is_empty());
 
             // The other tick does those, and what comes after them waits...
-            if is_early || brings_files != with_files || !attempt(desk, &row).await? {
+            if is_early(row.not_before, now) || brings_files != with_files || !attempt(desk, &row).await? {
                 held.insert(row.sender);
             }
         }
@@ -323,23 +321,19 @@ async fn attempt(desk: &Desk<'_>, row: &Row) -> laravel::Result<bool> {
 
     laravel::report(error);
 
-    if row.attempts + 1 < MAX_ATTEMPTS {
-        db::table(INCOMING)
-            .filter(db::col("id").eq(row.id))
-            .update(values! {
-                attempts: row.attempts + 1,
-                not_before: laravel::now().timestamp() + SignedDuration::from_secs(2 << row.attempts),
-            })
-            .await?;
-
+    if incoming::try_again(INCOMING, row.id, row.attempts).await? {
         return Ok(false);
     }
 
     db::transaction(async |_tx| {
-        if mark(&[row.id]).await?
+        if mark(row).await?
             && let Some(account) = accounts::by_sender(desk.app.kind, &row.sender).await?
         {
-            tell(desk, &account.chat, FAILED).await?;
+            let message = row.message();
+            let chat = message
+                .as_ref()
+                .map_or(account.chat.as_str(), |message| place_of(message, &account));
+            tell(desk, chat, FAILED).await?;
         }
 
         Ok(())
@@ -349,16 +343,18 @@ async fn attempt(desk: &Desk<'_>, row: &Row) -> laravel::Result<bool> {
     Ok(false)
 }
 
-/// Mark messages as handled, and forget what they said. It belongs in the transaction that acts on them, so
-/// each counts once. Returns false if they were handled already.
-async fn mark(ids: &[u64]) -> laravel::Result<bool> {
-    let marked = db::table(INCOMING)
-        .filter(db::col("id").is_in(ids.to_vec()))
-        .filter(db::col("handled").eq(false))
-        .update(values! { handled: true, payload: None::<String> })
-        .await?;
+/// Mark a message as handled, in the transaction that acts on it. Returns false if it was already.
+async fn mark(row: &Row) -> laravel::Result<bool> {
+    incoming::mark(INCOMING, vec![row.id]).await
+}
 
-    Ok(marked > 0)
+/// Where to answer a message.
+fn place_of<'a>(message: &'a Incoming, account: &'a ChatAccount) -> &'a str {
+    if message.among_others {
+        &message.chat
+    } else {
+        &account.chat
+    }
 }
 
 /// Say something that isn't from a nano.
@@ -369,7 +365,7 @@ async fn tell(desk: &Desk<'_>, chat: &str, text: &str) -> laravel::Result<()> {
 /// Answer a message without doing anything else about it.
 async fn only_tell(desk: &Desk<'_>, row: &Row, chat: &str, text: &str) -> laravel::Result<()> {
     db::transaction(async |_tx| {
-        if mark(&[row.id]).await? {
+        if mark(row).await? {
             tell(desk, chat, text).await?;
         }
 
@@ -380,11 +376,14 @@ async fn only_tell(desk: &Desk<'_>, row: &Row, chat: &str, text: &str) -> larave
 
 async fn take(desk: &Desk<'_>, row: &Row) -> laravel::Result<()> {
     let Some(message) = row.message() else {
-        return mark(&[row.id]).await.map(drop);
+        return mark(row).await.map(drop);
     };
     let command = order(desk.app.kind, &message);
 
-    if let Some(Command::Link(code)) = command {
+    if let Some(Command::Link(code)) = command
+        // Others can read it there...
+        && !message.among_others
+    {
         return link(desk, row, code, &message).await;
     }
 
@@ -392,19 +391,29 @@ async fn take(desk: &Desk<'_>, row: &Row) -> laravel::Result<()> {
         return turn_away(desk, row, &message).await;
     };
 
+    let place = place_of(&message, &account);
+
+    if message.among_others {
+        let answer = match &command {
+            Some(Command::Help) => Some(HELP_IN_GROUP),
+            Some(Command::Link(_) | Command::Unlink | Command::Switch("")) => Some(ONLY_ALONE),
+            Some(Command::Switch(name)) if named(&account, name).await?.is_some() => Some(ONLY_ALONE),
+            _ => None,
+        };
+
+        if let Some(answer) = answer {
+            return only_tell(desk, row, place, answer).await;
+        }
+    }
+
     match command {
-        Some(Command::Stop) => stop(desk, row, &account).await,
+        Some(Command::Stop) => stop(desk, row, &account, place).await,
         Some(Command::Unlink) => {
             db::transaction(async |_tx| {
-                if mark(&[row.id]).await? {
+                if mark(row).await? {
                     let chat = account.chat.clone();
                     accounts::unlink(account).await?;
-                    tell(
-                        desk,
-                        &chat,
-                        "Unlinked. Your nanos don’t get what you write here any more.",
-                    )
-                    .await?;
+                    tell(desk, &chat, UNLINKED).await?;
                 }
 
                 Ok(())
@@ -425,13 +434,12 @@ async fn take(desk: &Desk<'_>, row: &Row) -> laravel::Result<()> {
     }
 }
 
-/// Link someone who sent a code. Guessing is slowed down, and gets no answer after a while.
+/// Link someone who sent a code.
 async fn link(desk: &Desk<'_>, row: &Row, code: &str, message: &Incoming) -> laravel::Result<()> {
     let kind = desk.app.kind;
-    let guesses = format!("chat-codes:{}:{}", kind.name(), message.sender);
 
-    if rate_limit::attempt(&guesses, Limit::per_hour(10)).await?.is_err() {
-        return mark(&[row.id]).await.map(drop);
+    if !incoming::may_guess(APP, &format!("{}:{}", kind.name(), message.sender)).await? {
+        return mark(row).await.map(drop);
     }
 
     // Only to show, so it can do without...
@@ -442,14 +450,14 @@ async fn link(desk: &Desk<'_>, row: &Row, code: &str, message: &Incoming) -> lar
         .unwrap_or_else(|| format!("{} account", kind.name()));
 
     db::transaction(async |_tx| {
-        if !mark(&[row.id]).await? {
+        if !mark(row).await? {
             return Ok(());
         }
 
         let answer = match accounts::link(kind, code, message, &name).await? {
             Linked::Done(linked) => {
                 let (user, nano) = *linked;
-                accounts::tell(&user).await?;
+                messaging::tell(&user).await?;
 
                 format!(
                     "Linked to {}’s account. {} answers you here from now on.\n\n{}",
@@ -471,11 +479,11 @@ async fn link(desk: &Desk<'_>, row: &Row, code: &str, message: &Incoming) -> lar
 
 /// Tell a stranger once why nobody answers. Nothing they write goes any further.
 async fn turn_away(desk: &Desk<'_>, row: &Row, message: &Incoming) -> laravel::Result<()> {
-    let stranger = format!("chat-strangers:{}:{}", desk.app.kind.name(), message.sender);
+    let stranger = format!("{}:{}", desk.app.kind.name(), message.sender);
 
     // Each answer costs, and anyone could have many numbers...
-    if desk.app.kind == ChatKind::Sms || rate_limit::attempt(&stranger, Limit::per_day(1)).await?.is_err() {
-        return mark(&[row.id]).await.map(drop);
+    if desk.app.kind == ChatKind::Sms || !incoming::is_new(APP, &stranger).await? {
+        return mark(row).await.map(drop);
     }
 
     only_tell(desk, row, &message.chat, NOT_LINKED).await
@@ -520,7 +528,7 @@ async fn names(account: &ChatAccount) -> laravel::Result<String> {
 
 async fn switch(desk: &Desk<'_>, row: &Row, account: ChatAccount, nano: &Nano) -> laravel::Result<()> {
     db::transaction(async |_tx| {
-        if !mark(&[row.id]).await? {
+        if !mark(row).await? {
             return Ok(());
         }
 
@@ -540,31 +548,42 @@ async fn switch(desk: &Desk<'_>, row: &Row, account: ChatAccount, nano: &Nano) -
 async fn ask_who(desk: &Desk<'_>, row: &Row, account: &ChatAccount) -> laravel::Result<()> {
     let text = format!("Your nano is archived or deleted. {}", names(account).await?);
 
-    only_tell(desk, row, &account.chat, &text).await
+    db::transaction(async |_tx| {
+        if mark(row).await? {
+            tell(desk, &account.chat, &text).await?;
+
+            // Or it would look there as if there was no answer...
+            if let Some(message) = row.message().filter(|message| message.among_others) {
+                tell(desk, &message.chat, WROTE_ALONE).await?;
+            }
+        }
+
+        Ok(())
+    })
+    .await
 }
 
-async fn stop(desk: &Desk<'_>, row: &Row, account: &ChatAccount) -> laravel::Result<()> {
+async fn stop(desk: &Desk<'_>, row: &Row, account: &ChatAccount, place: &str) -> laravel::Result<()> {
     let Some(nano) = chosen(account).await? else {
         return ask_who(desk, row, account).await;
     };
 
     let stopped = db::transaction(async |_tx| {
-        if !mark(&[row.id]).await? {
+        if !mark(row).await? {
             return Ok(None);
         }
 
         // Or it would start on what they sent just before, such as a message with a large file...
         let is_dropped = drop_earlier(desk.app.kind, row).await?;
         let (answer, aftermath) = stops::stop(&nano, account.into(), is_dropped).await?;
-        tell(desk, &account.chat, &escaped(&answer)).await?;
+        tell(desk, place, &escaped(&answer)).await?;
 
         Ok(Some(aftermath))
     })
     .await?;
 
     if let Some(aftermath) = stopped {
-        runs::end_stopped(&nano, aftermath).await?;
-        runs::start(&nano).await?;
+        stops::finish(&nano, aftermath).await?;
     }
 
     Ok(())
@@ -585,13 +604,13 @@ async fn drop_earlier(kind: ChatKind, stop: &Row) -> laravel::Result<bool> {
         .map(|row| row.id)
         .collect();
 
-    Ok(!ids.is_empty() && mark(&ids).await?)
+    Ok(!ids.is_empty() && incoming::mark(INCOMING, ids).await?)
 }
 
-/// Hand a message to the nano. The run and the mark on the message are saved together, so neither a restart
-/// nor getting it again can start it twice.
+/// Hand a message to the nano.
 async fn deliver(desk: &Desk<'_>, row: &Row, account: &ChatAccount, message: &Incoming) -> laravel::Result<()> {
-    let refuse = async |why: &str| only_tell(desk, row, &account.chat, why).await;
+    let place = place_of(message, account);
+    let refuse = async |why: &str| only_tell(desk, row, place, why).await;
 
     let Some(nano) = chosen(account).await? else {
         return ask_who(desk, row, account).await;
@@ -650,42 +669,33 @@ async fn deliver(desk: &Desk<'_>, row: &Row, account: &ChatAccount, message: &In
         return refuse(NO_ROOM).await;
     }
 
-    let mut kept = Vec::with_capacity(read.len());
-
-    for (name, bytes) in read {
-        match uploads::keep_bytes(&nano, name, bytes).await {
-            Ok(file) => kept.push(file),
-            Err(error) => {
-                uploads::discard(&kept).await;
-
-                return Err(error);
-            }
-        }
-    }
-
     let trigger = if desk.app.kind == ChatKind::Sms {
         Trigger::Sms
     } else {
         Trigger::Message
     };
+    let work = runs::Work {
+        forwarded: message.forwarded,
+        among_others: message.among_others,
+        seen: Sight {
+            outside: trigger.brings_outside(),
+            ..Sight::default()
+        },
+        ..runs::Work::new(account, trigger, words)
+    };
+    let kept = uploads::keep_all(&nano, read).await?;
+    // Both are saved together, so neither a restart nor getting it again can start it twice...
     let saved = db::transaction(async |_tx| {
-        if !mark(&[row.id]).await? {
+        if !mark(row).await? {
             return Ok(false);
         }
 
-        let work = runs::Work {
-            forwarded: message.forwarded,
-            seen: Sight {
-                outside: trigger.brings_outside(),
-                ..Sight::default()
-            },
-            ..runs::Work::new(account, trigger, words)
-        };
         let run = runs::save(&nano, &work, &kept).await?;
 
         create!(MessageRequest {
             run_id: run.id,
             chat_account_id: Some(account.id),
+            reply_to: message.among_others.then(|| message.chat.clone()),
         })
         .await?;
 
@@ -709,13 +719,7 @@ async fn deliver(desk: &Desk<'_>, row: &Row, account: &ChatAccount, message: &In
 
 /// Forget messages that won't come again.
 pub async fn sweep() -> laravel::Result<()> {
-    db::table(INCOMING)
-        .filter(db::col("handled").eq(true))
-        .filter(db::col("received_at").lt(laravel::now().timestamp() - REMEMBERED))
-        .delete()
-        .await?;
-
-    Ok(())
+    incoming::sweep(INCOMING).await
 }
 
 #[cfg(test)]

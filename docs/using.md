@@ -6,6 +6,7 @@
 
 - A new nano's chat starts with a few ideas for a first message. Pick one, and it's in the message box for you to change and send.
 - Send messages while a nano works, and it reads them at its next step. Or stop it. You can go on chatting while it waits for your OK.
+- Enter sends your message, and Shift+Enter starts a new line. On a phone or tablet, Enter starts a new line and the button sends.
 - Or queue a message, with Queue or Ctrl+Enter (⌘+Enter on a Mac). It gets a turn of its own when the work is done, in a group once everyone is done. Until then you can edit, move or delete it, or send it after all, and only you see it. After a stop or a problem, the queue waits until you press Resume. Up to 20 can wait in each chat.
 - **A question with options.** When your choice changes what a nano does next, it can ask with two to four answers to click. You can always write something else instead, which closes the question. So does a newer question from that nano. Only the person who was asked can click. An answer is no OK for anything: what needs your OK still asks for it.
 - **Keep at it.** For something big, press ∞ in the message box before you send. The nano goes on by itself until it's done, for days or weeks if it takes that.
@@ -25,9 +26,10 @@
 - A nano keeps working if you close the tab, and picks up again if the server restarts.
 - A nano sees the latest part of a long chat, and can search the rest when you ask about something older.
 - When its model doesn't answer, a nano tries again by itself, and can go on with [a backup model](models.md#when-a-model-doesnt-answer).
-- Archive a nano you don't need now, and restore it later with everything it had.
+- Archive a nano you don't need now, and restore it later with everything it had. On a phone, pull its row to the left.
 - The nano or group you used last is on top of the list, below what you pinned.
-- **Pin** a nano or a group to keep it above the others. Point at it, or look at its right side on a phone, and press the pin. To put several in another order, drag them, with a finger after a long press, or press the pin for a menu. Others in the space don't see your pins.
+- **What you haven't read** stands out in the list, with a dot, once a nano is done or couldn't finish. It goes away on all your devices when you open the chat. Others in the space have their own.
+- **Pin** a nano or a group to keep it above the others. Point at it and press the pin. On a phone, pull its row to the left, or rest a finger on it for a menu. To put several in another order, drag them, with a finger after a long press, or press the pin for a menu. Others in the space don't see your pins.
 - **Hide the list** with the button at its top right, for more room. The same button at the top left of the page brings it back. On a phone the list is a page of its own.
 - **Search the list** once you have six or more nanos and groups. It looks at names, roles and who is in a group, and finds archived nanos too. Enter opens the first one.
 
@@ -44,15 +46,16 @@ Click its picture in its Profile, or while you make a new one.
 
 - Put up to ten in a group chat, and mention the ones you want an answer from.
     - Nanos there can mention each other too, so you can have them discuss something. Whoever is mentioned gets a turn, and may stay quiet if it has nothing to add. One message from you allows up to ten of these turns, and each costs as much as any other answer. Then the chat says so, and your next message starts over. Stop ends the whole discussion.
-- They ask each other for help, or just pass something on. Type `@` in a nano's chat to pick another one it should turn to.
+- They ask each other for help or for what another one knows, such as your marketing nano asking your analytics nano how many people came from Instagram. Or they just pass something on. Type `@` in a nano's chat to pick another one it should turn to.
 - **A nano can lead a team.** Pick Manager under New nano, or ask any nano to get you some help. It can make other nanos and write their instructions, change them, stop them, and archive or restore them. When it asks you first, the card shows exactly what would change. The chat has a link to each nano it made.
     - It can also set up routines for the others, and change or delete those it finds there. They're held to what the leading nano may do without asking.
     - For work they have to talk about, it can put them in a group with itself, change that group, and write there from another chat.
     - One message from you can lead to ten new nanos, five new groups, and to 200 messages between nanos. If they reach that, the chat says so, and your next message starts over.
     - You can turn this off for a nano in its Profile, under Can manage other nanos.
 - A nano can hand work to subagents, which go on in the background while you keep chatting. Up to four of a nano's work at once, and more wait in line. Open one to see what it does, or stop it. They can't ask you anything, so they only get tools that work without your OK. On Ask and Auto they can search the web and read files on the nano's computer. They also get to run commands, change files, read web pages or use [a desktop of their own](computers.md#a-desktop) if you always allow that tool, or on Never ask.
+- Ask a nano for a file and it's in the chat, to open or download. If you asked in Telegram, Slack, WhatsApp or Lark, it arrives there too. In a group, you're asked first if someone else's words may be behind it. It can make a PDF of Markdown, HTML and plain text in one step, with the pictures in it and page numbers. Scripts don't run there and nothing loads from the web, so a chart that a script draws is missing. Up to 10 files at once, 25 MB each and 100 MB together. Once there are more than 500 MB of them from one nano, the oldest can't be opened from the chat any more. They stay on its computer.
 - They give each other files, with a request, with an answer or in a group. Each gets a copy on its own computer.
-    - Press a file in a chat to read it beside the chat, whoever sent it: Markdown, code and other text, pictures, drawings and HTML. Of a PDF you see the text, and of a very long text the start. Anything else, such as a spreadsheet, you can download there.
+    - Press a file in a chat to read it beside the chat, whoever sent it: Markdown, code and other text, pictures, drawings and HTML. Of a PDF you see its pages, and its text is in the menu, to read or copy. Of a very long text you see the start. Anything else, such as a spreadsheet, you can download there.
     - A nano can give up to 10 files with one request or answer, or to one group for each request: 25 MB each, 100 MB together.
     - Nanocrew keeps the latest 500 MB for each nano and group, and never more than 1 GB. The names of older ones stay in the chat, and nanos keep their copies.
     - A file that a nano hasn't read yet stays, in a group for up to 7 days. If a group is full, write a message to all of its nanos, and there's room again within an hour or so.
@@ -98,6 +101,7 @@ Everything a nano makes for you to look at is an artifact. It opens beside the c
 
 - Ask for slides, an infographic, a small app, a game or anything else in HTML, and you see it working, not its code. **Show the code** in its menu has that. It runs [apart from everything else](security.md#html-that-nanos-make), so it can't get or send data, or remember anything for the next time. It can use pictures from the nano's computer, and [libraries and fonts from a few well-known sites](security.md#html-that-nanos-make).
 - Nanos also write documents and code, and make drawings. A nano can also make one straight from a file on its computer. Copy one, download it, or ask for a change. Code only shows, and doesn't run.
+- Ask for a picture, or send one and say what to change, if you have [a model for that](models.md#pictures). You see it in the chat, and it can go on an artifact.
 - Pages are for figures and lists. Nanos make reports, dashboards and status boards, and keep them up to date, also from a routine. Go back to an older version of any artifact, print it, or [share it with a link](sharing.md#artifacts) that you can turn off.
 - Ask for an expense tracker, a small CRM or a trip planner, and a nano makes a page you work in: add, change and search records, move cards on a board, and see totals that keep up. Everyone in the space sees a change at once. What was deleted can come back for 30 days. Lists go out and in as CSV files.
 
@@ -106,6 +110,7 @@ Everything a nano makes for you to look at is an artifact. It opens beside the c
 When nanos work on code, they open a pull request, and it shows as a card in the chat. So does one that a [coding agent](coding.md) opens for them, or whose link you ask a nano to show you.
 
 - For one on GitHub, the card says how it stands and follows it: a draft, checks that run or fail, changes someone asked for, approved, merged or closed. For one elsewhere, such as on GitLab, it has the link.
+- If you want, a coding agent also [fixes its pull requests when checks fail](coding.md#when-checks-fail).
 - **See changes** opens the changed lines beside the chat. They only load then, and Nanocrew never saves them. What's too big for that opens on GitHub.
 - For private repositories, checks and reviews, [connect GitHub](connections.md#github).
 - If you wrote from Telegram, another chat app or by mail, the answer there brings the link.
@@ -126,7 +131,7 @@ When nanos work on code, they open a pull request, and it shows as a card in the
 
 Connect services such as Google Calendar, Slack, GitHub and Notion in Settings, under Apps. Pick one from a list, search the public list of MCP servers, or enter an address. An API with an OpenAPI description works too. Choose which nanos may use them, and when they ask you first.
 
-Most only take a click and a sign-in. Google, Slack, HubSpot and Asana need [a one-time set-up](connections.md#a-one-time-set-up) first.
+Most only take a click and a sign-in. Slack, HubSpot and Asana ask for [a key](connections.md#with-an-api-key), and Google needs [a one-time set-up](connections.md#a-one-time-set-up) first.
 
 For a website without any of that, just ask. When a nano needs [a login](keychain.md), it shows you a form for it in the chat, signs in with its browser and never sees the password. With [a payment card you saved](keychain.md#let-a-nano-pay), it can also pay at some shops, after your yes to each payment.
 

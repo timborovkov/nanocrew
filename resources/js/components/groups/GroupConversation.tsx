@@ -1,6 +1,7 @@
 import { Fragment } from 'react';
 import type { RefObject } from 'react';
 
+import Announced from '@/components/chat/Announced';
 import CardLink from '@/components/chat/CardLink';
 import ChatError from '@/components/chat/ChatError';
 import ChatRemark from '@/components/chat/ChatRemark';
@@ -22,10 +23,10 @@ import { landing, newestOwn, ownCards } from '@/lib/chat';
 import { dayHeadings } from '@/lib/days';
 import type { Outgoing } from '@/lib/drafts';
 import { useGroupDrafts } from '@/lib/feed';
-import { cardsOf, currentLines, nanosOf, sentTo, thinking } from '@/lib/groups';
+import { cardsOf, currentLines, nanosOf, newestAnswer, sentTo, thinking } from '@/lib/groups';
 import { useGradually } from '@/lib/gradually';
 import { useListening } from '@/lib/listening';
-import { jumpTo, messageId } from '@/lib/jump';
+import { isDrawn, jumpTo, messageId } from '@/lib/jump';
 import { useLines } from '@/lib/lines';
 import { answered } from '@/lib/replies';
 import type { Answered } from '@/lib/replies';
@@ -44,8 +45,6 @@ interface Props {
     onReply: (answers: Answered) => void;
 }
 
-const jump = (key: string) => jumpTo(messageId(key));
-
 const SPEAKER = 'relative flex max-w-full items-center gap-2 text-body font-medium';
 
 export default function GroupConversation(props: Props) {
@@ -58,7 +57,14 @@ export default function GroupConversation(props: Props) {
     const { lines: all, keep, toggle } = useLines(entries, { cards, runs, pulls });
     const arriving = landing(outgoing, newestOwn(chat.lines));
     const lines = all.filter(({ key }) => key !== arriving);
-    const shown = useGradually(lines);
+    const { shown, drawAll } = useGradually(lines, scroller);
+    const jump = (key: string) => {
+        if (!isDrawn(messageId(key))) {
+            drawAll();
+        }
+
+        jumpTo(messageId(key));
+    };
     const speakers = nanosOf(lines, entries, members);
     const sent = new Map(entries.map((entry) => [entry.key, entry]));
     const places = placesOf(entries, subagents);
@@ -127,50 +133,53 @@ export default function GroupConversation(props: Props) {
     }
 
     return (
-        <Timeline
-            scroller={scroller}
-            starting={outgoing !== undefined}
-            faces
-            notice={passed && <CardLink card={passed} count={own.length} scroller={scroller} />}
-        >
-            {shown.map((line, index) => (
-                <Fragment key={line.key}>{show(line, shown[index - 1])}</Fragment>
-            ))}
-            {outgoing && <JustSent outgoing={outgoing} day={headings.get(outgoing.key)} />}
-            {thinking(members, entries).map((member) => (
-                <p key={member.id} data-from="speaker" data-enter className={SPEAKER}>
-                    <Speaker beside face={member} name={`${member.name} is working`} busy />
-                </p>
-            ))}
-            {places.loose.map((subagent) => (
-                <Fragment key={subagent.id}>
-                    {members
-                        .filter(({ id }) => id === subagent.nano_id)
-                        .map((member) => (
-                            <p key={member.id} data-from="speaker" className={SPEAKER}>
-                                <Speaker beside face={member} name={member.name} />
-                            </p>
-                        ))}
-                    <SubagentLine subagent={subagent} />
-                </Fragment>
-            ))}
-            {signInsNeeded(entries, services).map((service) => (
-                <SignInCard key={service.id} service={service} />
-            ))}
-            <WaitingNote teamwork={teamwork} />
-            {chat.quiet && (
-                <p role="status" className="chat-note">
-                    Nobody had anything to add.
-                </p>
-            )}
-            {members.map(
-                ({ id, name, error }) =>
-                    error && <ChatError key={id}>{`${name}: ${error}`}</ChatError>,
-            )}
-            {members.map(
-                ({ id, name, note }) =>
-                    note && <ChatRemark key={id}>{`${name}: ${note}`}</ChatRemark>,
-            )}
-        </Timeline>
+        <>
+            <Announced newest={newestAnswer(chat.lines)} isDone />
+            <Timeline
+                scroller={scroller}
+                starting={outgoing !== undefined}
+                faces
+                notice={passed && <CardLink card={passed} count={own.length} scroller={scroller} />}
+            >
+                {shown.map((line, index) => (
+                    <Fragment key={line.key}>{show(line, shown[index - 1])}</Fragment>
+                ))}
+                {outgoing && <JustSent outgoing={outgoing} day={headings.get(outgoing.key)} />}
+                {thinking(members, entries).map((member) => (
+                    <p key={member.id} data-from="speaker" data-enter className={SPEAKER}>
+                        <Speaker beside face={member} name={`${member.name} is working`} busy />
+                    </p>
+                ))}
+                {places.loose.map((subagent) => (
+                    <Fragment key={subagent.id}>
+                        {members
+                            .filter(({ id }) => id === subagent.nano_id)
+                            .map((member) => (
+                                <p key={member.id} data-from="speaker" className={SPEAKER}>
+                                    <Speaker beside face={member} name={member.name} />
+                                </p>
+                            ))}
+                        <SubagentLine subagent={subagent} />
+                    </Fragment>
+                ))}
+                {signInsNeeded(entries, services).map((service) => (
+                    <SignInCard key={service.id} service={service} />
+                ))}
+                <WaitingNote teamwork={teamwork} />
+                {chat.quiet && (
+                    <p role="status" className="chat-note">
+                        Nobody had anything to add.
+                    </p>
+                )}
+                {members.map(
+                    ({ id, name, error }) =>
+                        error && <ChatError key={id}>{`${name}: ${error}`}</ChatError>,
+                )}
+                {members.map(
+                    ({ id, name, note }) =>
+                        note && <ChatRemark key={id}>{`${name}: ${note}`}</ChatRemark>,
+                )}
+            </Timeline>
+        </>
     );
 }

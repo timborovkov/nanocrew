@@ -6,14 +6,13 @@ use crate::actions::managing::{self, Call, Deed, Other, Regrouping, Wanted};
 use crate::ai::NanoAgent;
 use crate::models::Nano;
 
-pub const GUIDE: &str = "You can also manage the other nanos: list_nanos shows how each is doing, create_nano makes one, \
-    and change_nano, set_nano_aside, bring_back_nano and stop_nano do what they say. Make or change one when your owner \
-    asks for that, or for something that clearly takes a team, not to get out of work you can do yourself. A new nano \
-    has its own computer, starts with nothing of yours, and only does something once someone writes to it, so give it \
-    clear instructions and then use tell_nano or ask_nano with the id you get. When your owner is asked, they see \
-    exactly what would change. A routine for another nano takes its id and name in for_nano. For work that several \
-    of them have to talk about, make_group puts you and them in one chat, and post_to_group writes there: name \
-    those who should answer with an @.";
+pub const GUIDE: &str = "You can also manage the other nanos. Make or change one when your owner asks for that, or \
+    for something that clearly takes a team, not to get out of work you can do yourself. A new nano has its own \
+    computer, starts with nothing of yours, and only does something once someone writes to it, so give it clear \
+    instructions and then use tell_nano or ask_nano with the id you get. When your owner is asked, they see exactly \
+    what would change. A routine for another nano takes its id and name in for_nano. For work that several of them \
+    have to talk about, make_group puts you and them in one chat, and post_to_group writes there: name those who \
+    should answer with an @.";
 
 /// See the nanos here, also those set aside: what each does, its model, whether it's at work, when it last did
 /// something, its routines, and whether it waits for your owner, and which groups you're in. With an id, you also get that nano's full

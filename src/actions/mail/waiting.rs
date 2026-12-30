@@ -2,8 +2,9 @@ use laravel::db::Json;
 use laravel::model::create;
 use laravel::time::{SignedDuration, Timestamp};
 
-use super::{accounts, inbox};
+use super::inbox;
 use crate::actions::devices::Login;
+use crate::actions::messaging;
 use crate::actions::runs;
 use crate::models::{IncomingMail, MailAccount, Nano, WaitingMail};
 
@@ -49,7 +50,7 @@ pub async fn keep(
     })
     .await?;
 
-    accounts::tell(account).await
+    messaging::tell(account).await
 }
 
 /// The nanos it's for that its sender can still write to.
@@ -83,7 +84,7 @@ pub async fn pass_on(account: &MailAccount, login: &Login, mail: WaitingMail) ->
                 inbox::save_run(account, mail.mail_id, nano, &mail.text, &[]).await?;
             }
 
-            accounts::tell(account).await?;
+            messaging::tell(account).await?;
 
             Ok(true)
         })
@@ -101,7 +102,7 @@ pub async fn pass_on(account: &MailAccount, login: &Login, mail: WaitingMail) ->
 pub async fn discard(account: &MailAccount, mail: WaitingMail) -> laravel::Result<()> {
     remove(&mail).await?;
 
-    accounts::tell(account).await
+    messaging::tell(account).await
 }
 
 async fn remove(mail: &WaitingMail) -> laravel::Result<bool> {

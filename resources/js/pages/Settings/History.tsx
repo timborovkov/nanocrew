@@ -296,7 +296,33 @@ function LookingUp({ server }: { server: Server }) {
             >
                 {count > 0 ? `Review ${toolCount(count)}` : 'See its tools'}
             </Button>
+            {server.sign_in === 'oauth' && <Asking server={server} />}
         </Setting>
+    );
+}
+
+/** A sign-in of its own, because plain members of a team can't get through one that asks for this. */
+function Asking({ server }: { server: Server }) {
+    const { post, processing, errors } = useForm({ address: '', secret: '', may_ask: true });
+
+    return (
+        <div className="space-y-3">
+            <p className="text-body">
+                Nanos can also put a question to The Timeline’s own agent. That uses your plan
+                there, and only an owner or admin of the team can allow it. “Sign in again” takes it
+                away.
+            </p>
+            <Button
+                variant="outline"
+                disabled={processing}
+                onClick={() =>
+                    post(`/settings/connections/${server.id}/sign-in`, { preserveScroll: true })
+                }
+            >
+                Sign in to allow questions
+            </Button>
+            <Problem text={errors.address ?? errors.secret} />
+        </div>
     );
 }
 

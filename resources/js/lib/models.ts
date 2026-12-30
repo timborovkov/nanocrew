@@ -112,3 +112,28 @@ export function effortOfAll(mainModel: SharedProps['mainModel']): string {
 
     return `Same as my account (${chosen?.label ?? MODELS_CHOICE})`;
 }
+
+export const AUTOMATIC = 'automatic';
+
+/** When long chats are summed up. */
+export interface Summaries {
+    /** In percent of what the model can read. Empty means automatic. */
+    at: number | null;
+    /** About how many tokens each choice comes to with their main model. */
+    points: { at: number | null; tokens: number }[];
+}
+
+export function summaryChoices({ points }: Summaries) {
+    return points.map(({ at }) =>
+        at === null
+            ? { value: AUTOMATIC, label: 'Automatic' }
+            : { value: String(at), label: `${at}% of what the model can read` },
+    );
+}
+
+export function summaryHint({ at, points }: Summaries): string {
+    const tokens = points.find((point) => point.at === at)?.tokens ?? 0;
+    const thousands = Math.round(tokens / 1_000);
+
+    return `With your main model, that’s at about ${thousands}k tokens. Later remembers more, but each step costs more.`;
+}

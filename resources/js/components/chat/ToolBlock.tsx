@@ -39,9 +39,11 @@ import NanoLine from '@/components/chat/NanoLine';
 import OfferCard from '@/components/chat/OfferCard';
 import QuestionCard from '@/components/chat/QuestionCard';
 import Sources from '@/components/chat/Sources';
+import Files from '@/components/chat/Files';
 import EmailInput from '@/components/chat/EmailInput';
 import ToolInput from '@/components/chat/ToolInput';
 import ToolLine, { ToolStatus, ToolText } from '@/components/chat/ToolLine';
+import MadePicture from '@/components/chat/MadePicture';
 import Screenshot from '@/components/Screenshot';
 import Video from '@/components/Video';
 import { logoOf } from '@/lib/appLogos';
@@ -51,6 +53,7 @@ import { MAKING, savedPage } from '@/lib/pages';
 import { askedQuestion } from '@/lib/questions';
 import {
     describeTool,
+    givenFiles,
     lineCount,
     shortNote,
     wasStopped,
@@ -141,6 +144,7 @@ const ICONS: Record<string, LucideIcon> = {
     look_at_page: FileChartColumnIcon,
     list_pages: FileChartColumnIcon,
     save_picture: ImageIcon,
+    make_picture: ImageIcon,
     use_skill: BookOpenIcon,
     save_skill: BookOpenIcon,
     change_skill: BookOpenIcon,
@@ -187,6 +191,7 @@ export default function ToolBlock(props: Props) {
     const offer = offeredApp(props.use);
     const deed = nanoDeed(props.use);
     const question = askedQuestion(props.use);
+    const files = givenFiles(props.use, props.nanoId);
 
     if (deed) {
         return <NanoLine deed={deed} />;
@@ -194,6 +199,14 @@ export default function ToolBlock(props: Props) {
 
     if (question) {
         return <QuestionCard asked={question} />;
+    }
+
+    if (files) {
+        return (
+            <div data-from="tool" className="chat-tool">
+                <Files files={files} downloads />
+            </div>
+        );
     }
 
     if (offer) {
@@ -217,8 +230,10 @@ function Call({ nanoId, use, services, asked, held, working, startingComputer, o
         return <ToolLine icon={icon} title={note} onOpen={onOpen} />;
     }
 
-    const { command, input, email, output, screenshot, picture, video, sources } = view;
-    const hasDetails = [input, email, output, screenshot, picture, video, sources].some(Boolean);
+    const { command, input, email, output, screenshot, picture, made, video, sources } = view;
+    const hasDetails = [input, email, output, screenshot, picture, made, video, sources].some(
+        Boolean,
+    );
 
     return (
         <ToolLine
@@ -229,7 +244,7 @@ function Call({ nanoId, use, services, asked, held, working, startingComputer, o
             detail={isWaiting ? view.call : undefined}
             pinned={isWaiting}
             running={working && !use.output && !isWaiting}
-            open={Boolean(screenshot ?? video)}
+            open={Boolean(screenshot ?? video ?? made)}
             onOpen={onOpen}
             status={
                 isWaiting ? (
@@ -274,6 +289,7 @@ function Details({ nanoId, view, waiting }: DetailsProps) {
         output,
         outputLanguage,
         screenshot,
+        made,
         video,
         sources,
     } = view;
@@ -301,6 +317,7 @@ function Details({ nanoId, view, waiting }: DetailsProps) {
                     className="max-h-96 rounded-lg border bg-chat-nano"
                 />
             )}
+            {made && <MadePicture nanoId={nanoId} {...made} />}
             {video !== undefined && (
                 <Video
                     src={`/nanos/${nanoId}/recordings/${video}`}

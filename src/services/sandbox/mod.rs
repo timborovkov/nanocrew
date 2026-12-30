@@ -20,6 +20,7 @@ mod lines;
 mod paying;
 mod places;
 mod pointing;
+mod printing;
 mod railway;
 mod recording;
 mod registry;
@@ -1039,6 +1040,11 @@ impl Sandbox {
     /// Have every command of the fake print this.
     pub fn answer_commands(&self, printed: &str) {
         self.with_fake(|fake| fake.answer_commands(printed));
+    }
+
+    /// Have Codex make this picture on the fake whenever it's asked for one.
+    pub fn paint(&self, picture: &[u8]) {
+        self.with_fake(|fake| fake.paint(picture));
     }
 
     /// Whether a fake's commands take so long that they go on in the background.

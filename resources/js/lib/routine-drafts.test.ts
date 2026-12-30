@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 
+import { forgetDrafts } from '@/lib/drafts';
 import { dropRoutineDraft, keepRoutineDraft, readRoutineDraft } from '@/lib/routine-drafts';
 import { NEW_WHEN } from '@/lib/schedules';
 
@@ -27,4 +28,11 @@ test('nothing is kept once it says what it said before', () => {
     keepRoutineDraft(3, { ...draft, form: { ...before } });
 
     expect(readRoutineDraft(3)).toBeUndefined();
+});
+
+test('nothing is left for the next person after logging out', () => {
+    keepRoutineDraft(4, draft);
+    forgetDrafts();
+
+    expect(readRoutineDraft(4)).toBeUndefined();
 });

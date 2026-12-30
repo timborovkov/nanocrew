@@ -16,29 +16,23 @@ use serde::{Deserialize, Serialize};
 
 use super::chosen_model::{ChosenModel, RunFailure};
 use super::results::{OldResults, SHORT, shorter};
-use super::room::{self, Limits, TooLong};
+use super::room::{self, Limits, SumUpAt, TooLong};
 use crate::models::{Nano, Purpose, Run};
 
 /// When a conversation has too many messages, however short they are. What came from outside only counts
 /// for as many, so a nano must never see more, see `approvals::has_outside_content`.
 pub const MANY: usize = 200;
 
-/// How much of what a model can read is used before the older part is summed up, in hundredths. It has to go
-/// on until then if that fails once, so there's some more after it.
-const FULL: usize = 80;
-const FULLEST: usize = 95;
-
-/// How much there has to be before old results get shorter, and how much has to be won by it, in tokens.
-/// Everything after the first one that changes is no longer in the provider's cache.
-const MANY_RESULTS: usize = 100_000;
+/// How much has to be won by making old results shorter, in tokens. Everything after the first one that changes is
+/// no longer in the provider's cache.
 const WORTH_IT: usize = 20_000;
 
-/// How much of the latest stays as it was, in tokens and in messages.
+/// How much of the latest stays as it was, in tokens and in messages. It's more where there's a lot of room.
 const KEPT: usize = 25_000;
 const KEPT_MESSAGES: usize = 40;
 
 /// How much of what people wrote stays word for word, in tokens. The newest message always does.
-const KEPT_WORDS: usize = 10_000;
+const KEPT_WORDS: usize = 20_000;
 
 /// How long each result may be when the latest steps alone are too much, in characters.
 const SQUEEZED: [usize; 4] = [12_000, 4_000, 1_000, 300];
@@ -94,6 +88,8 @@ pub struct Summarizer {
 /// The model it works with now, and what's known about its size.
 struct Now {
     model: Arc<ChosenModel>,
+    /// What the run's person chose.
+    at: SumUpAt,
     limits: Limits,
     /// About how much the last request was.
     sent: usize,
@@ -119,10 +115,11 @@ struct Room {
 }
 
 impl Now {
-    async fn with(model: Arc<ChosenModel>) -> laravel::Result<Self> {
+    async fn with(model: Arc<ChosenModel>, at: SumUpAt) -> laravel::Result<Self> {
         Ok(Self {
             limits: model.limits().await?,
             model,
+            at,
             sent: 0,
             scale: 1.0,
             failed: 0,
@@ -141,16 +138,19 @@ impl Now {
 
     /// The room for messages next to everything else that goes along.
     fn room(&self, around: usize) -> Room {
-        let part = |hundredths| {
-            let readable = self.limits.readable() * hundredths / 100;
-
-            unscaled(readable, self.scale).saturating_sub(around).max(LEAST)
-        };
+        let messages = |all| unscaled(all, self.scale).saturating_sub(around).max(LEAST);
 
         Room {
-            full: part(FULL),
-            fullest: part(FULLEST),
+            full: messages(self.limits.full(self.at)),
+            fullest: messages(self.limits.fullest(self.at)),
         }
+    }
+}
+
+impl Room {
+    /// How much there may be before old results get shorter.
+    fn many(self) -> usize {
+        self.full * 2 / 3
     }
 }
 
@@ -187,9 +187,9 @@ impl Agent for Writer {
 }
 
 impl Summarizer {
-    pub async fn new(model: Arc<ChosenModel>, nano: Nano, run_id: u64) -> laravel::Result<Self> {
+    pub async fn new(model: Arc<ChosenModel>, at: SumUpAt, nano: Nano, run_id: u64) -> laravel::Result<Self> {
         Ok(Self {
-            now: Mutex::new(Now::with(model).await?),
+            now: Mutex::new(Now::with(model, at).await?),
             nano,
             run_id,
             old_results: OldResults::default(),
@@ -198,7 +198,8 @@ impl Summarizer {
 
     /// Go on with another model, which can read less or more.
     pub async fn go_on_with(&self, model: Arc<ChosenModel>) -> laravel::Result<()> {
-        let now = Now::with(model).await?;
+        let at = self.now().at;
+        let now = Now::with(model, at).await?;
         *self.now() = now;
 
         Ok(())
@@ -302,7 +303,7 @@ impl Summarizer {
         let mut size = room::of_messages(&messages);
         let start = cut(&messages, room);
 
-        if size > room.full.min(MANY_RESULTS)
+        if size > room.many()
             && let Some(start) = start
         {
             let mut shorter = messages.clone();
@@ -450,7 +451,7 @@ impl Summarizer {
 
 /// Where the part that stays begins. That's always at the start of a step, so no result loses its call.
 fn cut(messages: &[Message], room: Room) -> Option<usize> {
-    let mut room = KEPT.min(room.full / 4);
+    let mut room = KEPT.min(room.full / 4).max(room.full / 6);
     let mut start = None;
 
     for (index, message) in messages.iter().enumerate().skip(1).rev() {

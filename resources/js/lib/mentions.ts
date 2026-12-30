@@ -64,6 +64,14 @@ export function keepMentions(
     return picked ? [...left.filter(({ at }) => at !== picked.at), picked] : left;
 }
 
+/**
+ * Whether a change only makes some words into others. An empty box has other buttons, and `/` and `@` can
+ * bring up a list, so whatever has to do with those isn't.
+ */
+export function isPlainTyping(before: string, after: string): boolean {
+    return [before, after].every((text) => /^[^/@]/.test(text.trimStart()) && !text.includes('@'));
+}
+
 /** The mention being typed at the cursor, if there is one. */
 export function typedMention(text: string, cursor: number): Typed | undefined {
     const before = text.slice(0, cursor);

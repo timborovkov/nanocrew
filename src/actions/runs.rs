@@ -17,22 +17,19 @@ use crate::actions::begun;
 use crate::actions::delegation::Aftermath;
 use crate::actions::deliveries::{self, Delivery, meta};
 use crate::actions::edited_calls::{self, Edit};
-use crate::actions::heard;
 use crate::actions::history;
-use crate::actions::mail::others;
-use crate::actions::nanos::PARTICIPANT;
+use crate::actions::kit::{Computer, Kit};
 use crate::actions::notices;
 use crate::actions::replies::Written;
 use crate::actions::routine_runs;
 use crate::actions::spaces;
-use crate::actions::steering::{self, Steering};
+use crate::actions::steering;
 use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::tries::{Next, Tries, With};
 use crate::actions::waiting::{self, Step};
 use crate::actions::{
-    awaited_commands, call_settings, coding_sessions, computers, connections, delegation, goals, groups, keychain,
-    meeting_settings, message_queue, own_commands, own_computers, payment_cards, people, pull_requests, questions,
-    quiet_chats, subagents, tailnets, unread_tools, uploads, web_search, work_history,
+    awaited_commands, chat_reads, coding_sessions, computers, connections, delegation, goals, groups, message_queue,
+    own_commands, pull_requests, questions, quiet_chats, subagents, unread_tools, uploads,
 };
 use crate::ai::memory::Shown;
 use crate::ai::nano_agent::ANSWER_TIME;
@@ -40,12 +37,12 @@ use crate::ai::repeats::Repeats;
 use crate::ai::room::TooLong;
 use crate::ai::summary::Summarizer;
 use crate::ai::thinking::Thinking;
-use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure, Team};
+use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure};
 use crate::models::{ChatId, Group, Nano, Pause, Person, Purpose, Reply, Reviewed, Run, RunStatus, Trigger, User};
-use crate::services::approvals::Declared;
+use crate::services::approvals::{Declared, Versions};
 use crate::services::feed::Feed;
 use crate::services::runner::{Progress, Runner};
-use crate::services::sandbox::{Browser, Halt, Sandbox};
+use crate::services::sandbox::{Halt, Sandbox};
 
 const DRAFT_INTERVAL: Duration = Duration::from_millis(60);
 
@@ -95,8 +92,8 @@ pub struct SoFar {
     steps: usize,
     /// How many of them the model got to the end of.
     pub(super) finished: usize,
-    /// Whether the last answer broke off, and what there is of it was saved.
-    broke_off: bool,
+    /// What the last answer said before it broke off, which was saved.
+    cut_off: Option<String>,
     calls: usize,
     refused: usize,
     began: Instant,
@@ -104,6 +101,21 @@ pub struct SoFar {
 }
 
 impl SoFar {
+    fn new(kit: &Kit) -> Self {
+        Self {
+            thinking: kit.thinking.clone(),
+            repeats: kit.repeats.clone(),
+            asked: None,
+            steps: 0,
+            finished: 0,
+            cut_off: None,
+            calls: 0,
+            refused: 0,
+            began: Instant::now(),
+            has_held_up: false,
+        }
+    }
+
     /// A run that works for days is cut off by every update of the server, and each time it goes on.
     async fn held_up(&mut self, run: &Run) -> laravel::Result<()> {
         if self.has_held_up || self.began.elapsed() < HOLDS_UP {
@@ -116,7 +128,13 @@ impl SoFar {
         Ok(())
     }
 
-    fn reached_limit(&self, said: String, problem: Option<&'static str>) -> Outcome {
+    /// What comes of a run that went round in circles.
+    fn reached_limit(&self, last: LastTurn) -> Outcome {
+        let (said, problem) = match last {
+            LastTurn::Answered(said) => (said, None),
+            LastTurn::CutOff(said) => (said, Some(CUT_OFF_AT_LIMIT)),
+            LastTurn::Silent => (String::new(), Some(NO_ANSWER_AT_LIMIT)),
+        };
         let is_blocked = self.refused * 2 > self.calls;
         let note = if is_blocked {
             Some(BLOCKED_TO_THE_LIMIT)
@@ -132,6 +150,24 @@ impl SoFar {
                 is_blocked,
                 may_pass: None,
             },
+        }
+    }
+}
+
+/// How the last turn of a run went.
+enum LastTurn {
+    Answered(String),
+    CutOff(String),
+    Silent,
+}
+
+impl LastTurn {
+    /// One without an end, which may have said something before.
+    fn unfinished(said: String) -> Self {
+        if said.trim().is_empty() {
+            Self::Silent
+        } else {
+            Self::CutOff(said)
         }
     }
 }
@@ -307,6 +343,10 @@ pub struct Work<'a> {
     pub spoken: bool,
     /// What came before it in a talk with a voice model.
     pub talk: Option<&'a str>,
+    /// Whether it was written in a group of a chat app, where others read the answer.
+    pub among_others: bool,
+    /// What someone else had written there that it answers.
+    pub quoted: Option<&'a str>,
     /// When they wrote it, if it waited before it was sent.
     pub written_at: Option<Timestamp>,
 }
@@ -323,6 +363,8 @@ impl<'a> Work<'a> {
             keeps_at: false,
             spoken: false,
             talk: None,
+            among_others: false,
+            quoted: None,
             written_at: None,
         }
     }
@@ -345,10 +387,14 @@ pub async fn save(nano: &Nano, work: &Work<'_>, kept: &[uploads::Kept]) -> larav
     let mut run = add(nano, work.person, work.trigger, work.prompt, Place::default()).await?;
 
     update!(run {
-        outside: work.seen.outside || work.forwarded,
+        // Others would read the answer to whatever private work it joined...
+        steers: run.steers && !work.among_others,
+        outside: work.seen.outside || work.forwarded || work.quoted.is_some(),
         forwarded: work.forwarded,
         spoken: work.spoken,
         talk: work.talk.map(ToOwned::to_owned),
+        among_others: work.among_others,
+        quoted: work.quoted.map(ToOwned::to_owned),
         replies: work.replies.to_vec(),
     })
     .await?;
@@ -404,9 +450,20 @@ pub async fn add(
         place.chain
     };
 
+    // Whatever it goes on with in its own chat is answered in the group it began in...
+    let is_own = place.group_id.is_none() && place.subagent_id.is_none() && place.exchange_id.is_none();
+    let among_others = is_own
+        && Run::query()
+            .filter(Run::nano_id.eq(nano.id))
+            .filter(Run::chain.eq(chain.as_str()))
+            .filter(Run::among_others.eq(true))
+            .exists()
+            .await?;
+
     create!(Run {
         nano: nano,
         user_id: person.id(),
+        among_others: among_others,
         trigger: trigger,
         status: RunStatus::Queued,
         prompt: prompt,
@@ -572,12 +629,11 @@ pub async fn record_edited(
 
 /// A nano's runs that haven't ended yet, oldest first.
 pub async fn unfinished(nano_ids: Vec<u64>) -> laravel::Result<Vec<Run>> {
-    Run::query()
-        .filter(Run::nano_id.is_in(nano_ids))
-        .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running, RunStatus::Waiting]))
-        .order_by(Run::id.asc())
-        .get()
-        .await
+    let mut runs = Run::unfinished().filter(Run::nano_id.is_in(nano_ids)).get().await?;
+    // In SQL, this would have SQLite go through all of a nano's runs, because one index has them in that order...
+    runs.sort_unstable_by_key(|run| run.id);
+
+    Ok(runs)
 }
 
 /// The nano's latest run in one conversation, leaving out messages that joined an earlier one, and when it only
@@ -640,10 +696,9 @@ pub async fn record_stop(nano: &Nano, person: Person, spared: Option<&str>) -> l
 
         // It may have asked another nano, and be waiting for the answer...
         let asked = delegation::open_for(nano, None, person).await?;
-        let own = Run::query()
+        let own = Run::unfinished()
             .filter(Run::nano_id.eq(nano.id))
             .filter(Run::group_id.is_null())
-            .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running, RunStatus::Waiting]))
             .get()
             .await?;
         // An answer or a report carries on with what the owner asked for...
@@ -852,10 +907,13 @@ async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> 
             .or(limited.as_deref())
             .filter(|_| status != RunStatus::Stopped);
 
+        let has_news = chat_reads::has_news(run, nano, status, &ending.said).await?;
+
         Run::query()
             .filter(Run::id.eq(run.id))
             .update()
             .status(status)
+            .news_at(has_news.then(|| Timestamp::from(laravel::now())))
             .error(error.map(ToOwned::to_owned))
             .reached_limit(run.reached_limit)
             .await?;
@@ -1070,14 +1128,10 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         .await?
         .ok_or_else(|| laravel::abort_with(410, "the nano isn't in this chat any more"))?;
 
-    let is_subagents = run.subagent_id.is_some();
-
-    if is_subagents {
+    if run.subagent_id.is_some() {
         subagents::begins(run).await?;
-    }
-
-    // Something else may have read them first, and then there's nothing to say...
-    if !is_subagents && !on_heap(|| subagents::take(run)).await? {
+    } else if !on_heap(|| subagents::take(run)).await? {
+        // Something else may have read them first, and then there's nothing to say...
         return Ok(Outcome::Finished(String::new()));
     }
 
@@ -1085,44 +1139,20 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     // answer, the run goes on with the one its person picked for that...
     let mut tries = Tries::default();
     let model = tries.first_model(&nano, run).await?;
-    let browser = laravel::resolve::<Sandbox>().await?.browser().await;
-    // Not taken out of `run`, or `update!` would see no change and leave it there...
-    let (approved, reviewed) = (run.approved, run.review.clone());
-    let (shown, thinking, gate) = (Shown::default(), Thinking::default(), Gate::of(run));
-    let has_desktop = computers::has_desktop(&nano).await?;
-    let has_screen = has_desktop || browser == Browser::Ready && !is_subagents;
-    let sandbox = laravel::resolve::<Sandbox>().await?;
-    let on_tailnet = tailnets::is_connected(&nano, &sandbox).await?;
-    let repeats = Repeats::default();
-    let summarizer = Arc::new(Summarizer::new(Arc::clone(&model), nano.clone(), run.id).await?);
-    let gate = if is_subagents { gate.apart() } else { gate };
+    let computer = Computer::of(&nano).await?;
+    let sum_up_at = User::find_or_fail(run.user_id).await?.summarize_at.into();
+    let summarizer = Arc::new(Summarizer::new(Arc::clone(&model), sum_up_at, nano.clone(), run.id).await?);
+    let gate = Gate::of(run);
+    let gate = if run.subagent_id.is_some() { gate.apart() } else { gate };
 
-    // An answer counts once. If this stops partway, asking again beats running something twice...
-    let moved = db::transaction(async |_tx| {
-        let moved = waiting::make_way(&nano, run).await?;
-
-        update!(run {
-            approved: None,
-            review: None::<Json<Vec<Reviewed>>>,
-            waits_in: None::<u64>,
-        })
-        .await?;
-
-        Ok(moved)
-    })
-    .await?;
-
-    let mut transcript = Transcript::load(&nano).await?;
-    let pending = transcript.pending_approvals();
+    let answer = Answered::take(run, &nano).await?;
+    let transcript = Transcript::load(&nano).await?;
     // What the nano is told about its tools goes by it...
     gate.refresh(&nano).await?;
-
-    let asked_about = reviewed.iter().flat_map(|items| items.iter());
-    let asked_about = asked_about.filter_map(|item| Some((item.tool.clone(), item.version.clone()?)));
     let connections = if run.trigger.looks_back() {
         Connections::default()
     } else {
-        Connections::of(&nano, &gate, &asked_about.collect()).await?
+        Connections::of(&nano, &gate, &answer.asked_about()).await?
     };
 
     // Nothing for a subagent, whose work isn't about a message there...
@@ -1136,297 +1166,291 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
 
     on_heap(|| history::note_outside(&nano, run)).await?;
 
-    let working_for = working_for(&nano, run, &transcript).await?;
-
-    let earlier = history::Slot::default();
-    let mut with = With::new(model, has_screen).await?;
+    let mut with = With::new(model, computer.has_screen(run)).await?;
     subagents::works_with(run, with.model.name()).await?;
-    let team = Team::of(&nano, run).await?;
-    let in_routine = routine_runs::is_behind(run).await?;
-    let logins = on_heap(|| keychain::usable(&nano, (&*run).into())).await?;
-    let has_cards = !on_heap(|| payment_cards::usable(&nano, (&*run).into()))
+    let kit = on_heap(|| Kit::for_run(run, &transcript, nano, gate, summarizer, computer, connections))
         .await?
-        .is_empty();
-    let coding = on_heap(|| coding_sessions::for_run(&nano, run)).await?;
-    let theirs = on_heap(|| own_computers::for_run(&nano, run)).await?;
-    let can_search = web_search::is_on_for((&*run).into()).await?;
-    let loads_libraries = super::libraries::may_load().await?;
-    let joins_meetings = meeting_settings::for_person((&*run).into()).await?.is_some();
-    let calls_people = call_settings::for_person((&*run).into()).await?.is_some();
-    let history = match run.trigger {
-        // It only looks at what it can learn...
-        Trigger::Learning => None,
-        _ => work_history::for_run(&nano, run).await?,
-    };
-    let has_heard = heard::is_any(&nano, (&*run).into()).await?;
-    let mail = match others::for_run(run).await? {
-        Some(inbox) => Some((inbox.clone(), others::address(&inbox, &nano).await?)),
-        None => None,
-    };
-    let run_subagent = run.subagent_id;
-    let kind = subagents::kind_of(run).await?;
-    // Whoever asked for work for another nano waits for an answer from that one, and nobody asked for a look back...
-    let may_ask = run.exchange_id.is_none() && !run.trigger.looks_back();
-    let agent = |with: &With| {
-        NanoAgent::new(nano.clone(), gate.clone(), browser)
-            .connected_to(connections.clone())
-            .cached_by(with.model.caching())
-            .taking_in(steering(run, progress))
-            .seeing(with.pictures.clone())
-            .continuing(shown.clone(), thinking.clone(), repeats.clone())
-            .that_sees(with.can_see)
-            .with_desktop(has_desktop)
-            .on_tailnet(on_tailnet)
-            .summed_up_by(Arc::clone(&summarizer))
-            .working_on(in_routine, earlier.clone())
-            .working_with(team.clone())
-            .working_for(working_for.clone())
-            .as_subagent(run_subagent)
-            .made_for(kind)
-            .keeping_at(goal.clone())
-            .asking(may_ask)
-            .looking_back(run.trigger == Trigger::Learning)
-            .reporting(history.is_some(), run.trigger == Trigger::WorkReport)
-            .with_logins(!logins.is_empty())
-            .with_cards(has_cards)
-            .coding_in(coding.clone())
-            .on_computers(theirs.clone())
-            .searching(can_search)
-            .loading_libraries(loads_libraries)
-            .joining_meetings(joins_meetings)
-            .having_heard(has_heard)
-            .calling_people(calls_people)
-            .getting_mail(mail.clone())
-    };
-    let tools = agent(&with).tools();
-    let begin = |with: &With| {
-        agent(with)
-            .for_user((PARTICIPANT, nano.id))
-            .resume(nano.conversation_id.clone())
-    };
+        .keeping_at(goal);
+    let mut prompt = on_heap(|| first_prompt(run, &kit, &with, answer, transcript, progress)).await?;
+    let mut so_far = SoFar::new(&kit);
 
-    let mut prompt = if let (Some(approved), false) = (approved, pending.is_empty()) {
-        for entry in reviewed
-            .iter()
-            .flat_map(|items| items.iter())
-            .filter_map(|item| item.entry.as_ref())
-        {
-            shown.restore(entry.id, entry.text.clone());
-        }
+    loop {
+        // Only now, because answering old calls and adding held messages both change what's there...
+        prompt = kit.with_history(prompt, run).await?;
+        prompt = with.model.apply(
+            begun::save_before_tools(prompt, run, &kit.nano),
+            &kit.nano,
+            Purpose::Work,
+        );
 
-        for skill in reviewed
-            .iter()
-            .flat_map(|items| items.iter())
-            .filter_map(|item| item.skill.clone())
-        {
-            shown.add_skill(skill);
+        prompt = match follow(prompt, run, &kit, &with.model, progress, &mut so_far).await {
+            Ok(Outcome::NeedsApproval) => {
+                let Some(decisions) = settle(run, &kit).await? else {
+                    return Ok(Outcome::NeedsApproval);
+                };
+
+                kit.begin(&with, run, progress)
+                    .approvals(decisions)
+                    .meta(meta(run, run.trigger))
+            }
+            Ok(outcome) => return Ok(outcome),
+            // Whatever went wrong on the last turn, the work before it is there to go on from...
+            Err(error) if kit.repeats.is_over() => {
+                laravel::report(with.model.explain(error));
+
+                let said = so_far.cut_off.take().unwrap_or_default();
+
+                return Ok(so_far.reached_limit(LastTurn::unfinished(said)));
+            }
+            Err(error) => {
+                on_heap(|| go_on_after(error, run, &kit, &mut with, &mut tries, &mut so_far, progress)).await?
+            }
+        };
+    }
+}
+
+/// What came of what a run asked before it waited.
+struct Answered {
+    approved: Option<bool>,
+    reviewed: Option<Vec<Reviewed>>,
+    moved: waiting::Moved,
+}
+
+impl Answered {
+    /// An answer counts once. If this stops partway, asking again beats running something twice.
+    async fn take(run: &mut Run, nano: &Nano) -> laravel::Result<Self> {
+        // Not taken out of `run`, or `update!` would see no change and leave it there...
+        let approved = run.approved;
+        let reviewed = run.review.clone().map(|reviewed| reviewed.0);
+        let moved = db::transaction(async |_tx| {
+            let moved = waiting::make_way(nano, run).await?;
+
+            update!(run {
+                approved: None,
+                review: None::<Json<Vec<Reviewed>>>,
+                waits_in: None::<u64>,
+            })
+            .await?;
+
+            Ok(moved)
+        })
+        .await?;
+
+        Ok(Self {
+            approved,
+            reviewed,
+            moved,
+        })
+    }
+
+    fn items(&self) -> impl Iterator<Item = &Reviewed> {
+        self.reviewed.iter().flatten()
+    }
+
+    /// The connected tools it's about, as they were then.
+    fn asked_about(&self) -> Versions {
+        self.items()
+            .filter_map(|item| Some((item.tool.clone(), item.version.clone()?)))
+            .collect()
+    }
+
+    /// Show the nano again what it was shown before it waited.
+    fn restore(&self, shown: &Shown) {
+        for item in self.items() {
+            if let Some(entry) = &item.entry {
+                shown.restore(entry.id, entry.text.clone());
+            }
+
+            if let Some(skill) = &item.skill {
+                shown.add_skill(skill.clone());
+            }
         }
+    }
+}
+
+/// What a run begins with: the answer to what it asked, the message it's for, or a note that it was interrupted.
+async fn first_prompt(
+    run: &Run,
+    kit: &Kit,
+    with: &With,
+    answer: Answered,
+    mut transcript: Transcript,
+    progress: &Progress,
+) -> laravel::Result<PendingPrompt<NanoAgent>> {
+    let nano = &kit.nano;
+    let begin = || kit.begin(with, run, progress);
+    let pending = transcript.pending_approvals();
+
+    if let (Some(approved), false) = (answer.approved, pending.is_empty()) {
+        answer.restore(&kit.shown);
 
         let decisions = if run.expired {
             Decisions::reject_all(NOBODY_ANSWERED)
         } else {
+            let tools = kit.agent(with, run, progress).tools();
             let offers = |tool: &str| tools.find(tool).is_some();
-            let reviewed = reviewed.as_ref().map(|items| items.0.as_slice());
 
-            on_heap(|| approvals::resolve(&nano, approved, reviewed, &pending, &gate, moved, offers)).await?
+            approvals::resolve(
+                nano,
+                approved,
+                answer.reviewed.as_deref(),
+                &pending,
+                &kit.gate,
+                answer.moved,
+                offers,
+            )
+            .await?
         };
 
-        begin(&with).approvals(decisions).meta(meta(run, run.trigger))
-    } else {
-        transcript.settle_interrupted_calls(&nano).await?;
-
-        if run.prompt_saved || deliveries::recognise(&nano, run).await? {
-            begin(&with).prompt(INTERRUPTED).meta(meta(run, Trigger::Recovery))
-        } else {
-            on_heap(|| deliver(begin(&with), run, &nano, progress, true)).await?
-        }
-    };
-
-    let mut so_far = SoFar {
-        thinking: thinking.clone(),
-        repeats: repeats.clone(),
-        asked: None,
-        steps: 0,
-        finished: 0,
-        broke_off: false,
-        calls: 0,
-        refused: 0,
-        began: Instant::now(),
-        has_held_up: false,
-    };
-
-    loop {
-        // Only now, because answering old calls and adding held messages both change it...
-        let latest = match history::before(&nano, run).await? {
-            Some(before) => {
-                let own = before.own;
-                earlier.fill(before);
-                own
-            }
-            None => history::latest(&nano, run).await?,
-        };
-
-        prompt = prompt.max_conversation_messages(latest);
-
-        match follow(
-            with.model
-                .apply(begun::save_before_tools(prompt, run, &nano), &nano, Purpose::Work),
-            run,
-            &nano,
-            &with.model,
-            &gate,
-            progress,
-            &mut so_far,
-        )
-        .await
-        {
-            // Whatever went wrong on the last turn, the work before it is there to go on from...
-            Err(error) if repeats.is_over() => {
-                laravel::report(with.model.explain(error));
-
-                return Ok(so_far.reached_limit(String::new(), Some(NO_ANSWER_AT_LIMIT)));
-            }
-            // It goes on from what's saved, with less of it...
-            Err(error) if tries.may_shorten(&error, &so_far) => {
-                laravel::report(RunFailure::too_long());
-                summarizer.was_too_long(tries.too_long).await?;
-                prompt = again(agent(&with), run, &nano, &mut so_far).await?;
-                continue;
-            }
-            // They were only ever in the request, so the run goes on from what it has...
-            Err(error) if RunFailure::may_be_its_contents(&error) && with.pictures.give_up() => {
-                if RunFailure::may_be_an_image(&error) {
-                    with.model.cannot_see().await?;
-                }
-
-                laravel::report(RunFailure::cannot_see());
-                Transcript::load(&nano).await?.settle_interrupted_calls(&nano).await?;
-                prompt = begin(&with).prompt(NO_PICTURES).meta(meta(run, Trigger::Recovery));
-                continue;
-            }
-            // Read from the provider's own error, before that's turned into words for the owner...
-            Err(error) if RunFailure::may_be_an_image(&error) && computers::has_shown(nano.id, run.id).await? => {
-                with.model.cannot_see().await?;
-
-                return Err(RunFailure::cannot_see().into());
-            }
-            Err(error)
-                if RunFailure::may_be_an_image(&error) && deliveries::forget_unanswered_images(&nano).await? =>
-            {
-                // A person can send something else. Between nanos, the file on its computer has to do...
-                if run.trigger == Trigger::Message || so_far.steps > 0 {
-                    return Err(RunFailure::refused_image().into());
-                }
-
-                laravel::report(RunFailure::refused_image());
-                on_heap(|| deliveries::take_back(&nano, run)).await?;
-                prompt = on_heap(|| deliver(begin(&with), run, &nano, progress, false)).await?;
-                continue;
-            }
-            Err(error)
-                if !summarizer.is_stuck() && so_far.asked.is_some_and(|asked| asked.elapsed() >= ANSWER_TIME) =>
-            {
-                laravel::report(with.model.explain(error));
-
-                return Err(RunFailure::out_of_time().into());
-            }
-            Err(error) => {
-                let wait = RunFailure::asked_to_wait(&error);
-                let error = match TooLong::read(&error) {
-                    Some(_) => RunFailure::too_long().into(),
-                    None => with.model.explain(error),
-                };
-
-                // Nobody waits for a run that's stopped meanwhile, because all of this ends then...
-                let next = tries.after(&error, wait, &so_far);
-                let backup = match next {
-                    Next::Backup => tries.backup(&with.model, &nano, run).await?,
-                    Next::Again(_) | Next::GiveUp => None,
-                };
-
-                if let Next::Again(pause) = next {
-                    laravel::report(error);
-                    tokio::time::sleep(pause).await;
-                } else if let Some(backup) = backup {
-                    laravel::report(error);
-                    summarizer.go_on_with(Arc::clone(&backup)).await?;
-                    with = With::new(backup, has_screen).await?;
-                    subagents::works_with(run, with.model.name()).await?;
-                } else if summarizer.go_without() {
-                    // Its work goes on with less to read...
-                    laravel::report(error);
-                    tries.start_over();
-                } else {
-                    return Err(error);
-                }
-
-                prompt = again(agent(&with), run, &nano, &mut so_far).await?;
-                continue;
-            }
-            Ok(Outcome::NeedsApproval) => {}
-            Ok(outcome) => return Ok(outcome),
-        }
-
-        let decisions = match on_heap(|| approvals::settle(run, &nano, &gate, &shown)).await? {
-            Settled::Resume(decisions) => decisions,
-            // Nobody was there half an hour ago, so it doesn't hold up the queue again...
-            Settled::Waiting(_) if run.expired => Decisions::reject_all(NOBODY_ANSWERED),
-            Settled::Waiting(reviewed) => {
-                let step = Transcript::load(&nano).await?.latest_reply();
-
-                Run::query()
-                    .filter(Run::id.eq(run.id))
-                    .update()
-                    .review(Some(Json(reviewed)))
-                    .waits_in(step)
-                    .browser_taken(false)
-                    .waiting_since(Some(laravel::now()))
-                    .await?;
-
-                return Ok(Outcome::NeedsApproval);
-            }
-        };
-
-        prompt = begin(&with).approvals(decisions).meta(meta(run, run.trigger));
+        return Ok(begin().approvals(decisions).meta(meta(run, run.trigger)));
     }
+
+    transcript.settle_interrupted_calls(nano).await?;
+
+    if run.prompt_saved || deliveries::recognise(nano, run).await? {
+        Ok(begin().prompt(INTERRUPTED).meta(meta(run, Trigger::Recovery)))
+    } else {
+        deliver(begin(), run, nano, progress, true).await
+    }
+}
+
+/// Answer what a run asks, as far as its rules do. Returns None if a person has to, and saves what they're asked.
+async fn settle(run: &Run, kit: &Kit) -> laravel::Result<Option<Decisions>> {
+    let reviewed = match on_heap(|| approvals::settle(run, &kit.nano, &kit.gate, &kit.shown)).await? {
+        Settled::Resume(decisions) => return Ok(Some(decisions)),
+        // Nobody was there half an hour ago, so it doesn't hold up the queue again...
+        Settled::Waiting(_) if run.expired => return Ok(Some(Decisions::reject_all(NOBODY_ANSWERED))),
+        Settled::Waiting(reviewed) => reviewed,
+    };
+    let step = Transcript::load(&kit.nano).await?.latest_reply();
+
+    Run::query()
+        .filter(Run::id.eq(run.id))
+        .update()
+        .review(Some(Json(reviewed)))
+        .waits_in(step)
+        .browser_taken(false)
+        .waiting_since(Some(laravel::now()))
+        .await?;
+
+    Ok(None)
+}
+
+/// What a run goes on with after its model didn't answer. Fails if it can't.
+async fn go_on_after(
+    error: laravel::Error,
+    run: &Run,
+    kit: &Kit,
+    with: &mut With,
+    tries: &mut Tries,
+    so_far: &mut SoFar,
+    progress: &Progress,
+) -> laravel::Result<PendingPrompt<NanoAgent>> {
+    let (nano, summarizer) = (&kit.nano, &kit.summarizer);
+
+    // It goes on from what's saved, with less of it...
+    if tries.may_shorten(&error, so_far) {
+        laravel::report(RunFailure::too_long());
+        summarizer.was_too_long(tries.too_long).await?;
+
+        return again(kit, with, run, progress, so_far).await;
+    }
+
+    // They were only ever in the request, so the run goes on from what it has...
+    if RunFailure::may_be_its_contents(&error) && with.pictures.give_up() {
+        if RunFailure::may_be_an_image(&error) {
+            with.model.cannot_see().await?;
+        }
+
+        laravel::report(RunFailure::cannot_see());
+        Transcript::load(nano).await?.settle_interrupted_calls(nano).await?;
+
+        return Ok(kit
+            .begin(with, run, progress)
+            .prompt(NO_PICTURES)
+            .meta(meta(run, Trigger::Recovery)));
+    }
+
+    // Read from the provider's own error, before that's turned into words for the owner...
+    if RunFailure::may_be_an_image(&error) {
+        if computers::has_shown(nano.id, run.id).await? {
+            with.model.cannot_see().await?;
+
+            return Err(RunFailure::cannot_see().into());
+        }
+
+        if deliveries::forget_unanswered_images(nano).await? {
+            // A person can send something else. Between nanos, the file on its computer has to do...
+            if run.trigger == Trigger::Message || so_far.steps > 0 {
+                return Err(RunFailure::refused_image().into());
+            }
+
+            laravel::report(RunFailure::refused_image());
+            deliveries::take_back(nano, run).await?;
+
+            return deliver(kit.begin(with, run, progress), run, nano, progress, false).await;
+        }
+    }
+
+    if !summarizer.is_stuck() && so_far.asked.is_some_and(|asked| asked.elapsed() >= ANSWER_TIME) {
+        laravel::report(with.model.explain(error));
+
+        return Err(RunFailure::out_of_time().into());
+    }
+
+    let wait = RunFailure::asked_to_wait(&error);
+    let error = match TooLong::read(&error) {
+        Some(_) => RunFailure::too_long().into(),
+        None => with.model.explain(error),
+    };
+
+    // Nobody waits for a run that's stopped meanwhile, because all of this ends then...
+    let next = tries.after(&error, wait, so_far);
+    let backup = match next {
+        Next::Backup => tries.backup(&with.model, nano, run).await?,
+        Next::Again(_) | Next::GiveUp => None,
+    };
+
+    if let Next::Again(pause) = next {
+        laravel::report(error);
+        tokio::time::sleep(pause).await;
+    } else if let Some(backup) = backup {
+        laravel::report(error);
+        summarizer.go_on_with(Arc::clone(&backup)).await?;
+        *with = With::new(backup, kit.computer.has_screen(run)).await?;
+        subagents::works_with(run, with.model.name()).await?;
+    } else if summarizer.go_without() {
+        // Its work goes on with less to read...
+        laravel::report(error);
+        tries.start_over();
+    } else {
+        return Err(error);
+    }
+
+    again(kit, with, run, progress, so_far).await
 }
 
 /// Have a nano go on from what's saved, after its model didn't answer. Nobody says anything, unless its last
 /// answer broke off.
 async fn again(
-    agent: NanoAgent,
+    kit: &Kit,
+    with: &With,
     run: &Run,
-    nano: &Nano,
+    progress: &Progress,
     so_far: &mut SoFar,
 ) -> laravel::Result<PendingPrompt<NanoAgent>> {
-    Transcript::load(nano).await?.settle_interrupted_calls(nano).await?;
+    Transcript::load(&kit.nano)
+        .await?
+        .settle_interrupted_calls(&kit.nano)
+        .await?;
 
-    let agent = agent
-        .with_messages(Vec::new())
-        .conversation(Some(nano.conversation_id.clone()), (PARTICIPANT, nano.id));
+    let agent = kit.resume(with, run, progress);
 
-    Ok(if std::mem::take(&mut so_far.broke_off) {
+    Ok(if so_far.cut_off.take().is_some() {
         agent.prompt(BROKE_OFF).meta(meta(run, Trigger::Recovery))
     } else {
         agent.meta(meta(run, run.trigger))
     })
-}
-
-/// The name of a run's person, if a nano has to tell them apart from others.
-async fn working_for(nano: &Nano, run: &Run, transcript: &Transcript) -> laravel::Result<Option<String>> {
-    let person = Person::from(run);
-    let is_shared = spaces::is_shared(nano.space_id).await? || people::others_wrote(nano, person, transcript).await?;
-
-    Ok(if is_shared {
-        Some(User::find_or_fail(person.id()).await?.name)
-    } else {
-        None
-    })
-}
-
-/// Lets the owner's messages join the run between its steps.
-fn steering(run: &Run, progress: &Progress) -> Option<Steering> {
-    steering::takes_in(run).then(|| Steering::new(run, progress.announcer()))
 }
 
 /// Give the model the message a run is for, with its files. Not every model can look at images.
@@ -1437,8 +1461,8 @@ async fn deliver(
     progress: &Progress,
     with_images: bool,
 ) -> laravel::Result<PendingPrompt<NanoAgent>> {
-    // The owner is back, so the nano can read what it missed...
-    if is_message(run) {
+    // The owner is back, so the nano can read what it missed. In a group it could answer that in front of others...
+    if is_message(run) && !run.among_others {
         for held in held_for(nano, run).await? {
             deliveries::catch_up(nano, &held).await?;
         }
@@ -1476,12 +1500,12 @@ async fn deliver(
 async fn follow(
     prompt: PendingPrompt<NanoAgent>,
     run: &Run,
-    nano: &Nano,
+    kit: &Kit,
     model: &ChosenModel,
-    gate: &Gate,
     progress: &Progress,
     so_far: &mut SoFar,
 ) -> laravel::Result<Outcome> {
+    let nano = &kit.nano;
     let mut events: Stream<String> = prompt.stream();
     let mut draft = Draft::of(run.id);
     let mut last_sent = Instant::now();
@@ -1506,13 +1530,7 @@ async fn follow(
             // The framework drops what did arrive...
             Err(error) if RunFailure::is_broken_off(&error) && !draft.text.trim().is_empty() => {
                 deliveries::save_cut_short(nano, run, &draft.text).await?;
-                so_far.broke_off = true;
-
-                if so_far.repeats.is_over() {
-                    laravel::report(model.explain(error));
-
-                    return Ok(so_far.reached_limit(draft.text, Some(CUT_OFF_AT_LIMIT)));
-                }
+                so_far.cut_off = Some(draft.text);
 
                 return Err(error);
             }
@@ -1543,7 +1561,7 @@ async fn follow(
 
                 // The nano keeps seeing what a routine's run came to, long after its calls are gone...
                 if run.trigger == Trigger::Routine && Declared::showed_outside(&result) {
-                    gate.saw_outside().await?;
+                    kit.gate.saw_outside().await?;
                 }
 
                 // It ran, whatever happens to its card...
@@ -1560,13 +1578,7 @@ async fn follow(
 
                 if let Err(failure) = model.check_finished(&step) {
                     deliveries::mark_cut_short(nano).await?;
-                    so_far.broke_off = true;
-
-                    if so_far.repeats.is_over() && !step.text.trim().is_empty() {
-                        laravel::report(failure);
-
-                        return Ok(so_far.reached_limit(step.text, Some(CUT_OFF_AT_LIMIT)));
-                    }
+                    so_far.cut_off = Some(step.text);
 
                     return Err(failure.into());
                 }
@@ -1585,7 +1597,7 @@ async fn follow(
 
                 // Its nano has to know that there's more to it. A person sees that for themselves...
                 if run.subagent_id.is_some() && response.finish_reason == FinishReason::Length {
-                    return Ok(so_far.reached_limit(response.text, Some(CUT_OFF_AT_LIMIT)));
+                    return Ok(so_far.reached_limit(LastTurn::CutOff(response.text)));
                 }
 
                 // After some work, that can be all there is to it, such as when it gave files. It may have done that
@@ -1601,13 +1613,10 @@ async fn follow(
                 }
 
                 // It can still call a tool on its last turn. That never runs, and isn't an answer...
-                let problem = match (response.text.trim(), response.stopped_by) {
-                    ("", _) => Some(NO_ANSWER_AT_LIMIT),
-                    (_, StoppedBy::Model) => None,
-                    _ => Some(CUT_OFF_AT_LIMIT),
-                };
-
-                return Ok(so_far.reached_limit(response.text, problem));
+                return Ok(so_far.reached_limit(match response.stopped_by {
+                    StoppedBy::Model if !response.text.trim().is_empty() => LastTurn::Answered(response.text),
+                    _ => LastTurn::unfinished(response.text),
+                }));
             }
             _ => {}
         }

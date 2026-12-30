@@ -53,6 +53,11 @@ pub struct WorkConfig {
     /// How many seconds a run waits before it asks a model again that didn't answer. Each time it waits longer.
     #[env("MODEL_RETRY_PAUSE", default = 2)]
     pub retry_pause: u64,
+
+    /// Whether a nano looks up those of its own tools that most chats never need, instead of getting all of them
+    /// with each step. See `ai::tool_catalog`.
+    #[env("TOOLS_ON_DEMAND", default = true)]
+    pub tools_on_demand: bool,
 }
 
 #[derive(Debug, Clone, Section)]

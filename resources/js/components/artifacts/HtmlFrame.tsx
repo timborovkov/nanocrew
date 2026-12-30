@@ -60,9 +60,18 @@ function Running({ id, source, title }: Props) {
             }
         };
 
-        window.addEventListener('message', hear);
+        // What moves in there holds still meanwhile, or their letters would have to wait for it...
+        const typing = () => frame.current?.contentWindow?.postMessage({ typing: true }, '*');
 
-        return () => window.removeEventListener('message', hear);
+        window.addEventListener('message', hear);
+        document.addEventListener('keydown', typing, true);
+        document.addEventListener('input', typing, true);
+
+        return () => {
+            window.removeEventListener('message', hear);
+            document.removeEventListener('keydown', typing, true);
+            document.removeEventListener('input', typing, true);
+        };
     }, [source]);
 
     return (
