@@ -2,6 +2,8 @@ import type { FitAddon } from '@xterm/addon-fit';
 import type { ILink, ITheme, Terminal as Xterm } from '@xterm/xterm';
 
 import { copyText } from '@/lib/clipboard';
+import { connectionHints, connectLine } from '@/lib/terminal-line';
+import type { Which } from '@/lib/terminal-line';
 import { addressesIn, webAddress } from '@/lib/terminal-links';
 
 /** How many letters fit. */
@@ -15,6 +17,8 @@ export interface TerminalOptions {
     path: string;
     /** The first thing it says is there, so its computer is on. */
     onOpen: (terminal: OpenTerminal) => void;
+    /** The connection is lost or there again. What runs in it goes on, and nothing can be typed meanwhile. */
+    onAway: (isAway: boolean) => void;
     /** What it said stays on the page. */
     onEnd: (reason: string) => void;
     /** Someone picked a web address in it. */
@@ -39,14 +43,23 @@ export interface OpenTerminal {
 }
 
 const SCROLLBACK = 5000;
-/** Far below what the server takes at once, so a large paste holds up nothing else. */
-const PIECE_BYTES = 64 * 1024;
 
-export function terminalAddress(path: string, { columns, rows }: Size, page: string): string {
+export function terminalAddress(
+    path: string,
+    { columns, rows }: Size,
+    { id, had }: Which,
+    page: string,
+): string {
     const address = new URL(path, page);
     address.protocol = address.protocol.replace('http', 'ws');
     address.searchParams.set('columns', String(columns));
     address.searchParams.set('rows', String(rows));
+    address.searchParams.set('id', id);
+
+    if (had) {
+        address.searchParams.set('got', String(had.got));
+        address.searchParams.set('drawn', String(had.drawn));
+    }
 
     return address.href;
 }
@@ -63,18 +76,13 @@ export function endingOf(
             return reason || 'The terminal couldn’t be opened.';
         case 4001:
             return 'The terminal was closed, because nobody typed for 30 minutes.';
+        case 4005:
+            return 'The terminal ended while the connection was lost.';
         default:
             return wasOpen
                 ? 'The connection was lost, and what was started here has ended.'
                 : 'The terminal couldn’t connect. Try again in a moment.';
     }
-}
-
-/** What someone typed or pasted, in pieces that the server takes. */
-export function piecesOf(typed: Uint8Array, size = PIECE_BYTES): Uint8Array<ArrayBuffer>[] {
-    return Array.from({ length: Math.ceil(typed.length / size) }, (_, index) =>
-        typed.slice(index * size, (index + 1) * size),
-    );
 }
 
 /** What was pasted, without what a terminal would take for a key someone pressed. */
@@ -238,28 +246,36 @@ function start(
     target: HTMLElement,
     options: TerminalOptions,
 ): () => void {
-    let isOpen = false;
     let holdsControl = false;
 
     terminal.loadAddon(fit);
     terminal.open(target);
     fit.fit();
 
-    const size = { columns: terminal.cols, rows: terminal.rows };
-    const socket = new WebSocket(terminalAddress(options.path, size, window.location.href));
-    socket.binaryType = 'arraybuffer';
+    const line = connectLine({
+        address: (which) => {
+            const size = { columns: terminal.cols, rows: terminal.rows };
 
-    const tell = (what: { resize: [number, number] } | { read: number }) => {
-        if (socket.readyState === WebSocket.OPEN) {
-            socket.send(JSON.stringify(what));
-        }
-    };
-    const type = (typed: Uint8Array) => {
-        if (socket.readyState === WebSocket.OPEN) {
-            piecesOf(typed).forEach((piece) => socket.send(piece));
-        }
-    };
-    const resize = () => tell({ resize: [terminal.cols, terminal.rows] });
+            return terminalAddress(options.path, size, which, window.location.href);
+        },
+        // It may have changed since the address was made...
+        onConnect: () => resize(),
+        onOpen: () => options.onOpen(opened),
+        onSaid: (said, drew) => terminal.write(said, drew),
+        onAway: (isAway) => {
+            terminal.options.disableStdin = isAway;
+            options.onAway(isAway);
+        },
+        onEnd: (event, wasOpen) => {
+            terminal.options.disableStdin = true;
+            // Nothing is typed here any more, so the cursor goes...
+            terminal.write('\u001b[?25l');
+            options.onEnd(endingOf(event, wasOpen));
+        },
+        hints: connectionHints,
+    });
+
+    const resize = () => line.tell({ resize: [terminal.cols, terminal.rows] });
     const letGoOfControl = () => {
         holdsControl = false;
         options.onControlUsed();
@@ -273,10 +289,10 @@ function start(
             letGoOfControl();
         }
 
-        type(new TextEncoder().encode(changed ?? typed));
+        line.type(new TextEncoder().encode(changed ?? typed));
     });
     // Where the mouse is, for old programs, which isn't text...
-    terminal.onBinary((typed) => type(Uint8Array.from(typed, (byte) => byte.charCodeAt(0))));
+    terminal.onBinary((typed) => line.type(Uint8Array.from(typed, (byte) => byte.charCodeAt(0))));
     terminal.registerLinkProvider({
         provideLinks: (line, give) => give(linksIn(terminal, line, options.onAddress)),
     });
@@ -305,26 +321,6 @@ function start(
         },
     };
 
-    // It may have changed since the address was made...
-    socket.addEventListener('open', resize);
-    socket.addEventListener('message', ({ data }: MessageEvent<ArrayBuffer>) => {
-        if (!isOpen) {
-            isOpen = true;
-            options.onOpen(opened);
-        }
-
-        terminal.write(new Uint8Array(data), () => tell({ read: data.byteLength }));
-    });
-
-    const ended = (event: CloseEvent) => {
-        terminal.options.disableStdin = true;
-        // Nothing is typed here any more, so the cursor goes...
-        terminal.write('\u001b[?25l');
-        options.onEnd(endingOf(event, isOpen));
-    };
-
-    socket.addEventListener('close', ended);
-
     const stopFollowing = [
         followSize(target, fit),
         followTheme(target, terminal),
@@ -333,8 +329,7 @@ function start(
     ];
 
     return () => {
-        socket.removeEventListener('close', ended);
-        socket.close();
+        line.close();
         stopFollowing.forEach((stop) => stop());
         terminal.dispose();
     };
