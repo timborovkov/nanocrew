@@ -335,6 +335,12 @@ impl Gate {
             .unwrap_or(true)
     }
 
+    /// Whether someone has to answer before a call, or it isn't allowed. On Auto, the checking model answers.
+    pub fn needs_a_yes(&self, tool: &str, arguments: &Value) -> bool {
+        self.read(|standing| matches!(standing.decide(tool, arguments), Verdict::Ask | Verdict::Refuse(_)))
+            .unwrap_or(true)
+    }
+
     pub fn refuses_page(&self, address: &str) -> Option<String> {
         if let Some(reason) = self.read(|standing| standing.refuses_page(address)).flatten() {
             return Some(reason);

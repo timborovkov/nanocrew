@@ -26,6 +26,8 @@ pub struct NewSignIn {
     pub client_id: Option<String>,
     #[validate(max_length(2000))]
     pub client_secret: Option<String>,
+    /// Whether nanos may ask the agent of a work history, which not everyone in a team can allow.
+    pub may_ask: Option<bool>,
 }
 
 #[laravel::query]
@@ -55,6 +57,7 @@ pub async fn store(
     if mcp_server.sign_in == SignIn::Oauth {
         let purpose = Purpose::Again {
             server_id: mcp_server.id,
+            may_ask: input.may_ask.unwrap_or(false),
         };
         let client = read_client(input.client_id, input.client_secret)?;
 
@@ -137,7 +140,7 @@ pub async fn show(
 
             Ok(pages::added(&server, origin).into_response())
         }
-        Purpose::Again { server_id } => {
+        Purpose::Again { server_id, .. } => {
             // Removed while its owner was away, so nobody needs the new sign-in...
             let Some(server) = McpServer::find(server_id).await? else {
                 sign_ins::end(grant, address);

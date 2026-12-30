@@ -21,8 +21,7 @@ use crate::services::mcp::Failure;
 pub const GUIDE: &str = " Your owner keeps a work history, where they, their team and other nanos read what was done and \
                          why. You report there by yourself once your chat has gone quiet, so you don't have to while \
                          you work. Use report_work only when someone asks you to put something there, or at the end of a \
-                         routine or work in a group that came to a result others will need. Before you go on with \
-                         something that began elsewhere, look there first, if you have tools to read it.";
+                         routine or work in a group that came to a result others will need.";
 
 const TOLD: &str = "\
 This is an automatic note, not a message from your owner. The chat has gone quiet. Report what you worked on here for \
@@ -107,6 +106,25 @@ pub async fn is_at(server: &McpServer) -> laravel::Result<bool> {
         .filter(WorkHistory::mcp_server_id.eq(server.id))
         .exists()
         .await
+}
+
+/// What signing in to a connection again has to allow, by what it asked for before. For a work history, the scope
+/// for asking is only in there when its owner chose that, never because a nano tried it.
+pub async fn scope_to_sign_in(server: &McpServer, may_ask: bool) -> laravel::Result<Option<String>> {
+    let history = of(server.into())
+        .await?
+        .filter(|history| history.mcp_server_id == server.id);
+    let Some(history) = history else {
+        return Ok(server.scope.clone());
+    };
+    let ask = history.service.ask_scope();
+    let before = server.scope.as_deref().unwrap_or_default().split(' ');
+    let scopes: Vec<_> = before
+        .filter(|scope| !scope.is_empty() && *scope != ask)
+        .chain(may_ask.then_some(ask))
+        .collect();
+
+    Ok((!scopes.is_empty()).then(|| scopes.join(" ")))
 }
 
 /// Whether the sign-in lets nanos add something there. The rule for that tool is only about nanos that call it
