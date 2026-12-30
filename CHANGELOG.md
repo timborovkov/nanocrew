@@ -10,6 +10,7 @@ New:
 - **See what each of your models does.** After you connect a provider, Nanocrew shows what does the thinking, pictures, dictation, reading aloud and voice chats, already filled in. Change what you like, while you set up or in Settings, under Models.
 - **Coding agents can fix their own failed checks.** Turn on **Fix failed checks** for a code workplace, and when GitHub Actions fails on a pull request from there, your nano sends the agent back to fix it. After three tries it tells you instead. It's off until you turn it on. [How that goes](https://github.com/timborovkov/nanocrew/blob/main/docs/coding.md#when-checks-fail)
 - **Choose when long chats are summed up.** In Settings, under Models, pick "Summarize long chats at": Automatic, or 20% to 80% of what the model can read. Later means that a nano has more of the chat in mind, but each step costs more. The page says how many tokens that is with your main model.
+- **A terminal survives a lost connection.** Close your laptop for a moment or change networks, and what runs in a nano's terminal goes on. The page connects again by itself, within 10 minutes, and shows what you missed. The same goes for signing in to a coding agent on your phone, when you switch to another app for the code.
 
 Changed:
 

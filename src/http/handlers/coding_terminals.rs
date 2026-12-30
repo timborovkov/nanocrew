@@ -1,17 +1,21 @@
+use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
-use axum::extract::ws::{WebSocket, WebSocketUpgrade};
 use axum::http::HeaderMap;
 use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::task;
 use tokio::sync::oneshot;
 
-use super::screens::{LOST, close, is_from_here, limited};
-use super::terminals::relay;
+use super::screens::{LOST, Viewer, is_from_here, limited};
+use super::terminals::{Page, Which, relay};
 use crate::actions::devices::{self, Login};
 use crate::actions::{coding, coding_agents};
 use crate::models::{CodingAgent, User};
+use crate::services::open_terminals::OpenTerminals;
 use crate::services::sandbox::{Sandbox, Size};
+
+/// Each person has one of these computers, so this is enough to know it by.
+const THEIR_OWN: &str = "coding";
 
 #[laravel::query]
 pub struct Opening {
@@ -24,11 +28,14 @@ pub struct Opening {
 }
 
 /// Connect a page to a terminal on the caller's own coding computer. The first one makes it.
+#[expect(clippy::too_many_arguments, reason = "each is something the framework hands over")]
 pub async fn show(
     Authenticated(user): Authenticated<User>,
     session: Session,
     sandbox: Inject<Sandbox>,
+    terminals: Inject<OpenTerminals>,
     Query(opening): Query<Opening>,
+    Query(which): Query<Which>,
     headers: HeaderMap,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> laravel::Result<Response> {
@@ -43,9 +50,16 @@ pub async fn show(
     let login = Login::of(&session);
 
     task::spawn(async move {
-        let Ok(mut socket) = socket.await else { return };
-        let attended = attend(&mut socket, &user, &login, &sandbox, &opening).await;
-        close(&mut socket, attended, &user).await;
+        let Ok(socket) = socket.await else { return };
+        let viewer = Viewer {
+            user: &user,
+            device_id: login.device_id(),
+        };
+        let Some(mut page) = which.page(socket, &terminals, viewer, THEIR_OWN).await else {
+            return;
+        };
+        let attended = attend(&mut page, &user, &login, &sandbox, &opening).await;
+        page.close(attended, &user).await;
 
         // They may have signed in or out, however it ended...
         if let Err(error) = coding::look_at_sign_in(&user, &sandbox).await {
@@ -62,7 +76,7 @@ pub async fn show(
 
 /// Let someone use a terminal there. Returns what to close the connection with.
 pub async fn attend(
-    socket: &mut WebSocket,
+    page: &mut Page,
     user: &User,
     login: &Login,
     sandbox: &Sandbox,
@@ -89,7 +103,7 @@ pub async fn attend(
     let used = async {
         let terminal = sandbox.terminal(&computer.sandbox, command.as_deref(), size).await?;
 
-        relay(socket, sandbox, &computer.sandbox, terminal).await
+        relay(page, sandbox, &computer.sandbox, terminal).await
     };
 
     tokio::select! {

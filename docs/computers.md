@@ -154,6 +154,7 @@ In a nano's Computer panel, press Desktop under the screen, then Open desktop. T
 In a nano's Computer panel, press Terminal to run commands yourself, in the same folder and as the same user as the nano. That turns the computer on. The nano goes on working meanwhile, and what it installed or signed in to is there for you too.
 
 - Each time you open one, it's a new shell. What you started in it ends when you close it, when you type nothing for 30 minutes, or when the computer turns off. Stopping the nano can turn it off too.
+- If you lose the connection, because your laptop sleeps or your phone changes networks, the terminal waits for you for 10 minutes. It connects again by itself and shows what you missed. A program that says a lot stops until then. Loading the page again ends the terminal, and so does restarting Nanocrew.
 - To keep something going after that, start it with `setsid`, such as `setsid ./server > server.log 2>&1 &`. It ends with the computer.
 - Everyone in the space can open one. Nobody else sees yours, and Nanocrew doesn't save what's in it.
 - Your GitHub connection isn't in it, only in the nano's own commands.

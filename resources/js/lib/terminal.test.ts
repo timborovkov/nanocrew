@@ -13,13 +13,24 @@ import {
 
 test('a terminal is on the same server as the page, over the same kind of connection', () => {
     const size = { columns: 100, rows: 30 };
+    const had = { got: 7, drawn: 5 };
 
     expect(
-        terminalAddress('/nanos/7/terminal', size, 'https://nano.example/nanos/7?folder=a'),
-    ).toBe('wss://nano.example/nanos/7/terminal?columns=100&rows=30');
+        terminalAddress(
+            '/nanos/7/terminal',
+            size,
+            { id: 'a' },
+            'https://nano.example/nanos/7?folder=a',
+        ),
+    ).toBe('wss://nano.example/nanos/7/terminal?columns=100&rows=30&id=a');
     expect(
-        terminalAddress('/settings/coding/terminal', size, 'http://localhost:8000/settings'),
-    ).toBe('ws://localhost:8000/settings/coding/terminal?columns=100&rows=30');
+        terminalAddress(
+            '/settings/coding/terminal',
+            size,
+            { id: 'a', had },
+            'http://localhost:8000/settings',
+        ),
+    ).toBe('ws://localhost:8000/settings/coding/terminal?columns=100&rows=30&id=a&got=7&drawn=5');
 });
 
 test('the page says why a terminal ended', () => {
@@ -29,6 +40,8 @@ test('the page says why a terminal ended', () => {
     expect(endingOf({ code: 4000, reason: '' })).toBe('The terminal couldn’t be opened.');
     expect(endingOf({ code: 4001, reason: '' })).toContain('nobody typed');
     expect(endingOf({ code: 1000, reason: '' })).toContain('the computer turned off');
+
+    expect(endingOf({ code: 4005, reason: '' })).toContain('ended while the connection was lost');
 
     for (const code of [1006, 4004]) {
         expect(endingOf({ code, reason: '' })).toContain('The connection was lost');

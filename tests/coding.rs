@@ -4,6 +4,7 @@ use app::actions::coding::{self, State};
 use app::actions::nanos::remove_leftover_computers;
 use app::actions::places;
 use app::http::handlers::coding_terminals::{Opening, attend};
+use app::http::handlers::terminals::Page;
 use app::models::{CodingAgent, CodingComputer, Computer, Place, User};
 use app::services::feed::Feed;
 use app::services::runner::Runner;
@@ -43,7 +44,8 @@ async fn someone_signs_in_on_a_computer_of_their_own(app: Application) -> larave
     let login = app::testing::login();
 
     for sign_in in [Some(CodingAgent::Claude), Some(CodingAgent::Codex), None] {
-        let (mut socket, mut page) = connection(true).await;
+        let (socket, mut page) = connection(true).await;
+        let mut terminal = Page::new(socket, None);
         let opening = opening(sign_in);
         let use_it = async {
             let mut first = [0];
@@ -56,7 +58,7 @@ async fn someone_signs_in_on_a_computer_of_their_own(app: Application) -> larave
 
             laravel::Result::<()>::Ok(())
         };
-        let (ended, used) = tokio::join!(attend(&mut socket, &user, &login, &sandbox, &opening), use_it);
+        let (ended, used) = tokio::join!(attend(&mut terminal, &user, &login, &sandbox, &opening), use_it);
         used?;
         assert_eq!(ended?, 1000);
     }
@@ -114,10 +116,10 @@ async fn the_page_says_who_is_signed_in(app: Application) -> laravel::Result<()>
 async fn nothing_is_set_up_without_internet_access(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
     let user = User::factory().create().await?;
-    let (mut socket, _page) = connection(true).await;
+    let (socket, _page) = connection(true).await;
     let login = app::testing::login();
     let refused = attend(
-        &mut socket,
+        &mut Page::new(socket, None),
         &user,
         &login,
         &sandbox,

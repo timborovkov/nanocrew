@@ -55,15 +55,17 @@ function TerminalSession({ path, title, about, starting, onClose }: SessionProps
     /** Which one it is. Each has a new shell. */
     const [turn, setTurn] = useState(0);
     const [terminal, setTerminal] = useState<Opened | null>(null);
+    const [away, setAway] = useState(false);
     const [ending, setEnding] = useState<string | null>(null);
     const [address, setAddress] = useState<string | null>(null);
     const [control, setControl] = useState(false);
     const [announced, setAnnounced] = useState(false);
-    const status = ending ? 'Closed' : terminal ? 'Connected' : 'Connecting…';
+    const status = statusOf({ ending, away, terminal });
 
     function restart() {
         setTurn(turn + 1);
         setTerminal(null);
+        setAway(false);
         setEnding(null);
         setAddress(null);
         setControl(false);
@@ -112,6 +114,7 @@ function TerminalSession({ path, title, about, starting, onClose }: SessionProps
                             opened.focus();
                         }
                     }}
+                    onAway={setAway}
                     onEnd={setEnding}
                     onAddress={setAddress}
                     onLeave={() => close.current?.focus()}
@@ -150,7 +153,7 @@ function TerminalSession({ path, title, about, starting, onClose }: SessionProps
             {touch && terminal && (
                 <TerminalKeys
                     terminal={terminal}
-                    ended={ending !== null}
+                    locked={away || ending !== null}
                     control={control}
                     onControl={(held) => {
                         terminal.holdControl(held);
@@ -160,6 +163,26 @@ function TerminalSession({ path, title, about, starting, onClose }: SessionProps
             )}
         </div>
     );
+}
+
+function statusOf({
+    ending,
+    away,
+    terminal,
+}: {
+    ending: string | null;
+    away: boolean;
+    terminal: Opened | null;
+}): string {
+    if (ending) {
+        return 'Closed';
+    }
+
+    if (away) {
+        return 'Connection lost. Reconnecting…';
+    }
+
+    return terminal ? 'Connected' : 'Connecting…';
 }
 
 /** Where a link in the terminal goes, before anyone opens it. A program can call it anything. */

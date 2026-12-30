@@ -27,6 +27,7 @@ pub mod mcp;
 pub mod meetings;
 pub mod oidc;
 pub mod one_time_codes;
+pub mod open_terminals;
 pub mod own_computers;
 pub mod own_sites;
 pub mod page_text;

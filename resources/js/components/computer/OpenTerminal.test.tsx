@@ -15,11 +15,11 @@ const terminal: Opened = {
     announce: () => undefined,
 };
 
-const keys = (ended: boolean, control = false) =>
+const keys = (locked: boolean, control = false) =>
     renderToStaticMarkup(
         <TerminalKeys
             terminal={terminal}
-            ended={ended}
+            locked={locked}
             control={control}
             onControl={() => undefined}
         />,
@@ -39,7 +39,7 @@ test('nothing connects before someone opens it', () => {
     expect(page).not.toContain('Connecting');
 });
 
-test('what a terminal said can still be copied once it ended', () => {
+test('what a terminal said can still be copied while nothing can be typed', () => {
     expect(keys(false)).toContain('Esc</button>');
     expect(keys(true)).not.toContain('Esc</button>');
     expect(keys(true)).toContain('aria-label="Copy what’s in sight"');

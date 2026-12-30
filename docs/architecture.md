@@ -377,7 +377,9 @@ A person's own shell on a computer, as `nano`. It says what it shows, and hears 
 
 - Nobody has to wait for it, because a nano's own commands and those of its subagents run side by side too. So it doesn't reserve the nano, and whoever is typing doesn't stop its work.
 - Its page says how much it has drawn, and the script stops reading once too much is on its way. Otherwise Ctrl+C would come after megabytes that a program had already said.
-- When the connection ends, the script ends every process of the shell's session. A closed page can't come back to a shell, so nothing would ever end what it left there. `setsid` starts a session of its own, so that stays.
+- A page can lose its connection without anyone closing it, when a laptop sleeps or a phone changes networks. The terminal goes on then, for ten minutes, and what's typed doesn't count, so it keeps a computer on no longer than before. The page comes back with the ID it made up and with how much it got and has drawn. The server still has what's between, in memory. The page asks every 20 seconds whether anyone is there, because a browser can take minutes to notice.
+- Another page can't take one over: it has to be the same person, login and computer (`services::open_terminals`). What ends a terminal, such as a logout, also ends one whose page is away. A page that's closed or loaded again says so, which ends it at once.
+- When a terminal is over, the script ends every process of the shell's session. No page can come back to it, so nothing would ever end what it left there. `setsid` starts a session of its own, so that stays.
 - It isn't offered where commands reach the browser: a person could then watch someone else sign in, without anything saying so.
 
 ### The coding computer

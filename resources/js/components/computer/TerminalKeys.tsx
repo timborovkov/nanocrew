@@ -22,20 +22,20 @@ const ARROWS: { key: Key; label: string; icon: ReactNode }[] = [
 
 interface Props {
     terminal: OpenTerminal;
-    /** Nothing can be typed any more, but still copied. */
-    ended: boolean;
+    /** Nothing can be typed now, but still copied. */
+    locked: boolean;
     /** Whether the next key is pressed together with Ctrl. */
     control: boolean;
     onControl: (held: boolean) => void;
 }
 
 /** The keys that a phone's keyboard doesn't have, and what only a menu there does with text. */
-export default function TerminalKeys({ terminal, ended, control, onControl }: Props) {
+export default function TerminalKeys({ terminal, locked, control, onControl }: Props) {
     const [pasting, setPasting] = useState(false);
 
     return (
         <div className="border-t">
-            {pasting && !ended && (
+            {pasting && !locked && (
                 <PasteForm
                     onPaste={(text) => {
                         terminal.paste(text);
@@ -50,7 +50,7 @@ export default function TerminalKeys({ terminal, ended, control, onControl }: Pr
                 // The phone's keyboard stays as it is...
                 onMouseDown={(event) => event.preventDefault()}
             >
-                {!ended && (
+                {!locked && (
                     <>
                         <Button variant="ghost" onClick={() => terminal.press('Escape')}>
                             Esc

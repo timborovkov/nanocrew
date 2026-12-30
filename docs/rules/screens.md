@@ -55,6 +55,7 @@ paths:
 - A terminal is `http/handlers/terminals.rs`, over `services/sandbox/terminal.rs`. Everyone in the nano's space may open one, by the same checks as for the live screen, and it ends when they leave or are logged out.
 - It's for people. Never give a nano one, or let what's said there reach a model: `Standing::decide` doesn't see it.
 - `Sandbox::terminal` takes a computer's name and maybe a command. That command comes from us, never from a request, and can be seen by all that runs there, so it holds no secret. Neither does the shell's environment, so no token goes in.
-- Never save or log what's typed or shown. What's typed counts as seen by whatever the nano runs, so the page says never to type a password.
+- A page that lost its connection finds its terminal again in `services::open_terminals`, only as the same person, with the same login and on the same computer. `attend` goes on meanwhile, so whatever ends a terminal has to be in there, and not with the page's connection.
+- Never save or log what's typed or shown. What a page hasn't drawn yet is only in memory. What's typed counts as seen by whatever the nano runs, so the page says never to type a password.
 - It doesn't hold the nano back, and has no `NANOCREW_RUN`, so stopping a run leaves it alone. Whatever stops the whole computer ends it.
 - Only typing keeps one open. What a program says doesn't, or it would keep a machine on that costs money.
