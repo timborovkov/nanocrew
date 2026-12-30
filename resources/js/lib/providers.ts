@@ -58,4 +58,8 @@ export const PROVIDERS: Record<Provider, Details> = {
 /** Where people see what they've used, and limit what each app may. */
 export const CHATGPT_USAGE = 'https://chatgpt.com/settings/usage';
 
+/** How the credits that come with a Claude plan pay for a key. Nobody can sign in with the plan itself. */
+export const CLAUDE_CREDITS_GUIDE =
+    'https://github.com/timborovkov/nanocrew/blob/main/docs/models.md#a-claude-plan';
+
 export const PROVIDER_IDS = Object.keys(PROVIDERS) as Provider[];
