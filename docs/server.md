@@ -113,3 +113,11 @@ This is for Docker's usual `iptables` rules and IPv4. If you turned on IPv6 for 
 ## Look after it
 
 Like [on your own computer](install.md#look-after-it): see its log, stop it, [back it up](backups.md) and [update it](updates.md). Install it once per server.
+
+## Keep nanos from filling the disk
+
+A nano's computer has limits for memory and processors, but none for the disk, because Docker has none for the volumes that hold its files. If a nano fills the disk, Nanocrew can't save anything either, and everything else on the server has the same problem.
+
+- Watch how much is free, and see which nano takes how much with `docker system df --verbose`. Its volumes begin with the name of its computer. You can delete files in the nano's terminal, or reset its computer, which deletes all of them.
+- If something else on the server matters, [give Docker a disk or partition of its own](https://docs.docker.com/engine/daemon/#daemon-data-directory) with `data-root`. Then a nano can only fill that one. Nanocrew's own data is there too, so copy your [backups](backups.md) somewhere else.
+- [At a provider](places.md), each nano has a machine of its own, and can only fill that one.
