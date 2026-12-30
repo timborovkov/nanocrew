@@ -63,17 +63,19 @@ fn open_with(set: impl FnOnce(&mut Wire)) -> (Sender<Vec<u8>>, Receiver<Vec<u8>>
     (says, hears)
 }
 
+const UPGRADE: &str = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+                       Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+
 /// A line over the real address, as the program opens it.
 async fn open_at_address(app: &Application) -> (Sender<Vec<u8>>, Receiver<Vec<u8>>) {
+    open_from(app, "").await
+}
+
+/// The same, with what a proxy says about where it's from.
+async fn open_from(app: &Application, from: &str) -> (Sender<Vec<u8>>, Receiver<Vec<u8>>) {
     let (says, mut said) = channel::<Vec<u8>>(32);
     let (back, hears) = channel(32);
-    let line = Browser::new(app)
-        .open(
-            PATH,
-            "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
-             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
-        )
-        .await;
+    let line = Browser::new(app).open(PATH, &format!("{UPGRADE}{from}")).await;
     let mut line = WebSocketStream::from_raw_socket(line, Role::Client, None).await;
 
     tokio::spawn(async move {
@@ -323,6 +325,46 @@ async fn a_computer_connects_and_works_at_the_real_address(app: Application) -> 
     let mut line = laptop.line_on(open_at_address(&app).await, "one").await?;
     assert!(matches!(line.hear().await?, ToComputer::Welcome { .. }));
     assert!(own_computers::is_connected(&computer(&user).await?).await);
+
+    Ok(())
+}
+
+fn behind_a_proxy() -> Application {
+    app::testing::configure().with_env("TRUSTED_PROXIES", "*").create()
+}
+
+#[laravel::test(app = behind_a_proxy)]
+async fn strangers_keep_no_computer_from_connecting(app: Application) -> laravel::Result<()> {
+    let hers = "X-Forwarded-For: 203.0.113.7\r\n";
+    let stranger = "X-Forwarded-For: 198.51.100.4\r\n";
+    let user = User::factory().create().await?;
+    let laptop = Laptop::pair(&own_computers::offer(&user, &login()).await?.code).await?;
+
+    // More than strangers get, one after the other. Whoever showed who they are doesn't count...
+    let mut lines = Vec::new();
+    for session in 0..25 {
+        let mut line = laptop
+            .line_on(open_from(&app, hers).await, &session.to_string())
+            .await?;
+        assert!(matches!(line.hear().await?, ToComputer::Welcome { .. }));
+        lines.push(line);
+    }
+
+    let browser = Browser::new(&app);
+    let mut open = Vec::new();
+    let refused = loop {
+        let (answer, line) = browser.knock(PATH, &format!("{UPGRADE}{stranger}")).await;
+        open.push(line);
+
+        if !answer.starts_with("HTTP/1.1 101") {
+            break answer;
+        }
+    };
+    assert!(refused.starts_with("HTTP/1.1 503"), "{refused}");
+    assert!(open.len() < 30, "{}", open.len());
+
+    let mut line = laptop.line_on(open_from(&app, hers).await, "last").await?;
+    assert!(matches!(line.hear().await?, ToComputer::Welcome { .. }));
 
     Ok(())
 }
