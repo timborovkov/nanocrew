@@ -473,7 +473,7 @@ async fn a_nano_with_many_apps_has_it_at_hand(app: Application) -> laravel::Resu
         assert_eq!(!to_look_up.contains("timeline_remember"), notes_at_hand, "{to_look_up}");
         let guide = connections.guide(true, &catalog).expect("a guide");
         assert!(guide.contains("The Timeline is your owner's work history"), "{guide}");
-        assert!(guide.contains("only use it when they want that"), "{guide}");
+        assert!(guide.contains("Only use the_timeline__timeline_ask"), "{guide}");
     }
 
     Ok(())
