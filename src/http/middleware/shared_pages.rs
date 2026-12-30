@@ -3,8 +3,7 @@ use laravel::http::{Middleware, Next, Request, Response, middleware};
 use laravel::view;
 
 use crate::actions::{page_links, pages};
-use crate::config::services::Proxies;
-use crate::services::addresses;
+use crate::services::strangers;
 
 /// How often one address may open shared pages in a minute, which is plenty for people. Several of
 /// them may share it.
@@ -70,21 +69,9 @@ pub async fn limit_pictures(request: Request, next: Next) -> laravel::Result<Res
 }
 
 async fn limit(throttle: Throttle, request: Request, next: Next) -> laravel::Result<Response> {
-    if !knows_visitor(&request) {
+    let Some(visitor) = strangers::visitor(&request) else {
         return Ok(next.run(request).await);
-    }
-
-    let visitor = request.ip_network();
+    };
 
     throttle.by(visitor).handle(request, next).await
-}
-
-/// Whether the address is the visitor's own. If no proxy is named, a request may well come from one
-/// that nobody told us about, and then everyone would count as one. A private address can be another
-/// proxy's too.
-fn knows_visitor(request: &Request) -> bool {
-    let is_proxied = !laravel::config().section::<Proxies>().trusted.0.is_empty();
-    let address = request.ip().to_canonical();
-
-    is_proxied && !addresses::is_private(address) && !address.is_unspecified()
 }

@@ -1,6 +1,7 @@
 //! A browser that keeps its cookies from one request to the next.
 
 use std::collections::BTreeMap;
+use std::net::SocketAddr;
 
 use app::models::User;
 use laravel::testing::prelude::*;
@@ -132,14 +133,7 @@ impl<'a> Browser<'a> {
 
     /// Open something for real that goes on, such as a stream. Returns once it's there.
     pub async fn open(&self, url: &str, headers: &str) -> TcpStream {
-        let mut server = self.connect().await;
-        let head = format!(
-            "GET {url} HTTP/1.1\r\nHost: localhost\r\n{headers}User-Agent: {}\r\nCookie: {}\r\n\r\n",
-            self.agent,
-            self.raw_cookies(),
-        );
-        server.write_all(head.as_bytes()).await.expect("a request");
-        let answer = read_head(&mut server).await;
+        let (answer, server) = self.knock(url, headers).await;
         assert!(
             answer.starts_with("HTTP/1.1 200") || answer.starts_with("HTTP/1.1 101"),
             "{answer}"
@@ -148,12 +142,31 @@ impl<'a> Browser<'a> {
         server
     }
 
+    /// The same, whatever the answer is.
+    pub async fn knock(&self, url: &str, headers: &str) -> (String, TcpStream) {
+        let mut server = self.connect().await;
+        let head = format!(
+            "GET {url} HTTP/1.1\r\nHost: localhost\r\n{headers}User-Agent: {}\r\nCookie: {}\r\n\r\n",
+            self.agent,
+            self.raw_cookies(),
+        );
+        server.write_all(head.as_bytes()).await.expect("a request");
+        let answer = read_head(&mut server).await;
+
+        (answer, server)
+    }
+
     async fn connect(&self) -> TcpStream {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
         let server = TcpStream::connect(listener.local_addr().expect("an address"))
             .await
             .expect("a connection");
-        let router = self.app.clone().into_router();
+        // With who's calling, as the real server has it...
+        let router = self
+            .app
+            .clone()
+            .into_router()
+            .into_make_service_with_connect_info::<SocketAddr>();
         tokio::spawn(async move { axum::serve(listener, router).await });
 
         server
