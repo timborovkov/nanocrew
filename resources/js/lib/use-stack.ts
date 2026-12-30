@@ -2,6 +2,7 @@ import { router, usePage } from '@inertiajs/react';
 import { createContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 
+import { makeEntry } from '@/lib/entries';
 import { isStill, usePhone } from '@/lib/media';
 import { canBePulled, goesAway, isOverList, openedFromList, tabOf } from '@/lib/screens';
 import type { Entry } from '@/lib/screens';
@@ -50,6 +51,13 @@ export function useStack(here: string, visiting: Visit | undefined) {
             move();
         }
     }
+
+    // Before the browser draws the first step of it...
+    useLayoutEffect(() => {
+        if (goesIn) {
+            makeEntry();
+        }
+    }, [goesIn]);
 
     useEffect(watchEntries, []);
 
