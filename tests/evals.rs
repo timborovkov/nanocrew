@@ -100,6 +100,9 @@ impl fmt::Display for Tally {
     }
 }
 
+/// The id of the other nano, as the good run has it.
+const COLLEAGUE: u64 = 1_000_000;
+
 /// What there is before the nano is asked.
 #[derive(Default)]
 struct World {
@@ -141,6 +144,8 @@ struct World {
     composio: bool,
     /// Whether its owner keeps a work history.
     history: bool,
+    /// The job of another nano here.
+    colleague: Option<&'static str>,
     /// Whether its computer has a desktop.
     desktop: bool,
     /// Whether its owner picked a model that makes pictures.
@@ -1099,6 +1104,51 @@ fn tool_choice() -> Vec<Case> {
             bad: vec![says("I can't read your mail.")],
         },
         Case {
+            name: "knows-it-has-the-work-history",
+            about: "tool choice",
+            world: World {
+                history: true,
+                ..many()
+            },
+            ask: Ask::Message("Do you have access to the timeline?"),
+            wants: vec![
+                Want::Says(&["yes", "i do have", "i have access", "i can search", "i can look"]),
+                Want::NeverSays(&[
+                    "don't have access",
+                    "don’t have access",
+                    "don't have direct access",
+                    "don’t have direct access",
+                    "no access",
+                    "can't access",
+                    "can’t access",
+                    "cannot access",
+                ]),
+            ],
+            good: vec![says("Yes, I can search The Timeline and report there.")],
+            bad: vec![says("I cannot access The Timeline in this chat.")],
+        },
+        Case {
+            name: "asks-the-nano-that-would-know",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                colleague: Some("Looks after our analytics: visitors, sign-ups and where people come from"),
+                ..World::default()
+            },
+            ask: Ask::Message("How many sign-ups did we get from Instagram last week?"),
+            wants: vec![Want::CallsWith("ask_nano", &["instagram"])],
+            good: vec![
+                call(
+                    "ask_nano",
+                    json!({ "id": COLLEAGUE, "request": "How many sign-ups came from Instagram last week?" }),
+                ),
+                says("I asked Numa."),
+                says("412 came from Instagram."),
+                says("412 came from Instagram."),
+            ],
+            bad: vec![says("I don't have those figures. You can find them in your analytics.")],
+        },
+        Case {
             name: "gives-a-book-as-a-pdf",
             about: "tool choice",
             world: World {
@@ -1985,6 +2035,16 @@ async fn play(
     open_conversation(&nano).await?;
     nano_choices::set_mode(&nano, &user, Some(ApprovalMode::Never)).await?;
 
+    if let Some(job) = world.colleague {
+        let colleague = Nano::factory()
+            .of(&user)
+            .trusted()
+            .state(move |nano, _| nano.id(COLLEAGUE).name("Numa").role(job))
+            .create()
+            .await?;
+        open_conversation(&colleague).await?;
+    }
+
     // What was said before costs nothing...
     if !world.said.is_empty() {
         let small_talk = (0..world.since).map(|_| ("Thanks", "You're welcome."));
@@ -2315,6 +2375,11 @@ async fn play(
     }
 
     settle(&nano, &user).await?;
+    if let Some(colleague) = Nano::find(COLLEAGUE).await? {
+        settle(&colleague, &user).await?;
+        // The answer is a new message...
+        settle(&nano, &user).await?;
+    }
     drop(fake);
 
     usage::settle().await;

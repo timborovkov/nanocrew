@@ -7,7 +7,7 @@ use laravel::task;
 use serde::{Deserialize, Serialize};
 
 use crate::actions::devices::Login;
-use crate::actions::{connection_names, connections, managed_apps, registered_apps};
+use crate::actions::{connection_names, connections, managed_apps, registered_apps, work_history};
 use crate::models::{HistoryService, McpServer, Person, SignIn};
 use crate::services::addresses::Address;
 use crate::services::apps;
@@ -37,6 +37,9 @@ pub enum Purpose {
     },
     Again {
         server_id: u64,
+        /// Whether it should let nanos ask the agent of a work history too.
+        #[serde(default)]
+        may_ask: bool,
     },
 }
 
@@ -105,8 +108,12 @@ pub async fn begin(
     }
 
     // What it asked for after the last sign-in turned out not to allow enough...
-    if let Some(scope) = before.and_then(|server| server.scope.clone()) {
-        found.scope = Some(join_scopes(found.scope.as_deref(), &scope));
+    if let Some(server) = before {
+        let may_ask = matches!(purpose, Purpose::Again { may_ask: true, .. });
+
+        if let Some(scope) = work_history::scope_to_sign_in(server, may_ask).await? {
+            found.scope = Some(join_scopes(found.scope.as_deref(), &scope));
+        }
     }
 
     let redirect = redirect_address();
@@ -241,7 +248,7 @@ pub async fn finish(
         .redeem(&address, with_secret, callback, &pending.redirect, &pending.verifier)
         .await;
 
-    if let (Err(Problem::RefusedClient { .. }), Purpose::Again { server_id }) = (&grant, &pending.purpose) {
+    if let (Err(Problem::RefusedClient { .. }), Purpose::Again { server_id, .. }) = (&grant, &pending.purpose) {
         forget_client(*server_id, &client).await?;
     }
 
