@@ -77,7 +77,7 @@ The owner chooses Ask, Auto or Never ask, and rules for single tools and sites. 
 All that's known about a tool goes to the model in each step. So a nano gets those that most chats need, and only the names of the others, which it looks up with `find_tools` (`ai::tool_catalog`). What it found or used comes with its next step and stays, after the tools it always has, so what's before that stays in the provider's cache.
 
 - Our own are in `GROUPS`, by what they're for, and looking up one gets its whole group. A new tool that most chats don't need belongs in one. Some come right away when the nano is likely to need them (`NanoAgent::needed_right_away`): the ones for code once it has a workplace, and the board once it works with other nanos.
-- Connected ones go along while there are up to 12 and they're short. Once there are more, they're looked up too. The answer keeps them apart from ours, because their descriptions are a stranger's words, and says which ones cost money. The ones a nano reads its owner's [work history](#work-history) with always go along (`HistoryService::reading_tools`), and the instructions say by name which connection that is. From a list of names alone, a nano told its owner that it had no Timeline. The list and what `find_tools` answers say which ones it has already, or it would take the rest for all there is.
+- Connected ones go along while there are up to 12 and they're short. Once there are more, they're looked up too. The answer keeps them apart from ours, because their descriptions are a stranger's words, and says which ones cost money. The instructions say by name which connection is the [work history](#work-history), because a nano that only had the names of its tools told its owner that it had no Timeline.
 - A model may call one it knows by name without looking it up. The framework refuses that, but it counts as looking it up, so the next try works.
 - `TOOLS_ON_DEMAND=false` sends all of our own right away. Most tests run like that, because they're about what a tool does. `tests/caching.rs` has those about looking them up, and `tests/evals.rs` tries it with real models. `what_every_step_starts_with_stays_short` fails when what goes along with every step gets much longer.
 
@@ -178,7 +178,7 @@ So once a chat has gone quiet, the nano looks back at it in a run with `Trigger:
 
 `report_work` is our own tool in front of the service's. The service's answer is a stranger's text and would mark every chat that was reported as having seen outside content. So the nano only hears our own words about how it went. It needs no yes, because the owner turned it on for this one place. The connection itself is an ordinary `McpServer`: which nanos may use it is also who reports, and reading there goes through its own tools and their rules.
 
-Another service is a new `HistoryService` with its address, the tools to read it with, and how it takes a note in `work_history::note`.
+Another service is a new `HistoryService` with its address, the tools for searching and asking there, and how it takes a note in `work_history::note`.
 
 ## Artifacts and lists
 

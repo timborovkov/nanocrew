@@ -23,7 +23,7 @@ Changed:
 
 Fixed:
 
-- **Nanos know that they have The Timeline.** With many apps connected, a nano could say it had no access to your work history. Now it always has the tools to search and ask there, and knows what it's for. For questions to The Timeline's own agent, press the new **Sign in to allow questions** under Work history. [Look something up](https://github.com/timborovkov/nanocrew/blob/main/docs/work-history.md#look-something-up)
+- **Nanos know that they have The Timeline.** With many apps connected, a nano could say it had no access to your work history. Now it knows that it has it and what it's for. For questions to The Timeline's own agent, press the new **Sign in to allow questions** under Work history. [Look something up](https://github.com/timborovkov/nanocrew/blob/main/docs/work-history.md#look-something-up)
 - **Going back on an iPhone shows your chats.** When you pulled a chat back from the edge of the screen, an empty copy of it was underneath, and your list only jumped in at the end.
 - A long chat could open away from its latest message on an iPhone. It now stays at the end while the rest loads.
 

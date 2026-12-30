@@ -438,7 +438,7 @@ async fn its_tools_have_a_page_of_their_own(app: Application) -> laravel::Result
 
 /// A nano with many apps only gets the names of most tools, and once told its owner that it had no Timeline.
 #[laravel::test(app = at_home)]
-async fn a_nano_with_many_apps_has_it_at_hand(app: Application) -> laravel::Result<()> {
+async fn a_nano_with_many_apps_knows_that_it_has_it(app: Application) -> laravel::Result<()> {
     let server = timeline().await;
     server
         .change()
@@ -455,26 +455,18 @@ async fn a_nano_with_many_apps_has_it_at_hand(app: Application) -> laravel::Resu
         .await
         .assert_redirect();
 
-    // Without report_work, it adds notes with the service's own tool...
-    for (reports, notes_at_hand) in [(true, false), (false, true)] {
-        app.patch(PAGE)
-            .acting_as(&user)
-            .json(json!({ "reports": reports }))
-            .await
-            .assert_redirect();
-        let connections = Connections::of(&nano, &Gate::new(&user), &Default::default()).await?;
-        let catalog = connections.catalog(&[], &[]);
-        let names = catalog.names();
-        let (to_look_up, at_hand) = names.split_once("you already have its").expect("what's at hand");
-
-        assert!(at_hand.contains("timeline_search") && at_hand.contains("timeline_ask"));
-        assert!(names.contains("projects__t0") && to_look_up.contains("timeline_crawl"));
-        assert!(!to_look_up.contains("timeline_search") && !to_look_up.contains("timeline_ask"));
-        assert_eq!(!to_look_up.contains("timeline_remember"), notes_at_hand, "{to_look_up}");
-        let guide = connections.guide(true, &catalog).expect("a guide");
-        assert!(guide.contains("The Timeline is your owner's work history"), "{guide}");
-        assert!(guide.contains("Only use the_timeline__timeline_ask"), "{guide}");
-    }
+    let connections = Connections::of(&nano, &Gate::new(&user), &Default::default()).await?;
+    let catalog = connections.catalog(&[], &[]);
+    let guide = connections.guide(true, &catalog).expect("a guide");
+    assert!(guide.contains("You have access to all of them"), "{guide}");
+    assert!(guide.contains("The Timeline is your owner's work history"), "{guide}");
+    assert!(guide.contains("Only use the_timeline__timeline_ask"), "{guide}");
+    // Its tools are long, so it looks them up like all others...
+    let names = catalog.names();
+    assert!(
+        names.contains("timeline_search") && names.contains("projects__t0"),
+        "{names}"
+    );
 
     Ok(())
 }
@@ -513,7 +505,7 @@ async fn nothing_is_said_about_it_while_it_is_not_connected(app: Application) ->
             .await?;
     }
     let before = guide(&nano, &user).await?;
-    for said in ["work history", "Timeline", "you already have"] {
+    for said in ["work history", "Timeline"] {
         assert!(!before.contains(said), "{said}: {before}");
     }
 

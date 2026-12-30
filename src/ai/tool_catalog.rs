@@ -151,16 +151,12 @@ pub struct Offer<'a> {
     pub about: Option<&'static str>,
     /// Each with whether using it costs its owner money.
     pub tools: Vec<(ToolDefinition, bool)>,
-    /// The names of those that always go along, however many there are.
-    pub at_hand: Vec<String>,
 }
 
 #[derive(Default)]
 pub struct Catalog {
     /// Our own first.
     entries: Vec<Entry>,
-    /// The connected ones that go along anyway while the others have to be looked up.
-    at_hand: Vec<Entry>,
     loaded: Loaded,
 }
 
@@ -190,31 +186,21 @@ impl Catalog {
             })
             .collect();
 
-        let mut at_hand = Vec::new();
         let size = |offer: &Offer| offer.tools.iter().map(|(tool, _)| room::of_tool(tool)).sum::<usize>();
         let count: usize = offers.iter().map(|offer| offer.tools.len()).sum();
 
         if count > MAX_SENT || offers.iter().map(size).sum::<usize>() > MAX_TOKENS {
-            for offer in offers {
+            entries.extend(offers.iter().flat_map(|offer| {
                 let is_small = offer.tools.len() <= SMALL && size(offer) <= SMALL_TOKENS;
 
-                for (tool, costs) in &offer.tools {
-                    let place = if offer.at_hand.iter().any(|name| name == tool.name()) {
-                        &mut at_hand
-                    } else {
-                        &mut entries
-                    };
-
-                    place.extend(Entry::connected(offer, tool, *costs, is_small));
-                }
-            }
+                offer
+                    .tools
+                    .iter()
+                    .filter_map(move |(tool, costs)| Entry::connected(offer, tool, *costs, is_small))
+            }));
         }
 
-        Self {
-            entries,
-            at_hand,
-            loaded,
-        }
+        Self { entries, loaded }
     }
 
     /// Whether there's anything to look up.
@@ -280,17 +266,6 @@ impl Catalog {
             if names.len() > shown.len() {
                 let _ = write!(lines, " and {} more", names.len() - shown.len());
             }
-
-            let at_hand: Vec<_> = self
-                .at_hand
-                .iter()
-                .filter(|entry| entry.is_related_to(first))
-                .map(|entry| entry.name.as_str())
-                .collect();
-
-            if !at_hand.is_empty() {
-                let _ = write!(lines, " (you already have its {})", at_hand.join(", "));
-            }
         }
 
         lines
@@ -350,19 +325,6 @@ impl Catalog {
         if loaded.iter().filter(|name| is_connected(name)).count() > MAX_LOADED {
             *loaded = needed;
         }
-    }
-
-    /// The ones it has already that these words are about, or it would take what's found for all there is.
-    fn already_there(&self, query: &str) -> Vec<&str> {
-        // A short one, such as `the`, can be in a name without saying anything...
-        let wanted: HashSet<_> = words(query).filter(|word| word.chars().count() > 3).collect();
-        let fits = |entry: &&Entry| wanted.iter().any(|word| entry.weight(word) >= IN_NAME);
-
-        self.at_hand
-            .iter()
-            .filter(fits)
-            .map(|entry| entry.name.as_str())
-            .collect()
     }
 
     /// The best ones for some words. They're there from the next step on, because it goes by what this returned.
@@ -586,17 +548,11 @@ pub async fn find_tools(
 
     let found = agent.catalog().search(&query);
 
-    let at_hand = agent.catalog().already_there(&query);
-
     if found.is_empty() {
-        return Ok(if at_hand.is_empty() {
-            json!({
-                "tools": [],
-                "note": "Nothing fits these words. Try others, or a name from your list.",
-            })
-        } else {
-            json!({ "tools": [], "you_had_already": at_hand, "note": "Nothing else fits these words. The ones in `you_had_already` you can call by their names." })
-        });
+        return Ok(json!({
+            "tools": [],
+            "note": "Nothing fits these words. Try others, or a name from your list.",
+        }));
     }
 
     let (own, connected): (Vec<_>, Vec<_>) = found.into_iter().partition(|entry| entry.is_own);
@@ -632,10 +588,6 @@ pub async fn find_tools(
         );
     }
 
-    if !at_hand.is_empty() {
-        answer["you_had_already"] = json!(at_hand);
-    }
-
     Ok(answer)
 }
 
@@ -659,7 +611,6 @@ mod tests {
             server,
             about: None,
             tools: tools.into_iter().map(|tool| (tool, false)).collect(),
-            at_hand: Vec::new(),
         }
     }
 
@@ -704,45 +655,6 @@ mod tests {
 
         let huge = offer("A", vec![tool("a__b", &"word ".repeat(MAX_TOKENS))]);
         assert!(Catalog::new(&[], &[], &[huge], Loaded::default()).has_connected());
-    }
-
-    #[test]
-    fn what_is_at_hand_is_never_looked_up() {
-        let history = Offer {
-            at_hand: vec!["history__search".to_owned()],
-            ..offer(
-                "History",
-                vec![
-                    tool("history__search", "Search it"),
-                    tool("history__crawl", "Read a site"),
-                ],
-            )
-        };
-        let notes = (0..MAX_SENT).map(|at| tool(&format!("notes__t{at}"), "Something about notes"));
-        let catalog = Catalog::new(&[], &[], &[history, offer("Notes", notes.collect())], Loaded::default());
-
-        assert!(catalog.entry("history__search").is_none());
-        assert!(
-            catalog
-                .names()
-                .contains("- History: history__crawl (you already have its history__search)")
-        );
-        assert_eq!(names(&catalog.search("search history")), ["history__crawl"]);
-        assert_eq!(catalog.already_there("search history"), ["history__search"]);
-        assert!(catalog.already_there("notes").is_empty());
-
-        let the_history = Offer {
-            at_hand: vec!["the_history__search".to_owned()],
-            ..offer("The History", vec![tool("the_history__search", "Search the history")])
-        };
-        let notes = (0..MAX_SENT).map(|at| tool(&format!("notes__t{at}"), "Something about notes"));
-        let catalog = Catalog::new(
-            &[],
-            &[],
-            &[the_history, offer("Notes", notes.collect())],
-            Loaded::default(),
-        );
-        assert!(catalog.already_there("read the weather").is_empty());
     }
 
     #[test]

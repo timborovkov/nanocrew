@@ -293,9 +293,8 @@ async fn a_group_it_looks_up_comes_last_and_stays(app: Application) -> laravel::
     Ok(())
 }
 
-/// The others are only names until it looks them up.
 #[laravel::test(app = on_demand)]
-async fn the_tools_of_a_work_history_are_always_sent(app: Application) -> laravel::Result<()> {
+async fn the_tools_of_a_work_history_are_looked_up_too(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano(&app, Provider::Anthropic, "claude-a").await?;
     let server = McpServer::factory()
         .for_(McpServer::user, &user)
@@ -313,15 +312,17 @@ async fn the_tools_of_a_work_history_are_always_sent(app: Application) -> larave
     }
 
     work_history::begin(&server, &login(), HistoryService::Timeline).await?;
-    let (_provider, requests) = anthropic_that(vec![Says::Text("Hello.")]);
-    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Hello").await?;
+    let (_provider, requests) = anthropic_that(vec![
+        Says::Calls("find_tools", json!({ "query": "search the timeline" })),
+        Says::Text("We chose Mollie."),
+    ]);
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "What did we decide?").await?;
     settle(&nano).await?;
 
     let requests = requests.lock().expect("lock");
-    let sent = tools_in(&requests[0]);
-    let has = |part: &str| sent.iter().any(|name| name.contains(part));
-    assert!(has("timeline_search"), "{sent:?}");
-    assert!(!has("timeline_crawl") && !has("__t1"), "{sent:?}");
+    let has_search = |request| tools_in(request).iter().any(|name| name.contains("timeline_search"));
+    assert!(!has_search(&requests[0]) && has_search(&requests[1]));
+    assert!(requests[0]["system"].to_string().contains("work history"));
 
     Ok(())
 }

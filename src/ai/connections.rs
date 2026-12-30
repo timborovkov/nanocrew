@@ -152,7 +152,6 @@ impl Connections {
             .map(|line| Offer {
                 server: &line.server.name,
                 about: apps::router_at(&line.server.address).map(|app| app.about),
-                at_hand: line.at_hand(),
                 tools: line
                     .tools
                     .iter()
@@ -238,9 +237,8 @@ impl Connections {
 
         let about_looking_up = if catalog.has_connected() {
             format!(
-                " They have too many tools to send you all of them, so for these you only have the names here. Before \
-                 you use one, get it with find_tools. Don't say that you can't do something before you looked there. \
-                 They are:{}",
+                " They have too many tools to send you all of them, so you only have their names here. Before you use \
+                 one, get it with find_tools. Don't say that you can't do something before you looked there. They are:{}",
                 catalog.names()
             )
         } else {
@@ -309,16 +307,6 @@ async fn refresh(server: &McpServer) {
 }
 
 impl Line {
-    /// The names of the tools that never have to be looked up.
-    fn at_hand(&self) -> Vec<String> {
-        let Some(history) = &self.history else {
-            return Vec::new();
-        };
-        let tools = self.tools.iter().filter(|tool| history.is_at_hand(&tool.name));
-
-        tools.map(|tool| model_name(&self.server.slug, &tool.name)).collect()
-    }
-
     /// What a nano should know about it if it's the work history.
     fn about_history(&self) -> Option<String> {
         let service = self.history.as_ref()?.service;
