@@ -106,6 +106,8 @@ A nano can work on your other machines, for example over SSH. There are two ways
 
 The nano is a device of its own in your network. Nothing there can connect to its computer. `ssh`, `scp`, `rsync` and Git over SSH find your machines by name, and other programs can use the proxy at `socks5h://127.0.0.1:1055`. The nano's browser and its other tools for the web don't go through it.
 
+While a nano works on something, its commands over SSH share one connection to each machine, so only the first has to sign in. If you add its user to a group meanwhile, that counts once the nano signs in again, with its next message or after `ssh -O exit NAME`.
+
 It stays connected when the computer slept, stopped or was replaced. It ends when you press Disconnect, reset the computer, switch [where computers run](places.md) or leave the space, and it isn't in backups. The device can stay in Tailscale's list after that. Remove it there. Before you connect one, read [what a nano can do with that](security.md#your-own-machines).
 
 If Connect says that the image is too old, download or build it again.

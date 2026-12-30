@@ -9,6 +9,12 @@ import { cn } from '@/lib/utils';
 /** How many pixels may be left to scroll while someone still counts as reading the latest. */
 const NEAR = 120;
 
+/** How long after a chat opened or got older lines the browser may still move it by itself. */
+const SETTLE = 500;
+
+/** What someone scrolls with. */
+const TOUCHES = ['touchstart', 'wheel', 'mousedown', 'keydown'];
+
 interface Props {
     scroller: RefObject<HTMLDivElement | null>;
     /** Whether an earlier part is on its way. */
@@ -52,6 +58,8 @@ export default function Timeline({
         let follows = true;
         let isLeaving = false;
         let isUnfolding = false;
+        let wasTouched = false;
+        let settled = performance.now() + SETTLE;
         let last = { top: 0, height: 0, room: 0 };
 
         const left = () => box.scrollHeight - box.scrollTop - box.clientHeight;
@@ -65,11 +73,28 @@ export default function Timeline({
             const isResized = box.scrollHeight !== last.height || box.clientHeight !== last.room;
             const wentUp = !isResized && box.scrollTop < last.top && left() > 1;
 
+            // An iPhone may put a chat back to where it was before older lines came above it...
+            if (wentUp && follows && !wasTouched && performance.now() < settled) {
+                box.scrollTop = box.scrollHeight;
+                look();
+
+                return;
+            }
+
             // The first steps of a jump are still near the end...
             isLeaving = isLeaving && !wentUp && left() < NEAR;
             follows = !wentUp && (follows || (!isLeaving && left() < NEAR));
             look();
             setAtEnd(follows || left() < NEAR);
+        };
+
+        const grow = () => {
+            settled = performance.now() + SETTLE;
+            onScroll();
+        };
+
+        const touch = () => {
+            wasTouched = true;
         };
 
         const leave = () => {
@@ -110,7 +135,8 @@ export default function Timeline({
 
         box.addEventListener('scroll', onScroll, { passive: true });
         box.addEventListener(LEAVE, leave);
-        box.addEventListener(GROWS_ABOVE, onScroll);
+        box.addEventListener(GROWS_ABOVE, grow);
+        TOUCHES.forEach((type) => box.addEventListener(type, touch, { passive: true }));
         box.addEventListener('click', onClick);
         size.observe(content.current);
         size.observe(box);
@@ -118,7 +144,8 @@ export default function Timeline({
         return () => {
             box.removeEventListener('scroll', onScroll);
             box.removeEventListener(LEAVE, leave);
-            box.removeEventListener(GROWS_ABOVE, onScroll);
+            box.removeEventListener(GROWS_ABOVE, grow);
+            TOUCHES.forEach((type) => box.removeEventListener(type, touch));
             box.removeEventListener('click', onClick);
             size.disconnect();
         };

@@ -2,6 +2,7 @@ import { router, usePage } from '@inertiajs/react';
 import { createContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 
+import { dropEntry, makeEntry } from '@/lib/entries';
 import { isStill, usePhone } from '@/lib/media';
 import { canBePulled, goesAway, isOverList, openedFromList, tabOf } from '@/lib/screens';
 import type { Entry } from '@/lib/screens';
@@ -51,7 +52,19 @@ export function useStack(here: string, visiting: Visit | undefined) {
         }
     }
 
+    // Before the browser draws the first step of it...
+    useLayoutEffect(() => {
+        if (!goesIn) {
+            return undefined;
+        }
+
+        makeEntry();
+
+        return dropEntry;
+    }, [goesIn]);
+
     useEffect(watchEntries, []);
+    useKnownList();
 
     function leave() {
         if (visiting) {
@@ -105,9 +118,8 @@ function useMoving() {
 
 /** The chat that was put away, until the page follows. */
 function useLeft(here: string, isGoing: boolean, onReturn: () => void) {
-    const { props } = usePage<SharedProps>();
     const [left, setLeft] = useState<string>();
-    const follow = useEffectEvent(() => goToList(props, () => setLeft(undefined)));
+    const follow = useEffectEvent(() => goToList(() => setLeft(undefined)));
 
     // Once another page is there, whoever comes back to that chat wants to see it...
     if (left !== undefined && left !== here) {
@@ -236,11 +248,40 @@ function place(stage: HTMLElement | null, part?: number): void {
     move('.app-under', ((part ?? 0) - 1) * ALONG);
 }
 
-/**
- * Back in the browser's history if the list was there right before, so it doesn't fill up with it. What it
- * kept of the list is as old as that, so it gets what's known now.
- */
-function goToList(props: SharedProps, onDone: () => void): void {
+/** What the browser kept of the list is as old as when someone left it, so it gets what's known now. */
+function useKnownList(): void {
+    const { props } = usePage<SharedProps>();
+    const update = useEffectEvent(() => {
+        const { crew, groups, archived, toApprove } = props;
+        const stop = router.on('navigate', () => {
+            stop();
+
+            if (location.pathname === '/') {
+                router.replace({
+                    preserveScroll: true,
+                    preserveState: true,
+                    props: (old) => ({ ...old, crew, groups, archived, toApprove }),
+                });
+            }
+        });
+    });
+
+    useEffect(() => {
+        // The page someone leaves is still there then...
+        const onPopState = () => {
+            if (location.pathname === '/') {
+                update();
+            }
+        };
+
+        window.addEventListener('popstate', onPopState);
+
+        return () => window.removeEventListener('popstate', onPopState);
+    }, []);
+}
+
+/** Back in the browser's history if the list was there right before, so it doesn't fill up with it. */
+function goToList(onDone: () => void): void {
     if (fromList === undefined || fromList !== entryIndex()) {
         router.visit('/', {
             showProgress: false,
@@ -250,16 +291,6 @@ function goToList(props: SharedProps, onDone: () => void): void {
 
         return;
     }
-
-    const { crew, groups, archived, toApprove } = props;
-    const stop = router.on('navigate', () => {
-        stop();
-        router.replace({
-            preserveScroll: true,
-            preserveState: true,
-            props: (old) => ({ ...old, crew, groups, archived, toApprove }),
-        });
-    });
 
     window.history.back();
 }

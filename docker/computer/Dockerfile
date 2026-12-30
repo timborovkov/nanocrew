@@ -141,6 +141,14 @@ COPY --from=tailscale /usr/local/bin/tailscaled /usr/local/lib/nanocrew/tailscal
 COPY --from=tailscale /usr/local/bin/tailscale /usr/local/bin/tailscale
 COPY --chmod=755 on-tailnet.sh /usr/local/lib/nanocrew/on-tailnet
 COPY --chmod=644 tailnet.conf /etc/ssh/ssh_config.d/nanocrew.conf
+
+# Lets the commands of a run share a connection to a machine. Only the nano gets to the sockets for that.
+RUN install --directory --owner nano --mode 700 /run/nanocrew-ssh
+COPY --chmod=644 shared-ssh.conf /etc/ssh/ssh_config.d/nanocrew-shared.conf
+COPY --chmod=755 may-share-ssh.sh /usr/local/lib/nanocrew/may-share-ssh
+COPY --chmod=755 ssh.sh /usr/local/bin/ssh
+RUN ln -s ssh /usr/local/bin/scp
+
 COPY --chmod=755 browser.sh /usr/local/lib/nanocrew/chromium
 COPY --from=ports --chmod=644 /no_ports.so /usr/local/lib/nanocrew/no_ports.so
 
