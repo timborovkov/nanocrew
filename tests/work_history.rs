@@ -563,6 +563,49 @@ async fn a_nano_knows_when_the_sign_in_ended(app: Application) -> laravel::Resul
     Ok(())
 }
 
+#[laravel::test(app = at_home)]
+async fn a_nano_never_claims_access_to_one_that_is_down(app: Application) -> laravel::Result<()> {
+    let server = timeline().await;
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
+    connect(&app, &user, &server).await.assert_redirect();
+
+    // It only finds out as this run begins...
+    McpServer::query()
+        .update()
+        .address("http://127.0.0.1:1/mcp".to_owned())
+        .await?;
+    app.travel(1.days());
+    let told = guide(&nano, &user).await?;
+
+    assert!(
+        told.contains("The Timeline didn't work when it was last tried"),
+        "{told}"
+    );
+    assert!(!told.contains("You have access"), "{told}");
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_nano_goes_by_the_tools_as_they_are_now(app: Application) -> laravel::Result<()> {
+    let server = timeline().await;
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
+    connect(&app, &user, &server).await.assert_redirect();
+    look_at_all().await?;
+    McpTool::query().update().rule(ToolRule::Allow).await?;
+    assert!(guide(&nano, &user).await?.contains("Look there before you go on"));
+
+    // Nobody has looked at what it does now...
+    server.change().tools[0] = tool("timeline.search", "Search it in another way.");
+    app.travel(1.days());
+    let told = guide(&nano, &user).await?;
+    assert!(told.contains("has to say yes before you look there"), "{told}");
+
+    Ok(())
+}
+
 /// The first sign-in doesn't allow it, and nothing else is wrong then.
 #[laravel::test(app = at_home)]
 async fn a_question_nobody_allowed_leaves_the_connection_as_it_is(app: Application) -> laravel::Result<()> {

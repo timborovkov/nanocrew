@@ -84,6 +84,11 @@ impl Connections {
         gate.tell_about(nano, connections.versions(), connections.unread())
             .await?;
 
+        // What the nano is told about them goes by it, and their tools may have changed...
+        if asked {
+            gate.refresh(nano).await?;
+        }
+
         Ok(connections)
     }
 
@@ -256,19 +261,27 @@ impl Connections {
         })
     }
 
-    /// Which of them a nano can use now. One whose sign-in ended still has the tools it had.
+    /// Which of them a nano can use now. One whose sign-in ended or that's down still has the tools it had.
     fn about_access(&self) -> String {
         let (ended, open): (Vec<_>, Vec<_>) = self
             .lines
             .iter()
             .filter(|line| !line.tools.is_empty())
             .partition(|line| line.server.needs_sign_in);
+        let (failing, open): (Vec<_>, Vec<_>) = open.into_iter().partition(|line| line.server.problem.is_some());
         let names: Vec<_> = open.iter().map(|line| line.server.name.as_str()).collect();
-        let mut said = match (names.is_empty(), ended.is_empty()) {
+        let mut said = match (names.is_empty(), ended.is_empty() && failing.is_empty()) {
             (true, _) => String::new(),
             (false, true) => " You have access to all of them, so never say that you don't.".to_owned(),
             (false, false) => format!(" You have access to {}, so never say that you don't.", names.join(", ")),
         };
+
+        for line in failing {
+            said.push_str(&format!(
+                " {} didn't work when it was last tried. You can try it, but say so if it still doesn't.",
+                line.server.name
+            ));
+        }
 
         for line in ended {
             said.push_str(&format!(
