@@ -37,6 +37,7 @@ Did you set up Teams before channels worked? [Upload the new app](updates.md#fro
 
 - What you and your nanos write goes through Microsoft's servers. Your company may keep it and be able to read it.
 - Only people in the company you set it up for can link an account. Guests and people from elsewhere get no answer.
+- A picture that a nano puts into its answer comes as a link. If Teams loaded it by itself, whoever has the picture could learn something from its address.
 - You can send pictures, but no other files. Microsoft doesn't let bots that sign in with a client secret read those from March 2027 on. Send them in the app. For files a nano gives you, you get a link to the app.
 - What you forward counts as a stranger's words, so your nanos are more careful with it.
 - When the client secret runs out, the page says so. Make a new one and paste all three again.

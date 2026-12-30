@@ -1,6 +1,7 @@
 //! Microsoft Teams' side of a bot, through the Bot Connector. Only people in the company it's set up for
 //! can use it.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use laravel::cache;
@@ -9,6 +10,7 @@ use laravel::http::client::reqwest::Url;
 use laravel::http::client::reqwest::redirect::Policy;
 use laravel::http::client::{self, Response};
 use laravel::time::ToSpan;
+use pulldown_cmark::{Event, Options, Parser, Tag};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -215,8 +217,13 @@ fn refusal(response: &Response) -> Refusal {
     }
 }
 
-/// Markdown as Teams shows it. It has no links that are only an address.
+/// Markdown as Teams shows it. It has no links that are only an address, and no pictures, which come as links instead.
 pub fn written(markdown: &str) -> String {
+    // Last, because a link can turn into a picture when it's written out...
+    without_pictures(&with_links(markdown))
+}
+
+fn with_links(markdown: &str) -> String {
     let mut is_code = false;
     let mut lines = Vec::new();
 
@@ -255,6 +262,45 @@ fn linked(line: &str) -> String {
     done + rest
 }
 
+/// Pictures as links. Whoever has a picture learns that it was looked at, and what else its address says, so nothing
+/// may load before someone opens it.
+fn without_pictures(markdown: &str) -> String {
+    let mut pictures = BTreeSet::new();
+    let mut tags = BTreeSet::new();
+
+    // A table cuts code in two at a `|`, and what was code can be a picture then. So neither way of reading is enough...
+    for options in [Options::empty(), Options::ENABLE_TABLES] {
+        for (event, range) in Parser::new_ext(markdown, options).into_offset_iter() {
+            match event {
+                Event::Start(Tag::Image { .. }) => {
+                    pictures.insert(range.start);
+                }
+                Event::Html(html) | Event::InlineHtml(html) => {
+                    // Browsers take `<image>` for a picture too...
+                    let found = html.to_ascii_lowercase();
+                    tags.extend(found.match_indices("<im").map(|(at, _)| range.start + at));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let mut done = String::with_capacity(markdown.len());
+
+    for (at, char) in markdown.char_indices() {
+        if tags.contains(&at) {
+            done.push_str("&lt;");
+        } else if pictures.contains(&at) {
+            // Another one right before it would make it a picture again...
+            done.truncate(done.trim_end_matches('!').len());
+        } else {
+            done.push(char);
+        }
+    }
+
+    done
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,6 +313,43 @@ mod tests {
              [https://a.test/z](https://a.test/z)"
         );
         assert_eq!(written("a <http or so"), "a <http or so");
+    }
+
+    #[test]
+    fn pictures_become_links() {
+        for (picture, link) in [
+            (
+                "See ![a cat](https://a.test/c.png).",
+                "See [a cat](https://a.test/c.png).",
+            ),
+            ("!![a](https://a.test/c)", "[a](https://a.test/c)"),
+            ("![a [b] c](https://a.test/c)", "[a [b] c](https://a.test/c)"),
+            ("![a\nb](HTTPS://a.test/c)", "[a\nb](HTTPS://a.test/c)"),
+            ("![a][1]\n\n[1]: https://a.test/c", "[a][1]\n\n[1]: https://a.test/c"),
+            (
+                "[![a](https://a.test/c)](https://b.test)",
+                "[[a](https://a.test/c)](https://b.test)",
+            ),
+            ("!<https://a.test/c>", "[https://a.test/c](https://a.test/c)"),
+            // This only looks like the start of code...
+            ("``` a ` b\n![a](https://a.test/c)", "``` a ` b\n[a](https://a.test/c)"),
+            (
+                "|a|b|\n|-|-|\n|`x|![a](https://a.test/c)` |",
+                "|a|b|\n|-|-|\n|`x|[a](https://a.test/c)` |",
+            ),
+            ("é <IMG src='https://a.test/c'>", "é &lt;IMG src='https://a.test/c'>"),
+        ] {
+            assert_eq!(written(picture), link, "{picture}");
+        }
+
+        for same in [
+            "`![a](https://a.test/c)`",
+            "```md\n![a](https://a.test/c)\n```",
+            "```rust\n#![allow(dead_code)]\nlet a = vec![1];\n```",
+            "Wow! [a](https://a.test), a <b>word</b> and an array![1]",
+        ] {
+            assert_eq!(written(same), same);
+        }
     }
 
     #[test]
