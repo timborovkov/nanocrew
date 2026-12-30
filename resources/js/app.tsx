@@ -5,6 +5,7 @@ import AppLayout from '@/layouts/AppLayout';
 import PageLayout from '@/layouts/PageLayout';
 import SettingsLayout from '@/layouts/SettingsLayout';
 import { watchWork } from '@/lib/busy';
+import { shareEntries } from '@/lib/entries';
 import { guardGoingBack } from '@/lib/goingBack';
 import { watchPointing } from '@/lib/focus-ring';
 import { watchInstall } from '@/lib/install';
@@ -36,6 +37,7 @@ if (guardGoingBack()) {
     keepSameProps();
     watchLeaving();
     guardTyping();
+    shareEntries();
     resumeSharing();
     void createInertiaApp({
         serverHead: true,
