@@ -16,7 +16,7 @@ export const SERVICES: [Service, ...Service[]] = [
     {
         id: 'built_in',
         label: 'Built-in search (free)',
-        about: 'Runs on this server and keeps nothing. It passes searches on to Google and DuckDuckGo. They get the words and this server’s address, but not who asks. They refuse a server that searches a lot, sooner at a cloud provider. Then nanos hear that the search failed, and nothing else takes over. If that happens often, choose another service.',
+        about: 'Runs on this server and keeps nothing. It passes searches on to Google, and to DuckDuckGo when Google finds nothing or doesn’t answer. They get the words and this server’s address, but not who asks. Both can refuse a server that searches a lot, sooner at a cloud provider. Then nanos hear that the search failed, and nothing else takes over. If that happens often, choose another service.',
     },
     {
         id: 'off',

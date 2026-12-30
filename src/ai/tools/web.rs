@@ -27,6 +27,10 @@ pub async fn web_search(
         answer["cost"] = json!(cost);
     }
 
+    if let Some(note) = found.note {
+        answer["note"] = json!(note);
+    }
+
     Ok(answer)
 }
 
