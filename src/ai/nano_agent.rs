@@ -163,7 +163,8 @@ const TAILNET: &str = "Your computer is connected to someone's own Tailscale net
     their names. For anything else, use the proxy socks5h://127.0.0.1:1055, for example `curl --proxy \
     socks5h://127.0.0.1:1055 http://NAME:8080`. If a machine doesn't let you in, tell your owner: they allow it in \
     Tailscale's access rules, or add your public key from ~/.ssh to the machine. These are real machines that people \
-    use. Look before you change anything there, and only do what you were asked to.";
+    use. Commands share one connection to each, so after changing groups there, run `ssh -O exit NAME` to sign in \
+    again. Look before you change anything there, and only do what you were asked to.";
 
 pub struct NanoAgent {
     pub nano: Nano,

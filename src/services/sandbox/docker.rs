@@ -66,6 +66,9 @@ const COMMAND: &str = "NANOCREW_COMMAND";
 /// program can start others while it's being ended. It fails if it can't be sure.
 ///
 /// A program chooses its own name, and only `status` keeps that on one line.
+///
+/// A connection that `ssh` keeps open for a run (`shared-ssh.conf`) writes over its environment, and says which run
+/// it's for in its command line. What to look for there comes as input, or `grep` would find itself.
 const KILL_RUN: &str = r#"failed=0
 [ -z "$2" ] || true > "$2" || failed=1
 tries=0
@@ -73,7 +76,10 @@ clear=0
 while [ "$clear" -lt 2 ]; do
     tries=$((tries + 1))
     [ "$tries" -le 40 ] || exit 1
-    marked=$(grep -lF -- "$1" /proc/[0-9]*/environ 2>/dev/null | cut -d / -f 3 | tr '\n' ' ') || exit 1
+    marked=$({
+        grep -lF -- "$1" /proc/[0-9]*/environ
+        printf '%s\n' "-${1#*=} [mux]" | grep -lF -f - /proc/[0-9]*/cmdline
+    } 2>/dev/null | cut -d / -f 3 | tr '\n' ' ') || exit 1
     if [ -z "$marked" ]; then
         clear=$((clear + 1))
         [ "$clear" -ge 2 ] || sleep 0.1

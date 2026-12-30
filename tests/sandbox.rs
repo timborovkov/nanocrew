@@ -3252,6 +3252,91 @@ async fn a_nano_cannot_get_at_what_signs_in_to_tailscale() -> laravel::Result<()
     Ok(())
 }
 
+/// The computer's image with a server to sign in to over SSH.
+fn image_with_ssh_server() -> String {
+    let tag = "nanocrew-test-ssh";
+    let mut build = std::process::Command::new("docker")
+        .args(["build", "--quiet", "--network", "host", "--tag", tag, "-"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("docker");
+    let recipe = format!(
+        "FROM {}\nRUN apt-get update && apt-get install --yes --no-install-recommends openssh-server\n",
+        computer_image()
+    );
+    std::io::Write::write_all(&mut build.stdin.take().expect("its input"), recipe.as_bytes()).expect("room");
+    assert!(build.wait().expect("an end").success());
+
+    tag.to_owned()
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_runs_commands_share_a_connection_over_ssh() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config(&image_with_ssh_server(), "512m", 30));
+    let name = new_name();
+    let start = r"umask 077; mkdir -p ~/.ssh && cd ~/.ssh
+        ssh-keygen -qt ed25519 -N '' -f id_ed25519 && ssh-keygen -qt ed25519 -N '' -f host && cp id_ed25519.pub authorized_keys
+        printf 'Host shop\n HostName 127.0.0.1\n Port 2222\n StrictHostKeyChecking accept-new\n LogLevel ERROR\n' >config
+        /usr/sbin/sshd -p 2222 -h ~/.ssh/host -o PidFile=none -o UsePAM=no -E ~/.ssh/log && echo started";
+    let started = sandbox.run(&name, start).await?;
+    assert_eq!(started.output, "started\n");
+
+    let of_run = async |run_id, command: &str, github| {
+        let with = With {
+            github,
+            ..With::default()
+        };
+
+        sandbox
+            .run_with(&name, command, run_id, None, with)
+            .await
+            .map(|ran| ran.output)
+    };
+    // How often someone signed in, and how many connections stay open for each run...
+    let count = async || {
+        let look = r"grep -c Accepted ~/.ssh/log; for run in 1 2 3; do pgrep -fc -- '-\['$run'\] \[mux\]'; done";
+        let ran = sandbox.run(&name, look).await?;
+
+        Ok::<_, laravel::Error>(ran.output.split_whitespace().collect::<Vec<_>>().join(" "))
+    };
+
+    let copy = "ssh shop echo one; echo two >two; scp -q two shop:/tmp/two; echo 'cat /tmp/two' | ssh shop";
+    assert_eq!(of_run(Some(1), copy, None).await?, "one\ntwo\n");
+    assert_eq!(of_run(Some(1), "ssh shop echo three", None).await?, "three\n");
+    assert_eq!(count().await?, "1 1 0 0");
+
+    // What stays open never has the token, so a program that would pass it on shares nothing...
+    of_run(Some(2), "/usr/bin/ssh shop true", Some("ghp_test")).await?;
+    assert_eq!(count().await?, "2 1 0 0");
+    assert_eq!(of_run(Some(2), "ssh shop echo four", Some("ghp_test")).await?, "four\n");
+    assert_eq!(count().await?, "3 1 1 0");
+
+    // Without a run nothing would end it...
+    assert_eq!(of_run(None, "ssh shop echo five", None).await?, "five\n");
+    assert_eq!(count().await?, "4 1 1 0");
+
+    // A tunnel stays open for as long as its run, and not only while others use the connection...
+    let tunnel = "ssh -fN -L 2223:127.0.0.1:2222 shop; ssh -p 2223 shop echo six";
+    assert_eq!(of_run(Some(3), tunnel, None).await?, "six\n");
+    assert_eq!(count().await?, "6 1 1 1");
+    let tunnels = "pgrep -fc '^/usr/bin/ssh -f[N]' || true";
+    assert_eq!(sandbox.run(&name, tunnels).await?.output, "1\n");
+
+    // Someone can have it sign in anew, such as after their groups there changed...
+    of_run(Some(2), "ssh -O exit shop 2>/dev/null; ssh shop true", None).await?;
+    assert_eq!(count().await?, "7 1 1 1");
+
+    sandbox.interrupt_run(&name, 1, Halt::ForGood).await?;
+    sandbox.interrupt_run(&name, 3, Halt::ForGood).await?;
+    assert_eq!(sandbox.run(&name, tunnels).await?.output, "0\n");
+    assert_eq!(of_run(Some(2), "ssh shop echo seven", None).await?, "seven\n");
+    assert_eq!(count().await?, "7 0 1 0");
+    sandbox.destroy(&name).await?;
+
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "needs Docker"]
 async fn a_token_for_github_signs_in_git_for_one_command() -> laravel::Result<()> {
