@@ -184,6 +184,41 @@ async fn the_built_in_search_works_from_the_start(app: Application) -> laravel::
     Ok(())
 }
 
+#[laravel::test(app = with_built_in_search)]
+async fn the_built_in_search_only_fails_when_no_engine_answers(app: Application) -> laravel::Result<()> {
+    std::fs::write(concat!(env!("CARGO_TARGET_TMPDIR"), "/search"), "")?;
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (_, nano) = nano(ApprovalMode::Never).await?;
+    let finds = json!({ "results": [{ "title": "Oats", "url": "https://oats.test/", "content": "Kept." }] });
+    let nothing = json!({ "results": [], "unresponsive_engines": [] });
+    let refuses = json!({ "results": [], "unresponsive_engines": [["one", "CAPTCHA"]] });
+
+    // What Google and DuckDuckGo say, how many of them are asked, and how many results that makes...
+    for (google, duckduckgo, asked, results) in [
+        (&finds, &refuses, 1, Some(1)),
+        (&nothing, &refuses, 2, Some(0)),
+        (&refuses, &finds, 2, Some(1)),
+        (&refuses, &refuses, 2, None),
+    ] {
+        let http = client::fake()
+            .with("127.0.0.1:18088/healthz", "OK")
+            .with("127.0.0.1:18088/search*engines=google+cse", google.clone())
+            .with("127.0.0.1:18088/search*engines=duckduckgo", duckduckgo.clone());
+        let chat = work(&nano, vec![search("oats")]).await?;
+        let answer = answers(&chat).pop().expect("an answer");
+
+        assert_eq!(answer["results"].as_array().map(Vec::len), results, "{answer}");
+        assert_eq!(
+            answer.to_string().contains("Neither Google nor DuckDuckGo answered"),
+            results.is_none(),
+            "{answer}"
+        );
+        http.assert_sent_count(1 + asked);
+    }
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn a_nano_searches_and_reads_without_its_computer(app: Application) -> laravel::Result<()> {
     use_keenable().await?;
@@ -860,7 +895,8 @@ async fn nothing_takes_over_for_someones_own_search(app: Application) -> laravel
         ),
         (
             client::response().json(json!({ "results": [], "unresponsive_engines": [["bing", "timeout"]] })),
-            "None of the search engines that SearXNG asks answered, so this wasn't done.",
+            "SearXNG found nothing, but not all of the search engines it asks answered. So this doesn't say that there's \
+             nothing.",
         ),
     ] {
         let http = client::fake().with("*", answer);

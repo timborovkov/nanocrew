@@ -34,7 +34,7 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_COST: f64 = 0.01;
 
 /// A page a search found, in the words of whoever wrote it.
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Found {
     pub title: String,
     pub address: String,
