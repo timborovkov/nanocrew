@@ -3,7 +3,7 @@ use laravel::model::update;
 use laravel::time::Timestamp;
 use serde_json::Value;
 
-use super::{accounts, bots, cards};
+use super::{accounts, bots, cards, questions};
 use crate::actions::messaging::{self, outgoing};
 use crate::actions::shared_files;
 use crate::models::{TelegramCard, TelegramOutgoing};
@@ -32,6 +32,7 @@ async fn send_next(files: bool) -> laravel::Result<()> {
 
     if !files {
         cards::close_settled().await?;
+        questions::close_settled().await?;
     }
 
     let Some(api) = bots::api(&bot).await? else {
@@ -152,6 +153,10 @@ async fn arrived(message: &TelegramOutgoing, message_id: Option<i64>) -> laravel
             .filter(TelegramOutgoing::id.eq(message.id))
             .delete()
             .await?;
+
+        if let (Some(shown_id), Some(message_id)) = (message.question_message_id, message_id) {
+            questions::arrived(shown_id, message_id).await?;
+        }
 
         let (Some(card_id), Some(message_id)) = (message.telegram_card_id, message_id) else {
             return Ok(());

@@ -239,6 +239,8 @@ Telegram may send an update twice, so what it did and that it was handled are sa
 
 In a group of a chat app, a nano answers whoever linked their account and addresses the bot, as if they wrote in private, but where they wrote. It's the nano's one conversation, so it knows what they told it alone. That's what makes it useful there, and also the risk: the model is told that others read along (`deliveries::AMONG_OTHERS`), which isn't a wall. What the app itself sends is one: cards, questions about approval and errors only go to the private chat.
 
+A question with options has buttons in Telegram. It can be closed in many places, such as the app, a newer question or a message in any channel, and none of them should have to know where else it's shown. So `question_messages` says which message shows which question, and the tick that sends looks there for closed ones. Until the buttons are gone, a press on them finds the question closed and says so. The text always has the options in full, because an app cuts what doesn't fit on a button.
+
 Slack is asked for a line that this server opens, so nobody needs a public address. An event is saved before Slack hears that it arrived. Slack doesn't promise to keep what comes while no line is open, so each time one opens, the server reads what linked people wrote since their last message.
 
 Lark has such a line too, but only describes it through its own libraries, so `services::lark` speaks its form of it. What both share is in `services::chat_line`.

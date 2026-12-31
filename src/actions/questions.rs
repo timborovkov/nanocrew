@@ -23,6 +23,7 @@ use crate::actions::{approvals, delegation};
 use crate::models::{
     ApprovalMode, ChatId, Choice, Group, GroupMessage, Nano, OnBehalf, Person, Question, QuestionStatus, Run, Trigger,
 };
+use crate::services::feed::Feed;
 use crate::services::hidden::reveal;
 
 pub const OPTIONS: std::ops::RangeInclusive<usize> = 2..=4;
@@ -201,61 +202,73 @@ pub async fn pass_over(chat: ChatId, person: Person, written_at: Timestamp) -> l
 }
 
 /// Send the option someone clicked as their message. It counts once, however often they click and wherever.
-pub async fn answer(question: &Question, option: u32, login: &Login) -> laravel::Result<Result<Nano, Refusal>> {
+pub async fn answer(question: &Question, option: u32, login: &Login) -> laravel::Result<Result<(), Refusal>> {
+    let nano = Nano::find_or_fail(question.nano_id).await?;
+    let answered = login
+        .transaction(async || record_answer(question, &nano, option).await)
+        .await?;
+
+    if let Err(refusal) = answered {
+        return Ok(Err(refusal));
+    }
+
+    go_on(&nano).await?;
+
+    Ok(Ok(()))
+}
+
+/// The rest of `answer`, once what it saved is there.
+pub async fn go_on(nano: &Nano) -> laravel::Result<()> {
+    // Everyone sees it come in, as they do with a message in a group...
+    laravel::resolve::<Feed>().await?.space_changed(nano.space_id);
+
+    runs::start(nano).await
+}
+
+/// The part of `answer` that belongs in a transaction, which ends without saving anything if this fails. Call `go_on`
+/// once that's done. Whoever calls it has checked that it's the answer of the person who was asked.
+pub async fn record_answer(question: &Question, nano: &Nano, option: u32) -> laravel::Result<Result<Run, Refusal>> {
     let Some(label) = question.options.get(option as usize).map(|option| option.label.clone()) else {
         return Ok(Err("That isn’t one of the options.".to_owned()));
     };
 
-    let nano = login
-        .transaction(async || {
-            let taken = Question::query()
-                .filter(Question::id.eq(question.id))
-                .filter(Question::status.eq(QuestionStatus::Open))
-                .update()
-                .status(QuestionStatus::Answered)
-                .picked(Some(option))
-                .await?;
-
-            if taken == 0 {
-                return Ok(None);
-            }
-
-            let nano = Nano::find_or_fail(question.nano_id).await?;
-            let person = Person::from(question);
-            let (trigger, place) = match question.group_id {
-                Some(id) => (Trigger::Group, in_group(question, &nano, id, &label).await?),
-                None => (Trigger::Message, Place::default()),
-            };
-            let mut run = runs::add(&nano, person, trigger, "", place).await?;
-            let on_behalf = held_to(question, &nano).await?;
-
-            update!(run {
-                question_id: question.id,
-                picked: label.as_str(),
-                // Work that's held to less than this would take it out of its limits...
-                steers: run.steers && on_behalf.is_none(),
-                on_behalf: on_behalf.map(Json),
-            })
-            .await?;
-
-            if let Some(mark) = &question.mark {
-                marks::give(&mut run, mark).await?;
-            }
-
-            Ok(Some(nano))
-        })
+    let taken = Question::query()
+        .filter(Question::id.eq(question.id))
+        .filter(Question::status.eq(QuestionStatus::Open))
+        .update()
+        .status(QuestionStatus::Answered)
+        .picked(Some(option))
         .await?;
 
-    let Some(nano) = nano else {
+    if taken == 0 {
         return Ok(Err(
             "This question is closed: it was answered, or you wrote something since. Write what you want instead."
                 .to_owned(),
         ));
+    }
+
+    let person = Person::from(question);
+    let (trigger, place) = match question.group_id {
+        Some(id) => (Trigger::Group, in_group(question, nano, id, &label).await?),
+        None => (Trigger::Message, Place::default()),
     };
+    let mut run = runs::add(nano, person, trigger, "", place).await?;
+    let on_behalf = held_to(question, nano).await?;
 
-    runs::start(&nano).await?;
+    update!(run {
+        question_id: question.id,
+        picked: label.as_str(),
+        // Work that's held to less than this would take it out of its limits...
+        steers: run.steers && on_behalf.is_none(),
+        on_behalf: on_behalf.map(Json),
+    })
+    .await?;
 
-    Ok(Ok(nano))
+    if let Some(mark) = &question.mark {
+        marks::give(&mut run, mark).await?;
+    }
+
+    Ok(Ok(run))
 }
 
 /// Whoever the work that asked was really for, with the mode it went by. A click allows nothing, so what comes of it
@@ -282,15 +295,20 @@ async fn held_to(question: &Question, nano: &Nano) -> laravel::Result<Option<OnB
     }))
 }
 
+/// Whether the nano is still in the group it asked in, if it was one.
+pub async fn is_still_there(question: &Question, nano: &Nano) -> laravel::Result<bool> {
+    let Some(group_id) = question.group_id else {
+        return Ok(true);
+    };
+    let group = Group::find_or_fail(group_id).await?;
+    let members = groups::members(&group).await?;
+
+    Ok(members.iter().any(|(_, member)| member.id == nano.id))
+}
+
 /// Say it in the group, where only the nano that asked gets a turn, whoever the option names.
 async fn in_group(question: &Question, nano: &Nano, group_id: u64, label: &str) -> laravel::Result<Place> {
-    let group = Group::find_or_fail(group_id).await?;
-    let is_member = groups::members(&group)
-        .await?
-        .iter()
-        .any(|(_, member)| member.id == nano.id);
-
-    if !is_member {
+    if !is_still_there(question, nano).await? {
         return Err(laravel::abort_with(409, "This nano isn’t in the group any more."));
     }
 
@@ -476,6 +494,11 @@ pub async fn was_told(run: &Run) -> laravel::Result<()> {
 
 /// A question as people read it where there's nothing to click. A number is an answer like any other text.
 pub fn in_words(question: &Question) -> String {
+    format!("{}\n\nAnswer with a number, or in your own words.", written(question))
+}
+
+/// The question with all of its options, numbered.
+pub fn written(question: &Question) -> String {
     let options = question
         .options
         .iter()
@@ -485,9 +508,5 @@ pub fn in_words(question: &Question) -> String {
             None => format!("\n{number}. {}", reveal(&option.label)),
         });
 
-    format!(
-        "{}{}\n\nAnswer with a number, or in your own words.",
-        reveal(&question.text),
-        options.collect::<String>()
-    )
+    reveal(&question.text) + &options.collect::<String>()
 }

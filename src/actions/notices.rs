@@ -7,7 +7,7 @@ use crate::actions::delegation::Errand;
 use crate::actions::goals::News;
 use crate::actions::messaging::{self, answers, asked};
 use crate::actions::spending::Hold;
-use crate::actions::telegram::{accounts, cards, replies};
+use crate::actions::telegram::{self, accounts, cards, replies};
 use crate::actions::{chat_apps, mail};
 use crate::actions::{delegation, nano_choices, previews, push, questions, routine_runs, subagents};
 use crate::models::{
@@ -218,13 +218,13 @@ async fn about_goal(run: &Run, nano: &Nano, account: Option<TelegramAccount>, ne
         News::Done => ("done", "A nano is done."),
         News::StillAtIt | News::Quiet => ("still at it", "A nano is still at it."),
     };
-    let came_to = match news {
+    let (came_to, question) = match news {
         // The note is only the question, without its options...
         News::NeedsYou(note) => match questions::to_tell(run).await? {
-            Some(question) if question.text == note.trim() => in_brief(&question),
-            _ => note,
+            Some(question) if question.text == note.trim() => (in_brief(&question), Some(question)),
+            _ => (note, None),
         },
-        _ => last_words(run, nano).await?,
+        _ => (last_words(run, nano).await?, None),
     };
     let done = Done {
         chat: run.chat(),
@@ -232,6 +232,7 @@ async fn about_goal(run: &Run, nano: &Nano, account: Option<TelegramAccount>, ne
         what: what.to_owned(),
         plainly,
         came_to,
+        question,
     };
 
     tell(run.into(), nano, account, &done).await
@@ -338,6 +339,7 @@ async fn nano_done(
             (false, Some(_)) => FAILED,
         },
         came_to,
+        question: None,
     };
 
     tell(run.into(), nano, account.filter(|_| !sent_on), &done).await
@@ -362,6 +364,7 @@ async fn ask(
         what: "has a question".to_owned(),
         plainly: "A nano has a question for you.",
         came_to: in_brief(question),
+        question: Some(question.clone()),
     };
 
     tell(first.into(), nano, account, &done).await
@@ -431,6 +434,7 @@ async fn group_done(
         what: what.to_owned(),
         plainly,
         came_to,
+        question: None,
     };
 
     tell(first.into(), &nano, account, &done).await
@@ -535,6 +539,8 @@ struct Done {
     /// What to say when names and words are private.
     plainly: &'static str,
     came_to: String,
+    /// What it asks with options, if that's the news. `came_to` has it in brief.
+    question: Option<Question>,
 }
 
 async fn tell(person: Person, nano: &Nano, account: Option<TelegramAccount>, done: &Done) -> laravel::Result<()> {
@@ -548,15 +554,21 @@ async fn tell(person: Person, nano: &Nano, account: Option<TelegramAccount>, don
     if let Some(account) = account.filter(|account| account.notices) {
         let mut text = Rich::default();
 
-        if is_private {
-            text.push(done.plainly);
-        } else {
+        if !is_private {
             text.push_bold(&title(&done.name, &done.what, false));
-            text.push(&format!("\n{preview}"));
+            text.push("\n");
         }
 
-        text.push(&format!("\n{}", messaging::chat_address(done.chat)));
-        replies::send(&account, nano, done.chat, &text).await?;
+        match &done.question {
+            Some(question) if !is_private => {
+                telegram::questions::ask(&account, nano, question, text, true).await?;
+            }
+            _ => {
+                text.push(if is_private { done.plainly } else { &preview });
+                text.push(&format!("\n{}", messaging::chat_address(done.chat)));
+                replies::send(&account, nano, done.chat, &text).await?;
+            }
+        }
     }
 
     let title = title(&done.name, &done.what, is_private);

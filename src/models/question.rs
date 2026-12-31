@@ -57,6 +57,24 @@ pub enum QuestionStatus {
     Replaced,
 }
 
+/// A message outside the app that shows a question with buttons. It belongs to an account of the one app it's in.
+#[model]
+pub struct QuestionMessage {
+    pub id: u64,
+    pub question_id: u64,
+    pub telegram_account_id: Option<u64>,
+    /// What its buttons send back.
+    #[serde(skip)]
+    pub token: String,
+    /// The message there, as that app names it, once it has arrived.
+    pub sent_as: Option<String>,
+    /// Whether its buttons are gone, or on their way out.
+    #[default]
+    pub settled: bool,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
 impl Question {
     pub fn chat(&self) -> ChatId {
         ChatId::shared(self.nano_id, self.group_id)

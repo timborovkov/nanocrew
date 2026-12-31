@@ -5,7 +5,6 @@ use laravel::validation::invalid;
 use crate::actions::devices::Login;
 use crate::actions::questions;
 use crate::models::{Question, QuestionPolicy, User};
-use crate::services::feed::Feed;
 
 #[laravel::input]
 #[validate(authorize(QuestionPolicy::answer, route))]
@@ -19,14 +18,10 @@ pub async fn store(
     Authenticated(_): Authenticated<User>,
     question: Question,
     session: Session,
-    feed: Inject<Feed>,
     Valid(click): Valid<Click>,
 ) -> laravel::Result<Redirect> {
     match questions::answer(&question, click.option, &Login::of(&session)).await? {
-        // Everyone sees it come in, as they do with a message in a group...
-        Ok(nano) => feed.space_changed(nano.space_id),
+        Ok(()) => Ok(Redirect::back()),
         Err(refusal) => invalid!("option" => refusal),
     }
-
-    Ok(Redirect::back())
 }
