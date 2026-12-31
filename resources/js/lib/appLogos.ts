@@ -42,6 +42,8 @@ const LOGOS = new Set([
     'firecrawl',
     'context7',
     'microsoft-learn',
+    'google-maps',
+    'mapbox',
     'composio',
     'treg',
     'monid',
@@ -66,7 +68,6 @@ const AT_COMPOSIO = new Set([
     'figma',
     'gong',
     'google_analytics',
-    'google_maps',
     'google_search_console',
     'googleads',
     'googlebigquery',
@@ -111,6 +112,7 @@ const AT_COMPOSIO = new Set([
 const SAME: Record<string, string> = {
     googlecalendar: 'google-calendar',
     googledrive: 'google-drive',
+    google_maps: 'google-maps',
     cal: 'cal-com',
     hugging_face: 'hugging-face',
 };
