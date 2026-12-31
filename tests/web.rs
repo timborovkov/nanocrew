@@ -1416,7 +1416,7 @@ async fn a_page_with_a_few_nuls_is_read_and_a_file_is_not(app: Application) -> l
         )
         // Each is wrongly called a page or text...
         .with("nul.test/picture", html("\u{89}PNG\r\n\0\0\0\rIHDR"))
-        .with("nul.test/one", html("GIF89a\0"))
+        .with("nul.test/one", html("BM\0"))
         .with(
             "nul.test/mixed",
             html(&format!("{page}{}", "\u{1}\0\u{2}\u{3}".repeat(500))),
