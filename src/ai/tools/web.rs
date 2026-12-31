@@ -1,21 +1,19 @@
 use std::sync::Arc;
 
-use laravel::ai::{self, Attachment, ToolContext};
+use laravel::ai::{self, ToolContext};
 use serde_json::{Value, json};
 
 use crate::actions::web_pages::{Part, PdfPages};
 use crate::actions::{pictures, web_pages, web_search as searches};
 use crate::ai::NanoAgent;
+use crate::ai::page_pictures::{PictureOf, Sight};
 use crate::services::pdf;
 use crate::services::sandbox::UNTRUSTED;
 
-const PICTURE_FOLLOWS: &str = "The picture comes right after this. If it isn't there any more, read the address again.";
-const PICTURE_IS_THERE: &str = "You already got this picture before, and it hasn't changed. So it isn't sent again. If it \
-    isn't there any more, read the address again.";
-const TOO_SMALL: &str = "That picture is too small or too narrow to look at.";
-/// Some providers refuse anything smaller. That would look like a model that can't see.
-const MIN_SIDE: u32 = 11;
-const MIN_PIXELS: u32 = 1_024;
+const PICTURE_FOLLOWS: &str = "The picture comes right after this. If you don't see it, read the address again, and never \
+    guess what it shows.";
+const PICTURE_IS_THERE: &str = "You already have this picture, so it isn't sent again. If you don't see it, read the \
+    address again, and never guess what it shows.";
 const CANNOT_SEE: &str = "That's a picture, and your model can't look at pictures. Trying again won't help. Go by what the \
     page it's on says about it, or say that you can't see it. Never guess what it shows.";
 
@@ -101,18 +99,9 @@ async fn look_at(agent: &NanoAgent, call: &ToolContext, page: &Part, file: Arc<V
     }
 
     let redrawn = pictures::redraw(Arc::unwrap_or_clone(file)).await?;
+    let of = PictureOf::Web(page.address.clone());
+    let Sight { name, is_new } = agent.pictures.show_one(&call.tool_call_id, of, &redrawn)?;
+    let note = if is_new { PICTURE_FOLLOWS } else { PICTURE_IS_THERE };
 
-    if redrawn.width.min(redrawn.height) < MIN_SIDE || redrawn.width * redrawn.height < MIN_PIXELS {
-        return Err(laravel::abort_with(422, TOO_SMALL));
-    }
-
-    let picture = Attachment::from_bytes(&redrawn.bytes, redrawn.media_type);
-
-    // A new mark also tells a picture that changed from a nano that goes round in circles...
-    Ok(
-        match agent.pictures.show_one(&call.tool_call_id, &page.address, picture) {
-            Some(mark) => json!({ "warning": UNTRUSTED, "page": page, "picture": mark, "note": PICTURE_FOLLOWS }),
-            None => json!({ "warning": UNTRUSTED, "page": page, "note": PICTURE_IS_THERE }),
-        },
-    )
+    Ok(json!({ "warning": UNTRUSTED, "page": page, "picture": name, "note": note }))
 }

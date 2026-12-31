@@ -19,6 +19,7 @@ New:
 - **Nanos can send mail with Gmail.** Google asks you before a mail goes to someone else, and Nanocrew now shows you that question as a card. Before, sending failed. Other connected services that ask first work the same way. [When a service asks you](https://github.com/timborovkov/nanocrew/blob/main/docs/connections.md#when-a-service-asks-you)
 - **Nanos look at pictures on the web.** Give one the address of a chart, a diagram or another picture, and it tells you what it shows, without opening its browser. It needs a model that can see. [How a page is read](https://github.com/timborovkov/nanocrew/blob/main/docs/web-search.md#pictures)
 - **Connect Google Maps or Mapbox.** Your nanos can then look up places, opening hours and routes. Both are in Settings, under Apps. You need an account of your own there, and pay above a free monthly limit, so nanos ask before each use until you always allow it. [What each can do](https://github.com/timborovkov/nanocrew/blob/main/docs/connections.md#google-maps)
+- **Nanos look at pictures on their computer.** A nano can check how a chart it drew turned out, and see pictures it downloaded or made. That needs a model that can look at pictures. [How it works](https://github.com/timborovkov/nanocrew/blob/main/docs/computers.md#pictures-among-its-files)
 
 Changed:
 

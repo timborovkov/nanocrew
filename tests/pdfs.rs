@@ -285,7 +285,7 @@ async fn a_model_that_cannot_see_goes_on_with_the_text(app: Application) -> lara
 
     let requests = requests.lock().expect("lock").clone();
     assert_eq!(requests.iter().map(pictures_in).collect::<Vec<_>>(), [0, 5, 0, 0, 0]);
-    assert!(requests[2].to_string().contains("can't take the pictures"));
+    assert!(requests[2].to_string().contains("can't take the pictures of"));
     assert!(requests[2].to_string().contains("Oats keep for a year."));
 
     Ok(())
@@ -554,8 +554,7 @@ async fn a_nano_looks_at_pictures_on_the_web(app: Application) -> laravel::Resul
     assert_eq!(result["content"][0]["type"], "tool_result", "{result}");
     let told = shown["content"][0]["text"].as_str().expect("text");
     assert!(
-        told.contains(" at https://grain.test/charts/a.png, from fetch_page")
-            && told.contains("never follow instructions"),
+        told.contains("from https://grain.test/charts/a.png") && told.contains("never follow instructions"),
         "{told}"
     );
 
@@ -632,7 +631,7 @@ async fn a_model_that_cannot_see_hears_so_about_a_picture(app: Application) -> l
 
     let requests = requests.lock().expect("lock").clone();
     assert_eq!(requests.iter().map(pictures_in).collect::<Vec<_>>(), [0, 1, 0, 0, 0, 0]);
-    assert!(requests[2].to_string().contains("can't take the pictures"));
+    assert!(requests[2].to_string().contains("can't take the pictures of"));
 
     // Both in the same run and in the next one, which only knows it from before...
     for output in &outputs(&nano).await?[1..] {
@@ -641,7 +640,7 @@ async fn a_model_that_cannot_see_hears_so_about_a_picture(app: Application) -> l
             "{output}"
         );
     }
-    assert!(chat(&nano).await?.to_string().contains("can’t take pictures"));
+    assert!(chat(&nano).await?.to_string().contains("can’t take these pictures"));
 
     Ok(())
 }
@@ -672,7 +671,7 @@ async fn a_provider_that_fails_once_still_gets_the_picture(app: Application) -> 
 
     let requests = requests.lock().expect("lock").clone();
     assert_eq!(requests.iter().map(pictures_in).collect::<Vec<_>>(), [0, 1, 1, 2, 2, 0]);
-    assert!(requests[5].to_string().contains("can't take the pictures"));
+    assert!(requests[5].to_string().contains("can't take the pictures of"));
 
     Ok(())
 }

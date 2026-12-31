@@ -592,7 +592,10 @@ fn is_picture(download: &Download) -> bool {
     let media_type = media_type.split(';').next().unwrap_or_default().trim();
     let kinds = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
-    pictures::is_one(&download.bytes) || kinds.iter().any(|kind| media_type.eq_ignore_ascii_case(kind))
+    // A text may begin like a GIF too, but has no NUL...
+    let is_one = pictures::is_one(&download.bytes) && download.bytes.contains(&0);
+
+    is_one || kinds.iter().any(|kind| media_type.eq_ignore_ascii_case(kind))
 }
 
 /// What a file is called, going by its address.

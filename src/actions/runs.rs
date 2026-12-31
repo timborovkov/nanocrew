@@ -53,17 +53,17 @@ const INTERRUPTED: &str = "The server restarted while you were working. Check wh
 const BROKE_OFF: &str = "Your last answer broke off before you were finished, and only its beginning arrived. Carry on \
     from there. If it was a message to someone, write all of it again.";
 
-/// What a nano hears once its model turned the pictures of pages down.
-const NO_PICTURES: &str = "Your model can't take the pictures you just asked for, so you didn't see them. Carry on with \
-    the text you have, and say so if something you need is only in a picture. Never guess what one shows.";
-/// How that note began before and does now, because chats keep the old one.
-const NO_PICTURES_START: &str = "Your model can't take the pictures ";
+/// What a nano hears once its model turned the pictures of pages and files down.
+const NO_PICTURES: &str = "Your model can't take the pictures of what you just read, so you don't see any. Carry on \
+    with the text, and say so if something you need is only in a picture. Never guess what one shows.";
+/// How that began in every version, because chats keep it.
+const NO_PICTURES_START: &str = "Your model can't take the pictures of ";
 
 /// What people read in the chat instead of a note that has a nano go on.
 pub fn why_it_went_on(note: &str) -> &'static str {
     match note {
         BROKE_OFF => "The connection to its model broke off, so it went on from there.",
-        _ if note.starts_with(NO_PICTURES_START) => "Its model can’t take pictures, so it went on without them.",
+        _ if note.starts_with(NO_PICTURES_START) => "Its model can’t take these pictures, so it went on without them.",
         _ => "The server restarted, so it picked up where it left off.",
     }
 }
