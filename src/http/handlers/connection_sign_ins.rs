@@ -1,4 +1,3 @@
-use axum::http::header::AUTHORIZATION;
 use laravel::http::Response;
 use laravel::inertia;
 use laravel::prelude::*;
@@ -66,7 +65,10 @@ pub async fn store(
 
     let secret = read_secret("secret", input.secret)?.ok_or_else(|| refused("secret", "Enter the new one."))?;
     let secret = match (&mcp_server.header_name, apps::at(&mcp_server.address)) {
-        (Some(name), Some(app)) if *name == AUTHORIZATION.as_str() => app.authorization(&secret).unwrap_or(secret),
+        (Some(name), Some(app)) => match app.header(&secret) {
+            Some((own, value)) if own == name => value,
+            _ => secret,
+        },
         _ => secret,
     };
     let credential = match &mcp_server.header_name {
