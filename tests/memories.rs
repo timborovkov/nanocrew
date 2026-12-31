@@ -299,7 +299,10 @@ async fn a_nano_cannot_save_keys_or_passwords(_app: Application) -> laravel::Res
             let output = refused["output"].to_string();
 
             assert_eq!(refused["failed"], true, "{output}");
-            assert!(output.contains("Nothing was saved"), "{output}");
+            assert!(
+                output.contains("Nothing was saved, because this seems to have a"),
+                "{output}"
+            );
             assert!(!output.contains(secret), "{output}");
         }
     }

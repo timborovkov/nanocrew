@@ -1093,6 +1093,16 @@ export function memoryNote(use: ToolUse): string | undefined {
     const text = (name: string) => reveal(asText(use.arguments[name]));
     const outcome = (done: string, failed: string, denied: string) =>
         use.denied ? denied : use.failed ? failed : done;
+    const secret = secretIn(use);
+
+    // Without the text, or the chat would show what the memory may not have...
+    if (secret && use.tool === 'remember') {
+        return `Not saved to memory: that may hold ${secret}.`;
+    }
+
+    if (secret && use.tool === 'correct_memory') {
+        return `Didn’t correct its memory: that may hold ${secret}.`;
+    }
 
     switch (use.tool) {
         case 'remember':
@@ -1110,6 +1120,15 @@ export function memoryNote(use: ToolUse): string | undefined {
         default:
             return undefined;
     }
+}
+
+/** What kind of secret kept something out of memory. Goes by how the server starts its answer to the nano. */
+function secretIn(use: ToolUse): string | undefined {
+    return use.failed
+        ? /^Nothing was saved, because this seems to have (.+?) in it,/.exec(
+              asText(use.output?.value),
+          )?.[1]
+        : undefined;
 }
 
 /**

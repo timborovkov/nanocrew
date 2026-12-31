@@ -251,7 +251,7 @@ pub async fn forget(memory: &Memory, seen: Option<&str>) -> laravel::Result<Save
 }
 
 /// Keep keys and passwords out of what a nano writes. What a person types is theirs, so that stays as it is. The error
-/// only says what kind of thing it was, because it ends up in the chat.
+/// only says what kind of thing it was, because it ends up in the chat. `secretIn` in `lib/tools.ts` goes by its start.
 fn refuse_secrets(author: &Author, text: &str) -> laravel::Result<()> {
     if author.nano_id.is_none() {
         return Ok(());
