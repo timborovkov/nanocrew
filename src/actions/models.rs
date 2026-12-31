@@ -207,6 +207,26 @@ pub fn group(connections: &[ModelConnection]) -> Vec<ModelGroup> {
         .collect()
 }
 
+/// What a model may read about each connection. Its label can have an email or the end of a key in it, so two with
+/// one provider are numbered instead.
+pub fn names_for_models(connections: &[ModelConnection]) -> Vec<String> {
+    let labels: Vec<String> = connections.iter().map(label).collect();
+
+    labels
+        .iter()
+        .enumerate()
+        .map(|(at, label)| {
+            if labels.iter().filter(|other| *other == label).count() > 1 {
+                let number = labels[..=at].iter().filter(|other| *other == label).count();
+
+                format!("{label} {number}")
+            } else {
+                label.clone()
+            }
+        })
+        .collect()
+}
+
 pub async fn connections(user_id: u64) -> laravel::Result<Vec<ModelConnection>> {
     ModelConnection::query()
         .filter(ModelConnection::user_id.eq(user_id))

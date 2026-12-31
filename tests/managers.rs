@@ -424,6 +424,61 @@ async fn it_finds_only_the_models_of_whoever_it_works_for(_app: Application) -> 
 }
 
 #[laravel::test]
+async fn two_accounts_with_one_provider_are_told_apart(app: Application) -> laravel::Result<()> {
+    let (user, mira, otto) = team(ApprovalMode::Auto).await?;
+    for hint in ["work@example.com", "home@example.com"] {
+        let mut connection = connect(&user, &["thrifty-1"]).await?;
+        update!(connection {
+            key_hint: Some(hint.to_owned())
+        })
+        .await?;
+    }
+    let to = |provider: Option<&str>| {
+        Reply::call(
+            "change_nano",
+            json!({ "id": otto.id, "model": "thrifty-1", "provider": provider }),
+        )
+    };
+    let fake = ai::fake()
+        .script::<NanoAgent>([Reply::call("list_models", json!({})), Reply::text("Two.")])
+        .script::<NanoAgent>([to(None)])
+        .script::<NanoAgent>([to(Some("Anthropic 2"))])
+        .script::<NanoAgent>([Reply::text("Done.")])
+        .script::<NanoAgent>([
+            Reply::call("change_nano", json!({ "id": otto.id, "model": "main" })),
+            Reply::text("Done."),
+        ])
+        .script::<Reviewer>([Reply::text(PASS)]);
+
+    // The model never gets to know whose accounts they are...
+    say(&mira, "Which models are there?").await?;
+    let found = result(&mira).await?;
+    assert!(found.contains("Anthropic 1") && found.contains("Anthropic 2") && !found.contains("example.com"));
+
+    // ...so it's told that there are two, and says which. Their owner sees whose that is.
+    say(&mira, "Give Otto the one at home").await?;
+    assert_eq!(nano_choices::of(&otto, &user).await?.model_name, None);
+    let card = chat(&mira).await?["cards"][0].clone();
+    assert_eq!(
+        card["questions"][0]["nano"]["parts"][0]["after"],
+        "thrifty-1, Anthropic (home@example.com)"
+    );
+    answer(&app, &user, &mira, &card, true).await?;
+    assert_eq!(
+        nano_choices::of(&otto, &user).await?.model_name.as_deref(),
+        Some("thrifty-1")
+    );
+
+    say(&mira, "Back to the usual one").await?;
+    assert_eq!(nano_choices::of(&otto, &user).await?.model_name, None);
+    fake.assert_prompted::<Reviewer>(|prompt| {
+        prompt.text.contains("thrifty-1") && !prompt.text.contains("example.com")
+    });
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn an_always_allow_does_not_cover_other_nanos(_app: Application) -> laravel::Result<()> {
     let (user, mira, _) = team(ApprovalMode::Ask).await?;
     approvals::set_rule(&user, RuleKind::Tool, "create_nano", Effect::Allow).await?;

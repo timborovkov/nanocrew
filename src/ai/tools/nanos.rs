@@ -74,6 +74,8 @@ pub async fn create_nano(
     /// The id of a model from list_models, if your owner wants a certain one or the work clearly calls for another.
     /// Without it, it uses the one all their nanos use.
     model: Option<String>,
+    /// Who has that model, by the name from list_models. Only needed if several do.
+    provider: Option<String>,
     /// How much it thinks: low, medium or high. Without it, as much as all their nanos.
     effort: Option<String>,
 ) -> laravel::Result<Value> {
@@ -85,6 +87,7 @@ pub async fn create_nano(
         color,
         picture,
         model,
+        provider,
         effort,
         ..Wanted::default()
     };
@@ -119,6 +122,8 @@ pub async fn change_nano(
     picture: Option<String>,
     /// The id of a model from list_models, or main for the one all your owner's nanos use.
     model: Option<String>,
+    /// Who has that model, by the name from list_models. Only needed if several do.
+    provider: Option<String>,
     /// How much it thinks: low, medium or high, or main for as much as all your owner's nanos.
     effort: Option<String>,
     /// The version that list_nanos gave with its instructions, if you change those.
@@ -133,6 +138,7 @@ pub async fn change_nano(
         color,
         picture,
         model,
+        provider,
         effort,
         version,
     };

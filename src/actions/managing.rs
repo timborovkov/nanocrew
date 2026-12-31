@@ -53,6 +53,8 @@ pub struct Wanted {
     pub color: Option<String>,
     pub picture: Option<String>,
     pub model: Option<String>,
+    /// Who has that model, if several do.
+    pub provider: Option<String>,
     /// How much it thinks.
     pub effort: Option<String>,
     /// Which texts it read before it changes them.
@@ -283,7 +285,7 @@ async fn prepare(
     }
 
     let model = match &wanted.model {
-        Some(model) => match pick(person, model).await? {
+        Some(model) => match pick(person, model, wanted.provider.as_deref()).await? {
             Ok(model) => Some(model),
             Err(reason) => return Ok(Err(reason)),
         },
@@ -652,26 +654,45 @@ async fn note_limit(run: &Run, deed: Deed) -> laravel::Result<()> {
     Ok(())
 }
 
-/// A model from this person's connections, by its ID.
-async fn pick(person: Person, wanted: &str) -> laravel::Result<Result<Option<(u64, String)>, String>> {
+/// A model from this person's connections, by its ID, and by the name `list_models` has for the connection.
+async fn pick(
+    person: Person,
+    wanted: &str,
+    provider: Option<&str>,
+) -> laravel::Result<Result<Option<(u64, String)>, String>> {
     let wanted = wanted.trim();
+    let provider = provider.map(str::trim).filter(|provider| !provider.is_empty());
 
     if wanted == MAIN {
         return Ok(Ok(None));
     }
 
-    let groups = models::groups(person.id()).await?;
-    let found = groups.iter().find_map(|group| {
-        let model = group.models.iter().find(|model| model.id == wanted)?;
+    let connections = models::connections(person.id()).await?;
+    let names = models::names_for_models(&connections);
+    let having: Vec<_> = connections
+        .iter()
+        .zip(&names)
+        .filter(|(connection, _)| connection.models.0.iter().any(|model| model.id == wanted))
+        .filter(|(_, name)| provider.is_none_or(|provider| name.eq_ignore_ascii_case(provider)))
+        .collect();
 
-        Some((group.connection_id, model.id.clone()))
-    });
-
-    Ok(match found {
-        Some(found) => Ok(Some(found)),
-        None => Err(format!(
-            "Your owner doesn't have that model. Look with list_models, or use {MAIN} for the one all their nanos use."
+    Ok(match having[..] {
+        [(connection, _)] => Ok(Some((connection.id, wanted.to_owned()))),
+        [] => Err(format!(
+            "Your owner doesn't have that model{}. Look with list_models, or use {MAIN} for the one all their nanos \
+             use.",
+            if provider.is_some() { " there" } else { "" }
         )),
+        // Each may cost something else, and reads what the nano does...
+        _ => {
+            let names: Vec<_> = having.iter().map(|(_, name)| name.as_str()).collect();
+
+            Err(format!(
+                "Several of your owner's providers have that model: {}. Say which in provider, and ask them if you \
+                 don't know.",
+                names.join(", ")
+            ))
+        }
     })
 }
 
@@ -696,12 +717,15 @@ pub async fn look_at_models(maker: &Nano, person: Person, search: &str) -> larav
     let main = models::main_model(&user).await?;
     let search = search.to_lowercase();
     let words: Vec<_> = search.split_whitespace().collect();
-    let connections: Vec<_> = models::groups(person.id())
-        .await?
-        .into_iter()
-        .map(|group| {
-            let fitting: Vec<_> = group
+    let connections = models::connections(person.id()).await?;
+    let names = models::names_for_models(&connections);
+    let connections: Vec<_> = connections
+        .iter()
+        .zip(names)
+        .map(|(connection, name)| {
+            let fitting: Vec<_> = connection
                 .models
+                .0
                 .iter()
                 .filter(|model| {
                     let text = format!("{} {}", model.id, model.name).to_lowercase();
@@ -713,7 +737,7 @@ pub async fn look_at_models(maker: &Nano, person: Person, search: &str) -> larav
                 .collect();
 
             json!({
-                "provider": group.label,
+                "provider": name,
                 "models": &fitting[..fitting.len().min(MODELS_NAMED)],
                 "not_shown": fitting.len().saturating_sub(MODELS_NAMED),
             })
