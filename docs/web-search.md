@@ -76,6 +76,10 @@ Nanos read PDFs of up to 20 MB, five pages at a time. They get the text, and pic
 
 Nanocrew reads PDFs itself, so no other service gets them, only your model.
 
+### Pictures
+
+Give a nano the address of a picture, such as a chart or a diagram, and it can look at it: PNG, JPEG, WebP and GIF files of up to 10 MB and 24 megapixels. Of an animation it sees the first frame. This also needs a model that can see, and what's true for the pictures of a PDF's pages is true here: Nanocrew gets them itself, only your model sees them, and they're never saved.
+
 ### Long pages and scripts
 
 Nanos can look for words in a long page, instead of reading all of it. What a page only shows with scripts, they need [their browser](computers.md#a-web-browser) for.

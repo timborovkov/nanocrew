@@ -12,6 +12,8 @@ use crate::services::public_web::{self, Wanted};
 
 /// The largest file a picture is read from.
 pub const MAX_BYTES: usize = 10 * 1024 * 1024;
+/// The same for one from the web, and what to say about more.
+pub const WEB_LIMIT: (usize, &str) = (MAX_BYTES, "That picture's file is over 10 MB.");
 
 /// A small file can hold a huge picture, so its size is read before anything is drawn.
 const MAX_PIXELS: u64 = 24_000_000;
@@ -198,7 +200,7 @@ pub async fn download(address: &str, refuses: impl Fn(&str) -> Option<String>) -
     let wanted = Wanted {
         accept: "image/png, image/jpeg, image/webp, image/gif",
         user_agent: None,
-        limit: |_| (MAX_BYTES, "That picture's file is over 10 MB."),
+        limit: |_| WEB_LIMIT,
     };
     let picture = tokio::time::timeout(TIMEOUT, public_web::download(address, &wanted, refuses))
         .await

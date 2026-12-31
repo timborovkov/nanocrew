@@ -55,7 +55,7 @@ const BROKE_OFF: &str = "Your last answer broke off before you were finished, an
 
 /// What a nano hears once its model turned the pictures of pages and files down.
 const NO_PICTURES: &str = "Your model can't take the pictures of what you just read, so you don't see any. Carry on \
-    with the text, and say so if something you need is only in a picture.";
+    with the text, and say so if something you need is only in a picture. Never guess what one shows.";
 /// How that began in every version, because chats keep it.
 const NO_PICTURES_START: &str = "Your model can't take the pictures of ";
 
@@ -1424,8 +1424,11 @@ async fn go_on_after(
         return again(kit, with, run, progress, so_far).await;
     }
 
+    // Without its picture a nano may have nothing to go on, so a provider that only failed gets it once more...
+    let is_first_hiccup = RunFailure::may_be_a_hiccup(&error) && !tries.has_tried_again();
+
     // They were only ever in the request, so the run goes on from what it has...
-    if RunFailure::may_be_its_contents(&error) && with.pictures.give_up() {
+    if RunFailure::may_be_its_contents(&error) && !is_first_hiccup && with.pictures.give_up() {
         if RunFailure::may_be_an_image(&error) {
             with.model.cannot_see().await?;
         }

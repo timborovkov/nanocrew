@@ -6,6 +6,7 @@ use tokio::sync::Semaphore;
 
 use crate::actions::pictures;
 use crate::ai::NanoAgent;
+use crate::ai::page_pictures::PictureOf;
 use crate::services::sandbox::Sandbox;
 
 const MAX_FILE_BYTES: usize = 1024 * 1024;
@@ -100,7 +101,10 @@ async fn look_at(agent: &NanoAgent, call: &ToolContext, sandbox: &Sandbox, path:
     // A photo also says where it was taken, and that stays here...
     let picture = pictures::redraw(bytes).await?;
     let (width, height) = (picture.width, picture.height);
-    let shown = agent.pictures.show_file(&call.tool_call_id, &picture);
+    let shown = agent
+        .pictures
+        .show_one(&call.tool_call_id, PictureOf::File, &picture)?
+        .name;
 
     Ok(format!(
         "This file is a picture. You see it as picture {shown}, at {width} × {height} pixels. It only stays in sight for a \
