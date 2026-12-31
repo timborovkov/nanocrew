@@ -3,6 +3,7 @@ import { SearchIcon } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import Face from '@/components/Face';
+import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -62,6 +63,7 @@ export default function ArchivedNanos({ open, onOpenChange }: Props) {
 function Rows({ isLong, onLeave }: { isLong: boolean; onLeave: () => void }) {
     const { archived } = usePage<SharedProps>().props;
     const [query, setQuery] = useState('');
+    const [problem, setProblem] = useState<string>();
     const found = listCrew({ crew: [], groups: [], archived }, isLong ? query : '').archived;
 
     return (
@@ -83,6 +85,7 @@ function Rows({ isLong, onLeave }: { isLong: boolean; onLeave: () => void }) {
                     />
                 </div>
             )}
+            {problem && <Problem text={problem} />}
             {found.length === 0 && (
                 <p role="status" className="text-muted-foreground">
                     Nothing matches.
@@ -102,7 +105,10 @@ function Rows({ isLong, onLeave }: { isLong: boolean; onLeave: () => void }) {
                         <Button
                             variant="secondary"
                             aria-label={`Restore ${nano.name}`}
-                            onClick={() => restore(nano)}
+                            onClick={() => {
+                                setProblem(undefined);
+                                restore(nano, setProblem);
+                            }}
                         >
                             Restore
                         </Button>
