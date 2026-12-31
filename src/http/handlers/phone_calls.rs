@@ -94,7 +94,7 @@ pub async fn line(
     ))
 }
 
-async fn answer(mut socket: WebSocket, mut wire: Wire, stranger: Stranger) {
+async fn answer(mut socket: WebSocket, mut wire: Wire, mut stranger: Stranger) {
     let opened = timeout(SAYS_WHO_WITHIN, async {
         loop {
             match socket.recv().await {
@@ -108,7 +108,7 @@ async fn answer(mut socket: WebSocket, mut wire: Wire, stranger: Stranger) {
             }
         }
     });
-    let Ok(Some(opened)) = opened.await else {
+    let Some(Ok(Some(opened))) = stranger.hear(opened).await else {
         return;
     };
     // If it's for no call after all, it's closed at once...
