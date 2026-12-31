@@ -473,6 +473,8 @@ pub enum PartName {
     Color,
     Picture,
     Model,
+    /// How much it thinks.
+    Effort,
 }
 
 impl PartName {

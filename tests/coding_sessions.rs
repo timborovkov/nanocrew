@@ -4,8 +4,8 @@ use app::actions::nanos::open_conversation;
 use app::actions::{chats, coding, coding_sessions, coding_steps, groups, history, runs, spending};
 use app::ai::{Abilities, NanoAgent};
 use app::models::{
-    ApprovalMode, ChatId, CodingAgent, CodingComputer, CodingSession, CodingStep, CodingWorkplace, McpServer, Nano,
-    Outcome, Run, RunStatus, SignIn, Trigger, User,
+    ApprovalMode, ChatId, CodingAgent, CodingComputer, CodingSession, CodingStep, CodingWorkplace, Errand, McpServer,
+    Nano, Outcome, Run, RunStatus, SignIn, Trigger, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::{Browser, Halt, Sandbox};
@@ -275,11 +275,9 @@ async fn a_nano_only_gets_the_workplaces_it_may_use(app: Application) -> laravel
     Ok(())
 }
 
-#[laravel::test]
-async fn a_nano_does_not_send_claude_code_off_without_end(app: Application) -> laravel::Result<()> {
-    let sandbox = app.swap(Sandbox::fake_with_browser());
-    let (user, nano) = set_up(&sandbox, false).await?;
-    let run = create!(Run {
+/// A run in which this nano sends agents off for this person, after a message of theirs.
+async fn at_work(nano: &Nano, user: &User) -> laravel::Result<Run> {
+    create!(Run {
         nano_id: nano.id,
         user_id: user.id,
         trigger: Trigger::Message,
@@ -287,35 +285,351 @@ async fn a_nano_does_not_send_claude_code_off_without_end(app: Application) -> l
         prompt_saved: true,
         attempts: 1_u32,
         chain: "one",
-        status: RunStatus::Running,
+        status: RunStatus::Completed,
         ..
     })
-    .await?;
+    .await
+}
+
+async fn begin(nano: &Nano, run: &Run, what: &str) -> laravel::Result<CodingSession> {
+    let place = CodingWorkplace::query()
+        .filter(CodingWorkplace::user_id.eq(run.user_id))
+        .first_or_fail()
+        .await?;
+    let task = coding_sessions::Task { what, task: what };
+
+    coding_sessions::start(nano, Some(run.id), "call-1", &place, &task).await
+}
+
+async fn all_over() -> laravel::Result<()> {
+    CodingSession::query()
+        .update()
+        .command(None::<String>)
+        .waiting(None::<Json<Errand>>)
+        .await?;
+
+    Ok(())
+}
+
+/// This agent is done, and the others go on.
+async fn ends(id: u64) -> laravel::Result<()> {
+    CodingSession::query()
+        .filter(CodingSession::id.eq(id))
+        .update()
+        .ended(Some(Outcome::Done))
+        .outcome(Some("Claude Code is done.".to_owned()))
+        .await?;
+
+    Ok(())
+}
+
+/// Which tasks were given to an agent on the computer, in this order.
+fn sent(sandbox: &Sandbox) -> Vec<String> {
+    sandbox
+        .commands()
+        .iter()
+        .filter_map(|command| {
+            let arguments = command.lines().next()?.strip_prefix("set -- 'mara/shop' ")?;
+
+            arguments.split('\'').nth(7).map(str::to_owned)
+        })
+        .collect()
+}
+
+async fn states(nano: &Nano, user: &User) -> laravel::Result<Vec<Value>> {
+    let chat = chat(nano, user).await?;
+    let lines = chat["coding"].as_array().into_iter().flatten();
+
+    Ok(lines.map(|line| line["state"].clone()).collect())
+}
+
+#[laravel::test]
+async fn a_nano_does_not_go_on_with_one_task_without_end(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = set_up(&sandbox, false).await?;
+    let run = at_work(&nano, &user).await?;
     let place = CodingWorkplace::query().first_or_fail().await?;
-    let task = coding_sessions::Task {
-        what: "the cart",
-        task: "Fix it",
-    };
     sandbox.go_on(true);
+    let more = async |run: &Run, id| {
+        let told = coding_sessions::go_on(&nano, Some(run.id), "call-2", &place, id, "More").await;
+        all_over().await?;
 
-    for _ in 0..3 {
-        coding_sessions::start(&nano, Some(run.id), "call-1", &place, &task).await?;
+        Ok::<_, laravel::Error>(told)
+    };
+    begin(&nano, &run, "the cart").await?;
+    all_over().await?;
+
+    for _ in 0..4 {
+        more(&run, 1).await??;
     }
 
-    let refused = coding_sessions::start(&nano, Some(run.id), "call-1", &place, &task).await;
-    assert!(refused.is_err_and(|error| error.to_string().contains("3 things")));
-    CodingSession::query().update().command(None::<String>).await?;
-
-    for _ in 0..2 {
-        coding_sessions::go_on(&nano, Some(run.id), "call-2", &place, 1, "More").await?;
-        CodingSession::query().update().command(None::<String>).await?;
-    }
-
-    let refused = coding_sessions::go_on(&nano, Some(run.id), "call-2", &place, 1, "More").await;
+    let refused = more(&run, 1).await?;
     assert!(refused.is_err_and(|error| error.to_string().contains("5 times")));
 
-    let unknown = coding_sessions::go_on(&nano, Some(run.id), "call-2", &place, 99, "More").await;
-    assert!(unknown.is_err_and(|error| error.to_string().contains("3 (the cart)")));
+    // Another task still goes, and so does this one once its owner wrote again...
+    begin(&nano, &run, "the login").await?;
+    all_over().await?;
+    let later = at_work(&nano, &user).await?;
+    more(&later, 1).await??;
+
+    let unknown = more(&later, 99).await?;
+    assert!(unknown.is_err_and(|error| error.to_string().contains("2 (the login), 1 (the cart)")));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_does_not_start_new_tasks_without_end(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = set_up(&sandbox, false).await?;
+    let run = at_work(&nano, &user).await?;
+    sandbox.go_on(true);
+
+    // Those that only wait count too...
+    for _ in 0..30 {
+        begin(&nano, &run, "the cart").await?;
+    }
+
+    let refused = begin(&nano, &run, "the cart").await;
+    assert!(refused.is_err_and(|error| error.to_string().contains("30 tasks")));
+    assert_eq!(sent(&sandbox).len(), 3);
+
+    // After a new message, going on with an old one is a task like any other.
+    all_over().await?;
+    let run = at_work(&nano, &user).await?;
+    let place = CodingWorkplace::query().first_or_fail().await?;
+
+    for id in 1..=30 {
+        coding_sessions::go_on(&nano, Some(run.id), "call-2", &place, id, "More").await?;
+    }
+
+    assert!(begin(&nano, &run, "the cart").await.is_err());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn what_there_is_no_room_for_waits_in_line(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = set_up(&sandbox, false).await?;
+    let _fake = NanoAgent::fake()
+        .reply("One is done.")
+        .reply("And another.")
+        .prevent_stray_prompts();
+    let run = at_work(&nano, &user).await?;
+    sandbox.go_on(true);
+
+    for what in ["one", "two", "three", "four", "five"] {
+        begin(&nano, &run, what).await?;
+    }
+
+    // Nothing starts while there's no room, however often anyone looks...
+    coding_sessions::follow().await?;
+    coding_steps::follow().await?;
+    assert_eq!(sent(&sandbox), ["one", "two", "three"]);
+    assert_eq!(
+        states(&nano, &user).await?,
+        ["working", "working", "working", "in_line", "in_line"]
+    );
+    let line = chat(&nano, &user).await?["coding"][3].clone();
+    assert_eq!((&line["now"], &line["worked_ms"]), (&Value::Null, &json!(0)));
+    let place = CodingWorkplace::query().first_or_fail().await?;
+    let more = coding_sessions::go_on(&nano, Some(run.id), "call-2", &place, 4, "More").await;
+    assert!(more.is_err_and(|error| error.to_string().contains("waits in line")));
+
+    // Whoever came first is next, as its owner said yes to it, and all of that is in the database only. Two looks
+    // at once don't start two...
+    CodingWorkplace::query().update().branch("other").await?;
+    ends(2).await?;
+    let (first, second) = tokio::join!(coding_sessions::follow(), coding_sessions::follow());
+    first?;
+    second?;
+    settle(&nano).await?;
+    assert_eq!(sent(&sandbox), ["one", "two", "three", "four"]);
+    assert!(
+        sandbox
+            .commands()
+            .iter()
+            .any(|command| { command.starts_with("set -- 'mara/shop' 'next' ") && command.contains("'new' 'four'") })
+    );
+    ends(1).await?;
+    coding_sessions::follow().await?;
+    settle(&nano).await?;
+    assert_eq!(sent(&sandbox), ["one", "two", "three", "four", "five"]);
+    assert_eq!(
+        CodingSession::query()
+            .filter(CodingSession::waiting.is_not_null())
+            .count()
+            .await?,
+        0
+    );
+
+    Ok(())
+}
+
+fn with_room_for_one() -> Application {
+    app::testing::configure()
+        .with_env("CODING_AGENTS_AT_ONCE", "1")
+        .create()
+}
+
+#[laravel::test(app = with_room_for_one)]
+async fn everyone_has_a_line_of_their_own(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = set_up(&sandbox, false).await?;
+    let (other, their_nano) = set_up(&sandbox, false).await?;
+    join(&other, nano.space_id).await?;
+    let run = at_work(&nano, &user).await?;
+    sandbox.go_on(true);
+    begin(&nano, &run, "one").await?;
+    begin(&nano, &run, "two").await?;
+    begin(&their_nano, &at_work(&their_nano, &other).await?, "theirs").await?;
+    assert_eq!(sent(&sandbox), ["one", "theirs"]);
+
+    // Nobody else sees what waits, can stop it, or ends it with their own Stop...
+    assert_eq!(states(&nano, &user).await?, ["working", "in_line"]);
+    assert_eq!(states(&nano, &other).await?, Vec::<Value>::new());
+    app.post("/coding-sessions/2/stop")
+        .acting_as(&other)
+        .await
+        .assert_forbidden();
+    runs::stop(&nano, &other).await?;
+    assert_eq!(states(&nano, &user).await?, ["working", "in_line"]);
+
+    Ok(())
+}
+
+#[laravel::test(app = with_room_for_one)]
+async fn what_waits_in_line_can_be_stopped(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = set_up(&sandbox, false).await?;
+    let _fake = NanoAgent::fake().reply("Done.").prevent_stray_prompts();
+    let run = at_work(&nano, &user).await?;
+    sandbox.go_on(true);
+
+    for what in ["one", "two", "three"] {
+        begin(&nano, &run, what).await?;
+    }
+
+    // Only that one, and there's nothing on the computer to end...
+    app.post("/coding-sessions/2/stop")
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+    assert_eq!(states(&nano, &user).await?, ["working", "in_line"]);
+    assert_eq!(sandbox.interrupted_runs(), []);
+    assert_eq!(opened(&app, &user, &nano, 2).await?["state"], "stopped");
+    ends(1).await?;
+    coding_sessions::follow().await?;
+    settle(&nano).await?;
+    assert_eq!(sent(&sandbox), ["one", "three"]);
+
+    // The agent never got that task, so nobody can go on with it...
+    let place = CodingWorkplace::query().first_or_fail().await?;
+    let more = coding_sessions::go_on(&nano, Some(run.id), "call-2", &place, 2, "More").await;
+    assert!(more.is_err_and(|error| error.to_string().contains("knows nothing of the task")));
+
+    // And Stop in the chat, a pause or the end of its nano ends all of them.
+    for way in ["stop", "pause", "delete"] {
+        begin(&nano, &run, "more").await?;
+        let before = sent(&sandbox).len();
+
+        match way {
+            "stop" => runs::stop(&nano, &user).await?,
+            "pause" => spending::pause(&user).await?,
+            _ => nano.clone().delete().await?,
+        }
+
+        coding_sessions::follow().await?;
+        coding_sessions::follow().await?;
+        assert_eq!(coding_sessions::working().count().await?, 0, "{way}");
+        assert_eq!(sent(&sandbox).len(), before, "{way}");
+        User::query()
+            .update()
+            .nanos_paused_at(None::<laravel::time::Timestamp>)
+            .await?;
+        if way != "delete" {
+            begin(&nano, &run, "again").await?;
+        }
+    }
+
+    Ok(())
+}
+
+#[laravel::test(app = with_room_for_one)]
+async fn what_was_cut_off_at_its_turn_does_not_start_twice(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = set_up(&sandbox, false).await?;
+    let fake = NanoAgent::fake().reply("It was cut off.").prevent_stray_prompts();
+    let run = at_work(&nano, &user).await?;
+    sandbox.go_on(true);
+    begin(&nano, &run, "one").await?;
+    begin(&nano, &run, "two").await?;
+    CodingSession::query()
+        .filter(CodingSession::id.eq(1))
+        .update()
+        .command(None::<String>)
+        .await?;
+
+    // The server went away right after it was this one's turn...
+    CodingSession::query()
+        .filter(CodingSession::id.eq(2))
+        .update()
+        .waiting(None::<Json<Errand>>)
+        .await?;
+    coding_sessions::follow().await?;
+    settle(&nano).await?;
+    coding_sessions::follow().await?;
+
+    assert_eq!(sent(&sandbox), ["one"]);
+    fake.assert_prompted(|prompt| prompt.text().contains("cut off as it began"));
+    assert_eq!(session().await?.command, None);
+
+    Ok(())
+}
+
+#[laravel::test(app = with_room_for_one)]
+async fn what_changed_while_something_waited_keeps_it_from_starting(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = set_up(&sandbox, false).await?;
+    let fake = NanoAgent::fake()
+        .reply("It changed.")
+        .reply("You have to sign in.")
+        .prevent_stray_prompts();
+    let run = at_work(&nano, &user).await?;
+    sandbox.go_on(true);
+
+    for (signs_out, said) in [
+        (false, "changed or deleted the code workplace"),
+        (true, "isn't signed in"),
+    ] {
+        begin(&nano, &run, "one").await?;
+        begin(&nano, &run, "two").await?;
+        let before = sent(&sandbox).len();
+
+        if signs_out {
+            CodingComputer::query()
+                .update()
+                .agents(Json(vec![CodingAgent::Codex]))
+                .await?;
+        } else {
+            CodingWorkplace::query().update().repository("mara/blog").await?;
+        }
+
+        CodingSession::query()
+            .filter(CodingSession::waiting.is_null())
+            .update()
+            .command(None::<String>)
+            .await?;
+        coding_sessions::follow().await?;
+        settle(&nano).await?;
+        assert_eq!(sent(&sandbox).len(), before);
+        fake.assert_prompted(|prompt| prompt.text().contains(said));
+        let opened = opened(&app, &user, &nano, session().await?.id).await?;
+        assert_eq!((&opened["state"], &opened["worked_ms"]), (&json!("failed"), &json!(0)));
+        assert!(opened["error"].is_string());
+        CodingWorkplace::query().update().repository("mara/shop").await?;
+    }
 
     Ok(())
 }

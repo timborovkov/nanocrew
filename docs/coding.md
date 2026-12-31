@@ -46,7 +46,7 @@ Ask a nano in its own chat, such as “Have the login in the shop fixed, and a p
 - Each session has a copy of the repository and a branch of its own, so several don't get in each other's way. The agent commits there, pushes that branch and opens a pull request. If you don't want one, say so. It never merges or pushes to another branch by itself.
 - The pull request gets [a card in the chat](using.md#pull-requests).
 - **Stop** at the message box ends the nano's work and all agents it sent off. To end only one, [stop it on its line](#stop-one-agent).
-- For you, three can work at once, for up to six hours each. A nano can send them off five times, and then waits for a new message from you.
+- Several can work at once, and more [wait in line](#how-many-at-once-and-how-often). Each works for up to six hours.
 - A session stays with its agent. After you pick another one for a code workplace, nanos start new sessions there.
 - A session's files are deleted two weeks after it last worked, once a new one starts. What was pushed stays on GitHub.
 - It works in a nano's own chat, not in groups, routines or subagents.
@@ -65,9 +65,20 @@ Click the line, and a panel opens beside the chat with the task and each step: w
 - The panel keeps an agent's last 500 steps, and deletes them 30 days after it last worked. The line and the task stay.
 - If the GitHub token shows up in a step, it's left out.
 
+### How many at once, and how often
+
+These limits keep your computer usable, and keep a nano and an agent from going on forever at your cost:
+
+- **At once:** for each person, three agents work at the same time, over all their nanos, because they share that person's one computer. Whoever runs Nanocrew can [change that](configure.md) with `CODING_AGENTS_AT_ONCE`.
+- **In line:** what there's no room for waits and starts by itself, first come, first served. Its line in the chat says so, and you can [stop it there](#stop-one-agent). It also waits through a restart. While your nano is at its [spending limit](costs.md), what it has in line waits longer and others go first.
+- **Rounds for each task:** a nano can send an agent off five times for the same task. Then it tells you how far it is, and goes on when you write again.
+- **New tasks:** it can have agents work on 30 tasks until you write again.
+
+If you change or delete the code workplace while something waits, that doesn't start, and your nano tells you. After [restoring a backup](backups.md), what waited is stopped, because it may have been done since.
+
 ### Stop one agent
 
-The square on an agent's line, or at the top of its panel, stops only that one. Its nano and the other agents go on. What it did so far stays, and a pull request it opened stays open.
+The square on an agent's line, or at the top of its panel, stops only that one, also while it waits in line. Its nano and the other agents go on. What it did so far stays, and a pull request it opened stays open.
 
 Your nano doesn't write to you about that, but it knows with your next message. To have the agent go on, ask your nano.
 
@@ -76,7 +87,7 @@ Your nano doesn't write to you about that, but it knows with your next message. 
 With **Fix failed checks** on, you don't have to watch the pull requests an agent opens there. When GitHub Actions fails on one, the nano that sent the agent off sends it back to find out why and fix it, in the same session.
 
 - It tries up to three times in a row. If the checks still fail then, the nano tells you and waits for you.
-- Each try counts as one of the five times a nano may send agents off until you write again, and towards your plan with the agent's company.
+- Each try counts as one of the five [rounds for that task](#how-many-at-once-and-how-often), and towards your plan with the agent's company.
 - With **Ask me each time** on, or in the mode Ask, you still say yes before each try. On Auto, a model checks it first.
 - It's for pull requests that agents open or work on after you turned it on, not for those a nano opened itself.
 - **Stop** in the chat, or pausing your nanos, ends it for the pull requests there are. It starts again once an agent works on one again.

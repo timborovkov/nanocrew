@@ -90,6 +90,7 @@ const TOOLS: Record<string, string> = {
     ask_nano: 'Ask other nanos',
     tell_nano: 'Tell other nanos something',
     list_nanos: 'Look at the other nanos',
+    list_models: 'See which models you have',
     create_nano: 'Make other nanos',
     change_nano: 'Change other nanos',
     set_nano_aside: 'Archive other nanos',

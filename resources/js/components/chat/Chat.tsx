@@ -19,7 +19,7 @@ import ModelHint from '@/components/models/ModelHint';
 import { newestOwn, ownCards } from '@/lib/chat';
 import { addTo, answerWith, useMessage, useOpenChat } from '@/lib/message';
 import type { Command } from '@/lib/commands';
-import { isCoding } from '@/lib/coding-sessions';
+import { isCodingOrWaits } from '@/lib/coding-sessions';
 import { hasOwnAtWork } from '@/lib/subagents';
 import type { Answered } from '@/lib/replies';
 import { useVoiceChat } from '@/lib/voice-chat';
@@ -169,7 +169,7 @@ function MessageBox({ nano, chat, scroller, box, onOpenPanel }: MessageBoxProps)
                 chat.working ||
                 chat.teamwork.is_own ||
                 hasOwnAtWork(chat.subagents) ||
-                chat.coding.some(isCoding)
+                chat.coding.some(isCodingOrWaits)
             }
             // It has all the time it needs, so there's nothing to wait for...
             canQueue={chat.queue.is_busy && !message.keepsAt}
