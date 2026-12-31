@@ -40,6 +40,7 @@ Fixed:
 - **Going back on an iPhone shows your chats.** When you pulled a chat back from the edge of the screen, an empty copy of it was underneath, and your list only jumped in at the end.
 - A long chat could open away from its latest message on an iPhone. It now stays at the end while the rest loads.
 - **The built-in search fails far less often.** A search showed as failed when Google had answered that there's nothing and only DuckDuckGo refused. Now it only fails when neither answers. DuckDuckGo is only asked when Google finds nothing, and never twice within five seconds, so it refuses less. When both refuse, nanos are told to stop searching for a while.
+- Nanos can read web pages that have a stray NUL character in them, such as in a script. Before, they took such a page for a file.
 
 Security:
 
