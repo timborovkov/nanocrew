@@ -573,9 +573,10 @@ async fn extract(download: Download) -> laravel::Result<ReadPage> {
 
         Ok(ReadPage {
             address: download.address,
-            title: cut(&page.title, MAX_TITLE_CHARS),
-            text: cut(page.text.trim(), MAX_CHARS),
-            summary: page.summary,
+            // Only now, or a tag that a NUL breaks would work here and not in a browser...
+            title: cut(&page.title.replace('\0', ""), MAX_TITLE_CHARS),
+            text: cut(page.text.replace('\0', "").trim(), MAX_CHARS),
+            summary: page.summary.replace('\0', ""),
             markdown: page.markdown,
             is_markdown,
             ..ReadPage::default()
@@ -669,6 +670,12 @@ impl Pdf {
 const BROKEN_PDF: &str = "That PDF can't be read here. It may be broken, need a password or be too much. If your \
     computer has internet access, download it there.";
 
+/// How many NULs a page may have, whatever its size.
+const FEW_NULS: usize = 8;
+
+/// A longer page may have one for this many bytes. Files that aren't text have far more.
+const BYTES_PER_NUL: usize = 1_000;
+
 #[derive(Clone, Copy)]
 enum Kind {
     Html,
@@ -685,18 +692,20 @@ impl Kind {
                 || (media_type.starts_with("application/") && media_type.ends_with(&format!("+{kind}")))
         };
 
-        // Some say one thing and send another...
-        if text.contains('\0') {
-            return None;
-        }
-
-        // Whatever they call it, nobody writes Markdown like that...
+        let is_html = matches!(media_type.as_str(), "text/html" | "application/xhtml+xml");
         let start = text.trim_start().get(..14).unwrap_or_default().to_ascii_lowercase();
         let is_page = start.starts_with("<!doctype html") || start.starts_with("<html");
 
+        // Some say one thing and send another. But a script in a real page can have a few of these...
+        let nuls = text.matches('\0').count();
+        if nuls > 0 && !(is_html && is_page && nuls <= FEW_NULS.max(text.len() / BYTES_PER_NUL)) {
+            return None;
+        }
+
         match media_type.as_str() {
+            // Whatever they call it, nobody writes Markdown like that...
             "text/markdown" if is_page => Some(Self::Html),
-            "text/html" | "application/xhtml+xml" => Some(Self::Html),
+            _ if is_html => Some(Self::Html),
             "" if text.trim_start().starts_with('<') => Some(Self::Html),
             "" => Some(Self::Plain),
             _ if media_type.starts_with("text/") => Some(Self::Plain),
