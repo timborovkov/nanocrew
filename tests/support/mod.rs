@@ -37,6 +37,8 @@ pub struct Behaviour {
 
 pub enum Call {
     Says(String),
+    /// Answers with these blocks of content.
+    Sends(Value),
     /// Starts a stream that never ends or says anything useful.
     Endless,
     /// Sends one event that never ends.
@@ -342,8 +344,9 @@ impl FakeServer {
             return send(socket, status, &body).await;
         }
 
-        let text = match &self.change().call {
-            Call::Says(text) => Ok(text.clone()),
+        let content = match &self.change().call {
+            Call::Says(text) => Ok(json!([{ "type": "text", "text": text }])),
+            Call::Sends(content) => Ok(content.clone()),
             Call::Status(status) => Err(Some(*status)),
             Call::Endless => Err(Some(0)),
             Call::Flood => Err(Some(1)),
@@ -352,9 +355,9 @@ impl FakeServer {
             Call::Never | Call::Scope(_) | Call::Refuses(..) => Err(None),
         };
 
-        match text {
-            Ok(text) => {
-                let result = json!({ "resultType": "complete", "content": [{ "type": "text", "text": text }] });
+        match content {
+            Ok(content) => {
+                let result = json!({ "resultType": "complete", "content": content });
                 send(
                     socket,
                     200,

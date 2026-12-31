@@ -85,6 +85,7 @@ impl Api {
             Err(reason) => {
                 return Ok(Returned {
                     text: reason,
+                    files: Vec::new(),
                     failed: true,
                 });
             }
@@ -152,15 +153,22 @@ impl Api {
         Ok(match status {
             200..=299 if text.trim().is_empty() => Returned {
                 text: format!("Done. It answered with status {status} and nothing else."),
+                files: Vec::new(),
                 failed: false,
             },
-            200..=299 => Returned { text, failed: false },
+            200..=299 => Returned {
+                text,
+                files: Vec::new(),
+                failed: false,
+            },
             300..=399 => Returned {
                 text: format!("Status {status}: it points to another address, and Nanocrew doesn't follow that."),
+                files: Vec::new(),
                 failed: true,
             },
             _ => Returned {
                 text: format!("Status {status}\n{text}"),
+                files: Vec::new(),
                 failed: true,
             },
         })

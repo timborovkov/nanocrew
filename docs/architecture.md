@@ -204,6 +204,8 @@ Several people work in a list at once. A version on each record keeps one from o
 
 A connected server can change its tools at any time, and can call a tool anything. So an owner's rule belongs to a tool as it was when they looked (`fingerprint`), and nothing a server says about a tool makes it safer. For a service that costs money, every tool that isn't known to be free asks, because a new or renamed one could spend too.
 
+Files come inside a server's answer, in Base64, so the limit on an answer is also the limit on its files. Models only get text back from a tool, so the files go to the nano's computer, where it has programs for them. Google's server for Gmail names attachments and has no tool that returns one, so `mcp::gmail` puts one of ours among its tools. It's saved, shown and decided about like the rest, and asks Gmail's API with the connection's sign-in.
+
 An address can point anywhere, also at your own network. That's why every address goes through `Address` or `services::public_web`, and why redirects are checked again.
 
 Some sites turn programs away and have an official way in for them, so a page isn't always read from its own address (`services::site_sources`, `llms.txt`, a Markdown version). Every one of those requests goes through the same rules as the page. When the address may let someone in, none is made, because it would go to more places than its owner meant.

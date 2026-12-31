@@ -34,6 +34,16 @@ You can connect the same app more than once, such as Sentry for work and for you
 
 If the app signs you in to the same account again, sign out on its page first, and then connect it.
 
+## Files from your apps
+
+When an app sends a nano a picture, a PDF or another file, it's saved on the nano's computer, in `apps`, and the nano can work with it there. An answer can bring up to 10 files. More than that are left out, and the nano hears so. From most apps they can have about 5 MB together, and less if the app sends each one twice. If they have more, the nano gets an error and none of them.
+
+**From mails in Gmail,** a nano can get attachments of up to 25 MB each. Google's own server for Gmail only tells it their names, so Nanocrew adds a tool of its own to the connection, `save_attachment`. It uses the sign-in you already have, and follows your choice of nanos and your rules like Gmail's other tools. It's new, so your nanos ask you until you've looked at it on Gmail's page in Settings, under Apps.
+
+In a shared space, everyone who can use the nano can also open what's on its computer. That includes files that came from your account. Before you connect a private mailbox there, think of what's attached in it, and choose which nanos may use it.
+
+Gmail through [Composio](#composio-for-most-apps) doesn't get that tool, and APIs that you add with an OpenAPI description can't send files yet.
+
 ## With an API key
 
 Many apps also take a key or token that you make on one page and paste. Pick the app under Apps. HubSpot, Slack and Asana ask for a key right away, and the page shows each step. For the others, choose “Use an API key instead”:
