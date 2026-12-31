@@ -65,18 +65,30 @@ export function isCoding({ state }: Pick<CodingSession, 'state'>): boolean {
     return state === 'working';
 }
 
+/** Whether it still has something to do, at work or in line, so it can be stopped. */
+export function isCodingOrWaits({ state }: Pick<CodingSession, 'state'>): boolean {
+    return state === 'working' || state === 'in_line';
+}
+
 /** What to say about a chat in which only coding agents are at work. */
 export function codingStatus(sessions: CodingSession[]): string | undefined {
-    const count = sessions.filter(isCoding).length;
+    const working = sessions.filter(isCoding).length;
+    const waiting = sessions.filter(isCodingOrWaits).length - working;
 
-    if (count === 0) {
-        return undefined;
+    if (working === 0) {
+        return waiting === 0 ? undefined : `${agents(waiting)} in line`;
     }
 
-    return count === 1 ? '1 coding agent at work' : `${count} coding agents at work`;
+    // Both have to fit beside a nano on a phone...
+    return waiting === 0 ? `${agents(working)} at work` : `${working} coding, ${waiting} in line`;
+}
+
+function agents(count: number): string {
+    return count === 1 ? '1 coding agent' : `${count} coding agents`;
 }
 
 const STATES: Record<CodingSession['state'], string> = {
+    in_line: 'Waiting for its turn',
     working: 'Working',
     done: 'Done',
     unfinished: 'Didn’t finish',
@@ -89,9 +101,12 @@ export function codingState({ state }: Pick<CodingSession, 'state'>): string {
     return STATES[state];
 }
 
-/** How long it worked. Those from before that was measured have no time. */
-export function codedFor(workedMs: number): string | undefined {
-    return workedMs > 0 ? duration(workedMs) : undefined;
+/** How long it worked. Those from before that was measured have no time, and neither has one in line. */
+export function codedFor(
+    { state }: Pick<CodingSession, 'state'>,
+    workedMs: number,
+): string | undefined {
+    return state === 'in_line' || workedMs <= 0 ? undefined : duration(workedMs);
 }
 
 /** What it did in a step, in one line. */
@@ -119,6 +134,10 @@ export function describeStep({ kind, text: written }: CodingStep): string {
 /** Why there are no steps, or fewer than someone may expect. */
 export function whyWithoutCodingSteps(session: OpenedCoding): string | undefined {
     const { state, agent, can, steps, is_forgotten: isForgotten } = session;
+
+    if (state === 'in_line') {
+        return 'Only so many coding agents can work for you at once. This one starts by itself when it’s its turn.';
+    }
 
     if (isCoding(session) && !can.steps) {
         return `${AGENTS[agent].name} doesn’t show its steps. What it says at the end comes here.`;

@@ -328,7 +328,7 @@ async fn a_nano_hears_of_failed_checks_until_it_tried_enough(app: Application) -
 }
 
 #[laravel::test]
-async fn failed_checks_wait_while_enough_agents_work(app: Application) -> laravel::Result<()> {
+async fn a_fix_for_failed_checks_waits_in_line(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake_with_browser());
     let (user, nano, _http) = opened(&sandbox, &pull()).await?;
     let _fake = NanoAgent::fake().reply("It's on it.").prevent_stray_prompts();
@@ -354,19 +354,28 @@ async fn failed_checks_wait_while_enough_agents_work(app: Application) -> larave
         .await?;
     }
 
+    // Its nano hears of it at once, or what waits already would always go first...
     checks_end(Checks::Failed, "a").await?;
     coding_sessions::follow().await?;
     settle(&nano).await?;
-    assert_eq!(runs_for_checks().await?, 0);
+    assert_eq!(runs_for_checks().await?, 1);
+    let run = Run::query().order_by(Run::id.desc()).first_or_fail().await?;
+    let place = CodingWorkplace::query().first_or_fail().await?;
+    let session = coding_sessions::go_on(&nano, Some(run.id), "call", &place, 1, "Fix it").await?;
+    assert!(session.is_in_line());
 
-    // It's still heard once one of them is over...
+    // ...and only once, also while the fix waits. It starts once one of the others is over.
+    let before = sandbox.commands().len();
+    coding_sessions::follow().await?;
+    settle(&nano).await?;
+    assert_eq!((runs_for_checks().await?, sandbox.commands().len()), (1, before));
     CodingSession::query()
         .filter(CodingSession::mark.eq(1))
         .delete()
         .await?;
     coding_sessions::follow().await?;
-    settle(&nano).await?;
-    assert_eq!(runs_for_checks().await?, 1);
+    assert!(CodingSession::find_or_fail(1).await?.waiting.is_none());
+    assert!(sandbox.commands().iter().any(|command| command.contains("'' 'Fix it'")));
 
     Ok(())
 }

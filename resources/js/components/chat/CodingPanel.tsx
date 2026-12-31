@@ -27,6 +27,7 @@ import {
     codingState,
     describeStep,
     isCoding,
+    isCodingOrWaits,
     whyWithoutCodingSteps,
 } from '@/lib/coding-sessions';
 import { useElapsed } from '@/lib/elapsed';
@@ -58,7 +59,7 @@ export default function CodingPanel({ session, nano, onClose }: Props) {
     } = session;
     const isWorking = isCoding(session);
     const name = reveal(session.name);
-    const worked = codedFor(useElapsed(session.worked_ms, isWorking));
+    const worked = codedFor(session, useElapsed(session.worked_ms, isWorking));
     const why = whyWithoutCodingSteps(session);
 
     return (
@@ -82,7 +83,7 @@ export default function CodingPanel({ session, nano, onClose }: Props) {
                                 {worked && ` · ${worked}`}
                             </p>
                         </div>
-                        {isWorking && can.stop && (
+                        {isCodingOrWaits(session) && can.stop && (
                             <StopWork name={name} address={`/coding-sessions/${id}/stop`} framed />
                         )}
                     </div>
@@ -102,7 +103,7 @@ export default function CodingPanel({ session, nano, onClose }: Props) {
                     {why && <p className="chat-note">{why}</p>}
                     {error && <ChatError>{error}</ChatError>}
                     {pull && <PullCard pull={pull} />}
-                    {!isWorking && !error && can.follow_up && (
+                    {!isCodingOrWaits(session) && !error && can.follow_up && (
                         <p className="chat-note">
                             To have it do more, ask {nano.name} in the chat. It still knows what it
                             did here.

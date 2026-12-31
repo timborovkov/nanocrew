@@ -37,7 +37,10 @@ paths:
 - Steps are outside content. The page reveals them, and `STEPS` hides the token for GitHub before they leave the computer. Reading them never turns that computer on.
 - Stopping one agent goes through `coding_sessions::stop_one`, and only ever by its own `mark`. Whatever else ends one without a word to its nano makes it `quiet`, so `coding_steps::include` says it later.
 - An agent that can't show steps, go on or be stopped says so in `coding_agents::can`, and the page goes by that and never by the agent's name.
-- `MAX_PER_MESSAGE` counts since the owner's last message, not for a chain, because each turn of a goal has a chain of its own. Otherwise a nano and an agent could keep each other going for good.
+- `MAX_ROUNDS` for one session and `MAX_TASKS` for all of a nano's count since the owner's last message, not for a chain, because each turn of a goal has a chain of its own. Both count as something gets in line, also if it's an old session's turn. Without either one, a nano and an agent could keep each other going for good.
+- `CODING_AGENTS_AT_ONCE` is for each person's coding computer. Agents that work elsewhere get a limit of their own, and never count in `has_room`.
+- What there's no room for has its `Errand` in `CodingSession::waiting`, and counts as work wherever something asks or ends it (`command` is there, and empty). Only `start_next`, in the `follow-coding` tick, takes something out of the line, in the transaction that looks for room. It's then never put back, so nothing starts twice.
+- The errand is what its owner said yes to, with the branch. `still_ready` looks at everything else again when its turn comes.
 - How a session went is only for its person. `coding_sessions::without` keeps it from others' models, and finds it by its first words (`opening`), so those of an agent never change.
 
 ## People's own computers

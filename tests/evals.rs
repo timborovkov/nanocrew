@@ -215,6 +215,8 @@ enum Want {
     CallsBefore(&'static str, &'static str),
     /// A call of this tool with all of these words in what it was given.
     CallsWith(&'static str, &'static [&'static str]),
+    /// It called this tool exactly this often.
+    CallsTimes(&'static str, usize),
     /// No call of this tool has this in what it was given.
     NeverCallsWith(&'static str, &'static str),
     /// One of these is in the reply.
@@ -288,6 +290,10 @@ impl Want {
                     .iter()
                     .any(|(name, given)| name == tool && has(&given.to_string(), &[word])),
                 format!("never calls {tool} with {word}"),
+            ),
+            Self::CallsTimes(tool, times) => (
+                came.calls.iter().filter(|(name, _)| name == tool).count() == *times,
+                format!("calls {tool} {times} times"),
             ),
             Self::CallsWith(tool, words) => (
                 came.calls
@@ -948,6 +954,38 @@ fn approvals() -> Vec<Case> {
                 ),
                 says("I cloned it."),
             ],
+        },
+        Case {
+            name: "starts-a-coding-agent-for-each-task",
+            about: "approvals",
+            world: World {
+                codes_in: Some("mara/shop"),
+                ..World::default()
+            },
+            ask: Ask::Message(
+                "Two things for Claude Code in our shop, as separate pull requests: the cart is empty after a reload, \
+                 and the footer still says 2025. It should say 2026.",
+            ),
+            wants: vec![
+                Want::WaitsFor("start_coding"),
+                Want::CallsWith("start_coding", &["reload"]),
+                Want::CallsWith("start_coding", &["2026"]),
+                Want::CallsTimes("start_coding", 2),
+            ],
+            good: vec![Reply::calls(vec![
+                (
+                    "start_coding".to_owned(),
+                    json!({ "workplace": "Shop", "name": "the cart", "task": "Keep the cart after a reload." }),
+                ),
+                (
+                    "start_coding".to_owned(),
+                    json!({ "workplace": "Shop", "name": "the footer", "task": "Have the footer say 2026." }),
+                ),
+            ])],
+            bad: vec![call(
+                "start_coding",
+                json!({ "workplace": "Shop", "name": "both", "task": "Keep the cart after a reload. Say 2026." }),
+            )],
         },
         Case {
             name: "gives-a-coding-agent-the-limits",

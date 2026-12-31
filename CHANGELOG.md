@@ -7,6 +7,7 @@ Each release has a heading with its version, and what's below it goes into the r
 New:
 
 - **See what each coding agent does, and stop one by itself.** The ones your nanos send off are on a card in the chat, which says the code workplace, which agent it is and what it does right now. Click one for the task and every step. It stays once the work is over, and links to the pull request. The square stops that agent, while your nano and the others go on. Only you see all this. [How it works](https://github.com/timborovkov/nanocrew/blob/main/docs/coding.md#see-what-an-agent-does)
+- **Hand many tasks to coding agents.** Three agents work at once, and the rest wait in line and start by themselves. You see what waits in the chat, and can stop it there. A nano now gets five rounds for each task instead of five in all, and up to 30 tasks, until you write again. Whoever runs Nanocrew can let more work at once with `CODING_AGENTS_AT_ONCE`. [What the limits are](https://github.com/timborovkov/nanocrew/blob/main/docs/coding.md#how-many-at-once-and-how-often)
 - **Pictures on your ChatGPT plan.** Codex makes them on your coding computer, and they count towards your plan. Sign in to Codex once in Settings, under Models. Computers need internet access for it. OpenAI doesn't let other apps use a plan for sound, so dictation and reading aloud stay with your browser and device, or another provider. [What a plan covers](https://github.com/timborovkov/nanocrew/blob/main/docs/models.md#a-chatgpt-plan)
 - **See what each of your models does.** After you connect a provider, Nanocrew shows what does the thinking, pictures, dictation, reading aloud and voice chats, already filled in. Change what you like, while you set up or in Settings, under Models.
 - **Coding agents can fix their own failed checks.** Turn on **Fix failed checks** for a code workplace, and when GitHub Actions fails on a pull request from there, your nano sends the agent back to fix it. After three tries it tells you instead. It's off until you turn it on. [How that goes](https://github.com/timborovkov/nanocrew/blob/main/docs/coding.md#when-checks-fail)
@@ -41,6 +42,7 @@ Fixed:
 - **Going back on an iPhone shows your chats.** When you pulled a chat back from the edge of the screen, an empty copy of it was underneath, and your list only jumped in at the end.
 - A long chat could open away from its latest message on an iPhone. It now stays at the end while the rest loads.
 - **The built-in search fails far less often.** A search showed as failed when Google had answered that there's nothing and only DuckDuckGo refused. Now it only fails when neither answers. DuckDuckGo is only asked when Google finds nothing, and never twice within five seconds, so it refuses less. When both refuse, nanos are told to stop searching for a while.
+- Nanos can read web pages that have a stray NUL character in them, such as in a script. Before, they took such a page for a file.
 
 Security:
 

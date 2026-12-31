@@ -1485,6 +1485,18 @@ async fn adjust(
             .await?;
     }
 
+    // Nor send a coding agent off again for what it may have done since...
+    if has_column(database, "coding_sessions", "waiting").await? {
+        let now = laravel::now();
+        db::query!(
+            database,
+            "UPDATE coding_sessions SET command = NULL, ended = 'stopped', ended_at = {now}, quiet = 1, \
+             pull_request_id = NULL WHERE command IS NOT NULL AND waiting IS NOT NULL"
+        )
+        .update()
+        .await?;
+    }
+
     if pause_routines {
         database
             .query("UPDATE routines SET active = 0, next_run_at = NULL")
@@ -1763,6 +1775,18 @@ async fn has_table(database: &Connection, table: &str) -> laravel::Result<bool> 
     let tables = names(database, "SELECT name FROM sqlite_master WHERE type = 'table'").await?;
 
     Ok(tables.iter().any(|name| name == table))
+}
+
+/// None of them is there if the table isn't.
+async fn has_column(database: &Connection, table: &str, column: &str) -> laravel::Result<bool> {
+    let found = db::query!(
+        database,
+        "SELECT name FROM pragma_table_info({table}) WHERE name = {column}"
+    )
+    .select()
+    .await?;
+
+    Ok(!found.is_empty())
 }
 
 async fn computers_in(database: &Connection) -> laravel::Result<BTreeSet<(String, String)>> {
