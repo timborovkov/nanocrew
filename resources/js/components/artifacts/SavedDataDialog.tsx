@@ -1,12 +1,13 @@
 import { router } from '@inertiajs/react';
 import { useState } from 'react';
 
-import ConfirmButton from '@/components/ConfirmButton';
 import Problem from '@/components/Problem';
+import { Button } from '@/components/ui/button';
 import {
     Dialog,
     DialogContent,
     DialogDescription,
+    DialogFooter,
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
@@ -14,6 +15,25 @@ import { amountOf } from '@/lib/artifact-data';
 import type { ArtifactData } from '@/lib/artifact-data';
 import { restartArtifact } from '@/lib/frames';
 import { inBackground, orSay } from '@/lib/saves';
+
+type Scope = 'shared' | 'mine';
+
+const PARTS = {
+    shared: {
+        title: 'For everyone in this space',
+        about: 'People here and your nanos can read and change it.',
+        question: 'Delete what everyone shares?',
+        warning: 'It’s gone for everyone in this space, and you can’t undo it.',
+        path: 'data',
+    },
+    mine: {
+        title: 'Only for you',
+        about: 'Nobody else gets to see it, and no nano.',
+        question: 'Delete what’s only for you?',
+        warning: 'This artifact starts afresh for you, and you can’t undo it.',
+        path: 'data/mine',
+    },
+} as const;
 
 interface Props {
     data: ArtifactData;
@@ -25,60 +45,100 @@ interface Props {
 
 /** What an artifact remembers, for whom, and how to delete it. */
 export default function SavedDataDialog({ data, mayManage, open, onOpenChange }: Props) {
+    // It asks in the same dialog, because a second one would cover this one's text...
+    const [asked, setAsked] = useState<Scope>();
+    const [isAsking, setIsAsking] = useState(false);
     const [error, setError] = useState<string>();
-    const url = `/pages/${data.page}/data`;
 
-    const remove = (address: string) =>
-        router.delete(address, {
+    const ask = (scope: Scope) => {
+        setAsked(scope);
+        setIsAsking(true);
+    };
+    const remove = (scope: Scope) => {
+        setIsAsking(false);
+        router.delete(`/pages/${data.page}/${PARTS[scope].path}`, {
             ...inBackground,
             ...orSay(setError),
             onStart: () => setError(undefined),
             // It may still have on screen what's gone, and would save that again...
             onSuccess: restartArtifact,
         });
+    };
 
     return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
+        <Dialog
+            open={open}
+            onOpenChange={onOpenChange}
+            onOpenChangeComplete={(isOpen) => {
+                if (!isOpen) {
+                    setIsAsking(false);
+                    setAsked(undefined);
+                }
+            }}
+        >
             <DialogContent>
-                <DialogHeader>
-                    <DialogTitle>Saved data</DialogTitle>
-                    <DialogDescription>
-                        What this artifact remembers. It stays when there’s a new version, and goes
-                        when you delete the artifact.
-                    </DialogDescription>
-                </DialogHeader>
-                <Part
-                    title="For everyone in this space"
-                    about="People here and your nanos can read and change it."
-                    entries={data.shared}
-                    question="Delete the shared data?"
-                    warning="It’s gone for everyone, and you can’t undo it."
-                    onDelete={mayManage ? () => remove(url) : undefined}
-                />
-                <Part
-                    title="Only for you"
-                    about="Nobody else gets to see it, and no nano."
-                    entries={data.mine}
-                    question="Delete your own data?"
-                    warning="This artifact starts afresh for you. You can’t undo it."
-                    onDelete={() => remove(`${url}/mine`)}
-                />
-                <Problem text={error} />
+                {isAsking && asked ? (
+                    <>
+                        <DialogHeader>
+                            <DialogTitle>{PARTS[asked].question}</DialogTitle>
+                            <DialogDescription>{PARTS[asked].warning}</DialogDescription>
+                        </DialogHeader>
+                        <DialogFooter>
+                            <Button
+                                ref={focus}
+                                variant="outline"
+                                onClick={() => setIsAsking(false)}
+                            >
+                                Cancel
+                            </Button>
+                            <Button variant="destructive" onClick={() => remove(asked)}>
+                                Delete it
+                            </Button>
+                        </DialogFooter>
+                    </>
+                ) : (
+                    <>
+                        <DialogHeader>
+                            <DialogTitle>Saved data</DialogTitle>
+                            <DialogDescription>
+                                What this artifact remembers. It stays when there’s a new version,
+                                and goes when you delete the artifact.
+                            </DialogDescription>
+                        </DialogHeader>
+                        <Part
+                            scope="shared"
+                            entries={data.shared}
+                            mayDelete={mayManage}
+                            wasAsked={asked === 'shared'}
+                            onDelete={ask}
+                        />
+                        <Part
+                            scope="mine"
+                            entries={data.mine}
+                            mayDelete
+                            wasAsked={asked === 'mine'}
+                            onDelete={ask}
+                        />
+                        <Problem text={error} />
+                    </>
+                )}
             </DialogContent>
         </Dialog>
     );
 }
 
 interface PartProps {
-    title: string;
-    about: string;
+    scope: Scope;
     entries: ArtifactData['shared'];
-    question: string;
-    warning: string;
-    onDelete?: () => void;
+    mayDelete: boolean;
+    /** Whether they just thought better of it, so the keyboard goes on from here. */
+    wasAsked: boolean;
+    onDelete: (scope: Scope) => void;
 }
 
-function Part({ title, about, entries, question, warning, onDelete }: PartProps) {
+function Part({ scope, entries, mayDelete, wasAsked, onDelete }: PartProps) {
+    const { title, about } = PARTS[scope];
+
     return (
         <div className="flex items-start justify-between gap-4">
             <div className="min-w-0 space-y-1">
@@ -88,17 +148,21 @@ function Part({ title, about, entries, question, warning, onDelete }: PartProps)
                     {amountOf(entries)}
                 </p>
             </div>
-            {onDelete && Object.keys(entries).length > 0 && (
-                <ConfirmButton
-                    label="Delete"
-                    title={question}
-                    action="Delete it"
+            {mayDelete && Object.keys(entries).length > 0 && (
+                <Button
+                    ref={wasAsked ? focus : undefined}
+                    variant="destructive-secondary"
                     size="sm"
-                    onConfirm={onDelete}
+                    aria-label={`Delete: ${title}`}
+                    onClick={() => onDelete(scope)}
                 >
-                    {warning}
-                </ConfirmButton>
+                    Delete
+                </Button>
             )}
         </div>
     );
+}
+
+function focus(button: HTMLButtonElement | null) {
+    button?.focus();
 }
