@@ -14,6 +14,8 @@ pub struct Means {
     pub saves_pictures: bool,
     /// Whether it can open a page in its browser and look at it, with `open_page` and `see_page`.
     pub sees_pages: bool,
+    /// Whether it may read files on its computer with `read_file`, which shows pictures to a model that can see.
+    pub reads_files: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -185,11 +187,17 @@ pub fn not_text(file: &Download, over: Option<usize>, means: Means) -> String {
             // One that's too large here may be too large for that too...
             let saves = can_be_saved && means.saves_pictures && over.is_none();
 
-            with_picture(looks, saves)
+            with_picture(looks, saves, means.reads_files)
         }
         _ => None,
     };
-    let next = next.map_or_else(|| download(kind.then(), means), str::to_owned);
+    let then = match kind {
+        FileKind::Picture { can_be_saved: true, .. } if means.reads_files => {
+            "look at it there with read_file, if you can see pictures"
+        }
+        _ => kind.then(),
+    };
+    let next = next.map_or_else(|| download(then, means), str::to_owned);
 
     format!(
         "That's {}, {size}, and not a page with text. Trying again won't help.{} {next}",
@@ -216,15 +224,19 @@ pub fn too_large(reason: &str, means: Means) -> String {
     )
 }
 
-fn with_picture(looks: bool, saves: bool) -> Option<&'static str> {
-    match (looks, saves) {
-        (true, true) => Some(
+fn with_picture(looks: bool, saves: bool, reads: bool) -> Option<&'static str> {
+    match (looks, saves, reads) {
+        (true, true, _) => Some(
             "To look at it, open its address with open_page and then use see_page. To use it, put it in your workspace \
              with save_picture.",
         ),
-        (true, false) => Some("To look at it, open its address with open_page and then use see_page."),
-        (false, true) => Some("To use it, put it in your workspace with save_picture."),
-        (false, false) => None,
+        (true, false, _) => Some("To look at it, open its address with open_page and then use see_page."),
+        (false, true, true) => Some(
+            "To use it, put it in your workspace with save_picture. If you can see pictures, read_file then shows it \
+             to you.",
+        ),
+        (false, true, false) => Some("To use it, put it in your workspace with save_picture."),
+        (false, false, _) => None,
     }
 }
 
@@ -257,6 +269,7 @@ mod tests {
         runs_commands: true,
         saves_pictures: true,
         sees_pages: true,
+        reads_files: true,
     };
 
     fn file(media_type: &str, bytes: &[u8]) -> Download {
@@ -318,6 +331,7 @@ mod tests {
             [
                 "see_page",
                 "save_picture",
+                "read_file",
                 "run_command",
                 "no internet access",
                 "can't run commands",
@@ -336,8 +350,13 @@ mod tests {
         };
 
         assert_eq!(says(&png, ALL), ["see_page", "save_picture"]);
-        assert_eq!(says(&png, blind), ["save_picture"]);
-        assert_eq!(says(&png, subagent), ["run_command"]);
+        assert_eq!(says(&png, blind), ["save_picture", "read_file"]);
+        assert_eq!(says(&png, subagent), ["read_file", "run_command"]);
+        let no_files = Means {
+            reads_files: false,
+            ..blind
+        };
+        assert_eq!(says(&png, no_files), ["save_picture"]);
         assert_eq!(says(&svg, ALL), ["see_page"]);
         assert_eq!(says(&svg, blind), ["run_command"]);
         assert_eq!(says(&tiff, ALL), ["run_command"]);

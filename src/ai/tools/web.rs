@@ -89,5 +89,6 @@ fn means(agent: &NanoAgent, address: &str) -> Means {
         runs_commands: may_use("run_command"),
         saves_pictures: may_use("save_picture"),
         sees_pages: may_use("open_page") && may_use("see_page"),
+        reads_files: may_use("read_file"),
     }
 }
