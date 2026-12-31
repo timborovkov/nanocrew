@@ -343,7 +343,13 @@ enum Caller {
 /// Speak with whoever opened a line. Anyone can open one, and hears nothing from us before they've shown that they
 /// have a code or know our key. Until they've also shown their own, nothing happens.
 pub async fn carry(mut wire: Wire) -> laravel::Result<()> {
-    let met = timeout(SAYS_WHO_WITHIN, meet(&mut wire)).await.unwrap_or(Ok(None))?;
+    let mut stranger = wire.stranger.take();
+    let meeting = timeout(SAYS_WHO_WITHIN, meet(&mut wire));
+    let met = match &mut stranger {
+        Some(stranger) => stranger.hear(meeting).await.unwrap_or(Ok(Ok(None))),
+        None => meeting.await,
+    }
+    .unwrap_or(Ok(None))?;
     let Some((caller, mut sealed, hello)) = met else {
         return Ok(());
     };
@@ -370,7 +376,7 @@ pub async fn carry(mut wire: Wire) -> laravel::Result<()> {
                 return Ok(());
             };
 
-            wire.stranger = None;
+            drop(stranger);
 
             follow(computer, wire, sealed, &hello.session).await
         }
