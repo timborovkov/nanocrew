@@ -288,6 +288,11 @@ async fn a_nano_cannot_save_keys_or_passwords(_app: Application) -> laravel::Res
             format!("The password at the print shop is {password}."),
             "under Keychain",
         ),
+        (
+            password,
+            format!("The owner's password for printshop.example is {password}."),
+            "under Keychain",
+        ),
         // Someone could hide it from us this way...
         (
             password,

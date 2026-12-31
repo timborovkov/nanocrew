@@ -249,7 +249,7 @@ static SAID: LazyLock<Regex> = LazyLock::new(|| {
         (?:[\ ]?\([^)\n]{0,40}\))?
         [\x22'`*_]*
         (?<sign>
-            (?<about>[\ ](?:for|of|to|at|für|fürs|bei|vom|von|zum|zur|para|del|de|pour)[\ ][^\n:=.,;!?]{1,40}?
+            (?<about>[\ ](?:for|of|to|at|on|in|with|für|fürs|bei|auf|im|vom|von|zum|zur|para|del|de|pour)[\ ](?:https?://)?(?:[^\n:=.,;!?]|\.[^\s.]){1,40}?
                 (?:(?<told>[^\S\n]*[:=：＝][^\S\n]*)|[^\S\n]+(?:is[t]?|lautet|es|est)[:\s]+))
             | (?<set>[^\S\n]*(?:=>|->|[:=：＝])[^\S\n]*)
             | [^\S\n]+(?:is[t]?|lautet|es|est)[:\s]+
@@ -1147,6 +1147,18 @@ mod tests {
                 "The password at the print shop is [left out].",
             ),
             (
+                "The password for printshop.example is tin-kettle-58.",
+                "The password for printshop.example is [left out].",
+            ),
+            (
+                "Password for https://printshop.example: tin-kettle-58",
+                "Password for https://printshop.example: [left out]",
+            ),
+            (
+                "The admin password on the staging server is hunter2hunter.",
+                "The admin password on the staging server is [left out].",
+            ),
+            (
                 "Passwort bei der Druckerei: Sommer2024!",
                 "Passwort bei der Druckerei: [left out]",
             ),
@@ -1304,6 +1316,10 @@ mod tests {
         for text in [
             "The password is stored in the vault.",
             "The password at work is changed every month.",
+            "The password for example.com is in the vault.",
+            "The password on the staging server is too short.",
+            "The token in the header is missing. Version 2024a is fine.",
+            "Two passwords in the list: the old one and the new one.",
             "Never share a password, token or key.",
             "Keep replies under max_tokens: 100000.",
             "API key: ask Ann for one",
