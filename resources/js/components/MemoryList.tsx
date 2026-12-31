@@ -96,7 +96,11 @@ function AddMemory({ action }: { action: string }) {
 
     return (
         <form autoComplete="off" onSubmit={add} className="space-y-2">
-            <Field label="Add something to remember" error={errors.text}>
+            <Field
+                label="Add something to remember"
+                hint="No passwords or keys. Logins for websites go in Settings, under Keychain, and keys for services under Apps."
+                error={errors.text}
+            >
                 {(control) => (
                     <Textarea
                         {...control}

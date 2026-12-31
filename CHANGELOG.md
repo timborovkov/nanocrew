@@ -19,16 +19,20 @@ New:
 - **Nanos can send mail with Gmail.** Google asks you before a mail goes to someone else, and Nanocrew now shows you that question as a card. Before, sending failed. Other connected services that ask first work the same way. [When a service asks you](https://github.com/timborovkov/nanocrew/blob/main/docs/connections.md#when-a-service-asks-you)
 - **Connect Google Maps or Mapbox.** Your nanos can then look up places, opening hours and routes. Both are in Settings, under Apps. You need an account of your own there, and pay above a free monthly limit, so nanos ask before each use until you always allow it. [What each can do](https://github.com/timborovkov/nanocrew/blob/main/docs/connections.md#google-maps)
 - **Nanos can pick a model for the nanos they make.** Ask for one with a cheaper or stronger model, or that thinks more or less, and your nano looks up what your providers have. On Ask and Auto you say yes first, on a card with the model and its provider. [Leading a team](https://github.com/timborovkov/nanocrew/blob/main/docs/using.md#several-nanos)
+- **Nanos look at pictures on their computer.** A nano can check how a chart it drew turned out, and see pictures it downloaded or made. That needs a model that can look at pictures. [How it works](https://github.com/timborovkov/nanocrew/blob/main/docs/computers.md#pictures-among-its-files)
 
 Changed:
 
 - **Nanocrew feels like an app on your phone.** A chat slides in the moment you tap it, and you can pull it away with a finger. Chats, Tasks, Approvals and You stay at the bottom. The list has more room, menus come up from the bottom, and the message box is one line until you type. Pull a chat's row to the left to pin or archive it, or rest a finger on it for more. A computer keeps its layout.
+- **Archived nanos are out of the way.** They no longer sit below your chats. Press the name of your space above the list, then **Archived nanos**, to read or restore them. The search still finds them.
 - **What a nano writes lines up with the message box.** In a wide window, its face now stands beside the column instead of pushing the words to the right.
 - **Nanos cost less to run.** They read much less before each step: their instructions are shorter, and they look up tools that most chats never need, such as those for routines, lists and artifacts. In our tests, they read at least a third less in each step. What a nano may do and what asks you first stays the same. If a small model of your own doesn't look tools up, set [`TOOLS_ON_DEMAND=false`](https://github.com/timborovkov/nanocrew/blob/main/docs/models.md#tools-on-demand).
 - **Long chats are summed up by the size of the model.** With one that reads around 400,000 tokens, that's now at 160,000 instead of 290,000, which costs less. With smaller ones it stays as it was. More of your own messages stay word for word.
 - **Your first provider also brings a model for pictures**, if it has one, so nanos can make them without more setup. Each costs a few cents, and your nano asks first on Ask. Pick None in Settings, under Models, if you don't want that. If you connected a provider before this update, nothing changes for you.
 - **Nanos work faster on your servers.** Within one task, commands over SSH to the same machine share a connection, so only the first has to sign in. It needs the newest computer image.
 - Nanos can read parts of text files over 1 MB, such as logs and data, and pick how many lines.
+- **Nanos only promise what they can keep.** One says that it'll come back to you later only if something will wake it for that, such as a routine, a long command, a subagent or a coding agent.
+- **Subagents and coding agents get clearer tasks.** Nanos tell them the goal, the limits, what they may change and what proves that it's done.
 - **Nanos ask the nano that would know.** Before one says that it doesn't know something, it asks a nano that's more likely to, such as the one that looks after your analytics.
 
 Fixed:
@@ -40,6 +44,7 @@ Fixed:
 
 Security:
 
+- **Nanos can't save keys and passwords to their memory.** When one tries, what looks like a key or a password is refused, and the chat says why without showing it again, with a link to where it goes: your keychain for logins, Apps for keys. Nanocrew can't recognise every one. What you type into a memory yourself is saved as it is. [Memory](https://github.com/timborovkov/nanocrew/blob/main/docs/using.md#memory-and-skills)
 - **Pictures in Teams come as links.** Teams could load a picture in an answer by itself, and its address can hold words from the chat. So a nano that a page or a file had tricked could have sent some out. Now nothing loads until you open the link.
 - A rule that blocks the desktop, or always asks about it, also counts for the commands of subagents that open windows there.
 - A stranger who opens many connections can no longer keep [your own computers](https://github.com/timborovkov/nanocrew/blob/main/docs/computers.md#your-own-computer) from staying connected. Behind your own proxy, set [`TRUSTED_PROXIES`](https://github.com/timborovkov/nanocrew/blob/main/docs/server.md#your-own-proxy), so that each address only gets its share.

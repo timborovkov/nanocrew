@@ -26,7 +26,7 @@
 - A nano keeps working if you close the tab, and picks up again if the server restarts.
 - A nano sees the latest part of a long chat, and can search the rest when you ask about something older.
 - When its model doesn't answer, a nano tries again by itself, and can go on with [a backup model](models.md#when-a-model-doesnt-answer).
-- Archive a nano you don't need now, and restore it later with everything it had. On a phone, pull its row to the left.
+- Archive a nano you don't need now, and restore it later with everything it had. On a phone, pull its row to the left. The archived ones are in the menu under the name of your space, above the list.
 - The nano or group you used last is on top of the list, below what you pinned.
 - **What you haven't read** stands out in the list, with a dot, once a nano is done or couldn't finish. It goes away on all your devices when you open the chat. Others in the space have their own.
 - **Pin** a nano or a group to keep it above the others. Point at it and press the pin. On a phone, pull its row to the left, or rest a finger on it for a menu. To put several in another order, drag them, with a finger after a long press, or press the pin for a menu. Others in the space don't see your pins.
@@ -73,7 +73,7 @@ Browse, preview, upload, download and delete the files on a nano's computer, or 
 
 ## Memory and skills
 
-- Nanos remember facts between chats, on their own or shared by the whole crew. They save without asking, and you can edit what they remember. What one saved after reading something from outside is [marked](security.md#when-nanos-ask-you) until you say it looks right.
+- Nanos remember facts between chats, on their own or shared by the whole crew. They save without asking, and you can edit what they remember. What looks like a key or a password is refused when a nano saves it, but Nanocrew can't recognise every one. The nano and the chat then point you to [where it goes](keychain.md#what-goes-where). What you type yourself is saved as it is. What one saved after reading something from outside is [marked](security.md#when-nanos-ask-you) until you say it looks right.
 - Over time a memory gets things twice, or out of date. In Settings, under Shared memory, you can have your nanos tidy theirs at night. It's off until you turn it on, because it [costs a little](costs.md). They only touch what they wrote for you, never what you wrote yourself, what they saved for others, or shared memory. At most 10 memories are rewritten and about a fifth go each time. A nano's memory shows what changed and why, under Tidied lately, and anyone in the space can undo it for seven days. What someone changed since then stays beside what comes back.
 - A skill is a set of steps for a kind of task, with files if you like. Nanos load one when it fits, or you pick one with `/`.
 - Start with one of the five that come along, write your own, or ask a nano to save what it just did. You can also add one from a public GitHub repository, after reading all of it.
