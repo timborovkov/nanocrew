@@ -6,7 +6,7 @@ import Markdown from '@/components/chat/Markdown';
 import Message from '@/components/chat/Message';
 import QuoteLine from '@/components/chat/QuoteLine';
 import { readableIn } from '@/lib/aloud';
-import { isByItself } from '@/lib/chat';
+import { isByItself, SOURCES } from '@/lib/chat';
 import { answersBeingSent, answersIn, namesIn } from '@/lib/replies';
 import type { Answer } from '@/lib/replies';
 import { reveal } from '@/lib/reveal';
@@ -35,9 +35,6 @@ interface BubbleProps extends Actions {
     /** The nano that said it, where there's more than one. */
     author?: string;
 }
-
-/** What a message says about how it got here, if it wasn't written in the app. */
-const SOURCES: Partial<Record<Said['trigger'], string>> = { mail: 'By email', sms: 'By SMS' };
 
 /** Something that was said, by a person or the nano. */
 export function Bubble({ entry, author, ...actions }: BubbleProps) {

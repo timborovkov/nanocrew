@@ -1,14 +1,19 @@
 import { ExternalLinkIcon, XIcon } from 'lucide-react';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 
+import OfferBar from '@/components/artifacts/OfferBar';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { createSaves } from '@/lib/artifact-data';
 import type { Memory } from '@/lib/artifact-data';
+import { sendOffer } from '@/lib/artifact-messages';
+import type { Offer } from '@/lib/artifact-messages';
 import { createFound, createReports } from '@/lib/artifact-problems';
 import { FRAME, mayHaveFrozen, readFrame, SANDBOX, whileRunning } from '@/lib/frames';
+import { coversChat } from '@/lib/media';
 import { reveal } from '@/lib/reveal';
+import { say } from '@/lib/toasts';
 
 interface Props {
     /** What tells it from every other artifact. */
@@ -47,7 +52,12 @@ function Running({ id, source, title, memory }: Props) {
     const isWaiting = useRef(false);
     const found = useRef<ReturnType<typeof createFound>>(null);
     const reports = useRef<ReturnType<typeof createReports>>(null);
-    const { page = 0, revision = 0, data, canSave = false } = memory ?? {};
+    const [offer, setOffer] = useState<Offer & { nanoName: string; count: number }>();
+    const isAsking = useRef(false);
+    const offers = useRef(0);
+    const { page = 0, revision = 0, data, canSave = false, writesTo } = memory ?? {};
+    // An older version may ask for what its nano has long changed...
+    const canSend = canSave && writesTo !== undefined;
 
     const start = useEffectEvent(() => {
         const inside = frame.current?.contentWindow;
@@ -68,7 +78,7 @@ function Running({ id, source, title, memory }: Props) {
         saves.current = started;
         found.current = createFound();
         // Its origin is nobody's, so there's none to name...
-        inside.postMessage({ source, data, canSave }, '*');
+        inside.postMessage({ source, data, canSave, canSend }, '*');
     });
 
     useLayoutEffect(() => whileRunning(id), [id]);
@@ -94,6 +104,19 @@ function Running({ id, source, title, memory }: Props) {
                 if (found.current?.add(said.problem)) {
                     reports.current?.add(said.problem);
                 }
+            } else if (said?.kind === 'offer') {
+                const { id } = said.offer;
+
+                if (!canSend) {
+                    inside.postMessage({ offered: id, outcome: 'ReadOnly' }, '*');
+                } else if (isAsking.current) {
+                    // Another one mustn't take its place just as someone presses Send...
+                    inside.postMessage({ offered: id, outcome: 'Waiting' }, '*');
+                } else {
+                    isAsking.current = true;
+                    offers.current += 1;
+                    setOffer({ ...said.offer, nanoName: writesTo, count: offers.current });
+                }
             } else if (said) {
                 // Another one mustn't take its place just as someone presses the button...
                 setLink((shown) => shown ?? said.address);
@@ -112,16 +135,16 @@ function Running({ id, source, title, memory }: Props) {
             document.removeEventListener('keydown', typing, true);
             document.removeEventListener('input', typing, true);
         };
-    }, [canSave]);
+    }, [canSave, canSend, writesTo]);
 
     // Someone else changed something, or this is an older version by now...
     useEffect(() => {
         if (isWaiting.current) {
             start();
         } else {
-            frame.current?.contentWindow?.postMessage({ data, canSave }, '*');
+            frame.current?.contentWindow?.postMessage({ data, canSave, canSend }, '*');
         }
-    }, [data, canSave]);
+    }, [data, canSave, canSend]);
 
     useEffect(() => () => saves.current?.leave(), []);
 
@@ -142,6 +165,31 @@ function Running({ id, source, title, memory }: Props) {
         };
     }, [page, revision, canSave]);
 
+    /** The artifact hears only whether it went. */
+    function settle({ id }: Offer, outcome: 'sent' | 'dismissed') {
+        isAsking.current = false;
+        setOffer(undefined);
+        frame.current?.contentWindow?.postMessage({ offered: id, outcome }, '*');
+    }
+
+    async function send({
+        nanoName,
+        ...sent
+    }: Offer & { nanoName: string }): Promise<string | undefined> {
+        const problem = await sendOffer(page, sent);
+
+        if (!problem) {
+            settle(sent, 'sent');
+
+            // Beside it, the chat shows it already...
+            if (coversChat()) {
+                say({ text: `Sent to ${nanoName}` });
+            }
+        }
+
+        return problem;
+    }
+
     return (
         <div className="flex h-full min-h-0 flex-1 flex-col">
             <iframe
@@ -154,6 +202,16 @@ function Running({ id, source, title, memory }: Props) {
                 className="min-h-0 w-full flex-1 bg-background"
             />
             <Problem text={problem} className="shrink-0 border-t px-5 py-2 print:hidden" />
+            {/* It stays when no more can be sent, or the artifact would wait for an answer forever. */}
+            {offer && (
+                <OfferBar
+                    key={offer.count}
+                    text={offer.text}
+                    nanoName={offer.nanoName}
+                    onSend={() => send(offer)}
+                    onDismiss={() => settle(offer, 'dismissed')}
+                />
+            )}
             {link && (
                 <div
                     role="status"

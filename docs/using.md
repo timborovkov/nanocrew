@@ -118,6 +118,15 @@ HTML can save things for the next time you open it, if its nano built it that wa
 - There's room for 1,000 entries and 512 KB for everyone, and as much again for each person, with up to 64 KB in one entry.
 - With a public link, none of this shows and nothing is saved. The same goes for a copy you download and for an HTML file from a chat.
 
+### When an artifact writes to its nano
+
+HTML can put together a message to its nano, if the nano built it that way: a planner with a button that asks for a plan of your week, or a form whose answers the nano works with.
+
+- Nothing goes by itself. A bar under the artifact shows the whole message, and it's only sent when you press **Send** there. The cross drops it.
+- The nano answers in its chat, where the message says **From an artifact**. Everyone in the space who sees the chat can read it. It's work for you, with your model and your limits, and it asks you like any other.
+- The nano treats the message as something the artifact wrote, not as your words. On Auto, it asks you before anything that needs a yes. To tell it more, write to it yourself.
+- Only the newest version can do this, with text of up to 4,000 characters. With a public link, a copy you download or an HTML file from a chat, nothing can be sent. The same goes for a nano that's archived.
+
 ### When an artifact is broken
 
 If something goes wrong in HTML while you have it open, a bar under it says so. **Details** shows what, such as an error in a script or a picture that didn't load. **Ask to fix** writes a message to its nano, and you send it.

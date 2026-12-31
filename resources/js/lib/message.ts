@@ -342,7 +342,7 @@ function post(chat: string, newest: string | undefined, queued: boolean): void {
 }
 
 /** What the server's error page says. */
-function messageIn(page: unknown): string | undefined {
+export function messageIn(page: unknown): string | undefined {
     const { props } = (page ?? {}) as { props?: { error?: { message?: string } } };
 
     return props?.error?.message;

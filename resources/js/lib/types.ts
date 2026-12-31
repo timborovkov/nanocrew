@@ -614,6 +614,7 @@ export interface Said {
         | 'mail'
         | 'inbox'
         | 'sms'
+        | 'artifact'
         | 'recovery'
         | 'group'
         | 'mention'
@@ -927,6 +928,7 @@ export interface Chat {
         /** Who wrote it, if that's someone else. */
         writer: string | null;
         text: string;
+        trigger: Said['trigger'];
         /** The option they clicked to send it. */
         picked: string | null;
         files: SentFile[];

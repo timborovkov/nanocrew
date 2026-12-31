@@ -23,6 +23,7 @@ import {
     ownCards,
     continuesTurn,
     shownEntries,
+    SOURCES,
     startsOfTurns,
 } from '@/lib/chat';
 import { dayHeadings } from '@/lib/days';
@@ -142,7 +143,7 @@ export default function Conversation(props: Props) {
                     <SignInCard key={service.id} service={service} />
                 ))}
                 {!working && <WaitingNote teamwork={teamwork} />}
-                {queued.map(({ key, writer, text, picked, files, replies }) => (
+                {queued.map(({ key, writer, text, trigger, picked, files, replies }) => (
                     <UserBubble
                         {...actions}
                         key={key}
@@ -150,6 +151,7 @@ export default function Conversation(props: Props) {
                         writer={writer}
                         first={first.has(key)}
                         text={text}
+                        source={SOURCES[trigger]}
                         picked={picked}
                         files={files}
                         quotes={replies}

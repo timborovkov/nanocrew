@@ -11,6 +11,7 @@ pub mod approval_settings;
 pub mod approvals;
 pub mod archives;
 pub mod artifact_data;
+pub mod artifact_messages;
 pub mod artifact_problems;
 pub mod artifact_settings;
 pub mod backup_downloads;

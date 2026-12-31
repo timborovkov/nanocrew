@@ -30,6 +30,8 @@ export interface Memory {
     data?: ArtifactData;
     /** Not in an older version, which may not know what a newer one saved. */
     canSave: boolean;
+    /** What the nano is called that it may write to, if there's one that can answer. */
+    writesTo?: string;
 }
 
 /** What an open page loads again when an artifact saved something, or something went wrong in it. */

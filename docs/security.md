@@ -140,6 +140,8 @@ A link in one opens only after you've seen where it goes. Still, don't type a pa
 
 When [something goes wrong in one](using.md#when-an-artifact-is-broken), the frame tells the page around it, and that saves a short text as you, for you alone. Your nano gets it marked as untrusted, because whoever wrote the artifact can also choose what its errors say. None of it goes into logs or [error reports](telemetry.md).
 
+An artifact can [write a message to its nano](using.md#when-an-artifact-writes-to-its-nano), but not send it. The page around the frame shows all of it, also characters that are usually invisible, and only your press on **Send** there sends it, exactly as you saw it. Your nano gets it marked as untrusted. Read it first: others in your space may have shaped it through what the artifact shares.
+
 ## Other people
 
 - [What people in your space can see](sharing.md#what-others-can-see), and [what an artifact's link shows](sharing.md#artifacts).

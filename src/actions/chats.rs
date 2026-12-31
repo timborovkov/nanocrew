@@ -77,6 +77,8 @@ struct Queued {
     writer: Option<String>,
     key: String,
     text: String,
+    /// What it came from, such as an artifact.
+    trigger: Trigger,
     /// The option of the nano's question they clicked to send it.
     picked: Option<String>,
     files: Vec<Sent>,
@@ -225,6 +227,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
                 key: replies::key_of_run(run.id),
                 replies: quotes.remove(&run.id).unwrap_or_default(),
                 text: run.prompt,
+                trigger: run.trigger,
                 picked: run.picked,
                 files: files.remove(&run.id).unwrap_or_default(),
             })

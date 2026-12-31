@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::actions::awaited_commands::Shown;
 use crate::actions::delegation::Aftermath;
 use crate::actions::own_computers;
-use crate::models::{AskedComputer, Nano, OwnCommand, OwnCommandState, OwnComputer, Person, Run};
+use crate::models::{AskedComputer, Nano, OwnCommand, OwnCommandState, OwnComputer, Person, Run, Trigger};
 use crate::services::own_computers::Lines;
 use crate::services::own_computers::protocol::{Report, Start, State, ToComputer};
 
@@ -38,6 +38,7 @@ pub async fn came_from_outside(run: &Run) -> laravel::Result<bool> {
     // What a webhook sent is forgotten once its run ends, but not how much it was...
     let is_from_outside = |run: &Run| {
         run.trigger.is_unproven()
+            || run.trigger == Trigger::Artifact
             || run.webhook_bytes.is_some()
             || run.github_event.is_some()
             || run.on_behalf.as_ref().is_some_and(|on_behalf| on_behalf.by_mail)

@@ -133,12 +133,13 @@ export function fileName(title: string, kind: Kind, language: string | null): st
     return `${[...base].slice(0, 80).join('').trim() || KINDS[kind]}${ending}`;
 }
 
-/** What `/p/frame` gives an artifact to remember things with, in a file that has nowhere to save them. */
+/** What `/p/frame` gives an artifact, in a file that has nowhere to save anything and no nano to write to. */
 const REMEMBERS_NOTHING = `<meta charset="utf-8"><script>
 (() => {
-    const refuse = async () => {
-        throw Object.assign(new Error('Nothing can be saved here.'), { name: 'ReadOnly' });
+    const refuses = (why) => async () => {
+        throw Object.assign(new Error(why), { name: 'ReadOnly' });
     };
+    const refuse = refuses('Nothing can be saved here.');
     const part = Object.freeze({
         get: () => undefined,
         all: () => ({}),
@@ -147,7 +148,13 @@ const REMEMBERS_NOTHING = `<meta charset="utf-8"><script>
         update: refuse,
         onChange: () => () => undefined,
     });
-    window.nanocrew = Object.freeze({ shared: part, mine: part, canSave: false });
+    window.nanocrew = Object.freeze({
+        shared: part,
+        mine: part,
+        canSave: false,
+        send: refuses('No message can be sent from here.'),
+        canSend: false,
+    });
 })();
 </script>
 `;

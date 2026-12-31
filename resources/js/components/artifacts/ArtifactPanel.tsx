@@ -126,6 +126,7 @@ export default function ArtifactPanel(props: Props) {
                             revision: shown.number,
                             data,
                             canSave: shown.number === page.revision,
+                            writesTo: nano.archived_at ? undefined : nano.name,
                         }}
                     />
                 </div>

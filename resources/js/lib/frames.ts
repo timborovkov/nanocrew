@@ -1,4 +1,6 @@
 import type { Save } from '@/lib/artifact-data';
+import { readOffer } from '@/lib/artifact-messages';
+import type { Offer } from '@/lib/artifact-messages';
 import { readProblem } from '@/lib/artifact-problems';
 import type { Problem } from '@/lib/artifact-problems';
 import { keep, kept } from '@/lib/kept';
@@ -49,7 +51,8 @@ type FromFrame =
     | { kind: 'ready' }
     | { kind: 'link'; address: string }
     | { kind: 'save'; save: Save }
-    | { kind: 'problem'; problem: Problem };
+    | { kind: 'problem'; problem: Problem }
+    | { kind: 'offer'; offer: Offer };
 
 export function readFrame(data: unknown, here: string): FromFrame | undefined {
     if (typeof data !== 'object' || data === null) {
@@ -70,6 +73,12 @@ export function readFrame(data: unknown, here: string): FromFrame | undefined {
         const problem = readProblem(data.problem);
 
         return problem && { kind: 'problem', problem };
+    }
+
+    if ('offer' in data) {
+        const offer = readOffer(data.offer);
+
+        return offer && { kind: 'offer', offer };
     }
 
     const link = 'link' in data && typeof data.link === 'string' ? data.link : '';
