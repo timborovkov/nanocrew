@@ -78,7 +78,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 110] = [
+const TOOLS: [&str; 111] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -150,6 +150,7 @@ const TOOLS: [&str; 110] = [
     "read_artifact_data",
     "save_artifact_data",
     "save_picture",
+    "save_linked_file",
     "make_picture",
     "make_list",
     "change_list",
@@ -313,6 +314,8 @@ impl Declared {
             "open_page" | "fetch_page" => Self::new(Reach::Visits("address"), true),
             // It only says where the picture is, in our own words...
             "save_picture" => Self::new(Reach::Visits("address"), false),
+            // It only goes where an app's answer pointed, and the app gave the file its name...
+            "save_linked_file" => Self::new(Reach::Visits("address"), true),
             // Its owner picked who gets the words and the picture, but pays for each...
             "make_picture" => Self::new(Reach::Acts, false),
             "click" | "type_text" | "click_at" | "drag_at" | "press_keys" | "choose" | "fill_form" | "upload_file" => {
@@ -421,6 +424,9 @@ impl Declared {
     pub fn lasting_yes(self, tool: &str, arguments: &Value) -> Option<(RuleKind, String)> {
         match self.reach {
             _ if is_connected(tool) => None,
+            // Many apps share the storage their links lead to. A yes to all of it would let a nano go to any address
+            // there, also one it made up...
+            Reach::Visits(_) if tool == "save_linked_file" => Some((RuleKind::Tool, tool.to_owned())),
             Reach::Acts | Reach::Keeps | Reach::Searches(_) => Some((RuleKind::Tool, tool.to_owned())),
             Reach::Visits(_) => self.site(arguments).map(|site| (RuleKind::Site, site.to_string())),
             // A login keeps its own...
@@ -962,6 +968,9 @@ impl Standing {
             "upload_file" => &["click", "read_file"],
             "sign_in" | "pay" => &["type_text", "click"],
             "search_files" => &["read_file"],
+            // Its owner's "Always allow" for this one says more than a rule to ask about web pages...
+            "save_linked_file" if effect == Effect::Ask && self.has(RuleKind::Tool, tool, Effect::Allow) => &[],
+            "save_linked_file" => &["open_page", "fetch_page"],
             "use_desktop" | "start_coding" | "continue_coding" | "run_on_computer" => &["run_command"],
             _ => &[],
         };
@@ -1500,6 +1509,59 @@ mod tests {
             waits.decide("open_page", &open("https://example.com")),
             Verdict::Refuse(_)
         ));
+    }
+
+    #[test]
+    fn a_link_from_an_app_goes_by_the_rules_for_web_addresses() {
+        let tool = "save_linked_file";
+        let link = open("https://store.test/a?sig=x");
+        let decide = |mode, rules| standing(mode, false, rules).decide(tool, &link);
+
+        for (mode, verdict) in [
+            (ApprovalMode::Ask, Verdict::Ask),
+            (ApprovalMode::Auto, Verdict::Review),
+            (ApprovalMode::Never, Verdict::Allow),
+        ] {
+            assert_eq!(decide(mode, Vec::new()), verdict);
+        }
+
+        // Without a network it's the only way to such a file, and never to an address the nano made up...
+        let offline = Standing {
+            offline: true,
+            ..standing(ApprovalMode::Never, false, Vec::new())
+        };
+        assert_eq!(offline.decide(tool, &link), Verdict::Allow);
+
+        for (kind, value) in [
+            (RuleKind::Site, "store.test"),
+            (RuleKind::Tool, "open_page"),
+            (RuleKind::Tool, "fetch_page"),
+        ] {
+            let refused = decide(ApprovalMode::Never, vec![rule(kind, value, Effect::Block)]);
+            assert!(matches!(refused, Verdict::Refuse(_)), "{value}");
+        }
+
+        let allowed = vec![rule(RuleKind::Tool, tool, Effect::Allow)];
+        assert_eq!(decide(ApprovalMode::Ask, allowed), Verdict::Allow);
+
+        // An "Always allow" has to end the asking that a rule for web pages began...
+        let asks = rule(RuleKind::Tool, "open_page", Effect::Ask);
+        assert_eq!(decide(ApprovalMode::Auto, vec![asks.clone()]), Verdict::Ask);
+        let allowed = vec![asks, rule(RuleKind::Tool, tool, Effect::Allow)];
+        assert_eq!(decide(ApprovalMode::Auto, allowed), Verdict::Allow);
+        assert_eq!(
+            decide(
+                ApprovalMode::Ask,
+                vec![rule(RuleKind::Tool, "open_page", Effect::Allow)]
+            ),
+            Verdict::Ask
+        );
+
+        // Many apps share a storage, so the yes that lasts is never for a site...
+        assert_eq!(
+            Declared::of(tool).lasting_yes(tool, &link),
+            Some((RuleKind::Tool, tool.to_owned()))
+        );
     }
 
     #[test]

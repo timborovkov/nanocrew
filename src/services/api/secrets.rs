@@ -1,10 +1,12 @@
 //! Keeps a key out of what an API answers. Some repeat what they were sent, and a nano never gets to
 //! see a key.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE_NO_PAD};
+use regex::bytes::Regex;
 use serde_json::json;
 
 use super::request::encode;
@@ -52,6 +54,61 @@ pub fn without_secret(text: String, credential: &Credential) -> String {
     }
 
     clean
+}
+
+/// Whether the key that was sent along is anywhere in a file. What's packed inside one can't be seen.
+pub fn holds_secret(bytes: &[u8], credential: &Credential) -> bool {
+    let (Credential::Bearer(secret) | Credential::Header(_, secret)) = credential else {
+        return false;
+    };
+    let written: BTreeSet<String> = parts(secret).iter().flat_map(|part| ways_to_write(part)).collect();
+    let any: Vec<_> = written.iter().map(|written| regex::escape(written)).collect();
+
+    if any.is_empty() {
+        return false;
+    }
+
+    // Rather no file than one with a key in it...
+    let Ok(pattern) = Regex::new(&any.join("|")) else {
+        return true;
+    };
+
+    if pattern.is_match(bytes) {
+        return true;
+    }
+
+    let mut text = str::from_utf8(bytes).map(Cow::Borrowed).unwrap_or_default();
+
+    for _ in 0..MAX_LEVELS {
+        if !text.contains('\\') {
+            return false;
+        }
+
+        text = Cow::Owned(unescape(&text));
+
+        if pattern.is_match(text.as_bytes()) {
+            return true;
+        }
+    }
+
+    false
+}
+
+/// What the escapes of JSON in a text stand for, one level of them.
+pub fn unescape(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut rest = text;
+
+    while let Some(at) = rest.find('\\') {
+        plain.push_str(&rest[..at]);
+        let (c, bytes) = escaped(&rest[at..]).unwrap_or(('\\', 1));
+        plain.push(c);
+        rest = &rest[at + bytes..];
+    }
+
+    plain.push_str(rest);
+
+    plain
 }
 
 /// What an answer says, whichever way its letters are written.
@@ -283,6 +340,19 @@ mod tests {
         // Read for each of the two ways to write it and once to go a level deeper, on four levels...
         assert!(taken <= 12 * answer.len(), "{taken} steps");
         assert_eq!(read, format!("{HIDDEN}{}", "\\".repeat(16)));
+    }
+
+    #[test]
+    fn a_key_is_found_in_a_file() {
+        let holds = |key: &str, bytes: &[u8]| holds_secret(bytes, &Credential::Bearer(key.to_owned()));
+        let written = STANDARD.encode("s3cret+key");
+
+        assert!(holds("s3cret+key", b"%PDF-1.7 \xff\xfe s3cret+key \xff"));
+        assert!(holds("s3cret+key", format!("\u{0}{written}").as_bytes()));
+        assert!(holds("s3cret+key", br#"a,"s3cret\\u002bkey""#));
+        assert!(!holds("s3cret+key", b"%PDF-1.7 \xff s3cret-key"));
+        assert!(!holds("abc", b"abc"));
+        assert!(!holds_secret(b"anything", &Credential::None));
     }
 
     #[test]

@@ -141,7 +141,7 @@ mod tests {
 
         assert_eq!(returned.text, format!("Here.\n\n{UNSEEN}"));
         assert_eq!(names, ["picture.png", "an invoice.pdf"]);
-        assert_eq!(returned.files[1].bytes.as_deref(), Some(&b"%PDF-1.7"[..]));
+        assert_eq!(returned.files[1].bytes.as_deref(), Ok(&b"%PDF-1.7"[..]));
     }
 
     #[test]

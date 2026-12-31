@@ -1544,7 +1544,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "change_artifact" => json!({ "id": 1, "revision": 1, "title": "Tea" }),
             "look_at_page" | "read_artifact_data" => json!({ "id": 1 }),
             "save_artifact_data" => json!({ "id": 1, "changes": [{ "key": "tea", "value": "1", "version": 1 }] }),
-            "save_picture" | "fetch_page" => json!({ "address": site }),
+            "save_picture" | "save_linked_file" | "fetch_page" => json!({ "address": site }),
             "make_picture" => json!({ "prompt": "Oats" }),
             "web_search" => json!({ "query": "oats" }),
             "offer_app" => json!({ "app": "Notion" }),
@@ -1705,6 +1705,16 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
                 about: "",
             })
             .await?;
+        }
+
+        // It's only there with an app that could send a link...
+        if tool == "save_linked_file" {
+            let server = McpServer::factory()
+                .for_(McpServer::user, &user)
+                .state(|server, _| server.checked_at(Some(laravel::now().timestamp())))
+                .create()
+                .await?;
+            McpTool::factory().for_(McpTool::mcp_server, &server).create().await?;
         }
 
         // It's only there when there's a lot to find...

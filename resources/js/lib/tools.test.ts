@@ -746,6 +746,7 @@ describe('describeTool', () => {
             'read_artifact_data',
             'save_artifact_data',
             'save_picture',
+            'save_linked_file',
             'make_picture',
             'make_list',
             'read_records',
@@ -764,6 +765,19 @@ describe('describeTool', () => {
             );
             expect(typeof describeTool(use(tool, {}, [1])).title).toBe('string');
         }
+    });
+
+    test('says where a file from a link is', () => {
+        const address = 'https://files.test/a.pdf?sig=x';
+        const files = [
+            { name: 'a.pdf', path: '/workspace/apps/crm/1/1/a.pdf' },
+            { name: 'b\u202E.pdf', problem: 'It’s too large.' },
+        ];
+
+        expect(describeTool(use('save_linked_file', { address }, { files }))).toMatchObject({
+            title: `Save the file at ${address}`,
+            output: 'Saved /workspace/apps/crm/1/1/a.pdf\nCouldn’t save b⟨U+202E⟩.pdf: It’s too large.',
+        });
     });
 
     test('says where it will click and type', () => {

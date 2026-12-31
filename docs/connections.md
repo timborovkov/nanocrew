@@ -38,13 +38,32 @@ If the app signs you in to the same account again, sign out on its page first, a
 
 ## Files from your apps
 
-When an app sends a nano a picture, a PDF or another file, it's saved on the nano's computer, in `apps`, and the nano can work with it there. An answer can bring up to 10 files. More than that are left out, and the nano hears so. From most apps they can have about 5 MB together, and less if the app sends each one twice. If they have more, the nano gets an error and none of them.
+When an app sends a nano a picture, a PDF or another file, it's saved on the nano's computer, in `apps`, and the nano can work with it there. That also goes for a file that the app only sends a link to. An answer can bring up to 10 files. More than that are left out, and the nano hears so. From most apps they can have about 5 MB together, and less if the app sends each one twice. If they have more, the nano gets an error and none of them.
 
 **From mails in Gmail,** a nano can get attachments of up to 25 MB each. Google's own server for Gmail only tells it their names, so Nanocrew adds a tool of its own to the connection, `save_attachment`. It uses the sign-in you already have, and follows your choice of nanos and your rules like Gmail's other tools. It's new, so your nanos ask you until you've looked at it on Gmail's page in Settings, under Apps.
 
 In a shared space, everyone who can use the nano can also open what's on its computer. That includes files that came from your account. Before you connect a private mailbox there, think of what's attached in it, and choose which nanos may use it.
 
-Gmail through [Composio](#composio-for-most-apps) doesn't get that tool, and APIs that you add with an OpenAPI description can't send files yet.
+Gmail through [Composio](#composio-for-most-apps) doesn't get that tool.
+
+What works for which kind of connection:
+
+| The app sends the file                            | Directly, or with an MCP server's address | Through Composio | An API with an OpenAPI description |
+| ------------------------------------------------- | ----------------------------------------- | ---------------- | ---------------------------------- |
+| Inside its answer                                 | Yes, about 5 MB together                  | Yes, the same    | No                                 |
+| As a link to download it                          | Yes, up to 25 MB                          | Yes, the same    | Yes, up to 25 MB                   |
+| As the whole answer, such as a PDF                | Doesn't happen                            | Doesn't happen   | Yes, up to 25 MB                   |
+| As Base64 text somewhere in data of the app's own | No, except from Google Drive              | No               | No                                 |
+
+**When an app sends a link,** Nanocrew downloads the file, so it also works while the nano's computer has no internet access. The nano does that with a tool of its own, `save_linked_file`:
+
+- It only takes an address that an app sent in the same chat, exactly as it was there. If a nano wrote the address into an app before, in any chat, it isn't used. So a nano can't make one up to send something out.
+- Your sign-in or key for the app never goes along. A link that needs one doesn't work.
+- It only goes to the public internet over https, also when the link leads on to another place. So a link into your own network doesn't work.
+- Your rules for the site count, as for [any other page](security.md#when-nanos-ask-you). On Ask, you're asked first. **Always allow** then goes for all links that your apps send, because many apps share the same storage.
+- Many links only work for an hour or less. If one ran out, the nano asks the app for a new one.
+
+**When an API answers with a file,** it's saved under the name the API gives it. If your key for the API is in the file, Nanocrew doesn't save it, and the nano hears why. It can't find a key in something compressed, such as a .zip.
 
 ## With an API key
 

@@ -211,7 +211,11 @@ Several people work in a list at once. A version on each record keeps one from o
 
 A connected server can change its tools at any time, and can call a tool anything. So an owner's rule belongs to a tool as it was when they looked (`fingerprint`), and nothing a server says about a tool makes it safer. For a service that costs money, every tool that isn't known to be free asks, because a new or renamed one could spend too.
 
-Files come inside a server's answer, in Base64, so the limit on an answer is also the limit on its files. Models only get text back from a tool, so the files go to the nano's computer, where it has programs for them. Google's server for Gmail names attachments and has no tool that returns one, so `mcp::gmail` puts one of ours among its tools. It's saved, shown and decided about like the rest, and asks Gmail's API with the connection's sign-in.
+Files come inside a server's answer, in Base64, so the limit on an answer is also the limit on its files. Models only get text back from a tool, so the files go to the nano's computer, where it has programs for them.
+
+Many apps, and most behind Composio, answer with a link instead. Nothing in such an answer says for sure which address is a file, and a mail can hold one from anybody. So the nano picks, with `save_linked_file`, and Nanocrew only checks that an app really sent that address. It looks in the saved steps of the chat, so that also holds after a restart, an approval or the next message. The download is Nanocrew's own request, so it works for a computer without a network, and it's anonymous, because a link may lead away from the app.
+
+Google's server for Gmail names attachments and has no tool that returns one, so `mcp::gmail` puts one of ours among its tools. It's saved, shown and decided about like the rest, and asks Gmail's API with the connection's sign-in.
 
 An address can point anywhere, also at your own network. That's why every address goes through `Address` or `services::public_web`, and why redirects are checked again.
 

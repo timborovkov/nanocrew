@@ -40,7 +40,7 @@ use meter::{Meter, MeteredClient};
 use results::Results;
 pub use results::cut;
 use schemas::Offered;
-pub use sent_files::SentFile;
+pub use sent_files::{SentFile, Unsent, name_given};
 
 /// Long enough for a server that has to wake up first, and for an older one that ignores the
 /// first question it's asked.
