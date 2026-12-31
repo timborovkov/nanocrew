@@ -12,6 +12,8 @@ Read this before any change, and then what fits it:
 
 A change that people who use Nanocrew will notice adds its line to [CHANGELOG.md](CHANGELOG.md) under "Unreleased", in the same pull request. [CONTRIBUTING.md](CONTRIBUTING.md#what-a-good-pull-request-looks-like) says how. If it asks something of whoever updates, that also goes into [docs/updates.md](docs/updates.md).
 
+Every issue you open must use the template from [.github/ISSUE_TEMPLATE](.github/ISSUE_TEMPLATE) that fits, with its labels. `gh` and the API skip templates, so read the file first and follow it.
+
 ## How a run works
 
 1. Anything that wants a nano to work calls `actions::runs::enqueue` with a `Person` and a `Trigger`. That saves a row in `runs` and wakes the `Runner`.
