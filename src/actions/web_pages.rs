@@ -526,7 +526,6 @@ async fn extract(download: Download) -> laravel::Result<ReadPage> {
         let _turn = turn;
         let text = decode(&download);
         let kind = Kind::of(download.media_type.as_deref(), &text).ok_or(NOT_TEXT)?;
-        let text = text.replace('\0', "");
         let is_markdown = matches!(kind, Kind::Plain);
         let page = match (kind, Url::parse(&download.address)) {
             (Kind::Html, Ok(address)) => page_text::read(&text, &address, until).ok_or(TOO_LONG)?,
@@ -539,9 +538,10 @@ async fn extract(download: Download) -> laravel::Result<ReadPage> {
 
         Ok(ReadPage {
             address: download.address,
-            title: cut(&page.title, MAX_TITLE_CHARS),
-            text: cut(page.text.trim(), MAX_CHARS),
-            summary: page.summary,
+            // Only now, or a tag that a NUL breaks would work here and not in a browser...
+            title: cut(&page.title.replace('\0', ""), MAX_TITLE_CHARS),
+            text: cut(page.text.replace('\0', "").trim(), MAX_CHARS),
+            summary: page.summary.replace('\0', ""),
             markdown: page.markdown,
             is_markdown,
             ..ReadPage::default()

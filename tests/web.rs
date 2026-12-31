@@ -1403,7 +1403,7 @@ async fn a_page_can_be_in_two_bytes_a_letter(app: Application) -> laravel::Resul
 async fn a_page_with_a_few_nuls_is_read_and_a_file_is_not(app: Application) -> laravel::Result<()> {
     let _sandbox = app.swap(Sandbox::fake_with_browser());
     let (_, nano) = nano(ApprovalMode::Never).await?;
-    let page = "<!DOCTYPE html><title>Oa\0ts</title><script>i:\"__root__\0\"</script><p>They keep\0 for years.";
+    let page = "<!DOCTYPE html><title>Oats</title><script>i:\"__root__\0\"</scr\0ipt><p>No</p></script><p>They keep\0 for years.";
     let answer = |kind: &str, body: String| client::response().header("content-type", kind).body(body);
     let _http = client::fake()
         .with("nul.test/page", html(page))
