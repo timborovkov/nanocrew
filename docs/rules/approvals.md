@@ -44,7 +44,7 @@ paths:
 ## What a server asks
 
 - A connected server can ask something before it goes on with a call (`services::mcp::forms`). It's a card like any other, and the call goes out again, unchanged, with what its owner answered. That answer is for this one call, and it's gone once the call used it (`Gate::reply_to`).
-- Such a card only takes an answer to each field, checked against what was asked (`Inquiry::answer`). A plain yes, one for the whole request, a rule or a click in a chat app never counts for it, and no model answers it in any mode.
+- Such a card only takes an answer to each field, checked against what was asked (`Inquiry::answer`). All of it may be empty, if nothing is required, but the answer has to come from that card. A plain yes, one for the whole request, a rule or a click in a chat app never counts for it, and no model answers it in any mode.
 - The words are a stranger's. Show them as the server's, with hidden characters spelled out. `Inquiry::state` is only for the server, and never gets to a page.
 - A question that has something typed into it and speaks of a password, a key or a code is refused, and so is one that isn't a form or is too long to be read.
 - The call has already run by then, so the run stops before its next step (`Gate::has_to_pause`), and `waiting::reopen` opens the call again. That gives the step a new ID, so an answer to an earlier card never counts for it.

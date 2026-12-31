@@ -523,7 +523,7 @@ pub async fn record_answer(
     calls: &[String],
     answer: Answer,
 ) -> laravel::Result<bool> {
-    record_filled(nano, person, message_id, calls, answer, &[], &[]).await
+    record_filled(nano, person, message_id, calls, answer, &[], None).await
 }
 
 /// The same, for a yes to what the owner made of the calls on the card. It counts for exactly these texts.
@@ -535,10 +535,11 @@ pub async fn record_edited(
     answer: Answer,
     edits: &[Edit],
 ) -> laravel::Result<bool> {
-    record_filled(nano, person, message_id, calls, answer, edits, &[]).await
+    record_filled(nano, person, message_id, calls, answer, edits, None).await
 }
 
-/// The same, with what they filled in where a server wants to know something first, by the call.
+/// The same, with what they filled in where a server wants to know something first, by the call. None if they
+/// didn't see that, which isn't the same as leaving it all empty.
 pub async fn record_filled(
     nano: &Nano,
     person: Person,
@@ -546,7 +547,7 @@ pub async fn record_filled(
     calls: &[String],
     answer: Answer,
     edits: &[Edit],
-    filled: &[(String, Filled)],
+    filled: Option<&[(String, Filled)]>,
 ) -> laravel::Result<bool> {
     db::transaction(async |_tx| {
         let waiting = Run::query()
@@ -647,7 +648,13 @@ pub async fn record_filled(
 }
 
 /// Keep what the owner answered to what servers want to know. It counts for these calls, once.
-fn answer_servers(reviewed: &mut [Reviewed], answer: Answer, filled: &[(String, Filled)]) -> laravel::Result<()> {
+fn answer_servers(
+    reviewed: &mut [Reviewed],
+    answer: Answer,
+    filled: Option<&[(String, Filled)]>,
+) -> laravel::Result<()> {
+    let was_seen = answer == Answer::Once && filled.is_some();
+    let filled = filled.unwrap_or_default();
     let is_asked = |call: &String| reviewed.iter().any(|item| item.call == *call && item.inquiry.is_some());
     laravel::abort_unless(filled.iter().all(|(call, _)| is_asked(call)), 422)?;
 
@@ -659,7 +666,7 @@ fn answer_servers(reviewed: &mut [Reviewed], answer: Answer, filled: &[(String, 
             .map(|(_, one)| one.clone())
             .collect();
 
-        if answer != Answer::Once || filled.is_empty() {
+        if !was_seen {
             return Err(laravel::abort_with(422, "Answer this on its card in the app."));
         }
 

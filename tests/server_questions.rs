@@ -451,3 +451,27 @@ async fn an_older_server_does_not_hear_that_it_may_ask(app: Application) -> lara
 
     Ok(())
 }
+
+#[laravel::test(app = at_home)]
+async fn a_question_with_nothing_to_fill_in_can_be_answered(app: Application) -> laravel::Result<()> {
+    let home = Home::new(app, Call::Asks(json!({}))).await?;
+    let _fake = NanoAgent::fake()
+        .script([searches()])
+        .script([Reply::text("It's done.")])
+        .prevent_stray_prompts();
+
+    home.say("Do it").await?;
+    let card = home.card().await?;
+
+    // A plain yes says nothing about having seen it...
+    home.answer(&home.user, &card, json!({})).await.assert_status(422);
+    home.answer(&home.user, &card, json!({ "filled": [] }))
+        .await
+        .assert_redirect();
+    settle(&home.nano).await?;
+
+    assert_eq!(home.status().await?, RunStatus::Completed);
+    assert_eq!(home.server.calls("tools/call").len(), 2);
+
+    Ok(())
+}

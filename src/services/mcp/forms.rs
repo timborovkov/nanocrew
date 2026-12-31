@@ -543,6 +543,16 @@ mod tests {
     }
 
     #[test]
+    fn what_is_optional_can_stay_empty() {
+        let inquiry = read(&json!({ "note": { "type": "string" } }), &json!([])).expect("a form");
+
+        assert_eq!(
+            inquiry.answer(&[]).expect("an answer")["ask"],
+            json!({ "action": "accept", "content": {} })
+        );
+    }
+
+    #[test]
     fn nobody_is_asked_for_a_secret() {
         let text = |title: &str| json!({ "type": "string", "title": title });
 
