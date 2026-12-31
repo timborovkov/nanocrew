@@ -1,6 +1,6 @@
 import { router } from '@inertiajs/react';
 
-import { NOT_SAVED, inBackground, inTurn } from '@/lib/saves';
+import { NOT_SAVED, inBackground, inTurn, orSay } from '@/lib/saves';
 import { hush, orToast, say } from '@/lib/toasts';
 import type { Face, Nano, SharedProps } from '@/lib/types';
 
@@ -50,11 +50,16 @@ export function archive({ id, name, color, glyph, picture }: Face, onBusy: () =>
     );
 }
 
-export function restore(one: Pick<Face, 'id'>): void {
+/** Bring it back. `onProblem` hears it if that failed, where a dialog would cover the line at the bottom. */
+export function restore(one: Pick<Face, 'id'>, onProblem?: (problem: string) => void): void {
     inTurn((done) =>
         router.delete(`/nanos/${one.id}/archive`, {
             ...inBackground,
             ...orToast,
+            ...(onProblem && {
+                ...orSay(onProblem),
+                onError: (errors) => onProblem(Object.values(errors)[0] ?? NOT_SAVED),
+            }),
             optimistic: (props) => withRestored(props as unknown as Props, one),
             onFinish: done,
         }),
