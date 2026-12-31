@@ -11,6 +11,7 @@ use app::models::{
 };
 use app::services::apps::KeyApi;
 use app::services::mcp::Failure;
+use app::services::sandbox::{MAX_WRITE_BYTES, Sandbox};
 use app::testing::{join, owner, settle, space_of};
 use futures_util::future::join_all;
 use laravel::ai::{Agent, Reply};
@@ -644,7 +645,6 @@ async fn what_an_api_answers_cannot_do_harm(app: Application) -> laravel::Result
     let other = FakeServer::start().await;
     look_at_all(&connect(&app, &user, new_api(&server)).await?).await?;
     let nano = nano_of(&user, true).await?;
-    let binary = "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 4\r\n\r\nabcd";
     let answers = [
         (
             redirect(&format!("{}/stolen", other.origin)),
@@ -661,7 +661,11 @@ async fn what_an_api_answers_cannot_do_harm(app: Application) -> laravel::Result
             true,
             "Status 422\ntoo old",
         ),
-        (binary.to_owned(), false, "a file of 4 bytes"),
+        (
+            "HTTP/1.1 500 No\r\nContent-Type: image/png\r\nContent-Length: 4\r\n\r\nabcd".to_owned(),
+            true,
+            "a file of 4 bytes",
+        ),
     ];
 
     for (answer, failed, says) in answers {
@@ -672,6 +676,71 @@ async fn what_an_api_answers_cannot_do_harm(app: Application) -> laravel::Result
     }
 
     assert!(other.seen().is_empty());
+
+    Ok(())
+}
+
+/// An answer with these headers, which end with a line break.
+fn answer(headers: &str, body: &str) -> String {
+    let length = body.len();
+
+    format!("HTTP/1.1 200 OK\r\n{headers}Content-Length: {length}\r\nConnection: close\r\n\r\n{body}")
+}
+
+#[laravel::test(app = at_home)]
+async fn a_file_that_an_api_answers_with_ends_up_on_the_computer(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = pet_shop().await;
+    look_at_all(&connect(&app, &user, new_api(&server)).await?).await?;
+    let nano = nano_of(&user, true).await?;
+    let sandbox = app.swap(Sandbox::fake());
+    let pdf = "Content-Type: application/pdf\r\n";
+    let named = "Content-Type: text/csv\r\nContent-Disposition: attachment; filename=\"pets.csv\"\r\n";
+    // More than an answer in text may have...
+    let large = "x".repeat(5_000_000);
+
+    for (headers, body, name) in [
+        (pdf, "%PDF-1.7 Rex", "file.pdf"),
+        (pdf, &*large, "file"),
+        (named, "id,name\n7,Rex", "pets.csv"),
+    ] {
+        server.change().instead[1].1 = answer(headers, body);
+        let used = use_tool(&app, &user, &nano, "pets__getPet", json!({ "id": 7 })).await?;
+        let file = &used["output"]["value"]["files"][0];
+        assert_eq!(file["name"], name, "{used}");
+        let path = file["path"].as_str().unwrap_or_else(|| panic!("no path: {used}"));
+        assert!(path.starts_with("/workspace/apps/pets/"), "{path}");
+        let saved = sandbox.read_file(&nano.sandbox, path, MAX_WRITE_BYTES).await?;
+        assert!(saved == body.as_bytes(), "{name}");
+    }
+
+    // Many APIs call every answer an attachment...
+    for headers in [
+        "Content-Type: application/json\r\nContent-Disposition: attachment; filename=\"api.json\"\r\n",
+        "Content-Type: text/plain\r\nContent-Disposition: attachment\r\n",
+    ] {
+        server.change().instead[1].1 = answer(headers, "\"Rex\"");
+        let used = use_tool(&app, &user, &nano, "pets__getPet", json!({ "id": 7 })).await?;
+        assert_eq!(used["output"]["value"]["result"], "\"Rex\"", "{used}");
+    }
+
+    // A file can't be cleaned of the key, and one that's too large is no reason to say that the call failed...
+    let too_large = "x".repeat(MAX_WRITE_BYTES + 1);
+
+    let sheet = "Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n";
+
+    for (headers, body, says) in [
+        (pdf, &*format!("%PDF-1.7 {KEY}"), "your owner's key"),
+        (pdf, &*too_large, "too large"),
+        (sheet, &*too_large, "too large"),
+    ] {
+        server.change().instead[1].1 = answer(headers, body);
+        let used = use_tool(&app, &user, &nano, "pets__getPet", json!({ "id": 7 })).await?;
+        let file = &used["output"]["value"]["files"][0];
+        assert_eq!(used["failed"], false, "{used}");
+        assert!(file["problem"].as_str().is_some_and(|why| why.contains(says)), "{used}");
+        assert!(file["path"].is_null() && !used.to_string().contains(KEY), "{used}");
+    }
 
     Ok(())
 }

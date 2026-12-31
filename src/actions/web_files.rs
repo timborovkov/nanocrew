@@ -16,6 +16,8 @@ pub struct Means {
     pub sees_pages: bool,
     /// Whether it may read files on its computer with `read_file`, which shows pictures to a model that can see.
     pub reads_files: bool,
+    /// Whether it can get what a connected app sent a link to, with `save_linked_file`. That needs no internet access.
+    pub saves_linked_files: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -240,7 +242,7 @@ pub fn goes_on(reason: &str, means: Means) -> String {
         "You can't get the rest, so say so if it matters."
     };
 
-    format!("{reason} {next}")
+    format!("{reason} {}", or_linked(next.to_owned(), means))
 }
 
 fn with_picture(looks: bool, saves: bool, reads: bool) -> Option<&'static str> {
@@ -260,6 +262,21 @@ fn with_picture(looks: bool, saves: bool, reads: bool) -> Option<&'static str> {
 }
 
 fn download(then: &str, means: Means) -> String {
+    or_linked(download_oneself(then, means), means)
+}
+
+/// What to do with a file, unless an app sent the link to it.
+fn or_linked(other: String, means: Means) -> String {
+    if means.saves_linked_files {
+        format!(
+            "If one of your owner's connected apps sent you this link, get the file with save_linked_file. If not: {other}"
+        )
+    } else {
+        other
+    }
+}
+
+fn download_oneself(then: &str, means: Means) -> String {
     if !means.is_online {
         "Your computer has no internet access, so you can't get this file. Go on without it, and say so if it matters."
             .to_owned()
@@ -289,12 +306,14 @@ mod tests {
         saves_pictures: true,
         sees_pages: true,
         reads_files: true,
+        saves_linked_files: false,
     };
 
     fn file(media_type: &str, bytes: &[u8]) -> Download {
         Download {
             address: "https://files.test/x".to_owned(),
             media_type: Some(media_type.to_owned()),
+            disposition: None,
             bytes: bytes.to_vec(),
         }
     }
@@ -407,6 +426,32 @@ mod tests {
                 assert!(says(means).contains("say so if it matters"), "{}", says(means));
             }
         }
+    }
+
+    #[test]
+    fn a_link_from_an_app_works_without_internet_access() {
+        let offline = Means {
+            saves_linked_files: true,
+            ..Means::default()
+        };
+        let archive = file("application/zip", b"PK\x03\x04\0\0");
+
+        for said in [
+            not_text(&archive, None, offline),
+            broken_pdf(offline),
+            no_text_inside(offline),
+        ] {
+            assert!(
+                said.contains("save_linked_file. If not: Your computer has no"),
+                "{said}"
+            );
+        }
+        let rest = goes_on("It goes on.", offline);
+        assert!(
+            rest.contains("save_linked_file. If not: You can't get the rest"),
+            "{rest}"
+        );
+        assert!(!not_text(&archive, None, ALL).contains("save_linked_file"));
     }
 
     #[test]

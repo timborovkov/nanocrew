@@ -806,6 +806,11 @@ export function describeTool(
                 title: `Save the picture at ${text('address')}`,
                 output: result.path ? workspacePath(reveal(asText(result.path))) : plain,
             };
+        case 'save_linked_file':
+            return {
+                title: `Save the file at ${text('address')}`,
+                output: reveal(sentFiles(result.files)) || plain,
+            };
         case 'make_picture': {
             const { prompt: _, picture, shape, ...rest } = use.arguments;
             const from = asText(picture);
@@ -1315,6 +1320,7 @@ const ON_THE_COMPUTER = new Set([
     'record_screen',
     'show_video',
     'make_picture',
+    'save_linked_file',
     'give_files',
 ]);
 

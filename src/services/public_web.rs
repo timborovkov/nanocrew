@@ -19,6 +19,8 @@ pub struct Download {
     /// Where it was in the end.
     pub address: String,
     pub media_type: Option<String>,
+    /// What it says in `Content-Disposition`, such as a name for the file.
+    pub disposition: Option<String>,
     pub bytes: Vec<u8>,
 }
 
@@ -71,7 +73,9 @@ pub async fn download(
         }
 
         let (name, value) = address.guard();
+        // An address may let someone in, also by its path, so no log gets more than its host...
         let mut request = client::get(&address.url)
+            .redact_url()
             .header(name, value)
             .header("accept", wanted.accept)
             .header("accept-encoding", "gzip");
@@ -85,6 +89,11 @@ pub async fn download(
         match response.status().as_u16() {
             200 => {
                 let media_type = response.header("content-type").map(str::to_owned);
+                let disposition = response
+                    .headers()
+                    .get("content-disposition")
+                    // Many put a name in it that isn't ASCII...
+                    .map(|given| String::from_utf8_lossy(given.as_bytes()).into_owned());
                 // Some pack it whether they're asked to or not...
                 let is_packed = response
                     .header("content-encoding")
@@ -93,12 +102,13 @@ pub async fn download(
                 let mut chunks = response.chunks();
                 let mut bytes = Vec::new();
 
-                let too_large = |bytes, media_type| Failure::TooLarge {
+                let too_large = |bytes, media_type, disposition| Failure::TooLarge {
                     reason: too_large,
                     over: most,
                     start: Box::new(Download {
                         address: address.url.clone(),
                         media_type,
+                        disposition,
                         bytes,
                     }),
                 };
@@ -114,7 +124,7 @@ pub async fn download(
 
                         bytes.truncate(START_BYTES);
 
-                        return Err(too_large(bytes, media_type));
+                        return Err(too_large(bytes, media_type, disposition));
                     }
                 }
 
@@ -124,7 +134,7 @@ pub async fn download(
 
                     bytes = match unpacked.await.unwrap_or(Err(NotUnpacked::Broken)) {
                         Ok(bytes) => bytes,
-                        Err(NotUnpacked::TooLarge(start)) => return Err(too_large(start, media_type)),
+                        Err(NotUnpacked::TooLarge(start)) => return Err(too_large(start, media_type, disposition)),
                         Err(NotUnpacked::TooSlow) => {
                             return Err(Failure::Other("What that site sent takes too long to unpack."));
                         }
@@ -135,6 +145,7 @@ pub async fn download(
                 return Ok(Download {
                     address: address.url,
                     media_type,
+                    disposition,
                     bytes,
                 });
             }
