@@ -18,6 +18,7 @@ New:
 - **Use the API credits of your Claude plan.** Max, Ultra and Team plans include some each month, and your nanos can use them with an ordinary API key. Settings now says so where you connect Anthropic. [How to use them](https://github.com/timborovkov/nanocrew/blob/main/docs/models.md#a-claude-plan)
 - **Nanos can send mail with Gmail.** Google asks you before a mail goes to someone else, and Nanocrew now shows you that question as a card. Before, sending failed. Other connected services that ask first work the same way. [When a service asks you](https://github.com/timborovkov/nanocrew/blob/main/docs/connections.md#when-a-service-asks-you)
 - **Connect Google Maps or Mapbox.** Your nanos can then look up places, opening hours and routes. Both are in Settings, under Apps. You need an account of your own there, and pay above a free monthly limit, so nanos ask before each use until you always allow it. [What each can do](https://github.com/timborovkov/nanocrew/blob/main/docs/connections.md#google-maps)
+- **Nanos read compressed data from the web.** When a site offers its data as a file such as `results.csv.gz` or `data.json.gz`, a nano can read it and look for words in it, also when its computer has no internet access. That works up to 5 MB unpacked, and for the first 400,000 characters. When a file or a page goes on after that, the nano now knows.
 
 Changed:
 

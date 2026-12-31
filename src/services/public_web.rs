@@ -1,4 +1,5 @@
-use std::io::Read;
+use std::io::{self, Read};
+use std::time::{Duration, Instant};
 
 use flate2::read::MultiGzDecoder;
 use laravel::http::client;
@@ -7,6 +8,8 @@ use laravel::stream::StreamExt;
 use super::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
 
 const MAX_REDIRECTS: usize = 5;
+/// Far longer than anything of a size we take needs, unless it was made to take long.
+const UNPACK_FOR: Duration = Duration::from_secs(5);
 
 /// Something a nano asked for from the public internet.
 pub struct Download {
@@ -90,7 +93,13 @@ pub async fn download(
                 }
 
                 if is_packed {
-                    bytes = unpack(&bytes, most, too_large)?;
+                    bytes = unpack(&bytes, most, Instant::now() + UNPACK_FOR).map_err(|reason| {
+                        Failure::Other(match reason {
+                            NotUnpacked::TooLarge => too_large,
+                            NotUnpacked::TooSlow => "That page takes too long to read this way.",
+                            NotUnpacked::Broken => "That site sent something broken.",
+                        })
+                    })?;
                 }
 
                 return Ok(Download {
@@ -114,20 +123,49 @@ pub async fn download(
     Err(Failure::Other("That address keeps sending us on to another one."))
 }
 
-fn unpack(packed: &[u8], most: usize, too_large: &'static str) -> Result<Vec<u8>, Failure> {
+pub enum NotUnpacked {
+    TooLarge,
+    TooSlow,
+    Broken,
+}
+
+/// Whether this is a gzip file, whatever its site calls it.
+pub fn is_gzip(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0x1f, 0x8b, 8])
+}
+
+/// What's in a gzip file, if that's at most this many bytes.
+pub fn unpack(packed: &[u8], most: usize, until: Instant) -> Result<Vec<u8>, NotUnpacked> {
     let mut bytes = Vec::new();
 
     // A few bytes can stand for very many...
-    MultiGzDecoder::new(packed)
+    let read = MultiGzDecoder::new(Timed { bytes: packed, until })
         .take(most as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| Failure::Other("That site sent something broken."))?;
+        .read_to_end(&mut bytes);
 
-    if bytes.len() > most {
-        return Err(Failure::Other(too_large));
+    match read {
+        Ok(_) if bytes.len() > most => Err(NotUnpacked::TooLarge),
+        Ok(_) => Ok(bytes),
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => Err(NotUnpacked::TooSlow),
+        Err(_) => Err(NotUnpacked::Broken),
     }
+}
 
-    Ok(bytes)
+/// Bytes that can only be read until then. Some can keep the decoder busy for long and stand for nothing,
+/// so a limit on what comes out isn't enough.
+struct Timed<'a> {
+    bytes: &'a [u8],
+    until: Instant,
+}
+
+impl Read for Timed<'_> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        if Instant::now() > self.until {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+
+        self.bytes.read(into)
+    }
 }
 
 /// Where a redirect leads, which may be written as only a path.
@@ -152,4 +190,20 @@ fn unreachable(error: &client::Error) -> Failure {
     } else {
         "Nanocrew couldn't reach that address."
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_takes_the_decoder_too_long_is_not_unpacked() {
+        // Empty blocks, which stand for nothing. All of them would take many seconds...
+        let mut packed = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3];
+        packed.extend([0x02, 0x08, 0x20, 0x80, 0x00].repeat(1_000_000));
+
+        let unpacked = unpack(&packed, 1024, Instant::now() + Duration::from_millis(50));
+
+        assert!(matches!(unpacked, Err(NotUnpacked::TooSlow)));
+    }
 }
