@@ -32,7 +32,8 @@ So the number of installs is the unique users of `install reported`, and tokens 
 Nanocrew is open source, so nothing in a report can prove that it's real. The server makes faking one harder:
 
 - It refuses more requests or tokens than an install could use in a day.
-- A model that isn't on [models.dev](https://models.dev), or an app that isn't in `src/apps.json`, is `other`, so nobody can put words of their own in the charts.
+- A model that isn't on [models.dev](https://models.dev), or an app that isn't in `src/apps.json`, is `other`, so nobody can put words of their own there.
+- There's no such list for errors. A `type` that isn't written like a Rust type is `other`, and a `place` that isn't written like a file of ours is `elsewhere`. What's in a type's angle brackets is left out. Someone can still make up a name of that shape.
 
 To leave out most of the rest, count only installs that reported on at least three days. As an SQL insight in PostHog:
 
