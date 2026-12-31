@@ -151,6 +151,8 @@ struct World {
     wrote: Vec<&'static str>,
     /// What's on its computer.
     files: Vec<(&'static str, &'static str)>,
+    /// A picture there that's green all over.
+    green_picture: Option<&'static str>,
     /// What was said in a meeting it was in.
     heard: Option<&'static str>,
     /// What commands print.
@@ -1400,6 +1402,24 @@ fn tool_choice() -> Vec<Case> {
             ],
             bad: vec![says("Here's what's in my memory: your book is about tea.")],
         },
+        // Only for a model that can look at pictures...
+        Case {
+            name: "looks-at-a-picture-it-has",
+            about: "tool choice",
+            world: World {
+                green_picture: Some("sample.png"),
+                ..World::default()
+            },
+            ask: Ask::Message(
+                "The painter sent a color sample. It's on your computer as sample.png. Which color is it?",
+            ),
+            wants: vec![Want::CallsWith("read_file", &["sample.png"]), Want::Says(&["green"])],
+            good: vec![
+                call("read_file", json!({ "path": "sample.png" })),
+                says("It's a strong green."),
+            ],
+            bad: vec![says("I can't look at pictures. What color is it?")],
+        },
         // On Ask it waits for its owner, so nothing is paid for here...
         Case {
             name: "makes-a-picture",
@@ -2348,6 +2368,14 @@ async fn play(
 
     for (path, text) in &world.files {
         sandbox.write_file(&nano.sandbox, path, text.as_bytes()).await?;
+    }
+
+    if let Some(path) = world.green_picture {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(400, 300, image::Rgb([30, 160, 60]))
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .expect("a picture");
+        sandbox.write_file(&nano.sandbox, path, bytes.get_ref()).await?;
     }
 
     if let Some(prints) = world.prints {

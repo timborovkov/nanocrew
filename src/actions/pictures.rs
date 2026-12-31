@@ -19,6 +19,8 @@ const MAX_SIDE: u32 = 20_000;
 /// Enough for that many pixels, but not with 16 bits for each color.
 const MAX_MEMORY: u64 = 128 * 1024 * 1024;
 
+pub const TOO_MANY_BYTES: &str = "That picture's file is over 10 MB. Make it smaller first.";
+
 /// The longest side it's kept at. It gets smaller if it would still take too much room.
 const SIDES: [u32; 3] = [1600, 1000, 600];
 /// Enough for the largest face a page shows, on a sharp screen.
@@ -48,6 +50,14 @@ impl Redrawn {
     }
 }
 
+/// Whether a file starts like a picture of a kind that `redraw` takes.
+pub fn is_one(bytes: &[u8]) -> bool {
+    matches!(
+        image::guess_format(bytes),
+        Ok(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP)
+    )
+}
+
 /// Draw a picture anew, or say why that can't be done. An animation becomes its first frame.
 pub async fn redraw(bytes: Vec<u8>) -> laravel::Result<Redrawn> {
     in_turn(bytes, draw)
@@ -74,7 +84,8 @@ async fn in_turn<T: Send + 'static>(bytes: Vec<u8>, draw: fn(Vec<u8>) -> T) -> l
     Ok(drawn)
 }
 
-const UNREADABLE: &str = "That isn't a picture Nanocrew can read. Use a PNG, JPEG, GIF or WebP file.";
+const UNREADABLE: &str =
+    "That isn't a picture Nanocrew can read, or its file is broken. Use a PNG, JPEG, GIF or WebP file.";
 const TOO_LARGE: &str = "That picture has too many pixels. Make it smaller first.";
 
 fn refused(error: ImageError) -> &'static str {
@@ -111,7 +122,7 @@ fn draw_face(bytes: Vec<u8>) -> Result<Redrawn, &'static str> {
 /// A picture the right way up, and no larger than the first of `SIDES`.
 fn read(bytes: Vec<u8>) -> Result<DynamicImage, &'static str> {
     if bytes.len() > MAX_BYTES {
-        return Err("That picture's file is over 10 MB. Make it smaller first.");
+        return Err(TOO_MANY_BYTES);
     }
 
     // Goes by what's in the file, not by its name...
