@@ -37,6 +37,15 @@ pub struct Behaviour {
 
 pub enum Call {
     Says(String),
+    #[allow(dead_code, reason = "not every test file needs it")]
+    /// Asks these fields in a form before it does anything, and says no to "DENY_ONCE".
+    Asks(Value),
+    #[allow(dead_code, reason = "not every test file needs it")]
+    /// Asks the same, but no longer takes an answer to it.
+    Forgets(Value),
+    #[allow(dead_code, reason = "not every test file needs it")]
+    /// Asks the same, and once more instead of taking the first answer, as Google does with one that's too late.
+    Renews(Value),
     /// Answers with these blocks of content.
     Sends(Value),
     /// Starts a stream that never ends or says anything useful.
@@ -332,6 +341,24 @@ impl FakeServer {
             return socket.write_all(answer.as_bytes()).await;
         }
 
+        let asked = match &self.change().call {
+            Call::Asks(fields) => Some((fields.clone(), FIRST_STATE)),
+            Call::Renews(fields) => Some((fields.clone(), SECOND_STATE)),
+            Call::Forgets(fields) => Some((fields.clone(), "")),
+            _ => None,
+        };
+
+        if let Some((fields, takes)) = asked {
+            let answer = answer_to(&message["params"], &fields, takes);
+
+            return send(
+                socket,
+                200,
+                &merged(&json!({ "jsonrpc": "2.0", "id": message["id"] }), answer),
+            )
+            .await;
+        }
+
         let refusal = match &self.change().call {
             Call::Refuses(status, text) => Some((*status, text.clone())),
             _ => None,
@@ -352,7 +379,9 @@ impl FakeServer {
             Call::Flood => Err(Some(1)),
             Call::Chatter => Err(Some(2)),
             Call::Pings => Err(Some(3)),
-            Call::Never | Call::Scope(_) | Call::Refuses(..) => Err(None),
+            Call::Never | Call::Scope(_) | Call::Asks(_) | Call::Forgets(_) | Call::Renews(_) | Call::Refuses(..) => {
+                Err(None)
+            }
         };
 
         match content {
@@ -477,4 +506,52 @@ async fn read(socket: &mut TcpStream) -> Option<Request> {
             Ok(length) => bytes.extend_from_slice(&buffer[..length]),
         }
     }
+}
+
+/// What the server wants back with an answer, for its first question and for the one after that.
+const FIRST_STATE: &str = "only-the-server-reads-this";
+const SECOND_STATE: &str = "only-the-server-reads-this-too";
+
+/// How a server that asks first answers a call. It asks, unless this answers the question with the state it `takes`.
+fn answer_to(params: &Value, fields: &Value, takes: &str) -> Value {
+    let state = params["requestState"].as_str().unwrap_or_default();
+    let is_answered = !params["inputResponses"].is_null();
+    let is_late = takes == SECOND_STATE && state == FIRST_STATE;
+
+    if !is_answered || is_late {
+        let schema = json!({ "type": "object", "properties": fields, "required": keys(fields) });
+        let form = json!({ "mode": "form", "message": "This goes to **ada@example.com**.", "requestedSchema": schema });
+
+        return json!({ "result": {
+            "resultType": "input_required",
+            "requestState": if is_answered { SECOND_STATE } else { FIRST_STATE },
+            "inputRequests": { "confirm": { "method": "elicitation/create", "params": form } },
+        } });
+    }
+
+    if state != takes {
+        return json!({ "error": { "code": -32602, "message": "The question ran out." } });
+    }
+
+    let denied = params["inputResponses"].to_string().contains("DENY_ONCE");
+    let text = if denied { "Action canceled." } else { "Sent." };
+
+    json!({ "result": { "resultType": "complete", "isError": denied, "content": [{ "type": "text", "text": text }] } })
+}
+
+fn keys(fields: &Value) -> Vec<&String> {
+    fields
+        .as_object()
+        .map(|fields| fields.keys().collect())
+        .unwrap_or_default()
+}
+
+fn merged(one: &Value, other: Value) -> Value {
+    let mut merged = one.clone();
+
+    if let (Some(merged), Value::Object(other)) = (merged.as_object_mut(), other) {
+        merged.extend(other);
+    }
+
+    merged
 }

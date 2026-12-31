@@ -831,6 +831,11 @@ impl Agent for NanoAgent {
     }
 
     async fn prepare_step(&self, mut step: PendingStep) -> laravel::Result<PendingStep> {
+        // The framework can't wait for anyone once a tool runs, so the run stops here, and asks...
+        if self.gate.has_to_pause(step.messages()) {
+            return Err(laravel::abort_with(409, "a server wants to know something first"));
+        }
+
         step.remaining_timeout = Some(ANSWER_TIME);
         step.max_tokens = self
             .summarizer

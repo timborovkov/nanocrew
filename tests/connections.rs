@@ -247,13 +247,13 @@ async fn a_tool_says_why_it_refused_also_with_an_error_status(_app: Application)
 
     for status in [400, 422] {
         server.change().call = Call::Refuses(status, reason.clone());
-        let answer = session.call("search_places", serde_json::Map::new()).await;
+        let answer = session.call("search_places", serde_json::Map::new(), None).await;
 
         assert_eq!(answer, Err(Failure::Refused(reason[..1000].to_owned())));
     }
 
     server.change().call = Call::Refuses(500, reason);
-    let answer = session.call("search_places", serde_json::Map::new()).await;
+    let answer = session.call("search_places", serde_json::Map::new(), None).await;
 
     assert_eq!(answer, Err(Failure::Status(500)));
 

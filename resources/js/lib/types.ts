@@ -289,6 +289,8 @@ export interface Question {
     login?: { site: string; username: string } | null;
     /** What it wants to pay. */
     payment?: AskedPayment | null;
+    /** What its server wants to know before it goes on. The words are the server's. */
+    inquiry?: InquiryForm[] | null;
     /** Where it has a coding agent work. */
     workplace?: {
         agent: CodingAgent;
@@ -305,6 +307,25 @@ export interface Question {
     /** Whether it uses a service for another nano that can't use it itself. */
     lent: boolean;
 }
+
+/** One thing a connected server asks. A stranger wrote every text in it. */
+export interface InquiryForm {
+    key: string;
+    message: string;
+    fields: InquiryField[];
+}
+
+export type InquiryField = {
+    name: string;
+    label: string;
+    hint: string | null;
+    required: boolean;
+} & (
+    | { kind: 'one' | 'several'; options: { value: string; label: string }[] }
+    | { kind: 'yes_no' }
+    | { kind: 'number'; whole: boolean; min: number | null; max: number | null }
+    | { kind: 'text'; min: number | null; max: number | null }
+);
 
 export interface OtherLogin {
     id: number;

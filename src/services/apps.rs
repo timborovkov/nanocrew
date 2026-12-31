@@ -303,7 +303,7 @@ pub static APPS: &[App] = &[
         "gmail",
         "Gmail",
         Category::Calendar,
-        "Search and read mail, and write drafts.",
+        "Search, read and send mail. Google may ask you before it sends one.",
         "https://gmailmcp.googleapis.com/mcp/v1",
     )
     .registered_with("google")
