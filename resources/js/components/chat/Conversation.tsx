@@ -3,7 +3,7 @@ import type { ReactNode, RefObject } from 'react';
 
 import Announced from '@/components/chat/Announced';
 import { JustSent, UserBubble } from '@/components/chat/Bubble';
-import CodingLine from '@/components/chat/CodingLine';
+import CodingCards from '@/components/chat/CodingCards';
 import CardLink from '@/components/chat/CardLink';
 import ChatError from '@/components/chat/ChatError';
 import ChatRemark from '@/components/chat/ChatRemark';
@@ -137,9 +137,7 @@ export default function Conversation(props: Props) {
                 {places.loose.map((subagent) => (
                     <SubagentLine key={subagent.id} subagent={subagent} />
                 ))}
-                {coding.loose.map((session) => (
-                    <CodingLine key={session.id} session={session} />
-                ))}
+                <CodingCards sessions={coding.loose} />
                 {signInsNeeded(entries, services).map((service) => (
                     <SignInCard key={service.id} service={service} />
                 ))}

@@ -22,26 +22,13 @@ interface Props {
     children: ReactNode;
     /** For how long it has worked. */
     worked?: string;
-    /** What came of it, after the line. */
-    result?: ReactNode;
     /** Left out if there's nothing to stop. */
     stop?: ReactNode;
 }
 
 /** One line in a chat for work that goes on beside it. */
 export default function BesideLine(props: Props) {
-    const {
-        opens,
-        icon: Icon,
-        name,
-        working,
-        kind,
-        detail,
-        children,
-        worked,
-        result,
-        stop,
-    } = props;
+    const { opens, icon: Icon, name, working, kind, detail, children, worked, stop } = props;
     const { url } = usePage();
 
     return (
@@ -78,7 +65,6 @@ export default function BesideLine(props: Props) {
                 <ChevronRightIcon aria-hidden="true" className="-ml-1 size-3.5 shrink-0" />
                 {worked && <span className="ml-auto shrink-0 tabular-nums">{worked}</span>}
             </Link>
-            {result}
             {/* The times stay in line, whether there's something to stop or not. */}
             <span className="flex w-6 shrink-0 justify-center pointer-coarse:w-10">{stop}</span>
         </div>

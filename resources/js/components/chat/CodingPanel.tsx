@@ -9,7 +9,7 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import { useRef } from 'react';
 
-import { Progress, Task } from '@/components/chat/BesideHead';
+import { Task } from '@/components/chat/BesideHead';
 import ChatError from '@/components/chat/ChatError';
 import Markdown from '@/components/chat/Markdown';
 import Message from '@/components/chat/Message';
@@ -18,6 +18,8 @@ import Speaker from '@/components/chat/Speaker';
 import StopWork from '@/components/chat/StopWork';
 import Timeline from '@/components/chat/Timeline';
 import ToolLine from '@/components/chat/ToolLine';
+import AgentLogo from '@/components/coding/AgentLogo';
+import WorkplaceLink from '@/components/coding/WorkplaceLink';
 import SidePanel from '@/components/SidePanel';
 import { AGENTS } from '@/lib/coding';
 import {
@@ -30,6 +32,7 @@ import {
 import { useElapsed } from '@/lib/elapsed';
 import { reveal } from '@/lib/reveal';
 import type { CodingStep, Face, Nano, OpenedCoding } from '@/lib/types';
+import { cn } from '@/lib/utils';
 
 interface Props {
     session: OpenedCoding;
@@ -41,29 +44,49 @@ interface Props {
 /** What a coding agent was asked, what it did, and what came of it. */
 export default function CodingPanel({ session, nano, onClose }: Props) {
     const scroller = useRef<HTMLDivElement>(null);
-    const { id, agent, workplace, task, steps, error, can, pull_request: pull } = session;
+    const {
+        id,
+        agent,
+        workplace,
+        repository,
+        task,
+        steps,
+        state,
+        error,
+        can,
+        pull_request: pull,
+    } = session;
     const isWorking = isCoding(session);
     const name = reveal(session.name);
+    const worked = codedFor(useElapsed(session.worked_ms, isWorking));
     const why = whyWithoutCodingSteps(session);
 
     return (
         <SidePanel label={name} onClose={onClose}>
             <div className="flex h-full flex-col">
-                <div className="shrink-0 space-y-2 px-4 pt-3">
-                    <Progress
-                        working={isWorking}
-                        about={[
-                            `${AGENTS[agent].name} in ${reveal(workplace)}`,
-                            codingState(session),
-                        ]}
-                        worked={codedFor(useElapsed(session.worked_ms, isWorking))}
-                        stop={
-                            isWorking &&
-                            can.stop && (
-                                <StopWork name={name} address={`/coding-sessions/${id}/stop`} />
-                            )
-                        }
-                    />
+                <div className="shrink-0 space-y-3 border-b px-4 py-3">
+                    <div className="flex items-center gap-3">
+                        <AgentLogo agent={agent} />
+                        <div className="min-w-0 flex-1">
+                            <p className="font-medium">{AGENTS[agent].name}</p>
+                            <p className="text-body-sm text-muted-foreground tabular-nums">
+                                <span
+                                    className={cn(
+                                        isWorking && 'shimmer',
+                                        (state === 'unfinished' || state === 'failed') &&
+                                            'text-warning',
+                                    )}
+                                >
+                                    {codingState(session)}
+                                </span>
+                                {worked && ` · ${worked}`}
+                            </p>
+                        </div>
+                        {isWorking && can.stop && (
+                            <StopWork name={name} address={`/coding-sessions/${id}/stop`} framed />
+                        )}
+                    </div>
+                    <WorkplaceLink workplace={workplace} repository={repository} />
                     {task && <Task text={reveal(task)} />}
                 </div>
                 <Timeline scroller={scroller}>

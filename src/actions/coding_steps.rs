@@ -346,6 +346,7 @@ pub struct Shown {
     name: String,
     agent: CodingAgent,
     workplace: String,
+    repository: String,
     state: State,
     can: Can,
     /// What it's doing right now, if it says so.
@@ -380,6 +381,7 @@ impl Shown {
             name: session.what,
             agent: session.agent,
             workplace: session.workplace,
+            repository: session.repository,
             state,
             can: coding_agents::can(session.agent),
             // What it was told isn't something it does...
@@ -434,7 +436,6 @@ pub async fn shown(nano: &Nano, viewer: Person, named: Vec<u64>) -> laravel::Res
 pub struct Opened {
     #[serde(flatten)]
     shown: Shown,
-    repository: String,
     /// Empty from before it was kept.
     task: String,
     /// Oldest first. What it said last is one of them.
@@ -478,7 +479,6 @@ pub async fn open(id: Option<u64>, nano: &Nano, viewer: Person) -> laravel::Resu
     let before = laravel::now().timestamp() - KEPT;
 
     Ok(Some(Opened {
-        repository: session.repository.clone(),
         task: session.task.clone(),
         steps: steps.into_iter().map(Kept::from).collect(),
         is_forgotten: session.command.is_none() && session.ended_at.is_some_and(|ended_at| ended_at < before),

@@ -2,6 +2,7 @@ import { Link, router } from '@inertiajs/react';
 import { PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 
+import AgentLogo from '@/components/coding/AgentLogo';
 import WorkplaceDialog from '@/components/coding/WorkplaceDialog';
 import ConfirmButton from '@/components/ConfirmButton';
 import Problem from '@/components/Problem';
@@ -98,6 +99,7 @@ function WorkplaceRow({ workplace, nanos, onChange, onProblem }: RowProps) {
 
     return (
         <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+            <AgentLogo agent={workplace.agent} />
             <div className="min-w-48 flex-1">
                 <p dir="auto" className="text-body font-medium wrap-anywhere">
                     {name}

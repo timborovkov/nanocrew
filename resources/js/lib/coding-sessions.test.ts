@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 
 import {
+    byWorkplace,
     codingPlaces,
     codingStatus,
     describeStep,
@@ -15,6 +16,7 @@ const session = (id: number, more: Partial<CodingSession> = {}): CodingSession =
     name: 'the cart',
     agent: 'claude',
     workplace: 'Shop',
+    repository: 'mara/shop',
     state: 'working',
     can: { steps: true, follow_up: true, stop: true },
     now: null,
@@ -25,7 +27,6 @@ const session = (id: number, more: Partial<CodingSession> = {}): CodingSession =
 
 const opened = (more: Partial<OpenedCoding>): OpenedCoding => ({
     ...session(1),
-    repository: 'mara/shop',
     task: 'Fix it',
     steps: [],
     is_forgotten: false,
@@ -56,19 +57,45 @@ const shown = (entries: Entry[], sessions: CodingSession[]) => {
     };
 };
 
-test('each has one line, where the nano last sent the agent off', () => {
+test('each shows once, where the nano last sent the agent off', () => {
     const started = call('1-0', 'start_coding', { session: 1 });
     const other = call('1-1', 'start_coding', { session: 2 });
+    const between = call('3-0', 'run_command');
     const more = call('5-0', 'continue_coding', { session: 1 });
 
     expect(shown([started, other], [session(1), session(2)])).toEqual({
-        at: { '1-0': [1], '1-1': [2] },
+        at: { '1-0': [1, 2], '1-1': [] },
         loose: [],
     });
-    expect(shown([started, other, more], [session(1), session(2)]).at).toEqual({
+    expect(shown([started, other, between, more], [session(1), session(2)]).at).toEqual({
         '5-0': [1],
         '1-1': [2],
     });
+});
+
+test('only those it sent off right after each other are together', () => {
+    const entries = [
+        call('1-0', 'start_coding', { session: 1 }),
+        call('1-1', 'run_command'),
+        call('1-2', 'start_coding', { session: 2 }),
+        call('1-3', 'start_coding', { session: 3 }),
+    ];
+
+    expect(shown(entries, [session(1), session(2), session(3)]).at).toEqual({
+        '1-0': [1],
+        '1-2': [2, 3],
+        '1-3': [],
+    });
+});
+
+test('each code workplace has its own agents', () => {
+    const blog = session(2, { workplace: 'Blog', repository: 'mara/blog' });
+    const places = byWorkplace([session(1), blog, session(3)]);
+
+    expect(places.map(({ workplace, sessions }) => [workplace, sessions.length])).toEqual([
+        ['Shop', 2],
+        ['Blog', 1],
+    ]);
 });
 
 test('a call that is not done yet goes by its run, and the rest comes last', () => {

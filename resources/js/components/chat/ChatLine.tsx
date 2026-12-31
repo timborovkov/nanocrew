@@ -3,7 +3,7 @@ import { memo } from 'react';
 import AnswerCard from '@/components/chat/AnswerCard';
 import { Bubble, HiddenRuns } from '@/components/chat/Bubble';
 import type { Actions } from '@/components/chat/Bubble';
-import CodingLine from '@/components/chat/CodingLine';
+import CodingCards from '@/components/chat/CodingCards';
 import ExchangeEntry from '@/components/chat/ExchangeEntry';
 import FoldLine from '@/components/chat/FoldLine';
 import PullCard from '@/components/chat/PullCard';
@@ -78,7 +78,7 @@ export default memo(function ChatLine({
             }
 
             if (coding) {
-                return coding.map((session) => <CodingLine key={session.id} session={session} />);
+                return <CodingCards sessions={coding} />;
             }
 
             return started ? (

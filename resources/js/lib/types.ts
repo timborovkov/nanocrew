@@ -736,7 +736,9 @@ export interface CodingSession {
     /** What the nano calls it. */
     name: string;
     agent: CodingAgent;
+    /** The code workplace it's in, and what that's on GitHub, such as `mara/shop`. */
     workplace: string;
+    repository: string;
     /** `over` is from before anyone kept how it went. */
     state: 'working' | 'done' | 'unfinished' | 'failed' | 'stopped' | 'over';
     /** What this agent can do, so the page offers nothing else. */
@@ -751,7 +753,6 @@ export interface CodingSession {
 
 /** One with all it did, for the panel beside a chat. */
 export interface OpenedCoding extends CodingSession {
-    repository: string;
     /** Empty from before it was kept. */
     task: string;
     /** Oldest first, with what it said at the end. */

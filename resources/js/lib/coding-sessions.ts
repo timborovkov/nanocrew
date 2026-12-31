@@ -6,9 +6,48 @@ import type { Places } from '@/lib/subagents';
 import { outputOf } from '@/lib/teamwork';
 import type { CodingSession, CodingStep, Entry, OpenedCoding, ToolUse } from '@/lib/types';
 
-/** Each has one line, where the nano last sent the agent off. */
+/**
+ * Each shows once, where the nano last sent the agent off. Those it sent off right after each other are
+ * together at the first, and nothing is left at the others.
+ */
 export function codingPlaces(entries: Entry[], sessions: CodingSession[]): Places<CodingSession> {
-    return latestPlaces(entries, sessions, aboutThem);
+    const { at, loose } = latestPlaces(entries, sessions, aboutThem);
+    let first: string | undefined;
+
+    for (const { key } of entries) {
+        const here = at.get(key);
+
+        if (here && first !== undefined) {
+            at.set(first, [...(at.get(first) ?? []), ...here]);
+            at.set(key, []);
+        } else {
+            first = here && key;
+        }
+    }
+
+    return { at, loose };
+}
+
+/** The sessions of one code workplace. */
+export interface AtWorkplace {
+    workplace: string;
+    repository: string;
+    sessions: CodingSession[];
+}
+
+export function byWorkplace(sessions: CodingSession[]): AtWorkplace[] {
+    const places = new Map<string, AtWorkplace>();
+
+    for (const session of sessions) {
+        const { workplace, repository } = session;
+        const key = `${workplace}\n${repository}`;
+        const place = places.get(key) ?? { workplace, repository, sessions: [] };
+
+        place.sessions.push(session);
+        places.set(key, place);
+    }
+
+    return [...places.values()];
 }
 
 function aboutThem(use: ToolUse, sessions: CodingSession[]): CodingSession[] {

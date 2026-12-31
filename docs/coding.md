@@ -54,7 +54,7 @@ Ask a nano in its own chat, such as “Have the login in the shop fixed, and a p
 
 ### See what an agent does
 
-Each agent has a line in the chat: what it works on, which agent it is, what it does right now and for how long. The line stays once the work is over. It says how that went and links to the pull request.
+Agents that your nano sends off have a card in the chat. At its top are the code workplace they're in and its repository, which lead to your code workplaces in Settings. Below that, each agent has a line with its logo: what it works on, which agent it is, what it does right now and for how long. The line stays once the work is over. It says how that went and links to the pull request.
 
 Click the line, and a panel opens beside the chat with the task and each step: what the agent said, the commands it ran, and the files it read and changed. What it's asked later, and what it does then, comes below.
 
