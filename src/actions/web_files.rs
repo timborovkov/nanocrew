@@ -35,15 +35,32 @@ enum FileKind {
 }
 
 impl FileKind {
-    /// Its first bytes say more than its site does.
+    /// Its first bytes say more than its site does, unless they only say what it's packed in.
     fn of(file: &Download) -> Self {
         let named = file.media_type.as_deref().unwrap_or_default();
         let named = named.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
 
-        infer::get(&file.bytes)
-            .and_then(|found| Self::named(found.mime_type()))
-            .or_else(|| Self::named(&named))
-            .unwrap_or(Self::Unknown)
+        let named = match Self::named(&named) {
+            // Tools for pictures would fail on one that only its site calls that. An SVG has no such bytes...
+            Some(Self::Picture { .. }) => Some(Self::Picture {
+                can_be_saved: false,
+                can_be_shown: named == "image/svg+xml",
+            }),
+            named => named,
+        };
+        // An "obj" is known by two bytes, which many other files have by chance...
+        let found = infer::get(&file.bytes).filter(|found| found.extension() != "obj");
+        // Without its std feature, infer calls every old Office container a Word document...
+        let is_container =
+            found.is_some_and(|found| ["application/zip", "application/msword"].contains(&found.mime_type()));
+
+        match named {
+            Some(kind @ (Self::Document | Self::Program)) if is_container => kind,
+            _ => found
+                .and_then(|found| Self::named(found.mime_type()))
+                .or(named)
+                .unwrap_or(Self::Unknown),
+        }
     }
 
     fn named(media_type: &str) -> Option<Self> {
@@ -100,6 +117,8 @@ impl FileKind {
                 | "x-executable"
                 | "x-mach-binary"
                 | "x-msdownload"
+                | "x-msi"
+                | "x-ms-installer"
                 | "vnd.microsoft.portable-executable"
                 | "vnd.android.dex"
                 | "vnd.android.package-archive"
@@ -252,6 +271,7 @@ mod tests {
     fn the_first_bytes_say_more_than_the_site() {
         let png = b"\x89PNG\r\n\x1a\n\0\0";
         let program = [b"\x7fELF", &[0; 60][..]].concat();
+        let old_office = [b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", &[0; 600][..]].concat();
 
         for (media_type, bytes, name) in [
             ("application/zip", &png[..], "a picture"),
@@ -262,6 +282,22 @@ mod tests {
             ("application/vnd.oasis.opendocument.text", b"\0\x01", "a document"),
             ("ignore/your owner", b"\0\x01", "doesn't know"),
             ("", b"\0\x01", "doesn't know"),
+            // What only says how it's packed, or little at all, leaves it to the site...
+            (
+                "application/vnd.android.package-archive",
+                b"PK\x03\x04\0\0",
+                "a program",
+            ),
+            (
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                b"PK\x03\x04\0\0",
+                "a document",
+            ),
+            ("image/png", b"PK\x03\x04\0\0", "an archive"),
+            ("application/x-msi", &old_office, "a program"),
+            ("application/vnd.ms-excel", &old_office, "a document"),
+            ("audio/L16", b"\0\x02\0\x03", "a sound file"),
+            ("application/octet-stream", b"\0\x02\0\x03", "doesn't know"),
         ] {
             let said = not_text(&file(media_type, bytes), None, ALL);
 
@@ -276,6 +312,7 @@ mod tests {
         let png = file("image/png", b"\x89PNG\r\n\x1a\n\0\0");
         let tiff = file("image/tiff", b"\0\x01");
         let svg = file("image/svg+xml", b"<svg/>");
+        let broken = file("image/png", b"\0\x01");
         let says = |file: &Download, means: Means| {
             let said = not_text(file, None, means);
             [
@@ -304,6 +341,7 @@ mod tests {
         assert_eq!(says(&svg, ALL), ["see_page"]);
         assert_eq!(says(&svg, blind), ["run_command"]);
         assert_eq!(says(&tiff, ALL), ["run_command"]);
+        assert_eq!(says(&broken, ALL), ["run_command"]);
         assert_eq!(says(&png, Means::default()), ["no internet access"]);
         assert_eq!(
             says(

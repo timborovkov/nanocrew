@@ -160,8 +160,9 @@ fn unpack(packed: &[u8], most: usize) -> Result<Vec<u8>, Failure> {
 fn unpacked_start(packed: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
 
-    // What came before it broke off is there all the same...
-    let _ = MultiGzDecoder::new(packed)
+    // Empty blocks take time and bring nothing, so only so much of it is tried. What came before it broke off is
+    // there all the same...
+    let _ = MultiGzDecoder::new(&packed[..packed.len().min(START_BYTES)])
         .take(START_BYTES as u64)
         .read_to_end(&mut bytes);
 
@@ -190,4 +191,30 @@ fn unreachable(error: &client::Error) -> Failure {
     } else {
         "Nanocrew couldn't reach that address."
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+
+    use super::*;
+
+    fn pack(bytes: &[u8]) -> Vec<u8> {
+        let mut packed = GzEncoder::new(Vec::new(), Compression::fast());
+        packed.write_all(bytes).expect("it packs into memory");
+        packed.finish().expect("it packs into memory")
+    }
+
+    #[test]
+    fn only_the_first_part_of_a_packed_file_is_unpacked() {
+        let start = unpacked_start(&pack(&vec![b'a'; 1024 * 1024]));
+        assert_eq!(start, vec![b'a'; START_BYTES]);
+
+        // What comes after a lot of nothing is never reached...
+        let nothing = pack(b"").repeat(START_BYTES / 10);
+        assert!(unpacked_start(&[nothing, pack(b"oats")].concat()).is_empty());
+    }
 }
