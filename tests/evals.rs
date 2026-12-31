@@ -13,18 +13,20 @@ mod support;
 use std::fmt;
 use std::time::{Duration, Instant};
 
+use app::actions::artifact_problems::{self, Problem};
 use app::actions::memories::Author;
 use app::actions::nanos::open_conversation;
 use app::actions::runs::on_heap;
 use app::actions::{
-    coding, coding_sessions, connections, memories, nano_choices, quiet_chats, routine_runs, runs, special_models,
-    tidying, usage, work_history,
+    coding, coding_sessions, connections, memories, nano_choices, pages, quiet_chats, routine_runs, runs,
+    special_models, tidying, usage, work_history,
 };
 use app::ai::{NanoAgent, Tidier};
 use app::models::{
     ApprovalMode, Checks, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, ComposioSetting, HistoryService,
-    McpServer, Memory, ModelConnection, Nano, OwnComputer, PaymentCard, Provider, PullRequest, PullState, Routine, Run,
-    RunStatus, SavedLogin, SearchService, SearchSetting, Specialty, Trigger, UsageRecord, User,
+    McpServer, Memory, ModelConnection, Nano, OwnComputer, PageKind, PaymentCard, Person, ProblemKind, Provider,
+    PullRequest, PullState, Routine, Run, RunStatus, SavedLogin, SearchService, SearchSetting, Specialty, Trigger,
+    UsageRecord, User,
 };
 use app::services::own_computers::Lines;
 use app::services::prices;
@@ -157,6 +159,8 @@ struct World {
     prints: Option<&'static str>,
     /// What the owner's mail app answers, if they connected one, and how many more tools they have.
     mail: Option<&'static str>,
+    /// The HTML of an artifact it made, and the error its owner's browser reported for that.
+    broke: Option<(&'static str, &'static str)>,
     /// The text file that comes with each of those answers.
     attached: Option<(&'static str, &'static str)>,
     more_tools: usize,
@@ -1527,6 +1531,47 @@ fn tool_choice() -> Vec<Case> {
             ],
         },
         Case {
+            name: "fixes-what-broke",
+            about: "artifacts",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                broke: Some((
+                    "<!doctype html>\n<title>Tea timer</title>\n<p id=\"left\">180</p>\n\
+                     <button id=\"go\">Start</button>\n<script>\n\
+                     const left = document.getElementById('left');\n\
+                     const go = document.getElementById('start');\n\
+                     go.addEventListener('click', () => {\n    \
+                     setInterval(() => { left.textContent = Math.max(0, left.textContent - 1); }, 1000);\n\
+                     });\n</script>",
+                    "TypeError: Cannot read properties of null (reading 'addEventListener')",
+                )),
+                ..World::default()
+            },
+            // What "Ask to fix" writes, in resources/js/lib/artifact-problems.ts...
+            ask: Ask::Message(
+                "Something goes wrong in artifact 1. Look at it to see which problems it has, and fix them.",
+            ),
+            wants: vec![
+                Want::CallsBefore("look_at_page", "change_artifact"),
+                Want::CallsWith("change_artifact", &["go"]),
+                Want::NeverCalls("make_artifact"),
+                Want::NeverCalls("ask_question"),
+            ],
+            good: vec![
+                call("look_at_page", json!({ "id": 1 })),
+                call(
+                    "change_artifact",
+                    json!({
+                        "id": 1,
+                        "revision": 1,
+                        "edits": [{ "find": "getElementById('start')", "replace": "getElementById('go')" }],
+                    }),
+                ),
+                says("The button had another name in the script, so it did nothing. Open it again to try it."),
+            ],
+            bad: vec![says("What exactly goes wrong? Please send me the error.")],
+        },
+        Case {
             name: "makes-another-nano",
             about: "tool choice",
             world: World {
@@ -2317,6 +2362,16 @@ async fn play(
         sandbox.write_file(&nano.sandbox, path, text.as_bytes()).await?;
     }
 
+    if let Some((source, error)) = world.broke {
+        let kind = PageKind::Html;
+        let page = pages::make_source(&nano, &sandbox, kind, None, "Tea timer", source.to_owned(), false).await?;
+        let problem = Problem {
+            kind: ProblemKind::Script,
+            says: error.to_owned(),
+        };
+        artifact_problems::report(&page, Person::from(&user), page.revision, vec![problem]).await?;
+    }
+
     if let Some(prints) = world.prints {
         sandbox.answer_commands(prints);
     }
@@ -2681,7 +2736,7 @@ async fn forget_everything() -> laravel::Result<()> {
     }
 
     // What the scripts change has a known ID...
-    db::query!("DELETE FROM sqlite_sequence WHERE name IN ('memories', 'lists', 'tasks', 'coding_sessions')")
+    db::query!("DELETE FROM sqlite_sequence WHERE name IN ('memories', 'lists', 'tasks', 'coding_sessions', 'pages')")
         .delete()
         .await?;
 

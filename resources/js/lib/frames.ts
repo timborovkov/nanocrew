@@ -1,4 +1,6 @@
 import type { Save } from '@/lib/artifact-data';
+import { readProblem } from '@/lib/artifact-problems';
+import type { Problem } from '@/lib/artifact-problems';
 import { keep, kept } from '@/lib/kept';
 
 /** The empty frame that shows HTML. The server says there what it may do, so it never comes from elsewhere. */
@@ -44,7 +46,10 @@ export function whileRunning(id: string): () => void {
 
 /** What a frame has to say. It's a stranger's word, whatever it is. */
 type FromFrame =
-    { kind: 'ready' } | { kind: 'link'; address: string } | { kind: 'save'; save: Save };
+    | { kind: 'ready' }
+    | { kind: 'link'; address: string }
+    | { kind: 'save'; save: Save }
+    | { kind: 'problem'; problem: Problem };
 
 export function readFrame(data: unknown, here: string): FromFrame | undefined {
     if (typeof data !== 'object' || data === null) {
@@ -59,6 +64,12 @@ export function readFrame(data: unknown, here: string): FromFrame | undefined {
         const save = readSave(data.save);
 
         return save && { kind: 'save', save };
+    }
+
+    if ('problem' in data) {
+        const problem = readProblem(data.problem);
+
+        return problem && { kind: 'problem', problem };
     }
 
     const link = 'link' in data && typeof data.link === 'string' ? data.link : '';

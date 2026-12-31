@@ -5,6 +5,7 @@ import { useState } from 'react';
 import ArtifactBar from '@/components/artifacts/ArtifactBar';
 import ArtifactView from '@/components/artifacts/ArtifactView';
 import OldVersion from '@/components/artifacts/OldVersion';
+import WentWrong from '@/components/artifacts/WentWrong';
 import Problem from '@/components/Problem';
 import SidePanel from '@/components/SidePanel';
 import { Button } from '@/components/ui/button';
@@ -12,7 +13,11 @@ import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { besideChat, fullScreen, listsOf } from '@/lib/artifacts';
 import type { Opened } from '@/lib/artifacts';
 import type { ArtifactData } from '@/lib/artifact-data';
+import { askToFix, dismiss, problemsOf } from '@/lib/artifact-problems';
+import type { ArtifactProblems } from '@/lib/artifact-problems';
 import { useArtifactData, useListProps } from '@/lib/feed';
+import { coversChat } from '@/lib/media';
+import { suggest } from '@/lib/message';
 import { RECORD_PROPS } from '@/lib/records';
 import type { ListView } from '@/lib/records';
 import { reveal } from '@/lib/reveal';
@@ -28,6 +33,8 @@ interface Props {
     views: ListView[];
     /** What it remembers, if it's HTML. */
     artifactData: ArtifactData | null;
+    /** What went wrong in it for whoever is looking, if it's HTML. */
+    problems: ArtifactProblems | null;
     /** Whether it was open when the page loaded. */
     wasOpen: boolean;
     onClose: () => void;
@@ -35,7 +42,7 @@ interface Props {
 
 /** What a nano made, beside the chat about it. */
 export default function ArtifactPanel(props: Props) {
-    const { nano, artifact, views, artifactData, wasOpen, onClose } = props;
+    const { nano, artifact, views, artifactData, problems, wasOpen, onClose } = props;
     const { page, shown } = artifact;
     const [asCode, setAsCode] = useState(false);
     const [error, setError] = useState<string>();
@@ -45,6 +52,15 @@ export default function ArtifactPanel(props: Props) {
     const data = useArtifactData(page, artifactData);
     useListProps(OPENED, NO_LISTS, page.id);
     useListProps(RECORD_PROPS, listsOf(views), page.id);
+
+    function ask() {
+        // They have to see what they're about to send...
+        if (coversChat()) {
+            onClose();
+        }
+
+        suggest(`/nanos/${nano.id}`, askToFix(page.id));
+    }
 
     return (
         <SidePanel
@@ -105,9 +121,21 @@ export default function ArtifactPanel(props: Props) {
                         asCode={asCode}
                         pictures={`/pages/${page.id}/pictures/`}
                         lists={{ page: page.id, revision: shown.number, views }}
-                        memory={{ page: page.id, data, canSave: shown.number === page.revision }}
+                        memory={{
+                            page: page.id,
+                            revision: shown.number,
+                            data,
+                            canSave: shown.number === page.revision,
+                        }}
                     />
                 </div>
+                <WentWrong
+                    key={page.revision}
+                    problems={problemsOf(page, shown.number, problems)}
+                    nanoName={nano.name}
+                    onAsk={nano.archived_at ? undefined : ask}
+                    onDismiss={() => dismiss(page.id)}
+                />
             </div>
         </SidePanel>
     );

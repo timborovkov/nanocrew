@@ -175,6 +175,9 @@ const ROUTES: &[(&str, Who)] = &[
     // Clearing what's only theirs. Nobody can name another person there...
     ("DELETE /pages/{page}/data/mine", Members),
     ("PUT /pages/{page}/data", Members),
+    // What went wrong for them. Nobody can name another person there either...
+    ("POST /pages/{page}/problems", Members),
+    ("DELETE /pages/{page}/problems", Members),
     ("DELETE /pages/{page}/data", MakerOrOwners),
     ("GET /lists/{list}", Members),
     ("DELETE /lists/{list}", MakerOrOwners),

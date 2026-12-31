@@ -6,11 +6,11 @@ use laravel::session::StartSession;
 use crate::actions::{managed_apps as managed, sign_ins, sso};
 use crate::http::handlers::{
     answers, apis, approval_queue, approval_rules, approval_settings, approvals, archives, artifact_data,
-    artifact_settings, backup_downloads, backups, call_settings, chat_accounts, chat_apps, chat_reads,
-    chatgpt_sign_ins, coding_computers, coding_stops, coding_terminals, coding_workplaces, computer_places, computers,
-    confirmations, connection_checks, connection_sign_ins, connection_tests, connection_tools, connections, devices,
-    dictations, feed, files, given_files, given_logins, goals, group_files, group_messages, group_stops, groups,
-    history_tools, images, imports, incoming_calls, invited_accounts, invites, joins, learning, list_exports,
+    artifact_problems, artifact_settings, backup_downloads, backups, call_settings, chat_accounts, chat_apps,
+    chat_reads, chatgpt_sign_ins, coding_computers, coding_stops, coding_terminals, coding_workplaces, computer_places,
+    computers, confirmations, connection_checks, connection_sign_ins, connection_tests, connection_tools, connections,
+    devices, dictations, feed, files, given_files, given_logins, goals, group_files, group_messages, group_stops,
+    groups, history_tools, images, imports, incoming_calls, invited_accounts, invites, joins, learning, list_exports,
     list_imports, lists, live_voice, mail_accounts, mail_codes, mailboxes, managed_apps, meeting_settings, meetings,
     memories, messages, model_choices, model_connections, model_tests, nano_files, nano_pictures, nanos, notifications,
     old_files, open_spaces, own_computer_codes, own_computers, page_frames, page_links, page_records, page_versions,
@@ -255,6 +255,14 @@ pub fn routes(route: &mut Router) {
                 route.delete("/pages/{page}/data", artifact_data::destroy);
                 route.delete("/pages/{page}/data/mine", artifact_data::destroy_own);
             });
+
+        // One that's open only reports a few, but it may be a stranger's script that has them reported...
+        route
+            .middleware(Throttle::per_minute(30).bucket("artifact-problems"))
+            .group(|route| {
+                route.post("/pages/{page}/problems", artifact_problems::store);
+            });
+        route.delete("/pages/{page}/problems", artifact_problems::destroy);
 
         route.get("/spaces/{space}/tasks", tasks::index);
         route
