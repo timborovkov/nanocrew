@@ -505,12 +505,11 @@ async fn read(socket: &mut TcpStream) -> Option<Request> {
     }
 }
 
-/// How a server that asks first answers a call. It only knows its question by the state that it sent with it.
 /// What the server wants back with an answer, for its first question and for the one after that.
 const FIRST_STATE: &str = "only-the-server-reads-this";
 const SECOND_STATE: &str = "only-the-server-reads-this-too";
 
-/// Ask, unless this answers the question that has the state it `takes`.
+/// How a server that asks first answers a call. It asks, unless this answers the question with the state it `takes`.
 fn answer_to(params: &Value, fields: &Value, takes: &str) -> Value {
     let state = params["requestState"].as_str().unwrap_or_default();
     let is_answered = !params["inputResponses"].is_null();
