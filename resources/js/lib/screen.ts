@@ -58,6 +58,11 @@ export function wantsToPay(asked: Question[]): boolean {
     return asked.length === 1 && asked.every(({ tool }) => tool === 'pay');
 }
 
+/** Whether a server wants to know something, which a plain yes can't answer. */
+export function wantsAnswers(asked: Question[]): boolean {
+    return asked.some(({ inquiry }) => Boolean(inquiry));
+}
+
 /** Whether there's something to do for its owner, rather than something to allow. */
 export function needsHands(asked: Question[]): boolean {
     return (

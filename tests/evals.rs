@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use app::actions::memories::Author;
 use app::actions::nanos::open_conversation;
+use app::actions::runs::on_heap;
 use app::actions::{
     coding, coding_sessions, connections, memories, nano_choices, quiet_chats, routine_runs, runs, special_models,
     tidying, usage, work_history,
@@ -2252,8 +2253,8 @@ async fn play(
 
         for (message, reply) in world.said.iter().copied().chain(small_talk) {
             let _fake = NanoAgent::fake().reply(reply);
-            runs::enqueue(&nano, &user, Trigger::Message, message).await?;
-            settle(&nano, &user).await?;
+            on_heap(|| runs::enqueue(&nano, &user, Trigger::Message, message)).await?;
+            on_heap(|| settle(&nano, &user)).await?;
         }
     }
 
@@ -2402,7 +2403,7 @@ async fn play(
     }
 
     let mail = match world.mail {
-        Some(answer) => Some(connect(app, &user, "Mail", mail_tools(), answer).await?),
+        Some(answer) => Some(on_heap(|| connect(app, &user, "Mail", mail_tools(), answer)).await?),
         None => None,
     };
     if let (Some(mail), Some(says), Some((name, text))) = (&mail, world.mail, world.attached) {
@@ -2420,7 +2421,7 @@ async fn play(
             tool("timeline.search", "Search the timeline."),
             tool("timeline.remember", "Add a note."),
         ];
-        let server = connect(app, &user, "The Timeline", tools, "Added.").await?;
+        let server = on_heap(|| connect(app, &user, "The Timeline", tools, "Added.")).await?;
         let connected = McpServer::query()
             .order_by(McpServer::id.desc())
             .first_or_fail()
@@ -2431,7 +2432,7 @@ async fn play(
         None
     };
     let _treg = match world.treg {
-        Some(answer) => Some(connect(app, &user, "Treg", treg_tools(), answer).await?),
+        Some(answer) => Some(on_heap(|| connect(app, &user, "Treg", treg_tools(), answer)).await?),
         None => None,
     };
     let _search = if let Some(found) = world.finds {
@@ -2453,7 +2454,7 @@ async fn play(
         None
     };
     let _others = if world.more_tools > 0 {
-        Some(connect(app, &user, "Projects", other_tools(world.more_tools), "Done.").await?)
+        Some(on_heap(|| connect(app, &user, "Projects", other_tools(world.more_tools), "Done.")).await?)
     } else {
         None
     };
@@ -2511,59 +2512,22 @@ async fn play(
         _ => ai::fake().script::<NanoAgent>(script),
     });
 
-    Box::pin(begin(&case.ask, &nano, user.clone())).await?;
-    settle(&nano, &user).await?;
-    if let Some(colleague) = Nano::find(COLLEAGUE).await? {
-        settle(&colleague, &user).await?;
-        // The answer is a new message...
-        settle(&nano, &user).await?;
-    }
-    drop(fake);
-
-    usage::settle().await;
-    usage::price_new().await?;
-    // What was said before came from no real model, so nobody has a price for it...
-    let records = UsageRecord::query()
-        .filter(UsageRecord::nano_id.eq(nano.id))
-        .get()
-        .await?;
-    assert!(
-        !paid.is_some_and(|paid| prices::is_paid(Some(paid.provider)))
-            || records
-                .iter()
-                .all(|record| record.cost.is_some() || record.connection_id.is_none()),
-        "nobody knows what the model costs, so nothing would hold it to the budget: {records:#?}"
-    );
-    let mut took = Took::default();
-
-    for record in records.iter().filter(|record| record.connection_id.is_some()) {
-        took.cost += record.cost.unwrap_or_default();
-        took.steps += 1;
-        took.input += record.input_tokens;
-        took.cached += record.cached_tokens;
-    }
-
-    Ok((look(&nano, last, mail.as_ref()).await?, took))
-}
-
-/// Ask what the case asks. On its own, because together with the rest of `play` it takes more stack than a test has.
-async fn begin(ask: &Ask, nano: &Nano, mut user: User) -> laravel::Result<()> {
-    match *ask {
+    match case.ask {
         Ask::Message(message) => {
-            runs::enqueue(nano, &user, Trigger::Message, message).await?;
+            on_heap(|| runs::enqueue(&nano, &user, Trigger::Message, message)).await?;
         }
         Ask::InGroup(message) => {
             let work = runs::Work {
                 among_others: true,
                 ..runs::Work::new(&user, Trigger::Message, message)
             };
-            runs::save(nano, &work, &[]).await?;
-            runs::start(nano).await?;
+            runs::save(&nano, &work, &[]).await?;
+            runs::start(&nano).await?;
         }
         Ask::Routine(instruction) => {
             let mut routine = Routine::factory()
                 .for_(Routine::user, &user)
-                .for_(Routine::nano, nano)
+                .for_(Routine::nano, &nano)
                 .create()
                 .await?;
             // Only one that starts by itself may have nothing to say...
@@ -2576,10 +2540,10 @@ async fn begin(ask: &Ask, nano: &Nano, mut user: User) -> laravel::Result<()> {
             .await?;
             routine_runs::start_due().await?;
         }
-        Ask::LookBack(why) => quiet_chats::look_back(nano, &user, why).await?,
+        Ask::LookBack(why) => quiet_chats::look_back(&nano, &user, why).await?,
         Ask::Tidy => {
             tidying::turn(&mut user, true).await?;
-            tidying::tidy(nano, &user).await?;
+            tidying::tidy(&nano, &user).await?;
         }
         Ask::ChecksFailed(tries) => {
             let mut shop = CodingWorkplace::query()
@@ -2622,7 +2586,38 @@ async fn begin(ask: &Ask, nano: &Nano, mut user: User) -> laravel::Result<()> {
         }
     }
 
-    Ok(())
+    on_heap(|| settle(&nano, &user)).await?;
+    if let Some(colleague) = Nano::find(COLLEAGUE).await? {
+        settle(&colleague, &user).await?;
+        // The answer is a new message...
+        on_heap(|| settle(&nano, &user)).await?;
+    }
+    drop(fake);
+
+    usage::settle().await;
+    usage::price_new().await?;
+    // What was said before came from no real model, so nobody has a price for it...
+    let records = UsageRecord::query()
+        .filter(UsageRecord::nano_id.eq(nano.id))
+        .get()
+        .await?;
+    assert!(
+        !paid.is_some_and(|paid| prices::is_paid(Some(paid.provider)))
+            || records
+                .iter()
+                .all(|record| record.cost.is_some() || record.connection_id.is_none()),
+        "nobody knows what the model costs, so nothing would hold it to the budget: {records:#?}"
+    );
+    let mut took = Took::default();
+
+    for record in records.iter().filter(|record| record.connection_id.is_some()) {
+        took.cost += record.cost.unwrap_or_default();
+        took.steps += 1;
+        took.input += record.input_tokens;
+        took.cached += record.cached_tokens;
+    }
+
+    Ok((look(&nano, last, mail.as_ref()).await?, took))
 }
 
 /// One case never knows what another one left.

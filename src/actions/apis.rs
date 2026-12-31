@@ -179,7 +179,10 @@ pub async fn open_with_key(
     };
 
     // An answer that isn't about the key is fine, but with none at all nobody knows if it works...
-    Ok(session.call(api.check, Map::new()).await.map(|_| (address, session)))
+    Ok(session
+        .call(api.check, Map::new(), None)
+        .await
+        .map(|_| (address, session)))
 }
 
 fn tools_of(api: &KeyApi, description: Description) -> Vec<Offered> {

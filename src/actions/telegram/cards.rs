@@ -101,8 +101,11 @@ async fn shown(
     let done = if takeover { "I’m done" } else { "Allow once" };
     let wants_login = asked.iter().any(asked::wants_login);
     let wants_to_pay = asked.iter().any(asked::wants_to_pay);
+    let wants_answers = asked.iter().any(asked::wants_answers);
 
-    if wants_to_pay {
+    if wants_answers {
+        text.push(&format!("\n\nAnswer it in the app: {}", approval_address(run)));
+    } else if wants_to_pay {
         text.push(&format!(
             "\n\nLook at it and say yes in the app, never here: {}",
             approval_address(run)
@@ -129,8 +132,8 @@ async fn shown(
     let no = if takeover || wants_login { "Skip" } else { "Deny" };
     let mut row = vec![(no, format!("d:{}", card.token))];
 
-    // A yes without the login would give it nothing, and one to a payment needs all of its card...
-    if !wants_login && !wants_to_pay {
+    // A yes without the login or an answer would give it nothing, and one to a payment needs all of its card...
+    if !wants_login && !wants_to_pay && !wants_answers {
         row.insert(0, (done, format!("a:{}", card.token)));
     }
 
