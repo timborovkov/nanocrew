@@ -17,6 +17,7 @@ use app::services::own_computers::protocol::{
     Broken, Code, FromComputer, Hello, Keys, Meeting, PATH, Report, Sealed, Start, State, ToComputer, Why,
 };
 use app::services::sandbox::Sandbox;
+use app::services::strangers::Strangers;
 use app::testing::{ended_login, join, login, settle, space_of};
 use browser::Browser;
 use futures_util::{SinkExt, StreamExt};
@@ -365,6 +366,24 @@ async fn strangers_keep_no_computer_from_connecting(app: Application) -> laravel
 
     let mut line = laptop.line_on(open_from(&app, hers).await, "last").await?;
     assert!(matches!(line.hear().await?, ToComputer::Welcome { .. }));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn whoever_says_nothing_makes_room_for_others(_app: Application) -> laravel::Result<()> {
+    static DOOR: Strangers = Strangers::new();
+    let (_says, mut hears) = open_with(|wire| wire.stranger = DOOR.let_in(None));
+    let others: Vec<_> = (0..499).map(|_| DOOR.let_in(None)).collect();
+
+    assert!(timeout(Duration::from_millis(100), hears.recv()).await.is_err());
+    let _last = DOOR.let_in(None);
+    // Long before its ten seconds are over...
+    assert_eq!(
+        timeout(Duration::from_secs(3), hears.recv()).await.expect("an end"),
+        None
+    );
+    drop(others);
 
     Ok(())
 }
