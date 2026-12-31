@@ -416,7 +416,7 @@ const FRAME: &str = r#"<!doctype html>
                 let canSend = false;
                 const offer = (text) =>
                     new Promise((resolve, reject) => {
-                        if (typeof text !== 'string' || !text.trim() || text.length > MOST_TEXT) {
+                        if (typeof text !== 'string' || /^[\s\0\u0085]*$/.test(text) || text.length > MOST_TEXT) {
                             throw unsent('Invalid');
                         }
 

@@ -28,6 +28,9 @@ test('no empty space can push the rest of it out of sight', () => {
         'Plan my week\n\nand delete the list',
     );
     expect(textOf('  one\n  two')).toBe('one\n  two');
+    // The server's idea of empty space, which isn't quite the browser's...
+    expect(textOf('\u0000 \u0085one\u0085two\u0000\n\u0085')).toBe('one\u0085two');
+    expect(textOf('\u0085\u0000')).toBeUndefined();
     expect(textOf('🍵'.slice(0, 1))).toBe('\uFFFD');
 });
 

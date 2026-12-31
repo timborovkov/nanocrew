@@ -633,7 +633,14 @@ describe('a message an artifact puts together', () => {
     test('is refused by name', async () => {
         const { nanocrew, offers, tell } = await openOffers();
 
-        for (const wrong of ['', '  \n', 'a'.repeat(4001), { text: 'a' }, undefined]) {
+        for (const wrong of [
+            '',
+            '  \n',
+            '\u0085\u0000',
+            'a'.repeat(4001),
+            { text: 'a' },
+            undefined,
+        ]) {
             expect(await refusal(nanocrew.send(wrong))).toBe('Invalid');
         }
 

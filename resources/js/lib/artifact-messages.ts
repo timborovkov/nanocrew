@@ -35,7 +35,8 @@ export function readOffer(offer: unknown): Offer | undefined {
         .map((line) => line.trimEnd())
         .join('\n')
         .replace(/\n{3,}/g, '\n\n')
-        .trim();
+        // The server takes these off too, and then the bar would show more than what goes...
+        .replace(/^[\s\0\u0085]+|[\s\0\u0085]+$/g, '');
 
     return tidy ? { id: Number(id), text: tidy } : undefined;
 }
