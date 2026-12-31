@@ -14,6 +14,7 @@ New:
 - **See which chats you haven't read.** When a nano is done, or couldn't finish, its row in the list gets a dot and bolder text until you open the chat, on your phone and on a computer. Reading it on one device clears it on the others.
 - **Files from your apps.** A nano can open what's attached to a mail in your connected Gmail, such as an invoice, and pictures and files that other apps send. They're saved on its computer. If you connected Gmail before, look at its new tool `save_attachment` once, in Settings, under Apps. Until then your nanos ask you before they use it. [How it works](https://github.com/timborovkov/nanocrew/blob/main/docs/connections.md#files-from-your-apps)
 - **Use the API credits of your Claude plan.** Max, Ultra and Team plans include some each month, and your nanos can use them with an ordinary API key. Settings now says so where you connect Anthropic. [How to use them](https://github.com/timborovkov/nanocrew/blob/main/docs/models.md#a-claude-plan)
+- **Connect Google Maps or Mapbox.** Your nanos can then look up places, opening hours and routes. Both are in Settings, under Apps. You need an account of your own there, and pay above a free monthly limit, so nanos ask before each use until you always allow it. [What each can do](https://github.com/timborovkov/nanocrew/blob/main/docs/connections.md#google-maps)
 
 Changed:
 

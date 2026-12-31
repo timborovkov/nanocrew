@@ -460,7 +460,7 @@ pub async fn connect(
 
             Ok(match apps::at(&address.url).and_then(|app| app.key_check) {
                 // Some work without a key too, and then there's none to check...
-                Some(tool) if !matches!(credential, Credential::None) => session.with_key_checked(tool).await,
+                Some(check) if !matches!(credential, Credential::None) => session.with_key_checked(check).await,
                 _ => Ok(session),
             })
         }
