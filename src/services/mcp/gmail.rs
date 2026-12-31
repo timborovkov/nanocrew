@@ -14,7 +14,7 @@ use tokio::sync::Semaphore;
 
 use super::schemas::{self, Offered};
 use super::sent_files::{SentFile, URL_SAFE};
-use super::{Credential, Failure, Returned, read_status, shorten};
+use super::{Credential, Failure, Returned, Unsent, read_status, shorten};
 use crate::actions::uploads::safe_name;
 use crate::services::addresses::Address;
 use crate::services::apps;
@@ -173,7 +173,7 @@ impl Attachments {
             text: String::new(),
             files: vec![SentFile {
                 name: safe_name(&file.filename),
-                bytes: self.read(&wanted.message_id, &file.body).await?,
+                bytes: self.read(&wanted.message_id, &file.body).await?.ok_or(Unsent::TooLarge),
             }],
             failed: false,
         })

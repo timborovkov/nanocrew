@@ -2,8 +2,9 @@ use laravel::ai::{self, ToolContext};
 use serde_json::{Value, json};
 
 use crate::actions::app_offers::{self, Offer, Standing};
-use crate::actions::managed_apps;
+use crate::actions::{app_files, managed_apps};
 use crate::ai::NanoAgent;
+use crate::ai::connections::UNTRUSTED;
 use crate::services::apps::{self, App};
 
 const CARD: &str = "Your owner now has a card with a button to connect it, so say in a few words what you'd use it for \
@@ -72,6 +73,26 @@ pub async fn offer_app(
             }),
         },
     )
+}
+
+/// Save a file on your computer that one of your owner's connected apps sent as a link, and get its path. It
+/// works without internet access on your computer. Only a link from an app's answer in this chat works, and it
+/// goes without a sign-in. Many only work for a while, so use one right away.
+#[ai::tool(sequential)]
+pub async fn save_linked_file(
+    agent: &NanoAgent,
+    call: ToolContext,
+    /// The whole address from the answer, exactly as it is there, with everything after the ? too.
+    #[validate(min_length = 1, max_length = 8000)]
+    address: String,
+) -> laravel::Result<Value> {
+    agent
+        .check(&call, "save_linked_file", json!({ "address": address }))
+        .await?;
+
+    let files = app_files::save_linked(&agent.nano, &agent.gate, &address).await?;
+
+    Ok(json!({ "warning": UNTRUSTED, "files": files }))
 }
 
 fn unknown() -> String {

@@ -16,6 +16,8 @@ pub struct Means {
     pub sees_pages: bool,
     /// Whether it may read files on its computer with `read_file`, which shows pictures to a model that can see.
     pub reads_files: bool,
+    /// Whether it can get what a connected app sent a link to, with `save_linked_file`. That needs no internet access.
+    pub saves_linked_files: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,10 +209,15 @@ pub fn unseen(means: Means) -> String {
     } else {
         ""
     };
+    let linked = if means.saves_linked_files {
+        " If one of your owner's connected apps sent you this link, save_linked_file gets it."
+    } else {
+        ""
+    };
 
     format!(
         "That's a picture, and your model can't look at pictures. Trying again won't help. Go by what the page it's on \
-         says about it, or say that you can't see it. Never guess what it shows.{save}"
+         says about it, or say that you can't see it. Never guess what it shows.{save}{linked}"
     )
 }
 
@@ -233,6 +240,18 @@ pub fn too_large(reason: &str, means: Means) -> String {
 }
 
 fn download(then: &str, means: Means) -> String {
+    let other = download_oneself(then, means);
+
+    if means.saves_linked_files {
+        format!(
+            "If one of your owner's connected apps sent you this link, get the file with save_linked_file. If not: {other}"
+        )
+    } else {
+        other
+    }
+}
+
+fn download_oneself(then: &str, means: Means) -> String {
     if !means.is_online {
         "Your computer has no internet access, so you can't get this file. Go on without it, and say so if it matters."
             .to_owned()
@@ -262,12 +281,14 @@ mod tests {
         saves_pictures: true,
         sees_pages: true,
         reads_files: true,
+        saves_linked_files: false,
     };
 
     fn file(media_type: &str, bytes: &[u8]) -> Download {
         Download {
             address: "https://files.test/x".to_owned(),
             media_type: Some(media_type.to_owned()),
+            disposition: None,
             bytes: bytes.to_vec(),
         }
     }
@@ -371,6 +392,24 @@ mod tests {
 
         assert!(unseen(ALL).contains("can't look at pictures") && unseen(ALL).contains("save_picture"));
         assert!(!unseen(Means::default()).contains("save_picture"));
+    }
+
+    #[test]
+    fn a_link_from_an_app_works_without_internet_access() {
+        let offline = Means {
+            saves_linked_files: true,
+            ..Means::default()
+        };
+        let archive = file("application/zip", b"PK\x03\x04\0\0");
+
+        for said in [not_text(&archive, None, offline), broken_pdf(offline)] {
+            assert!(
+                said.contains("save_linked_file. If not: Your computer has no"),
+                "{said}"
+            );
+        }
+        assert!(!not_text(&archive, None, ALL).contains("save_linked_file"));
+        assert!(unseen(offline).contains("save_linked_file") && !unseen(ALL).contains("save_linked_file"));
     }
 
     #[test]

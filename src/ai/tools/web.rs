@@ -123,5 +123,6 @@ fn means(agent: &NanoAgent, address: &str) -> Means {
         saves_pictures: may_use("save_picture"),
         sees_pages: may_use("open_page") && may_use("see_page"),
         reads_files: may_use("read_file"),
+        saves_linked_files: may_use("save_linked_file"),
     }
 }

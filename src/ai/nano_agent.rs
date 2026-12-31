@@ -599,6 +599,11 @@ impl NanoAgent {
             tools.push(pages::save_picture::tool());
         }
 
+        // A nano without a network has this one, because it can't make up where it goes...
+        if !self.connections.is_empty() {
+            tools.push(apps::save_linked_file::tool());
+        }
+
         if self.abilities.can_draw {
             tools.push(drawing::make_picture::tool());
         }

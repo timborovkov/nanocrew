@@ -439,6 +439,21 @@ impl Gate {
         })
     }
 
+    /// Like `refuses_address`, for a link that an app sent. It may let someone in, so it isn't repeated, and where it
+    /// sends on to can't be asked for by itself.
+    pub fn refuses_link(&self, address: &str) -> Option<String> {
+        if let Some(reason) = self.read(|standing| standing.refuses_page(address)).flatten() {
+            return Some(reason);
+        }
+
+        self.not_asked_about(address).map(|site| {
+            format!(
+                "That link leads on to {site}, and your owner wants to be asked before you go there. So the file \
+                 wasn't saved. Tell them, because they can change that rule in Settings, under Approvals."
+            )
+        })
+    }
+
     /// The site at an address, if its owner wants to be asked and nobody did, because a page led there.
     fn not_asked_about(&self, address: &str) -> Option<Site> {
         let site = self.read(|standing| standing.asks_before(address)).flatten()?;
