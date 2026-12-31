@@ -18,6 +18,7 @@ New:
 - **Use the API credits of your Claude plan.** Max, Ultra and Team plans include some each month, and your nanos can use them with an ordinary API key. Settings now says so where you connect Anthropic. [How to use them](https://github.com/timborovkov/nanocrew/blob/main/docs/models.md#a-claude-plan)
 - **Nanos can send mail with Gmail.** Google asks you before a mail goes to someone else, and Nanocrew now shows you that question as a card. Before, sending failed. Other connected services that ask first work the same way. [When a service asks you](https://github.com/timborovkov/nanocrew/blob/main/docs/connections.md#when-a-service-asks-you)
 - **Connect Google Maps or Mapbox.** Your nanos can then look up places, opening hours and routes. Both are in Settings, under Apps. You need an account of your own there, and pay above a free monthly limit, so nanos ask before each use until you always allow it. [What each can do](https://github.com/timborovkov/nanocrew/blob/main/docs/connections.md#google-maps)
+- **Nanos can pick a model for the nanos they make.** Ask for one with a cheaper or stronger model, or that thinks more or less, and your nano looks up what your providers have. On Ask and Auto you say yes first, on a card with the model and its provider. [Leading a team](https://github.com/timborovkov/nanocrew/blob/main/docs/using.md#several-nanos)
 
 Changed:
 

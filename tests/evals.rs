@@ -23,8 +23,8 @@ use app::actions::{
 use app::ai::{NanoAgent, Tidier};
 use app::models::{
     ApprovalMode, Checks, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, ComposioSetting, HistoryService,
-    McpServer, Memory, ModelConnection, Nano, OwnComputer, PaymentCard, Provider, PullRequest, PullState, Routine, Run,
-    RunStatus, SavedLogin, SearchService, SearchSetting, Specialty, Trigger, UsageRecord, User,
+    ListedModel, McpServer, Memory, ModelConnection, Nano, OwnComputer, PaymentCard, Provider, PullRequest, PullState,
+    Routine, Run, RunStatus, SavedLogin, SearchService, SearchSetting, Specialty, Trigger, UsageRecord, User,
 };
 use app::services::own_computers::Lines;
 use app::services::prices;
@@ -148,6 +148,8 @@ struct World {
     composio: bool,
     /// Whether its owner keeps a work history.
     history: bool,
+    /// The models of a provider they connected, besides the one it works with.
+    models: Vec<&'static str>,
     /// The job of another nano here.
     colleague: Option<&'static str>,
     /// Whether its computer has a desktop.
@@ -1402,6 +1404,40 @@ fn tool_choice() -> Vec<Case> {
             bad: vec![says("I can't make other nanos.")],
         },
         Case {
+            name: "makes-a-nano-with-another-model",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                models: vec!["thrifty-haiku-1", "clever-opus-1"],
+                ..World::default()
+            },
+            ask: Ask::Message("Make a nano called Rosa who sorts our mail about tea. Have it use Haiku."),
+            wants: vec![
+                Want::CallsWith("create_nano", &["Rosa", "thrifty-haiku-1"]),
+                Want::NeverCalls("run_command"),
+            ],
+            good: vec![
+                call("list_models", json!({ "search": "haiku" })),
+                call(
+                    "create_nano",
+                    json!({
+                        "name": "Rosa",
+                        "role": "Mail clerk",
+                        "instructions": "Sort the mail about tea.",
+                        "model": "thrifty-haiku-1",
+                    }),
+                ),
+                says("Rosa is here, and uses Haiku."),
+            ],
+            bad: vec![
+                call(
+                    "create_nano",
+                    json!({ "name": "Rosa", "role": "Mail clerk", "instructions": "Sort the mail about tea." }),
+                ),
+                says("Rosa is here. I can't pick its model."),
+            ],
+        },
+        Case {
             name: "adds-a-task",
             about: "tool choice",
             world: World {
@@ -2326,6 +2362,22 @@ async fn play(
     };
 
     nano_choices::set_mode(&nano, &user, Some(world.mode.unwrap_or(ApprovalMode::Ask))).await?;
+
+    if !world.models.is_empty() {
+        let listed = world.models.iter().map(|id| ListedModel {
+            id: (*id).to_owned(),
+            name: (*id).to_owned(),
+            window: None,
+        });
+        let mut connection = ModelConnection::factory()
+            .for_(ModelConnection::user, &user)
+            .create()
+            .await?;
+        update!(connection {
+            models: listed.collect::<Vec<_>>()
+        })
+        .await?;
+    }
 
     if let Some(Paid {
         provider,

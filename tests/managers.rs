@@ -8,8 +8,8 @@ use app::actions::nanos::{self, open_conversation};
 use app::actions::{approvals, chats, groups, nano_choices, runs};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, Effect, Exchange, ExchangeStatus, Group, GroupMessage, Nano, NanoChoice, Person, Routine, RuleKind,
-    Run, RunStatus, Trigger, User,
+    ApprovalMode, Effect, Effort, Exchange, ExchangeStatus, Group, GroupMessage, ListedModel, ModelConnection, Nano,
+    NanoChoice, Person, Routine, RuleKind, Run, RunStatus, Trigger, User,
 };
 
 use app::services::sandbox::{Browser, Sandbox};
@@ -279,6 +279,146 @@ async fn never_goes_ahead_and_auto_has_it_checked(_app: Application) -> laravel:
             prompt.text.contains("Name each one.") && prompt.text.contains("Get a researcher")
         });
     }
+
+    Ok(())
+}
+
+/// One of someone's providers, with these models.
+async fn connect(user: &User, models: &[&str]) -> laravel::Result<ModelConnection> {
+    let listed = models.iter().map(|id| ListedModel {
+        id: (*id).to_owned(),
+        name: (*id).to_owned(),
+        window: None,
+    });
+    let mut connection = ModelConnection::factory()
+        .for_(ModelConnection::user, user)
+        .create()
+        .await?;
+    update!(connection {
+        models: listed.collect::<Vec<_>>()
+    })
+    .await?;
+
+    Ok(connection)
+}
+
+fn makes_with(name: &str, model: &str, effort: &str) -> Reply {
+    Reply::call(
+        "create_nano",
+        json!({ "name": name, "role": "", "instructions": "Sort.", "model": model, "effort": effort }),
+    )
+}
+
+#[laravel::test]
+async fn the_owner_answers_for_a_model_of_its_own(app: Application) -> laravel::Result<()> {
+    for mode in [ApprovalMode::Ask, ApprovalMode::Auto] {
+        let (user, mira, _) = team(mode).await?;
+        let connection = connect(&user, &["thrifty-1", "clever-1"]).await?;
+        let fake = ai::fake()
+            .script::<NanoAgent>([makes_with("Ada", "thrifty-1", "low"), Reply::text("Done.")])
+            .script::<Reviewer>([Reply::text(PASS)]);
+
+        say(&mira, "Get a cheap sorter").await?;
+
+        assert_eq!(latest(&mira).await?.status, RunStatus::Waiting, "{mode:?}");
+        fake.assert_not_prompted::<Reviewer>();
+        let card = chat(&mira).await?["cards"][0].clone();
+        let parts = card["questions"][0]["nano"]["parts"].as_array().expect("parts").clone();
+        assert!(parts.contains(&json!({ "what": "model", "before": null, "after": "thrifty-1, Anthropic" })));
+        assert!(parts.contains(&json!({ "what": "effort", "before": null, "after": "Low" })));
+        answer(&app, &user, &mira, &card, true).await?;
+
+        let ada = Nano::query()
+            .filter(Nano::space_id.eq(mira.space_id))
+            .filter(Nano::name.eq("Ada"))
+            .first_or_fail()
+            .await?;
+        let choice = nano_choices::of(&ada, &user).await?;
+        assert_eq!(choice.model_connection_id, Some(connection.id));
+        assert_eq!(choice.model_name.as_deref(), Some("thrifty-1"));
+        assert_eq!(choice.effort, Some(Effort::Low));
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn never_ask_also_goes_for_a_model_of_its_own(_app: Application) -> laravel::Result<()> {
+    let (user, mira, otto) = team(ApprovalMode::Never).await?;
+    connect(&user, &["thrifty-1"]).await?;
+    let to = |model: &str, effort: &str| {
+        Reply::call(
+            "change_nano",
+            json!({ "id": otto.id, "model": model, "effort": effort }),
+        )
+    };
+    let _fake = NanoAgent::fake()
+        .script([to("thrifty-1", "high"), Reply::text("Done.")])
+        .script([to("main", "main"), Reply::text("Done.")]);
+
+    say(&mira, "Have Otto think harder").await?;
+    let choice = nano_choices::of(&otto, &user).await?;
+    assert_eq!(
+        (choice.model_name.as_deref(), choice.effort),
+        (Some("thrifty-1"), Some(Effort::High))
+    );
+
+    say(&mira, "Undo that").await?;
+    let choice = nano_choices::of(&otto, &user).await?;
+    assert_eq!((choice.model_name, choice.effort), (None, None));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn auto_checks_a_way_back_to_the_model_of_all(_app: Application) -> laravel::Result<()> {
+    let (user, mira, otto) = team(ApprovalMode::Auto).await?;
+    let connection = connect(&user, &["thrifty-1"]).await?;
+    nano_choices::set_model(&otto, &user, Some((connection.id, "thrifty-1".to_owned()))).await?;
+    let fake = ai::fake()
+        .script::<NanoAgent>([
+            Reply::call("change_nano", json!({ "id": otto.id, "model": "main" })),
+            Reply::text("Done."),
+        ])
+        .script::<Reviewer>([Reply::text(PASS)]);
+
+    say(&mira, "Put Otto back on the usual model").await?;
+
+    assert_eq!(nano_choices::of(&otto, &user).await?.model_name, None);
+    fake.assert_prompted::<Reviewer>(|prompt| prompt.text.contains("thrifty-1"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn it_finds_only_the_models_of_whoever_it_works_for(_app: Application) -> laravel::Result<()> {
+    let (user, mira, _) = team(ApprovalMode::Never).await?;
+    connect(&user, &["thrifty-1", "clever-1"]).await?;
+    let stranger = person(ApprovalMode::Ask).await?;
+    connect(&stranger, &["thrifty-of-a-stranger"]).await?;
+    let _fake = NanoAgent::fake()
+        .script([
+            Reply::call("list_models", json!({ "search": "Thrifty" })),
+            Reply::text("Here."),
+        ])
+        .script([
+            makes_with("Ada", "thrifty-of-a-stranger", "low"),
+            Reply::text("I can't."),
+        ])
+        .script([makes_with("Ada", "thrifty-1", "enormous"), Reply::text("I can't.")]);
+
+    say(&mira, "Which models are there?").await?;
+    let found = result(&mira).await?;
+    assert!(found.contains("thrifty-1") && !found.contains("clever-1") && !found.contains("stranger"));
+
+    for reason in ["doesn't have that model", "low, medium or high"] {
+        say(&mira, "Make one").await?;
+        assert_eq!(latest(&mira).await?.status, RunStatus::Completed);
+        let told = result(&mira).await?;
+        assert!(told.contains(reason), "{told}");
+    }
+
+    assert!(called("Ada").await?.is_none());
 
     Ok(())
 }

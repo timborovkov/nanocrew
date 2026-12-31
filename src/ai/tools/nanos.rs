@@ -35,6 +35,19 @@ pub async fn list_nanos(
     Ok(found)
 }
 
+/// See which models your owner's nanos can use, by their ids, and what those without their own go by.
+#[ai::tool(sequential)]
+pub async fn list_models(
+    agent: &NanoAgent,
+    call: ToolContext,
+    /// Words that the model's name has to have, such as haiku. Leave it out for all of them.
+    search: Option<String>,
+) -> laravel::Result<Value> {
+    agent.check(&call, "list_models", json!({ "search": search })).await?;
+
+    managing::look_at_models(&agent.nano, agent.gate.person(), search.as_deref().unwrap_or_default()).await
+}
+
 /// Make a new nano. It has its own computer and memory, and none of your files, connections or chats.
 #[ai::tool(sequential)]
 #[expect(clippy::too_many_arguments, reason = "the model fills in each one")]
@@ -58,8 +71,11 @@ pub async fn create_nano(
     /// A face: robot, cat, fox, bear, owl, frog, rabbit, panda, ghost, octopus, penguin or alien. Without one it
     /// gets a pattern.
     picture: Option<String>,
-    /// The id of a model, only if your owner wants a certain one. Without it, it uses the one all their nanos use.
+    /// The id of a model from list_models, if your owner wants a certain one or the work clearly calls for another.
+    /// Without it, it uses the one all their nanos use.
     model: Option<String>,
+    /// How much it thinks: low, medium or high. Without it, as much as all their nanos.
+    effort: Option<String>,
 ) -> laravel::Result<Value> {
     let wanted = Wanted {
         name: Some(name),
@@ -69,6 +85,7 @@ pub async fn create_nano(
         color,
         picture,
         model,
+        effort,
         ..Wanted::default()
     };
     let nano = carry_out(agent, &call, "create_nano", Deed::Create, wanted).await?;
@@ -100,8 +117,10 @@ pub async fn change_nano(
     color: Option<String>,
     /// A face: robot, cat, fox, bear, owl, frog, rabbit, panda, ghost, octopus, penguin or alien.
     picture: Option<String>,
-    /// The id of a model, or main for the one all your owner's nanos use.
+    /// The id of a model from list_models, or main for the one all your owner's nanos use.
     model: Option<String>,
+    /// How much it thinks: low, medium or high, or main for as much as all your owner's nanos.
+    effort: Option<String>,
     /// The version that list_nanos gave with its instructions, if you change those.
     version: Option<String>,
 ) -> laravel::Result<Value> {
@@ -114,6 +133,7 @@ pub async fn change_nano(
         color,
         picture,
         model,
+        effort,
         version,
     };
     let nano = carry_out(agent, &call, "change_nano", Deed::Change, wanted).await?;

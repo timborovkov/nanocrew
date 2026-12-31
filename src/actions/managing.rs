@@ -15,10 +15,12 @@ use crate::actions::{
     approvals, delegation, groups, models, nano_choices, routines, runs, shared_files, spaces, subagents,
 };
 use crate::models::{
-    ApprovalMode, COLOR, Group, Nano, NanoChange, NanoPart, PICTURES, PartName, Person, Routine, Run, RunStatus, User,
+    ApprovalMode, COLOR, Effort, Group, Nano, NanoChange, NanoPart, PICTURES, PartName, Person, Routine, Run,
+    RunStatus, User,
 };
 use crate::services::feed::Feed;
 use crate::services::hidden::has_hidden;
+use crate::services::providers::is_model_id;
 use crate::services::sandbox::Sandbox;
 
 /// How many nanos one request from the owner can lead to.
@@ -33,11 +35,11 @@ const MAX_INSTRUCTIONS: usize = 8_000;
 const MAX_NAME: usize = 60;
 const MAX_ROLE: usize = 80;
 const MAX_INTRODUCTION: usize = 200;
-/// How many models a nano hears about when it picks one that isn't there.
+/// How many models of one connection a nano hears about at a time. Some have hundreds.
 const MODELS_NAMED: usize = 40;
 
-/// What says to go back to the model that all of someone's nanos use.
-const MAIN_MODEL: &str = "main";
+/// What says to go back to what all of someone's nanos use, for the model and for how much it thinks.
+const MAIN: &str = "main";
 
 /// What a call asks for. The tools have the same names for these.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -51,6 +53,8 @@ pub struct Wanted {
     pub color: Option<String>,
     pub picture: Option<String>,
     pub model: Option<String>,
+    /// How much it thinks.
+    pub effort: Option<String>,
     /// Which texts it read before it changes them.
     pub version: Option<String>,
 }
@@ -85,6 +89,8 @@ struct Prepared {
     wanted: Wanted,
     /// The connection and its model, or none for the main one.
     model: Option<Option<(u64, String)>>,
+    /// The same for how much it thinks.
+    effort: Option<Option<Effort>>,
 }
 
 /// Put a call into words, or say why it can't work, so nobody is asked about it for nothing. Nothing for a
@@ -283,8 +289,12 @@ async fn prepare(
         },
         None => None,
     };
+    let effort = match wanted.effort.as_deref().map(read_effort).transpose() {
+        Ok(effort) => effort,
+        Err(reason) => return Ok(Err(reason)),
+    };
     let parts = match deed {
-        Deed::Create | Deed::Change => parts(nano.as_ref(), person, &wanted, model.as_ref()).await?,
+        Deed::Create | Deed::Change => parts(nano.as_ref(), person, &wanted, model.as_ref(), effort).await?,
         _ => Vec::new(),
     };
 
@@ -306,6 +316,17 @@ async fn prepare(
         }
         _ => None,
     };
+    let changes = |what| parts.iter().any(|part| part.what == what);
+    let is_special = matches!(model, Some(Some(_))) && changes(PartName::Model)
+        || matches!(effort, Some(Some(_))) && changes(PartName::Effort);
+    // They pay for it, and its provider reads all that the nano does...
+    let for_owner = for_owner.or_else(|| {
+        (is_special && mode != ApprovalMode::Never).then(|| {
+            "It would use another model, or think more or less, than you chose for all your nanos, so this one is \
+             yours."
+                .to_owned()
+        })
+    });
 
     Ok(Ok(Prepared {
         change: NanoChange {
@@ -320,6 +341,7 @@ async fn prepare(
         nano,
         wanted,
         model,
+        effort,
     }))
 }
 
@@ -634,7 +656,7 @@ async fn note_limit(run: &Run, deed: Deed) -> laravel::Result<()> {
 async fn pick(person: Person, wanted: &str) -> laravel::Result<Result<Option<(u64, String)>, String>> {
     let wanted = wanted.trim();
 
-    if wanted == MAIN_MODEL {
+    if wanted == MAIN {
         return Ok(Ok(None));
     }
 
@@ -647,20 +669,58 @@ async fn pick(person: Person, wanted: &str) -> laravel::Result<Result<Option<(u6
 
     Ok(match found {
         Some(found) => Ok(Some(found)),
-        None => {
-            let known = groups
-                .iter()
-                .flat_map(|group| &group.models)
-                .map(|model| model.id.as_str());
-            let known: Vec<_> = known.take(MODELS_NAMED).collect();
-
-            Err(format!(
-                "Your owner doesn't have that model. Use {MAIN_MODEL} for the one all their nanos use{}{}.",
-                if known.is_empty() { "" } else { ", or one of these: " },
-                known.join(", ")
-            ))
-        }
+        None => Err(format!(
+            "Your owner doesn't have that model. Look with list_models, or use {MAIN} for the one all their nanos use."
+        )),
     })
+}
+
+fn read_effort(wanted: &str) -> Result<Option<Effort>, String> {
+    match wanted.trim() {
+        MAIN => Ok(None),
+        "low" => Ok(Some(Effort::Low)),
+        "medium" => Ok(Some(Effort::Medium)),
+        "high" => Ok(Some(Effort::High)),
+        _ => Err(format!(
+            "The effort is low, medium or high, or {MAIN} for what all your owner's nanos go by."
+        )),
+    }
+}
+
+/// The models this person's nanos can use, and what those without their own go by. Only the ones with all of the
+/// words in `search`, if there are any.
+pub async fn look_at_models(maker: &Nano, person: Person, search: &str) -> laravel::Result<Value> {
+    leads(maker, person).await?;
+
+    let user = User::find_or_fail(person.id()).await?;
+    let main = models::main_model(&user).await?;
+    let search = search.to_lowercase();
+    let words: Vec<_> = search.split_whitespace().collect();
+    let connections: Vec<_> = models::groups(person.id())
+        .await?
+        .into_iter()
+        .map(|group| {
+            let fitting: Vec<_> = group
+                .models
+                .iter()
+                .filter(|model| {
+                    let text = format!("{} {}", model.id, model.name).to_lowercase();
+
+                    // Whoever runs the provider wrote these, so nothing but IDs gets through...
+                    is_model_id(&model.id) && words.iter().all(|word| text.contains(word))
+                })
+                .map(|model| model.id.as_str())
+                .collect();
+
+            json!({
+                "provider": group.label,
+                "models": &fitting[..fitting.len().min(MODELS_NAMED)],
+                "not_shown": fitting.len().saturating_sub(MODELS_NAMED),
+            })
+        })
+        .collect();
+
+    Ok(json!({ "main": { "model": main.name(), "effort": user.effort }, "connections": connections }))
 }
 
 /// What each part says now and after. Only those that change, and for a new nano all there is.
@@ -669,6 +729,7 @@ async fn parts(
     person: Person,
     wanted: &Wanted,
     model: Option<&Option<(u64, String)>>,
+    effort: Option<Option<Effort>>,
 ) -> laravel::Result<Vec<NanoPart>> {
     let now = |text: fn(&Nano) -> &str| nano.map(|nano| text(nano).to_owned());
     let mut parts = vec![
@@ -692,14 +753,39 @@ async fn parts(
         ),
     ];
 
+    let choice = match nano {
+        Some(nano) if model.is_some() || effort.is_some() => Some(nano_choices::of(nano, person).await?),
+        _ => None,
+    };
+
     if let Some(model) = model {
-        let main = || "The one all your nanos use".to_owned();
-        let before = match nano {
-            Some(nano) => Some(nano_choices::of(nano, person).await?.model_name.unwrap_or_else(main)),
-            None => None,
+        let groups = models::groups(person.id()).await?;
+        // With who gets to read it all, since two of them can have the same one...
+        let shown = |picked: Option<(u64, String)>| match picked {
+            Some((connection_id, name)) => match groups.iter().find(|group| group.connection_id == connection_id) {
+                Some(group) => format!("{name}, {}", group.label),
+                None => name,
+            },
+            None => "The one all your nanos use".to_owned(),
         };
-        let after = model.as_ref().map_or_else(main, |(_, name)| name.clone());
-        parts.push((PartName::Model, before, Some(after)));
+        let before = choice
+            .as_ref()
+            .map(|choice| shown(choice.model_connection_id.zip(choice.model_name.clone())));
+        parts.push((PartName::Model, before, Some(shown(model.clone()))));
+    }
+
+    if let Some(effort) = effort {
+        let shown = |effort: Option<Effort>| {
+            match effort {
+                Some(Effort::Low) => "Low",
+                Some(Effort::Medium) => "Medium",
+                Some(Effort::High) => "High",
+                None => "Same as all your nanos",
+            }
+            .to_owned()
+        };
+        let before = choice.as_ref().map(|choice| shown(choice.effort));
+        parts.push((PartName::Effort, before, Some(shown(effort))));
     }
 
     Ok(parts
@@ -724,7 +810,9 @@ fn picture_name(picture: &str) -> &str {
 async fn make(maker: &Nano, run: &Run, prepared: Prepared) -> laravel::Result<Nano> {
     let person = Person::from(run);
     let user = User::find_or_fail(person.id()).await?;
-    let Prepared { wanted, model, .. } = prepared;
+    let Prepared {
+        wanted, model, effort, ..
+    } = prepared;
     let count = Nano::query().filter(Nano::space_id.eq(maker.space_id)).count().await?;
     let (color, glyph) = nanos::look(usize::try_from(count)?);
     let profile = Profile {
@@ -749,6 +837,10 @@ async fn make(maker: &Nano, run: &Run, prepared: Prepared) -> laravel::Result<Na
         nano_choices::set_model(&nano, person, Some(model)).await?;
     }
 
+    if let Some(Some(effort)) = effort {
+        nano_choices::set_effort(&nano, person, Some(effort)).await?;
+    }
+
     // Or a nano that has to ask could make itself one that doesn't...
     let mode = approvals::mode(maker, person, Some(run)).await?;
 
@@ -762,7 +854,11 @@ async fn make(maker: &Nano, run: &Run, prepared: Prepared) -> laravel::Result<Na
 async fn change(maker: &Nano, run: &Run, nano: Nano, prepared: Prepared) -> laravel::Result<Nano> {
     let person = Person::from(run);
     let Prepared {
-        wanted, model, change, ..
+        wanted,
+        model,
+        effort,
+        change,
+        ..
     } = prepared;
     let edit = Edit {
         name: wanted.name,
@@ -784,6 +880,10 @@ async fn change(maker: &Nano, run: &Run, nano: Nano, prepared: Prepared) -> lara
 
     if let Some(model) = model {
         nano_choices::set_model(&nano, person, model).await?;
+    }
+
+    if let Some(effort) = effort {
+        nano_choices::set_effort(&nano, person, effort).await?;
     }
 
     Ok(nano)
