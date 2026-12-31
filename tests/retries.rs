@@ -155,12 +155,12 @@ async fn a_busy_model_is_asked_again_and_nothing_happens_twice(app: Application)
 async fn a_message_ends_a_look_back_that_is_under_way(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano(false).await?;
     app.swap(Sandbox::fake());
-    // It would try again after a pause, and the message comes before that...
+    // It would try again after the pause that was asked for, and the message comes before that...
     let (_model, asked) = model(|_, request| {
         if request["messages"].to_string().contains("Water the plants") {
             says("All watered.", Some("end_turn"))
         } else {
-            refuses(529, "Overloaded")
+            refuses(529, "Overloaded").header("retry-after", "30")
         }
     });
     quiet_chats::look_back(&nano, &user, Trigger::Learning).await?;

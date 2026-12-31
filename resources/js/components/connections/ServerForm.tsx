@@ -418,7 +418,7 @@ function WithSecret({ form, app, registrar, onRegister, onManaged }: WithSecretP
             <WayInFields
                 signIn={data.sign_in}
                 onComputers={data.on_computers}
-                tokenLabel={usual ? 'API key' : undefined}
+                tokenLabel={usual || app?.id === 'google-maps' ? 'API key' : undefined}
                 header_name={data.header_name}
                 secret={data.secret}
                 errors={errors}
