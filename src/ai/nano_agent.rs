@@ -724,9 +724,9 @@ impl Agent for NanoAgent {
         let web = match self.browser {
             Browser::Ready => &format!(
                 "You also have a web browser, which is slower. Use it only to click or type, to sign in, for a page \
-                 that fetch_page can't read, or when there's something to look at. It stays signed in to sites, so \
-                 look whether it still is before you ask for anything.{logins} Never try to get around a captcha, or \
-                 to see a password.{cards} Never ask for a card number or use one from a chat.\n\n{TOOLS_AND_SIGN_INS} {}",
+                 that fetch_page can't read, or to see how a page looks. A picture that has an address of its own is \
+                 for fetch_page. It stays signed in to sites, so look whether it still is before you ask for \
+                 anything.{logins} Never try to get around a captcha, or to see a password.{cards} Never ask for a card number or use one from a chat.\n\n{TOOLS_AND_SIGN_INS} {}",
                 if self.connections.sign_in_to_github() {
                     GITHUB
                 } else {

@@ -37,6 +37,8 @@ struct Pages {
     /// The call that read them.
     call: String,
     address: String,
+    /// What's in its result and in no other of the same call.
+    mark: String,
     pictures: Pictures,
 }
 
@@ -67,7 +69,7 @@ impl Pictures {
 }
 
 impl Shown {
-    fn add(&mut self, call: &str, address: &str, pictures: Pictures) {
+    fn add(&mut self, call: &str, address: &str, mark: &str, pictures: Pictures) {
         if self.is_off {
             return;
         }
@@ -75,6 +77,7 @@ impl Shown {
         self.pages.push(Pages {
             call: call.to_owned(),
             address: address.to_owned(),
+            mark: mark.to_owned(),
             pictures,
         });
 
@@ -140,23 +143,27 @@ impl PagePictures {
         let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
 
         if !pictures.is_empty() {
-            shown.add(call, address, Pictures::OfPages(pictures));
+            shown.add(call, address, address, Pictures::OfPages(pictures));
         }
     }
 
-    /// The same for what is a picture itself. Returns false if the model has it already, as it is now.
-    pub fn show_one(&self, call: &str, address: &str, picture: Attachment) -> bool {
+    /// The same for what is a picture itself, unless the model has it already, from wherever. Returns a mark
+    /// that has to be in the result, or the picture never finds it: the address may show something else each time.
+    pub fn show_one(&self, call: &str, address: &str, picture: Attachment) -> Option<String> {
         let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
         let is_there = shown
             .pages
             .iter()
-            .any(|of| of.address == address && matches!(&of.pictures, Pictures::One(there) if *there == picture));
+            .any(|of| matches!(&of.pictures, Pictures::One(there) if *there == picture));
 
-        if !is_there {
-            shown.add(call, address, Pictures::One(picture));
+        if is_there {
+            return None;
         }
 
-        !is_there
+        let mark = laravel::str::random(8);
+        shown.add(call, address, &mark, Pictures::One(picture));
+
+        Some(mark)
     }
 
     /// Go on with text only, because the provider turned a request with pictures down. Returns whether
@@ -199,11 +206,11 @@ impl PagePictures {
                 placed.append(&mut waiting);
             }
 
-            // Providers reuse the IDs of calls, so the address has to be there too...
+            // Providers reuse the IDs of calls, so the mark has to be there too...
             waiting.extend(shown.pages.extract_if(.., |of| {
                 message.content.iter().any(|part| match part {
                     ContentPart::ToolResult(result) => {
-                        result.id == of.call && result.output.as_text().contains(&of.address)
+                        result.id == of.call && result.output.as_text().contains(&of.mark)
                     }
                     _ => false,
                 })
@@ -235,7 +242,7 @@ fn in_words(pages: &[Pages]) -> [Message; 2] {
 
                 format!("Pages {} of {}, in this order", numbers.join(", "), of.address)
             }
-            Pictures::One(_) => format!("The picture at {}", of.address),
+            Pictures::One(_) => format!("The picture {} at {}", of.mark, of.address),
         };
 
         message.content.push(ContentPart::Text {
@@ -306,13 +313,54 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_that_changed_goes_with_the_result_that_brought_it() {
+        let pictures = PagePictures::default();
+        let address = "https://a.test/live.png";
+        let picture = |bytes: &[u8]| Attachment::from_bytes(bytes, "image/png");
+        let brought = |mark: &str| result(&format!("{address} {mark}"));
+        let first = pictures.show_one("call_0", address, picture(b"a")).expect("it's new");
+        let second = pictures.show_one("call_0", address, picture(b"b")).expect("it changed");
+
+        // The same picture from elsewhere is still the same...
+        assert!(pictures.show_one("call_1", "https://b.test/", picture(b"a")).is_none());
+
+        // An earlier run had a call with the same ID...
+        let messages = pictures.place(&[
+            brought("earlier"),
+            brought(&first),
+            Message::assistant("."),
+            brought(&second),
+        ]);
+        let shown: Vec<_> = messages
+            .iter()
+            .map(|message| (message.role, message.attachments().count()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (Role::Tool, 0),
+                (Role::Tool, 0),
+                (Role::Assistant, 0),
+                (Role::User, 1),
+                (Role::Assistant, 0),
+                (Role::Tool, 0),
+                (Role::Assistant, 0),
+                (Role::User, 1),
+            ]
+        );
+        assert!(messages[3].text().contains(&first) && messages[7].text().contains(&second));
+    }
+
+    #[test]
     fn large_pictures_make_room_for_new_ones() {
         let pictures = PagePictures::default();
         // In a request, each takes a third more than that...
         let show = |number: u8| {
             let picture = Attachment::from_bytes(vec![number; 2_000_000], "image/png");
 
-            pictures.show_one("call_0", &format!("https://a.test/{number}.png"), picture)
+            pictures
+                .show_one("call_0", &format!("https://a.test/{number}.png"), picture)
+                .is_some()
         };
 
         assert!((0..6).all(show));

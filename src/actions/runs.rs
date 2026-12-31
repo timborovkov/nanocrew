@@ -1424,8 +1424,11 @@ async fn go_on_after(
         return again(kit, with, run, progress, so_far).await;
     }
 
+    // Without its picture a nano may have nothing to go on, so a provider that only failed gets it once more...
+    let is_first_hiccup = RunFailure::may_be_a_hiccup(&error) && !tries.has_tried_again();
+
     // They were only ever in the request, so the run goes on from what it has...
-    if RunFailure::may_be_its_contents(&error) && with.pictures.give_up() {
+    if RunFailure::may_be_its_contents(&error) && !is_first_hiccup && with.pictures.give_up() {
         if RunFailure::may_be_an_image(&error) {
             with.model.cannot_see().await?;
         }

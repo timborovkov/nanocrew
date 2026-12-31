@@ -186,6 +186,8 @@ pub struct Passage {
 /// in, the search service may read it, when it's one that does that.
 pub async fn read(gate: &Gate, address: &str, from: usize) -> laravel::Result<Part> {
     let (page, is_new) = open(gate, address, from > 0).await?;
+    // A picture has no parts...
+    let from = if page.picture.is_some() { 0 } else { from };
     let mut part = part(&page, from).ok_or_else(|| laravel::abort_with(422, "The page ends before that."))?;
 
     if !is_new {
@@ -370,6 +372,11 @@ async fn get(gate: &Gate, address: &str, accept: &'static str, within: Duration)
                 "That PDF is over 20 MB, which is too much to read this way.",
             ),
             Some(kind) if kind.to_ascii_lowercase().starts_with("image/") => pictures::WEB_LIMIT,
+            // Where files are stored, that's often all it says about a picture...
+            Some(kind) if kind.to_ascii_lowercase().contains("/octet-stream") => (
+                pictures::MAX_BYTES,
+                "That file is over 10 MB, which is too much to read this way.",
+            ),
             _ => (MAX_BYTES, "That page is over 5 MB, which is too much to read this way."),
         },
     };

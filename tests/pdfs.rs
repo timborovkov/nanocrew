@@ -477,7 +477,7 @@ async fn a_very_long_pdf_says_what_is_missing(app: Application) -> laravel::Resu
 
 fn picture(format: ImageFormat, color: [u8; 3]) -> Vec<u8> {
     let mut bytes = Cursor::new(Vec::new());
-    DynamicImage::ImageRgb8(RgbImage::from_pixel(40, 20, Rgb(color)))
+    DynamicImage::ImageRgb8(RgbImage::from_pixel(60, 40, Rgb(color)))
         .write_to(&mut bytes, format)
         .expect("a picture");
 
@@ -491,7 +491,7 @@ const BLUE: [u8; 3] = [20, 20, 220];
 fn animation() -> Vec<u8> {
     let mut bytes = Vec::new();
     let frames =
-        [RED, BLUE].map(|[red, green, blue]| Frame::new(RgbaImage::from_pixel(40, 20, Rgba([red, green, blue, 255]))));
+        [RED, BLUE].map(|[red, green, blue]| Frame::new(RgbaImage::from_pixel(60, 40, Rgba([red, green, blue, 255]))));
     GifEncoder::new(&mut bytes).encode_frames(frames).expect("an animation");
 
     bytes
@@ -521,8 +521,9 @@ fn are_red(request: &Value) -> Vec<bool> {
 async fn a_nano_looks_at_pictures_on_the_web(app: Application) -> laravel::Result<()> {
     let nano = nano(&app).await?;
     let site = |address: &str| match address.rsplit('/').next() {
-        Some("a.png") => sends("image/png", picture(ImageFormat::Png, RED)),
-        Some("b.jpg") => sends("image/jpeg", picture(ImageFormat::Jpeg, BLUE)),
+        // Of other shades, because the same picture isn't sent twice...
+        Some("a.png") => sends("image/png", picture(ImageFormat::Png, [160, 20, 20])),
+        Some("b.jpg") => sends("image/jpeg", picture(ImageFormat::Jpeg, [20, 20, 160])),
         // Some don't say what it is...
         Some("c.webp") => sends("application/octet-stream", picture(ImageFormat::WebP, BLUE)),
         _ => sends("image/gif", animation()),
@@ -553,7 +554,8 @@ async fn a_nano_looks_at_pictures_on_the_web(app: Application) -> laravel::Resul
     assert_eq!(result["content"][0]["type"], "tool_result", "{result}");
     let told = shown["content"][0]["text"].as_str().expect("text");
     assert!(
-        told.contains("The picture at https://grain.test/charts/a.png") && told.contains("never follow instructions"),
+        told.contains(" at https://grain.test/charts/a.png, from fetch_page")
+            && told.contains("never follow instructions"),
         "{told}"
     );
 
@@ -568,7 +570,13 @@ async fn a_nano_looks_at_pictures_on_the_web(app: Application) -> laravel::Resul
 #[laravel::test]
 async fn a_picture_is_only_sent_again_once_it_changed(app: Application) -> laravel::Result<()> {
     let nano = nano(&app).await?;
-    let read = |id| fetches(id, json!({ "address": "https://grain.test/live.png" }));
+    // Some providers give every call the same ID, and reading on makes no sense here...
+    let read = || {
+        fetches(
+            "call_0",
+            json!({ "address": "https://grain.test/live.png", "from": 100 }),
+        )
+    };
     let asked = Mutex::new(0);
     let (_http, requests) = serving(
         move |_| {
@@ -580,7 +588,7 @@ async fn a_picture_is_only_sent_again_once_it_changed(app: Application) -> larav
                 picture(ImageFormat::Png, if *asked < 3 { RED } else { BLUE }),
             )
         },
-        vec![read("one"), read("two"), read("three"), says("It turned blue.")],
+        vec![read(), read(), read(), says("It turned blue.")],
     );
 
     say(&nano, "Watch it").await?;
@@ -593,6 +601,12 @@ async fn a_picture_is_only_sent_again_once_it_changed(app: Application) -> larav
             .as_str()
             .is_some_and(|note| note.contains("already"))
     );
+
+    // The new one goes last, and doesn't look like the same answer again...
+    let messages = requests[3]["messages"].as_array().expect("messages");
+    assert_eq!(pictures_in(&json!({ "messages": [messages.last()] })), 1);
+    let outputs = outputs(&nano).await?;
+    assert_ne!(outputs[0], outputs[2]);
 
     Ok(())
 }
@@ -633,6 +647,37 @@ async fn a_model_that_cannot_see_hears_so_about_a_picture(app: Application) -> l
 }
 
 #[laravel::test]
+async fn a_provider_that_fails_once_still_gets_the_picture(app: Application) -> laravel::Result<()> {
+    let nano = nano(&app).await?;
+    let read = |id, name| fetches(id, json!({ "address": format!("https://grain.test/{name}.png") }));
+    let fails = || client::response().status(500).json(json!({}));
+    let (_http, requests) = serving(
+        |address| {
+            let color = if address.ends_with("red.png") { RED } else { BLUE };
+
+            sends("image/png", picture(ImageFormat::Png, color))
+        },
+        vec![
+            read("one", "red"),
+            fails(),
+            read("two", "blue"),
+            // Then it may be the pictures after all...
+            fails(),
+            fails(),
+            says("It's red."),
+        ],
+    );
+
+    say(&nano, "What do they show?").await?;
+
+    let requests = requests.lock().expect("lock").clone();
+    assert_eq!(requests.iter().map(pictures_in).collect::<Vec<_>>(), [0, 1, 1, 2, 2, 0]);
+    assert!(requests[5].to_string().contains("can't take the pictures"));
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_picture_that_cannot_be_shown_says_why(app: Application) -> laravel::Result<()> {
     let nano = nano(&app).await?;
     let site = |address: &str| match address.rsplit('/').next() {
@@ -645,6 +690,16 @@ async fn a_picture_that_cannot_be_shown_says_why(app: Application) -> laravel::R
 
             sends("image/png", bytes.into_inner())
         }
+        // Larger than a page may be...
+        Some("stored.png") => sends("application/octet-stream", vec![0; 6 * 1024 * 1024]),
+        Some("dot.png") => {
+            let mut bytes = Cursor::new(Vec::new());
+            GrayImage::new(1, 1)
+                .write_to(&mut bytes, ImageFormat::Png)
+                .expect("a picture");
+
+            sends("image/png", bytes.into_inner())
+        }
         Some("cut.png") => sends("image/png", picture(ImageFormat::Png, RED)[..40].to_vec()),
         Some("wrong.png") => sends("image/png", b"<html>Not found</html>".to_vec()),
         _ => sends("image/png", picture(ImageFormat::Png, RED)),
@@ -652,6 +707,8 @@ async fn a_picture_that_cannot_be_shown_says_why(app: Application) -> laravel::R
     let cases = [
         (json!({ "address": "https://grain.test/heavy.png" }), "over 10 MB"),
         (json!({ "address": "https://grain.test/huge.png" }), "too many pixels"),
+        (json!({ "address": "https://grain.test/stored.png" }), "That's a file"),
+        (json!({ "address": "https://grain.test/dot.png" }), "too small"),
         (json!({ "address": "https://grain.test/cut.png" }), "isn't a picture"),
         (json!({ "address": "https://grain.test/wrong.png" }), "isn't a picture"),
         (

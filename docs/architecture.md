@@ -221,7 +221,7 @@ A PDF is read by a second process of Nanocrew itself (`services::pdf`), which ha
 
 People see a PDF from a chat the same way (`opened_files::read_pdf`, `PdfPages`): as pictures of its pages, which `uploads::page` has drawn when someone scrolls to them. So the PDF itself never opens on our origin, and it works in browsers that can't show one inside a page, as on phones.
 
-A picture on the web takes the same way to the model. `web_pages` knows it by how its file starts, and only `pictures::redraw` ever opens it, so what reaches the model is drawn anew and small. There's no text to fall back on, so the result says whether the picture follows, and a model that can't see gets an error that says so. Within a run, the same picture isn't sent twice, but one that changed is.
+A picture on the web takes the same way to the model. `web_pages` knows it by how its file starts, and only `pictures::redraw` ever opens it, so what reaches the model is drawn anew and small. There's no text to fall back on, so the result says whether the picture follows, and a model that can't see gets an error that says so. For the same reason, a provider that fails without naming the picture gets it once more before the run goes on without. Within a run, the same picture isn't sent twice, but one that changed is.
 
 ## Chat apps, mail and notices
 
