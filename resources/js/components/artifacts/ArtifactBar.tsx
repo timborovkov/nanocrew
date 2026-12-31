@@ -11,7 +11,7 @@ import { ShareButton, ShareDialog } from '@/components/pages/ShareButton';
 import { Button } from '@/components/ui/button';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import type { ArtifactData } from '@/lib/artifact-data';
-import { download, fileName, hasPreview, KINDS, withPictures } from '@/lib/artifacts';
+import { alone, download, fileName, hasPreview, KINDS, withPictures } from '@/lib/artifacts';
 import type { Opened } from '@/lib/artifacts';
 import { reveal } from '@/lib/reveal';
 
@@ -84,7 +84,10 @@ export default function ArtifactBar(props: Props) {
                         <CopyItem read={whole} className={WITHOUT_ROOM} />
                         <DropdownMenuItem
                             onClick={() =>
-                                download(fileName(page.title, page.kind, page.language), whole())
+                                download(
+                                    fileName(page.title, page.kind, page.language),
+                                    page.kind === 'html' ? alone(whole()) : whole(),
+                                )
                             }
                         >
                             <DownloadIcon /> Download

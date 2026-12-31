@@ -42,7 +42,7 @@ export default function ArtifactPanel(props: Props) {
     const chosen = new URLSearchParams(usePage().url.split('?')[1]).get('revision');
     const address = (revision?: number) => besideChat(nano.id, page.id, revision);
 
-    const data = useArtifactData(page.id, artifactData);
+    const data = useArtifactData(page, artifactData);
     useListProps(OPENED, NO_LISTS, page.id);
     useListProps(RECORD_PROPS, listsOf(views), page.id);
 

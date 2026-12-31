@@ -3,6 +3,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 
 import { DATA_PROPS } from '@/lib/artifact-data';
 import type { ArtifactData } from '@/lib/artifact-data';
+import type { Kind } from '@/lib/artifacts';
 import { listen } from '@/lib/feed-line';
 import { checkConnection } from '@/lib/online';
 import { oncePerFrame } from '@/lib/once-per-frame';
@@ -292,10 +293,14 @@ export function useTaskProps(props: readonly string[], space: number): void {
 
 /**
  * What an artifact remembers, loaded again once any of it changes. An answer about the one that was open before
- * it may still come, and then this asks for its own.
+ * it may still come, or one from when none was open, and then this asks for its own.
  */
-export function useArtifactData(page: number, data: ArtifactData | null): ArtifactData | undefined {
-    const isOther = data !== null && data.page !== page;
+export function useArtifactData(
+    { id: page, kind }: { id: number; kind: Kind },
+    data: ArtifactData | null,
+): ArtifactData | undefined {
+    const own = data?.page === page ? data : undefined;
+    const isMissing = kind === 'html' && !own;
 
     useEffect(() => {
         // No lists, or it would also load again for each of those...
@@ -307,12 +312,13 @@ export function useArtifactData(page: number, data: ArtifactData | null): Artifa
         };
     }, [page]);
     useEffect(() => {
-        if (isOther) {
+        if (isMissing) {
             live.request(DATA_PROPS);
         }
-    }, [isOther]);
+        // Another one that's wrong may come after the first...
+    }, [isMissing, data]);
 
-    return data === null || isOther ? undefined : data;
+    return own;
 }
 
 /** Load a prop that only comes when it's asked for, and again once one of these lists changes. */

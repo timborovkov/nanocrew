@@ -61,6 +61,10 @@ describe('what a frame says', () => {
         }
 
         expect(readFrame({ save: 'all' }, here)).toBeUndefined();
+        expect(readFrame({ save: { ...save, key: '🍵'.slice(0, 1) } }, here)).toBeUndefined();
+        expect(readFrame({ save: { ...save, isKept: true } }, here)).toMatchObject({
+            save: { isKept: true },
+        });
     });
 });
 
@@ -408,6 +412,51 @@ describe('what an artifact remembers', () => {
         expect(() => localStorage.setItem('large', 'a'.repeat(70_000))).toThrow(DOMException);
     });
 
+    test('hands on the newest of someone’s own at once, before the one before is saved', async () => {
+        const { localStorage, mine, asked, answer, settle } = await openMemory(dataOf(1, {}));
+        localStorage.setItem('draft', 'a');
+        localStorage.setItem('draft', 'ab');
+        localStorage.setItem('draft', 'abc');
+        expect(asked().map(({ value }) => value)).toEqual(['"a"', '"ab"', '"abc"']);
+
+        // One that fails takes nothing along that came after it...
+        await answer({ refused: 1, reason: 'NotSaved' });
+        await answer({ saved: 2 });
+        await answer({ saved: 3, data: dataOf(2, {}, { draft: ['abc', 1] }) });
+        expect(localStorage.getItem('draft')).toBe('abc');
+
+        // An update works out its own first, and what comes after it still counts...
+        const all = [mine.update('n', () => 1), mine.set('n', 2)].map(refusal);
+        await settle();
+        expect(asked()).toMatchObject([{ id: 4, value: '1' }]);
+        await answer({ saved: 4, data: dataOf(3, {}, { n: [1, 1] }) });
+        expect(asked()).toMatchObject([{ id: 5, value: '2' }]);
+        await answer({ saved: 5, data: dataOf(4, {}, { n: [2, 2] }) });
+        expect(await Promise.all(all)).toEqual(['saved', 'saved']);
+        expect(mine.get('n')).toBe(2);
+    });
+
+    test('tries again to save the same text if it was not saved', async () => {
+        const { localStorage, asked, answer } = await openMemory(dataOf(1, {}));
+        localStorage.setItem('theme', 'dark');
+        localStorage.setItem('theme', 'dark');
+        expect(asked()).toMatchObject([{ id: 1, isKept: true }]);
+        await answer({ refused: 1, reason: 'Full' });
+        localStorage.setItem('theme', 'dark');
+        expect(asked()).toMatchObject([{ id: 2, value: '"dark"' }]);
+    });
+
+    test('has room for a new value once the old one is gone', async () => {
+        const large = 'a'.repeat(60_000);
+        const { localStorage, asked } = await openMemory(
+            dataOf(1, {}, Object.fromEntries([...'12345678'].map((key) => [key, [large, 1]]))),
+        );
+        localStorage.setItem('8', large.replace('a', 'b'));
+        expect(asked()).toHaveLength(1);
+        expect(() => localStorage.setItem('9', large)).toThrow(DOMException);
+        expect(() => localStorage.setItem('🍵'.slice(0, 1), 'a')).toThrow(DOMException);
+    });
+
     test('is only for this tab where nothing can be saved', async () => {
         const { localStorage, nanocrew, asked } = await openMemory();
         localStorage.setItem('theme', 'dark');
@@ -424,6 +473,7 @@ describe('what an artifact remembers', () => {
         for (const [key, value] of [
             ['', 1],
             ['k'.repeat(201), 1],
+            ['🍵'.slice(0, 1), 1],
             ['a', 'a'.repeat(64 * 1024)],
         ] as const) {
             expect(await refusal(shared.set(key, value))).toBe('Invalid');

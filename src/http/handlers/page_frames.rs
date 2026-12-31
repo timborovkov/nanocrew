@@ -174,6 +174,8 @@ const FRAME: &str = r#"<!doctype html>
                     ReadOnly: 'Nothing can be saved here.',
                     TooOften: 'That is too much at once. Try again in a minute.',
                 };
+                // Half an emoji can't be sent...
+                const isKey = (key) => key && key.length <= MOST.key && key.isWellFormed();
                 const failure = (name) => Object.assign(new Error(REASONS[name] ?? name), { name });
                 const bytes = (text) => new TextEncoder().encode(text).length;
                 const sent = new Map();
@@ -219,7 +221,7 @@ const FRAME: &str = r#"<!doctype html>
                         }
                     };
 
-                    const send = (key, value, version) =>
+                    const send = (key, value, version, isKept) =>
                         new Promise((resolve, reject) => {
                             if (!canSave) {
                                 throw failure('ReadOnly');
@@ -231,17 +233,20 @@ const FRAME: &str = r#"<!doctype html>
                             }
 
                             sent.set(++lastSave, { resolve, reject });
-                            app.postMessage({ save: { id: lastSave, scope, key, value, version } }, '*');
+                            app.postMessage(
+                                { save: { id: lastSave, scope, key, value, version, isKept } },
+                                '*',
+                            );
                         });
 
-                    const written = (key, value) => {
+                    const written = (value) => {
                         const json = JSON.stringify(value);
 
                         if (json === undefined) {
                             throw new TypeError('Give a value that JSON can hold. To delete one, use remove.');
                         }
 
-                        if (!key || key.length > MOST.key || bytes(json) > MOST.value) {
+                        if (bytes(json) > MOST.value) {
                             throw failure('Invalid');
                         }
 
@@ -257,7 +262,7 @@ const FRAME: &str = r#"<!doctype html>
                             for (const call of [...calls]) {
                                 try {
                                     const old = value === undefined ? undefined : JSON.parse(value);
-                                    value = written(key, await call.change(old));
+                                    value = written(await call.change(old));
                                 } catch (error) {
                                     calls.splice(calls.indexOf(call), 1);
                                     call.reject(error);
@@ -293,10 +298,20 @@ const FRAME: &str = r#"<!doctype html>
                             try {
                                 version = step.isUpdate
                                     ? await updated(key, step.calls)
-                                    : await send(key, step.value, goesBy(version));
+                                    : await (step.sending ?? send(key, step.value, goesBy(version), step.isKept));
                                 line.shift();
                                 step.calls.forEach(({ resolve }) => resolve());
+                                isKept = false;
                             } catch (error) {
+                                // Nothing goes by what was there, so what came after it still counts...
+                                if (scope === 'mine') {
+                                    line.shift();
+                                    step.calls.forEach(({ reject }) => reject(error));
+                                    isKept = step.isKept;
+
+                                    continue;
+                                }
+
                                 // What was set after it went by it...
                                 isKept = line.at(-1).isKept;
                                 line.splice(0).forEach(({ calls }) =>
@@ -320,6 +335,14 @@ const FRAME: &str = r#"<!doctype html>
 
                             if ('value' in step) {
                                 drafts.set(key, step.value);
+
+                                // All in here is gone once they close this, so the page around it gets the newest
+                                // at once, and only sends the last of those that wait. An update still has to
+                                // work out its own first...
+                                if (scope === 'mine' && !line?.some(({ isUpdate }) => isUpdate)) {
+                                    step.sending = send(key, step.value, undefined, step.isKept);
+                                    step.sending.catch(() => undefined);
+                                }
                             }
 
                             // Only the newest has to be saved, of those that didn't leave yet...
@@ -340,13 +363,19 @@ const FRAME: &str = r#"<!doctype html>
                             throw failure('ReadOnly');
                         }
 
+                        if (!isKey(`${key}`)) {
+                            throw failure('Invalid');
+                        }
+
                         await add(`${key}`, step());
                     };
 
                     return {
                         get,
                         keys,
-                        size: () => keys().reduce((sum, key) => sum + bytes(key) + bytes(text(key)), 0),
+                        size: (of) => of.reduce((sum, key) => sum + bytes(key) + bytes(text(key)), 0),
+                        // Whether it's only in this tab, because it couldn't be saved...
+                        isLeft: (key) => drafts.has(key) && !lines.has(key),
                         read: (entries) =>
                             changing(() => {
                                 saved = new Map(Object.entries(entries));
@@ -354,13 +383,13 @@ const FRAME: &str = r#"<!doctype html>
                         // What localStorage has stays there until the tab goes, also if it can't be saved...
                         keep: (key, value) =>
                             void add(key, {
-                                value: value === null ? null : written(key, value),
+                                value: value === null ? null : written(value),
                                 isKept: true,
                             }).catch(() => undefined),
                         face: Object.freeze({
                             get,
                             all: () => Object.fromEntries(keys().map((key) => [key, get(key)])),
-                            set: (key, value) => ask(key, () => ({ value: written(`${key}`, value) })),
+                            set: (key, value) => ask(key, () => ({ value: written(value) })),
                             remove: (key) => ask(key, () => ({ value: null })),
                             update: (key, change) => ask(key, () => ({ isUpdate: true, change })),
                             onChange: (listener) => {
@@ -375,7 +404,7 @@ const FRAME: &str = r#"<!doctype html>
                 const parts = { shared: remember('shared'), mine: remember('mine') };
 
                 // The real one would throw in here, so this one takes its place. It has only what's text...
-                const storage = ({ get, keys, keep, size }) => {
+                const storage = ({ get, keys, keep, size, isLeft }) => {
                     const texts = () => keys().filter((key) => typeof get(key) === 'string');
                     const getItem = (key) => {
                         const value = get(key);
@@ -385,20 +414,19 @@ const FRAME: &str = r#"<!doctype html>
                     const setItem = (key, value) => {
                         const name = `${key}`;
                         const text = `${value}`;
+                        const others = keys().filter((other) => other !== name);
                         const more = bytes(name) + bytes(JSON.stringify(text));
-                        const isNew = getItem(name) === null;
 
                         if (
-                            !name ||
-                            name.length > MOST.key ||
+                            !isKey(name) ||
                             bytes(JSON.stringify(text)) > MOST.value ||
-                            size() + more > MOST.bytes ||
-                            (isNew && keys().length >= MOST.entries)
+                            size(others) + more > MOST.bytes ||
+                            others.length >= MOST.entries
                         ) {
                             throw new DOMException(REASONS.Full, 'QuotaExceededError');
                         }
 
-                        if (getItem(name) !== text) {
+                        if (getItem(name) !== text || isLeft(name)) {
                             keep(name, text);
                         }
                     };

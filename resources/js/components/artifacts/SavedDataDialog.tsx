@@ -11,7 +11,7 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
-import { amountOf } from '@/lib/artifact-data';
+import { amountOf, holdSaves } from '@/lib/artifact-data';
 import type { ArtifactData } from '@/lib/artifact-data';
 import { restartArtifact } from '@/lib/frames';
 import { inBackground, orSay } from '@/lib/saves';
@@ -54,14 +54,19 @@ export default function SavedDataDialog({ data, mayManage, open, onOpenChange }:
         setAsked(scope);
         setIsAsking(true);
     };
-    const remove = (scope: Scope) => {
+    const remove = async (scope: Scope) => {
         setIsAsking(false);
+        setError(undefined);
+        const saves = await holdSaves(data.page);
         router.delete(`/pages/${data.page}/${PARTS[scope].path}`, {
             ...inBackground,
             ...orSay(setError),
-            onStart: () => setError(undefined),
             // It may still have on screen what's gone, and would save that again...
-            onSuccess: restartArtifact,
+            onSuccess: () => {
+                saves.forget(scope);
+                restartArtifact();
+            },
+            onFinish: () => saves.release(),
         });
     };
 
@@ -91,7 +96,7 @@ export default function SavedDataDialog({ data, mayManage, open, onOpenChange }:
                             >
                                 Cancel
                             </Button>
-                            <Button variant="destructive" onClick={() => remove(asked)}>
+                            <Button variant="destructive" onClick={() => void remove(asked)}>
                                 Delete it
                             </Button>
                         </DialogFooter>

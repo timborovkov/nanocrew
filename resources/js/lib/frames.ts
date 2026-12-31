@@ -81,7 +81,7 @@ function readSave(save: unknown): Save | undefined {
         return undefined;
     }
 
-    const { id, scope, key, value, version } = save as Record<string, unknown>;
+    const { id, scope, key, value, version, isKept } = save as Record<string, unknown>;
     const isCount = (number: unknown) => Number.isSafeInteger(number) && Number(number) >= 0;
 
     if (
@@ -89,13 +89,22 @@ function readSave(save: unknown): Save | undefined {
         (scope !== 'shared' && scope !== 'mine') ||
         typeof key !== 'string' ||
         key.length > 200 ||
+        // No JSON on the server can hold half an emoji, so everything sent with it would fail...
+        !key.isWellFormed() ||
         (value !== null && (typeof value !== 'string' || value.length > 64 * 1024)) ||
         (version !== undefined && !isCount(version))
     ) {
         return undefined;
     }
 
-    return { id: Number(id), scope, key, value, version: version as number | undefined };
+    return {
+        id: Number(id),
+        scope,
+        key,
+        value,
+        version: version as number | undefined,
+        ...(isKept === true && { isKept }),
+    };
 }
 
 /** Start it again, such as after what it remembers was deleted. It asks for its source once more. */

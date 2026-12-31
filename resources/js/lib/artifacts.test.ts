@@ -1,6 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 
-import { asImage, besideChat, fileName, fullScreen, kindsIn, withPictures } from '@/lib/artifacts';
+import {
+    alone,
+    asImage,
+    besideChat,
+    fileName,
+    fullScreen,
+    kindsIn,
+    withPictures,
+} from '@/lib/artifacts';
 
 test('a source gets its pictures, and nothing else changes', () => {
     const key = 'a1'.repeat(16);
@@ -50,4 +58,24 @@ test('only the kinds there are can be chosen', () => {
     const kinds = kindsIn([{ kind: 'code' }, { kind: 'page' }, { kind: 'code' }]);
 
     expect(kinds.map(({ label }) => label)).toEqual(['Page', 'Code']);
+});
+
+describe('HTML in a file of its own', () => {
+    test('runs without a place to save, and still looks as it did', async () => {
+        const source =
+            '<!-- a --><!DOCTYPE html>\n<html lang="en"><script>nanocrew.canSave</script>';
+        const file = alone(source);
+        expect(file).toStartWith('<!-- a --><!DOCTYPE html>\n<meta charset="utf-8"><script>');
+        expect(file).toEndWith('<html lang="en"><script>nanocrew.canSave</script>');
+        expect(alone('<script>localStorage.a = 1</script>')).not.toContain('nanocrew');
+
+        const [, script = ''] = /<script>([^]*?)<\/script>/.exec(file) ?? [];
+        const window: { nanocrew?: { canSave: boolean; shared: Record<string, () => unknown> } } =
+            {};
+        // eslint-disable-next-line no-implied-eval
+        (new Function('window', script) as (given: object) => void)(window);
+        const { canSave, shared } = window.nanocrew ?? {};
+        expect([canSave, shared?.get?.(), shared?.all?.()]).toEqual([false, undefined, {}]);
+        await expect(shared?.set?.()).rejects.toMatchObject({ name: 'ReadOnly' });
+    });
 });

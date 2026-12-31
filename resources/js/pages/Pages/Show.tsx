@@ -41,7 +41,7 @@ export default function Show(props: Props) {
     const artifact = { page, shown, versions, mayManage };
     const address = (revision?: number) => fullScreen(page.id, revision);
 
-    const data = useArtifactData(page.id, artifactData);
+    const data = useArtifactData(page, artifactData);
     useListProps(RECORD_PROPS, listsOf(views), page.id);
 
     return (
