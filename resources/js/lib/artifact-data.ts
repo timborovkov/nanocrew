@@ -25,13 +25,15 @@ export interface ArtifactData {
 /** What a frame gets to work with. */
 export interface Memory {
     page: number;
+    /** Which version runs. */
+    revision: number;
     data?: ArtifactData;
     /** Not in an older version, which may not know what a newer one saved. */
     canSave: boolean;
 }
 
-/** What an open page loads again when an artifact saved something. */
-export const DATA_PROPS = ['artifactData'];
+/** What an open page loads again when an artifact saved something, or something went wrong in it. */
+export const DATA_PROPS = ['artifactData', 'artifactProblems'];
 
 /** One thing that an artifact wants to save. */
 export interface Save {

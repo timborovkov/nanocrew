@@ -524,6 +524,103 @@ const FRAME: &str = r#"<!doctype html>
                     }
                 };
 
+                // Nobody else sees what goes wrong in here, so the page around it hears of that. Each once, and only
+                // the first ones, which say the most. The app takes no more either, in actions::artifact_problems...
+                const MOST_PROBLEMS = 20;
+                const problems = new Set();
+                const PARTS = {
+                    script: 'Script',
+                    link: 'Style',
+                    img: 'Picture',
+                    image: 'Picture',
+                    input: 'Picture',
+                };
+                const report = (kind, says) => {
+                    const problem = { kind, says: says.trim().slice(0, 300).toWellFormed() };
+                    const name = JSON.stringify(problem);
+
+                    if (problem.says && !problems.has(name) && problems.size < MOST_PROBLEMS) {
+                        problems.add(name);
+                        app.postMessage({ problem }, '*');
+                    }
+                };
+                // Of an object only that it's one, because it may hold anything, and reading it may run anything...
+                const words = (value) => {
+                    if (value instanceof Error || value instanceof DOMException) {
+                        return `${value.name}: ${value.message}`;
+                    }
+
+                    return typeof value === 'object' && value !== null ? '(an object)' : String(value);
+                };
+                // As it's written there, or the nano wouldn't find it, and never with where the app is...
+                const addressOf = (part) =>
+                    ['src', 'href', 'xlink:href'].map((name) => part.getAttribute(name)).find(Boolean);
+                const missing = (part, address) =>
+                    report(
+                        'missing',
+                        `${part}: ${/^(data|blob):/i.test(address) ? 'one from the code itself' : address}`,
+                    );
+                // Whatever goes wrong in here mustn't change what the artifact does...
+                const quietly =
+                    (tell) =>
+                    (...given) => {
+                        try {
+                            tell(...given);
+                        } catch {
+                            // Then nobody hears of this one...
+                        }
+                    };
+
+                const failed = quietly((event) => {
+                    const { target } = event;
+
+                    if (target !== window) {
+                        const part = PARTS[target.localName];
+
+                        if (part) {
+                            missing(part, addressOf(target) ?? 'one without an address');
+                        }
+                    } else if (!`${event.message}`.startsWith('ResizeObserver loop')) {
+                        // That one only says that something is drawn a moment later. A line is no help, because
+                        // browsers count from the start of the script, and don't say which one it is. And how the
+                        // artifact got in here is ours...
+                        const says = event.message || words(event.error);
+                        report('script', says.replace("Failed to execute 'write' on 'Document': ", ''));
+                    }
+                });
+                const broken = quietly((event) => report('promise', words(event.reason)));
+                const fontless = quietly((event) =>
+                    event.fontfaces.forEach(({ family }) => missing('Font', family)),
+                );
+                // What a style or a script asks for has no element of its own that says so...
+                const blocked = quietly(({ effectiveDirective, blockedURI }) => {
+                    const part = { 'img-src': 'Picture', 'style-src-elem': 'Style', 'script-src-elem': 'Script' }[
+                        effectiveDirective
+                    ];
+                    const isOurs = blockedURI.startsWith(`${location.origin}/`);
+                    const hasElement = [...document.querySelectorAll('img, image, input, link, script')].some(
+                        (one) => {
+                            const address = addressOf(one);
+
+                            return (
+                                address &&
+                                URL.canParse(address, document.baseURI) &&
+                                new URL(address, document.baseURI).href.split('#')[0] === blockedURI
+                            );
+                        },
+                    );
+
+                    if (part && blockedURI.includes(':') && !hasElement) {
+                        missing(part, isOurs ? new URL(blockedURI).pathname : blockedURI);
+                    }
+                });
+                const say = console.error;
+                const tell = quietly((...given) => report('console', given.map(words).join(' ')));
+                console.error = (...given) => {
+                    tell(...given);
+                    say.apply(console, given);
+                };
+
                 addEventListener('message', (event) => {
                     if (!isFromApp(event) || typeof event.data?.source !== 'string') {
                         return;
@@ -539,6 +636,11 @@ const FRAME: &str = r#"<!doctype html>
                     addEventListener('message', print);
                     addEventListener('message', hold);
                     addEventListener('message', hear);
+                    // What fails to load says so only on its way down...
+                    addEventListener('error', failed, true);
+                    addEventListener('unhandledrejection', broken);
+                    addEventListener('securitypolicyviolation', blocked);
+                    document.fonts.addEventListener('loadingerror', fontless);
                     document.write(event.data.source);
                     document.close();
                 });

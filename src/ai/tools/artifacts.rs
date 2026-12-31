@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::files::read_text;
 use super::pages::{find_own, saved};
 use crate::actions::sources::{self, Replacement, Rewrite, Source};
-use crate::actions::{libraries, pages};
+use crate::actions::{artifact_problems, libraries, pages};
 use crate::ai::NanoAgent;
 use crate::models::{Page, PageKind};
 use crate::services::sandbox::Sandbox;
@@ -64,7 +64,8 @@ pub struct SourceEdit {
 /// drawing. They see a card in the chat, and open it beside that. Write it straight into `source`, unless
 /// it's in a file on your computer already. Then give its path in `file`, and don't write it out again. Don't build, serve or test it on your computer first unless they ask you to, because that only makes them wait
 /// and you can still change it here. For figures, tables or lists use make_page, and
-/// for a short answer just write it in the chat. Prefer changing one you already have to making another
+/// for a short answer just write it in the chat. HTML that has mistakes in it is saved too, and `problems` says which.
+/// Fix those with change_artifact. Prefer changing one you already have to making another
 /// one about the same thing. Only people who use you see it, and only they can share it.
 #[ai::tool(sequential)]
 #[expect(clippy::too_many_arguments, reason = "the model fills in each one")]
@@ -110,7 +111,7 @@ pub async fn make_artifact(
     .await;
     let page = saved_from(agent, is_file, made).await?;
 
-    Ok(with_note(saved(&page), note))
+    with_problems(&page, with_note(saved(&page), note)).await
 }
 
 /// Change HTML, a document, code or a drawing of yours. Look at it first with look_at_page, unless you give a whole new one. The last
@@ -175,7 +176,7 @@ pub async fn change_artifact(
     .await;
     let page = saved_from(agent, is_file, changed).await?;
 
-    Ok(with_note(saved(&page), note))
+    with_problems(&page, with_note(saved(&page), note)).await
 }
 
 async fn from_file(agent: &NanoAgent, sandbox: &Sandbox, path: &str) -> laravel::Result<Source> {
@@ -236,6 +237,18 @@ fn with_note(mut saved: Value, note: Option<&str>) -> Value {
     }
 
     saved
+}
+
+/// The mistakes in what's saved now. They have no words of the source, so also one from a file shows nothing of it.
+async fn with_problems(page: &Page, mut saved: Value) -> laravel::Result<Value> {
+    if page.kind == PageKind::Html
+        && let Some(source) = pages::latest(page).await?.source
+        && let Some(problems) = artifact_problems::listed(&source, &[])
+    {
+        saved[artifact_problems::LIST] = problems;
+    }
+
+    Ok(saved)
 }
 
 impl From<ArtifactKind> for PageKind {

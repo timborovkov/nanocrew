@@ -305,6 +305,12 @@ pub async fn show(
                     None => None,
                 })
             }),
+            artifactProblems => lazy(shown, async move |shown| {
+                Ok(match beside(&shown.user, &shown.nano, &open).await? {
+                    Some((page, _)) => actions::artifact_problems::load(&page, &shown.user).await?,
+                    None => None,
+                })
+            }),
             options => lazy(shown, async move |shown| {
                 Ok(match beside(&shown.user, &shown.nano, &open).await? {
                     Some((page, _)) => page_lists::options(&page).await?,

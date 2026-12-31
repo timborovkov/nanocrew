@@ -21,6 +21,7 @@ export default function ArtifactLink({ id, ...rest }: Props) {
                 'artifact',
                 'views',
                 'artifactData',
+                'artifactProblems',
                 'subagent',
                 'openedCoding',
                 'openedFile',

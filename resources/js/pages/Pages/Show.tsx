@@ -5,6 +5,7 @@ import { useState } from 'react';
 import ArtifactBar from '@/components/artifacts/ArtifactBar';
 import ArtifactView from '@/components/artifacts/ArtifactView';
 import OldVersion from '@/components/artifacts/OldVersion';
+import WentWrong from '@/components/artifacts/WentWrong';
 import BackCloses from '@/components/BackCloses';
 import Face from '@/components/Face';
 import PageChat from '@/components/pages/PageChat';
@@ -14,8 +15,11 @@ import { buttonVariants } from '@/components/ui/button-variants';
 import { fullScreen, listsOf } from '@/lib/artifacts';
 import type { Opened } from '@/lib/artifacts';
 import type { ArtifactData } from '@/lib/artifact-data';
+import { askToFix, dismiss, problemsOf } from '@/lib/artifact-problems';
+import type { ArtifactProblems } from '@/lib/artifact-problems';
 import { useArtifactData, useListProps } from '@/lib/feed';
 import { printArtifact } from '@/lib/frames';
+import { suggest } from '@/lib/message';
 import { RECORD_PROPS } from '@/lib/records';
 import type { ListView } from '@/lib/records';
 import { reveal } from '@/lib/reveal';
@@ -27,13 +31,15 @@ interface Props extends Opened {
     views: ListView[];
     /** What it remembers, if it's HTML. */
     artifactData: ArtifactData | null;
+    /** What went wrong in it for whoever is looking, if it's HTML. */
+    artifactProblems: ArtifactProblems | null;
     nano: Nano;
     chat: Chat;
     services: Service[];
 }
 
 export default function Show(props: Props) {
-    const { page, shown, versions, mayManage, views, artifactData } = props;
+    const { page, shown, versions, mayManage, views, artifactData, artifactProblems } = props;
     const { nano, chat, services } = props;
     const [chatOpen, setChatOpen] = useState(false);
     const [asCode, setAsCode] = useState(false);
@@ -43,6 +49,11 @@ export default function Show(props: Props) {
 
     const data = useArtifactData(page, artifactData);
     useListProps(RECORD_PROPS, listsOf(views), page.id);
+
+    function ask() {
+        setChatOpen(true);
+        suggest(`/nanos/${nano.id}`, askToFix(page.id));
+    }
 
     return (
         <>
@@ -104,9 +115,21 @@ export default function Show(props: Props) {
                         asCode={asCode}
                         pictures={`/pages/${page.id}/pictures/`}
                         lists={{ page: page.id, revision: shown.number, views }}
-                        memory={{ page: page.id, data, canSave: shown.number === page.revision }}
+                        memory={{
+                            page: page.id,
+                            revision: shown.number,
+                            data,
+                            canSave: shown.number === page.revision,
+                        }}
                     />
                 </div>
+                <WentWrong
+                    key={page.revision}
+                    problems={problemsOf(page, shown.number, artifactProblems)}
+                    nanoName={nano.name}
+                    onAsk={nano.archived_at ? undefined : ask}
+                    onDismiss={() => dismiss(page.id)}
+                />
             </div>
             <aside
                 aria-label="Chat"

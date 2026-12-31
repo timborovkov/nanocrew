@@ -245,6 +245,16 @@ export function fill(chat: string, isOpen: () => boolean): void {
     }
 }
 
+/** Put words of ours in the message, after what's there. Only someone who presses Send sends them. */
+export function suggest(chat: string, words: string): void {
+    changeDraft(chat, ({ text }) => ({
+        text: text.includes(words) ? text : [text.trimEnd(), words].filter(Boolean).join('\n'),
+        problem: undefined,
+    }));
+    // Once the box is there, also when something covered it until now...
+    setTimeout(() => document.getElementById(MESSAGE_BOX)?.focus());
+}
+
 /** Let go of picked files, unless they're only away to choose a chat for something they shared. */
 export function leave(chat: string): void {
     if (!isSharing()) {

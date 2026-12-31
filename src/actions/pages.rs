@@ -8,9 +8,9 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use super::page_lists;
 use super::pictures::{self, MAX_BYTES, Redrawn};
 use super::sources::{self, Rewrite, Source};
+use super::{artifact_problems, page_lists};
 use crate::models::{
     Block, Checked, Nano, NewBlock, Page, PageKind, PagePicture, PageRevision, PictureSource, Screenshot,
 };
@@ -532,6 +532,7 @@ async fn save(page: &mut Page, body: Body, outside: bool, restored_from: Option<
         saved_at: laravel::now().timestamp(),
     })
     .await?;
+    artifact_problems::start_over(page).await?;
 
     prune(page).await
 }

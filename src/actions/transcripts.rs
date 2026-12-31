@@ -13,7 +13,7 @@ use crate::actions::people::Writer;
 use crate::actions::questions::Shown;
 use crate::actions::replies::{self, Quote};
 use crate::actions::uploads::Sent;
-use crate::actions::{groups, runs};
+use crate::actions::{artifact_problems, groups, runs};
 use crate::ai::skills::sent_with;
 use crate::models::{ChatId, Nano, Person, Run, Trigger};
 use crate::services::approvals::{Declared, is_connected};
@@ -468,9 +468,17 @@ pub fn is_public(tool: &str, answered: bool, denied: bool) -> bool {
     !is_connected(tool) && !PERSONAL_TOOLS.contains(&tool) && answered && !denied
 }
 
-/// Take out what's only for whoever pays, before others or their models see what came of a call: what a picture
-/// cost, and why there is none, which can be their spending limit.
-pub fn keep_costs_private(tool: &str, failed: bool, output: &mut ToolOutput) {
+/// Take out what's only for a run's person, before others or their models see what came of a call: what a picture
+/// cost, why there is none, which can be their spending limit, and what went wrong in an artifact they had open.
+pub fn keep_private(tool: &str, failed: bool, output: &mut ToolOutput) {
+    if tool == "look_at_page" {
+        if let ToolOutput::Json(told) = output {
+            artifact_problems::leave_out_reported(told);
+        }
+
+        return;
+    }
+
     if tool != "make_picture" {
         return;
     }
@@ -543,7 +551,7 @@ impl ToolUse {
     fn for_others(mut self, person: Option<&str>) -> Self {
         if is_public(&self.tool, self.output.is_some(), self.denied) {
             if let Some(output) = &mut self.output {
-                keep_costs_private(&self.tool, self.failed, output);
+                keep_private(&self.tool, self.failed, output);
             }
 
             keep_providers_private(&self.tool, &mut self.arguments, self.output.as_mut());
@@ -1450,7 +1458,7 @@ mod tests {
 
         for (tool, told) in [("make_picture", "That didn't work."), ("read_file", limit)] {
             let mut output = ToolOutput::text(limit);
-            keep_costs_private(tool, true, &mut output);
+            keep_private(tool, true, &mut output);
             assert_eq!(output, ToolOutput::text(told));
         }
     }

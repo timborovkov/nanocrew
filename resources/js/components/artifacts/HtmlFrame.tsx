@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { createSaves } from '@/lib/artifact-data';
 import type { Memory } from '@/lib/artifact-data';
+import { createFound, createReports } from '@/lib/artifact-problems';
 import { FRAME, mayHaveFrozen, readFrame, SANDBOX, whileRunning } from '@/lib/frames';
 import { reveal } from '@/lib/reveal';
 
@@ -44,7 +45,9 @@ function Running({ id, source, title, memory }: Props) {
     const [problem, setProblem] = useState<string>();
     const saves = useRef<ReturnType<typeof createSaves>>(null);
     const isWaiting = useRef(false);
-    const { page = 0, data, canSave = false } = memory ?? {};
+    const found = useRef<ReturnType<typeof createFound>>(null);
+    const reports = useRef<ReturnType<typeof createReports>>(null);
+    const { page = 0, revision = 0, data, canSave = false } = memory ?? {};
 
     const start = useEffectEvent(() => {
         const inside = frame.current?.contentWindow;
@@ -63,6 +66,7 @@ function Running({ id, source, title, memory }: Props) {
             setProblem,
         );
         saves.current = started;
+        found.current = createFound();
         // Its origin is nobody's, so there's none to name...
         inside.postMessage({ source, data, canSave }, '*');
     });
@@ -86,6 +90,10 @@ function Running({ id, source, title, memory }: Props) {
                 saves.current?.add(said.save);
             } else if (said?.kind === 'save') {
                 inside.postMessage({ refused: said.save.id, reason: 'ReadOnly' }, '*');
+            } else if (said?.kind === 'problem') {
+                if (found.current?.add(said.problem)) {
+                    reports.current?.add(said.problem);
+                }
             } else if (said) {
                 // Another one mustn't take its place just as someone presses the button...
                 setLink((shown) => shown ?? said.address);
@@ -116,6 +124,23 @@ function Running({ id, source, title, memory }: Props) {
     }, [data, canSave]);
 
     useEffect(() => () => saves.current?.leave(), []);
+
+    // Only of the newest version, which is the one its nano can fix. Someone with only a link has none, so nothing
+    // is ever reported for them. One that was brought back goes on running, so what went wrong before counts too...
+    useEffect(() => {
+        if (!canSave) {
+            return undefined;
+        }
+
+        const started = createReports(page, revision);
+        reports.current = started;
+        found.current?.all().forEach(started.add);
+
+        return () => {
+            reports.current = null;
+            started.leave();
+        };
+    }, [page, revision, canSave]);
 
     return (
         <div className="flex h-full min-h-0 flex-1 flex-col">

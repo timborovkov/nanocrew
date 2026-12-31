@@ -206,7 +206,7 @@ fn hide_what_is_private(past: &mut [(bool, Message)]) {
 
                 for result in &mut answers {
                     let result = &mut **result;
-                    transcripts::keep_costs_private(&call.name, result.failed, &mut result.output);
+                    transcripts::keep_private(&call.name, result.failed, &mut result.output);
                     transcripts::keep_providers_private(&call.name, &mut result.arguments, Some(&mut result.output));
                 }
 
@@ -744,6 +744,8 @@ async fn inline(image: &Attachment) -> laravel::Result<Attachment> {
 
 #[cfg(test)]
 mod tests {
+    use laravel::ai::ToolResult;
+
     use super::*;
 
     #[test]
@@ -774,5 +776,39 @@ mod tests {
 
         assert_eq!(sent, [json!({}), json!({ "title": "Tea" })]);
         assert_eq!(kept.len(), 2);
+    }
+
+    #[test]
+    fn what_went_wrong_for_someone_stays_out_of_what_others_models_get() {
+        let call = ToolCall {
+            id: "a".to_owned(),
+            name: "look_at_page".to_owned(),
+            arguments: json!({ "id": 1 }),
+            result_id: None,
+        };
+        let mut reply = Message::assistant("Fixed.");
+        reply.content.push(ContentPart::ToolCall(call.clone()));
+        let looked = json!({ "id": 1, "problems": [
+            { "found_by": "check", "says": "never closed" },
+            { "found_by": "browser", "says": "No user ada" },
+        ] });
+        let result = Message::tool_results(vec![ToolResult {
+            id: call.id.clone(),
+            name: call.name.clone(),
+            arguments: call.arguments.clone(),
+            output: ToolOutput::Json(looked),
+            result_id: None,
+            failed: false,
+            denied: false,
+        }]);
+        let past = |is_theirs| vec![(is_theirs, reply.clone()), (is_theirs, result.clone())];
+
+        for (is_theirs, tells) in [(true, true), (false, false)] {
+            let mut past = past(is_theirs);
+            hide_what_is_private(&mut past);
+            let sent = serde_json::to_string(&past).expect("JSON");
+            assert_eq!(sent.contains("No user ada"), tells, "{sent}");
+            assert!(sent.contains("never closed"), "{sent}");
+        }
     }
 }
