@@ -66,8 +66,8 @@ export interface Workplace {
     all_nanos: boolean;
     nano_ids: number[];
     asks: boolean;
-    /** Whether the agent fixes its pull requests when GitHub Actions fails there. */
-    fixes_checks: boolean;
+    /** Whether nanos have the agent fix what's in the way of its pull requests, and say when one is ready. */
+    follows_pulls: boolean;
 }
 
 interface Start extends Pick<Workplace, 'agent' | 'repository' | 'branch'> {
@@ -95,7 +95,7 @@ export function newWorkplace(asked: Record<string, unknown>): Record<string, str
         ...(said(asked.note) && { 'What nanos should know': said(asked.note) }),
         'Who may use it': whoCodes({ ...asked, all_nanos: true }) ?? '',
         'Asks you': whenAsked(asked.asks_before_each_task !== false),
-        'Fixes failed checks': whetherFixed(asked.fixes_failed_checks === true),
+        'Follows pull requests': whetherFollowed(asked.follows_pull_requests === true),
     };
 }
 
@@ -103,7 +103,7 @@ export function newWorkplace(asked: Record<string, unknown>): Record<string, str
 export function workplaceChanges(asked: Record<string, unknown>): Record<string, string> {
     const { new_name: name, coding_agent: agent, repository, branch, note } = asked;
     const asks = asked.asks_before_each_task;
-    const fixes = asked.fixes_failed_checks;
+    const follows = asked.follows_pull_requests;
     const who = whoCodes(asked);
 
     return {
@@ -114,7 +114,7 @@ export function workplaceChanges(asked: Record<string, unknown>): Record<string,
         ...(typeof note === 'string' && { 'What nanos should know': note.trim() || 'Nothing' }),
         ...(who && { 'Who may use it': who }),
         ...(typeof asks === 'boolean' && { 'Asks you': whenAsked(asks) }),
-        ...(typeof fixes === 'boolean' && { 'Fixes failed checks': whetherFixed(fixes) }),
+        ...(typeof follows === 'boolean' && { 'Follows pull requests': whetherFollowed(follows) }),
     };
 }
 
@@ -132,8 +132,8 @@ function whenAsked(asks: boolean): string {
     return asks ? 'Before each task' : 'Never before a task';
 }
 
-function whetherFixed(fixes: boolean): string {
-    return fixes ? 'Up to three times in a row' : 'Only when you ask';
+function whetherFollowed(follows: boolean): string {
+    return follows ? 'Fixes them up to three times in a row' : 'Only when you ask';
 }
 
 /** `read_who` in `src/ai/tools/coding.rs` reads the same two inputs. */

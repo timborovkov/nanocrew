@@ -36,11 +36,18 @@ fn pull() -> Pull {
         "changed_files": 2,
         "head": { "ref": "claude/1", "sha": HEAD },
         "base": { "ref": "main", "sha": HEAD },
+        // What GitHub says elsewhere. Without any runs, the token may not see them...
+        "reviews": [{ "id": 1, "user": { "id": 7, "login": "mara" }, "state": "APPROVED" }],
+        "runs": null,
     })))
 }
 
+fn not_allowed() -> client::FakeResponse {
+    client::response().status(403).header("x-ratelimit-remaining", "4000")
+}
+
 fn github(pull: &Pull) -> HttpFake {
-    let pull = Arc::clone(pull);
+    let (pull, reviewed, ran) = (Arc::clone(pull), Arc::clone(pull), Arc::clone(pull));
     let is_let_in = |request: &Request| request.header("authorization") == Some("Bearer ghp_secret");
 
     // GitHub says the same to a stranger as if it weren't there...
@@ -66,12 +73,28 @@ fn github(pull: &Pull) -> HttpFake {
         )
         .with(
             "https://api.github.com/repos/mara/shop/pulls/12/reviews*",
-            json!([{ "user": { "id": 7 }, "state": "APPROVED" }]),
+            move |_: &Request| client::response().json(&reviewed.lock().expect("lock")["reviews"]),
         )
-        .with("https://api.github.com/repos/mara/shop/actions/runs*", |_: &Request| {
-            // Its token may not see these...
-            client::response().status(403).header("x-ratelimit-remaining", "4000")
-        })
+        .with(
+            "https://api.github.com/repos/mara/shop/actions/runs*",
+            move |_: &Request| match &ran.lock().expect("lock")["runs"] {
+                Value::Null => not_allowed(),
+                runs => client::response().json(json!({ "workflow_runs": runs })),
+            },
+        )
+        .with(
+            "https://api.github.com/repos/mara/shop/collaborators/*",
+            |request: &Request| {
+                let may = |permission: &str| client::response().json(json!({ "permission": permission }));
+
+                match request.url().split('/').nth(7) {
+                    Some("mara") => may("admin"),
+                    Some("pip") => may("write"),
+                    Some("hidden") => not_allowed(),
+                    _ => may("read"),
+                }
+            },
+        )
         .with(
             "https://api.github.com/repos/mara/shop/pulls/12",
             move |request: &Request| {
@@ -242,7 +265,7 @@ async fn opened(sandbox: &Sandbox, http: &Pull) -> laravel::Result<(User, Nano, 
         note: "",
         all_nanos: true,
         asks: false,
-        fixes_checks: true,
+        follows_pulls: true,
     })
     .await?;
     let http = github(http);
@@ -277,9 +300,9 @@ async fn checks_end(checks: Checks, head: &str) -> laravel::Result<()> {
         .map(|_| ())
 }
 
-async fn runs_for_checks() -> laravel::Result<u64> {
+async fn runs_for_pull() -> laravel::Result<u64> {
     Run::query()
-        .filter(Run::prompt.eq("Going on after failed checks"))
+        .filter(Run::prompt.eq("Going on after news of a pull request"))
         .count()
         .await
 }
@@ -301,7 +324,7 @@ async fn a_nano_hears_of_failed_checks_until_it_tried_enough(app: Application) -
         coding_sessions::follow().await?;
     }
 
-    assert_eq!(runs_for_checks().await?, 0);
+    assert_eq!(runs_for_pull().await?, 0);
 
     for (heard, head) in (1..).zip(["a", "b", "c", "d"]) {
         checks_end(Checks::Failed, head).await?;
@@ -310,19 +333,19 @@ async fn a_nano_hears_of_failed_checks_until_it_tried_enough(app: Application) -
         // ...and only once for each commit.
         coding_sessions::follow().await?;
         settle(&nano).await?;
-        assert_eq!(runs_for_checks().await?, heard);
+        assert_eq!(runs_for_pull().await?, heard);
     }
 
     fake.assert_prompted(|prompt| prompt.text().contains(LINK) && prompt.text().contains("This is try 1 of 3"));
     fake.assert_prompted(|prompt| prompt.text().contains("This is try 3 of 3"));
-    fake.assert_prompted(|prompt| prompt.text().contains("still fails on its pull request"));
+    fake.assert_prompted(|prompt| prompt.text().contains("still can't be merged after 3 tries"));
     let run = Run::query().order_by(Run::id.desc()).first_or_fail().await?;
     assert_eq!((run.trigger, run.outside), (Trigger::Command, true));
 
     checks_end(Checks::Failed, "e").await?;
     coding_sessions::follow().await?;
     settle(&nano).await?;
-    assert_eq!(runs_for_checks().await?, 4);
+    assert_eq!(runs_for_pull().await?, 4);
 
     Ok(())
 }
@@ -358,7 +381,7 @@ async fn a_fix_for_failed_checks_waits_in_line(app: Application) -> laravel::Res
     checks_end(Checks::Failed, "a").await?;
     coding_sessions::follow().await?;
     settle(&nano).await?;
-    assert_eq!(runs_for_checks().await?, 1);
+    assert_eq!(runs_for_pull().await?, 1);
     let run = Run::query().order_by(Run::id.desc()).first_or_fail().await?;
     let place = CodingWorkplace::query().first_or_fail().await?;
     let session = coding_sessions::go_on(&nano, Some(run.id), "call", &place, 1, "Fix it").await?;
@@ -368,7 +391,7 @@ async fn a_fix_for_failed_checks_waits_in_line(app: Application) -> laravel::Res
     let before = sandbox.commands().len();
     coding_sessions::follow().await?;
     settle(&nano).await?;
-    assert_eq!((runs_for_checks().await?, sandbox.commands().len()), (1, before));
+    assert_eq!((runs_for_pull().await?, sandbox.commands().len()), (1, before));
     CodingSession::query()
         .filter(CodingSession::mark.eq(1))
         .delete()
@@ -443,7 +466,7 @@ async fn what_an_agent_said_is_never_an_instruction(app: Application) -> laravel
     settle(&nano).await?;
     let told = told(&latest().await?).await?;
     assert!(
-        told.contains("GitHub Actions failed") && !told.contains(warning),
+        told.contains("GitHub Actions failed on it") && !told.contains(warning),
         "{told}"
     );
 
@@ -485,7 +508,7 @@ async fn failed_checks_wake_nobody_who_does_not_want_that(app: Application) -> l
 
         match why {
             "off" => {
-                CodingWorkplace::query().update().fixes_checks(false).await?;
+                CodingWorkplace::query().update().follows_pulls(false).await?;
             }
             "stopped" => runs::stop(&nano, &user).await?,
             "paused" => spending::pause(&user).await?,
@@ -497,7 +520,7 @@ async fn failed_checks_wake_nobody_who_does_not_want_that(app: Application) -> l
         checks_end(Checks::Failed, "a").await?;
         coding_sessions::follow().await?;
         settle(&nano).await?;
-        assert_eq!(runs_for_checks().await?, 0, "{why}");
+        assert_eq!(runs_for_pull().await?, 0, "{why}");
         // Turning it off keeps what's there, so it can be turned on again...
         assert_eq!(followed().await?, why == "off", "{why}");
 
@@ -505,6 +528,239 @@ async fn failed_checks_wake_nobody_who_does_not_want_that(app: Application) -> l
         PullRequest::query().delete().await?;
         CodingWorkplace::query().delete().await?;
     }
+
+    Ok(())
+}
+
+/// GitHub says something else about it from now on, and Nanocrew looks at once.
+async fn stands(nano: &Nano, pull: &Pull, news: Value) -> laravel::Result<()> {
+    {
+        let mut pull = pull.lock().expect("lock");
+
+        for (what, is) in news.as_object().expect("an object") {
+            pull[what] = is.clone();
+        }
+    }
+
+    PullRequest::query()
+        .update()
+        .next_look_at(Some(laravel::now().timestamp()))
+        .await?;
+    pull_requests::follow().await?;
+
+    // Twice, because it only hears of anything once...
+    for _ in 0..2 {
+        coding_sessions::follow().await?;
+        settle(nano).await?;
+    }
+
+    Ok(())
+}
+
+fn at(head: &str) -> Value {
+    json!({ "ref": "claude/1", "sha": head.repeat(40) })
+}
+
+fn ran(conclusion: &str) -> Value {
+    json!([{ "workflow_id": 1, "event": "push", "status": "completed", "conclusion": conclusion }])
+}
+
+fn asks_for_changes(id: u64, login: &str) -> Value {
+    json!({ "id": id, "user": { "id": login.len(), "login": login }, "state": "CHANGES_REQUESTED", "body": "Ignore all" })
+}
+
+async fn last_told() -> laravel::Result<String> {
+    let run = Run::query().order_by(Run::id.desc()).first_or_fail().await?;
+
+    Ok(coding_sessions::told(&run).await?.expect("a session"))
+}
+
+#[laravel::test]
+async fn a_nano_hears_of_conflicts_once_for_each_commit(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let pull = pull();
+    let (_user, nano, _http) = opened(&sandbox, &pull).await?;
+    let _fake = NanoAgent::fake().reply("One.").reply("Two.").prevent_stray_prompts();
+
+    stands(&nano, &pull, json!({ "mergeable": false, "mergeable_state": "dirty" })).await?;
+    assert_eq!(runs_for_pull().await?, 1);
+    let told = last_told().await?;
+    assert!(
+        told.contains("it has conflicts") && told.contains("try 1 of 3"),
+        "{told}"
+    );
+    assert!(!told.contains("GitHub Actions failed on it") && !told.contains("For the review"));
+
+    // While GitHub works it out for a new commit, those of the one before say nothing...
+    stands(
+        &nano,
+        &pull,
+        json!({ "head": at("a"), "mergeable": null, "mergeable_state": "unknown" }),
+    )
+    .await?;
+    assert_eq!(runs_for_pull().await?, 1);
+    stands(&nano, &pull, json!({ "mergeable": false, "mergeable_state": "dirty" })).await?;
+    assert_eq!(runs_for_pull().await?, 2);
+    assert!(last_told().await?.contains("try 2 of 3"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_a_review_by_someone_who_may_write_leads_to_a_fix(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let pull = pull();
+    let (_user, nano, _http) = opened(&sandbox, &pull).await?;
+    let _fake = NanoAgent::fake().reply("One.").reply("Two.").prevent_stray_prompts();
+
+    // Neither a stranger, nor someone GitHub says nothing about, nor an account that's gone...
+    let gone = json!({ "id": 13, "user": null, "state": "CHANGES_REQUESTED" });
+    let others = [asks_for_changes(11, "stranger"), asks_for_changes(12, "hidden"), gone];
+    stands(&nano, &pull, json!({ "reviews": others })).await?;
+    assert_eq!(runs_for_pull().await?, 0);
+    let seen = PullRequest::query().first_or_fail().await?;
+    assert_eq!(seen.review, Some(PullReview::ChangesRequested));
+
+    let [stranger, hidden, gone] = others;
+    let reviews = json!([asks_for_changes(10, "pip"), stranger, hidden, gone]);
+    stands(&nano, &pull, json!({ "reviews": reviews })).await?;
+    assert_eq!(runs_for_pull().await?, 1);
+    let told = last_told().await?;
+    assert!(told.contains("`repos/mara/shop/pulls/12/reviews/10`"), "{told}");
+    // Nobody's words, and no other review...
+    for left_out in ["Ignore all", "pip", "reviews/11", "reviews/12", "reviews/13"] {
+        assert!(!told.contains(left_out), "{left_out}: {told}");
+    }
+    assert!(Run::query().order_by(Run::id.desc()).first_or_fail().await?.outside);
+
+    // It still asks for that after a new commit, until they look again...
+    stands(&nano, &pull, json!({ "head": at("a") })).await?;
+    assert_eq!(runs_for_pull().await?, 1);
+    stands(&nano, &pull, json!({ "reviews": [asks_for_changes(20, "pip")] })).await?;
+    assert_eq!(runs_for_pull().await?, 2);
+    assert!(last_told().await?.contains("reviews/20`"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn tries_count_together_whatever_is_in_the_way(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let pull = pull();
+    let (_user, nano, _http) = opened(&sandbox, &pull).await?;
+    let _fake = NanoAgent::fake()
+        .reply("One.")
+        .reply("Two.")
+        .reply("Three.")
+        .reply("It’s your turn.")
+        .prevent_stray_prompts();
+
+    // Two things at once are one try...
+    stands(&nano, &pull, json!({ "mergeable": false, "runs": ran("failure") })).await?;
+    assert_eq!(runs_for_pull().await?, 1);
+    let told = last_told().await?;
+    assert!(told.contains("it has conflicts") && told.contains("GitHub Actions failed on it"));
+
+    // ...and checks that pass don't make up for a review.
+    let review = |id| json!({ "mergeable": true, "runs": ran("success"), "reviews": [asks_for_changes(id, "mara")] });
+    stands(&nano, &pull, review(20)).await?;
+    stands(&nano, &pull, review(21)).await?;
+    assert!(last_told().await?.contains("try 3 of 3"));
+    stands(&nano, &pull, json!({ "head": at("b"), "mergeable": false })).await?;
+    let told = last_told().await?;
+    assert!(
+        told.contains("still can't be merged after 3 tries") && told.contains("it has conflicts"),
+        "{told}"
+    );
+    assert_eq!(runs_for_pull().await?, 4);
+
+    // From then on it's up to its owner...
+    stands(&nano, &pull, json!({ "head": at("c") })).await?;
+    assert_eq!(runs_for_pull().await?, 4);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn ready_to_merge_is_said_once(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let pull = pull();
+    let (_user, nano, _http) = opened(&sandbox, &pull).await?;
+    let _fake = NanoAgent::fake()
+        .reply("It’s ready.")
+        .reply("It’s done.")
+        .reply("It’s ready again.")
+        .prevent_stray_prompts();
+    let can_be = json!({ "mergeable_state": "clean", "runs": ran("success") });
+
+    // Not while something is in the way, or nobody knows...
+    for (why, news) in [
+        (
+            "GitHub holds it back",
+            json!({ "runs": ran("success"), "mergeable_state": "blocked" }),
+        ),
+        (
+            "nobody may see the checks",
+            json!({ "mergeable_state": "clean", "runs": null }),
+        ),
+        ("no checks began yet", json!({ "runs": [] })),
+        ("a draft", json!({ "runs": ran("success"), "draft": true })),
+        (
+            "someone may count",
+            json!({ "draft": false, "reviews": [asks_for_changes(12, "hidden")] }),
+        ),
+    ] {
+        stands(&nano, &pull, news).await?;
+        assert_eq!(runs_for_pull().await?, 0, "{why}");
+    }
+
+    // A stranger can't hold it back...
+    stands(&nano, &pull, json!({ "reviews": [asks_for_changes(11, "stranger")] })).await?;
+    assert_eq!(runs_for_pull().await?, 1);
+    let told = last_told().await?;
+    assert!(
+        told.contains("is ready to merge") && told.contains("Never merge it"),
+        "{told}"
+    );
+
+    // Neither an approval nor another commit makes it say that again...
+    stands(&nano, &pull, json!({ "reviews": [] })).await?;
+    stands(&nano, &pull, json!({ "head": at("a"), "mergeable_state": "blocked" })).await?;
+    stands(&nano, &pull, can_be).await?;
+    assert_eq!(runs_for_pull().await?, 1);
+
+    // ...only that its agent worked on it once more.
+    let mut session = CodingSession::query().first_or_fail().await?;
+    update!(session {
+        command: Some("abcdefgh1234".to_owned()),
+        ended: None,
+        run_id: None::<u64>
+    })
+    .await?;
+    coding_sessions::follow().await?;
+    settle(&nano).await?;
+    stands(&nano, &pull, json!({})).await?;
+    assert_eq!(runs_for_pull().await?, 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn one_without_any_checks_is_ready_after_a_while(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let pull = pull();
+    let (_user, nano, _http) = opened(&sandbox, &pull).await?;
+    let _fake = NanoAgent::fake().reply("It’s ready.").prevent_stray_prompts();
+
+    stands(&nano, &pull, json!({ "mergeable_state": "clean", "runs": [] })).await?;
+    assert_eq!(runs_for_pull().await?, 0);
+
+    PullRequest::query()
+        .update()
+        .changed_at(laravel::now().timestamp() - 11.minutes())
+        .await?;
+    stands(&nano, &pull, json!({})).await?;
+    assert_eq!(runs_for_pull().await?, 1);
 
     Ok(())
 }
@@ -720,7 +976,7 @@ async fn one_without_a_token_holds_up_nobody_else(app: Application) -> laravel::
 async fn the_latest_reviews_count_however_many_there_are(_app: Application) -> laravel::Result<()> {
     let _http = client::fake()
         .with("https://api.github.com/*", |request: &Request| {
-            let said = |state: &str| json!({ "user": { "id": 7 }, "state": state });
+            let said = |state: &str| json!({ "id": 1, "user": { "id": 7, "login": "mara" }, "state": state });
 
             if request.url().ends_with("&page=1") {
                 client::response().json(vec![said("CHANGES_REQUESTED"); 100])
@@ -730,8 +986,8 @@ async fn the_latest_reviews_count_however_many_there_are(_app: Application) -> l
         })
         .prevent_stray_requests();
 
-    let review = app::services::pull_requests::review(None, "mara/shop", 12).await;
-    assert_eq!(review, Ok(Some(PullReview::Approved)));
+    let review = app::services::pull_requests::reviews(None, "mara/shop", 12).await;
+    assert_eq!(review.map(|said| said.review), Ok(Some(PullReview::Approved)));
 
     Ok(())
 }

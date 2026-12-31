@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use laravel::ai::{ContentPart, Message, ToolOutput, ToolResult};
-use laravel::db;
+use laravel::db::{self, Json};
 use laravel::model::{create, update};
 use laravel::time::SignedDuration;
 use regex::Regex;
@@ -17,7 +17,7 @@ use crate::models::{Checks, CodingSession, Nano, Person, PullRequest, PullReview
 use crate::services::feed::Feed;
 use crate::services::github::Trouble;
 use crate::services::mcp::schemas::SEPARATOR;
-use crate::services::pull_requests::{self, Changed, Link, MAX_FILES, Seen, is_on_github};
+use crate::services::pull_requests::{self, Asking, Changed, Link, MAX_FILES, Reviewed, Seen, is_on_github};
 
 /// How many are looked at in one round.
 const AT_ONCE: u64 = 20;
@@ -35,6 +35,10 @@ const WHILE_CLOSED: SignedDuration = SignedDuration::from_mins(15);
 /// Something that names more than this only lists them.
 const MOST_AT_ONCE: usize = 2;
 const MAX_TITLE: usize = 300;
+/// How many who ask for changes are looked up at GitHub. With more than that, nobody says that one is ready.
+const MAX_ASKING: usize = 10;
+/// GitHub Actions takes a moment to begin. After this long without any, there are none for this commit.
+const CHECKS_BEGIN_WITHIN: SignedDuration = SignedDuration::from_mins(10);
 
 /// One that changes more isn't even loaded. Nobody reads that beside a chat, and GitHub shows it better.
 const MAX_CHANGED_LINES: u32 = 20_000;
@@ -436,10 +440,37 @@ async fn look_with(pull: &mut PullRequest, spent: &mut Spent) -> laravel::Result
         title: seen.title.chars().take(MAX_TITLE).collect(),
         ..seen
     };
-    let (review, checks) = more(token.as_deref(), pull, &seen).await;
+    let is_followed = CodingSession::query()
+        .filter(CodingSession::pull_request_id.eq(pull.id))
+        .exists()
+        .await?;
+    let More {
+        review,
+        checks,
+        checks_are_known,
+        asking,
+        nobody_else_asks,
+    } = more(token.as_deref(), pull, &seen, is_followed).await;
     let conflicts = !seen.state.is_over() && seen.conflicts.unwrap_or(pull.conflicts);
     let is_new = is_different(pull, &seen, conflicts, review, checks);
     let changed_at = if is_new { now } else { pull.changed_at };
+    let conflict_head = match seen.conflicts {
+        _ if seen.state.is_over() => None,
+        Some(true) => Some(seen.head.clone()),
+        Some(false) => None,
+        None => pull.conflict_head.clone(),
+    };
+    let nothing_fails = match checks {
+        Some(checks) => checks == Checks::Passed,
+        None => now.duration_since(changed_at) >= CHECKS_BEGIN_WITHIN,
+    };
+    let is_ready = is_followed
+        && seen.state == PullState::Open
+        && seen.can_be_merged
+        && checks_are_known
+        && nothing_fails
+        && asking.is_empty()
+        && nobody_else_asks;
     let next = next_look(seen.state, checks, now.duration_since(changed_at), token.is_some());
 
     update!(pull {
@@ -451,6 +482,9 @@ async fn look_with(pull: &mut PullRequest, spent: &mut Spent) -> laravel::Result
         additions: seen.additions,
         deletions: seen.deletions,
         files: seen.files,
+        ready_head: is_ready.then(|| seen.head.clone()),
+        conflict_head: conflict_head,
+        asking_reviews: (!asking.is_empty()).then_some(Json(asking)),
         head: Some(seen.head),
         branch: seen.branch,
         into_branch: seen.into_branch,
@@ -466,28 +500,87 @@ async fn look_with(pull: &mut PullRequest, spent: &mut Spent) -> laravel::Result
     Ok(Ok(()))
 }
 
+/// What takes more questions.
+struct More {
+    review: Option<PullReview>,
+    checks: Option<Checks>,
+    /// Whether GitHub said so just now, also that there are none.
+    checks_are_known: bool,
+    /// The reviews that ask for changes, by people who may write there.
+    asking: Vec<u64>,
+    /// Whether that's all of them, as far as they count.
+    nobody_else_asks: bool,
+}
+
 /// What a token may not see is left out, and what GitHub didn't say this time stays as it was. Without a token,
 /// each of these would be one of very few questions.
-async fn more(token: Option<&str>, pull: &PullRequest, seen: &Seen) -> (Option<PullReview>, Option<Checks>) {
+async fn more(token: Option<&str>, pull: &PullRequest, seen: &Seen, is_followed: bool) -> More {
     // Those of an older commit say nothing about this one...
     let known = pull.checks.filter(|_| pull.head.as_ref() == Some(&seen.head));
 
     if token.is_none() || seen.state.is_over() {
-        return (pull.review, known.filter(|_| !seen.state.is_over()));
+        return More {
+            review: pull.review,
+            checks: known.filter(|_| !seen.state.is_over()),
+            checks_are_known: false,
+            asking: Vec::new(),
+            nobody_else_asks: false,
+        };
     }
 
-    let review = match pull_requests::review(token, &pull.repository, pull.number).await {
-        Ok(review) => review,
-        Err(Trouble::NotAllowed | Trouble::NotFound) => None,
-        Err(_) => pull.review,
+    let before = || {
+        pull.asking_reviews
+            .as_ref()
+            .map(|ids| ids.0.clone())
+            .unwrap_or_default()
     };
-    let checks = match pull_requests::checks(token, &pull.repository, &seen.head).await {
+    let (review, asking, nobody_else_asks) = match pull_requests::reviews(token, &pull.repository, pull.number).await {
+        Ok(Reviewed { review, asking }) if is_followed => {
+            let (asking, are_all) = who_count(token, pull, &asking).await;
+
+            (review, asking, are_all)
+        }
+        Ok(Reviewed { review, .. }) => (review, Vec::new(), false),
+        Err(Trouble::NotAllowed | Trouble::NotFound) => (None, Vec::new(), false),
+        Err(_) => (pull.review, before(), false),
+    };
+    let checked = pull_requests::checks(token, &pull.repository, &seen.head).await;
+    let checks_are_known = checked.is_ok();
+    let checks = match checked {
         Ok(checks) => checks,
         Err(Trouble::NotAllowed | Trouble::NotFound) => None,
         Err(_) => known,
     };
 
-    (review, checks)
+    More {
+        review,
+        checks,
+        checks_are_known,
+        asking,
+        nobody_else_asks,
+    }
+}
+
+/// The reviews by people who may write to the repository, and whether GitHub said that about everyone. Anyone can ask
+/// for changes in public, so whoever it says nothing about doesn't count.
+async fn who_count(token: Option<&str>, pull: &PullRequest, asking: &[Asking]) -> (Vec<u64>, bool) {
+    let mut count = Vec::new();
+    let mut are_all = asking.len() <= MAX_ASKING;
+
+    // The latest matter most...
+    for Asking { id, login } in asking.iter().rev().take(MAX_ASKING) {
+        let Some(login) = login else { continue };
+
+        match pull_requests::can_write(token, &pull.repository, login).await {
+            Ok(true) => count.push(*id),
+            Ok(false) => {}
+            Err(_) => are_all = false,
+        }
+    }
+
+    count.sort_unstable();
+
+    (count, are_all)
 }
 
 fn is_different(

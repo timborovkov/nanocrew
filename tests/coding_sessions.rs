@@ -899,7 +899,7 @@ async fn someone_sets_up_a_workplace(app: Application) -> laravel::Result<()> {
         "all_nanos": false,
         "nano_ids": [nano.id, stranger.id],
         "asks": true,
-        "fixes_checks": true,
+        "follows_pulls": true,
     });
     let save = async |given: &Value| {
         app.post("/settings/coding/workplaces")
@@ -922,7 +922,7 @@ async fn someone_sets_up_a_workplace(app: Application) -> laravel::Result<()> {
             "all_nanos": false,
             "nano_ids": [nano.id],
             "asks": true,
-            "fixes_checks": true,
+            "follows_pulls": true,
         }]),
     );
 
@@ -1336,7 +1336,7 @@ async fn a_nano_sets_up_code_workplaces_once_its_owner_says_yes(app: Application
                 "repository": "https://github.com/mara/web",
                 "only_nanos": [],
                 "asks_before_each_task": false,
-                "fixes_failed_checks": true,
+                "follows_pull_requests": true,
             }),
         )])
         // It can use it right away...
@@ -1368,7 +1368,7 @@ async fn a_nano_sets_up_code_workplaces_once_its_owner_says_yes(app: Application
         ("Web", CodingAgent::Codex, "mara/web")
     );
     assert_eq!((made.all_nanos, made.asks, made.branch), (true, false, None));
-    assert!(made.fixes_checks);
+    assert!(made.follows_pulls);
     assert_eq!(session().await?.workplace, "Web");
 
     say(&nano, &user, "Only Pip may, from next, and ask me").await?;
@@ -1380,7 +1380,7 @@ async fn a_nano_sets_up_code_workplaces_once_its_owner_says_yes(app: Application
     );
     assert_eq!((changed.all_nanos, changed.asks), (false, true));
     // What it said nothing about stays...
-    assert!(changed.fixes_checks);
+    assert!(changed.follows_pulls);
     assert_eq!(changed.branch.as_deref(), Some("next"));
     assert_eq!(changed.nanos.iter().map(|nano| nano.id).collect::<Vec<_>>(), [pip.id]);
 
