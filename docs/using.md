@@ -26,7 +26,7 @@
 - A nano keeps working if you close the tab, and picks up again if the server restarts.
 - A nano sees the latest part of a long chat, and can search the rest when you ask about something older.
 - When its model doesn't answer, a nano tries again by itself, and can go on with [a backup model](models.md#when-a-model-doesnt-answer).
-- Archive a nano you don't need now, and restore it later with everything it had. On a phone, pull its row to the left.
+- Archive a nano you don't need now, and restore it later with everything it had. On a phone, pull its row to the left. The archived ones are in the menu under the name of your space, above the list.
 - The nano or group you used last is on top of the list, below what you pinned.
 - **What you haven't read** stands out in the list, with a dot, once a nano is done or couldn't finish. It goes away on all your devices when you open the chat. Others in the space have their own.
 - **Pin** a nano or a group to keep it above the others. Point at it and press the pin. On a phone, pull its row to the left, or rest a finger on it for a menu. To put several in another order, drag them, with a finger after a long press, or press the pin for a menu. Others in the space don't see your pins.
