@@ -43,6 +43,9 @@ pub enum Call {
     #[allow(dead_code, reason = "not every test file needs it")]
     /// Asks the same, but no longer takes an answer to it.
     Forgets(Value),
+    #[allow(dead_code, reason = "not every test file needs it")]
+    /// Asks the same, and once more instead of taking the first answer, as Google does with one that's too late.
+    Renews(Value),
     /// Starts a stream that never ends or says anything useful.
     Endless,
     /// Sends one event that never ends.
@@ -55,6 +58,8 @@ pub enum Call {
     Scope(String),
     Never,
     Status(u16),
+    /// Turns the call down in words, with a status that says so too.
+    Refuses(u16, String),
 }
 
 #[derive(Clone, Debug)]
@@ -335,13 +340,14 @@ impl FakeServer {
         }
 
         let asked = match &self.change().call {
-            Call::Asks(fields) => Some((fields.clone(), true)),
-            Call::Forgets(fields) => Some((fields.clone(), false)),
+            Call::Asks(fields) => Some((fields.clone(), FIRST_STATE)),
+            Call::Renews(fields) => Some((fields.clone(), SECOND_STATE)),
+            Call::Forgets(fields) => Some((fields.clone(), "")),
             _ => None,
         };
 
-        if let Some((fields, remembers)) = asked {
-            let answer = answer_to(&message["params"], &fields, remembers);
+        if let Some((fields, takes)) = asked {
+            let answer = answer_to(&message["params"], &fields, takes);
 
             return send(
                 socket,
@@ -351,6 +357,18 @@ impl FakeServer {
             .await;
         }
 
+        let refusal = match &self.change().call {
+            Call::Refuses(status, text) => Some((*status, text.clone())),
+            _ => None,
+        };
+
+        if let Some((status, text)) = refusal {
+            let result = json!({ "isError": true, "content": [{ "type": "text", "text": text }] });
+            let body = json!({ "jsonrpc": "2.0", "id": message["id"], "result": result });
+
+            return send(socket, status, &body).await;
+        }
+
         let text = match &self.change().call {
             Call::Says(text) => Ok(text.clone()),
             Call::Status(status) => Err(Some(*status)),
@@ -358,7 +376,9 @@ impl FakeServer {
             Call::Flood => Err(Some(1)),
             Call::Chatter => Err(Some(2)),
             Call::Pings => Err(Some(3)),
-            Call::Never | Call::Scope(_) | Call::Asks(_) | Call::Forgets(_) => Err(None),
+            Call::Never | Call::Scope(_) | Call::Asks(_) | Call::Forgets(_) | Call::Renews(_) | Call::Refuses(..) => {
+                Err(None)
+            }
         };
 
         match text {
@@ -486,19 +506,28 @@ async fn read(socket: &mut TcpStream) -> Option<Request> {
 }
 
 /// How a server that asks first answers a call. It only knows its question by the state that it sent with it.
-fn answer_to(params: &Value, fields: &Value, remembers: bool) -> Value {
-    if params["inputResponses"].is_null() {
+/// What the server wants back with an answer, for its first question and for the one after that.
+const FIRST_STATE: &str = "only-the-server-reads-this";
+const SECOND_STATE: &str = "only-the-server-reads-this-too";
+
+/// Ask, unless this answers the question that has the state it `takes`.
+fn answer_to(params: &Value, fields: &Value, takes: &str) -> Value {
+    let state = params["requestState"].as_str().unwrap_or_default();
+    let is_answered = !params["inputResponses"].is_null();
+    let is_late = takes == SECOND_STATE && state == FIRST_STATE;
+
+    if !is_answered || is_late {
         let schema = json!({ "type": "object", "properties": fields, "required": keys(fields) });
         let form = json!({ "mode": "form", "message": "This goes to **ada@example.com**.", "requestedSchema": schema });
 
         return json!({ "result": {
             "resultType": "input_required",
-            "requestState": "only-the-server-reads-this",
+            "requestState": if is_answered { SECOND_STATE } else { FIRST_STATE },
             "inputRequests": { "confirm": { "method": "elicitation/create", "params": form } },
         } });
     }
 
-    if !remembers || params["requestState"] != "only-the-server-reads-this" {
+    if state != takes {
         return json!({ "error": { "code": -32602, "message": "The question ran out." } });
     }
 

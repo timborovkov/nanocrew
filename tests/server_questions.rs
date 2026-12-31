@@ -7,6 +7,7 @@ use app::actions::transcripts::Transcript;
 use app::actions::{chats, connections, nanos, routine_runs, runs};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{ApprovalMode, McpServer, Nano, NanoChoice, Run, RunStatus, User};
+use app::services::mcp::MAX_TOOLS;
 use app::testing::{owner, settle};
 use laravel::ai::{self, Agent, Reply};
 use laravel::db;
@@ -15,7 +16,7 @@ use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 use serde_json::Value;
-use support::{Call, FakeServer};
+use support::{Call, FakeServer, tool};
 
 const TOOL: &str = "notes__search";
 
@@ -469,6 +470,69 @@ async fn a_question_with_nothing_to_fill_in_can_be_answered(app: Application) ->
         .await
         .assert_redirect();
     settle(&home.nano).await?;
+
+    assert_eq!(home.status().await?, RunStatus::Completed);
+    assert_eq!(home.server.calls("tools/call").len(), 2);
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_server_can_ask_anew_instead_of_taking_an_answer(app: Application) -> laravel::Result<()> {
+    let home = Home::new(app, Call::Renews(choices())).await?;
+    let _fake = NanoAgent::fake()
+        .script([searches()])
+        .script([Reply::text("It's sent.")])
+        .prevent_stray_prompts();
+
+    home.say("Send it").await?;
+    let first = home.card().await?;
+    home.pick(&first, "ALLOW_ONCE").await?.assert_redirect();
+
+    // The first answer isn't one to the new question...
+    let second = home.card().await?;
+    assert_ne!(first["message_id"], second["message_id"]);
+    assert_eq!(home.status().await?, RunStatus::Waiting);
+    home.pick(&first, "ALLOW_ONCE").await?.assert_status(409);
+    assert_eq!(home.server.calls("tools/call").len(), 2);
+
+    home.pick(&second, "ALLOW_ONCE").await?.assert_redirect();
+    assert_eq!(home.status().await?, RunStatus::Completed);
+    assert_eq!(home.server.calls("tools/call").len(), 3);
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_tool_that_was_looked_up_can_ask_too(app: Application) -> laravel::Result<()> {
+    let home = Home::new(app, Call::Asks(choices())).await?;
+    home.server.change().tools = (1..MAX_TOOLS)
+        .map(|index| tool(&format!("list_{index}"), "List something."))
+        .chain([tool("send_message", "Send a mail.")])
+        .collect();
+    let connected = McpServer::query().first_or_fail().await?;
+    home.app
+        .post(format!("/settings/connections/{}/check", connected.id))
+        .acting_as(&home.user)
+        .await
+        .assert_redirect();
+    let seen: Vec<_> = connections::tools_of(&connected)
+        .await?
+        .into_iter()
+        .map(|tool| (tool.id, tool.fingerprint))
+        .collect();
+    assert!(connections::review(&connected, &app::testing::login(), &seen, None).await?);
+    let _fake = NanoAgent::fake()
+        .script([
+            Reply::call("find_tools", json!({ "query": "send_message" })),
+            Reply::call("notes__send_message", json!({ "query": "milk" })),
+        ])
+        .script([Reply::text("It's sent.")])
+        .prevent_stray_prompts();
+
+    home.say("Send it").await?;
+    let card = home.card().await?;
+    home.pick(&card, "ALLOW_ONCE").await?.assert_redirect();
 
     assert_eq!(home.status().await?, RunStatus::Completed);
     assert_eq!(home.server.calls("tools/call").len(), 2);

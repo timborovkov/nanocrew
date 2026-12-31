@@ -78,7 +78,7 @@ The app works for people in the workspace you make it in. An admin may have to a
 
 ## Something with a token
 
-GitHub and Render only work with a token. The page links to where you make one. Give it access to only what your nanos need.
+GitHub, Render and Google Maps only work with a token or key. The page links to where you make one. Give it access to only what your nanos need.
 
 ### GitHub
 
@@ -108,6 +108,16 @@ A token is for the repositories of one account or organization, and an organizat
 
 You sign in to Treg with your account. If you'd rather use an API key of your team there, choose “Use an API key instead”. Nanocrew checks it by asking for your balance, which is free.
 
+### Google Maps
+
+You need a project at Google Cloud with billing. The page shows each step. A nano can then find places, with ratings and opening hours, plan routes and look up the weather. It answers with text and links, not with a map.
+
+- [Google charges you](https://developers.google.com/maps/billing-and-pricing/pricing) above a number of free requests each month. So its tools ask you every time, in every mode, until you set one to “Always allow”. Only the two that look up a place's ID or a link are free.
+- Google sees what your nanos look for.
+- [Google's terms](https://cloud.google.com/maps-platform/terms/maps-service-terms) don't allow this with models that train on what they're sent, as some free ones do. They also limit how long results may be kept: up to two years in a chat.
+
+**Mapbox** does much of the same, and only takes a sign-in with your account there. It has opening hours, but no ratings. [It charges you](https://www.mapbox.com/pricing) above a free limit too, so it asks in the same way, except for tools that only calculate, such as a distance. Nanos can't show the maps it draws yet.
+
 ## Hosting
 
 With Railway, Render or DigitalOcean connected, a nano can start servers you pay for, and change or delete what's live. So their tools ask you every time, in every mode, until you set one to “Always allow”. Only Railway's tools that just look go by your usual rules.
@@ -132,7 +142,7 @@ If a server only lets in registered apps, choose “Use my own app”.
 Some services want to hear from you before they go on, not only from your nano. Their question is a card in the chat and on the Approvals page. It names the service and shows its own words, with the choices as it wrote them. Pick one, and the nano goes on.
 
 - **It comes on top of your own rules.** If your nano asks you before it uses the tool, you first get Nanocrew's card and then the service's. Allow the tool always, and only the service's is left.
-- **"Always allow" on that card is the service's.** Google, for example, remembers it for 90 days. Nanocrew can't take it back for you, and it changes nothing about your rules here.
+- **"Always allow" on that card is the service's.** Google, for example, remembers it for 90 days. Nanocrew can't take it back for you, but you can, at Google: [how to remove it](https://developers.google.com/workspace/guides/mcp-elicitation). It changes nothing about your rules here.
 - **Don't answer** ends it. The service hears nothing, and nothing is done.
 - **Only you can answer,** and only in the app. No model answers for you, also not on Auto or Never ask. In a chat app you get the question with a link.
 - **Never enter a password or a key.** Nanocrew refuses questions that ask for one, and your nano tells you about it.
