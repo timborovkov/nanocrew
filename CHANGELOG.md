@@ -6,12 +6,14 @@ Each release has a heading with its version, and what's below it goes into the r
 
 New:
 
+- **See what each coding agent does, and stop one by itself.** The ones your nanos send off are on a card in the chat, which says the code workplace, which agent it is and what it does right now. Click one for the task and every step. It stays once the work is over, and links to the pull request. The square stops that agent, while your nano and the others go on. Only you see all this. [How it works](https://github.com/timborovkov/nanocrew/blob/main/docs/coding.md#see-what-an-agent-does)
 - **Pictures on your ChatGPT plan.** Codex makes them on your coding computer, and they count towards your plan. Sign in to Codex once in Settings, under Models. Computers need internet access for it. OpenAI doesn't let other apps use a plan for sound, so dictation and reading aloud stay with your browser and device, or another provider. [What a plan covers](https://github.com/timborovkov/nanocrew/blob/main/docs/models.md#a-chatgpt-plan)
 - **See what each of your models does.** After you connect a provider, Nanocrew shows what does the thinking, pictures, dictation, reading aloud and voice chats, already filled in. Change what you like, while you set up or in Settings, under Models.
 - **Coding agents can fix their own failed checks.** Turn on **Fix failed checks** for a code workplace, and when GitHub Actions fails on a pull request from there, your nano sends the agent back to fix it. After three tries it tells you instead. It's off until you turn it on. [How that goes](https://github.com/timborovkov/nanocrew/blob/main/docs/coding.md#when-checks-fail)
 - **Choose when long chats are summed up.** In Settings, under Models, pick "Summarize long chats at": Automatic, or 20% to 80% of what the model can read. Later means that a nano has more of the chat in mind, but each step costs more. The page says how many tokens that is with your main model.
 - **A terminal survives a lost connection.** Close your laptop for a moment or change networks, and what runs in a nano's terminal goes on. The page connects again by itself, within 10 minutes, and shows what you missed. The same goes for signing in to a coding agent on your phone, when you switch to another app for the code.
 - **See which chats you haven't read.** When a nano is done, or couldn't finish, its row in the list gets a dot and bolder text until you open the chat, on your phone and on a computer. Reading it on one device clears it on the others.
+- **Files from your apps.** A nano can open what's attached to a mail in your connected Gmail, such as an invoice, and pictures and files that other apps send. They're saved on its computer. If you connected Gmail before, look at its new tool `save_attachment` once, in Settings, under Apps. Until then your nanos ask you before they use it. [How it works](https://github.com/timborovkov/nanocrew/blob/main/docs/connections.md#files-from-your-apps)
 - **Use the API credits of your Claude plan.** Max, Ultra and Team plans include some each month, and your nanos can use them with an ordinary API key. Settings now says so where you connect Anthropic. [How to use them](https://github.com/timborovkov/nanocrew/blob/main/docs/models.md#a-claude-plan)
 - **Nanos can send mail with Gmail.** Google asks you before a mail goes to someone else, and Nanocrew now shows you that question as a card. Before, sending failed. Other connected services that ask first work the same way. [When a service asks you](https://github.com/timborovkov/nanocrew/blob/main/docs/connections.md#when-a-service-asks-you)
 - **Connect Google Maps or Mapbox.** Your nanos can then look up places, opening hours and routes. Both are in Settings, under Apps. You need an account of your own there, and pay above a free monthly limit, so nanos ask before each use until you always allow it. [What each can do](https://github.com/timborovkov/nanocrew/blob/main/docs/connections.md#google-maps)
@@ -35,6 +37,12 @@ Fixed:
 - **The built-in search fails far less often.** A search showed as failed when Google had answered that there's nothing and only DuckDuckGo refused. Now it only fails when neither answers. DuckDuckGo is only asked when Google finds nothing, and never twice within five seconds, so it refuses less. When both refuse, nanos are told to stop searching for a while.
 
 Security:
+
+- **Pictures in Teams come as links.** Teams could load a picture in an answer by itself, and its address can hold words from the chat. So a nano that a page or a file had tricked could have sent some out. Now nothing loads until you open the link.
+- A rule that blocks the desktop, or always asks about it, also counts for the commands of subagents that open windows there.
+- A stranger who opens many connections can no longer keep [your own computers](https://github.com/timborovkov/nanocrew/blob/main/docs/computers.md#your-own-computer) from staying connected. Behind your own proxy, set [`TRUSTED_PROXIES`](https://github.com/timborovkov/nanocrew/blob/main/docs/server.md#your-own-proxy), so that each address only gets its share.
+- There’s a limit to how many connections for phone calls strangers can open.
+- With 46elks, once a connection has named its call, someone who shows a caller’s number as theirs can’t take over that caller’s connection.
 
 ## 0.3.3
 

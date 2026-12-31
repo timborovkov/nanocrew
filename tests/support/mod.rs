@@ -46,6 +46,8 @@ pub enum Call {
     #[allow(dead_code, reason = "not every test file needs it")]
     /// Asks the same, and once more instead of taking the first answer, as Google does with one that's too late.
     Renews(Value),
+    /// Answers with these blocks of content.
+    Sends(Value),
     /// Starts a stream that never ends or says anything useful.
     Endless,
     /// Sends one event that never ends.
@@ -369,8 +371,9 @@ impl FakeServer {
             return send(socket, status, &body).await;
         }
 
-        let text = match &self.change().call {
-            Call::Says(text) => Ok(text.clone()),
+        let content = match &self.change().call {
+            Call::Says(text) => Ok(json!([{ "type": "text", "text": text }])),
+            Call::Sends(content) => Ok(content.clone()),
             Call::Status(status) => Err(Some(*status)),
             Call::Endless => Err(Some(0)),
             Call::Flood => Err(Some(1)),
@@ -381,9 +384,9 @@ impl FakeServer {
             }
         };
 
-        match text {
-            Ok(text) => {
-                let result = json!({ "resultType": "complete", "content": [{ "type": "text", "text": text }] });
+        match content {
+            Ok(content) => {
+                let result = json!({ "resultType": "complete", "content": content });
                 send(
                     socket,
                     200,

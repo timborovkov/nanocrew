@@ -58,7 +58,9 @@ pub(crate) async fn run_command(
     /// --no-sandbox and --disable-dev-shm-usage here.
     on_desktop: Option<bool>,
 ) -> laravel::Result<Value> {
-    agent.check(&call, "run_command", json!({})).await?;
+    agent
+        .check(&call, "run_command", json!({ "on_desktop": on_desktop }))
+        .await?;
 
     let on_desktop = match on_desktop {
         Some(true) => Some(agent.desk()?),

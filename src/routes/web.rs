@@ -7,7 +7,7 @@ use crate::actions::{managed_apps as managed, sign_ins, sso};
 use crate::http::handlers::{
     answers, apis, approval_queue, approval_rules, approval_settings, approvals, archives, artifact_settings,
     backup_downloads, backups, call_settings, chat_accounts, chat_apps, chat_reads, chatgpt_sign_ins, coding_computers,
-    coding_terminals, coding_workplaces, computer_places, computers, confirmations, connection_checks,
+    coding_stops, coding_terminals, coding_workplaces, computer_places, computers, confirmations, connection_checks,
     connection_sign_ins, connection_tests, connection_tools, connections, devices, dictations, feed, files,
     given_files, given_logins, goals, group_files, group_messages, group_stops, groups, history_tools, images, imports,
     incoming_calls, invited_accounts, invites, joins, learning, list_exports, list_imports, lists, live_voice,
@@ -117,6 +117,7 @@ pub fn routes(route: &mut Router) {
         route.post("/nanos/{nano}/payments", payments::store);
         route.post("/nanos/{nano}/stop", stops::store);
         route.post("/subagents/{subagent}/stop", subagent_stops::store);
+        route.post("/coding-sessions/{coding_session}/stop", coding_stops::store);
         route.put("/nanos/{nano}/model", model_choices::nano);
 
         // The provider gets a minute and a half, and the sound has to get there first...

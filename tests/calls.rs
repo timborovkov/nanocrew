@@ -357,6 +357,40 @@ async fn what_was_said_comes_back_as_words_from_outside(app: Application) -> lar
     Ok(())
 }
 
+fn behind_a_proxy() -> Application {
+    app::testing::configure().with_env("TRUSTED_PROXIES", "*").create()
+}
+
+#[laravel::test(app = behind_a_proxy)]
+async fn a_stranger_takes_no_more_than_their_share_of_lines(app: Application) -> laravel::Result<()> {
+    let browser = Browser::new(&app);
+    let knock = async |from: &str| {
+        let headers = format!(
+            "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nX-Forwarded-For: {from}\r\n"
+        );
+
+        browser.knock("/api/calls/line", &headers).await
+    };
+    let mut open = Vec::new();
+
+    let refused = loop {
+        let (answer, line) = knock("198.51.100.4").await;
+        open.push(line);
+
+        if !answer.starts_with("HTTP/1.1 101") || open.len() > 30 {
+            break answer;
+        }
+    };
+    assert!(refused.starts_with("HTTP/1.1 503"), "{refused}");
+
+    // The phone company still gets through...
+    let (answer, _line) = knock("203.0.113.7").await;
+    assert!(answer.starts_with("HTTP/1.1 101"), "{answer}");
+
+    Ok(())
+}
+
 #[laravel::test(app = app)]
 async fn only_the_right_line_is_answered_and_only_once(app: Application) -> laravel::Result<()> {
     let _sandbox = app.swap(Sandbox::fake());

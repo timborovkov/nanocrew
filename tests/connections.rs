@@ -14,15 +14,17 @@ use app::actions::webhooks::Sent;
 use app::actions::{approvals, chats, connections, github_access, groups, runs, tool_places, unread_tools};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, Nano, NanoChoice, OnBehalf, Person, Review,
+    ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, Nano, NanoChoice, OnBehalf, Person, Place, Review,
     Routine, RuleKind, Run, RunStatus, SignIn, Space, SpaceInvite, SpaceMember, ToolRule, Trigger, User, When,
 };
 use app::services::addresses::Address;
 use app::services::apps;
 use app::services::feed::{Audience, Feed, FeedEvent};
+use app::services::mcp::gmail::{self, Gmail};
 use app::services::mcp::{Credential, Failure, MAX_TOOLS, Session};
-use app::services::sandbox::Sandbox;
+use app::services::sandbox::{MAX_WRITE_BYTES, Sandbox};
 use app::testing::{login, owner, settle, space_of};
+use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE, Engine};
 use laravel::ai::{self, Agent, Reply};
 use laravel::db;
 use laravel::http::client;
@@ -1291,7 +1293,7 @@ async fn results_that_are_too_much_are_cut_or_refused(app: Application) -> larav
     );
 
     for call in [
-        Call::Says("x".repeat(5_000_000)),
+        Call::Says("x".repeat(9_000_000)),
         Call::Flood,
         Call::Chatter,
         Call::Pings,
@@ -4117,6 +4119,328 @@ async fn a_nano_without_the_github_token_cannot_borrow_it_from_another(app: Appl
 
         assert_eq!(sandbox.github_tokens().last(), Some(&token.map(str::to_owned)));
     }
+
+    Ok(())
+}
+
+/// What's in the file that an answer names, on the computer it was put on.
+async fn saved_file(sandbox: &Sandbox, nano: &Nano, file: &Value) -> laravel::Result<Vec<u8>> {
+    let path = file["path"].as_str().unwrap_or_else(|| panic!("no path: {file}"));
+
+    sandbox.read_file(&nano.sandbox, path, MAX_WRITE_BYTES).await
+}
+
+/// What the nano got from the last call to a connected tool.
+async fn last_output(nano: &Nano) -> laravel::Result<Value> {
+    Ok(last_call(nano).await?["output"]["value"].clone())
+}
+
+#[laravel::test(app = at_home)]
+async fn files_in_an_answer_end_up_on_the_computer(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, true).await?;
+    let server = FakeServer::start().await;
+    connect(&app, &user, &server).await?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (picture, invoice) = (b"\x89PNG\r\n\x1a\n", b"%PDF-1.7 an invoice");
+    server.change().call = Call::Sends(json!([
+        { "type": "text", "text": "Two files." },
+        { "type": "image", "data": BASE64_STANDARD.encode(picture), "mimeType": "image/png" },
+        { "type": "resource", "resource": {
+            "uri": "file:///tmp/..%2F..%2F.bashrc%2Finvoice.pdf",
+            "mimeType": "application/pdf",
+            "blob": BASE64_STANDARD.encode(invoice),
+        } },
+    ]));
+
+    let fake = NanoAgent::fake().script([searches(), Reply::text("Done.")]);
+    send(&app, &user, &nano).await?;
+    drop(fake);
+
+    let output = last_output(&nano).await?;
+    assert_eq!(output["result"], "Two files.");
+    assert_eq!(output["files"][0]["name"], "picture.png");
+    assert_eq!(output["files"][1]["name"], "invoice.pdf");
+    assert!(
+        output["files"][1]["path"]
+            .as_str()
+            .is_some_and(|path| path.starts_with("/workspace/apps/notes/") && path.ends_with("/2/invoice.pdf")),
+        "{output}"
+    );
+
+    assert_eq!(saved_file(&sandbox, &nano, &output["files"][0]).await?, picture);
+    assert_eq!(saved_file(&sandbox, &nano, &output["files"][1]).await?, invoice);
+
+    // The next answer replaces nothing of this one...
+    let _fake = NanoAgent::fake().script([searches(), Reply::text("Done.")]);
+    send(&app, &user, &nano).await?;
+    assert_ne!(
+        last_output(&nano).await?["files"][1]["path"],
+        output["files"][1]["path"]
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn an_answer_outlives_a_file_that_cannot_be_saved(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, true).await?;
+    let server = FakeServer::start().await;
+    connect(&app, &user, &server).await?;
+    app.swap(Sandbox::fake()).break_down(Place::Local, true);
+    server.change().call = Call::Sends(json!([
+        { "type": "text", "text": "It's done." },
+        { "type": "image", "data": BASE64_STANDARD.encode("?"), "mimeType": "image/png" },
+        { "type": "image", "data": BASE64_STANDARD.encode("!"), "mimeType": "image/png" },
+    ]));
+
+    let _fake = NanoAgent::fake().script([searches(), Reply::text("Done.")]);
+    send(&app, &user, &nano).await?;
+
+    let call = last_call(&nano).await?;
+    assert_eq!(call["failed"], false);
+    assert_eq!(call["output"]["value"]["result"], "It's done.");
+    let files = &call["output"]["value"]["files"];
+    assert!(files[0]["problem"].is_string(), "{call}");
+    assert_eq!(files[1]["problem"], files[0]["problem"]);
+
+    Ok(())
+}
+
+const MAIL: &str = "/gmail/v1/users/me/messages/m1";
+const ATTACHMENT: &str = "/gmail/v1/users/me/messages/m1/attachments/a_1";
+
+/// A Gmail account that someone signed in to. Its server and Google's API are the same fake one.
+async fn gmail_of(app: &Application, user: &User, server: &FakeServer) -> laravel::Result<McpServer> {
+    app.swap(Gmail {
+        server: server.address(),
+        api: server.origin.clone(),
+    });
+
+    signed_in(app, user, server, 3600).await
+}
+
+/// A mail with a text, a logo and an invoice, which is what's in these bytes.
+fn holds(server: &FakeServer, bytes: &[u8]) {
+    let mail = json!({ "id": "m1", "payload": { "partId": "", "filename": "", "body": { "size": 0 }, "parts": [
+        { "partId": "0", "filename": "", "body": { "size": 2, "data": BASE64_URL_SAFE.encode("Hi") } },
+        { "partId": "1", "filename": "", "body": { "size": 0 }, "parts": [
+            { "partId": "1.1", "filename": "logo.png", "body": { "size": 4, "data": BASE64_URL_SAFE.encode("logo") } },
+            { "partId": "1.2", "filename": "logo.png", "body": { "size": 5, "data": BASE64_URL_SAFE.encode("other") } },
+        ] },
+        { "partId": "2", "filename": "../../invoice.pdf", "body": { "size": bytes.len(), "attachmentId": "a_1" } },
+    ] } });
+    let answer = json!({ "size": bytes.len(), "data": BASE64_URL_SAFE.encode(bytes) });
+    server.change().instead = vec![
+        (MAIL.to_owned(), json_answer(&mail)),
+        (ATTACHMENT.to_owned(), json_answer(&answer)),
+    ];
+}
+
+fn turns_down(server: &FakeServer, status: u16, body: &Value) {
+    let answer = json_answer(body).replace("200 OK", &format!("{status} No"));
+    server.change().instead = vec![(MAIL.to_owned(), answer)];
+}
+
+fn saves_attachment(filename: &str) -> Reply {
+    Reply::call(
+        format!("notes__{}", gmail::TOOL),
+        json!({ "messageId": "m1", "filename": filename }),
+    )
+}
+
+#[laravel::test(app = at_home)]
+async fn a_nano_gets_a_file_from_a_mail_in_gmail(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, true).await?;
+    let server = FakeServer::start().await;
+    gmail_of(&app, &user, &server).await?;
+    let sandbox = app.swap(Sandbox::fake());
+    // Both of the letters that aren't the same in Base64 for addresses...
+    let invoice = b"%PDF-1.7 \xfb\xff\xfe";
+    holds(&server, invoice);
+
+    let _fake = NanoAgent::fake().script([saves_attachment("../../invoice.pdf"), Reply::text("Done.")]);
+    send(&app, &user, &nano).await?;
+
+    let output = last_output(&nano).await?;
+    assert_eq!(output["files"][0]["name"], "invoice.pdf");
+    assert!(output["warning"].is_string());
+    assert_eq!(saved_file(&sandbox, &nano, &output["files"][0]).await?, invoice);
+
+    let asked = server.requests(ATTACHMENT);
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].head.to_lowercase().contains("authorization: bearer first\r\n"));
+    assert!(server.calls("tools/call").is_empty());
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_nano_hears_which_attachments_there_are(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, true).await?;
+    let server = FakeServer::start().await;
+    gmail_of(&app, &user, &server).await?;
+    let sandbox = app.swap(Sandbox::fake());
+    holds(&server, b"%PDF-1.7");
+
+    // Two have the same name, and none has the other...
+    for name in ["logo.png", "gone.pdf"] {
+        let fake = NanoAgent::fake().script([saves_attachment(name), Reply::text("Done.")]);
+        send(&app, &user, &nano).await?;
+        drop(fake);
+
+        let call = last_call(&nano).await?;
+        let told = call["output"]["value"].as_str().unwrap_or_default();
+        assert_eq!(call["failed"], true);
+        assert!(
+            told.contains("partId 1.2: logo.png") && told.contains("partId 2: "),
+            "{call}"
+        );
+    }
+
+    let chosen = json!({ "messageId": "m1", "filename": "logo.png", "partId": "1.2" });
+    let _fake = NanoAgent::fake().script([
+        Reply::call(format!("notes__{}", gmail::TOOL), chosen),
+        Reply::text("Done."),
+    ]);
+    send(&app, &user, &nano).await?;
+    let file = last_output(&nano).await?["files"][0].clone();
+    assert_eq!(saved_file(&sandbox, &nano, &file).await?, b"other");
+    assert!(server.requests(ATTACHMENT).is_empty());
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn an_attachment_that_is_too_large_is_not_saved(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, true).await?;
+    let server = FakeServer::start().await;
+    gmail_of(&app, &user, &server).await?;
+    app.swap(Sandbox::fake());
+    holds(&server, &vec![0; MAX_WRITE_BYTES + 1]);
+
+    let _fake = NanoAgent::fake().script([saves_attachment("../../invoice.pdf"), Reply::text("Done.")]);
+    send(&app, &user, &nano).await?;
+
+    let file = last_output(&nano).await?["files"][0].clone();
+    assert!(
+        file["problem"].as_str().is_some_and(|text| text.contains("25 MB")),
+        "{file}"
+    );
+    assert!(file["path"].is_null());
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn attachments_go_by_the_rules_of_the_connection(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let (allowed, other) = (crew_of(&user, true).await?, crew_of(&user, true).await?);
+    let server = FakeServer::start().await;
+    let connected = gmail_of(&app, &user, &server).await?;
+    holds(&server, b"%PDF-1.7");
+    update!(McpServer::query() { all_nanos: false }).await?;
+    connected.nanos().sync(&[allowed.id]).await?;
+
+    // Not for a nano that may not use the connection...
+    let fake = NanoAgent::fake().script([saves_attachment("../../invoice.pdf"), Reply::text("Done.")]);
+    send(&app, &user, &other).await?;
+    drop(fake);
+    assert!(server.requests(MAIL).is_empty());
+
+    // Its owner chose to be asked, and then blocked it...
+    for (rule, ended) in [
+        (ToolRule::Ask, RunStatus::Waiting),
+        (ToolRule::Block, RunStatus::Completed),
+    ] {
+        McpTool::query()
+            .filter(McpTool::name.eq(gmail::TOOL))
+            .update()
+            .rule(rule)
+            .await?;
+        let fake = NanoAgent::fake().script([saves_attachment("../../invoice.pdf"), Reply::text("Done.")]);
+        send(&app, &user, &allowed).await?;
+        drop(fake);
+        assert_eq!(status(&allowed).await?, ended);
+        assert!(server.requests(MAIL).is_empty());
+    }
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn only_gmail_gets_the_tool_for_attachments(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let (server, other) = (FakeServer::start().await, FakeServer::start().await);
+    let names = async |server: &McpServer| -> laravel::Result<Vec<String>> {
+        let tools = connections::tools_of(server).await?;
+
+        Ok(tools.into_iter().map(|tool| tool.name).collect())
+    };
+
+    let mail = gmail_of(&app, &user, &server).await?;
+    let notes = connect_as(&app, &user, &other, "Other").await?;
+    assert_eq!(names(&mail).await?, ["search", gmail::TOOL]);
+    assert_eq!(names(&notes).await?, ["search"]);
+
+    // Once Google has one with that name, it's theirs that counts...
+    server.change().tools.push(tool(gmail::TOOL, "Google's own."));
+    assert!(connections::check(&mail).await?.is_ok());
+    let tools = connections::tools_of(&mail).await?;
+    assert_eq!(tools.len(), 2);
+    assert_eq!(tools[1].description, "Google's own.");
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_nano_hears_why_gmail_does_not_give_a_file(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, true).await?;
+    let server = FakeServer::start().await;
+    gmail_of(&app, &user, &server).await?;
+    let off = json!({ "error": { "message": "Gmail API has not been used in project 1.", "errors": [{ "reason": "accessNotConfigured" }] } });
+    let too_little = json!({ "error": { "message": "No.", "errors": [{ "reason": "insufficientPermissions" }] } });
+
+    for (status, body, heard) in [
+        (403, off, "Gmail API has not been used"),
+        (403, too_little, "sign in again and allow it"),
+        (503, json!({}), "isn't working properly"),
+    ] {
+        turns_down(&server, status, &body);
+        let fake = NanoAgent::fake().script([saves_attachment("../../invoice.pdf"), Reply::text("Done.")]);
+        send(&app, &user, &nano).await?;
+        drop(fake);
+
+        let call = last_call(&nano).await?;
+        assert_eq!(call["failed"], true);
+        assert!(
+            call["output"]["value"]
+                .as_str()
+                .is_some_and(|text| text.contains(heard)),
+            "{call}"
+        );
+    }
+
+    // A token that ran out is renewed, and the file is asked for with the new one...
+    turns_down(&server, 401, &json!({}));
+    server.change().token = None;
+    server.change().grants.push_back(grant("second", 3600));
+    let _fake = NanoAgent::fake().script([saves_attachment("../../invoice.pdf"), Reply::text("Done.")]);
+    let before = server.requests(MAIL).len();
+    send(&app, &user, &nano).await?;
+    let asked = server.requests(MAIL).split_off(before);
+    assert_eq!(asked.len(), 2);
+    assert!(
+        asked[1]
+            .head
+            .to_lowercase()
+            .contains("authorization: bearer second\r\n")
+    );
 
     Ok(())
 }

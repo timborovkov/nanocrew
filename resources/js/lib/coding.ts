@@ -12,24 +12,39 @@ export const STARTING =
 
 const BY_LINK = 'Open the link it shows, sign in there, and enter the code from here.';
 
-export const AGENTS: Record<CodingAgent, { name: string; plan: string; signIn: string }> = {
+interface About {
+    name: string;
+    /** Its file in `public/apps/`. */
+    logo: string;
+    plan: string;
+    signIn: string;
+}
+
+/** Where someone sees and changes their code workplaces. */
+export const WORKPLACES_PATH = '/settings/coding#workplaces';
+
+export const AGENTS: Record<CodingAgent, About> = {
     claude: {
         name: 'Claude Code',
+        logo: 'claude-code',
         plan: 'Counts towards your Claude plan.',
         signIn: 'Open the link it shows, sign in there, and paste the code here if it asks for one.',
     },
     codex: {
         name: 'Codex',
+        logo: 'codex',
         plan: 'Counts towards your ChatGPT plan.',
         signIn: `${BY_LINK} If OpenAI refuses, turn on device codes in ChatGPT’s security settings first.`,
     },
     grok: {
         name: 'Grok Build',
+        logo: 'grok-build',
         plan: 'Counts towards your account with xAI.',
         signIn: BY_LINK,
     },
     vibe: {
         name: 'Mistral Vibe',
+        logo: 'mistral-vibe',
         plan: 'Counts towards your account with Mistral.',
         signIn: 'Choose “Sign in with a device code”, and open the link it shows.',
     },

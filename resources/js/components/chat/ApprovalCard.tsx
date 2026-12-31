@@ -4,6 +4,7 @@ import type { MouseEvent } from 'react';
 
 import ChatCard from '@/components/chat/ChatCard';
 import EditCall from '@/components/chat/EditCall';
+import AgentLogo from '@/components/coding/AgentLogo';
 import TakeControl from '@/components/computer/TakeControl';
 import {
     AlertDialog,
@@ -177,7 +178,10 @@ function About({ asked }: { asked: Question[] }) {
             {request && <p className="font-mono text-label break-all text-foreground">{request}</p>}
             {login && <p className="wrap-anywhere text-foreground">{loginName(login)}</p>}
             {workplace && (
-                <p className="wrap-anywhere text-foreground">{reveal(startsFrom(workplace))}</p>
+                <p className="flex items-center gap-2 text-foreground">
+                    <AgentLogo agent={workplace.agent} className="size-6" />
+                    <span className="min-w-0 wrap-anywhere">{reveal(startsFrom(workplace))}</span>
+                </p>
             )}
             {computer && (
                 <p className="wrap-anywhere text-foreground">

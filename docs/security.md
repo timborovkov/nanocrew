@@ -9,6 +9,7 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 - Nanos' computers start with no Linux capabilities, and memory, CPU and process limits. On your machine they have no network. [At a provider](places.md) they have internet access unless you turn it off, so a nano that was tricked could send out what's on its computer.
 - With [internet access](computers.md#internet-access) on your machine, a nano can also reach that machine and private network, until you [block those](server.md#nanos-with-internet-access).
 - Containers share your machine's kernel. They aren't as strong a boundary as a virtual machine, which nanos get [at a provider](places.md).
+- **Known limit:** on your machine, nothing limits how much of the disk a nano's computer takes. One that was tricked can fill it, and then Nanocrew can't save anything either. [What you can do about that](server.md#keep-nanos-from-filling-the-disk).
 
 ## When nanos ask you
 
@@ -108,6 +109,7 @@ If a nano uses the desktop, its model's provider gets a picture of all of it eac
 
 - A skill from GitHub is a stranger's text that your nanos will follow, so read it and its files before you add it. It stays at the commit you saw until you update it. Its scripts run as ordinary commands, with the same questions as any other, but on Never ask nothing stops them.
 - Connected services can read what a nano sends them. What they send back is written by others, and marked as untrusted, like web pages.
+- [Files they send](connections.md#files-from-your-apps) are saved on the nano's computer. Nothing opens them there by itself, but everyone in a shared space can.
 - What tools say about themselves is written by others too, so read it on the connection's page. A tool that's new or that changed asks you again, whatever you allowed before. Until you've looked at it as it is now, a nano that has it also asks before it writes a routine or skill on Ask, and the checking model looks at that on Auto. What it saves to memory is marked.
 - A nano that can't use a service can ask one that can. You're asked then, in every mode, unless the tool is set to Always allow. So Always allow also counts when other nanos ask through that one.
 - Connections only go to addresses on the internet, unless you set [`CONNECTIONS_ON_OWN_NETWORK`](configure.md#every-setting).

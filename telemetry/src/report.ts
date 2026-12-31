@@ -51,6 +51,10 @@ const PROVIDERS = [
     null,
 ];
 const OTHER = 'other';
+const ELSEWHERE = 'elsewhere';
+/** How Rust writes a type, up to what's in its angle brackets, and one of our files. */
+const TYPE = /^[a-z][a-z0-9_]{0,40}(::[A-Za-z_][A-Za-z0-9_]{0,40}){1,6}$/;
+const PLACE = /^src(\/[a-z][a-z0-9_]{0,40}){0,6}\/[a-z][a-z0-9_]{0,40}\.rs:\d{1,6}$/;
 const KNOWN_APPS = new Set([...APPS, 'composio']);
 
 /** More than any install does in a day. What's above is made up. */
@@ -137,11 +141,13 @@ function isPossible({ models }: Report): boolean {
 
 /**
  * The same report with only names from public lists, so nobody can put words of their own in it. An install does
- * this too, but anyone can send a report. A newer one may also know an app that this server doesn't yet.
+ * this too, but anyone can send a report. A newer one may also know an app that this server doesn't yet. There's no list
+ * of errors, so those only have to look like a type and a file of ours.
  */
 export function withKnownNames(report: Report, names: Names): Report {
     const models = new Map<string, ModelUse>();
     const apps = new Map<string, AppUse>();
+    const errors = new Map<string, ErrorCount>();
 
     for (const use of report.models) {
         const model = names.has(use.provider, use.model) ? use.model : OTHER;
@@ -163,8 +169,18 @@ export function withKnownNames(report: Report, names: Names): Report {
         apps.set(known, apps.get(known) ?? { app: known, connections });
     }
 
+    for (const error of report.errors) {
+        const [name = ''] = error.type.split('<');
+        const type = TYPE.test(name) ? name : OTHER;
+        const place = PLACE.test(error.place) ? error.place : ELSEWHERE;
+        const key = `${type} ${place}`;
+
+        errors.set(key, { type, place, times: error.times + (errors.get(key)?.times ?? 0) });
+    }
+
     return {
         ...report,
+        errors: [...errors.values()],
         apps: [...apps.values()],
         channels: [...new Set(report.channels)],
         models: [...models.values()],

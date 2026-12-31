@@ -262,6 +262,8 @@ const HANDS_OVER = new Set([
     'start_subagent',
     'message_subagent',
     'split_off',
+    'start_coding',
+    'continue_coding',
 ]);
 
 /** Whether files went to another nano. A group shows them in a message of their own. */
@@ -298,7 +300,8 @@ function wentWell(use: ToolUse): boolean {
         !use.output ||
         use.failed ||
         use.denied ||
-        HANDS_OVER.has(use.tool) ||
+        // Someone else's coding agents have no line here...
+        (HANDS_OVER.has(use.tool) && !use.private) ||
         gaveAnotherNano(use) ||
         givenFiles(use, 0) !== undefined ||
         savedPage(use) !== undefined ||

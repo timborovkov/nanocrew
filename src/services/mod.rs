@@ -48,6 +48,7 @@ pub mod server_lock;
 pub mod shown;
 pub mod site_sources;
 pub mod slack;
+pub mod strangers;
 pub mod tarball;
 pub mod teams;
 pub mod telegram;

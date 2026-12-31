@@ -1069,6 +1069,22 @@ impl Transcript {
         calls
     }
 
+    /// The sessions of coding agents that the nano began or went on with here.
+    pub fn coding_sessions(&self) -> Vec<u64> {
+        let parts = self.messages.iter().flat_map(|saved| &saved.message.content);
+
+        parts
+            .filter_map(|part| match part {
+                ContentPart::ToolResult(ToolResult {
+                    name,
+                    output: ToolOutput::Json(value),
+                    ..
+                }) if matches!(name.as_str(), "start_coding" | "continue_coding") => value["session"].as_u64(),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The ID of the nano's latest message, which is the one its waiting calls are in.
     pub fn latest_reply(&self) -> Option<u64> {
         let replies = self.messages.iter().rev();
