@@ -419,7 +419,7 @@ fn is_longer(text: &str, chars: usize) -> bool {
 
 static SECRET: LazyLock<Regex> = LazyLock::new(|| {
     let pattern = r"(?x)
-        passw | passphrase | pass\s?code | passcode | contrase | mot\sde\spasse | senha | kennwort | парол
+        passw | passphrase | pass\s?code | passcode | contraseña | contrasena | mot\sde\spasse | senha | kennwort | парол
         | \b(?: secrets? | tokens? | credentials? | pin | otp | cvv | cvc | pwd )\b
         | \b(?: api | access | private | secret | auth | encryption | licen[cs]e | recovery | signing )\s?keys?\b
         | \b(?: one\stime | verification | security | recovery | backup | sms | 2fa )\s?codes?\b
@@ -553,6 +553,7 @@ mod tests {
             ("b", "One-time code"),
             ("c", "Pass\u{200b}word"),
             ("d", "PIN"),
+            ("e", "Tu contraseña"),
         ] {
             assert_eq!(read(&json!({ name: text(title) }), &json!([])), Err(Unasked::Secret));
         }
