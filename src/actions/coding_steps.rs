@@ -52,7 +52,7 @@ tail -n "+$((after + 1))" "$out" 2>/dev/null | head -n "$lines" |
         | [fromjson? | select(type == "object") | '"$steps"'] | select(length > 0) | {line: $line, steps: .[:20]}
     ' 2>/dev/null |
     LC_ALL=C awk -v last="$((after + lines))" '
-        length($0) > 12000 { next }
+        length($0) >= 12000 { next }
         { printed += length($0) + 1 }
         printed > 12000 { is_full = 1; exit }
         { print }
@@ -146,7 +146,12 @@ pub async fn catch_up(session: &CodingSession) -> laravel::Result<()> {
         let is_news = !found.is_empty();
 
         if !save(session, read, last, found).await? {
-            break;
+            // Another look may have been faster, and this one goes on from there...
+            let Some(latest) = at_work(session).first().await? else {
+                break;
+            };
+            read = latest.steps_read;
+            continue;
         }
 
         read = last;
@@ -162,9 +167,7 @@ pub async fn catch_up(session: &CodingSession) -> laravel::Result<()> {
 /// Save what was read, unless something else did meanwhile or the turn is over.
 async fn save(session: &CodingSession, after: u32, last: u32, found: Vec<Step>) -> laravel::Result<bool> {
     db::transaction(async |_tx| {
-        let is_ours = coding_sessions::working()
-            .filter(CodingSession::id.eq(session.id))
-            .filter(CodingSession::mark.eq(session.mark))
+        let is_ours = at_work(session)
             .filter(CodingSession::steps_read.eq(after))
             .update()
             .steps_read(last)
@@ -182,6 +185,14 @@ async fn save(session: &CodingSession, after: u32, last: u32, found: Vec<Step>) 
         Ok(is_ours)
     })
     .await
+}
+
+/// This session, as long as its turn isn't over.
+fn at_work(session: &CodingSession) -> db::Builder<CodingSession> {
+    coding_sessions::working()
+        .filter(CodingSession::id.eq(session.id))
+        .filter(CodingSession::mark.eq(session.mark))
+        .filter(CodingSession::ended.is_null())
 }
 
 async fn add(session_id: u64, kind: StepKind, text: &str) -> laravel::Result<()> {
@@ -219,6 +230,8 @@ pub async fn told(session: &CodingSession, message: &str) -> laravel::Result<()>
 /// How a turn ended, for its person.
 pub struct End<'a> {
     pub how: Outcome,
+    /// What its nano gets to read. The computer may say something else by the time it can.
+    pub told: &'a str,
     /// What the agent said last, if anything.
     pub said: Option<&'a str>,
     /// Why it couldn't work or didn't get to its end, in our words.
@@ -229,18 +242,13 @@ pub struct End<'a> {
 pub async fn ended(session: &CodingSession, end: End<'_>) -> laravel::Result<()> {
     let is_ours = db::transaction(async |_tx| {
         // Someone may have said stop in the meantime...
-        let Some(mut session) = coding_sessions::working()
-            .filter(CodingSession::id.eq(session.id))
-            .filter(CodingSession::mark.eq(session.mark))
-            .filter(CodingSession::ended.is_null())
-            .first()
-            .await?
-        else {
+        let Some(mut session) = at_work(session).first().await? else {
             return Ok(false);
         };
         let how = end.how;
         let error = end.error.clone();
         update!(session {
+            outcome: Some(end.told.to_owned()),
             worked_ms: worked_ms(&session),
             ended: Some(how),
             ended_at: Some(laravel::now().timestamp()),

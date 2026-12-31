@@ -4,9 +4,10 @@ use app::actions::nanos::open_conversation;
 use app::actions::{chats, coding, coding_sessions, coding_steps, groups, history, runs, spending};
 use app::ai::{Abilities, NanoAgent};
 use app::models::{
-    ApprovalMode, ChatId, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, McpServer, Nano, Run, RunStatus,
-    SignIn, Trigger, User,
+    ApprovalMode, ChatId, CodingAgent, CodingComputer, CodingSession, CodingStep, CodingWorkplace, McpServer, Nano,
+    Outcome, Run, RunStatus, SignIn, Trigger, User,
 };
+use app::services::runner::Runner;
 use app::services::sandbox::{Browser, Halt, Sandbox};
 use app::testing::{join, settle};
 use laravel::ai::{Agent, AgentFake, Reply};
@@ -827,6 +828,76 @@ async fn its_person_sees_what_an_agent_does(app: Application) -> laravel::Result
     coding_steps::forget_old().await?;
     let opened = self::opened(&app, &user, &nano, session.id).await?;
     assert_eq!((&opened["steps"], &opened["is_forgotten"]), (&json!([]), &json!(true)));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn two_looks_at_once_lose_no_step(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = set_up(&sandbox, false).await?;
+    sandbox.go_on(true);
+    let _fake = NanoAgent::fake()
+        .script([starts("Shop"), Reply::text("It’s on it.")])
+        .prevent_stray_prompts();
+    say(&nano, &user, "Fix the cart").await?;
+    let before = session().await?;
+    let first = json!([{ "kind": "ran", "text": "cargo test" }]);
+    let last = json!([{ "kind": "changed", "text": "cart.rs" }]);
+    does(&sandbox, &before, 4, &first);
+    coding_steps::catch_up(&before).await?;
+
+    // This one still thinks that nothing was read, so it finds the first step again...
+    does(&sandbox, &before, 9, &json!([first[0], last[0]]));
+    does(&sandbox, &before, 9, &last);
+    coding_steps::catch_up(&before).await?;
+    let steps = async || {
+        CodingStep::query()
+            .order_by(CodingStep::id.asc())
+            .pluck(CodingStep::text)
+            .await
+    };
+    assert_eq!(steps().await?, ["cargo test", "cart.rs"]);
+
+    // Nothing comes after the end.
+    CodingSession::query().update().ended(Some(Outcome::Done)).await?;
+    does(&sandbox, &before, 12, &first);
+    coding_steps::catch_up(&before).await?;
+    assert_eq!(steps().await?.len(), 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_busy_nano_hears_later_what_its_person_saw(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = set_up(&sandbox, false).await?;
+    sandbox.go_on(true);
+    let fake = NanoAgent::fake()
+        .script([starts("Shop"), Reply::text("It’s on it.")])
+        .reply("It’s fixed.")
+        .prevent_stray_prompts();
+    say(&nano, &user, "Fix the cart").await?;
+    let session = session().await?;
+
+    let busy = laravel::resolve::<Runner>()
+        .await?
+        .reserve(nano.id)
+        .expect("a free nano");
+    sandbox.answer_commands(&format!("{} done\nFixed it.", session.session));
+    sandbox.go_on(false);
+    coding_sessions::follow().await?;
+    assert_eq!(chat(&nano, &user).await?["coding"][0]["state"], "done");
+
+    // Its computer has forgotten about it by the time the nano is free...
+    sandbox.answer_commands("");
+    drop(busy);
+    coding_sessions::follow().await?;
+    settle(&nano).await?;
+    fake.assert_prompted(|prompt| {
+        prompt.text().contains("Claude Code is done.") && prompt.text().contains("Fixed it.")
+    });
+    assert_eq!(chat(&nano, &user).await?["coding"][0]["state"], "done");
 
     Ok(())
 }

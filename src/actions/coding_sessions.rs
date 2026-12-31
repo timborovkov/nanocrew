@@ -272,9 +272,24 @@ impl Over {
         }
     }
 
+    /// As it was saved once it was seen, or nothing while it works.
+    fn saved(session: &CodingSession) -> Option<Self> {
+        let (how, told) = (session.ended?, session.outcome.clone()?);
+
+        Some(Self {
+            told,
+            how,
+            said: None,
+            error: session.error.clone(),
+            // One that failed at its work said why itself...
+            worked: how != Outcome::Failed || session.error.is_none(),
+        })
+    }
+
     fn end(&self) -> End<'_> {
         End {
             how: self.how,
+            told: &self.told,
             said: self.said.as_deref(),
             error: self.error.clone(),
         }
@@ -974,6 +989,15 @@ async fn look(session: CodingSession) -> laravel::Result<()> {
         return end(&session, true).await;
     };
 
+    // Its nano was busy, and hears the same as its person saw...
+    if let Some(over) = Over::saved(&session) {
+        if laravel::resolve::<Runner>().await?.is_active(nano.id) {
+            return Ok(());
+        }
+
+        return wake(&nano, &session, &over).await;
+    }
+
     if session.command.as_deref() == Some("") {
         return look_at_beginning(&nano, &session).await;
     }
@@ -1432,6 +1456,15 @@ git checkout -q main; git config --global url./tmp/origin.insteadOf https://gith
             did.output.trim(),
             "{\"line\":2,\"steps\":[{\"kind\":\"said\",\"text\":\"On it.\"},\
              {\"kind\":\"ran\",\"text\":\"echo [the token for GitHub]\"}]}\n{\"line\":3,\"steps\":[]}"
+        );
+
+        // One line that's just too long to print doesn't hold up what comes after it...
+        let long = r#"jq -nc '{type: "assistant", message: {content: [(range(5) | 2000), 1824] | map({type: "text", text: ("x" * .)})}},
+            {type: "assistant", message: {content: [{type: "text", text: "After it."}]}}' >/workspace/results/long.out"#;
+        let look = coding_steps::look("long", 0, steps);
+        assert_eq!(
+            sandbox.run(&name, &format!("{long}\n{look}")).await?.output.trim(),
+            "{\"line\":2,\"steps\":[{\"kind\":\"said\",\"text\":\"After it.\"}]}\n{\"line\":2,\"steps\":[]}"
         );
 
         let more = run("mara/shop", "", one, "", "more").await?;

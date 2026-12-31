@@ -44,7 +44,7 @@ pub struct CodingSession {
     pub mark: u64,
     /// What the computer calls it. Only while it works, and empty until the computer has begun.
     pub command: Option<String>,
-    /// How it went, for the nano.
+    /// How it went, for the nano. It's saved with `ended`, so the nano hears the same as its person saw.
     pub outcome: Option<String>,
     /// How its latest turn ended, which its line says at once. The nano may only hear of it later, and `command` is
     /// there until then. None while it works, and from before this was kept.
