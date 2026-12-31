@@ -8,6 +8,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use laravel::ai::{Attachment, AttachmentSource, ContentPart, Message, PendingStep, Role};
+use sha2::{Digest, Sha256};
 
 use super::chosen_model::ChosenModel;
 use crate::actions::pictures::Redrawn;
@@ -88,16 +89,21 @@ impl PagePictures {
         });
     }
 
-    /// The same for a picture among its files. Returns what to call it in the result, or it won't be found there.
+    /// The same for a picture among its files, unless it's in sight already. Returns what to call it in the result, or
+    /// it won't be found there. The same picture always has the same name, or `Repeats` would take each look for
+    /// something new.
     pub fn show_file(&self, call: &str, picture: &Redrawn) -> String {
-        let name = laravel::str::random(8).to_lowercase();
+        let hash = Sha256::digest(&picture.bytes);
+        let name: String = hash.iter().take(6).map(|byte| format!("{byte:02x}")).collect();
 
-        self.add(Pages {
-            call: call.to_owned(),
-            address: name.clone(),
-            is_file: true,
-            pictures: vec![(0, Attachment::from_bytes(&picture.bytes, picture.media_type))],
-        });
+        if !self.missing(&name, 0..1).is_empty() {
+            self.add(Pages {
+                call: call.to_owned(),
+                address: name.clone(),
+                is_file: true,
+                pictures: vec![(0, Attachment::from_bytes(&picture.bytes, picture.media_type))],
+            });
+        }
 
         name
     }

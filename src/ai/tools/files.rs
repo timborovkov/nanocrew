@@ -2,6 +2,7 @@ use laravel::ai::{self, ToolContext};
 use laravel::container::Inject;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 
 use crate::actions::pictures;
 use crate::ai::NanoAgent;
@@ -14,6 +15,9 @@ const MAX_CHARS: usize = 32_000;
 const MAX_READ_BYTES: usize = 4 * (MAX_CHARS + MAX_LINES);
 /// Enough of a file to tell what kind of picture it is.
 const PICTURE_START: usize = 16;
+
+/// Many calls can run at once, and each picture is in memory until it's drawn. So only a few are at a time.
+static PICTURES_AT_ONCE: Semaphore = Semaphore::const_new(4);
 
 /// List what's in a folder on your computer.
 #[ai::tool]
@@ -56,7 +60,10 @@ pub async fn read_file(
     let read = sandbox.read_lines(&agent.nano.sandbox, &path, first, count + 1, MAX_READ_BYTES);
 
     match whole_letters(agent.used(read.await)?) {
-        Ok(text) if first > 1 || !pictures::is_one(text.as_bytes()) => Ok(page(text.lines(), first, count)),
+        // A few pictures are valid text too, but no text has a NUL like their headers do...
+        Ok(text) if first > 1 || !text.contains('\0') || !pictures::is_one(text.as_bytes()) => {
+            Ok(page(text.lines(), first, count))
+        }
         _ => look_at(agent, &call, &sandbox, &path).await,
     }
 }
@@ -81,6 +88,7 @@ async fn look_at(agent: &NanoAgent, call: &ToolContext, sandbox: &Sandbox, path:
         ));
     }
 
+    let _turn = PICTURES_AT_ONCE.acquire().await?;
     let read = sandbox.read_file(name, path, pictures::MAX_BYTES).await;
     let bytes = agent.used(read).map_err(|error| {
         if error.status() == 413 {
@@ -95,8 +103,8 @@ async fn look_at(agent: &NanoAgent, call: &ToolContext, sandbox: &Sandbox, path:
     let shown = agent.pictures.show_file(&call.tool_call_id, &picture);
 
     Ok(format!(
-        "This file is a picture. You see it right after this as picture {shown}, at {width} × {height} pixels. It only \
-         stays in sight for a while, so read the file again if you need another look."
+        "This file is a picture. You see it as picture {shown}, at {width} × {height} pixels. It only stays in sight for a \
+         while. If you don't see picture {shown}, read the file again, and never guess what it shows."
     ))
 }
 
