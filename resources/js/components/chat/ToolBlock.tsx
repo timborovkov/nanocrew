@@ -229,20 +229,12 @@ function Call({ nanoId, use, services, asked, held, working, startingComputer, o
     const note = isWaiting ? undefined : shortNote(use);
 
     if (note) {
-        const place = placeForSecret(use);
-
         return (
             <ToolLine
                 icon={icon}
                 title={note}
                 onOpen={onOpen}
-                status={
-                    place && (
-                        <Link href={place.href} className="text-link hover:underline">
-                            {place.label}
-                        </Link>
-                    )
-                }
+                status={<PlaceForSecret use={use} />}
             />
         );
     }
@@ -281,6 +273,17 @@ function Call({ nanoId, use, services, asked, held, working, startingComputer, o
             {hasDetails && <Details nanoId={nanoId} view={view} waiting={isWaiting} />}
         </ToolLine>
     );
+}
+
+/** The way to where it goes, for what may not go into memory. */
+function PlaceForSecret({ use }: Pick<Props, 'use'>) {
+    const place = placeForSecret(use);
+
+    return place ? (
+        <Link href={place.href} className="text-link hover:underline">
+            {place.label}
+        </Link>
+    ) : null;
 }
 
 /** What it does, and how long what goes in is if that doesn't fit on screen. */
