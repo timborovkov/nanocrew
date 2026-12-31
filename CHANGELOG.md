@@ -23,6 +23,8 @@ Changed:
 - **Your first provider also brings a model for pictures**, if it has one, so nanos can make them without more setup. Each costs a few cents, and your nano asks first on Ask. Pick None in Settings, under Models, if you don't want that. If you connected a provider before this update, nothing changes for you.
 - **Nanos work faster on your servers.** Within one task, commands over SSH to the same machine share a connection, so only the first has to sign in. It needs the newest computer image.
 - Nanos can read parts of text files over 1 MB, such as logs and data, and pick how many lines.
+- **Nanos only promise what they can keep.** One says that it'll come back to you later only if something will wake it for that, such as a routine, a long command, a subagent or a coding agent.
+- **Subagents and coding agents get clearer tasks.** Nanos tell them the goal, the limits, what they may change and what proves that it's done.
 - **Nanos ask the nano that would know.** Before one says that it doesn't know something, it asks a nano that's more likely to, such as the one that looks after your analytics.
 
 Fixed:
@@ -33,6 +35,8 @@ Fixed:
 - **The built-in search fails far less often.** A search showed as failed when Google had answered that there's nothing and only DuckDuckGo refused. Now it only fails when neither answers. DuckDuckGo is only asked when Google finds nothing, and never twice within five seconds, so it refuses less. When both refuse, nanos are told to stop searching for a while.
 
 Security:
+
+- **Nanos can't save keys and passwords to their memory.** When one tries, what looks like a key or a password is refused, and the nano hears why. Nanocrew can't recognise every one. What you type into a memory yourself is saved as it is. [Memory](https://github.com/timborovkov/nanocrew/blob/main/docs/using.md#memory-and-skills)
 
 ## 0.3.3
 

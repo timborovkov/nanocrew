@@ -312,7 +312,8 @@ pub async fn start_subagent(
     /// One to three words that say what it does. People see it.
     #[validate(min_length = 1, max_length = 80)]
     name: String,
-    /// Everything it needs to know, with what to report back. It can't see this chat.
+    /// Everything it needs to know, because it can't see this chat: the goal, the limits, what it may change, what
+    /// proves that it's done, and what to report back. A failing test is something to report, not a failed task.
     #[validate(min_length = 1, max_length = 8_000)]
     task: String,
     /// What kind of subagent: coding writes and changes code, writing writes texts for people, and review checks work

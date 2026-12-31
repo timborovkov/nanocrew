@@ -249,7 +249,7 @@ static SAID: LazyLock<Regex> = LazyLock::new(|| {
         (?:[\ ]?\([^)\n]{0,40}\))?
         [\x22'`*_]*
         (?<sign>
-            (?<about>[\ ](?:for|of|to|für|fürs|vom|von|zum|zur|para|del|de|pour)[\ ][^\n:=.,;!?]{1,40}?
+            (?<about>[\ ](?:for|of|to|at|für|fürs|bei|vom|von|zum|zur|para|del|de|pour)[\ ][^\n:=.,;!?]{1,40}?
                 (?:(?<told>[^\S\n]*[:=：＝][^\S\n]*)|[^\S\n]+(?:is[t]?|lautet|es|est)[:\s]+))
             | (?<set>[^\S\n]*(?:=>|->|[:=：＝])[^\S\n]*)
             | [^\S\n]+(?:is[t]?|lautet|es|est)[:\s]+
@@ -1141,6 +1141,14 @@ mod tests {
             ("Password: hunter", "Password: [left out]"),
             ("password = correct horse battery", "password = [left out]"),
             ("The password is hunter2!", "The password is [left out]"),
+            (
+                "The password at the print shop is tin-kettle-58.",
+                "The password at the print shop is [left out].",
+            ),
+            (
+                "Das Passwort bei der Druckerei ist Sommer2024!",
+                "Das Passwort bei der Druckerei ist [left out]",
+            ),
             ("**Password**: `tea time`", "**Password**: `[left out]`"),
             (
                 "{\"password\": \"tea\", \"user\": \"ann\"}",
@@ -1294,6 +1302,7 @@ mod tests {
     fn keeps_everything_else() {
         for text in [
             "The password is stored in the vault.",
+            "The password at work is changed every month.",
             "Never share a password, token or key.",
             "Keep replies under max_tokens: 100000.",
             "API key: ask Ann for one",

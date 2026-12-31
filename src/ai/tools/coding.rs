@@ -26,8 +26,9 @@ pub(crate) async fn start_coding(
     /// What it is in a few words, such as "the login page".
     #[validate(min_length = 1, max_length = 80)]
     name: String,
-    /// All it needs to know: what your owner wants, why, and how to tell that it works. It opens a pull request
-    /// with what it changed by itself. Only if your owner doesn't want one, say so here.
+    /// All it needs to know: the goal and why, the limits, what it may change, and what proves that it's done. A
+    /// failing test is something to report, not a failed task. It opens a pull request with what it changed by
+    /// itself. Only if your owner doesn't want one, say so here.
     #[validate(min_length = 1, max_length = 10_000)]
     task: String,
 ) -> laravel::Result<Value> {

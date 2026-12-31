@@ -1,12 +1,19 @@
+use std::time::{Duration, Instant};
+
 use laravel::db;
 use laravel::model::{create, update};
 use serde::Serialize;
 
 use crate::models::{Memory, Nano, Person, User};
 use crate::services::feed::{Audience, Feed, FeedEvent};
+use crate::services::hidden;
+use crate::services::imports::secrets;
 
 /// How much one nano can keep, and how much a space's nanos can keep together.
 pub(super) const MAX_CHARS: usize = 16_000;
+
+/// Facts are short, so only the first look since a start takes any time: the patterns are put together then.
+const TIME_TO_LOOK: Duration = Duration::from_secs(30);
 
 /// How saving a memory went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +99,7 @@ pub async fn save(
     text: &str,
 ) -> laravel::Result<Saved> {
     let (author, text) = (author.into(), text.trim());
+    refuse_secrets(&author, text)?;
 
     let saved = db::transaction(async |_tx| {
         let mut kept = kept(space_id, nano_id).await?;
@@ -186,6 +194,7 @@ pub async fn correct(
     text: &str,
 ) -> laravel::Result<Saved> {
     let (author, text) = (author.into(), text.trim());
+    refuse_secrets(&author, text)?;
 
     let saved = db::transaction(async |_tx| {
         let mut memory = Memory::find_or_fail(memory.id).await?;
@@ -239,6 +248,30 @@ pub async fn forget(memory: &Memory, seen: Option<&str>) -> laravel::Result<Save
     announce(memory.space_id, memory.nano_id).await?;
 
     Ok(saved)
+}
+
+/// Keep keys and passwords out of what a nano writes. What a person types is theirs, so that stays as it is. The error
+/// only says what kind of thing it was, because it ends up in the chat.
+fn refuse_secrets(author: &Author, text: &str) -> laravel::Result<()> {
+    if author.nano_id.is_none() {
+        return Ok(());
+    }
+
+    // Hidden characters could keep one from being found...
+    let mut text = hidden::strip(text);
+    let found = secrets::leave_out(&mut text, Instant::now() + TIME_TO_LOOK)
+        .ok_or_else(|| laravel::abort_with(422, "Nothing was saved, because checking it took too long. Try again."))?;
+
+    match found.first() {
+        None => Ok(()),
+        Some(kind) => Err(laravel::abort_with(
+            422,
+            format!(
+                "Nothing was saved, because this seems to have {kind} in it, and those never go in your memory. Save \
+                 the fact without it, if it's still worth keeping."
+            ),
+        )),
+    }
 }
 
 /// Whether the shared memory has room for everything this nano remembers.
