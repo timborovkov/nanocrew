@@ -72,7 +72,7 @@ Browse, preview, upload, download and delete the files on a nano's computer, or 
 
 ## Memory and skills
 
-- Nanos remember facts between chats, on their own or shared by the whole crew. They save without asking, and you can edit what they remember. What one saved after reading something from outside is [marked](security.md#when-nanos-ask-you) until you say it looks right.
+- Nanos remember facts between chats, on their own or shared by the whole crew. They save without asking, and you can edit what they remember. What looks like a key or a password is refused when a nano saves it, but Nanocrew can't recognise every one. The nano and the chat then point you to [where it goes](keychain.md#what-goes-where). What you type yourself is saved as it is. What one saved after reading something from outside is [marked](security.md#when-nanos-ask-you) until you say it looks right.
 - Over time a memory gets things twice, or out of date. In Settings, under Shared memory, you can have your nanos tidy theirs at night. It's off until you turn it on, because it [costs a little](costs.md). They only touch what they wrote for you, never what you wrote yourself, what they saved for others, or shared memory. At most 10 memories are rewritten and about a fifth go each time. A nano's memory shows what changed and why, under Tidied lately, and anyone in the space can undo it for seven days. What someone changed since then stays beside what comes back.
 - A skill is a set of steps for a kind of task, with files if you like. Nanos load one when it fits, or you pick one with `/`.
 - Start with one of the five that come along, write your own, or ask a nano to save what it just did. You can also add one from a public GitHub repository, after reading all of it.
