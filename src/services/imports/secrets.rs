@@ -1167,8 +1167,8 @@ mod tests {
                 "The password with the print shop is [left out].",
             ),
             (
-                "Das Passwort im Laden ist Sommer2024!",
-                "Das Passwort im Laden ist [left out]",
+                "Das Passwort im Laden lautet Sommer2024!",
+                "Das Passwort im Laden lautet [left out]",
             ),
             (
                 "Passwort bei der Druckerei: Sommer2024!",
