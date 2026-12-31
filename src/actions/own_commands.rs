@@ -445,8 +445,6 @@ pub async fn shown(nano: &Nano, viewer: Person) -> laravel::Result<Vec<Shown>> {
         .map(|command| Shown {
             key: format!("own-command-{}", command.id),
             what: command.command,
-            workplace: None,
-            agent: None,
             computer: names.get(&command.own_computer_id).cloned(),
         })
         .collect())

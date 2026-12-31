@@ -64,7 +64,9 @@ export default function SidePanel({ label, onClose, bar, wide = false, wasOpen, 
             <header className="app-bar flex shrink-0 items-center gap-1 border-b px-4">
                 {bar ?? (
                     <>
-                        <h2 className="flex-1 text-body-lg font-medium">{label}</h2>
+                        <h2 className="min-w-0 flex-1 truncate text-body-lg font-medium">
+                            {label}
+                        </h2>
                         <Button
                             variant="ghost"
                             size="icon"

@@ -7,6 +7,7 @@ use laravel::db;
 use laravel::model::{create, update};
 use laravel::time::{SignedDuration, Timestamp};
 use serde::Serialize;
+use tokio::sync::Semaphore;
 use tokio::sync::mpsc::{Receiver, Sender, unbounded_channel};
 use tokio::time::{Instant, MissedTickBehavior, interval, timeout, timeout_at};
 
@@ -21,6 +22,7 @@ use crate::services::own_computers::protocol::{
     Broken, Code, FromComputer, GONE_AFTER_SECS, Hello, Keys, Meeting, Opening, PING_EVERY_SECS, Sealed, ToComputer,
     Why, from_hex, hex,
 };
+use crate::services::strangers::Stranger;
 
 /// How long a code works.
 const CODE_LASTS: SignedDuration = SignedDuration::from_mins(10);
@@ -28,6 +30,8 @@ const MAX_COMPUTERS: usize = 20;
 const MAX_NAME_CHARS: usize = 80;
 /// How long a program gets to say who it is.
 pub const SAYS_WHO_WITHIN: Duration = Duration::from_secs(10);
+/// How many computers can be connected. Strangers have their own room, so they can't take this.
+static ROOM: Semaphore = Semaphore::const_new(500);
 
 /// A new code. This is the only time it can be read.
 #[derive(Clone, Serialize)]
@@ -288,6 +292,8 @@ pub struct Wire {
     pub ping_every: Duration,
     /// How long the other side may say nothing.
     pub gone_after: Duration,
+    /// Its place among those who haven't shown who they are.
+    pub stranger: Option<Stranger>,
 }
 
 impl Wire {
@@ -297,6 +303,7 @@ impl Wire {
             says,
             ping_every: Duration::from_secs(PING_EVERY_SECS),
             gone_after: Duration::from_secs(GONE_AFTER_SECS),
+            stranger: None,
         }
     }
 
@@ -336,7 +343,13 @@ enum Caller {
 /// Speak with whoever opened a line. Anyone can open one, and hears nothing from us before they've shown that they
 /// have a code or know our key. Until they've also shown their own, nothing happens.
 pub async fn carry(mut wire: Wire) -> laravel::Result<()> {
-    let met = timeout(SAYS_WHO_WITHIN, meet(&mut wire)).await.unwrap_or(Ok(None))?;
+    let mut stranger = wire.stranger.take();
+    let meeting = timeout(SAYS_WHO_WITHIN, meet(&mut wire));
+    let met = match &mut stranger {
+        Some(stranger) => stranger.hear(meeting).await.unwrap_or(Ok(Ok(None))),
+        None => meeting.await,
+    }
+    .unwrap_or(Ok(None))?;
     let Some((caller, mut sealed, hello)) = met else {
         return Ok(());
     };
@@ -352,12 +365,18 @@ pub async fn carry(mut wire: Wire) -> laravel::Result<()> {
             Ok(())
         }
         Caller::Known { key } => {
+            // It comes back in a while...
+            let Ok(_place) = ROOM.try_acquire() else {
+                return Ok(());
+            };
             let Some(computer) = returns(&key, &hello).await? else {
                 let goodbye = ToComputer::Goodbye { why: Why::Disconnected };
                 let _ = wire.say_sealed(&mut sealed, &goodbye).await;
 
                 return Ok(());
             };
+
+            drop(stranger);
 
             follow(computer, wire, sealed, &hello.session).await
         }

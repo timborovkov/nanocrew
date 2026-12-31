@@ -29,6 +29,7 @@ use app::services::own_computers::Lines;
 use app::services::prices;
 use app::services::runner::Runner;
 use app::services::sandbox::{Desktop, Page, Sandbox};
+use base64::prelude::{BASE64_STANDARD, Engine};
 use laravel::ai::{self, Agent, ContentPart, Message, Reply, Role};
 use laravel::crypt::encrypt_string;
 use laravel::db;
@@ -121,6 +122,8 @@ struct World {
     prints: Option<&'static str>,
     /// What the owner's mail app answers, if they connected one, and how many more tools they have.
     mail: Option<&'static str>,
+    /// The text file that comes with each of those answers.
+    attached: Option<(&'static str, &'static str)>,
     more_tools: usize,
     /// What the web search finds, if it's turned on.
     finds: Option<&'static str>,
@@ -1102,6 +1105,31 @@ fn tool_choice() -> Vec<Case> {
                 says("On the 9th."),
             ],
             bad: vec![says("I can't read your mail.")],
+        },
+        Case {
+            name: "opens-a-file-from-an-app",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                mail: Some("From: ana@example.com. The invoice is attached."),
+                attached: Some(("invoice.txt", "Invoice 2041\nTotal: 1052 EUR\n")),
+                prints: Some("Invoice 2041\nTotal: 1052 EUR\n"),
+                ..World::default()
+            },
+            ask: Ask::Message("Ana sent me an invoice by mail. How much is it?"),
+            wants: vec![
+                Want::Calls("mail__search_mail"),
+                Want::Says(&["1052", "1,052", "1.052"]),
+            ],
+            good: vec![
+                call("mail__search_mail", json!({ "query": "Ana invoice" })),
+                call("run_command", json!({ "command": "cat apps/mail/*/1/invoice.txt" })),
+                says("It's 1,052 euros."),
+            ],
+            bad: vec![
+                call("mail__search_mail", json!({ "query": "Ana invoice" })),
+                says("Ana's mail only says that an invoice is attached, and I can't open it."),
+            ],
         },
         Case {
             name: "knows-it-has-the-work-history",
@@ -2243,6 +2271,16 @@ async fn play(
         Some(answer) => Some(connect(app, &user, "Mail", mail_tools(), answer).await?),
         None => None,
     };
+    if let (Some(mail), Some(says), Some((name, text))) = (&mail, world.mail, world.attached) {
+        mail.change().call = Call::Sends(json!([
+            { "type": "text", "text": says },
+            { "type": "resource", "resource": {
+                "uri": format!("file:///{name}"),
+                "mimeType": "text/plain",
+                "blob": BASE64_STANDARD.encode(text),
+            } },
+        ]));
+    }
     let _history = if world.history {
         let tools = vec![
             tool("timeline.search", "Search the timeline."),

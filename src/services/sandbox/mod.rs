@@ -1042,6 +1042,11 @@ impl Sandbox {
         self.with_fake(|fake| fake.answer_commands(printed));
     }
 
+    /// Have the next command of the fake with this in it print something, whatever the others do.
+    pub fn answer_once(&self, part: &str, printed: &str) {
+        self.with_fake(|fake| fake.answer_once(part, printed));
+    }
+
     /// Have Codex make this picture on the fake whenever it's asked for one.
     pub fn paint(&self, picture: &[u8]) {
         self.with_fake(|fake| fake.paint(picture));

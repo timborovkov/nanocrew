@@ -20,6 +20,7 @@ pub mod chats;
 pub mod coding;
 pub mod coding_agents;
 pub mod coding_sessions;
+pub mod coding_steps;
 pub mod computers;
 pub mod confirmations;
 pub mod connection_names;

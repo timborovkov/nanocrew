@@ -13,6 +13,9 @@ concurrency:
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+    # A pull request doesn't have to be up to date with main, so two that pass by themselves can still break it together.
+    # That's why main runs everything again.
+    #
     # What a change can't break isn't tested. Any file that isn't named here runs everything but the tests with real
     # containers. Those take long, so a pull request only runs them if it changes something they're about, and main
     # always does.
@@ -106,7 +109,7 @@ jobs:
     tests:
         name: Rust tests, ${{ matrix.part }}
         needs: changes
-        if: github.event_name == 'pull_request' && needs.changes.outputs.rust == 'true'
+        if: needs.changes.outputs.rust == 'true'
         runs-on: ubuntu-latest
         timeout-minutes: 30
         strategy:
@@ -268,9 +271,7 @@ jobs:
                   if sudo target/debug/nanocrew-link status 2> refused; then exit 1; fi
                   grep "doesn't run as root" refused
 
-    # A pull request has to be up to date with main, so main gets exactly what was tested there. Besides the tests with
-    # containers, all that's left is to build the dependencies when they changed, because pull requests can only use what
-    # main has cached.
+    # Builds the dependencies when they changed, because pull requests can only use what main has cached.
     cache:
         name: Cache for the tests
         if: github.event_name == 'push'
@@ -319,9 +320,7 @@ jobs:
                   echo "Lint: $LINT, tests: $TESTS, with containers: $WITH_CONTAINERS, link: $LINK"
                   [[ "$CHANGES" == success ]]
                   lint=success tests=success with_containers='success success' link=success
-                  if [[ "$RUST" == false ]]; then lint=skipped; fi
-                  # On main, they ran in the pull request.
-                  if [[ "$RUST" == false || "$GITHUB_EVENT_NAME" == push ]]; then tests=skipped; fi
+                  if [[ "$RUST" == false ]]; then lint=skipped tests=skipped; fi
                   if [[ "$CONTAINERS" == false ]]; then with_containers='skipped skipped'; fi
                   if [[ "$HAS_LINK" == false ]]; then link=skipped; fi
                   [[ "$LINT" == "$lint" && "$TESTS" == "$tests" && "$WITH_CONTAINERS" == "$with_containers" ]]

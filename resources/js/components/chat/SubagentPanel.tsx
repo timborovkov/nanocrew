@@ -1,16 +1,16 @@
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 
+import { Progress, Task } from '@/components/chat/BesideHead';
 import { Bubble } from '@/components/chat/Bubble';
 import ChatError from '@/components/chat/ChatError';
 import ChatLine from '@/components/chat/ChatLine';
 import Markdown from '@/components/chat/Markdown';
 import Message from '@/components/chat/Message';
 import Speaker from '@/components/chat/Speaker';
-import StopSubagent from '@/components/chat/StopSubagent';
+import StopWork from '@/components/chat/StopWork';
 import Timeline from '@/components/chat/Timeline';
 import WatchedScreen from '@/components/computer/WatchedScreen';
 import SidePanel from '@/components/SidePanel';
-import { Spinner } from '@/components/ui/spinner';
 import { linesOf } from '@/lib/activity';
 import type { Line } from '@/lib/activity';
 import { currentEntries } from '@/lib/chat';
@@ -19,7 +19,6 @@ import { useSubagentDraft } from '@/lib/feed';
 import { useEnding, usePageVisible } from '@/lib/screen';
 import { isAtWork, madeFor, stateOf, stepsOf, whyWithoutSteps, workedFor } from '@/lib/subagents';
 import type { Face, Nano, OpenedSubagent, Service } from '@/lib/types';
-import { cn } from '@/lib/utils';
 
 interface Props {
     subagent: OpenedSubagent;
@@ -34,7 +33,8 @@ const NOTHING: ReadonlySet<never> = new Set();
 /** What a subagent was asked, what it did, and what came of it. */
 export default function SubagentPanel({ subagent, nano, services, onClose }: Props) {
     const scroller = useRef<HTMLDivElement>(null);
-    const { runs, task, error } = subagent;
+    const { id, name, runs, task, state, error } = subagent;
+    const isWorking = state === 'working';
     const entries = stepsOf(currentEntries(subagent, useSubagentDraft(subagent)), task);
     const lines = linesOf(entries, {
         cards: [],
@@ -45,10 +45,20 @@ export default function SubagentPanel({ subagent, nano, services, onClose }: Pro
     });
 
     return (
-        <SidePanel label={subagent.name} onClose={onClose}>
+        <SidePanel label={name} onClose={onClose}>
             <div className="flex h-full flex-col">
                 <div className="shrink-0 space-y-2 px-4 pt-3">
-                    <Progress subagent={subagent} />
+                    <Progress
+                        working={isWorking}
+                        about={[madeFor(subagent), subagent.model, stateOf(subagent)]}
+                        worked={workedFor(subagent, useElapsed(subagent.worked_ms, isWorking))}
+                        stop={
+                            subagent.is_own &&
+                            isAtWork(subagent) && (
+                                <StopWork name={name} address={`/subagents/${id}/stop`} />
+                            )
+                        }
+                    />
                     <Task text={task} />
                     {subagent.on_desktop && <OwnDesktop subagent={subagent} />}
                 </div>
@@ -61,22 +71,6 @@ export default function SubagentPanel({ subagent, nano, services, onClose }: Pro
                 </Timeline>
             </div>
         </SidePanel>
-    );
-}
-
-function Progress({ subagent }: { subagent: OpenedSubagent }) {
-    const isWorking = subagent.state === 'working';
-    const worked = workedFor(subagent, useElapsed(subagent.worked_ms, isWorking));
-
-    return (
-        <div className="flex min-h-6 items-center gap-2 text-body-sm text-muted-foreground">
-            {isWorking && <Spinner aria-hidden="true" className="size-3.5" />}
-            <p className="min-w-0 flex-1 wrap-anywhere">
-                {[madeFor(subagent), subagent.model, stateOf(subagent)].filter(Boolean).join(' · ')}
-                {worked && <span className="tabular-nums"> · {worked}</span>}
-            </p>
-            {subagent.is_own && isAtWork(subagent) && <StopSubagent subagent={subagent} />}
-        </div>
     );
 }
 
@@ -97,38 +91,6 @@ function OwnDesktop({ subagent }: { subagent: OpenedSubagent }) {
                 wanted={visible}
             />
         </figure>
-    );
-}
-
-/** More of a task than this may not fit on a few lines. */
-const LONG = 220;
-
-function Task({ text }: { text: string }) {
-    const [isWhole, setIsWhole] = useState(false);
-    const isLong = text.length > LONG || text.split('\n').length > 4;
-
-    return (
-        <div>
-            <p
-                dir="auto"
-                className={cn(
-                    'text-body wrap-anywhere whitespace-pre-wrap',
-                    isLong && (isWhole ? 'max-h-[40vh] overflow-y-auto' : 'line-clamp-4'),
-                )}
-            >
-                {text}
-            </p>
-            {isLong && (
-                <button
-                    type="button"
-                    aria-expanded={isWhole}
-                    onClick={() => setIsWhole(!isWhole)}
-                    className="mt-1 rounded-sm text-body-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2.75"
-                >
-                    {isWhole ? 'Show less' : 'Show all'}
-                </button>
-            )}
-        </div>
     );
 }
 

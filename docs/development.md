@@ -35,7 +35,7 @@ Install the git hooks once with `bun run hooks`. They check the format before a 
 | Dependency licences and advisories | `cargo deny check`, `bun audit`                                  |
 | Spelling                           | [`typos`](https://github.com/crate-ci/typos)                     |
 
-The frontend checks include [React Doctor](https://react.doctor), which has to report nothing at all. CI runs what a change could break: only the format, spelling and dependencies for the guides, no Rust for the frontend alone, and all but the slowest for the rest. `main` only takes pull requests that pass, and doesn't run their Rust tests again.
+The frontend checks include [React Doctor](https://react.doctor), which has to report nothing at all. CI runs what a change could break: only the format, spelling and dependencies for the guides, no Rust for the frontend alone, and all but the slowest for the rest. `main` only takes pull requests that pass, but they don't have to be up to date with it. So it runs everything again after each merge. If that fails, fix or revert it before you merge anything else.
 
 Two things are slow, so a pull request only runs them if it changes what they're about: the tests with real containers, and building the app's own image. `main` runs the first after every merge, and the second whenever something changed that the image is made of. If one fails there, fix it before the next release, which needs both.
 

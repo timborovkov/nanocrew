@@ -220,6 +220,20 @@ describe('describeTool', () => {
         expect(describeTool(use('gone__create', {}), services).title).toBe('gone: Create');
     });
 
+    test('shows the files that came with an answer', () => {
+        const output = (value: object) =>
+            describeTool(use('mail__save_attachment', {}, value)).output;
+        const files = [
+            { name: 'a\u202E.pdf', path: '/workspace/apps/mail/1/1/a\u202E.pdf' },
+            { name: 'b.zip', problem: 'It’s too large.' },
+        ];
+        const shown =
+            'Saved /workspace/apps/mail/1/1/a⟨U+202E⟩.pdf\nCouldn’t save b.zip: It’s too large.';
+
+        expect(output({ result: '', files })).toBe(shown);
+        expect(output({ result: 'Two files.', files })).toBe(`Two files.\n\n${shown}`);
+    });
+
     test('shows an email as one, with all that goes along', () => {
         const mail = {
             id: 1,

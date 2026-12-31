@@ -383,6 +383,7 @@ const LIVE_PROPS = [
     'group',
     'groupChat',
     'subagent',
+    'openedCoding',
     'pull',
     'pages',
     'page',

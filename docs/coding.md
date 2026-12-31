@@ -41,16 +41,35 @@ Through Composio, nanos can use GitHub, but agents can't, and you type the repos
 
 ## Hand over something
 
-Ask a nano in its own chat, such as “Have the login in the shop fixed, and a pull request opened.” The nano writes the task and ends its turn. The chat shows what the agent works on, and once it's over, the nano tells you how it went. Ask for changes, and the agent goes on in the same session.
+Ask a nano in its own chat, such as “Have the login in the shop fixed, and a pull request opened.” The nano writes the task and ends its turn. The chat [shows what the agent does](#see-what-an-agent-does), and once it's over, the nano tells you how it went. Ask for changes, and the agent goes on in the same session.
 
 - Each session has a copy of the repository and a branch of its own, so several don't get in each other's way. The agent commits there, pushes that branch and opens a pull request. If you don't want one, say so. It never merges or pushes to another branch by itself.
 - The pull request gets [a card in the chat](using.md#pull-requests).
-- **Stop** in the chat ends it too. What it did so far stays.
+- **Stop** at the message box ends the nano's work and all agents it sent off. To end only one, [stop it on its line](#stop-one-agent).
 - For you, three can work at once, for up to six hours each. A nano can send them off five times, and then waits for a new message from you.
 - A session stays with its agent. After you pick another one for a code workplace, nanos start new sessions there.
 - A session's files are deleted two weeks after it last worked, once a new one starts. What was pushed stays on GitHub.
 - It works in a nano's own chat, not in groups, routines or subagents.
 - It counts towards your plan or account with the agent's company, not towards [what you may spend](costs.md) in Nanocrew.
+
+### See what an agent does
+
+Agents that your nano sends off have a card in the chat. At its top are the code workplace they're in and its repository, which lead to your code workplaces in Settings. Below that, each agent has a line with its logo: what it works on, which agent it is, what it does right now and for how long. The line stays once the work is over. It says how that went and links to the pull request.
+
+Click the line, and a panel opens beside the chat with the task and each step: what the agent said, the commands it ran, and the files it read and changed. What it's asked later, and what it does then, comes below.
+
+- Steps come a few seconds after they happen.
+- Mistral Vibe doesn't show its steps. Its line says that it's working and for how long, and the panel gets what it says at the end.
+- Only you see the line, the task and the steps. Others in your space don't, and neither do nanos that work for them.
+- Your nano doesn't read the steps either, only what the agent says at the end.
+- The panel keeps an agent's last 500 steps, and deletes them 30 days after it last worked. The line and the task stay.
+- If the GitHub token shows up in a step, it's left out.
+
+### Stop one agent
+
+The square on an agent's line, or at the top of its panel, stops only that one. Its nano and the other agents go on. What it did so far stays, and a pull request it opened stays open.
+
+Your nano doesn't write to you about that, but it knows with your next message. To have the agent go on, ask your nano.
 
 ### When checks fail
 

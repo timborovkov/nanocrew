@@ -3,6 +3,7 @@ import { memo } from 'react';
 import AnswerCard from '@/components/chat/AnswerCard';
 import { Bubble, HiddenRuns } from '@/components/chat/Bubble';
 import type { Actions } from '@/components/chat/Bubble';
+import CodingCards from '@/components/chat/CodingCards';
 import ExchangeEntry from '@/components/chat/ExchangeEntry';
 import FoldLine from '@/components/chat/FoldLine';
 import PullCard from '@/components/chat/PullCard';
@@ -12,7 +13,7 @@ import WaitingCard from '@/components/chat/WaitingCard';
 import type { Line } from '@/lib/activity';
 import { isAlike } from '@/lib/same';
 import { approvalNote, exchangeIn } from '@/lib/teamwork';
-import type { Exchange, Service, Subagent } from '@/lib/types';
+import type { CodingSession, Exchange, Service, Subagent } from '@/lib/types';
 
 interface Props extends Actions {
     line: Line;
@@ -21,6 +22,8 @@ interface Props extends Actions {
     exchanges: Exchange[];
     /** The subagents that have their line here. */
     started?: Subagent[];
+    /** The same for coding agents. */
+    coding?: CodingSession[];
     services: Service[];
     startingComputer: boolean;
     onOpen: (key: string) => void;
@@ -38,6 +41,7 @@ export default memo(function ChatLine({
     group,
     exchanges,
     started,
+    coding,
     services,
     startingComputer,
     onOpen,
@@ -71,6 +75,10 @@ export default memo(function ChatLine({
 
             if (part) {
                 return <ExchangeEntry name={line.key} part={part} />;
+            }
+
+            if (coding) {
+                return <CodingCards sessions={coding} />;
             }
 
             return started ? (
@@ -120,12 +128,12 @@ export default memo(function ChatLine({
     }
 }, isAsBefore);
 
-/** The line itself, its nano and its subagents are put together anew each time, from parts that stay the same. */
+/** The line itself, its nano and the work beside it are put together anew each time, from parts that stay the same. */
 function isAsBefore(before: Props, next: Props): boolean {
     const names = Object.keys({ ...before, ...next }) as (keyof Props)[];
 
     return names.every((name) =>
-        ['line', 'nano', 'started'].includes(name)
+        ['line', 'nano', 'started', 'coding'].includes(name)
             ? isAlike(before[name], next[name])
             : Object.is(before[name], next[name]),
     );

@@ -9,14 +9,15 @@ use laravel::model::{create, update};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::actions::awaited_commands::{self, Shown};
+use crate::actions::awaited_commands;
 use crate::actions::coding::{self, State};
+use crate::actions::coding_steps::{self, End};
 use crate::actions::delegation::{Aftermath, plain};
 use crate::actions::{coding_agents, github_access, pull_requests, runs, spending, workplaces};
 use crate::ai::tools::coding::Coding;
 use crate::models::{
-    AskedWorkplace, Checks, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, Nano, Person, PullRequest,
-    PullState, Run, RunStatus, Trigger, User,
+    AskedWorkplace, Checks, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, Nano, Outcome, Person,
+    PullRequest, PullState, Run, RunStatus, Trigger, User,
 };
 use crate::services::feed::Feed;
 use crate::services::pull_requests::Link;
@@ -62,6 +63,8 @@ work="/workspace/work/$session"
 results=/workspace/results
 out="$results/$session.out"
 log="$results/$session.log"
+# Or what this turn does would seem to begin with all of the last one. Codex named its session there...
+[ -e "$out" ] && mv -f "$out" "$results/$session.before"
 command -v "$agent" >/dev/null || { say signed_out; exit; }
 is_signed_in >/dev/null 2>&1 </dev/null
 # If that took too long to tell, the agent finds out by itself...
@@ -157,6 +160,41 @@ impl<'a> Ending<'a> {
         }
     }
 
+    fn how(&self) -> Outcome {
+        match self {
+            Self::Done(_) => Outcome::Done,
+            Self::Unclear => Outcome::Unfinished,
+            _ => Outcome::Failed,
+        }
+    }
+
+    fn said(&self) -> Option<&'a str> {
+        match self {
+            Self::Done(said) | Self::Failed(said) => Some(said),
+            _ => None,
+        }
+    }
+
+    /// Why it couldn't work, for its person. What it said itself is one of its steps.
+    fn error(&self, agent: CodingAgent) -> Option<String> {
+        let name = agent.name();
+
+        match self {
+            Self::Done(_) | Self::Failed(_) => None,
+            Self::SignedOut => Some(format!(
+                "{name} isn’t signed in. You can sign in again in Settings, under Coding."
+            )),
+            Self::NoRepository => Some(
+                "The computer couldn’t get the repository or its branch from GitHub. For a private one, connect GitHub \
+                 in Settings, under Apps, and turn on “Sign in git and gh with this token”."
+                    .to_owned(),
+            ),
+            Self::Gone => Some("The files of this session are deleted, so it can’t go on there.".to_owned()),
+            Self::NeverBegan => Some(format!("{name} was ended before it had the task.")),
+            Self::Unclear => Some(format!("{name} was ended before it said how it went. It may have done part of it.")),
+        }
+    }
+
     fn told(&self, agent: CodingAgent) -> String {
         let name = agent.name();
         let quoted = |said: &str| format!("<said>\n{}\n</said>", said.replace('<', "&lt;"));
@@ -190,6 +228,10 @@ impl<'a> Ending<'a> {
 /// How a turn of an agent went, for its nano.
 struct Over {
     told: String,
+    how: Outcome,
+    said: Option<String>,
+    /// What its person reads about it, if there's more to say than how it went.
+    error: Option<String>,
     /// Whether it got to the work, so something may have come of it.
     worked: bool,
 }
@@ -198,21 +240,58 @@ impl Over {
     fn from(ending: &Ending<'_>, agent: CodingAgent) -> Self {
         Self {
             told: ending.told(agent),
+            how: ending.how(),
+            said: ending.said().map(str::to_owned),
+            error: ending.error(agent),
             worked: matches!(ending, Ending::Done(_) | Ending::Failed(_) | Ending::Unclear),
         }
     }
 
-    fn cut_off(told: &str) -> Self {
+    fn cut_off(told: &str, error: &str) -> Self {
         Self {
             told: told.to_owned(),
+            how: Outcome::Unfinished,
+            said: None,
+            error: Some(error.to_owned()),
             worked: true,
         }
     }
 
-    fn without_work(told: &str) -> Self {
+    fn too_long() -> Self {
+        Self::cut_off(
+            TOO_LONG,
+            "It worked for six hours without getting to its end, so it was stopped.",
+        )
+    }
+
+    fn without_work(told: &str, error: &str) -> Self {
         Self {
+            how: Outcome::Failed,
             worked: false,
-            ..Self::cut_off(told)
+            ..Self::cut_off(told, error)
+        }
+    }
+
+    /// As it was saved once it was seen, or nothing while it works.
+    fn saved(session: &CodingSession) -> Option<Self> {
+        let (how, told) = (session.ended?, session.outcome.clone()?);
+
+        Some(Self {
+            told,
+            how,
+            said: None,
+            error: session.error.clone(),
+            // One that failed at its work said why itself...
+            worked: how != Outcome::Failed || session.error.is_none(),
+        })
+    }
+
+    fn end(&self) -> End<'_> {
+        End {
+            how: self.how,
+            told: &self.told,
+            said: self.said.as_deref(),
+            error: self.error.clone(),
         }
     }
 }
@@ -253,6 +332,7 @@ pub async fn for_run(nano: &Nano, run: &Run) -> laravel::Result<Coding> {
 pub async fn start(
     nano: &Nano,
     run_id: Option<u64>,
+    call_id: &str,
     workplace: &CodingWorkplace,
     task: &Task<'_>,
 ) -> laravel::Result<CodingSession> {
@@ -271,6 +351,8 @@ pub async fn start(
             workplace: workplace.name.as_str(),
             repository: workplace.repository.as_str(),
             what: task.what,
+            task: task.task,
+            call_id: call_id,
             session: Uuid::new_v4().to_string(),
             chain: run.chain.as_str(),
             asked_in: asked_in,
@@ -290,6 +372,7 @@ pub async fn start(
 pub async fn go_on(
     nano: &Nano,
     run_id: Option<u64>,
+    call_id: &str,
     workplace: &CodingWorkplace,
     id: u64,
     message: &str,
@@ -355,13 +438,19 @@ pub async fn go_on(
             asked_in: asked_in,
             turns: before + 1,
             begun_by: Some(run.id),
+            call_id: call_id,
             mark: new_mark(),
             command: Some(String::new()),
             run_id: None::<u64>,
             outcome: None::<String>,
+            ended: None::<Outcome>,
+            error: None::<String>,
+            steps_read: 0_u32,
+            quiet: false,
             began_at: laravel::now().timestamp(),
         })
         .await?;
+        coding_steps::told(&session, message).await?;
 
         Ok(session)
     })
@@ -376,7 +465,29 @@ pub async fn stop(nano: &Nano, person: Person, id: u64) -> laravel::Result<()> {
         return Err(laravel::abort_with(404, "There's no such session."));
     };
 
-    end(&session).await
+    end(&session, false).await
+}
+
+/// End only what this session's agent does, for its person. The nano goes on with whatever else it does, and reads
+/// about it with its next turn.
+pub async fn stop_one(nano: &Nano, session: &CodingSession) -> laravel::Result<()> {
+    let aftermath = db::transaction(async |_tx| {
+        // It may have ended meanwhile, and then the nano still has to hear how it went...
+        let working = working()
+            .filter(CodingSession::id.eq(session.id))
+            .filter(CodingSession::mark.eq(session.mark))
+            .filter(CodingSession::ended.is_null())
+            .get()
+            .await?;
+        stop_waiting(&working, true).await?;
+
+        Ok(Aftermath::halting(
+            working.into_iter().map(|session| (nano.clone(), session)).collect(),
+        ))
+    })
+    .await?;
+
+    aftermath.carry_out().await
 }
 
 async fn waiting_run(run_id: Option<u64>) -> laravel::Result<Run> {
@@ -523,6 +634,7 @@ async fn begin(
         Ok(CommandOutput { output, .. }) => {
             let ending = Ending::read(&output, &session.session);
             note(&session, &ending).await?;
+            is_over(&session, &Over::from(&ending, session.agent)).await?;
 
             // What it said is for a run of its own, which knows that it's from outside...
             if matches!(ending, Ending::Done(_) | Ending::Failed(_)) {
@@ -532,13 +644,13 @@ async fn begin(
                 return Ok(session);
             }
 
-            let_go(vec![session.id]).await?;
+            stop_waiting(std::slice::from_ref(&session), false).await?;
 
             return Err(laravel::abort_with(409, ending.told(session.agent)));
         }
         // It may have begun all the same...
         Err(error) => {
-            end(&session).await?;
+            end(&session, false).await?;
 
             return Err(error);
         }
@@ -587,7 +699,7 @@ pub async fn stopped(nano: &Nano, person: Person, spared: Option<&str>) -> larav
     let mut sessions = theirs(nano, person).get().await?;
     sessions.retain(|session| spared != Some(session.chain.as_str()));
 
-    let_go(sessions.iter().map(|session| session.id).collect()).await?;
+    stop_waiting(&sessions, true).await?;
     of(nano, person)
         .filter(CodingSession::pull_request_id.is_not_null())
         .filter(CodingSession::chain.ne(spared.unwrap_or_default()))
@@ -615,7 +727,7 @@ pub async fn stopped_all(nano: Option<&Nano>, person: Option<Person>) -> laravel
     };
 
     let sessions = theirs(working()).get().await?;
-    let_go(sessions.iter().map(|session| session.id).collect()).await?;
+    stop_waiting(&sessions, true).await?;
     theirs(followed()).update().pull_request_id(None::<u64>).await?;
     let nanos = Nano::query()
         .filter(
@@ -641,8 +753,8 @@ pub async fn stopped_all(nano: Option<&Nano>, person: Option<Person>) -> laravel
     ))
 }
 
-async fn end(session: &CodingSession) -> laravel::Result<()> {
-    let_go(vec![session.id]).await?;
+async fn end(session: &CodingSession, quiet: bool) -> laravel::Result<()> {
+    stop_waiting(std::slice::from_ref(session), quiet).await?;
     halt(session).await;
 
     Ok(())
@@ -673,15 +785,31 @@ pub async fn halt(session: &CodingSession) {
     }
 }
 
-/// Nobody waits for these any more.
-async fn let_go(ids: Vec<u64>) -> laravel::Result<()> {
-    CodingSession::query()
-        .filter(CodingSession::id.is_in(ids))
-        .update()
-        .command(None::<String>)
-        .pull_request_id(None::<u64>)
-        .await
-        .map(|_| ())
+/// Nobody waits for these any more. A `quiet` one was stopped by someone, so its nano has to read that later. One
+/// that was over already stays as it ended.
+async fn stop_waiting(sessions: &[CodingSession], quiet: bool) -> laravel::Result<()> {
+    for session in sessions {
+        CodingSession::query()
+            .filter(CodingSession::id.eq(session.id))
+            .filter(CodingSession::mark.eq(session.mark))
+            .filter(CodingSession::command.is_not_null())
+            .filter(CodingSession::ended.is_null())
+            .update()
+            .ended(Some(Outcome::Stopped))
+            .ended_at(Some(laravel::now().timestamp()))
+            .worked_ms(coding_steps::worked_ms(session))
+            .quiet(quiet)
+            .await?;
+        CodingSession::query()
+            .filter(CodingSession::id.eq(session.id))
+            .filter(CodingSession::mark.eq(session.mark))
+            .update()
+            .command(None::<String>)
+            .pull_request_id(None::<u64>)
+            .await?;
+    }
+
+    Ok(())
 }
 
 /// Whether the nano goes on for this person by itself.
@@ -689,22 +817,7 @@ pub async fn has_any(nano: &Nano, person: Person) -> laravel::Result<bool> {
     theirs(nano, person).exists().await
 }
 
-pub async fn shown(nano: &Nano, viewer: Person) -> laravel::Result<Vec<Shown>> {
-    let sessions = theirs(nano, viewer).order_by(CodingSession::id.asc()).get().await?;
-
-    Ok(sessions
-        .into_iter()
-        .map(|session| Shown {
-            key: format!("coding-{}", session.id),
-            what: session.what,
-            workplace: Some(session.workplace),
-            agent: Some(session.agent),
-            computer: None,
-        })
-        .collect())
-}
-
-fn of(nano: &Nano, person: Person) -> db::Builder<CodingSession> {
+pub fn of(nano: &Nano, person: Person) -> db::Builder<CodingSession> {
     CodingSession::query()
         .filter(CodingSession::nano_id.eq(nano.id))
         .filter(CodingSession::user_id.eq(person.id()))
@@ -714,7 +827,7 @@ fn theirs(nano: &Nano, person: Person) -> db::Builder<CodingSession> {
     of(nano, person).filter(CodingSession::command.is_not_null())
 }
 
-fn working() -> db::Builder<CodingSession> {
+pub fn working() -> db::Builder<CodingSession> {
     CodingSession::query().filter(CodingSession::command.is_not_null())
 }
 
@@ -873,14 +986,29 @@ async fn look(session: CodingSession) -> laravel::Result<()> {
         .is_none_or(|user| user.nanos_paused_at.is_some());
     // Nobody would hear of it, and it costs its owner something...
     let Some(nano) = nano.filter(|_| !is_paused) else {
-        return end(&session).await;
+        return end(&session, true).await;
     };
+
+    // Its nano was busy, and hears the same as its person saw...
+    if let Some(over) = Over::saved(&session) {
+        if laravel::resolve::<Runner>().await?.is_active(nano.id) {
+            return Ok(());
+        }
+
+        return wake(&nano, &session, &over).await;
+    }
 
     if session.command.as_deref() == Some("") {
         return look_at_beginning(&nano, &session).await;
     }
 
     let outcome = outcome(&session).await;
+
+    // Its line says so at once, also while the nano is busy...
+    if let Ok(Some(over)) = &outcome {
+        is_over(&session, over).await?;
+    }
+
     let is_late = laravel::now()
         .timestamp()
         .duration_since(session.began_at)
@@ -890,6 +1018,7 @@ async fn look(session: CodingSession) -> laravel::Result<()> {
     // Also while the nano is busy, which can take long...
     if is_late && !matches!(outcome, Ok(Some(_))) {
         halt(&session).await;
+        is_over(&session, &Over::too_long()).await?;
     }
 
     if laravel::resolve::<Runner>().await?.is_active(nano.id) {
@@ -898,11 +1027,11 @@ async fn look(session: CodingSession) -> laravel::Result<()> {
 
     match outcome {
         Ok(Some(outcome)) => wake(&nano, &session, &outcome).await,
-        Ok(None) if is_late => wake(&nano, &session, &Over::cut_off(TOO_LONG)).await,
+        Ok(None) if is_late => wake(&nano, &session, &Over::too_long()).await,
         Ok(None) => Ok(()),
         Err(error) if is_late => {
             laravel::report(error);
-            wake(&nano, &session, &Over::cut_off(TOO_LONG)).await
+            wake(&nano, &session, &Over::too_long()).await
         }
         Err(error) => Err(error),
     }
@@ -918,26 +1047,50 @@ async fn look_at_beginning(nano: &Nano, session: &CodingSession) -> laravel::Res
     match run.map(|run| run.status) {
         Some(RunStatus::Running | RunStatus::Queued) => Ok(()),
         // Someone else in the space said stop...
-        None | Some(RunStatus::Stopped) => end(session).await,
+        None | Some(RunStatus::Stopped) => end(session, true).await,
         Some(_) => {
             halt(session).await;
-            let over = Over::without_work("It was cut off as it began, so it didn't do the work.");
+            let over = Over::without_work(
+                "It was cut off as it began, so it didn't do the work.",
+                "It was cut off as it began, so it did nothing.",
+            );
+            is_over(session, &over).await?;
             wake(nano, session, &over).await
         }
     }
+}
+
+/// Have the chat say how this turn went, with all its agent did until then.
+async fn is_over(session: &CodingSession, over: &Over) -> laravel::Result<()> {
+    if session.ended.is_some() {
+        return Ok(());
+    }
+
+    // The end matters more than what came right before it...
+    if over.worked
+        && let Err(error) = coding_steps::catch_up(session).await
+    {
+        laravel::report(error);
+    }
+
+    coding_steps::ended(session, over.end()).await
 }
 
 /// How it went, or nothing while it works.
 async fn outcome(session: &CodingSession) -> laravel::Result<Option<Over>> {
     let person = Person::from(&User::find_or_fail(session.user_id).await?);
     let Some(computer) = coding::computer_of(person).await? else {
-        return Ok(Some(Over::cut_off("Your owner deleted the computer it worked on.")));
+        return Ok(Some(Over::cut_off(
+            "Your owner deleted the computer it worked on.",
+            "The computer it worked on is deleted.",
+        )));
     };
     let sandbox = laravel::resolve::<Sandbox>().await?;
 
     if !sandbox.is_running(&computer.sandbox).await? {
         return Ok(Some(Over::cut_off(
             "The computer it worked on was turned off meanwhile, so it didn't get to its end.",
+            "The computer was turned off meanwhile, so it didn’t get to its end.",
         )));
     }
 
@@ -1016,6 +1169,10 @@ async fn hand_over(nano: &Nano, session: &CodingSession, over: &Over) -> laravel
 
         let Some(link) = &pull else { return Ok(Some(None)) };
         let pull = pull_requests::show(nano, &run, None, link).await?;
+        update!(session {
+            opened_pull_id: Some(pull.id)
+        })
+        .await?;
         let is_new = session.pull_request_id != Some(pull.id);
 
         if follows && is_new {
@@ -1087,6 +1244,7 @@ async fn pull_of(nano: &Nano, session: &CodingSession, over: &Over) -> (Option<L
 pub async fn told(run: &Run) -> laravel::Result<Option<String>> {
     let session = CodingSession::query()
         .filter(CodingSession::run_id.eq(run.id))
+        .filter(CodingSession::quiet.eq(false))
         .first()
         .await?;
 
@@ -1204,8 +1362,12 @@ if [ "$1" = auth ]; then [ -e ~/signed-in ] && echo '{"loggedIn": true}'; exit; 
 task=$(cat)
 if [ "$task" = break ]; then echo "no more usage $GH_TOKEN" >&2; exit 1; fi
 echo "$task" >>done.txt; git add . && git commit -qm "$task"
-jq -n --arg result "$task | $2 | $(git log --format=%s | tr '\n' ',') | $(git branch --show-current)" \
-    '{is_error: false, $result}'
+case " $* " in *" --output-format stream-json --verbose "*) ;; *) exit 1 ;; esac
+echo '{"type":"system","subtype":"init"}'
+jq -nc --arg command "cd $PWD && echo $GH_TOKEN" '{type: "assistant", parent_tool_use_id: null, message: {content:
+    [{type: "text", text: "On it."}, {type: "tool_use", name: "Bash", input: {$command}}]}}'
+jq -nc --arg result "$task | $2 | $(git log --format=%s | tr '\n' ',') | $(git branch --show-current)" \
+    '{type: "result", is_error: false, $result}'
 END
 cat >~/.local/bin/codex <<'END'
 #!/bin/bash
@@ -1285,6 +1447,26 @@ git checkout -q main; git config --global url./tmp/origin.insteadOf https://gith
             Ending::read(&second, two),
             Ending::Done("two | --session-id | two,second,first, | claude/bbbbbbbb")
         );
+
+        // What it did is there line by line, without the token...
+        let steps = coding_agents::steps(CodingAgent::Claude).expect("steps");
+        let look = coding_steps::look(one, 0, steps);
+        let did = sandbox.run(&name, &format!("export GH_TOKEN=a.*token\n{look}")).await?;
+        assert_eq!(
+            did.output.trim(),
+            "{\"line\":2,\"steps\":[{\"kind\":\"said\",\"text\":\"On it.\"},\
+             {\"kind\":\"ran\",\"text\":\"echo [the token for GitHub]\"}]}\n{\"line\":3,\"steps\":[]}"
+        );
+
+        // One line that's just too long to print doesn't hold up what comes after it...
+        let long = r#"jq -nc '{type: "assistant", message: {content: [(range(5) | 2000), 1824] | map({type: "text", text: ("x" * .)})}},
+            {type: "assistant", message: {content: [{type: "text", text: "After it."}]}}' >/workspace/results/long.out"#;
+        let look = coding_steps::look("long", 0, steps);
+        assert_eq!(
+            sandbox.run(&name, &format!("{long}\n{look}")).await?.output.trim(),
+            "{\"line\":2,\"steps\":[{\"kind\":\"said\",\"text\":\"After it.\"}]}\n{\"line\":2,\"steps\":[]}"
+        );
+
         let more = run("mara/shop", "", one, "", "more").await?;
         assert_eq!(
             Ending::read(&more, one),

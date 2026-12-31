@@ -16,8 +16,8 @@ use crate::actions::nanos::{Edit, Profile};
 use crate::actions::opened_files::Which;
 use crate::actions::{self, opened_files, page_lists, pages, pull_requests, spaces};
 use crate::models::{
-    self, ApprovalMode, COLOR, Effort, FromOthers, Nano, NanoPolicy, Notify, PICTURES, PagePolicy, PageRevision,
-    Person, User,
+    self, ApprovalMode, COLOR, CodingSession, Effort, FromOthers, Nano, NanoPolicy, Notify, PICTURES, PagePolicy,
+    PageRevision, Person, User,
 };
 use crate::services::feed::Feed;
 use crate::services::sandbox::Sandbox;
@@ -164,6 +164,8 @@ pub struct Place {
     pub around: Option<String>,
     /// The subagent that's open beside the chat.
     pub subagent: Option<u64>,
+    /// The session of a coding agent that's open there.
+    pub coding: Option<u64>,
     /// The id of what's open beside the chat, if anything is. The rest is as in `pages::Version`.
     pub artifact: Option<u64>,
     pub revision: Option<u32>,
@@ -220,6 +222,14 @@ pub async fn show(
         404,
     )?;
 
+    if let Some(id) = place.coding
+        && request.header("x-inertia-partial-data").is_none()
+    {
+        let theirs = actions::coding_sessions::of(&nano, Person::from(&user));
+        let is_there = theirs.filter(CodingSession::id.eq(id)).exists().await?;
+        laravel::abort_unless(is_there, 404)?;
+    }
+
     let open = Beside {
         artifact: place.artifact,
         revision: place.revision,
@@ -247,6 +257,9 @@ pub async fn show(
             }),
             chat => lazy(shown, async move |shown| Ok(serde_json::to_value(shown.chat().await?)?)),
             subagent => subagent,
+            openedCoding => lazy(shown, async move |shown| {
+                actions::coding_steps::open(place.coding, &shown.nano, Person::from(&shown.user)).await
+            }),
             services => lazy(shown, async move |shown| actions::connections::labels(&shown.user).await),
             skills => lazy(shown, async move |shown| {
                 actions::skills::choices(std::slice::from_ref(&shown.nano), &shown.user).await

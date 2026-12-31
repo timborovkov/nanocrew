@@ -48,6 +48,11 @@ const LOGOS = new Set([
     'treg',
     'monid',
     'deepwiki',
+    // The coding agents...
+    'claude-code',
+    'codex',
+    'grok-build',
+    'mistral-vibe',
     // Under Work history, not among the apps...
     'the-timeline',
 ]);

@@ -1,11 +1,13 @@
 //! Talks to MCP servers over Streamable HTTP. Everything a server says is untrusted: it's limited
 //! in size and time, and never logged.
 
+pub mod gmail;
 pub mod json_schema;
 mod meter;
 pub mod oauth;
 mod results;
 pub mod schemas;
+mod sent_files;
 
 use std::error::Error;
 use std::sync::Arc;
@@ -26,17 +28,22 @@ use rmcp::{RoleClient, model::ClientCapabilities};
 
 use crate::services::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
 use crate::services::api::Api;
-use crate::services::apps::KeyCheck;
+use crate::services::apps::{self, KeyCheck};
+use gmail::Attachments;
 use meter::{Meter, MeteredClient};
 use results::Results;
 pub use results::cut;
 use schemas::Offered;
+pub use sent_files::SentFile;
 
 /// Long enough for a server that has to wake up first, and for an older one that ignores the
 /// first question it's asked.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
 const CALL_TIMEOUT: Duration = Duration::from_secs(180);
-const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+/// Files come inside the answer, a third larger than they are, and some servers send all of it twice.
+const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+/// Google Drive's tool that returns a file.
+const DOWNLOAD: &str = "download_file_content";
 /// Enough for a tool's whole answer when it comes with an error status.
 const MAX_ERROR_BYTES: usize = 16 * 1024;
 const MAX_PAGES: usize = 20;
@@ -96,6 +103,9 @@ pub struct Session {
     token: Option<String>,
     key_check: Option<KeyCheck>,
     pub tools: Vec<Offered>,
+    /// What's behind the tool that Gmail's own server lacks.
+    attachments: Option<Attachments>,
+    is_drive: bool,
 }
 
 enum Way {
@@ -107,6 +117,7 @@ enum Way {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Returned {
     pub text: String,
+    pub files: Vec<SentFile>,
     pub failed: bool,
 }
 
@@ -167,6 +178,8 @@ impl Session {
             },
             key_check: None,
             tools: schemas::read(listed.items),
+            attachments: None,
+            is_drive: apps::at(&address.url).is_some_and(|app| app.id == "google-drive"),
         })
     }
 
@@ -177,7 +190,21 @@ impl Session {
             token: None,
             key_check: None,
             tools,
+            attachments: None,
+            is_drive: false,
         }
+    }
+
+    /// Offer Gmail's attachments too, next to its server's own tools. Nothing changes if that has such a tool by now.
+    pub fn with_attachments(mut self, attachments: Attachments) -> Self {
+        let tool = gmail::tool();
+
+        if self.tools.iter().all(|offered| offered.name != tool.name) {
+            self.tools.push(tool);
+            self.attachments = Some(attachments);
+        }
+
+        self
     }
 
     pub fn token(&self) -> Option<&str> {
@@ -198,6 +225,10 @@ impl Session {
     }
 
     pub async fn call(&self, tool: &str, arguments: JsonObject) -> Result<Returned, Failure> {
+        if let Some(attachments) = self.attachments.as_ref().filter(|_| tool == gmail::TOOL) {
+            return attachments.get(&arguments).await;
+        }
+
         let (running, meter) = match &self.way {
             Way::Mcp(running, meter) => (running, meter),
             Way::Api(api) => {
@@ -218,16 +249,18 @@ impl Session {
         };
 
         Ok(match answer {
-            CallToolResponse::Complete(result) => Results::read(result),
+            CallToolResponse::Complete(result) => Results::read(result, self.is_drive && tool == DOWNLOAD),
             CallToolResponse::InputRequired(_) => Returned {
                 text: "The server wants to ask your owner something first, and Nanocrew can't pass that on yet."
                     .to_owned(),
+                files: Vec::new(),
                 failed: true,
             },
             _ => Returned {
                 text:
                     "The server wants to finish this later, and Nanocrew can't wait for that yet. It may still do it."
                         .to_owned(),
+                files: Vec::new(),
                 failed: true,
             },
         })
@@ -416,7 +449,7 @@ fn read_reason(text: &str) -> Option<String> {
     let (_, body) = text.split_once(": ")?;
     let mut answer: serde_json::Value = serde_json::from_str(body).ok()?;
     let result: CallToolResult = serde_json::from_value(answer.get_mut("result")?.take()).ok()?;
-    let returned = Results::read(result);
+    let returned = Results::read(result, false);
 
     (returned.failed && !returned.text.trim().is_empty()).then(|| shorten(&returned.text))
 }

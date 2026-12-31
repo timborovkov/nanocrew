@@ -2,36 +2,45 @@ import { duration } from '@/lib/activity';
 import { outputOf } from '@/lib/teamwork';
 import type { Entry, OpenedSubagent, Subagent, ToolUse } from '@/lib/types';
 
-/** Where the lines of a chat's subagents go. */
-export interface Places {
+/** Where the lines go for work beside a chat, such as that of its subagents. */
+export interface Places<Work> {
     /** By the key of the call that they show up in place of. */
-    at: Map<string, Subagent[]>;
+    at: Map<string, Work[]>;
     /** Those that no call in sight is about. They come last. */
-    loose: Subagent[];
+    loose: Work[];
 }
 
 /**
  * Each has one line, where the nano last gave it something to do. Every other call about it stays as it
  * was, so nothing in a chat says twice how it's doing.
  */
-export function placesOf(entries: Entry[], subagents: Subagent[]): Places {
-    const latest = new Map<Subagent, string>();
+export function placesOf(entries: Entry[], subagents: Subagent[]): Places<Subagent> {
+    return latestPlaces(entries, subagents, aboutThem);
+}
+
+/** Puts each piece of work at the last call that's `about` it. */
+export function latestPlaces<Work>(
+    entries: Entry[],
+    all: Work[],
+    about: (use: ToolUse, all: Work[]) => Work[],
+): Places<Work> {
+    const latest = new Map<Work, string>();
 
     for (const entry of entries) {
         if (entry.kind === 'used') {
-            for (const subagent of aboutThem(entry, subagents)) {
-                latest.set(subagent, entry.key);
+            for (const work of about(entry, all)) {
+                latest.set(work, entry.key);
             }
         }
     }
 
-    const at = new Map<string, Subagent[]>();
+    const at = new Map<string, Work[]>();
 
-    for (const [subagent, key] of latest) {
-        at.set(key, [...(at.get(key) ?? []), subagent]);
+    for (const [work, key] of latest) {
+        at.set(key, [...(at.get(key) ?? []), work]);
     }
 
-    return { at, loose: subagents.filter((subagent) => !latest.has(subagent)) };
+    return { at, loose: all.filter((work) => !latest.has(work)) };
 }
 
 function aboutThem(use: ToolUse, subagents: Subagent[]): Subagent[] {

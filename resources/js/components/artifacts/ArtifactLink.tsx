@@ -17,7 +17,15 @@ export default function ArtifactLink({ id, ...rest }: Props) {
             {...rest}
             href={besideChat(props.nano.id, id)}
             // It takes the place of a subagent, a file or a pull request...
-            only={['artifact', 'views', 'artifactData', 'subagent', 'openedFile', 'pull']}
+            only={[
+                'artifact',
+                'views',
+                'artifactData',
+                'subagent',
+                'openedCoding',
+                'openedFile',
+                'pull',
+            ]}
             preserveState
             preserveScroll
         />

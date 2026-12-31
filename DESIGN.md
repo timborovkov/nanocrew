@@ -156,6 +156,7 @@ Look here before you make one. Controls are in `components/ui/`, the others besi
 | `ChatCard`     | Something that waits for its owner, an artifact or a pull request                  |
 | `QuestionCard` | Something a nano asked, with answers to click. Closed, it shows which one it was   |
 | `SubagentLine` | A subagent, what it does now, and how to stop it. It opens beside the chat         |
+| `CodingCards`  | The coding agents of one code workplace, with their logos and pull requests        |
 | `Speaker`      | Whose words follow, where more than one nano talks                                 |
 | `MessageQueue` | What waits for its turn, right above the message box, about four rows high at most |
 | `Timeline`     | The part that scrolls                                                              |

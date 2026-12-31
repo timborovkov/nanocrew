@@ -153,6 +153,20 @@ function doneOnDesktop({ action, text, keys, turns, what }: Record<string, unkno
         .join('\n\n');
 }
 
+/** Where the files are that came with an answer, or why they aren't there. */
+function sentFiles(files: unknown): string {
+    if (!Array.isArray(files)) {
+        return '';
+    }
+
+    return files
+        .map(asRecord)
+        .map(({ name, path, problem }) =>
+            path ? `Saved ${asText(path)}` : `Couldn’t save ${asText(name)}: ${asText(problem)}`,
+        )
+        .join('\n');
+}
+
 /** Describe a tool call for the chat. A model writes the arguments, so they can be anything. */
 export function describeTool(
     use: ToolUse,
@@ -189,7 +203,9 @@ export function describeTool(
             app: service.app,
             email,
             input: [request ?? requestOf(use), inputs].filter(Boolean).join('\n'),
-            output: reveal(returned || plain),
+            output: reveal(
+                [returned || plain, sentFiles(result.files)].filter(Boolean).join('\n\n'),
+            ),
         };
     }
 

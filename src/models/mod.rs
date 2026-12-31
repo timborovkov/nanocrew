@@ -7,6 +7,7 @@ pub mod block;
 mod coding_agent;
 mod coding_computer;
 mod coding_session;
+mod coding_step;
 mod coding_workplace;
 pub mod computer;
 pub mod device;
@@ -74,6 +75,7 @@ pub use block::{Block, BlockKind, Card, ChartKind, Checked, NewBlock, PictureSou
 pub use coding_agent::CodingAgent;
 pub use coding_computer::CodingComputer;
 pub use coding_session::CodingSession;
+pub use coding_step::{CodingStep, StepKind};
 pub use coding_workplace::{CodingWorkplace, CodingWorkplacePolicy};
 mod composio_setting;
 mod payment;

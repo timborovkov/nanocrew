@@ -159,6 +159,27 @@ test('passes on only names that are on a public list', async () => {
     ]);
 });
 
+test('counts errors only by what looks like code', async () => {
+    const { ask, events } = posthog();
+    const at = 'src/actions/runs.rs:12';
+    const errors = [
+        { type: 'app::ai::RunFailure', place: at, times: 1 },
+        { type: 'alloc::boxed::Box<dyn core::error::Error + Send>', place: at, times: 2 },
+        { type: 'alloc::boxed::Box<Buy my thing>', place: at, times: 3 },
+        { type: 'Buy my thing at https://a.test', place: at, times: 4 },
+        { type: '&str', place: at, times: 5 },
+        { type: 'app::ai::RunFailure', place: 'src/BUY-MY-THING:1', times: 6 },
+    ];
+
+    expect((await take(post({ ...example, errors }), env(), ask, NOW)).status).toBe(202);
+    expect(events().filter(({ event }) => event === 'error counted')).toMatchObject([
+        { properties: { type: 'app::ai::RunFailure', place: at, times: 1 } },
+        { properties: { type: 'alloc::boxed::Box', place: at, times: 5 } },
+        { properties: { type: 'other', place: at, times: 9 } },
+        { properties: { type: 'app::ai::RunFailure', place: 'elsewhere', times: 6 } },
+    ]);
+});
+
 test('goes on with the last list of models while there’s no new one', async () => {
     let isDown = true;
     const names = new NameList(() =>

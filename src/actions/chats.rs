@@ -13,7 +13,7 @@ use crate::actions::transcripts::{Draft, Entry, ToolUse, Transcript};
 use crate::actions::uploads::{self, Sent};
 use crate::actions::waiting::Step;
 use crate::actions::{
-    awaited_commands, coding_sessions, goals, meetings, own_commands, phone_calls, pull_requests, questions, runs,
+    awaited_commands, coding_steps, goals, meetings, own_commands, phone_calls, pull_requests, questions, runs,
 };
 use crate::models::{ChatId, Nano, Person, Run, RunStatus, Trigger, User};
 use crate::services::runner::Runner;
@@ -51,6 +51,8 @@ pub struct Chat {
     meetings: Vec<meetings::Shown>,
     calls: Vec<phone_calls::Shown>,
     commands: Vec<awaited_commands::Shown>,
+    /// What its coding agents did for whoever is looking, and are at.
+    coding: Vec<coding_steps::Shown>,
 }
 
 /// The calls of one step that wait for one answer.
@@ -193,7 +195,6 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
     let other_latest = latest.as_ref().and_then(|run| other(run.id));
     let (error, note) = how_it_went(latest, other_latest);
     let mut commands = awaited_commands::shown(nano, viewer).await?;
-    commands.extend(coding_sessions::shown(nano, viewer).await?);
     commands.extend(own_commands::shown(nano, viewer).await?);
 
     let mut entries = transcript.entries(
@@ -236,6 +237,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
         meetings: meetings::shown(nano, viewer).await?,
         calls: phone_calls::shown(nano, viewer).await?,
         commands,
+        coding: coding_steps::shown(nano, viewer, transcript.coding_sessions()).await?,
     })
 }
 
