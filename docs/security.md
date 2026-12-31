@@ -108,6 +108,7 @@ If a nano uses the desktop, its model's provider gets a picture of all of it eac
 
 - A skill from GitHub is a stranger's text that your nanos will follow, so read it and its files before you add it. It stays at the commit you saw until you update it. Its scripts run as ordinary commands, with the same questions as any other, but on Never ask nothing stops them.
 - Connected services can read what a nano sends them. What they send back is written by others, and marked as untrusted, like web pages.
+- [Files they send](connections.md#files-from-your-apps) are saved on the nano's computer. Nothing opens them there by itself, but everyone in a shared space can.
 - What tools say about themselves is written by others too, so read it on the connection's page. A tool that's new or that changed asks you again, whatever you allowed before. Until you've looked at it as it is now, a nano that has it also asks before it writes a routine or skill on Ask, and the checking model looks at that on Auto. What it saves to memory is marked.
 - A nano that can't use a service can ask one that can. You're asked then, in every mode, unless the tool is set to Always allow. So Always allow also counts when other nanos ask through that one.
 - Connections only go to addresses on the internet, unless you set [`CONNECTIONS_ON_OWN_NETWORK`](configure.md#every-setting).
