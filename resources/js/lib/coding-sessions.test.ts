@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 
 import {
     byWorkplace,
+    codedFor,
     codingPlaces,
     codingStatus,
     describeStep,
@@ -111,6 +112,15 @@ test('a chat says how many are at work', () => {
     expect(codingStatus([session(1, { state: 'done' })])).toBeUndefined();
     expect(codingStatus([session(1)])).toBe('1 coding agent at work');
     expect(codingStatus([session(1), session(2)])).toBe('2 coding agents at work');
+
+    const waits = session(3, { state: 'in_line' });
+    expect(codingStatus([waits])).toBe('1 coding agent in line');
+    expect(codingStatus([session(1), waits, waits])).toBe('1 coding, 2 in line');
+});
+
+test('one in line has no time, also if it worked before', () => {
+    expect(codedFor({ state: 'in_line' }, 60_000)).toBeUndefined();
+    expect(codedFor({ state: 'done' }, 60_000)).toBeDefined();
 });
 
 test('what an agent did shows its hidden characters', () => {
@@ -125,6 +135,7 @@ test('a panel without steps says why', () => {
         'doesn’t show its steps',
     );
     expect(whyWithoutCodingSteps(opened({}))).toBeUndefined();
+    expect(whyWithoutCodingSteps(opened({ state: 'in_line', can }))).toContain('starts by itself');
     expect(whyWithoutCodingSteps(opened({ state: 'done', is_forgotten: true }))).toContain(
         '30 days',
     );

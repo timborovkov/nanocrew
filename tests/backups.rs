@@ -425,6 +425,50 @@ async fn queued_messages_come_back_on_hold_with_their_files() -> laravel::Result
 }
 
 #[tokio::test]
+async fn a_coding_agent_that_waited_is_not_sent_off_by_a_restore() -> laravel::Result<()> {
+    let old = Install::new().await?;
+    let nano = fill(&old).await?;
+    old.app
+        .scope(async || {
+            db::table("coding_sessions")
+                .insert(db::values! {
+                    user_id: nano.creator_id,
+                    nano_id: nano.id,
+                    workplace: "Shop",
+                    repository: "mara/shop",
+                    what: "the cart",
+                    session: "0b6f1c1e-1",
+                    chain: "one",
+                    asked_in: 0,
+                    turns: 1,
+                    mark: 1,
+                    command: "",
+                    waiting: json!({ "message": "Fix it", "branch": null, "is_new": true }).to_string(),
+                    began_at: laravel::now(),
+                    created_at: laravel::now(),
+                    updated_at: laravel::now(),
+                })
+                .await
+        })
+        .await?;
+    old.app.command("backup --without-workspaces").await.assert_successful();
+    let backup = old.only_backup().to_string_lossy().into_owned();
+    let new = Install::new().await?;
+    new.app.command_args(["restore", &backup]).await.assert_successful();
+
+    // The old install may have done it since...
+    let ended: Option<String> = db::query!(
+        new.database().await?,
+        "SELECT ended FROM coding_sessions WHERE command IS NULL AND ended_at IS NOT NULL AND quiet"
+    )
+    .scalar()
+    .await?;
+    assert_eq!(ended.as_deref(), Some("stopped"));
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn pages_come_back_with_their_versions_and_pictures() -> laravel::Result<()> {
     let old = Install::new().await?;
     let nano = fill(&old).await?;
