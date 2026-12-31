@@ -494,6 +494,201 @@ async fn a_packed_page_is_unpacked_within_limits(app: Application) -> laravel::R
     Ok(())
 }
 
+/// A file that is gzip itself, which isn't about how it was sent.
+fn gzip_file(kind: &str, content: &[u8]) -> std::io::Result<client::FakeResponse> {
+    let mut packed = GzEncoder::new(Vec::new(), Compression::fast());
+    packed.write_all(content)?;
+
+    Ok(client::response().header("content-type", kind).body(packed.finish()?))
+}
+
+#[laravel::test]
+async fn a_compressed_text_file_is_read_like_any_other(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (_, nano) = nano(ApprovalMode::Never).await?;
+    let csv = format!("model,score\n{}oats,97\n", "filler,1\n".repeat(3_000));
+    let sitemap = "<urlset><url><loc>https://data.test/a</loc></url></urlset>";
+    let _http = client::fake()
+        .with(
+            "data.test/results.csv.gz",
+            gzip_file("application/gzip", csv.as_bytes())?,
+        )
+        .with(
+            "data.test/data.json.gz",
+            gzip_file("application/octet-stream", br#"{"grain":"oats"}"#)?,
+        )
+        .with(
+            "data.test/sitemap.xml.gz",
+            gzip_file("application/x-gzip", sitemap.as_bytes())?,
+        )
+        .with(
+            "data.test/page.html.gz",
+            gzip_file("application/gzip", b"<!doctype html><title>Oats</title><p>They\0 keep.")?,
+        )
+        .with(
+            "data.test/part.html",
+            gzip_file("text/html", b"<head><title>Oats</title></head><p>They keep.")?,
+        )
+        // Some sites say both, so it's unpacked on the way...
+        .with(
+            "data.test/sent.csv.gz",
+            gzip_file("application/x-gzip", b"grain,years\noats,1")?.header("content-encoding", "gzip"),
+        );
+    let read = |file: &str, more: Value| {
+        let mut call = json!({ "address": format!("https://data.test/{file}") });
+        call.as_object_mut()
+            .expect("an object")
+            .extend(more.as_object().cloned().unwrap_or_default());
+
+        Reply::call("fetch_page", call)
+    };
+
+    let chat = work(
+        &nano,
+        vec![
+            read("results.csv.gz", json!({})),
+            read("results.csv.gz", json!({ "from": 16_000 })),
+            read("results.csv.gz", json!({ "find": "oats,97" })),
+            read("data.json.gz", json!({})),
+            read("data.json.gz", json!({ "find": "oats" })),
+            read("sitemap.xml.gz", json!({})),
+            read("page.html.gz", json!({})),
+            read("sent.csv.gz", json!({})),
+            read("part.html", json!({})),
+        ],
+    )
+    .await?;
+    let answers = answers(&chat);
+    let text = |at: usize| answers[at]["page"]["text"].as_str().unwrap_or_else(|| panic!("{chat}"));
+
+    assert_eq!(text(0), &csv[..16_000]);
+    assert_eq!(answers[0]["page"]["next"], 16_000);
+    assert_eq!(answers[0]["page"]["note"], Value::Null);
+    assert_eq!(text(1), csv[16_000..].trim());
+    assert!(
+        answers[2]["page"]["passages"][0]["text"]
+            .as_str()
+            .is_some_and(|text| text.ends_with("oats,97"))
+    );
+    assert_eq!(text(3), r#"{"grain":"oats"}"#);
+    assert_eq!(answers[4]["page"]["passages"][0]["from"], 0);
+    assert_eq!(text(5), sitemap);
+    assert_eq!(text(6), "They keep.");
+    assert_eq!(text(7), "grain,years\noats,1");
+    assert_eq!((&answers[8]["page"]["title"], text(8)), (&json!("Oats"), "They keep."));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_compressed_file_without_text_or_with_too_much_is_turned_down(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (_, nano) = nano(ApprovalMode::Never).await?;
+    let mut archive = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_size(4);
+    header.set_cksum();
+    archive.append_data(&mut header, "oats.txt", &b"Oats"[..])?;
+    let archive = archive.into_inner()?;
+    let mut twice = GzEncoder::new(Vec::new(), Compression::fast());
+    twice.write_all(b"Oats")?;
+    let http = client::fake()
+        .with("data.test/a.tar.gz", gzip_file("application/gzip", &archive)?)
+        .with(
+            "data.test/sent.tar.gz",
+            gzip_file("Application/X-GZIP", &archive)?.header("content-encoding", "gzip"),
+        )
+        .with("data.test/empty.csv.gz", gzip_file("application/gzip", b"\n")?)
+        .with("data.test/a.pdf.gz", gzip_file("application/gzip", b"%PDF-1.7")?)
+        .with(
+            "data.test/chart.png.gz",
+            gzip_file("application/gzip", b"\x89PNG\r\n\x1a\n\0\0")?,
+        )
+        .with("data.test/twice.gz", gzip_file("application/gzip", &twice.finish()?)?)
+        .with(
+            "data.test/bomb.csv.gz",
+            gzip_file("application/gzip", &vec![b'a'; 6 * 1024 * 1024])?,
+        )
+        .with(
+            "data.test/broken.csv.gz",
+            client::response().body(vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3, 0xff]),
+        );
+    let files = [
+        ("a.tar.gz", "something other than text in it"),
+        ("sent.tar.gz", "something other than text in it"),
+        ("a.pdf.gz", "something other than text in it"),
+        ("chart.png.gz", "something other than text in it"),
+        ("twice.gz", "something other than text in it"),
+        ("empty.csv.gz", "compressed file is empty"),
+        ("bomb.csv.gz", "over 5 MB once it's unpacked"),
+        ("broken.csv.gz", "compressed file is broken"),
+    ];
+    let calls = files.map(|(file, _)| fetch(&format!("https://data.test/{file}")));
+    let answers = answers(&work(&nano, calls.into()).await?);
+
+    for ((file, reason), answer) in files.into_iter().zip(&answers) {
+        assert!(
+            answer.as_str().is_some_and(|says| says.contains(reason)),
+            "{file}: {answer}"
+        );
+    }
+    // What to do instead goes by what it has...
+    for answer in &answers[..5] {
+        assert!(
+            answer.to_string().contains("run_command and unpack it there"),
+            "{answer}"
+        );
+    }
+    // Nothing else is tried for any of them...
+    http.assert_sent_count(files.len());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_hears_when_a_file_goes_on_after_what_is_kept(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (_, nano) = nano(ApprovalMode::Never).await?;
+    let start = format!("oats{}", "a".repeat(399_996));
+    let _http = client::fake()
+        .with("data.test/all.gz", gzip_file("application/gzip", start.as_bytes())?)
+        .with(
+            "data.test/long.gz",
+            gzip_file("application/gzip", format!("{start}barley").as_bytes())?,
+        );
+    let call = |file: &str, key: &str, value: Value| {
+        Reply::call(
+            "fetch_page",
+            json!({ "address": format!("https://data.test/{file}"), key: value }),
+        )
+    };
+    let chat = work(
+        &nano,
+        vec![
+            call("all.gz", "from", json!(399_000)),
+            call("long.gz", "from", json!(0)),
+            call("long.gz", "from", json!(399_000)),
+            call("long.gz", "from", json!(400_000)),
+            call("long.gz", "find", json!("oats")),
+            call("long.gz", "find", json!("barley")),
+        ],
+    )
+    .await?;
+    let answers = answers(&chat);
+
+    assert_eq!(answers[0]["page"]["note"], Value::Null);
+    assert_eq!(answers[2]["page"]["next"], Value::Null);
+    for (at, answer) in answers.iter().enumerate().skip(1) {
+        assert!(
+            answer.to_string().contains("goes on after its first 400,000"),
+            "{at}: {answer}"
+        );
+    }
+    assert!(answers[5].to_string().contains("doesn't have that"), "{}", answers[5]);
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn a_page_is_read_in_markdown_where_its_site_has_it(app: Application) -> laravel::Result<()> {
     let _sandbox = app.swap(Sandbox::fake_with_browser());

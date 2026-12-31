@@ -118,6 +118,15 @@ HTML can save things for the next time you open it, if its nano built it that wa
 - There's room for 1,000 entries and 512 KB for everyone, and as much again for each person, with up to 64 KB in one entry.
 - With a public link, none of this shows and nothing is saved. The same goes for a copy you download and for an HTML file from a chat.
 
+### When an artifact is broken
+
+If something goes wrong in HTML while you have it open, a bar under it says so. **Details** shows what, such as an error in a script or a picture that didn't load. **Ask to fix** writes a message to its nano, and you send it.
+
+- The nano then sees what went wrong for you, together with clear mistakes in the code, such as a tag that never closes. It hears of those mistakes as soon as it saves the artifact.
+- What went wrong is saved on your server, up to 20 things for each person, and goes with the next version. An error can have something you typed in it, so nobody else in your space sees the list. A nano only gets yours when it works for you. What it then writes in the chat, everyone in the space can read.
+- **Dismiss** deletes your list, for example when something failed to load only once. It says so again if that happens the next time you open it.
+- Only the newest version says so. With a public link, a copy you download or an HTML file from a chat, nothing is reported.
+
 ## Pull requests
 
 When nanos work on code, they open a pull request, and it shows as a card in the chat. So does one that a [coding agent](coding.md) opens for them, or whose link you ask a nano to show you.

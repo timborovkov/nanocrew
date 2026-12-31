@@ -20,6 +20,11 @@ export function mediaHook(query: string): () => boolean {
 /** Whether there's only room for one thing at a time: the chats, or what's opened from them. */
 export const usePhone = mediaHook('(width < 48rem)');
 
+/** Whether what's open beside a chat covers it, as `SidePanel` does. */
+export function coversChat(): boolean {
+    return matchMedia('(width < 64rem)').matches;
+}
+
 export function isStill(): boolean {
     return matchMedia('(prefers-reduced-motion: reduce)').matches;
 }

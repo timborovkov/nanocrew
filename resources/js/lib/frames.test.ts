@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { fakeBrowser } from '@/lib/browser.fake';
 import type { ArtifactData, Save } from '@/lib/artifact-data';
 import type * as frames from '@/lib/frames';
+import type { Problem } from '@/lib/artifact-problems';
 import { readFrame, SANDBOX } from '@/lib/frames';
 
 const here = 'https://nanocrew.test';
@@ -66,6 +67,22 @@ describe('what a frame says', () => {
             save: { isKept: true },
         });
     });
+
+    test('can be what went wrong, in few words', () => {
+        const problem = { kind: 'script', says: 'TypeError: a is not a function' };
+        const read = (more: object) => readFrame({ problem: { ...problem, ...more } }, here);
+        expect(read({ page: 7, line: 3 })).toEqual({ kind: 'problem', problem } as never);
+
+        expect(read({ says: 'a'.repeat(5000) })).toMatchObject({
+            problem: { says: 'a'.repeat(300) },
+        });
+
+        for (const wrong of [{ kind: 'other' }, { says: '  ' }, { says: { a: 1 } }]) {
+            expect(read(wrong)).toBeUndefined();
+        }
+
+        expect(readFrame({ problem: 'all' }, here)).toBeUndefined();
+    });
 });
 
 test('HTML that may have frozen the tab waits, and any other runs', async () => {
@@ -103,9 +120,15 @@ test('HTML that may have frozen the tab waits, and any other runs', async () => 
 async function openFrame(given: object = {}) {
     const file = new URL('../../../src/http/handlers/page_frames.rs', import.meta.url);
     const [, script = ''] = /<script>([^]*?)<\/script>/.exec(await Bun.file(file).text()) ?? [];
-    const said: { save?: Save }[] = [];
-    const app = { postMessage: (message: { save?: Save }) => said.push(message) };
-    const heard: ((event: object) => void)[] = [];
+    const said: { save?: Save; problem?: Problem }[] = [];
+    const app = { postMessage: (message: (typeof said)[number]) => said.push(message) };
+    const heard = new Map<string, ((event: object) => void)[]>();
+    const hear = (type: string, run: (event: object) => void) =>
+        heard.set(type, [...(heard.get(type) ?? []), run]);
+    const fire = (type: string, event: object) => heard.get(type)?.forEach((run) => run(event));
+    const logged: unknown[][] = [];
+    /** What the artifact has in it that loads something, by its address. */
+    const elements: string[] = [];
     const later: { at: number; run: (time: number) => void }[] = [];
     let now = 0;
     let isInside = false;
@@ -127,9 +150,13 @@ async function openFrame(given: object = {}) {
             close: () => undefined,
             hasFocus: () => isInside,
             getAnimations: () => [moving],
+            fonts: { addEventListener: hear },
+            baseURI: 'https://nanocrew.test/p/frame',
+            querySelectorAll: () => elements.map((address) => ({ getAttribute: () => address })),
         },
-        addEventListener: (type: string, run: (event: object) => void) =>
-            type === 'message' && heard.push(run),
+        location: new URL('https://nanocrew.test/p/frame'),
+        console: { error: (...given: unknown[]) => logged.push(given) },
+        addEventListener: hear,
         performance: { now: () => now },
         setTimeout: (run: () => void, wait: number) => later.push({ at: now + wait, run }),
         requestAnimationFrame: window.requestAnimationFrame,
@@ -149,7 +176,7 @@ async function openFrame(given: object = {}) {
 
         now = Math.max(now, until);
     };
-    const tell = (data: object) => heard.forEach((run) => run({ source: app, data }));
+    const tell = (data: object) => fire('message', { source: app, data });
 
     // eslint-disable-next-line no-implied-eval
     const start = new Function(...Object.keys(page), script) as (...parts: unknown[]) => void;
@@ -159,6 +186,12 @@ async function openFrame(given: object = {}) {
     return {
         window,
         tell,
+        fire,
+        elements,
+        logged,
+        console: page.console,
+        /** What it said went wrong since the last time. */
+        problems: () => said.splice(0).flatMap(({ problem }) => problem ?? []),
         /** What it asked to be saved since the last time. */
         asked: () => said.splice(0).flatMap(({ save }) => save ?? []),
         type: () => tell({ typing: true }),
@@ -230,6 +263,79 @@ describe('an animation in a frame', () => {
         heavy.type();
         expect(heavy.moves(80, 300)).toBe(false);
         expect(heavy.moves(80, 1000)).toBe(true);
+    });
+});
+
+describe('what goes wrong in a frame', () => {
+    const at = 'https://nanocrew.test/p/frame';
+
+    test('is said once each', async () => {
+        const { window, fire, problems, ...frame } = await openFrame();
+        const error = { target: window, message: 'TypeError: a is not a function' };
+        fire('error', error);
+        fire('error', { ...error, lineno: 9 });
+        fire('error', {
+            target: window,
+            message:
+                "Uncaught SyntaxError: Failed to execute 'write' on 'Document': Unexpected token ';'",
+        });
+        fire('unhandledrejection', { reason: new RangeError('too far') });
+        frame.console.error('Couldn’t draw', 7, new Error('no data'));
+
+        expect(problems()).toEqual([
+            { kind: 'script', says: 'TypeError: a is not a function' },
+            { kind: 'script', says: "Uncaught SyntaxError: Unexpected token ';'" },
+            { kind: 'promise', says: 'RangeError: too far' },
+            { kind: 'console', says: 'Couldn’t draw 7 Error: no data' },
+        ]);
+        expect(frame.logged).toHaveLength(1);
+    });
+
+    test('says nothing of what an object holds, and nothing that is no problem', async () => {
+        const { window, fire, problems, ...frame } = await openFrame();
+        frame.console.error('Refused', { password: 'hunter2' }, ['hunter2']);
+        fire('unhandledrejection', { reason: { toString: () => 'hunter2' } });
+        fire('error', { target: window, message: 'ResizeObserver loop limit exceeded' });
+
+        expect(problems().map(({ says }) => says)).toEqual([
+            'Refused (an object) (an object)',
+            '(an object)',
+        ]);
+    });
+
+    test('can be something that did not load, as the code has it', async () => {
+        const { fire, problems, elements } = await openFrame();
+        const lost = (localName: string, address: string | null) =>
+            fire('error', { target: { localName, getAttribute: () => address } });
+        lost('img', '/logo.png');
+        lost('img', 'data:image/png;base64,AAAA');
+        lost('script', 'https://cdn.jsdelivr.net/npm/nothing.js');
+        lost('video', '/film.mp4');
+        fire('loadingerror', { fontfaces: [{ family: 'Inter' }] });
+
+        // The element says so itself, and what a style asks for has none...
+        elements.push('/logo.png');
+        const blocked = { effectiveDirective: 'img-src' };
+        fire('securitypolicyviolation', { ...blocked, blockedURI: `${new URL('/logo.png', at)}` });
+        fire('securitypolicyviolation', { ...blocked, blockedURI: `${new URL('/back.png', at)}` });
+        fire('securitypolicyviolation', { ...blocked, blockedURI: 'https://a.test/back.png' });
+
+        expect(problems().map(({ says }) => says)).toEqual([
+            'Picture: /logo.png',
+            'Picture: one from the code itself',
+            'Script: https://cdn.jsdelivr.net/npm/nothing.js',
+            'Font: Inter',
+            'Picture: /back.png',
+            'Picture: https://a.test/back.png',
+        ]);
+    });
+
+    test('is no more than 20, each of them short', async () => {
+        const { problems, ...frame } = await openFrame();
+        Array.from({ length: 50 }, (_, index) => frame.console.error(index, 'a'.repeat(5000)));
+        const said = problems();
+        expect(said).toHaveLength(20);
+        expect(said.every(({ says }) => says.length === 300)).toBe(true);
     });
 });
 

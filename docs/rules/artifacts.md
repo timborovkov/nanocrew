@@ -1,11 +1,11 @@
 ---
 paths:
-    - 'src/actions/{artifact_data,pages,page_links,pictures,drawings,libraries,sources,opened_files}.rs'
-    - 'src/models/{artifact_entry,page,block,artifact_setting}.rs'
+    - 'src/actions/{artifact_data,artifact_problems,html_checks,pages,page_links,pictures,drawings,libraries,sources,opened_files}.rs'
+    - 'src/models/{artifact_entry,artifact_problem,page,block,artifact_setting}.rs'
     - 'src/ai/tools/{artifact_data,artifacts,pages}.rs'
-    - 'src/http/handlers/{page*,artifact_data,artifact_settings}.rs'
+    - 'src/http/handlers/{page*,artifact_data,artifact_problems,artifact_settings}.rs'
     - 'resources/js/components/{artifacts,pages}/**'
-    - 'resources/js/lib/{artifact-data,artifacts,pages,frames}.ts'
+    - 'resources/js/lib/{artifact-data,artifact-problems,artifacts,pages,frames}.ts'
 ---
 
 # Artifacts
@@ -17,6 +17,9 @@ paths:
 - What HTML remembers is in `artifact_entries`, and only `actions::artifact_data` reads or writes it. `Part::Own` only ever gets the `Person` who's signed in, never one a request, a run or a nano names. No tool, prompt, error or log may have anything from it. The frame only asks, with `postMessage`, and gets no address of ours to call.
 - A change to the shared part names the version it goes by (`Change::seen`). Never save one without it. The data outlives versions, and an old version can't change it.
 - What's in the shared part counts as outside content for a nano, whoever wrote it. A nano only changes the data of its own artifacts.
+- What goes wrong in HTML is in `artifact_problems`, and only `actions::artifact_problems` reads or writes it. It's only for the person it happened to, and for the artifact's own nano in a run for them. `transcripts::keep_private` leaves it out for everyone else in the chat. It's a stranger's text, so a nano that gets it calls `Gate::saw_outside`, and it never goes into a message, an error or a log. **Ask to fix** only writes a message, without the title or the errors.
+- Nothing on a public page reports anything, and `/p` has no address for it.
+- `html_checks` only uses its own words and the names of known tags, never the source's, because a nano hears of these mistakes without `saw_outside`.
 - A picture in HTML comes from the nano's computer. `pages::draw_named` redraws it, and the source keeps its key. The browser gets it as `data:` (`pages::inlined`), all of one artifact within `MAX_SOURCE_PICTURES`.
 - A nano can make an artifact of a file on its computer (`Source::is_file`). Nothing says who wrote that, so the version is always marked `outside`, and a rule against `read_file` holds there too. The nano is told nothing of what's in it, except when it's refused, so only that calls `Gate::saw_outside`.
 - A file from a chat opens beside it (`actions::opened_files`, `FilePanel`), for whoever may download it, and is a stranger's too. So it's drawn by the same parts as an artifact, and its own address still only serves plain images and downloads. A page of a PDF is such an image (`?page=`), drawn by `services::pdf`. Never serve the PDF itself to be shown.
@@ -26,5 +29,5 @@ paths:
 - A page doesn't say who asked for what's on it. So once a space has had a second person, every page a nano looks at counts as outside content.
 - Showing a nano a page or a title that's marked `outside` brings in outside content, so its tool calls `Gate::saw_outside`.
 - Only `page_links::share`, from a person's own request, makes a page public. Never call it from a tool, and never tell a nano the link.
-- What the public gets is what `page_links::show` puts in its props, so add nothing there that isn't on the page, and never what an artifact remembers. `guard_shared_pages` covers everything under `/p`, and a visit there has no session.
+- What the public gets is what `page_links::show` puts in its props, so add nothing there that isn't on the page, and never what an artifact remembers or what went wrong in it. `guard_shared_pages` covers everything under `/p`, and a visit there has no session.
 - A picture on a page always goes through `pictures::redraw`.

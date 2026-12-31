@@ -43,10 +43,10 @@ pub async fn web_search(
     Ok(answer)
 }
 
-/// Read a page or a PDF on the web as text, or look at a picture there, without your browser. If you can see,
-/// you get the picture itself, such as a chart (PNG, JPEG, WebP, or the first frame of a GIF), and also
-/// pictures of a PDF's pages, five at a time. It can't run scripts or sign in. To get around a site, try its
-/// /llms.txt: many list their pages for you there.
+/// Read a page, a PDF or a text file (also one packed as .gz) on the web as text, or look at a picture there,
+/// without your browser. If you can see, you get the picture itself, such as a chart (PNG, JPEG, WebP, or the
+/// first frame of a GIF), and also pictures of a PDF's pages, five at a time. It can't run scripts or sign in.
+/// To get around a site, try its /llms.txt: many list their pages for you there.
 #[ai::tool(sequential)]
 pub async fn fetch_page(
     agent: &NanoAgent,
