@@ -1,4 +1,5 @@
 pub mod apps;
+pub mod artifact_data;
 pub mod artifacts;
 pub mod browser;
 pub mod calls;

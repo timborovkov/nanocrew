@@ -99,11 +99,23 @@ Everything a nano makes for you to look at is an artifact. It opens beside the c
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/page-dark.webp"><img src="images/page-light.webp" alt="The page Costs in November, with a chart by month, what was spent and what’s still to pay." width="480"></picture>
 
-- Ask for slides, an infographic, a small app, a game or anything else in HTML, and you see it working, not its code. **Show the code** in its menu has that. It runs [apart from everything else](security.md#html-that-nanos-make), so it can't get or send data, or remember anything for the next time. It can use pictures from the nano's computer, and [libraries and fonts from a few well-known sites](security.md#html-that-nanos-make).
+- Ask for slides, an infographic, a small app, a game or anything else in HTML, and you see it working, not its code. **Show the code** in its menu has that. It runs [apart from everything else](security.md#html-that-nanos-make), so it can't get data from the internet or send any there. It can [remember things](#what-an-artifact-remembers), and use pictures from the nano's computer, and [libraries and fonts from a few well-known sites](security.md#html-that-nanos-make).
 - Nanos also write documents and code, and make drawings. A nano can also make one straight from a file on its computer. Copy one, download it, or ask for a change. Code only shows, and doesn't run.
 - Ask for a picture, or send one and say what to change, if you have [a model for that](models.md#pictures). You see it in the chat, and it can go on an artifact.
 - Pages are for figures and lists. Nanos make reports, dashboards and status boards, and keep them up to date, also from a routine. Go back to an older version of any artifact, print it, or [share it with a link](sharing.md#artifacts) that you can turn off.
 - Ask for an expense tracker, a small CRM or a trip planner, and a nano makes a page you work in: add, change and search records, move cards on a board, and see totals that keep up. Everyone in the space sees a change at once. What was deleted can come back for 30 days. Lists go out and in as CSV files.
+
+### What an artifact remembers
+
+HTML can save things for the next time you open it, if its nano built it that way. Ask for a poll, a list to tick off together, or a small app that keeps your settings.
+
+- **For everyone in the space:** votes, a shared list or scores. Everyone sees a change at once, and nobody overwrites what someone else has just changed. Your nanos can read and change this too.
+- **Only for you:** your settings, a draft or how far you got. Nobody else gets to see that, and no nano. The people who run the server can, as with everything in its database.
+- The artifact decides which of the two it uses for what, so ask its nano if you aren't sure. An artifact can also copy into the shared part what you type into it or what it keeps for you.
+- It all stays when the nano makes a new version. An older version still shows it, but can't change it. It's in [backups](backups.md), and goes when you delete the artifact. What's only yours also goes when you leave the space.
+- To see how much there is or delete it, open the artifact's menu and pick **Saved data**. Everyone can delete their own. Only whoever hired the nano and the space's owners can delete what everyone shares. There's no undo.
+- There's room for 1,000 entries and 512 KB for everyone, and as much again for each person, with up to 64 KB in one entry.
+- With a public link, none of this shows and nothing is saved. The same goes for a copy you download and for an HTML file from a chat.
 
 ## Pull requests
 

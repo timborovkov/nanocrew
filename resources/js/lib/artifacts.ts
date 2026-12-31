@@ -133,6 +133,37 @@ export function fileName(title: string, kind: Kind, language: string | null): st
     return `${[...base].slice(0, 80).join('').trim() || KINDS[kind]}${ending}`;
 }
 
+/** What `/p/frame` gives an artifact to remember things with, in a file that has nowhere to save them. */
+const REMEMBERS_NOTHING = `<meta charset="utf-8"><script>
+(() => {
+    const refuse = async () => {
+        throw Object.assign(new Error('Nothing can be saved here.'), { name: 'ReadOnly' });
+    };
+    const part = Object.freeze({
+        get: () => undefined,
+        all: () => ({}),
+        set: refuse,
+        remove: refuse,
+        update: refuse,
+        onChange: () => () => undefined,
+    });
+    window.nanocrew = Object.freeze({ shared: part, mine: part, canSave: false });
+})();
+</script>
+`;
+
+/** HTML that also runs as a file of its own, where nothing gives it `nanocrew`. */
+export function alone(source: string): string {
+    if (!/\bnanocrew\b/.test(source)) {
+        return source;
+    }
+
+    // Before the doctype, it would look different. After it, the browser puts this in the head by itself...
+    const [start = ''] = /^\s*(?:<!--[^]*?-->\s*)*<!doctype[^>]*>\s*/i.exec(source) ?? [];
+
+    return `${start}${REMEMBERS_NOTHING}${source.slice(start.length)}`;
+}
+
 /**
  * Save the source as a file. Its address is on our own site, so it never says what's in it: a browser that
  * opened a drawing there would run it as a part of the app.

@@ -1,3 +1,4 @@
+import type { Save } from '@/lib/artifact-data';
 import { keep, kept } from '@/lib/kept';
 
 /** The empty frame that shows HTML. The server says there what it may do, so it never comes from elsewhere. */
@@ -42,7 +43,8 @@ export function whileRunning(id: string): () => void {
 }
 
 /** What a frame has to say. It's a stranger's word, whatever it is. */
-type FromFrame = { kind: 'ready' } | { kind: 'link'; address: string };
+type FromFrame =
+    { kind: 'ready' } | { kind: 'link'; address: string } | { kind: 'save'; save: Save };
 
 export function readFrame(data: unknown, here: string): FromFrame | undefined {
     if (typeof data !== 'object' || data === null) {
@@ -51,6 +53,12 @@ export function readFrame(data: unknown, here: string): FromFrame | undefined {
 
     if ('ready' in data) {
         return { kind: 'ready' };
+    }
+
+    if ('save' in data) {
+        const save = readSave(data.save);
+
+        return save && { kind: 'save', save };
     }
 
     const link = 'link' in data && typeof data.link === 'string' ? data.link : '';
@@ -65,6 +73,47 @@ export function readFrame(data: unknown, here: string): FromFrame | undefined {
     return ['https:', 'http:', 'mailto:'].includes(protocol) && origin !== here
         ? { kind: 'link', address: href }
         : undefined;
+}
+
+/** What an artifact wants to save. The server says whether it may. */
+function readSave(save: unknown): Save | undefined {
+    if (typeof save !== 'object' || save === null) {
+        return undefined;
+    }
+
+    const { id, scope, key, value, version, isKept } = save as Record<string, unknown>;
+    const isCount = (number: unknown) => Number.isSafeInteger(number) && Number(number) >= 0;
+
+    if (
+        !isCount(id) ||
+        (scope !== 'shared' && scope !== 'mine') ||
+        typeof key !== 'string' ||
+        key.length > 200 ||
+        // No JSON on the server can hold half an emoji, so everything sent with it would fail...
+        !key.isWellFormed() ||
+        (value !== null && (typeof value !== 'string' || value.length > 64 * 1024)) ||
+        (version !== undefined && !isCount(version))
+    ) {
+        return undefined;
+    }
+
+    return {
+        id: Number(id),
+        scope,
+        key,
+        value,
+        version: version as number | undefined,
+        ...(isKept === true && { isKept }),
+    };
+}
+
+/** Start it again, such as after what it remembers was deleted. It asks for its source once more. */
+export function restartArtifact(): void {
+    const frame = document.querySelector<HTMLIFrameElement>('iframe[data-artifact]');
+
+    if (frame) {
+        frame.src = FRAME;
+    }
 }
 
 /** Print what's in the frame, if there is one, and not the little of it that fits on the screen. */

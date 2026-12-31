@@ -13,7 +13,8 @@ import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { fullScreen, listsOf } from '@/lib/artifacts';
 import type { Opened } from '@/lib/artifacts';
-import { useListProps } from '@/lib/feed';
+import type { ArtifactData } from '@/lib/artifact-data';
+import { useArtifactData, useListProps } from '@/lib/feed';
 import { printArtifact } from '@/lib/frames';
 import { RECORD_PROPS } from '@/lib/records';
 import type { ListView } from '@/lib/records';
@@ -24,19 +25,23 @@ import { cn } from '@/lib/utils';
 interface Props extends Opened {
     /** What's in the lists on it, by block. */
     views: ListView[];
+    /** What it remembers, if it's HTML. */
+    artifactData: ArtifactData | null;
     nano: Nano;
     chat: Chat;
     services: Service[];
 }
 
 export default function Show(props: Props) {
-    const { page, shown, versions, mayManage, views, nano, chat, services } = props;
+    const { page, shown, versions, mayManage, views, artifactData } = props;
+    const { nano, chat, services } = props;
     const [chatOpen, setChatOpen] = useState(false);
     const [asCode, setAsCode] = useState(false);
     const [error, setError] = useState<string>();
     const artifact = { page, shown, versions, mayManage };
     const address = (revision?: number) => fullScreen(page.id, revision);
 
+    const data = useArtifactData(page, artifactData);
     useListProps(RECORD_PROPS, listsOf(views), page.id);
 
     return (
@@ -55,6 +60,7 @@ export default function Show(props: Props) {
                         artifact={artifact}
                         nanoName={nano.name}
                         hasLists={views.length > 0}
+                        data={data}
                         // A page has its title on it too, and that one counts...
                         heading={page.kind === 'page' ? 'p' : 'h1'}
                         asCode={asCode}
@@ -98,6 +104,7 @@ export default function Show(props: Props) {
                         asCode={asCode}
                         pictures={`/pages/${page.id}/pictures/`}
                         lists={{ page: page.id, revision: shown.number, views }}
+                        memory={{ page: page.id, data, canSave: shown.number === page.revision }}
                     />
                 </div>
             </div>

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::images::inline;
 use crate::actions::drawings;
-use crate::actions::{self, libraries, page_links, page_lists, pages, spaces};
+use crate::actions::{self, artifact_data, libraries, page_links, page_lists, pages, spaces};
 use crate::models::{Nano, Page, PageKind, PagePicture, PagePolicy, PageRevision, User};
 
 #[laravel::input]
@@ -113,6 +113,7 @@ pub async fn show(
     let is_part = touched.is_some();
     let (looked_at, revision, looker) = (page.clone(), shown.clone(), user.clone());
     let with_forms = page.clone();
+    let (remembering, rememberer) = (page.clone(), user.clone());
 
     Ok(inertia::render(
         "Pages/Show",
@@ -124,6 +125,7 @@ pub async fn show(
                 page_lists::views(&looked_at, &revision, &looker, &looks, touched.as_deref()).await
             })
             .when(is_part, |views| views.merge().match_on("block")),
+            artifactData => inertia::lazy(async move || artifact_data::load(&remembering, &rememberer).await),
             options => inertia::optional(async move || page_lists::options(&with_forms).await),
             versions => versions,
             nano => &nano,

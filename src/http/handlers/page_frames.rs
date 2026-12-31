@@ -163,10 +163,374 @@ const FRAME: &str = r#"<!doctype html>
                 };
                 window.cancelAnimationFrame = (id) => void asked.delete(id);
 
+                // What it remembers. The app has that and asks the server to save it, because nothing in here
+                // may. These limits are the server's too, in actions::artifact_data...
+                const MOST = { key: 200, value: 64 * 1024, entries: 1000, bytes: 512 * 1024 };
+                const REASONS = {
+                    Conflict: 'Someone else changed this first. Read it again, then change it.',
+                    Full: 'There is no room for that.',
+                    Invalid: 'A key has 1 to 200 characters, and a value is JSON of up to 64 KB.',
+                    NotSaved: 'That did not save.',
+                    ReadOnly: 'Nothing can be saved here.',
+                    TooOften: 'That is too much at once. Try again in a minute.',
+                };
+                // Half an emoji can't be sent...
+                const isKey = (key) => key && key.length <= MOST.key && key.isWellFormed();
+                const failure = (name) => Object.assign(new Error(REASONS[name] ?? name), { name });
+                const bytes = (text) => new TextEncoder().encode(text).length;
+                const sent = new Map();
+                let lastSave = 0;
+                let canSave = false;
+                let readAt = 0;
+
+                const remember = (scope) => {
+                    let saved = new Map();
+                    // What was set here and isn't saved yet, by key. One that goes is null...
+                    const drafts = new Map();
+                    // What still has to be done with each key, one after the other...
+                    const lines = new Map();
+                    const listeners = new Set();
+
+                    const text = (key) =>
+                        (drafts.has(key) ? drafts.get(key) : saved.get(key)?.value) ?? undefined;
+                    const keys = () =>
+                        [...new Set([...saved.keys(), ...drafts.keys()])].filter(
+                            (key) => text(key) !== undefined,
+                        );
+                    const get = (key) => {
+                        const value = text(`${key}`);
+
+                        return value === undefined ? undefined : JSON.parse(value);
+                    };
+
+                    // Tell the artifact what looks different now, other than by its own doing...
+                    const changing = (change) => {
+                        const before = new Map(keys().map((key) => [key, text(key)]));
+                        change();
+                        const now = new Set([...before.keys(), ...keys()]);
+                        const changed = [...now].filter((key) => before.get(key) !== text(key));
+
+                        if (changed.length > 0) {
+                            listeners.forEach((listener) => {
+                                try {
+                                    listener(changed);
+                                } catch (error) {
+                                    reportError(error);
+                                }
+                            });
+                        }
+                    };
+
+                    const send = (key, value, version, isKept) =>
+                        new Promise((resolve, reject) => {
+                            if (!canSave) {
+                                throw failure('ReadOnly');
+                            }
+
+                            // Someone wrote over what this one goes by...
+                            if (scope === 'shared' && version === undefined) {
+                                throw failure('Conflict');
+                            }
+
+                            sent.set(++lastSave, { resolve, reject });
+                            app.postMessage(
+                                { save: { id: lastSave, scope, key, value, version, isKept } },
+                                '*',
+                            );
+                        });
+
+                    const written = (value) => {
+                        const json = JSON.stringify(value);
+
+                        if (json === undefined) {
+                            throw new TypeError('Give a value that JSON can hold. To delete one, use remove.');
+                        }
+
+                        if (bytes(json) > MOST.value) {
+                            throw failure('Invalid');
+                        }
+
+                        return json;
+                    };
+
+                    // All that wait are done together. One that fails is left out, and the others go on...
+                    const updated = async (key, calls) => {
+                        for (let tries = 1; ; tries += 1) {
+                            const entry = saved.get(key);
+                            let value = entry?.value;
+
+                            for (const call of [...calls]) {
+                                try {
+                                    const old = value === undefined ? undefined : JSON.parse(value);
+                                    value = written(await call.change(old));
+                                } catch (error) {
+                                    calls.splice(calls.indexOf(call), 1);
+                                    call.reject(error);
+                                }
+                            }
+
+                            if (calls.length === 0) {
+                                return entry?.version ?? 0;
+                            }
+
+                            drafts.set(key, value);
+
+                            try {
+                                return await send(key, value, entry?.version ?? 0);
+                            } catch (error) {
+                                if (error.name !== 'Conflict' || tries === 10) {
+                                    throw error;
+                                }
+                            }
+                        }
+                    };
+
+                    // People's own things only ever come from themselves, so there the last one counts...
+                    const goesBy = (version) => (scope === 'shared' ? version : undefined);
+
+                    const work = async (key, line) => {
+                        let [{ version }] = line;
+                        let isKept = false;
+
+                        while (line.length > 0) {
+                            const [step] = line;
+
+                            try {
+                                version = step.isUpdate
+                                    ? await updated(key, step.calls)
+                                    : await (step.sending ?? send(key, step.value, goesBy(version), step.isKept));
+                                line.shift();
+                                step.calls.forEach(({ resolve }) => resolve());
+                                isKept = false;
+                            } catch (error) {
+                                // Nothing goes by what was there, so what came after it still counts...
+                                if (scope === 'mine') {
+                                    line.shift();
+                                    step.calls.forEach(({ reject }) => reject(error));
+                                    isKept = step.isKept;
+
+                                    continue;
+                                }
+
+                                // What was set after it went by it...
+                                isKept = line.at(-1).isKept;
+                                line.splice(0).forEach(({ calls }) =>
+                                    calls.forEach(({ reject }) => reject(error)),
+                                );
+                            }
+                        }
+
+                        lines.delete(key);
+
+                        if (!isKept) {
+                            changing(() => drafts.delete(key));
+                        }
+                    };
+
+                    const add = (key, { change, ...step }) =>
+                        new Promise((resolve, reject) => {
+                            const call = { change, resolve, reject };
+                            const line = lines.get(key);
+                            const next = line?.length > 1 ? line.at(-1) : undefined;
+
+                            if ('value' in step) {
+                                drafts.set(key, step.value);
+
+                                // All in here is gone once they close this, so the page around it gets the newest
+                                // at once, and only sends the last of those that wait. An update still has to
+                                // work out its own first...
+                                if (scope === 'mine' && !line?.some(({ isUpdate }) => isUpdate)) {
+                                    step.sending = send(key, step.value, undefined, step.isKept);
+                                    step.sending.catch(() => undefined);
+                                }
+                            }
+
+                            // Only the newest has to be saved, of those that didn't leave yet...
+                            if (next && next.isUpdate === step.isUpdate) {
+                                Object.assign(next, step).calls.push(call);
+                            } else if (line) {
+                                line.push({ ...step, calls: [call] });
+                            } else {
+                                const version = goesBy(saved.get(key)?.version ?? 0);
+                                const started = [{ ...step, version, calls: [call] }];
+                                lines.set(key, started);
+                                void work(key, started);
+                            }
+                        });
+
+                    const ask = async (key, step) => {
+                        if (!canSave) {
+                            throw failure('ReadOnly');
+                        }
+
+                        if (!isKey(`${key}`)) {
+                            throw failure('Invalid');
+                        }
+
+                        await add(`${key}`, step());
+                    };
+
+                    return {
+                        get,
+                        keys,
+                        size: (of) => of.reduce((sum, key) => sum + bytes(key) + bytes(text(key)), 0),
+                        // Whether it's only in this tab, because it couldn't be saved...
+                        isLeft: (key) => drafts.has(key) && !lines.has(key),
+                        read: (entries) =>
+                            changing(() => {
+                                saved = new Map(Object.entries(entries));
+                            }),
+                        // What localStorage has stays there until the tab goes, also if it can't be saved...
+                        keep: (key, value) =>
+                            void add(key, {
+                                value: value === null ? null : written(value),
+                                isKept: true,
+                            }).catch(() => undefined),
+                        face: Object.freeze({
+                            get,
+                            all: () => Object.fromEntries(keys().map((key) => [key, get(key)])),
+                            set: (key, value) => ask(key, () => ({ value: written(value) })),
+                            remove: (key) => ask(key, () => ({ value: null })),
+                            update: (key, change) => ask(key, () => ({ isUpdate: true, change })),
+                            onChange: (listener) => {
+                                listeners.add(listener);
+
+                                return () => void listeners.delete(listener);
+                            },
+                        }),
+                    };
+                };
+
+                const parts = { shared: remember('shared'), mine: remember('mine') };
+
+                // The real one would throw in here, so this one takes its place. It has only what's text...
+                const storage = ({ get, keys, keep, size, isLeft }) => {
+                    const texts = () => keys().filter((key) => typeof get(key) === 'string');
+                    const getItem = (key) => {
+                        const value = get(key);
+
+                        return typeof value === 'string' ? value : null;
+                    };
+                    const setItem = (key, value) => {
+                        const name = `${key}`;
+                        const text = `${value}`;
+                        const others = keys().filter((other) => other !== name);
+                        const more = bytes(name) + bytes(JSON.stringify(text));
+
+                        if (
+                            !isKey(name) ||
+                            bytes(JSON.stringify(text)) > MOST.value ||
+                            size(others) + more > MOST.bytes ||
+                            others.length >= MOST.entries
+                        ) {
+                            throw new DOMException(REASONS.Full, 'QuotaExceededError');
+                        }
+
+                        if (getItem(name) !== text || isLeft(name)) {
+                            keep(name, text);
+                        }
+                    };
+                    const removeItem = (key) => {
+                        if (getItem(key) !== null) {
+                            keep(`${key}`, null);
+                        }
+                    };
+                    const target = Object.assign(Object.create(null), {
+                        getItem,
+                        setItem,
+                        removeItem,
+                        clear: () => texts().forEach(removeItem),
+                        key: (index) => texts()[index] ?? null,
+                        toString: () => '[object Storage]',
+                    });
+
+                    return new Proxy(target, {
+                        get: (_, name) => {
+                            if (name === 'length') {
+                                return texts().length;
+                            }
+
+                            return typeof name === 'symbol' || name in target
+                                ? target[name]
+                                : (getItem(name) ?? undefined);
+                        },
+                        set: (_, name, value) => {
+                            setItem(name, value);
+
+                            return true;
+                        },
+                        deleteProperty: (_, name) => {
+                            removeItem(name);
+
+                            return true;
+                        },
+                        has: (_, name) => name in target || name === 'length' || getItem(name) !== null,
+                        ownKeys: texts,
+                        getOwnPropertyDescriptor: (_, name) => {
+                            const value = typeof name === 'symbol' ? null : getItem(name);
+
+                            return value === null
+                                ? undefined
+                                : { value, configurable: true, enumerable: true, writable: true };
+                        },
+                    });
+                };
+
+                const give = (name, value) =>
+                    Object.defineProperty(window, name, {
+                        value,
+                        configurable: true,
+                        enumerable: true,
+                        writable: true,
+                    });
+
+                give('localStorage', storage(parts.mine));
+                give(
+                    'nanocrew',
+                    Object.freeze({
+                        shared: parts.shared.face,
+                        mine: parts.mine.face,
+                        get canSave() {
+                            return canSave;
+                        },
+                    }),
+                );
+
+                const read = (data) => {
+                    // An older answer may come after a newer one...
+                    if (data && data.as_of >= readAt) {
+                        readAt = data.as_of;
+                        parts.shared.read(data.shared);
+                        parts.mine.read(data.mine);
+                    }
+                };
+
+                const hear = (event) => {
+                    if (!isFromApp(event)) {
+                        return;
+                    }
+
+                    const { data, saved, refused, version, reason } = event.data ?? {};
+                    canSave = event.data?.canSave ?? canSave;
+                    read(data);
+
+                    const save = sent.get(saved ?? refused);
+                    sent.delete(saved ?? refused);
+
+                    if (saved === undefined) {
+                        save?.reject(failure(reason));
+                    } else {
+                        save?.resolve(version);
+                    }
+                };
+
                 addEventListener('message', (event) => {
                     if (!isFromApp(event) || typeof event.data?.source !== 'string') {
                         return;
                     }
+
+                    canSave = event.data.canSave === true;
+                    read(event.data.data);
 
                     // This takes away every listener, so the ones that stay come after it...
                     document.open();
@@ -174,6 +538,7 @@ const FRAME: &str = r#"<!doctype html>
                     addEventListener('submit', stay);
                     addEventListener('message', print);
                     addEventListener('message', hold);
+                    addEventListener('message', hear);
                     document.write(event.data.source);
                     document.close();
                 });

@@ -169,6 +169,17 @@ describe('describeTool', () => {
         expect(describeTool(use('change_page', { id: 4 }), [], { artifact: 'Costs' }).title).toBe(
             'Change the page “Costs”',
         );
+
+        const changes = [
+            { key: 'votes', value: '{"tea":2}', version: 7 },
+            { key: 'old\u202E', version: 1 },
+        ];
+        expect(
+            describeTool(use('save_artifact_data', { id: 4, changes }), [], { artifact: 'Votes' }),
+        ).toMatchObject({
+            title: 'Change what “Votes” remembers',
+            input: 'votes: {"tea":2}\nDelete old⟨U+202E⟩',
+        });
     });
 
     test('names the language of what is written and read', () => {
@@ -731,6 +742,8 @@ describe('describeTool', () => {
             'list_routines',
             'make_page',
             'look_at_page',
+            'read_artifact_data',
+            'save_artifact_data',
             'save_picture',
             'make_picture',
             'make_list',
