@@ -30,19 +30,20 @@ interface Props extends Beside {
 }
 
 export default function Show(props: Props) {
-    const { nano, chat, services, pages, artifact, views, subagent, openedFile, pull } = props;
+    const { nano, chat, services, pages, artifact, views } = props;
+    const { subagent, openedCoding, openedFile, pull } = props;
     const [openPanel, setOpenPanel] = useState<string | null>(null);
     const [openedFirst] = useState(() =>
         new URLSearchParams(window.location.search).get('artifact'),
     );
     useWatching(`/nanos/${nano.id}`);
     useListProps(LISTS);
-    const closeBeside = useBeside(Boolean(subagent ?? openedFile ?? pull));
+    const closeBeside = useBeside(Boolean(subagent ?? openedCoding ?? openedFile ?? pull));
     // Someone may delete it while it's open...
     const opened = artifact && pages.some(({ id }) => id === artifact.page.id) ? artifact : null;
     // There's one at a time...
     const panel =
-        opened || subagent || openedFile || pull
+        opened || subagent || openedCoding || openedFile || pull
             ? undefined
             : PANELS.find(({ id }) => id === openPanel);
 
@@ -88,6 +89,7 @@ export default function Show(props: Props) {
             )}
             <BesideChat
                 subagent={subagent}
+                openedCoding={openedCoding}
                 openedFile={openedFile}
                 pull={pull}
                 nano={nano}

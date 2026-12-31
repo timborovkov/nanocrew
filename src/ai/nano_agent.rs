@@ -34,7 +34,7 @@ use crate::actions::approvals::Gate;
 use crate::actions::delegation::{plain, quoted};
 use crate::actions::history::{Slot, complete};
 use crate::actions::steering::{self, Steering};
-use crate::actions::{self, people, places, subagents, work_history};
+use crate::actions::{self, coding_steps, people, places, subagents, work_history};
 use crate::config::services::WorkConfig;
 use crate::models::{ApprovalMode, Goal, GoalStatus, Nano, SubagentKind};
 use crate::services::sandbox::{Browser, Desk, ScreenOf};
@@ -870,6 +870,7 @@ impl Agent for NanoAgent {
             step = memory::include(self, step).await?;
             step = skill_list::include(self, step).await?;
             step = subagents::include(self, step).await?;
+            step = coding_steps::include(self, step).await?;
             step = actions::goals::include(self, step).await?;
         }
 

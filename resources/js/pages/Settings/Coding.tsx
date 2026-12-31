@@ -1,6 +1,7 @@
 import { Head, router } from '@inertiajs/react';
 import { useState } from 'react';
 
+import AgentLogo from '@/components/coding/AgentLogo';
 import Workplaces from '@/components/coding/Workplaces';
 import OpenTerminal from '@/components/computer/OpenTerminal';
 import ConfirmButton from '@/components/ConfirmButton';
@@ -63,6 +64,7 @@ function AgentRow({ agent, isSignedIn }: { agent: CodingAgent; isSignedIn: boole
 
     return (
         <li className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
+            <AgentLogo agent={agent} />
             <div className="min-w-44 flex-1">
                 <p className="text-body font-medium">{name}</p>
                 <p className="text-body-sm text-muted-foreground">
