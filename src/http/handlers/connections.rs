@@ -1,5 +1,4 @@
 use axum::http::HeaderMap;
-use axum::http::header::AUTHORIZATION;
 use laravel::http::Response;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
@@ -133,9 +132,9 @@ pub async fn store(
     }
 
     // Some want a key in another way than as a plain token...
-    let written = app.and_then(|app| app.authorization(secret.as_deref()?));
+    let written = app.and_then(|app| app.header(secret.as_deref()?));
     let (sign_in, header_name, secret) = match written {
-        Some(written) => (SignIn::Header, Some(AUTHORIZATION.to_string()), Some(written)),
+        Some((name, value)) => (SignIn::Header, Some(name.to_owned()), Some(value)),
         None => (input.sign_in, header_name, secret),
     };
     let credential = match (secret.clone(), header_name.clone()) {
