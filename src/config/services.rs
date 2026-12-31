@@ -50,6 +50,11 @@ pub struct WorkConfig {
     #[env("SUBAGENTS_AT_ONCE", default = 4)]
     pub subagents_at_once: usize,
 
+    /// How many coding agents may be at work at the same time for one person, on their coding computer. More wait in
+    /// line. Agents that work somewhere else don't count towards it.
+    #[env("CODING_AGENTS_AT_ONCE", default = 3)]
+    pub coding_agents_at_once: u64,
+
     /// How many seconds a run waits before it asks a model again that didn't answer. Each time it waits longer.
     #[env("MODEL_RETRY_PAUSE", default = 2)]
     pub retry_pause: u64,

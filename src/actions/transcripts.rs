@@ -420,7 +420,8 @@ static DRAFT_VERSION: AtomicU64 = AtomicU64::new(1);
 /// A skill is its owner's, so its steps are too, and so are a login, a code workplace and a computer of their own. Only whoever was offered an app can connect it, and the
 /// answer to that may say what they have connected. What a nano asks is for whoever it asks. The steps of a subagent are for its person. What's read again
 /// may be from any of these, or from a connected tool. How a pull request stands was read with their token. What's found in a chat says who their owner is.
-const PERSONAL_TOOLS: [&str; 36] = [
+/// Which providers someone has is theirs to know too.
+const PERSONAL_TOOLS: [&str; 37] = [
     "ask_question",
     "ask_owner",
     "read_result",
@@ -457,6 +458,7 @@ const PERSONAL_TOOLS: [&str; 36] = [
     "check_on_computer",
     "stop_on_computer",
     "show_pull_request",
+    "list_models",
 ];
 
 /// Whether everyone who uses a nano may see what one call was given and what came of it, and not only
@@ -484,6 +486,25 @@ pub fn keep_private(tool: &str, failed: bool, output: &mut ToolOutput) {
         *output = ToolOutput::text("That didn't work.");
     } else if let ToolOutput::Json(Value::Object(told)) = output {
         told.remove("cost");
+    }
+}
+
+/// The same for whose model a nano was given. Which providers someone has is only for them.
+pub fn keep_providers_private(tool: &str, arguments: &mut Value, output: Option<&mut ToolOutput>) {
+    if matches!(tool, "create_nano" | "change_nano")
+        && let Some(arguments) = arguments.as_object_mut()
+    {
+        arguments.remove("provider");
+    }
+
+    if tool == "list_nanos"
+        && let Some(ToolOutput::Json(told)) = output
+    {
+        let nanos = told.get_mut("nanos").and_then(Value::as_array_mut);
+
+        for nano in nanos.into_iter().flatten().filter_map(Value::as_object_mut) {
+            nano.remove("provider");
+        }
     }
 }
 
@@ -531,6 +552,8 @@ impl ToolUse {
             if let Some(output) = &mut self.output {
                 keep_private(&self.tool, self.failed, output);
             }
+
+            keep_providers_private(&self.tool, &mut self.arguments, self.output.as_mut());
 
             return self;
         }

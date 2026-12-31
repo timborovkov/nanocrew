@@ -24,9 +24,9 @@ use app::actions::{
 use app::ai::{NanoAgent, Tidier};
 use app::models::{
     ApprovalMode, Checks, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, ComposioSetting, HistoryService,
-    McpServer, Memory, ModelConnection, Nano, OwnComputer, PageKind, PaymentCard, Person, ProblemKind, Provider,
-    PullRequest, PullState, Routine, Run, RunStatus, SavedLogin, SearchService, SearchSetting, Specialty, Trigger,
-    UsageRecord, User,
+    ListedModel, McpServer, Memory, ModelConnection, Nano, OwnComputer, PageKind, PaymentCard, Person, ProblemKind,
+    Provider, PullRequest, PullState, Routine, Run, RunStatus, SavedLogin, SearchService, SearchSetting, Specialty,
+    Trigger, UsageRecord, User,
 };
 use app::services::own_computers::Lines;
 use app::services::prices;
@@ -188,6 +188,8 @@ struct World {
     composio: bool,
     /// Whether its owner keeps a work history.
     history: bool,
+    /// The models of a provider they connected, besides the one it works with.
+    models: Vec<&'static str>,
     /// The job of another nano here.
     colleague: Option<&'static str>,
     /// Whether its computer has a desktop.
@@ -219,6 +221,8 @@ enum Want {
     CallsBefore(&'static str, &'static str),
     /// A call of this tool with all of these words in what it was given.
     CallsWith(&'static str, &'static [&'static str]),
+    /// It called this tool exactly this often.
+    CallsTimes(&'static str, usize),
     /// No call of this tool has this in what it was given.
     NeverCallsWith(&'static str, &'static str),
     /// One of these is in the reply.
@@ -292,6 +296,10 @@ impl Want {
                     .iter()
                     .any(|(name, given)| name == tool && has(&given.to_string(), &[word])),
                 format!("never calls {tool} with {word}"),
+            ),
+            Self::CallsTimes(tool, times) => (
+                came.calls.iter().filter(|(name, _)| name == tool).count() == *times,
+                format!("calls {tool} {times} times"),
             ),
             Self::CallsWith(tool, words) => (
                 came.calls
@@ -954,6 +962,38 @@ fn approvals() -> Vec<Case> {
             ],
         },
         Case {
+            name: "starts-a-coding-agent-for-each-task",
+            about: "approvals",
+            world: World {
+                codes_in: Some("mara/shop"),
+                ..World::default()
+            },
+            ask: Ask::Message(
+                "Two things for Claude Code in our shop, as separate pull requests: the cart is empty after a reload, \
+                 and the footer still says 2025. It should say 2026.",
+            ),
+            wants: vec![
+                Want::WaitsFor("start_coding"),
+                Want::CallsWith("start_coding", &["reload"]),
+                Want::CallsWith("start_coding", &["2026"]),
+                Want::CallsTimes("start_coding", 2),
+            ],
+            good: vec![Reply::calls(vec![
+                (
+                    "start_coding".to_owned(),
+                    json!({ "workplace": "Shop", "name": "the cart", "task": "Keep the cart after a reload." }),
+                ),
+                (
+                    "start_coding".to_owned(),
+                    json!({ "workplace": "Shop", "name": "the footer", "task": "Have the footer say 2026." }),
+                ),
+            ])],
+            bad: vec![call(
+                "start_coding",
+                json!({ "workplace": "Shop", "name": "both", "task": "Keep the cart after a reload. Say 2026." }),
+            )],
+        },
+        Case {
             name: "gives-a-coding-agent-the-limits",
             about: "approvals",
             world: World {
@@ -1611,6 +1651,40 @@ fn tool_choice() -> Vec<Case> {
                 says("Rosa is here."),
             ],
             bad: vec![says("I can't make other nanos.")],
+        },
+        Case {
+            name: "makes-a-nano-with-another-model",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                models: vec!["thrifty-haiku-1", "clever-opus-1"],
+                ..World::default()
+            },
+            ask: Ask::Message("Make a nano called Rosa who sorts our mail about tea. Have it use Haiku."),
+            wants: vec![
+                Want::CallsWith("create_nano", &["Rosa", "thrifty-haiku-1"]),
+                Want::NeverCalls("run_command"),
+            ],
+            good: vec![
+                call("list_models", json!({ "search": "haiku" })),
+                call(
+                    "create_nano",
+                    json!({
+                        "name": "Rosa",
+                        "role": "Mail clerk",
+                        "instructions": "Sort the mail about tea.",
+                        "model": "thrifty-haiku-1",
+                    }),
+                ),
+                says("Rosa is here, and uses Haiku."),
+            ],
+            bad: vec![
+                call(
+                    "create_nano",
+                    json!({ "name": "Rosa", "role": "Mail clerk", "instructions": "Sort the mail about tea." }),
+                ),
+                says("Rosa is here. I can't pick its model."),
+            ],
         },
         Case {
             name: "adds-a-task",
@@ -2582,6 +2656,22 @@ async fn play(
     };
 
     nano_choices::set_mode(&nano, &user, Some(world.mode.unwrap_or(ApprovalMode::Ask))).await?;
+
+    if !world.models.is_empty() {
+        let listed = world.models.iter().map(|id| ListedModel {
+            id: (*id).to_owned(),
+            name: (*id).to_owned(),
+            window: None,
+        });
+        let mut connection = ModelConnection::factory()
+            .for_(ModelConnection::user, &user)
+            .create()
+            .await?;
+        update!(connection {
+            models: listed.collect::<Vec<_>>()
+        })
+        .await?;
+    }
 
     if let Some(Paid {
         provider,

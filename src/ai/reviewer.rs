@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::{ChosenModel, Remedy, RunFailure};
 use crate::actions::list_changes;
-use crate::models::{AskedComputer, Entry, ListChange, Nano, NanoChange, Purpose, SkillBefore};
+use crate::models::{AskedComputer, Entry, ListChange, Nano, NanoChange, PartName, Purpose, SkillBefore};
 use crate::services::approvals::{Connected, Declared, Lasting, Reach};
 use crate::services::hidden::{has_hidden, has_hidden_in};
 
@@ -607,8 +607,16 @@ fn shown(action: &Action) -> String {
 
     // It has all that the arguments say, next to what it replaces...
     if let Some(change) = action.nano {
-        shown =
-            json!({ "nano_change": { "nano": change.name, "is_new": change.nano.is_none(), "parts": change.parts } });
+        let mut parts = change.parts.clone();
+
+        // Whose model it is can have their email or the end of a key in it...
+        for part in parts.iter_mut().filter(|part| part.what == PartName::Model) {
+            let id = |text: &str| text.split(", ").next().unwrap_or_default().to_owned();
+            part.before = part.before.as_deref().map(id);
+            part.after = id(&part.after);
+        }
+
+        shown = json!({ "nano_change": { "nano": change.name, "is_new": change.nano.is_none(), "parts": parts } });
     }
 
     if Declared::of(action.tool).reach == Reach::Keeps {

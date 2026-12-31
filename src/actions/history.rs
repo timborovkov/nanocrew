@@ -202,8 +202,12 @@ fn hide_what_is_private(past: &mut [(bool, Message)]) {
             let denied = answers.iter().any(|result| result.denied);
 
             if transcripts::is_public(&call.name, !answers.is_empty(), denied) {
+                transcripts::keep_providers_private(&call.name, &mut call.arguments, None);
+
                 for result in &mut answers {
+                    let result = &mut **result;
                     transcripts::keep_private(&call.name, result.failed, &mut result.output);
+                    transcripts::keep_providers_private(&call.name, &mut result.arguments, Some(&mut result.output));
                 }
 
                 continue;
@@ -604,6 +608,10 @@ fn cut_short(run: &Run, rows: &[Row], person: Person) -> laravel::Result<String>
                             _ => "finished",
                         };
                         call.2 = is_theirs || transcripts::is_public(&call.0.name, true, result.denied);
+
+                        if !is_theirs {
+                            transcripts::keep_providers_private(&call.0.name, &mut call.0.arguments, None);
+                        }
                     }
                 }
                 _ => {}

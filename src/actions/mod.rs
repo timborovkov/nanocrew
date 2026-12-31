@@ -123,6 +123,7 @@ pub mod uploads;
 pub mod usage;
 pub mod voice;
 pub mod waiting;
+pub mod web_files;
 pub mod web_pages;
 pub mod web_search;
 pub mod webhooks;

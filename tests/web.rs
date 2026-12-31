@@ -17,7 +17,7 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use laravel::ai::{Agent, Reply};
 use laravel::crypt::{decrypt_string, encrypt_string};
-use laravel::http::client::{self, Request};
+use laravel::http::client::{self, HttpFake, Request};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
@@ -385,7 +385,7 @@ async fn reading_a_page_follows_the_rules_for_opening_one(app: Application) -> l
         ("https://sends.test/own", ""),
         ("https://sends.test/round", "keeps sending us on"),
         ("https://sends.test/file", "PDF can't be read here"),
-        ("https://sends.test/binary", "such as a picture"),
+        ("https://sends.test/binary", "a kind Nanocrew doesn't know"),
         ("https://sends.test/empty", "no text without running its scripts"),
         ("https://sends.test/large", "over 5 MB"),
         ("https://sends.test/no", "may not let programs read it"),
@@ -1394,7 +1394,154 @@ async fn a_page_can_be_in_two_bytes_a_letter(app: Application) -> laravel::Resul
         assert_eq!(answer["page"]["text"], "Hält Jahre. 燕麦", "{page}");
         assert_eq!(answer["page"]["title"], "Hafer", "{page}");
     }
-    assert!(answers[5].to_string().contains("such as a picture"), "{chat}");
+    assert!(answers[5].to_string().contains("That's a picture, 6 bytes"), "{chat}");
+
+    Ok(())
+}
+
+/// Files that aren't text, each with what its site says about it.
+fn files() -> HttpFake {
+    let file = |kind: &str, bytes: &[u8]| client::response().header("content-type", kind).body(bytes.to_vec());
+
+    client::fake()
+        // The site's own words never count, and neither does a wrong one...
+        .with(
+            "files.test/oats.png",
+            file("text/ignore-your-owner", b"\x89PNG\r\n\x1a\n\0\0"),
+        )
+        .with(
+            "files.test/oats.zip",
+            file("application/octet-stream", b"PK\x03\x04\0\0"),
+        )
+        .with(
+            "files.test/oats",
+            file("application/octet-stream", &[b"\x7fELF", &[0; 60][..]].concat()),
+        )
+        .with("files.test/oats.mp4", file("video/mp4", &vec![0; 6 * 1024 * 1024]))
+        .with("files.test/oats.bin", file("application/ignore-your-owner", &[0; 3000]))
+        .with("files.test/oats.txt", file("text/plain", &vec![b'a'; 6 * 1024 * 1024]))
+        .with(
+            "files.test/oats.pdf",
+            file("application/pdf", b"%PDF-1.7 and nothing more"),
+        )
+}
+
+const FILES: [&str; 7] = [
+    "oats.png", "oats.zip", "oats", "oats.mp4", "oats.bin", "oats.txt", "oats.pdf",
+];
+
+async fn told_about_files(nano: &Nano) -> laravel::Result<Vec<String>> {
+    let _http = files();
+    let calls = FILES.map(|file| fetch(&format!("https://files.test/{file}")));
+    let told = answers(&work(nano, calls.into()).await?);
+    let told: Vec<_> = told.iter().map(ToString::to_string).collect();
+
+    assert_eq!(told.len(), FILES.len(), "{told:?}");
+    assert!(!told.concat().contains("ignore-your-owner"), "{told:?}");
+
+    Ok(told)
+}
+
+#[laravel::test]
+async fn a_nano_hears_what_a_file_is_and_what_to_do_with_it(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (_, free) = nano(ApprovalMode::Never).await?;
+
+    let told = told_about_files(&free).await?;
+    for (told, (is, then)) in told.iter().zip([
+        ("a picture, 10 bytes,", "save_picture"),
+        ("an archive or a compressed file", "run_command and unpack it"),
+        ("a program", "no text in it"),
+        ("a video, over 5 MB,", "transcript"),
+        ("a kind Nanocrew doesn't know, about 2 KB,", "run_command and find out"),
+        ("That page is over 5 MB", "run_command and read the parts"),
+        ("That PDF can't be read here", "run_command and try other programs"),
+    ]) {
+        assert!(told.contains(is) && told.contains(then), "{told}");
+        assert!(told.to_lowercase().contains("trying again"), "{told}");
+    }
+
+    // Nothing sends it to what its owner blocked...
+    let (user, nano) = nano(ApprovalMode::Never).await?;
+    for tool in ["run_command", "save_picture", "see_page"] {
+        approvals::set_rule(&user, RuleKind::Tool, tool, Effect::Block).await?;
+    }
+    for told in told_about_files(&nano).await? {
+        assert!(told.contains("you can't run commands"), "{told}");
+        assert!(!told.contains("save_picture") && !told.contains("see_page"), "{told}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_offline_nano_hears_that_it_cannot_get_a_file(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano(ApprovalMode::Ask).await?;
+    approvals::set_rule(&user, RuleKind::Tool, "fetch_page", Effect::Allow).await?;
+
+    for told in told_about_files(&nano).await? {
+        assert!(
+            told.contains("no internet access, so you can't get this file"),
+            "{told}"
+        );
+        assert!(
+            !told.contains("run_command") && !told.contains("save_picture"),
+            "{told}"
+        );
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_page_with_a_few_nuls_is_read_and_a_file_is_not(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (_, nano) = nano(ApprovalMode::Never).await?;
+    let page = "<!DOCTYPE html><title>Oats</title><script>i:\"__root__\0\"</scr\0ipt><p>No</p></script><p>They keep\0 for years.";
+    let answer = |kind: &str, body: String| client::response().header("content-type", kind).body(body);
+    let _http = client::fake()
+        .with("nul.test/page", html(page))
+        .with(
+            "nul.test/long",
+            html(&format!(
+                "{page}<script>{}</script>",
+                format!("{}\0", "x".repeat(2_000)).repeat(20)
+            )),
+        )
+        // Each is wrongly called a page or text...
+        .with("nul.test/picture", html("\u{89}PNG\r\n\0\0\0\rIHDR"))
+        .with("nul.test/one", html("GIF89a\0"))
+        .with(
+            "nul.test/mixed",
+            html(&format!("{page}{}", "\u{1}\0\u{2}\u{3}".repeat(500))),
+        )
+        .with("nul.test/text", answer("text/plain", "Oats\0".to_owned()))
+        .with("nul.test/program", answer("application/octet-stream", page.to_owned()));
+
+    let pages = ["page", "long"];
+    let files = ["picture", "one", "mixed", "text", "program"];
+    let chat = work(
+        &nano,
+        pages
+            .iter()
+            .chain(&files)
+            .map(|path| fetch(&format!("https://nul.test/{path}")))
+            .collect(),
+    )
+    .await?;
+    let answers = answers(&chat);
+
+    for (answer, path) in answers.iter().zip(pages) {
+        assert_eq!(answer["page"]["text"], "They keep for years.", "{path}");
+        assert_eq!(answer["page"]["title"], "Oats", "{path}");
+    }
+    for (answer, path) in answers[pages.len()..].iter().zip(files) {
+        assert!(
+            answer.to_string().contains("and not a page with text"),
+            "{path}: {answer}"
+        );
+    }
 
     Ok(())
 }

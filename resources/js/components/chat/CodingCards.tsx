@@ -8,7 +8,14 @@ import WorkplaceLink from '@/components/coding/WorkplaceLink';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { BESIDE, besideAddress } from '@/lib/beside';
 import { AGENTS } from '@/lib/coding';
-import { byWorkplace, codedFor, codingState, describeStep, isCoding } from '@/lib/coding-sessions';
+import {
+    byWorkplace,
+    codedFor,
+    codingState,
+    describeStep,
+    isCoding,
+    isCodingOrWaits,
+} from '@/lib/coding-sessions';
 import { useElapsed } from '@/lib/elapsed';
 import { reveal } from '@/lib/reveal';
 import type { CodingSession } from '@/lib/types';
@@ -45,7 +52,7 @@ function CodingRow({ session }: { session: CodingSession }) {
     const { id, agent, state, can, now, pull } = session;
     const isWorking = isCoding(session);
     const name = reveal(session.name);
-    const worked = codedFor(useElapsed(session.worked_ms, isWorking));
+    const worked = codedFor(session, useElapsed(session.worked_ms, isWorking));
 
     return (
         <li className="relative flex items-center gap-3 px-4 py-3">
@@ -99,7 +106,7 @@ function CodingRow({ session }: { session: CodingSession }) {
                     <GitPullRequestArrowIcon />#{pull.number}
                 </Link>
             )}
-            {isWorking && can.stop && (
+            {isCodingOrWaits(session) && can.stop && (
                 <span className="relative">
                     <StopWork name={name} address={`/coding-sessions/${id}/stop`} framed />
                 </span>

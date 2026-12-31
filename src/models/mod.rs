@@ -76,7 +76,7 @@ pub use backup::{BackupRun, BackupSchedule, BackupStatus, NanoFiles};
 pub use block::{Block, BlockKind, Card, ChartKind, Checked, NewBlock, PictureSource, Series, Tone};
 pub use coding_agent::CodingAgent;
 pub use coding_computer::CodingComputer;
-pub use coding_session::CodingSession;
+pub use coding_session::{CodingSession, Errand};
 pub use coding_step::{CodingStep, StepKind};
 pub use coding_workplace::{CodingWorkplace, CodingWorkplacePolicy};
 mod composio_setting;
