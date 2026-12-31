@@ -1,7 +1,7 @@
 use std::io::{self, BufRead, BufReader, Read};
 use std::time::{Duration, Instant};
 
-use flate2::bufread::GzDecoder;
+use flate2::bufread::{GzDecoder, MultiGzDecoder};
 use laravel::http::client;
 use laravel::stream::StreamExt;
 use laravel::task;
@@ -11,6 +11,8 @@ use super::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
 const MAX_REDIRECTS: usize = 5;
 /// Far longer than anything of a size we take needs, unless it was made to take long.
 const UNPACK_FOR: Duration = Duration::from_secs(5);
+/// How much is kept of what's too large, to tell what it is.
+const START_BYTES: usize = 64 * 1024;
 
 /// Something a nano asked for from the public internet.
 pub struct Download {
@@ -33,6 +35,12 @@ pub enum Failure {
     NotAllowed(String),
     /// The site answered with this status.
     Status(u16),
+    /// It has more than this many bytes. `start` has only the first of them.
+    TooLarge {
+        reason: &'static str,
+        over: usize,
+        start: Box<Download>,
+    },
     Other(&'static str),
 }
 
@@ -41,7 +49,7 @@ impl From<Failure> for laravel::Error {
         match failure {
             Failure::NotAllowed(reason) => laravel::abort_with(403, reason),
             Failure::Status(status) => laravel::abort_with(422, format!("That site answered with error {status}.")),
-            Failure::Other(reason) => laravel::abort_with(422, reason),
+            Failure::TooLarge { reason, .. } | Failure::Other(reason) => laravel::abort_with(422, reason),
         }
     }
 }
@@ -85,11 +93,28 @@ pub async fn download(
                 let mut chunks = response.chunks();
                 let mut bytes = Vec::new();
 
+                let too_large = |bytes, media_type| Failure::TooLarge {
+                    reason: too_large,
+                    over: most,
+                    start: Box::new(Download {
+                        address: address.url.clone(),
+                        media_type,
+                        bytes,
+                    }),
+                };
+
                 while let Some(chunk) = chunks.next().await {
                     bytes.extend_from_slice(&chunk.map_err(|error| unreachable(&error))?);
 
                     if bytes.len() > most {
-                        return Err(Failure::Other(too_large));
+                        // The rest of a packed one is missing, so only its start can be unpacked...
+                        if is_packed {
+                            bytes = unpacked_start(&bytes);
+                        }
+
+                        bytes.truncate(START_BYTES);
+
+                        return Err(too_large(bytes, media_type));
                     }
                 }
 
@@ -97,13 +122,14 @@ pub async fn download(
                     // Work for the processor, which would hold up everyone else here...
                     let unpacked = task::spawn_blocking(move || unpack(&bytes, most, Instant::now() + UNPACK_FOR));
 
-                    bytes = unpacked.await.unwrap_or(Err(NotUnpacked::Broken)).map_err(|reason| {
-                        Failure::Other(match reason {
-                            NotUnpacked::TooLarge => too_large,
-                            NotUnpacked::TooSlow => "What that site sent takes too long to unpack.",
-                            NotUnpacked::Broken => "That site sent something broken.",
-                        })
-                    })?;
+                    bytes = match unpacked.await.unwrap_or(Err(NotUnpacked::Broken)) {
+                        Ok(bytes) => bytes,
+                        Err(NotUnpacked::TooLarge(start)) => return Err(too_large(start, media_type)),
+                        Err(NotUnpacked::TooSlow) => {
+                            return Err(Failure::Other("What that site sent takes too long to unpack."));
+                        }
+                        Err(NotUnpacked::Broken) => return Err(Failure::Other("That site sent something broken.")),
+                    };
                 }
 
                 return Ok(Download {
@@ -128,7 +154,8 @@ pub async fn download(
 }
 
 pub enum NotUnpacked {
-    TooLarge,
+    /// With only the first of what came out.
+    TooLarge(Vec<u8>),
     TooSlow,
     Broken,
 }
@@ -150,7 +177,9 @@ pub fn unpack(packed: &[u8], most: usize, until: Instant) -> Result<Vec<u8>, Not
         GzDecoder::new(&mut packed).take(room).read_to_end(&mut bytes)?;
 
         if bytes.len() > most {
-            return Err(NotUnpacked::TooLarge);
+            bytes.truncate(START_BYTES);
+
+            return Err(NotUnpacked::TooLarge(bytes));
         }
 
         if !has_more(&mut packed)? {
@@ -202,6 +231,18 @@ impl Read for Timed<'_> {
     }
 }
 
+fn unpacked_start(packed: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+
+    // Empty blocks take time and bring nothing, so only so much of it is tried. What came before it broke off is
+    // there all the same...
+    let _ = MultiGzDecoder::new(&packed[..packed.len().min(START_BYTES)])
+        .take(START_BYTES as u64)
+        .read_to_end(&mut bytes);
+
+    bytes
+}
+
 /// Where a redirect leads, which may be written as only a path.
 fn resolve(from: &str, to: &str) -> Option<String> {
     let base = client::reqwest::Url::parse(from).ok()?;
@@ -235,14 +276,27 @@ mod tests {
 
     use super::*;
 
+    fn pack(bytes: &[u8]) -> io::Result<Vec<u8>> {
+        let mut packed = GzEncoder::new(Vec::new(), Compression::fast());
+        packed.write_all(bytes)?;
+
+        packed.finish()
+    }
+
+    #[test]
+    fn only_the_first_part_of_a_packed_file_is_unpacked() -> io::Result<()> {
+        let start = unpacked_start(&pack(&vec![b'a'; 1024 * 1024])?);
+        assert_eq!(start, vec![b'a'; START_BYTES]);
+
+        // What comes after a lot of nothing is never reached...
+        let nothing = pack(b"")?.repeat(START_BYTES / 10);
+        assert!(unpacked_start(&[nothing, pack(b"oats")?].concat()).is_empty());
+
+        Ok(())
+    }
+
     #[test]
     fn a_file_can_be_several_and_be_filled_up_with_zeros() -> io::Result<()> {
-        let pack = |text: &[u8]| {
-            let mut packed = GzEncoder::new(Vec::new(), Compression::fast());
-            packed.write_all(text)?;
-
-            packed.finish()
-        };
         let unpacked = |packed: &[u8], most| unpack(packed, most, Instant::now() + UNPACK_FOR);
         let both = [pack(b"grain,")?, pack(b"years")?].concat();
 
@@ -253,7 +307,10 @@ mod tests {
                 unpacked(&packed, 11).is_ok_and(|bytes| bytes == b"grain,years"),
                 "{zeros}"
             );
-            assert!(matches!(unpacked(&packed, 10), Err(NotUnpacked::TooLarge)), "{zeros}");
+            assert!(
+                matches!(unpacked(&packed, 10), Err(NotUnpacked::TooLarge(_))),
+                "{zeros}"
+            );
         }
 
         for broken in [&both[..both.len() - 1], &[&both[..], b"oats"].concat()] {
