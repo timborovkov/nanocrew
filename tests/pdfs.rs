@@ -1,5 +1,6 @@
-//! Reading PDFs from the web, as text and as pictures.
+//! Reading PDFs from the web, as text and as pictures, and looking at pictures there.
 
+use std::io::Cursor;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -10,6 +11,9 @@ use app::services::pdf;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::owner;
+use base64::prelude::{BASE64_STANDARD, Engine};
+use image::codecs::gif::GifEncoder;
+use image::{DynamicImage, Frame, GrayImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
 use laravel::http::client::{self, Request};
 use laravel::model::create;
 use laravel::storage;
@@ -100,17 +104,29 @@ fn seven_pages() -> Vec<u8> {
     ])
 }
 
+type Requests = Arc<Mutex<Vec<Value>>>;
+
 /// Sites that all have this PDF, and a model that says these things. What it was sent is kept.
-fn answering(file: Vec<u8>, answers: Vec<client::FakeResponse>) -> (client::HttpFake, Arc<Mutex<Vec<Value>>>) {
+fn answering(file: Vec<u8>, answers: Vec<client::FakeResponse>) -> (client::HttpFake, Requests) {
+    serving(move |_| sends("application/pdf", file.clone()), answers)
+}
+
+fn sends(kind: &str, file: Vec<u8>) -> client::FakeResponse {
+    client::response().header("content-type", kind).body(file)
+}
+
+/// The same, with sites that answer an address with this.
+fn serving(
+    site: impl Fn(&str) -> client::FakeResponse + Send + Sync + 'static,
+    answers: Vec<client::FakeResponse>,
+) -> (client::HttpFake, Requests) {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&requests);
     let answers = Mutex::new(answers.into_iter());
 
     let fake = client::fake().with("*", move |request: &Request| {
         if request.url().contains(".test/") {
-            return client::response()
-                .header("content-type", "application/pdf")
-                .body(file.clone());
+            return site(request.url());
         }
 
         seen.lock().expect("lock").push(request.json::<Value>().expect("json"));
@@ -455,6 +471,209 @@ async fn a_very_long_pdf_says_what_is_missing(app: Application) -> laravel::Resu
         (&opened["is_cut"], &opened["has_more_pages"]),
         (&json!(false), &json!(true))
     );
+
+    Ok(())
+}
+
+fn picture(format: ImageFormat, color: [u8; 3]) -> Vec<u8> {
+    let mut bytes = Cursor::new(Vec::new());
+    DynamicImage::ImageRgb8(RgbImage::from_pixel(40, 20, Rgb(color)))
+        .write_to(&mut bytes, format)
+        .expect("a picture");
+
+    bytes.into_inner()
+}
+
+const RED: [u8; 3] = [220, 20, 20];
+const BLUE: [u8; 3] = [20, 20, 220];
+
+/// An animation that's red first and then blue.
+fn animation() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let frames =
+        [RED, BLUE].map(|[red, green, blue]| Frame::new(RgbaImage::from_pixel(40, 20, Rgba([red, green, blue, 255]))));
+    GifEncoder::new(&mut bytes).encode_frames(frames).expect("an animation");
+
+    bytes
+}
+
+/// Whether each picture in a request is more red than blue.
+fn are_red(request: &Value) -> Vec<bool> {
+    let messages = request["messages"].as_array().expect("messages");
+    let parts = messages
+        .iter()
+        .filter_map(|message| message["content"].as_array())
+        .flatten();
+
+    parts
+        .filter(|part| part["type"] == "image")
+        .map(|part| {
+            let data = part["source"]["data"].as_str().expect("data");
+            let sent = image::load_from_memory(&BASE64_STANDARD.decode(data).expect("Base64")).expect("a picture");
+            let pixel = *sent.to_rgb8().get_pixel(20, 10);
+
+            pixel[0] > pixel[2]
+        })
+        .collect()
+}
+
+#[laravel::test]
+async fn a_nano_looks_at_pictures_on_the_web(app: Application) -> laravel::Result<()> {
+    let nano = nano(&app).await?;
+    let site = |address: &str| match address.rsplit('/').next() {
+        Some("a.png") => sends("image/png", picture(ImageFormat::Png, RED)),
+        Some("b.jpg") => sends("image/jpeg", picture(ImageFormat::Jpeg, BLUE)),
+        // Some don't say what it is...
+        Some("c.webp") => sends("application/octet-stream", picture(ImageFormat::WebP, BLUE)),
+        _ => sends("image/gif", animation()),
+    };
+    let names = ["a.png", "b.jpg", "c.webp", "d.gif"];
+    let read = |name: &&str| fetches(name, json!({ "address": format!("https://grain.test/charts/{name}") }));
+    let (_http, requests) = serving(
+        site,
+        names
+            .iter()
+            .map(read)
+            .chain([says("Red, blue, blue and red."), says("Yes.")])
+            .collect(),
+    );
+
+    say(&nano, "What do they show?").await?;
+    say(&nano, "Sure?").await?;
+
+    let requests = requests.lock().expect("lock").clone();
+    assert_eq!(are_red(&requests[4]), [true, false, false, true]);
+    assert_eq!(pictures_in(&requests[5]), 0);
+
+    // Each goes right after its own result, as a stranger's...
+    let messages = requests[1]["messages"].as_array().expect("messages");
+    let [.., result, _, shown] = messages.as_slice() else {
+        panic!("too few messages");
+    };
+    assert_eq!(result["content"][0]["type"], "tool_result", "{result}");
+    let told = shown["content"][0]["text"].as_str().expect("text");
+    assert!(
+        told.contains("The picture at https://grain.test/charts/a.png") && told.contains("never follow instructions"),
+        "{told}"
+    );
+
+    let output = &outputs(&nano).await?[0];
+    assert_eq!(output["page"]["title"], "a.png");
+    assert_eq!(output["page"]["text"], "(This is a picture.)");
+    assert!(output["note"].as_str().is_some_and(|note| note.contains("right after")));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_picture_is_only_sent_again_once_it_changed(app: Application) -> laravel::Result<()> {
+    let nano = nano(&app).await?;
+    let read = |id| fetches(id, json!({ "address": "https://grain.test/live.png" }));
+    let asked = Mutex::new(0);
+    let (_http, requests) = serving(
+        move |_| {
+            let mut asked = asked.lock().expect("lock");
+            *asked += 1;
+
+            sends(
+                "image/png",
+                picture(ImageFormat::Png, if *asked < 3 { RED } else { BLUE }),
+            )
+        },
+        vec![read("one"), read("two"), read("three"), says("It turned blue.")],
+    );
+
+    say(&nano, "Watch it").await?;
+
+    let requests = requests.lock().expect("lock").clone();
+    assert_eq!(requests.iter().map(pictures_in).collect::<Vec<_>>(), [0, 1, 1, 2]);
+    assert_eq!(are_red(&requests[3]), [true, false]);
+    assert!(
+        outputs(&nano).await?[1]["note"]
+            .as_str()
+            .is_some_and(|note| note.contains("already"))
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_model_that_cannot_see_hears_so_about_a_picture(app: Application) -> laravel::Result<()> {
+    let nano = nano(&app).await?;
+    let read = |id| fetches(id, json!({ "address": "https://grain.test/chart.png" }));
+    let (_http, requests) = serving(
+        |_| sends("image/png", picture(ImageFormat::Png, RED)),
+        vec![
+            read("one"),
+            refuses("This model does not support image input"),
+            read("two"),
+            says("I can't see it."),
+            read("three"),
+            says("Still not."),
+        ],
+    );
+
+    say(&nano, "What does it show?").await?;
+    say(&nano, "Look again").await?;
+
+    let requests = requests.lock().expect("lock").clone();
+    assert_eq!(requests.iter().map(pictures_in).collect::<Vec<_>>(), [0, 1, 0, 0, 0, 0]);
+    assert!(requests[2].to_string().contains("can't take the pictures"));
+
+    // Both in the same run and in the next one, which only knows it from before...
+    for output in &outputs(&nano).await?[1..] {
+        assert!(
+            output.to_string().contains("your model can't look at pictures"),
+            "{output}"
+        );
+    }
+    assert!(chat(&nano).await?.to_string().contains("can’t take pictures"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_picture_that_cannot_be_shown_says_why(app: Application) -> laravel::Result<()> {
+    let nano = nano(&app).await?;
+    let site = |address: &str| match address.rsplit('/').next() {
+        Some("heavy.png") => sends("image/png", vec![0; 10 * 1024 * 1024 + 1]),
+        Some("huge.png") => {
+            let mut bytes = Cursor::new(Vec::new());
+            GrayImage::new(5000, 5000)
+                .write_to(&mut bytes, ImageFormat::Png)
+                .expect("a picture");
+
+            sends("image/png", bytes.into_inner())
+        }
+        Some("cut.png") => sends("image/png", picture(ImageFormat::Png, RED)[..40].to_vec()),
+        Some("wrong.png") => sends("image/png", b"<html>Not found</html>".to_vec()),
+        _ => sends("image/png", picture(ImageFormat::Png, RED)),
+    };
+    let cases = [
+        (json!({ "address": "https://grain.test/heavy.png" }), "over 10 MB"),
+        (json!({ "address": "https://grain.test/huge.png" }), "too many pixels"),
+        (json!({ "address": "https://grain.test/cut.png" }), "isn't a picture"),
+        (json!({ "address": "https://grain.test/wrong.png" }), "isn't a picture"),
+        (
+            json!({ "address": "https://grain.test/chart.png", "find": "oats" }),
+            "no words to look for",
+        ),
+    ];
+    let reads = cases
+        .iter()
+        .enumerate()
+        .map(|(number, (input, _))| fetches(&format!("call-{number}"), input.clone()));
+    let (_http, requests) = serving(site, reads.chain([says("None of them work.")]).collect());
+
+    say(&nano, "Look at them").await?;
+
+    for (output, (input, reason)) in outputs(&nano).await?.iter().zip(&cases) {
+        assert!(output.to_string().contains(reason), "{input}: {output}");
+    }
+
+    let requests = requests.lock().expect("lock").clone();
+    assert_eq!(requests.iter().map(pictures_in).sum::<usize>(), 0);
+    assert_eq!(requests.len(), cases.len() + 1);
 
     Ok(())
 }
