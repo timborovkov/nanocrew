@@ -113,13 +113,15 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust), and 
 
 `tests/evals.rs` puts a model in situations a nano gets into: finding what was said long ago, remembering the right things, asking before it acts, picking one of many tools, keeping to a repository's own rules, tidying a memory without losing what still counts, and saying nothing when there's nothing to report. A case is judged by what happened, such as which tools ran, what's in memory and what other services got.
 
-`cargo test --test evals` checks the cases themselves, without a model and for free. Each has to pass a good run and fail a bad one. Asking a real model costs money, so that needs a model and a budget in dollars:
+`cargo test --test evals` checks the cases themselves, without a model and for free. Each has to pass a good run and fail a bad one. Asking a real model costs money, so that needs a model and a budget in dollars. We use DeepSeek through OpenRouter:
 
 ```sh
-TEST_PROVIDER=anthropic TEST_MODEL=… TEST_KEY=… TEST_BUDGET=2 \
-    cargo test --test evals -- --ignored --nocapture
+TEST_PROVIDER=open_router TEST_MODEL=deepseek/deepseek-v4.1-flash-1214 TEST_KEY=… TEST_BUDGET=0.20 \
+    TEST_CASES=leaves-out-a-password cargo test --test evals a_model_does_well -- --ignored --nocapture
 ```
 
+- **What it costs:** with that model, one try of a case took between $0.001 and $0.02 in December 2026. Each step sends all instructions and tools again, so a case with many steps costs the most. Run only the cases your change is about, and look up what another model costs before you pick it: one that costs $3 for a million tokens is about a hundred times as expensive.
+- Read what the model did, also when a case went well. It may have passed for another reason than the one you test.
 - `TEST_CASES=recall,needs-no-tool` runs only those, by what they're about or by name.
 - `TEST_TIMES=3` runs each three times. Use it to compare two models, because a model doesn't always do the same, and one run each mostly shows luck. At the end you see how often each case went well, and what one try cost on average.
 - `TEST_PROVIDER` and `TEST_ADDRESS` are as below.
