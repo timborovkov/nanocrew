@@ -249,8 +249,12 @@ static SAID: LazyLock<Regex> = LazyLock::new(|| {
         (?:[\ ]?\([^)\n]{0,40}\))?
         [\x22'`*_]*
         (?<sign>
-            (?<about>[\ ](?:for|of|to|at|on|in|with|für|fürs|bei|auf|im|vom|von|zum|zur|para|del|de|pour)[\ ](?:https?://)?(?:[^\n:=.,;!?]|\.[^\s.]){1,40}?
-                (?:(?<told>[^\S\n]*[:=：＝][^\S\n]*)|[^\S\n]+(?:is[t]?|lautet|es|est)[:\s]+))
+            (?<about>
+                [\ ](?:for|of|to|at|für|fürs|bei|vom|von|zum|zur|para|del|de|pour)[\ ](?:https?://)?(?:[^\n:=.,;!?]|\.[^\s.]){1,40}?
+                    (?:(?<told>[^\S\n]*[:=：＝][^\S\n]*)|[^\S\n]+(?:is[t]?|lautet|es|est)[:\s]+)
+                # After these, a colon mostly comes before a page or a step, as in Settings: Security...
+                | [\ ](?:on|in|auf|im)[\ ](?:[^\n:=.,;!?]|\.[^\s.]){1,40}?[^\S\n]+(?:is[t]?|lautet)[:\s]+
+            )
             | (?<set>[^\S\n]*(?:=>|->|[:=：＝])[^\S\n]*)
             | [^\S\n]+(?:is[t]?|lautet|es|est)[:\s]+
             | (?<beside>[^\S\n]*(?:[:=：＝][*_]*[^\S\n]*)?(?:\n(?:[^\S\n]|[*_>-]){0,40}|\|[^\S\n]+))
@@ -1318,6 +1322,10 @@ mod tests {
             "The password at work is changed every month.",
             "The password for example.com is in the vault.",
             "The password on the staging server is too short.",
+            "Change the password in Settings: Security.",
+            "Reset the password on the login page: Continue",
+            "Keeps passwords in one app: 1Password",
+            "Signs in with a password on two sites: GitHub and Render",
             "The token in the header is missing. Version 2024a is fine.",
             "Two passwords in the list: the old one and the new one.",
             "Never share a password, token or key.",
