@@ -253,7 +253,7 @@ static SAID: LazyLock<Regex> = LazyLock::new(|| {
                 [\ ](?:for|of|to|at|für|fürs|bei|vom|von|zum|zur|para|del|de|pour)[\ ](?:https?://)?(?:[^\n:=.,;!?]|\.[^\s.]){1,40}?
                     (?:(?<told>[^\S\n]*[:=：＝][^\S\n]*)|[^\S\n]+(?:is[t]?|lautet|es|est)[:\s]+)
                 # After these, a colon mostly comes before a page or a step, as in Settings: Security...
-                | [\ ](?:on|in|auf|im)[\ ](?:[^\n:=.,;!?]|\.[^\s.]){1,40}?[^\S\n]+(?:is[t]?|lautet)[:\s]+
+                | [\ ](?:on|in|with|auf|im)[\ ](?:[^\n:=.,;!?]|\.[^\s.]){1,40}?[^\S\n]+(?:is[t]?|lautet)[:\s]+
             )
             | (?<set>[^\S\n]*(?:=>|->|[:=：＝])[^\S\n]*)
             | [^\S\n]+(?:is[t]?|lautet|es|est)[:\s]+
@@ -1163,6 +1163,14 @@ mod tests {
                 "The admin password on the staging server is [left out].",
             ),
             (
+                "The password with the print shop is tin-kettle-58.",
+                "The password with the print shop is [left out].",
+            ),
+            (
+                "Das Passwort im Laden ist Sommer2024!",
+                "Das Passwort im Laden ist [left out]",
+            ),
+            (
                 "Passwort bei der Druckerei: Sommer2024!",
                 "Passwort bei der Druckerei: [left out]",
             ),
@@ -1325,6 +1333,7 @@ mod tests {
             "Change the password in Settings: Security.",
             "Reset the password on the login page: Continue",
             "Keeps passwords in one app: 1Password",
+            "Signs in with a password with two apps: GitHub and Render",
             "Signs in with a password on two sites: GitHub and Render",
             "The token in the header is missing. Version 2024a is fine.",
             "Two passwords in the list: the old one and the new one.",
