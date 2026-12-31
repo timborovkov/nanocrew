@@ -1,11 +1,12 @@
 use laravel::ai::{self, ToolContext};
 use serde_json::{Value, json};
 
+use crate::actions::web_files::Means;
 use crate::actions::web_pages::PdfPages;
 use crate::actions::{web_pages, web_search as searches};
 use crate::ai::NanoAgent;
 use crate::services::pdf;
-use crate::services::sandbox::UNTRUSTED;
+use crate::services::sandbox::{Browser, UNTRUSTED};
 
 /// Search the web. Returns the title and address of each page found, with a few lines from it. To
 /// know more, read the page with fetch_page.
@@ -53,13 +54,15 @@ pub async fn fetch_page(
 ) -> laravel::Result<Value> {
     agent.check(&call, "fetch_page", json!({ "address": address })).await?;
 
+    let means = means(agent, &address);
+
     if let Some(words) = find.filter(|words| !words.trim().is_empty()) {
-        let found = web_pages::find(&agent.gate, &address, &words).await?;
+        let found = web_pages::find(&agent.gate, means, &address, &words).await?;
 
         return Ok(json!({ "warning": UNTRUSTED, "page": found }));
     }
 
-    let page = web_pages::read(&agent.gate, &address, from.unwrap_or(0) as usize).await?;
+    let page = web_pages::read(&agent.gate, means, &address, from.unwrap_or(0) as usize).await?;
 
     if let Some(PdfPages { file, pages }) = page.pdf.clone()
         && agent.pictures.can_see().await?
@@ -75,4 +78,16 @@ pub async fn fetch_page(
     }
 
     Ok(json!({ "warning": UNTRUSTED, "page": page }))
+}
+
+/// What it has for a file at this address, besides fetch_page.
+fn means(agent: &NanoAgent, address: &str) -> Means {
+    let may_use = |tool: &str| agent.may_use(tool, &json!({ "address": address }));
+
+    Means {
+        is_online: agent.browser != Browser::Offline,
+        runs_commands: may_use("run_command"),
+        saves_pictures: may_use("save_picture"),
+        sees_pages: may_use("open_page") && may_use("see_page"),
+    }
 }

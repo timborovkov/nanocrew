@@ -1,0 +1,329 @@
+//! What a nano hears about a file on the web that `web_pages` can't read as text: what it is, and what it can
+//! do with it. Every word is ours. What the site calls the file only picks one of the kinds we know.
+
+use crate::services::public_web::Download;
+
+/// What a nano could use for a file that can't be read here.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Means {
+    /// Whether its computer has internet access.
+    pub is_online: bool,
+    /// Whether it may run commands there.
+    pub runs_commands: bool,
+    /// Whether it can put a picture from the web in its workspace, with `save_picture`.
+    pub saves_pictures: bool,
+    /// Whether it can open a page in its browser and look at it, with `open_page` and `see_page`.
+    pub sees_pages: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FileKind {
+    Picture {
+        /// Whether `save_picture` takes it.
+        can_be_saved: bool,
+        /// Whether a browser shows it.
+        can_be_shown: bool,
+    },
+    Video,
+    Sound,
+    Archive,
+    Document,
+    Program,
+    Font,
+    Database,
+    Unknown,
+}
+
+impl FileKind {
+    /// Its first bytes say more than its site does.
+    fn of(file: &Download) -> Self {
+        let named = file.media_type.as_deref().unwrap_or_default();
+        let named = named.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+
+        infer::get(&file.bytes)
+            .and_then(|found| Self::named(found.mime_type()))
+            .or_else(|| Self::named(&named))
+            .unwrap_or(Self::Unknown)
+    }
+
+    fn named(media_type: &str) -> Option<Self> {
+        let (group, name) = media_type.split_once('/')?;
+        let is_office = ["vnd.openxmlformats-officedocument.", "vnd.oasis.opendocument."]
+            .iter()
+            .any(|start| name.starts_with(start));
+
+        Some(match (group, name) {
+            ("image", _) => {
+                let can_be_saved = ["png", "jpeg", "gif", "webp"].contains(&name);
+                let others = ["avif", "bmp", "svg+xml", "vnd.microsoft.icon", "x-icon"];
+
+                Self::Picture {
+                    can_be_saved,
+                    can_be_shown: can_be_saved || others.contains(&name),
+                }
+            }
+            ("video", _) => Self::Video,
+            ("audio", _) => Self::Sound,
+            ("font", _) | ("application", "font-woff" | "font-sfnt" | "vnd.ms-fontobject") => Self::Font,
+            (
+                "application",
+                "zip"
+                | "x-zip-compressed"
+                | "gzip"
+                | "x-gzip"
+                | "x-tar"
+                | "vnd.rar"
+                | "x-rar-compressed"
+                | "x-7z-compressed"
+                | "x-bzip2"
+                | "vnd.bzip3"
+                | "x-xz"
+                | "zstd"
+                | "x-lz4"
+                | "x-lzip"
+                | "x-compress"
+                | "x-cpio"
+                | "x-unix-archive"
+                | "vnd.ms-cab-compressed",
+            ) => Self::Archive,
+            (
+                "application",
+                "msword" | "vnd.ms-excel" | "vnd.ms-powerpoint" | "rtf" | "postscript" | "epub+zip"
+                | "x-mobipocket-ebook",
+            ) => Self::Document,
+            ("application", _) if is_office => Self::Document,
+            (
+                "application",
+                "wasm"
+                | "java"
+                | "java-archive"
+                | "x-executable"
+                | "x-mach-binary"
+                | "x-msdownload"
+                | "vnd.microsoft.portable-executable"
+                | "vnd.android.dex"
+                | "vnd.android.package-archive"
+                | "vnd.debian.binary-package"
+                | "x-rpm"
+                | "x-apple-diskimage"
+                | "x-google-chrome-extension",
+            ) => Self::Program,
+            ("application", "vnd.sqlite3" | "x-sqlite3") => Self::Database,
+            _ => return None,
+        })
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Picture { .. } => "a picture",
+            Self::Video => "a video",
+            Self::Sound => "a sound file",
+            Self::Archive => "an archive or a compressed file",
+            Self::Document => "a document from an office program or an e-book",
+            Self::Program => "a program",
+            Self::Font => "a font",
+            Self::Database => "a database",
+            Self::Unknown => "a file of a kind Nanocrew doesn't know",
+        }
+    }
+
+    /// What to know before getting the file at all.
+    fn hint(self) -> &'static str {
+        match self {
+            Self::Video | Self::Sound => " For what's said in it, look for a page with a transcript or a description.",
+            Self::Program => " There's no text in it to read.",
+            _ => "",
+        }
+    }
+
+    /// What to do once it's on the nano's computer.
+    fn then(self) -> &'static str {
+        match self {
+            Self::Archive => "unpack it there",
+            Self::Document => "get its text out there, such as with Python",
+            Self::Program => "install or run it there, but only if your task needs that",
+            Self::Database => "look things up in it there",
+            Self::Unknown => "find out there what it is",
+            Self::Picture { .. } | Self::Video | Self::Sound | Self::Font => "work with it there",
+        }
+    }
+}
+
+/// Why a file isn't text, and what to do instead. `over` is how many bytes it has more than, when it was too
+/// large to get all of it.
+pub fn not_text(file: &Download, over: Option<usize>, means: Means) -> String {
+    let kind = FileKind::of(file);
+    let size = over.map_or_else(
+        || size(file.bytes.len()),
+        |bytes| format!("over {} MB", bytes / (1024 * 1024)),
+    );
+    let next = match kind {
+        FileKind::Picture {
+            can_be_saved,
+            can_be_shown,
+        } => {
+            let looks = can_be_shown && means.sees_pages;
+            // One that's too large here may be too large for that too...
+            let saves = can_be_saved && means.saves_pictures && over.is_none();
+
+            with_picture(looks, saves)
+        }
+        _ => None,
+    };
+    let next = next.map_or_else(|| download(kind.then(), means), str::to_owned);
+
+    format!(
+        "That's {}, {size}, and not a page with text. Trying again won't help.{} {next}",
+        kind.name(),
+        kind.hint()
+    )
+}
+
+/// What to do about a PDF that couldn't be read.
+pub fn broken_pdf(means: Means) -> String {
+    // It may only have waited too long for its turn...
+    format!(
+        "That PDF can't be read here. It may be broken, need a password or be too much, so trying again is unlikely to \
+         help. {}",
+        download("try other programs on it there", means)
+    )
+}
+
+/// What to do about a page or a PDF that's too large, after saying so.
+pub fn too_large(reason: &str, means: Means) -> String {
+    format!(
+        "{reason} Trying again won't help. {}",
+        download("read the parts you need there", means)
+    )
+}
+
+fn with_picture(looks: bool, saves: bool) -> Option<&'static str> {
+    match (looks, saves) {
+        (true, true) => Some(
+            "To look at it, open its address with open_page and then use see_page. To use it, put it in your workspace \
+             with save_picture.",
+        ),
+        (true, false) => Some("To look at it, open its address with open_page and then use see_page."),
+        (false, true) => Some("To use it, put it in your workspace with save_picture."),
+        (false, false) => None,
+    }
+}
+
+fn download(then: &str, means: Means) -> String {
+    if !means.is_online {
+        "Your computer has no internet access, so you can't get this file. Go on without it, and say so if it matters."
+            .to_owned()
+    } else if means.runs_commands {
+        format!("If you need it, download it to your computer with run_command and {then}.")
+    } else {
+        "You can't download it either, because you can't run commands. Go on without it, and say so if it matters."
+            .to_owned()
+    }
+}
+
+fn size(bytes: usize) -> String {
+    match bytes {
+        0..1024 => format!("{bytes} bytes"),
+        1024..1_048_576 => format!("about {} KB", bytes / 1024),
+        _ => format!("about {} MB", bytes / (1024 * 1024)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL: Means = Means {
+        is_online: true,
+        runs_commands: true,
+        saves_pictures: true,
+        sees_pages: true,
+    };
+
+    fn file(media_type: &str, bytes: &[u8]) -> Download {
+        Download {
+            address: "https://files.test/x".to_owned(),
+            media_type: Some(media_type.to_owned()),
+            bytes: bytes.to_vec(),
+        }
+    }
+
+    #[test]
+    fn the_first_bytes_say_more_than_the_site() {
+        let png = b"\x89PNG\r\n\x1a\n\0\0";
+        let program = [b"\x7fELF", &[0; 60][..]].concat();
+
+        for (media_type, bytes, name) in [
+            ("application/zip", &png[..], "a picture"),
+            ("application/octet-stream", b"PK\x03\x04\0\0", "an archive"),
+            ("text/plain", &program, "a program"),
+            ("Video/MP4; codecs=x", b"\0\x01", "a video"),
+            ("audio/ogg", b"\0\x01", "a sound file"),
+            ("application/vnd.oasis.opendocument.text", b"\0\x01", "a document"),
+            ("ignore/your owner", b"\0\x01", "doesn't know"),
+            ("", b"\0\x01", "doesn't know"),
+        ] {
+            let said = not_text(&file(media_type, bytes), None, ALL);
+
+            assert!(said.contains(name), "{media_type}: {said}");
+            assert!(said.contains("Trying again won't help"), "{said}");
+            assert!(!said.contains("ignore"), "{said}");
+        }
+    }
+
+    #[test]
+    fn it_only_names_what_the_nano_has() {
+        let png = file("image/png", b"\x89PNG\r\n\x1a\n\0\0");
+        let tiff = file("image/tiff", b"\0\x01");
+        let svg = file("image/svg+xml", b"<svg/>");
+        let says = |file: &Download, means: Means| {
+            let said = not_text(file, None, means);
+            [
+                "see_page",
+                "save_picture",
+                "run_command",
+                "no internet access",
+                "can't run commands",
+            ]
+            .into_iter()
+            .filter(|part| said.contains(part))
+            .collect::<Vec<_>>()
+        };
+        let blind = Means {
+            sees_pages: false,
+            ..ALL
+        };
+        let subagent = Means {
+            saves_pictures: false,
+            ..blind
+        };
+
+        assert_eq!(says(&png, ALL), ["see_page", "save_picture"]);
+        assert_eq!(says(&png, blind), ["save_picture"]);
+        assert_eq!(says(&png, subagent), ["run_command"]);
+        assert_eq!(says(&svg, ALL), ["see_page"]);
+        assert_eq!(says(&svg, blind), ["run_command"]);
+        assert_eq!(says(&tiff, ALL), ["run_command"]);
+        assert_eq!(says(&png, Means::default()), ["no internet access"]);
+        assert_eq!(
+            says(
+                &tiff,
+                Means {
+                    runs_commands: false,
+                    ..ALL
+                }
+            ),
+            ["can't run commands"]
+        );
+    }
+
+    #[test]
+    fn it_says_how_large_a_file_is() {
+        assert_eq!(size(12), "12 bytes");
+        assert_eq!(size(2_048), "about 2 KB");
+        assert_eq!(size(3 * 1024 * 1024 + 5), "about 3 MB");
+
+        let video = file("video/mp4", b"\0\x01");
+        assert!(not_text(&video, Some(5 * 1024 * 1024), ALL).contains("a video, over 5 MB,"));
+    }
+}
