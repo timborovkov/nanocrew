@@ -720,6 +720,48 @@ export interface OpenedSubagent extends Subagent {
     on_desktop: boolean;
 }
 
+/** Something a coding agent said or did. What it was `told` came from its nano. */
+export interface CodingStep {
+    kind: 'told' | 'said' | 'ran' | 'changed' | 'read' | 'searched' | 'looked_up' | 'used';
+    /** From outside, like all an agent says. */
+    text: string;
+}
+
+/** What a coding agent does for a nano of yours. Others in the space don't get these. */
+export interface CodingSession {
+    id: number;
+    /** The run that sent it off last, and the call. */
+    run_id: number | null;
+    call_id: string;
+    /** What the nano calls it. */
+    name: string;
+    agent: CodingAgent;
+    workplace: string;
+    /** `over` is from before anyone kept how it went. */
+    state: 'working' | 'done' | 'unfinished' | 'failed' | 'stopped' | 'over';
+    /** What this agent can do, so the page offers nothing else. */
+    can: { steps: boolean; follow_up: boolean; stop: boolean };
+    /** What it's doing right now, if it says so. */
+    now: CodingStep | null;
+    /** How long it has worked so far. */
+    worked_ms: number;
+    /** The pull request that came of it. */
+    pull: { id: number; number: number } | null;
+}
+
+/** One with all it did, for the panel beside a chat. */
+export interface OpenedCoding extends CodingSession {
+    repository: string;
+    /** Empty from before it was kept. */
+    task: string;
+    /** Oldest first, with what it said at the end. */
+    steps: (CodingStep & { id: number })[];
+    /** Whether they were too old to keep. */
+    is_forgotten: boolean;
+    error: string | null;
+    pull_request: PullRequest | null;
+}
+
 export interface Teamwork {
     exchanges: Exchange[];
     /** The names of the nanos that were asked and haven't answered. */
@@ -873,6 +915,8 @@ export interface Chat {
     meetings: Meeting[];
     calls: PhoneCall[];
     commands: AwaitedCommand[];
+    /** What its coding agents did for you, and are at. */
+    coding: CodingSession[];
 }
 
 /** A pull request that has its card in a chat. Someone else may have written its title. */
@@ -920,13 +964,10 @@ export interface ChangedFile {
     address: string;
 }
 
-/** A command on its computer that a nano ended its turn for, or something a coding agent does for it. */
+/** A command that a nano ended its turn for. */
 export interface AwaitedCommand {
     key: string;
     what: string;
-    /** Where a coding agent works on it. */
-    workplace: string | null;
-    agent: CodingAgent | null;
     /** The computer of its owner's own that it runs on. */
     computer: string | null;
 }

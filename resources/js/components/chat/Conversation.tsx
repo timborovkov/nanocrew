@@ -3,6 +3,7 @@ import type { ReactNode, RefObject } from 'react';
 
 import Announced from '@/components/chat/Announced';
 import { JustSent, UserBubble } from '@/components/chat/Bubble';
+import CodingLine from '@/components/chat/CodingLine';
 import CardLink from '@/components/chat/CardLink';
 import ChatError from '@/components/chat/ChatError';
 import ChatRemark from '@/components/chat/ChatRemark';
@@ -32,6 +33,7 @@ import { useGradually } from '@/lib/gradually';
 import { newestAnswer, useReadingAloud } from '@/lib/listening';
 import { isDrawn, messageId } from '@/lib/jump';
 import { useLines } from '@/lib/lines';
+import { codingPlaces } from '@/lib/coding-sessions';
 import { placesOf } from '@/lib/subagents';
 import { answered } from '@/lib/replies';
 import type { Answered } from '@/lib/replies';
@@ -63,6 +65,7 @@ export default function Conversation(props: Props) {
     const { lines: all, keep, toggle } = useLines(entries, { cards, runs, pulls, gapsBefore });
     const lines = all.filter(({ key }) => key !== arriving);
     const places = placesOf(entries, subagents);
+    const coding = codingPlaces(entries, chat.coding);
     const headings = dayHeadings([...entries.filter(({ key }) => key !== arriving), outgoing]);
     const first = firstOfWriter(lines, queued, headings);
     const { shown, drawAll } = useGradually(lines, scroller);
@@ -123,6 +126,7 @@ export default function Conversation(props: Props) {
                             first={first.has(line.key)}
                             exchanges={teamwork.exchanges}
                             started={line.kind === 'used' ? places.at.get(line.use.key) : undefined}
+                            coding={line.kind === 'used' ? coding.at.get(line.use.key) : undefined}
                             services={services}
                             startingComputer={chat.starting_computer}
                             onOpen={keep}
@@ -132,6 +136,9 @@ export default function Conversation(props: Props) {
                 ))}
                 {places.loose.map((subagent) => (
                     <SubagentLine key={subagent.id} subagent={subagent} />
+                ))}
+                {coding.loose.map((session) => (
+                    <CodingLine key={session.id} session={session} />
                 ))}
                 {signInsNeeded(entries, services).map((service) => (
                     <SignInCard key={service.id} service={service} />

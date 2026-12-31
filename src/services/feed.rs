@@ -71,6 +71,11 @@ impl Feed {
         self.publish(Audience::Space(nano.space_id), FeedEvent::Changed { nano_id: nano.id });
     }
 
+    /// Something about a nano changed that's only this person's.
+    pub fn changed_for(&self, nano: &Nano, person: impl Into<Person>) {
+        self.publish(Audience::Person(person.into()), FeedEvent::Changed { nano_id: nano.id });
+    }
+
     /// Something that a whole space shares changed.
     pub fn space_changed(&self, space_id: u64) {
         self.publish(Audience::Space(space_id), FeedEvent::SharedChanged);

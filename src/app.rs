@@ -13,9 +13,9 @@ use crate::actions::devices;
 use crate::actions::mail;
 use crate::actions::telegram::{inbox, outbox};
 use crate::actions::{
-    awaited_commands, backup_schedules, bringing, coding_sessions, github_deliveries, goals, lists, meetings, members,
-    nanos, own_commands, phone_calls, places, pull_requests, push, quiet_chats, routine_runs, spending, subagents,
-    tasks, telemetry, tidying, uploads, usage,
+    awaited_commands, backup_schedules, bringing, coding_sessions, coding_steps, github_deliveries, goals, lists,
+    meetings, members, nanos, own_commands, phone_calls, places, pull_requests, push, quiet_chats, routine_runs,
+    spending, subagents, tasks, telemetry, tidying, uploads, usage,
 };
 use crate::config::services::{Proxies, RailwayConfig, Sentry, TrustedProxies};
 use crate::http::middleware::{
@@ -122,6 +122,10 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(20.seconds(), coding_sessions::follow)
                 .name("follow-coding")
+                .when(|host| host.is_server());
+            ticks
+                .every(5.seconds(), coding_steps::follow)
+                .name("read-steps-of-coding-agents")
                 .when(|host| host.is_server());
             ticks
                 .every(15.seconds(), pull_requests::follow)
@@ -243,6 +247,11 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(1.day(), subagents::forget_old_steps)
                 .name("forget-steps-of-subagents")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
+                .every(1.day(), coding_steps::forget_old)
+                .name("forget-steps-of-coding-agents")
                 .immediately()
                 .when(|host| host.is_server());
             ticks
