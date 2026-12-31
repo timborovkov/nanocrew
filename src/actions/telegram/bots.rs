@@ -6,7 +6,7 @@ use tokio::sync::Mutex;
 
 use crate::actions::devices::Login;
 use crate::actions::messaging::outgoing;
-use crate::models::{TelegramBot, TelegramCard, TelegramCode, TelegramOutgoing, User};
+use crate::models::{QuestionMessage, TelegramBot, TelegramCard, TelegramCode, TelegramOutgoing, User};
 use crate::services::feed::Feed;
 use crate::services::telegram::{Api, Refusal};
 
@@ -221,6 +221,10 @@ async fn forget_messages() -> laravel::Result<()> {
     db::table("telegram_updates").delete().await?;
     TelegramOutgoing::query().delete().await?;
     TelegramCard::query().delete().await?;
+    QuestionMessage::query()
+        .filter(QuestionMessage::telegram_account_id.is_not_null())
+        .delete()
+        .await?;
 
     Ok(())
 }

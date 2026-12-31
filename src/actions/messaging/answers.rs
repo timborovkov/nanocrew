@@ -325,6 +325,13 @@ pub async fn answer(
     }
 
     over.retain(|open| open.is_answered_by(run));
+
+    // In a group, which only a pressed option leads to, it said that in its conversation there...
+    let in_group = match run.group_id {
+        Some(_) if !over.is_empty() => groups::present(nano, run.chat()).await?,
+        _ => None,
+    };
+    let nano = in_group.as_ref().unwrap_or(nano);
     let asked = over.iter().map(|open| open.asked(run)).min();
     let (said, made, error) = match asked {
         Some(asked) if status != RunStatus::Stopped => (

@@ -116,7 +116,7 @@ pub use phone_call::{CallLink, CallSetting, CallStatus, Carrier, PhoneCall, Phon
 pub use pin::Pin;
 pub use pull_request::{Checks, PullRequest, PullReview, PullState};
 pub use push_subscription::{PushKey, PushMessage, PushSubscription, PushSubscriptionPolicy};
-pub use question::{Choice, Question, QuestionPolicy, QuestionStatus};
+pub use question::{Choice, Question, QuestionMessage, QuestionPolicy, QuestionStatus};
 pub use queued_message::{Pause, QueuedMessage, QueuedMessagePolicy};
 pub use recording::Recording;
 pub use registered_app::{RegisteredApp, RegisteredAppPolicy};

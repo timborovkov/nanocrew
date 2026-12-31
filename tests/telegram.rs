@@ -179,6 +179,13 @@ impl Telegram {
             .clone()
     }
 
+    /// What the latest press was answered with.
+    fn told(&self) -> String {
+        let answer = self.calls("answerCallbackQuery").pop().expect("an answer");
+
+        answer["text"].as_str().unwrap_or_default().to_owned()
+    }
+
     fn next_update(&self) -> i64 {
         let mut last = self.updates.lock().expect("lock");
         *last += 1;
@@ -319,6 +326,16 @@ async fn send_all(app: &Application) -> laravel::Result<()> {
     }
 
     panic!("something is stuck on its way to Telegram");
+}
+
+fn ask_for_a_colour() -> Reply {
+    let question = json!({ "question": "Which colour?", "options": [{ "label": "Red" }, { "label": "Blue" }] });
+
+    Reply::call("ask_question", question)
+}
+
+async fn asked() -> laravel::Result<Question> {
+    Question::query().first_or_fail().await
 }
 
 async fn runs_of(nano: &Nano) -> laravel::Result<Vec<Run>> {
@@ -1770,11 +1787,242 @@ async fn a_reply_says_where_to_find_a_pull_request(app: Application) -> laravel:
 }
 
 #[laravel::test]
+async fn an_option_is_pressed_like_in_the_app_and_counts_once(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let _model = NanoAgent::fake()
+        .script([ask_for_a_colour(), Reply::text("Both are in stock.")])
+        .reply("Blue it is.")
+        .prevent_stray_prompts();
+    let (_, nano) = install(false).await?;
+    link(&nano, ADA).await?;
+
+    hear(&app, &nano, telegram.text(ADA, "Paint the door")).await?;
+    let buttons = telegram.buttons();
+    let labels: Vec<_> = buttons.iter().map(|(label, _)| label.as_str()).collect();
+    assert_eq!(labels, ["1. Red", "2. Blue"]);
+    assert!(buttons.iter().all(|(_, data)| data.len() <= 64), "{buttons:?}");
+    let (red, blue) = (telegram.button("1. Red"), telegram.button("2. Blue"));
+
+    // Someone else's press does nothing, whether they're linked or not...
+    hear(&app, &nano, telegram.press(STRANGER, &blue)).await?;
+    assert_eq!(telegram.told(), "This Telegram account isn’t linked.");
+    let stranger = User::factory().create().await?;
+    let theirs = add_nano(&stranger, "Bob", false).await?;
+    link(&theirs, STRANGER).await?;
+    hear(&app, &nano, telegram.press(STRANGER, &blue)).await?;
+    assert_eq!(telegram.told(), "This question is for someone else.");
+    assert_eq!(asked().await?.status, QuestionStatus::Open);
+
+    let press = telegram.press(ADA, &blue);
+    hear(&app, &nano, press.clone()).await?;
+    assert_eq!(telegram.told(), "Sent");
+    assert_eq!(telegram.last_text(), "Blue it is.");
+    assert_eq!(telegram.buttons()[0].0, "You picked: Blue");
+    let question = asked().await?;
+    assert_eq!((question.status, question.picked), (QuestionStatus::Answered, Some(1)));
+    let run = runs_of(&nano).await?.pop().expect("a run");
+    assert_eq!(
+        (run.trigger, run.prompt.as_str(), run.picked.as_deref(), run.question_id),
+        (Trigger::Message, "", Some("Blue"), Some(question.id))
+    );
+
+    // Neither Telegram sending it again nor another press counts...
+    hear(&app, &nano, press).await?;
+    hear(&app, &nano, telegram.press(ADA, &red)).await?;
+    assert_eq!(telegram.told(), "This question is closed.");
+    assert_eq!(runs_of(&nano).await?.len(), 2);
+    assert_eq!(asked().await?.picked, Some(1));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_option_clicked_in_the_app_takes_the_buttons_off(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let _model = NanoAgent::fake()
+        .script([ask_for_a_colour(), Reply::text("Both are in stock.")])
+        .reply("Red it is.")
+        .prevent_stray_prompts();
+    let (user, nano) = install(false).await?;
+    link(&nano, ADA).await?;
+
+    hear(&app, &nano, telegram.text(ADA, "Paint the door")).await?;
+    let blue = telegram.button("2. Blue");
+    app.post(format!("/questions/{}/answer", asked().await?.id))
+        .acting_as(&user)
+        .json(json!({ "option": 0 }))
+        .await
+        .assert_redirect();
+
+    // Telegram still shows them...
+    hear(&app, &nano, telegram.press(ADA, &blue)).await?;
+    assert_eq!(telegram.told(), "This question is closed.");
+    assert_eq!(telegram.buttons()[0].0, "You picked: Red");
+    assert_eq!(asked().await?.picked, Some(0));
+    assert_eq!(runs_of(&nano).await?.len(), 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn buttons_go_away_without_a_press(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let _model = NanoAgent::fake()
+        .script([ask_for_a_colour(), Reply::text("Both are in stock.")])
+        .reply("Red it is.")
+        .prevent_stray_prompts();
+    let (user, nano) = install(false).await?;
+    link(&nano, ADA).await?;
+
+    hear(&app, &nano, telegram.text(ADA, "Paint the door")).await?;
+    let mut question = asked().await?;
+    update!(question {
+        status: QuestionStatus::Replaced
+    })
+    .await?;
+    send_all(&app).await?;
+    app.tick("send-telegram").await?;
+    assert_eq!(telegram.buttons()[0].0, "It asked something newer");
+    let edits = telegram.calls("editMessageReplyMarkup");
+    assert_eq!(edits.len(), 1);
+    assert!(edits[0]["message_id"].is_i64());
+
+    // One that's closed before it leaves never does...
+    let _model = NanoAgent::fake()
+        .script([ask_for_a_colour(), Reply::text("Again.")])
+        .reply("Red it is.")
+        .prevent_stray_prompts();
+    deliver(&app, &telegram.text(ADA, "Now the wall")).await;
+    take_in(&app).await?;
+    settle(&nano).await?;
+    let question = Question::query().order_by(Question::id.desc()).first_or_fail().await?;
+    app.post(format!("/questions/{}/answer", question.id))
+        .acting_as(&user)
+        .json(json!({ "option": 0 }))
+        .await
+        .assert_redirect();
+    send_all(&app).await?;
+    assert_eq!(telegram.last_text(), "Again.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_option_of_an_archived_nano_stays_open(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let _model = NanoAgent::fake()
+        .script([ask_for_a_colour()])
+        .reply("Tell me.")
+        .prevent_stray_prompts();
+    let (_, mut nano) = install(false).await?;
+    link(&nano, ADA).await?;
+
+    hear(&app, &nano, telegram.text(ADA, "Paint the door")).await?;
+    let red = telegram.button("1. Red");
+    update!(nano {
+        archived_at: laravel::now()
+    })
+    .await?;
+    deliver(&app, &telegram.press(ADA, &red)).await;
+    take_in(&app).await?;
+
+    assert_eq!(
+        telegram.told(),
+        "This nano is archived, deleted or not in the group any more."
+    );
+    assert_eq!(asked().await?.status, QuestionStatus::Open);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_question_in_a_group_has_no_buttons(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let _model = NanoAgent::fake()
+        .script([ask_for_a_colour()])
+        .reply("Tell me.")
+        .prevent_stray_prompts();
+    let (_, nano) = install(false).await?;
+    link(&nano, ADA).await?;
+
+    hear(
+        &app,
+        &nano,
+        telegram.in_group(ADA, "@crew_bot paint the door", json!({})),
+    )
+    .await?;
+    assert_eq!(
+        telegram.sent().pop(),
+        Some((
+            GROUP,
+            "Which colour?\n1. Red\n2. Blue\n\nAnswer with a number, or in your own words.".to_owned()
+        ))
+    );
+    assert!(telegram.buttons().is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn news_about_a_question_has_buttons_unless_it_is_private(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let _model = NanoAgent::fake()
+        .script([ask_for_a_colour(), Reply::text("Tell me.")])
+        .reply("Red it is.")
+        .prevent_stray_prompts();
+    let (mut user, ada, scout) = crew().await?;
+    link(&ada, ADA).await?;
+    let group = groups::start(space_of(&user), &user, "Launch", &[ada.id, scout.id])
+        .await?
+        .expect("a group");
+
+    groups::post(&group, &user, "@Scout paint the door", &[scout.id])
+        .await?
+        .expect("sent");
+    settle_all(&app, &[&ada, &scout]).await?;
+    assert!(telegram.last_text().starts_with("A nano has a question for you.\n"));
+    assert!(telegram.buttons().is_empty());
+
+    update!(user {
+        private_notifications: false
+    })
+    .await?;
+    let _model = NanoAgent::fake()
+        .script([ask_for_a_colour(), Reply::text("Tell me.")])
+        .reply("Red it is.")
+        .prevent_stray_prompts();
+    groups::post(&group, &user, "@Scout paint the wall", &[scout.id])
+        .await?
+        .expect("sent");
+    settle_all(&app, &[&ada, &scout]).await?;
+    let news = telegram.last_text();
+    assert!(
+        news.starts_with(
+            "Scout in Launch: has a question\nWhich colour?\n1. Red\n2. Blue\n\nPress an option, or answer in your own \
+             words in the app:\n"
+        ),
+        "{news}"
+    );
+    assert!(news.ends_with(&format!("/groups/{}", group.id)), "{news}");
+
+    // The nano that asked goes on, not the one they write to here...
+    deliver(&app, &telegram.press(ADA, &telegram.button("1. Red"))).await;
+    take_in(&app).await?;
+    settle_all(&app, &[&ada, &scout]).await?;
+    assert_eq!(telegram.told(), "Sent");
+    assert_eq!(telegram.last_text(), "Scout\nRed it is.");
+    let run = runs_of(&scout).await?.pop().expect("a run");
+    assert_eq!((run.trigger, run.group_id), (Trigger::Group, Some(group.id)));
+    assert_eq!(runs_of(&ada).await?.len(), 0);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_question_is_written_out_and_answered_by_writing(app: Application) -> laravel::Result<()> {
     let telegram = Telegram::start();
-    let question = json!({ "question": "Which colour?", "options": [{ "label": "Red" }, { "label": "Blue" }] });
     let _model = NanoAgent::fake()
-        .script([Reply::call("ask_question", question), Reply::text("Both are in stock.")])
+        .script([ask_for_a_colour(), Reply::text("Both are in stock.")])
         .reply("Blue it is.")
         .prevent_stray_prompts();
     let (_, nano) = install(false).await?;
@@ -1786,11 +2034,12 @@ async fn a_question_is_written_out_and_answered_by_writing(app: Application) -> 
         texts[texts.len() - 2..],
         [
             "Both are in stock.",
-            "Which colour?\n1. Red\n2. Blue\n\nAnswer with a number, or in your own words.",
+            "Which colour?\n1. Red\n2. Blue\n\nPress an option, or answer in your own words.",
         ]
     );
 
     hear(&app, &nano, telegram.text(ADA, "2")).await?;
+    assert_eq!(telegram.buttons()[0].0, "You wrote something else");
     assert_eq!(telegram.last_text(), "Blue it is.");
     assert_eq!(
         Question::query().first_or_fail().await?.status,

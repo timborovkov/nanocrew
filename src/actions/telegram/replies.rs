@@ -1,6 +1,7 @@
 use laravel::model::create;
 use serde_json::{Value, json};
 
+use super::questions;
 use crate::actions::app_offers::Offer;
 use crate::actions::messaging::answers::{self, Made, Origin, Said};
 use crate::actions::messaging::incoming::{ASKED_ALONE, FAILED_ALONE};
@@ -8,8 +9,8 @@ use crate::actions::messaging::{chat_address, connect_address, file_address, pag
 use crate::actions::pages::in_one_line;
 use crate::actions::questions::in_words;
 use crate::models::{
-    ChatId, MessageRequest, Nano, Page, PullRequest, Run, RunStatus, SharedFile, TelegramAccount, TelegramCard,
-    TelegramOutgoing,
+    ChatId, MessageRequest, Nano, Page, PullRequest, QuestionStatus, Run, RunStatus, SharedFile, TelegramAccount,
+    TelegramCard, TelegramOutgoing,
 };
 use crate::services::hidden::reveal;
 use crate::services::telegram::format::Rich;
@@ -101,7 +102,7 @@ async fn pass_on(
 }
 
 /// Say where to find the cards a run left in the app, because Telegram can't show them. A question is written out,
-/// because an answer to that is a message like any other.
+/// with buttons if nobody else can press them.
 pub async fn send_cards(account: &TelegramAccount, nano: &Nano, made: &Made) -> laravel::Result<()> {
     send_cards_at(account, nano, Place::alone(account.telegram_id), made).await
 }
@@ -116,6 +117,12 @@ async fn send_cards_at(account: &TelegramAccount, nano: &Nano, place: Place, mad
     send_pulls(account, nano, place, &made.pulls).await?;
 
     for question in &made.questions {
+        // Anyone in a group could press a button...
+        if question.status == QuestionStatus::Open && !is_among_others(place, account) {
+            questions::ask(account, nano, question, headed(account, nano, Rich::default()), false).await?;
+            continue;
+        }
+
         let text = headed(account, nano, Rich::plain(&in_words(question)));
         send_at(place, nano, question.chat(), &text).await?;
     }

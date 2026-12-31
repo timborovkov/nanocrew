@@ -9,13 +9,14 @@ use serde_json::{Value, json};
 use super::accounts;
 use super::cards::{self, Pressed};
 use super::commands::{self, Command, HELP, HELP_IN_GROUP};
-use super::{bots, replies};
+use super::{bots, questions, replies};
 use crate::actions::messaging::codes::Linked;
 use crate::actions::messaging::incoming::{
     self, BAD_CODE, BATCH, FAILED, MAX_FILE_BYTES, MAX_ROUNDS, NO_ROOM, NOT_LINKED, ONLY_ALONE, TOO_LARGE, UNLINKED,
     WROTE_ALONE, is_early,
 };
 use crate::actions::messaging::{self, pick, stops};
+use crate::actions::questions::go_on;
 use crate::actions::runs::on_heap;
 use crate::actions::voice::{self, Unheard, VoiceModel};
 use crate::actions::{goals, runs, uploads};
@@ -163,7 +164,7 @@ fn is_urgent(update: &Update) -> bool {
     if let Some(press) = &update.callback_query {
         let action = press.data.as_deref().and_then(|data| data.split_once(':'));
 
-        return action.is_some_and(|(action, _)| cards::ACTIONS.contains(&action));
+        return action.is_some_and(|(action, _)| action == questions::PICK || cards::ACTIONS.contains(&action));
     }
 
     update.message.as_ref().is_some_and(|message| {
@@ -898,6 +899,7 @@ async fn pressed(api: &Api, rows: &[&Row], press: &Press) -> laravel::Result<()>
         .unwrap_or_default();
     let account = accounts::by_telegram(press.from.id).await?;
     let mut to_start = None;
+    let mut picked_for = None;
     let mut to_change = None;
 
     let answer = db::transaction(async |_tx| {
@@ -920,6 +922,13 @@ async fn pressed(api: &Api, rows: &[&Row], press: &Press) -> laravel::Result<()>
                     Pressed::Over => "This isn’t waiting any more.",
                 }
             }
+            questions::PICK => match on_heap(|| questions::press(&account, value)).await? {
+                questions::Pressed::Answered(nano) => {
+                    picked_for = Some(nano);
+                    "Sent"
+                }
+                questions::Pressed::Refused(why) => why,
+            },
             "n" => match value.parse() {
                 Ok(id) => match pick::usable(&account, id).await? {
                     Some(nano) => {
@@ -971,6 +980,10 @@ async fn pressed(api: &Api, rows: &[&Row], press: &Press) -> laravel::Result<()>
 
     if let Some(nano) = to_start {
         runs::start(&nano).await?;
+    }
+
+    if let Some(nano) = picked_for {
+        go_on(&nano).await?;
     }
 
     match to_change {

@@ -11,11 +11,12 @@ paths:
 # Chat apps, mail and notices
 
 - Everything from Telegram goes through `actions::telegram::inbox`. The transaction that acts on an update also marks it as handled, and `telegram::accounts` alone decides who a sender is.
-- Files are fetched in a tick of their own, so `is_urgent` updates, a stop or an answer to a card, never wait for one.
+- Files are fetched in a tick of their own, so `is_urgent` updates, a stop or an answer to a card or a question, never wait for one.
 - Messages leave through `telegram::replies`, which queues them, never straight through `Api`. An address of Telegram's API holds the bot's token, so it's never logged.
 - Only a whole message counts as one of Telegram's commands. Any other `/name` is a message, so it picks a skill as in the app.
 - A forwarded message is a stranger's words: its run is `outside` and `forwarded`, so ask `Run::is_owners_words`, not only for the trigger. It never picks a skill. A file someone sends without forwarding it counts as their own, as in the app.
 - A Telegram card shows all of a call, with hidden characters spelled out, or it has no buttons. Pressing one goes through `runs::record_answer`, like an answer in the app. Work goes on while a card waits, so a message that joined a run goes with that run (`Run::joined`), not with whichever ends next.
+- A question's buttons in Telegram only count for the account they were sent to, while its question is open and the nano is still there for that person. What a press sets off is a `MessageRequest`, so its answer comes to Telegram, also from a group of nanos. News about a question has the buttons, and then all of its text, unless that person keeps notifications private.
 - What's only true for one phone company belongs in `services::calls` or its own service (`Carrier`), and what people read names the one they picked. What it sends counts only after `Api::sent` or `Keys::signed` says it's from there. An address given to 46elks holds a secret, so it's never logged.
 - Slack, WhatsApp, Teams, Lark, SMS and any app like them go through `actions::chat_apps` with tables that say which one a row is about (`ChatKind`). What's only true for one of them belongs in its service. Only `ChatAccount` decides who a sender is, and only with the workspace that's set up.
 - A chat app may load a picture as soon as a message arrives, and its address can carry anything out. So where an app shows pictures from Markdown, they become links (`teams::written`).
