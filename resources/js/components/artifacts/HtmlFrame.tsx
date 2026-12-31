@@ -52,7 +52,7 @@ function Running({ id, source, title, memory }: Props) {
     const isWaiting = useRef(false);
     const found = useRef<ReturnType<typeof createFound>>(null);
     const reports = useRef<ReturnType<typeof createReports>>(null);
-    const [offer, setOffer] = useState<Offer & { count: number }>();
+    const [offer, setOffer] = useState<Offer & { nanoName: string; count: number }>();
     const isAsking = useRef(false);
     const offers = useRef(0);
     const { page = 0, revision = 0, data, canSave = false, writesTo } = memory ?? {};
@@ -115,7 +115,7 @@ function Running({ id, source, title, memory }: Props) {
                 } else {
                     isAsking.current = true;
                     offers.current += 1;
-                    setOffer({ ...said.offer, count: offers.current });
+                    setOffer({ ...said.offer, nanoName: writesTo, count: offers.current });
                 }
             } else if (said) {
                 // Another one mustn't take its place just as someone presses the button...
@@ -135,7 +135,7 @@ function Running({ id, source, title, memory }: Props) {
             document.removeEventListener('keydown', typing, true);
             document.removeEventListener('input', typing, true);
         };
-    }, [canSave, canSend]);
+    }, [canSave, canSend, writesTo]);
 
     // Someone else changed something, or this is an older version by now...
     useEffect(() => {
@@ -172,7 +172,10 @@ function Running({ id, source, title, memory }: Props) {
         frame.current?.contentWindow?.postMessage({ offered: id, outcome }, '*');
     }
 
-    async function send(sent: Offer): Promise<string | undefined> {
+    async function send({
+        nanoName,
+        ...sent
+    }: Offer & { nanoName: string }): Promise<string | undefined> {
         const problem = await sendOffer(page, sent);
 
         if (!problem) {
@@ -180,7 +183,7 @@ function Running({ id, source, title, memory }: Props) {
 
             // Beside it, the chat shows it already...
             if (coversChat()) {
-                say({ text: `Sent to ${writesTo}` });
+                say({ text: `Sent to ${nanoName}` });
             }
         }
 
@@ -199,11 +202,12 @@ function Running({ id, source, title, memory }: Props) {
                 className="min-h-0 w-full flex-1 bg-background"
             />
             <Problem text={problem} className="shrink-0 border-t px-5 py-2 print:hidden" />
-            {offer && canSend && (
+            {/* It stays when no more can be sent, or the artifact would wait for an answer forever. */}
+            {offer && (
                 <OfferBar
                     key={offer.count}
                     text={offer.text}
-                    nanoName={writesTo}
+                    nanoName={offer.nanoName}
                     onSend={() => send(offer)}
                     onDismiss={() => settle(offer, 'dismissed')}
                 />

@@ -174,7 +174,9 @@ async fn it_waits_its_turn_and_says_where_it_came_from(app: Application) -> lara
         archived_at: Some(laravel::now())
     })
     .await?;
-    home.send(&home.ann, "Plan my week").await.assert_status(409);
+    let refused = home.send(&home.ann, "Plan my week").await;
+    refused.assert_status(422);
+    assert!(refused.text().contains("This nano is archived. Restore it first."));
     assert_eq!(home.runs().await?.len(), 2);
 
     Ok(())

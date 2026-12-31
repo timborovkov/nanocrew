@@ -61,7 +61,7 @@ test('only the kinds there are can be chosen', () => {
 });
 
 describe('HTML in a file of its own', () => {
-    test('runs without a place to save, and still looks as it did', async () => {
+    test('runs without a place to save or a nano, and still looks as it did', async () => {
         const source =
             '<!-- a --><!DOCTYPE html>\n<html lang="en"><script>nanocrew.canSave</script>';
         const file = alone(source);
@@ -70,12 +70,20 @@ describe('HTML in a file of its own', () => {
         expect(alone('<script>localStorage.a = 1</script>')).not.toContain('nanocrew');
 
         const [, script = ''] = /<script>([^]*?)<\/script>/.exec(file) ?? [];
-        const window: { nanocrew?: { canSave: boolean; shared: Record<string, () => unknown> } } =
-            {};
+        const window: {
+            nanocrew?: {
+                canSave: boolean;
+                shared: Record<string, () => unknown>;
+                canSend: boolean;
+                send: () => unknown;
+            };
+        } = {};
         // eslint-disable-next-line no-implied-eval
         (new Function('window', script) as (given: object) => void)(window);
-        const { canSave, shared } = window.nanocrew ?? {};
+        const { canSave, shared, canSend, send } = window.nanocrew ?? {};
         expect([canSave, shared?.get?.(), shared?.all?.()]).toEqual([false, undefined, {}]);
         await expect(shared?.set?.()).rejects.toMatchObject({ name: 'ReadOnly' });
+        expect(canSend).toBe(false);
+        await expect(send?.()).rejects.toMatchObject({ name: 'ReadOnly' });
     });
 });

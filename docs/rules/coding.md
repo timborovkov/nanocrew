@@ -47,7 +47,7 @@ paths:
 
 - An `OwnComputer` is one person's, never the space's. `own_computers::usable` is the one place that says which ones a nano can use, and only for the person it works for. A new one is for no nano.
 - `own_commands::can_run` says in which runs: a nano's own chat and that person's routines. Never a group, a subagent, another nano's request or a run that looks back.
-- Nobody but its owner runs anything there. So `run_on_computer` asks each time or, once its owner turned that off, goes to the checking model, in every mode (`Reach::OnOwnComputer`). No rule allows it, and what a mail, a webhook or GitHub started always asks.
+- Nobody but its owner runs anything there. So `run_on_computer` asks each time or, once its owner turned that off, goes to the checking model, in every mode (`Reach::OnOwnComputer`). No rule allows it, and what a mail, a webhook, GitHub or an artifact's message started always asks.
 - A yes counts once, for the exact command on the computer with the key that was shown (`AskedComputer`). The tool compares that again before it sends.
 - A command is sent once, with a number that's saved first. After a break, only ask what became of it. Never send one again.
 - Whatever ends a nano's work ends its commands there too (`own_commands::stopped`, `stopped_in` and `stopped_all`), and `Aftermath` says it to the computer once that's saved.

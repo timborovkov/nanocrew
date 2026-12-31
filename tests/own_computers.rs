@@ -579,6 +579,16 @@ async fn what_came_from_outside_always_asks(app: Application) -> laravel::Result
     let later = run("sent", None).await?;
     assert!(own_commands::whether_asked(&nano, &later).await?["Studio"]);
 
+    // They pressed Send, but an artifact wrote it...
+    let mut written = run("written", None).await?;
+    update!(written {
+        trigger: Trigger::Artifact
+    })
+    .await?;
+    assert!(own_commands::whether_asked(&nano, &written).await?["Studio"]);
+    let later = run("written", None).await?;
+    assert!(own_commands::whether_asked(&nano, &later).await?["Studio"]);
+
     Ok(())
 }
 

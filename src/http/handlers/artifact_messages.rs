@@ -1,4 +1,5 @@
 use laravel::prelude::*;
+use laravel::validation::invalid;
 
 use crate::actions::runs;
 use crate::models::{Nano, Page, PageKind, PagePolicy, User};
@@ -21,6 +22,12 @@ pub async fn store(
     laravel::abort_unless(page.kind == PageKind::Html, 404)?;
 
     let nano = Nano::find_or_fail(page.nano_id).await?;
+
+    // The bar may have been there since before that, and it only shows why if it's said like this...
+    if nano.archived_at.is_some() {
+        invalid!("text" => "This nano is archived. Restore it first.");
+    }
+
     runs::enqueue_from_artifact(&nano, &user, &page, &input.text).await?;
 
     Ok(Redirect::back())
