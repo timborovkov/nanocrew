@@ -534,6 +534,8 @@ export function describeTool(
             };
         case 'list_nanos':
             return { title: 'Look at the other nanos', output: plain };
+        case 'list_models':
+            return { title: 'See which models you have', input: text('search'), output: plain };
         case 'create_nano':
         case 'change_nano':
         case 'set_nano_aside':

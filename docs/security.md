@@ -27,7 +27,7 @@ If you have memory [tidied at night](using.md#memory-and-skills), nothing asks b
 
 On Never ask, routines and skills aren't checked either. A page could then plant something for later chats and, through shared skills, for your other nanos. Such routines are marked in their panel, and such skills in Settings, until you keep, edit or delete them.
 
-**Nanos that manage others** can make, change, stop and archive nanos in their own space. That goes by the same mode, with two exceptions: once a nano has read something from outside, you're always asked, also on Never ask, and "Always allow" doesn't cover it.
+**Nanos that manage others** can make, change, stop and archive nanos in their own space. That goes by the same mode, with three exceptions: once a nano has read something from outside, you're always asked, also on Never ask. "Always allow" doesn't cover it. And on Auto, you're asked yourself before a nano gets a model or a thinking effort of its own.
 
 - A nano can't change when nanos ask, your rules, connections, keys, who is in the space, or itself. It can't delete a nano for good.
 - A nano it makes never asks you less often than it does itself. It gets none of its maker's files, only the connections and skills you share with all your nanos.
