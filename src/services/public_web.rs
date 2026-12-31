@@ -1,9 +1,10 @@
-use std::io::{self, Read};
+use std::io::{self, BufRead, BufReader, Read};
 use std::time::{Duration, Instant};
 
-use flate2::read::MultiGzDecoder;
+use flate2::bufread::GzDecoder;
 use laravel::http::client;
 use laravel::stream::StreamExt;
+use laravel::task;
 
 use super::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
 
@@ -93,10 +94,13 @@ pub async fn download(
                 }
 
                 if is_packed {
-                    bytes = unpack(&bytes, most, Instant::now() + UNPACK_FOR).map_err(|reason| {
+                    // Work for the processor, which would hold up everyone else here...
+                    let unpacked = task::spawn_blocking(move || unpack(&bytes, most, Instant::now() + UNPACK_FOR));
+
+                    bytes = unpacked.await.unwrap_or(Err(NotUnpacked::Broken)).map_err(|reason| {
                         Failure::Other(match reason {
                             NotUnpacked::TooLarge => too_large,
-                            NotUnpacked::TooSlow => "That page takes too long to read this way.",
+                            NotUnpacked::TooSlow => "What that site sent takes too long to unpack.",
                             NotUnpacked::Broken => "That site sent something broken.",
                         })
                     })?;
@@ -136,18 +140,48 @@ pub fn is_gzip(bytes: &[u8]) -> bool {
 
 /// What's in a gzip file, if that's at most this many bytes.
 pub fn unpack(packed: &[u8], most: usize, until: Instant) -> Result<Vec<u8>, NotUnpacked> {
+    let mut packed = BufReader::new(Timed { bytes: packed, until });
     let mut bytes = Vec::new();
 
-    // A few bytes can stand for very many...
-    let read = MultiGzDecoder::new(Timed { bytes: packed, until })
-        .take(most as u64 + 1)
-        .read_to_end(&mut bytes);
+    // One file can be several, one after the other...
+    loop {
+        // A few bytes can stand for very many...
+        let room = (most + 1 - bytes.len()) as u64;
+        GzDecoder::new(&mut packed).take(room).read_to_end(&mut bytes)?;
 
-    match read {
-        Ok(_) if bytes.len() > most => Err(NotUnpacked::TooLarge),
-        Ok(_) => Ok(bytes),
-        Err(error) if error.kind() == io::ErrorKind::TimedOut => Err(NotUnpacked::TooSlow),
-        Err(_) => Err(NotUnpacked::Broken),
+        if bytes.len() > most {
+            return Err(NotUnpacked::TooLarge);
+        }
+
+        if !has_more(&mut packed)? {
+            return Ok(bytes);
+        }
+    }
+}
+
+/// Whether anything but zeros is left, which some programs fill a file up with.
+fn has_more(packed: &mut impl BufRead) -> io::Result<bool> {
+    loop {
+        let next = packed.fill_buf()?;
+        let zeros = next.iter().take_while(|byte| **byte == 0).count();
+
+        if zeros < next.len() || next.is_empty() {
+            let has_more = !next.is_empty();
+            packed.consume(zeros);
+
+            return Ok(has_more);
+        }
+
+        packed.consume(zeros);
+    }
+}
+
+impl From<io::Error> for NotUnpacked {
+    fn from(error: io::Error) -> Self {
+        match error.kind() {
+            io::ErrorKind::TimedOut => Self::TooSlow,
+            _ => Self::Broken,
+        }
     }
 }
 
@@ -194,7 +228,40 @@ fn unreachable(error: &client::Error) -> Failure {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write as _;
+
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+
     use super::*;
+
+    #[test]
+    fn a_file_can_be_several_and_be_filled_up_with_zeros() -> io::Result<()> {
+        let pack = |text: &[u8]| {
+            let mut packed = GzEncoder::new(Vec::new(), Compression::fast());
+            packed.write_all(text)?;
+
+            packed.finish()
+        };
+        let unpacked = |packed: &[u8], most| unpack(packed, most, Instant::now() + UNPACK_FOR);
+        let both = [pack(b"grain,")?, pack(b"years")?].concat();
+
+        for zeros in [0, 1, 20_000] {
+            let packed = [both.clone(), vec![0; zeros]].concat();
+
+            assert!(
+                unpacked(&packed, 11).is_ok_and(|bytes| bytes == b"grain,years"),
+                "{zeros}"
+            );
+            assert!(matches!(unpacked(&packed, 10), Err(NotUnpacked::TooLarge)), "{zeros}");
+        }
+
+        for broken in [&both[..both.len() - 1], &[&both[..], b"oats"].concat()] {
+            assert!(matches!(unpacked(broken, 100), Err(NotUnpacked::Broken)));
+        }
+
+        Ok(())
+    }
 
     #[test]
     fn what_takes_the_decoder_too_long_is_not_unpacked() {

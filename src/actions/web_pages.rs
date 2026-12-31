@@ -547,20 +547,19 @@ async fn extract(mut download: Download) -> laravel::Result<ReadPage> {
         // Nobody can stop this from outside. So it looks at the clock itself, and keeps its turn until
         // it's really over...
         let _turn = turn;
-        let mut media_type = download.media_type.as_deref();
+        let mut media_type = download.media_type.as_deref().map(str::to_ascii_lowercase);
 
         // Once, so what's packed twice isn't text...
         if public_web::is_gzip(&download.bytes) {
             download.bytes = unpack(&download.bytes, until)?;
-            media_type = Some(GZIP);
-
-            if pdf::is_one(&download.bytes) {
-                return Err(NO_TEXT_INSIDE);
-            }
+            // Unless it's about what's inside, which would be hard to tell for part of a page...
+            media_type = media_type
+                .filter(|kind| kind.contains("html"))
+                .or_else(|| Some(GZIP.to_owned()));
         }
 
         let text = decode(&download);
-        let kind = Kind::of(media_type, &text).ok_or(match media_type {
+        let kind = Kind::of(media_type.as_deref(), &text).ok_or(match media_type {
             Some(kind) if kind.contains("gzip") => NO_TEXT_INSIDE,
             _ => NOT_TEXT,
         })?;
@@ -592,14 +591,25 @@ async fn extract(mut download: Download) -> laravel::Result<ReadPage> {
 
 /// What's in a file that is gzip itself, such as `results.csv.gz`.
 fn unpack(packed: &[u8], until: Instant) -> Result<Vec<u8>, &'static str> {
-    public_web::unpack(packed, MAX_BYTES, until).map_err(|reason| match reason {
+    let bytes = public_web::unpack(packed, MAX_BYTES, until).map_err(|reason| match reason {
         NotUnpacked::TooLarge => {
             "That file is over 5 MB once it's unpacked, which is too much to read this way. If your computer has \
              internet access, download it there."
         }
         NotUnpacked::TooSlow => TOO_LONG,
         NotUnpacked::Broken => "That compressed file is broken.",
-    })
+    })?;
+
+    if pdf::is_one(&bytes) {
+        return Err(NO_TEXT_INSIDE);
+    }
+
+    // Or it would count as a page that needs its scripts, and a service may be paid to read it...
+    if bytes.trim_ascii().is_empty() {
+        return Err("That compressed file is empty.");
+    }
+
+    Ok(bytes)
 }
 
 async fn extract_pdf(download: Download) -> laravel::Result<ReadPage> {

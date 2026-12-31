@@ -525,6 +525,10 @@ async fn a_compressed_text_file_is_read_like_any_other(app: Application) -> lara
             "data.test/page.html.gz",
             gzip_file("application/gzip", b"<!doctype html><title>Oats</title><p>They keep.")?,
         )
+        .with(
+            "data.test/part.html",
+            gzip_file("text/html", b"<head><title>Oats</title></head><p>They keep.")?,
+        )
         // Some sites say both, so it's unpacked on the way...
         .with(
             "data.test/sent.csv.gz",
@@ -550,6 +554,7 @@ async fn a_compressed_text_file_is_read_like_any_other(app: Application) -> lara
             read("sitemap.xml.gz", json!({})),
             read("page.html.gz", json!({})),
             read("sent.csv.gz", json!({})),
+            read("part.html", json!({})),
         ],
     )
     .await?;
@@ -570,6 +575,7 @@ async fn a_compressed_text_file_is_read_like_any_other(app: Application) -> lara
     assert_eq!(text(5), sitemap);
     assert_eq!(text(6), "They keep.");
     assert_eq!(text(7), "grain,years\noats,1");
+    assert_eq!((&answers[8]["page"]["title"], text(8)), (&json!("Oats"), "They keep."));
 
     Ok(())
 }
@@ -586,12 +592,13 @@ async fn a_compressed_file_without_text_or_with_too_much_is_turned_down(app: App
     let archive = archive.into_inner()?;
     let mut twice = GzEncoder::new(Vec::new(), Compression::fast());
     twice.write_all(b"Oats")?;
-    let _http = client::fake()
+    let http = client::fake()
         .with("data.test/a.tar.gz", gzip_file("application/gzip", &archive)?)
         .with(
             "data.test/sent.tar.gz",
-            gzip_file("application/x-gzip", &archive)?.header("content-encoding", "gzip"),
+            gzip_file("Application/X-GZIP", &archive)?.header("content-encoding", "gzip"),
         )
+        .with("data.test/empty.csv.gz", gzip_file("application/gzip", b"\n")?)
         .with("data.test/a.pdf.gz", gzip_file("application/gzip", b"%PDF-1.7")?)
         .with("data.test/twice.gz", gzip_file("application/gzip", &twice.finish()?)?)
         .with(
@@ -607,6 +614,7 @@ async fn a_compressed_file_without_text_or_with_too_much_is_turned_down(app: App
         ("sent.tar.gz", "something other than text in it"),
         ("a.pdf.gz", "something other than text in it"),
         ("twice.gz", "something other than text in it"),
+        ("empty.csv.gz", "compressed file is empty"),
         ("bomb.csv.gz", "over 5 MB once it's unpacked"),
         ("broken.csv.gz", "compressed file is broken"),
     ];
@@ -619,6 +627,8 @@ async fn a_compressed_file_without_text_or_with_too_much_is_turned_down(app: App
             "{file}: {answer}"
         );
     }
+    // Nothing else is tried for any of them...
+    http.assert_sent_count(files.len());
 
     Ok(())
 }
