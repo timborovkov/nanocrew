@@ -24,6 +24,8 @@ export default function KeyGuide({ app, registrar }: Props) {
             return <Asana />;
         case 'slack':
             return registrar && <Slack page={slackAppPage(registrar)} />;
+        case 'google-maps':
+            return <GoogleMaps page={app.token_page ?? ''} />;
         default:
             return <KeyPage app={app} />;
     }
@@ -94,6 +96,31 @@ function Slack({ page }: { page: string }) {
                 </li>
             </Steps>
             <Fact>It reads and sends messages as you.</Fact>
+        </>
+    );
+}
+
+function GoogleMaps({ page }: { page: string }) {
+    return (
+        <>
+            <Steps>
+                <li>
+                    Turn on{' '}
+                    <Page href="https://console.cloud.google.com/apis/library/mapstools.googleapis.com">
+                        Maps Experience agent tools
+                    </Page>{' '}
+                    in a project at Google Cloud. The project needs billing.
+                </li>
+                <li>
+                    <Page href={page}>Create an API key</Page> and restrict it to that service.
+                </li>
+                <li>Copy it below.</li>
+            </Steps>
+            <Fact>
+                Google charges you above its free monthly limit, so your nanos ask before each use
+                until you always allow a tool. Google doesn’t allow this with models that train on
+                what they’re sent, as some free ones do.
+            </Fact>
         </>
     );
 }
