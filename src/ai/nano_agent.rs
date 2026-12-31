@@ -658,6 +658,7 @@ impl NanoAgent {
 
             if team.manages() {
                 tools.push(nanos::list_nanos::tool());
+                tools.push(nanos::list_models::tool());
                 tools.push(nanos::create_nano::tool());
                 tools.push(nanos::change_nano::tool());
                 tools.push(nanos::set_nano_aside::tool());

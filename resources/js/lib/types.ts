@@ -338,7 +338,15 @@ export interface NanoChange {
     nano: number | null;
     name: string;
     parts: {
-        what: 'name' | 'role' | 'instructions' | 'introduction' | 'color' | 'picture' | 'model';
+        what:
+            | 'name'
+            | 'role'
+            | 'instructions'
+            | 'introduction'
+            | 'color'
+            | 'picture'
+            | 'model'
+            | 'effort';
         before: string | null;
         after: string;
     }[];

@@ -363,6 +363,7 @@ pub fn name(question: &Question) -> String {
         "ask_nano" => "Ask another nano",
         "tell_nano" => "Tell another nano something",
         "list_nanos" => "Look at the other nanos",
+        "list_models" => "See which models you have",
         "create_nano" => return about_nano("Make a nano called", question),
         "change_nano" => return about_nano("Change", question),
         "set_nano_aside" => return about_nano("Set aside", question),
@@ -409,6 +410,7 @@ fn changed_parts(change: &NanoChange) -> Vec<Part> {
             PartName::Color => "Colour",
             PartName::Picture => "Picture",
             PartName::Model => "Model",
+            PartName::Effort => "Thinking effort",
         };
 
         if let Some(before) = part.before.as_ref().filter(|before| !before.is_empty()) {

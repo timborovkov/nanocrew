@@ -155,6 +155,7 @@ const ICONS: Record<string, LucideIcon> = {
     save_skill: BookOpenIcon,
     change_skill: BookOpenIcon,
     list_nanos: UsersIcon,
+    list_models: UsersIcon,
     create_nano: UsersIcon,
     change_nano: UsersIcon,
     set_nano_aside: UsersIcon,

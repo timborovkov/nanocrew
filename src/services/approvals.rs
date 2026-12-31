@@ -78,7 +78,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 111] = [
+const TOOLS: [&str; 112] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -128,6 +128,7 @@ const TOOLS: [&str; 111] = [
     "ask_nano",
     "tell_nano",
     "list_nanos",
+    "list_models",
     "create_nano",
     "change_nano",
     "set_nano_aside",
@@ -256,6 +257,8 @@ impl Declared {
             "ask_nano" | "tell_nano" => Self::LOOKS,
             // What someone else wrote about them tells the gate itself...
             "list_nanos" => Self::LOOKS,
+            // Only their IDs, from its own person's providers...
+            "list_models" => Self::LOOKS,
             "create_nano" | "change_nano" | "set_nano_aside" | "bring_back_nano" | "stop_nano"
             // Others in the space may read a group, and those it names there go by its mode...
             | "make_group" | "change_group" | "post_to_group" => {

@@ -1517,7 +1517,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "list_routines" | "list_pages" => json!({}),
             "ask_nano" => json!({ "id": 1, "request": "Say tea." }),
             "tell_nano" => json!({ "id": 1, "message": "Say tea." }),
-            "list_nanos" => json!({}),
+            "list_nanos" | "list_models" => json!({}),
             "leave_meeting" => json!({ "meeting": 1 }),
             "create_nano" => json!({ "name": "Tea", "role": "", "instructions": "Say tea." }),
             "change_nano" => json!({ "id": 1, "role": "Tea" }),
