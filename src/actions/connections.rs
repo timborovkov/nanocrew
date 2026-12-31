@@ -15,6 +15,7 @@ use crate::services::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
 use crate::services::approvals::Connected;
 use crate::services::apps;
 use crate::services::feed::Feed;
+use crate::services::mcp::gmail::{Attachments, Gmail};
 use crate::services::mcp::schemas::{self, Offered};
 use crate::services::mcp::{Credential, Failure, Session, json_schema};
 
@@ -454,13 +455,41 @@ pub async fn connect(
 
             Ok(Err(Failure::Address(advise(reason, is_owner, trusted))))
         }
-        Ok(session) => Ok(match apps::at(&address.url).and_then(|app| app.key_check) {
-            // Some work without a key too, and then there's none to check...
-            Some(tool) if !matches!(credential, Credential::None) => session.with_key_checked(tool).await,
-            _ => Ok(session),
-        }),
+        Ok(session) => {
+            let session = with_attachments(user_id, address, credential, session).await?;
+
+            Ok(match apps::at(&address.url).and_then(|app| app.key_check) {
+                // Some work without a key too, and then there's none to check...
+                Some(tool) if !matches!(credential, Credential::None) => session.with_key_checked(tool).await,
+                _ => Ok(session),
+            })
+        }
         failed => Ok(failed),
     }
+}
+
+/// Have a connection to Gmail also bring the files that come with mails, which Google's server can't.
+async fn with_attachments(
+    user_id: u64,
+    address: &Address,
+    credential: &Credential,
+    session: Session,
+) -> laravel::Result<Session> {
+    let gmail = laravel::resolve::<Gmail>().await?;
+
+    if address.url != gmail.server {
+        return Ok(session);
+    }
+
+    let api = read_address(user_id, &gmail.api).await?;
+    let attachments = api
+        .map_err(Failure::Address)
+        .and_then(|api| Attachments::new(&api, credential.clone()));
+
+    Ok(match attachments {
+        Ok(attachments) => session.with_attachments(attachments),
+        Err(_) => session,
+    })
 }
 
 /// Save a server that let us in, with the tools it has.
