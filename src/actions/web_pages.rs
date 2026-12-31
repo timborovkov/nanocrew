@@ -13,7 +13,7 @@ use crate::actions::approvals::Gate;
 use crate::actions::web_files::{self, Means};
 use crate::actions::web_search;
 use crate::services::page_text::{self, PageText};
-use crate::services::public_web::{self, Download, Failure, Wanted};
+use crate::services::public_web::{self, Download, Failure, NotUnpacked, Wanted};
 use crate::services::sandbox::BROWSER_MARK;
 use crate::services::search::{Lookup, ServicePage};
 use crate::services::{pdf, search_words, site_sources};
@@ -110,6 +110,8 @@ struct ReadPage {
     service: Option<&'static str>,
     cost: Option<String>,
     pdf: Option<Pdf>,
+    /// Whether there was more than is kept of one page.
+    goes_on: bool,
 }
 
 /// What a page was read from, if that was a PDF.
@@ -140,6 +142,9 @@ pub struct Part {
     /// Which pages of a PDF this is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pages: Option<String>,
+    /// That there's more than can be read this way.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     #[serde(skip)]
     pub pdf: Option<PdfPages>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -156,6 +161,8 @@ pub struct Found {
     pub passages: Vec<Passage>,
     /// Whether there are more.
     pub more: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub service: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -179,7 +186,13 @@ pub struct Passage {
 /// in, the search service may read it, when it's one that does that.
 pub async fn read(gate: &Gate, means: Means, address: &str, from: usize) -> laravel::Result<Part> {
     let (page, is_new) = open(gate, means, address, from > 0).await?;
-    let mut part = part(&page, from).ok_or_else(|| laravel::abort_with(422, "The page ends before that."))?;
+    let mut part = part(&page, means, from).ok_or_else(|| {
+        let reason = page
+            .note(means)
+            .unwrap_or_else(|| "The page ends before that.".to_owned());
+
+        laravel::abort_with(422, reason)
+    })?;
 
     if !is_new {
         part.cost = None;
@@ -194,9 +207,14 @@ pub async fn find(gate: &Gate, means: Means, address: &str, words: &str) -> lara
     let mut passages = passages(&page.text, words);
 
     if passages.is_empty() {
+        let reason = "The page doesn't have that. Look for fewer or other words, or read it from the start.";
+
         return Err(laravel::abort_with(
             422,
-            "The page doesn't have that. Look for fewer or other words, or read it from the start.",
+            match page.note(means) {
+                Some(note) => format!("{reason} {note}"),
+                None => reason.to_owned(),
+            },
         ));
     }
 
@@ -214,6 +232,7 @@ pub async fn find(gate: &Gate, means: Means, address: &str, words: &str) -> lara
         title: page.title.clone(),
         passages,
         more,
+        note: page.note(means),
         service: page.service,
         cost: page.cost.clone().filter(|_| is_new),
     })
@@ -390,6 +409,7 @@ async fn from_source(gate: &Gate, url: &Url) -> Option<ReadPage> {
         address: url.to_string(),
         title: cut(&title, MAX_TITLE_CHARS),
         text: cut(text.trim(), MAX_CHARS),
+        goes_on: is_too_long(&text),
         ..ReadPage::default()
     })
 }
@@ -508,6 +528,7 @@ fn of_service(
         address,
         title: cut(&found.title, MAX_TITLE_CHARS),
         text: cut(found.text.trim(), MAX_CHARS),
+        goes_on: is_too_long(&found.text),
         service: Some(service),
         cost,
         ..ReadPage::default()
@@ -525,7 +546,7 @@ fn too_large(reason: &str, over: usize, start: &Download, means: Means) -> Strin
     }
 }
 
-async fn extract(download: Download, means: Means) -> laravel::Result<ReadPage> {
+async fn extract(mut download: Download, means: Means) -> laravel::Result<ReadPage> {
     if pdf::is_one(&download.bytes) {
         return extract_pdf(download, means).await;
     }
@@ -539,9 +560,27 @@ async fn extract(download: Download, means: Means) -> laravel::Result<ReadPage> 
         // Nobody can stop this from outside. So it looks at the clock itself, and keeps its turn until
         // it's really over...
         let _turn = turn;
+        let mut media_type = download.media_type.as_deref().map(str::to_ascii_lowercase);
+
+        let is_gzip = public_web::is_gzip(&download.bytes);
+
+        // Once, so what's packed twice isn't text...
+        if is_gzip {
+            download.bytes = unpack(&download.bytes, until, means)?;
+            // Unless it's about what's inside, which would be hard to tell for part of a page...
+            media_type = media_type
+                .filter(|kind| kind.contains("html"))
+                .or_else(|| Some(GZIP.to_owned()));
+        }
+
         let text = decode(&download);
-        let kind = Kind::of(download.media_type.as_deref(), &text)
-            .ok_or_else(|| web_files::not_text(&download, None, means))?;
+        let kind = Kind::of(media_type.as_deref(), &text).ok_or_else(|| {
+            if is_gzip || media_type.is_some_and(|kind| kind.contains("gzip")) {
+                web_files::no_text_inside(means)
+            } else {
+                web_files::not_text(&download, None, means)
+            }
+        })?;
         let is_markdown = matches!(kind, Kind::Plain);
         let page = match (kind, Url::parse(&download.address)) {
             (Kind::Html, Ok(address)) => page_text::read(&text, &address, until).ok_or(TOO_LONG)?,
@@ -552,11 +591,14 @@ async fn extract(download: Download, means: Means) -> laravel::Result<ReadPage> 
             },
         };
 
+        // Only now, or a tag that a NUL breaks would work here and not in a browser...
+        let text = page.text.replace('\0', "");
+
         Ok(ReadPage {
             address: download.address,
-            // Only now, or a tag that a NUL breaks would work here and not in a browser...
             title: cut(&page.title.replace('\0', ""), MAX_TITLE_CHARS),
-            text: cut(page.text.replace('\0', "").trim(), MAX_CHARS),
+            text: cut(text.trim(), MAX_CHARS),
+            goes_on: is_too_long(&text),
             summary: page.summary.replace('\0', ""),
             markdown: page.markdown,
             is_markdown,
@@ -566,6 +608,29 @@ async fn extract(download: Download, means: Means) -> laravel::Result<ReadPage> 
     .await?;
 
     page.map_err(|reason: String| laravel::abort_with(422, reason))
+}
+
+/// What's in a file that is gzip itself, such as `results.csv.gz`.
+fn unpack(packed: &[u8], until: Instant, means: Means) -> Result<Vec<u8>, String> {
+    let bytes = public_web::unpack(packed, MAX_BYTES, until).map_err(|reason| match reason {
+        NotUnpacked::TooLarge(_) => web_files::too_large(
+            "That file is over 5 MB once it's unpacked, which is too much to read this way.",
+            means,
+        ),
+        NotUnpacked::TooSlow => TOO_LONG.to_owned(),
+        NotUnpacked::Broken => "That compressed file is broken.".to_owned(),
+    })?;
+
+    if pdf::is_one(&bytes) {
+        return Err(web_files::no_text_inside(means));
+    }
+
+    // Or it would count as a page that needs its scripts, and a service may be paid to read it...
+    if bytes.trim_ascii().is_empty() {
+        return Err("That compressed file is empty.".to_owned());
+    }
+
+    Ok(bytes)
 }
 
 async fn extract_pdf(download: Download, means: Means) -> laravel::Result<ReadPage> {
@@ -612,6 +677,15 @@ async fn extract_pdf(download: Download, means: Means) -> laravel::Result<ReadPa
     })
 }
 
+impl ReadPage {
+    fn note(&self, means: Means) -> Option<String> {
+        // Says the number in `MAX_CHARS`...
+        let reason = "It goes on after its first 400,000 characters, and only those can be read or searched this way.";
+
+        self.goes_on.then(|| web_files::goes_on(reason, means))
+    }
+}
+
 impl Pdf {
     /// The page that a place in the text is on, counted from 0.
     fn page_at(&self, at: usize) -> usize {
@@ -653,9 +727,12 @@ impl Kind {
                 || (media_type.starts_with("application/") && media_type.ends_with(&format!("+{kind}")))
         };
 
-        let is_html = matches!(media_type.as_str(), "text/html" | "application/xhtml+xml");
         let start = text.trim_start().get(..14).unwrap_or_default().to_ascii_lowercase();
         let is_page = start.starts_with("<!doctype html") || start.starts_with("<html");
+        // That's about how it's packed, and says nothing about what's inside. Some sites unpack such a file
+        // on the way and still call it that...
+        let was_packed = matches!(media_type.as_str(), GZIP | "application/x-gzip");
+        let is_html = matches!(media_type.as_str(), "text/html" | "application/xhtml+xml") || (was_packed && is_page);
 
         // Some say one thing and send another. But a script in a real page can have a few of these...
         let nuls = text.matches('\0').count();
@@ -667,6 +744,7 @@ impl Kind {
             // Whatever they call it, nobody writes Markdown like that...
             "text/markdown" if is_page => Some(Self::Html),
             _ if is_html => Some(Self::Html),
+            _ if was_packed => Some(Self::Plain),
             "" if text.trim_start().starts_with('<') => Some(Self::Html),
             "" => Some(Self::Plain),
             _ if media_type.starts_with("text/") => Some(Self::Plain),
@@ -675,6 +753,8 @@ impl Kind {
         }
     }
 }
+
+const GZIP: &str = "application/gzip";
 
 /// Older pages aren't always in UTF-8. The mark that some start with says more than their site does.
 fn decode(download: &Download) -> String {
@@ -778,7 +858,7 @@ fn position(text: &[char], wanted: &[char], from: usize) -> Option<usize> {
         .map(|at| from + at)
 }
 
-fn part(page: &ReadPage, from: usize) -> Option<Part> {
+fn part(page: &ReadPage, means: Means, from: usize) -> Option<Part> {
     let mut rest = page.text.chars().skip(from);
     let (until, pages) = match &page.pdf {
         Some(pdf) => {
@@ -802,6 +882,7 @@ fn part(page: &ReadPage, from: usize) -> Option<Part> {
             file: Arc::clone(&pdf.file),
             pages,
         }),
+        note: page.note(means),
         service: page.service,
         cost: page.cost.clone(),
     })
@@ -878,6 +959,10 @@ pub fn lets_someone_in(address: &str) -> bool {
             .flat_map(|part| form_urlencoded::parse(part.as_bytes()))
             .any(|(name, value)| is_secret(&name) || is_secret(&value) || (!value.is_empty() && is_key(&name)))
     })
+}
+
+fn is_too_long(text: &str) -> bool {
+    text.trim().chars().nth(MAX_CHARS).is_some()
 }
 
 fn cut(text: &str, chars: usize) -> String {

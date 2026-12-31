@@ -226,6 +226,25 @@ pub fn too_large(reason: &str, means: Means) -> String {
     )
 }
 
+/// What to do about a compressed file with something else than text in it, which can't be read like the others.
+pub fn no_text_inside(means: Means) -> String {
+    format!(
+        "That compressed file has something other than text in it, such as several files. Trying again won't help. {}",
+        download("unpack it there", means)
+    )
+}
+
+/// What to do about the rest of something that was only read in part, after saying so.
+pub fn goes_on(reason: &str, means: Means) -> String {
+    let next = if means.is_online && means.runs_commands {
+        "If you need the rest, download it to your computer with run_command and read it there."
+    } else {
+        "You can't get the rest, so say so if it matters."
+    };
+
+    format!("{reason} {}", or_linked(next.to_owned(), means))
+}
+
 fn with_picture(looks: bool, saves: bool, reads: bool) -> Option<&'static str> {
     match (looks, saves, reads) {
         (true, true, _) => Some(
@@ -243,8 +262,11 @@ fn with_picture(looks: bool, saves: bool, reads: bool) -> Option<&'static str> {
 }
 
 fn download(then: &str, means: Means) -> String {
-    let other = download_oneself(then, means);
+    or_linked(download_oneself(then, means), means)
+}
 
+/// What to do with a file, unless an app sent the link to it.
+fn or_linked(other: String, means: Means) -> String {
     if means.saves_linked_files {
         format!(
             "If one of your owner's connected apps sent you this link, get the file with save_linked_file. If not: {other}"
@@ -391,6 +413,22 @@ mod tests {
     }
 
     #[test]
+    fn only_a_nano_that_can_download_hears_to() {
+        let stuck = Means {
+            runs_commands: false,
+            ..ALL
+        };
+
+        for says in [no_text_inside, |means| goes_on("It goes on.", means)] {
+            assert!(says(ALL).contains("download it to your computer with run_command"));
+            for means in [Means::default(), stuck] {
+                assert!(!says(means).contains("run_command"), "{}", says(means));
+                assert!(says(means).contains("say so if it matters"), "{}", says(means));
+            }
+        }
+    }
+
+    #[test]
     fn a_link_from_an_app_works_without_internet_access() {
         let offline = Means {
             saves_linked_files: true,
@@ -398,12 +436,21 @@ mod tests {
         };
         let archive = file("application/zip", b"PK\x03\x04\0\0");
 
-        for said in [not_text(&archive, None, offline), broken_pdf(offline)] {
+        for said in [
+            not_text(&archive, None, offline),
+            broken_pdf(offline),
+            no_text_inside(offline),
+        ] {
             assert!(
                 said.contains("save_linked_file. If not: Your computer has no"),
                 "{said}"
             );
         }
+        let rest = goes_on("It goes on.", offline);
+        assert!(
+            rest.contains("save_linked_file. If not: You can't get the rest"),
+            "{rest}"
+        );
         assert!(!not_text(&archive, None, ALL).contains("save_linked_file"));
     }
 

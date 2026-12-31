@@ -708,6 +708,10 @@ describe('describeTool', () => {
             output: 'They keep.\n…',
             sources: [{ title: 'Oats', address: 'https://a.test/oats' }],
         });
+        const cut = { ...page, next: undefined, note: 'It goes on.' };
+        expect(
+            describeTool(use('fetch_page', { address: 'https://a.test/o' }, { page: cut })).output,
+        ).toBe('They keep.\nIt goes on.');
 
         const passages = [
             { from: 0, text: 'They keep' },

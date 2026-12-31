@@ -393,6 +393,7 @@ export function describeTool(
                         read.pages ? `Pages ${asText(read.pages)}.` : '',
                         reveal(found),
                         typeof next === 'number' || read.more === true ? '…' : '',
+                        asText(read.note),
                     ]
                         .filter(Boolean)
                         .join('\n') || plain,
