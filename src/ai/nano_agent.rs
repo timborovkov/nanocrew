@@ -445,6 +445,11 @@ impl NanoAgent {
         self.gate.check(&self.nano, call, tool, &arguments).await
     }
 
+    /// Whether it has a tool and may use it, or could with a yes.
+    pub(super) fn may_use(&self, tool: &str, arguments: &Value) -> bool {
+        self.tools().find(tool).is_some() && !self.gate.refuses(tool, arguments)
+    }
+
     /// Whether it has the tools for one of its screens.
     pub(super) fn has_screen(&self, screen: ScreenOf) -> bool {
         match screen {
@@ -653,6 +658,7 @@ impl NanoAgent {
 
             if team.manages() {
                 tools.push(nanos::list_nanos::tool());
+                tools.push(nanos::list_models::tool());
                 tools.push(nanos::create_nano::tool());
                 tools.push(nanos::change_nano::tool());
                 tools.push(nanos::set_nano_aside::tool());

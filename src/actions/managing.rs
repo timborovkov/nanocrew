@@ -4,6 +4,8 @@
 //! It may touch those that whoever it works for may, and only what's in `Wanted`. When they're asked, who
 //! may use a nano, its connections and its keys are never a nano's to change.
 
+use std::iter;
+
 use laravel::db;
 use laravel::model::update;
 use serde::{Deserialize, Serialize};
@@ -14,11 +16,14 @@ use crate::actions::nanos::{self, Edit, Profile};
 use crate::actions::{
     approvals, delegation, groups, models, nano_choices, routines, runs, shared_files, spaces, subagents,
 };
+use crate::ai::ChosenModel;
 use crate::models::{
-    ApprovalMode, COLOR, Group, Nano, NanoChange, NanoPart, PICTURES, PartName, Person, Routine, Run, RunStatus, User,
+    ApprovalMode, COLOR, Effort, Group, Nano, NanoChange, NanoChoice, NanoPart, PICTURES, PartName, Person, Routine,
+    Run, RunStatus, User,
 };
 use crate::services::feed::Feed;
 use crate::services::hidden::has_hidden;
+use crate::services::providers::is_model_id;
 use crate::services::sandbox::Sandbox;
 
 /// How many nanos one request from the owner can lead to.
@@ -33,11 +38,11 @@ const MAX_INSTRUCTIONS: usize = 8_000;
 const MAX_NAME: usize = 60;
 const MAX_ROLE: usize = 80;
 const MAX_INTRODUCTION: usize = 200;
-/// How many models a nano hears about when it picks one that isn't there.
+/// How many models of one connection a nano hears about at a time. Some have hundreds.
 const MODELS_NAMED: usize = 40;
 
-/// What says to go back to the model that all of someone's nanos use.
-const MAIN_MODEL: &str = "main";
+/// What says to go back to what all of someone's nanos use, for the model and for how much it thinks.
+const MAIN: &str = "main";
 
 /// What a call asks for. The tools have the same names for these.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -51,6 +56,10 @@ pub struct Wanted {
     pub color: Option<String>,
     pub picture: Option<String>,
     pub model: Option<String>,
+    /// Who has that model, if several do.
+    pub provider: Option<String>,
+    /// How much it thinks.
+    pub effort: Option<String>,
     /// Which texts it read before it changes them.
     pub version: Option<String>,
 }
@@ -85,6 +94,8 @@ struct Prepared {
     wanted: Wanted,
     /// The connection and its model, or none for the main one.
     model: Option<Option<(u64, String)>>,
+    /// The same for how much it thinks.
+    effort: Option<Option<Effort>>,
 }
 
 /// Put a call into words, or say why it can't work, so nobody is asked about it for nothing. Nothing for a
@@ -277,14 +288,18 @@ async fn prepare(
     }
 
     let model = match &wanted.model {
-        Some(model) => match pick(person, model).await? {
+        Some(model) => match pick(person, model, wanted.provider.as_deref()).await? {
             Ok(model) => Some(model),
             Err(reason) => return Ok(Err(reason)),
         },
         None => None,
     };
+    let effort = match wanted.effort.as_deref().map(read_effort).transpose() {
+        Ok(effort) => effort,
+        Err(reason) => return Ok(Err(reason)),
+    };
     let parts = match deed {
-        Deed::Create | Deed::Change => parts(nano.as_ref(), person, &wanted, model.as_ref()).await?,
+        Deed::Create | Deed::Change => parts(nano.as_ref(), person, &wanted, model.as_ref(), effort).await?,
         _ => Vec::new(),
     };
 
@@ -306,6 +321,19 @@ async fn prepare(
         }
         _ => None,
     };
+    let changes = |what| parts.iter().any(|part| part.what == what);
+    let user = User::find_or_fail(person.id()).await?;
+    let usual = user.model_connection_id.zip(user.model_name.clone());
+    let is_special = matches!(&model, Some(Some(_)) if model != Some(usual)) && changes(PartName::Model)
+        || matches!(effort, Some(Some(_)) if effort != Some(user.effort)) && changes(PartName::Effort);
+    // They pay for it, and its provider reads all that the nano does...
+    let for_owner = for_owner.or_else(|| {
+        (is_special && mode != ApprovalMode::Never).then(|| {
+            "It would use another model, or think more or less, than you chose for all your nanos, so this one is \
+             yours."
+                .to_owned()
+        })
+    });
 
     Ok(Ok(Prepared {
         change: NanoChange {
@@ -320,6 +348,7 @@ async fn prepare(
         nano,
         wanted,
         model,
+        effort,
     }))
 }
 
@@ -513,6 +542,13 @@ fn read(wanted: Wanted) -> Result<Wanted, String> {
         instructions: wanted.instructions.map(|text| text.trim().to_owned()),
         introduction: wanted.introduction.map(line),
         color: wanted.color.map(|color| color.to_ascii_lowercase()),
+        // Models often send an empty one instead of none...
+        model: wanted.model.map(line).filter(|model| !model.is_empty()),
+        provider: wanted.provider.map(line).filter(|provider| !provider.is_empty()),
+        effort: wanted
+            .effort
+            .map(|effort| line(effort).to_ascii_lowercase())
+            .filter(|effort| !effort.is_empty()),
         ..wanted
     };
     let texts = [
@@ -549,6 +585,10 @@ fn read(wanted: Wanted) -> Result<Wanted, String> {
         && !PICTURES.contains(&picture.as_str())
     {
         return Err(format!("The pictures are {}.", PICTURES.join(", ")));
+    }
+
+    if wanted.provider.is_some() && wanted.model.is_none() {
+        return Err("Say which of that provider's models it should use too.".to_owned());
     }
 
     Ok(wanted)
@@ -630,37 +670,151 @@ async fn note_limit(run: &Run, deed: Deed) -> laravel::Result<()> {
     Ok(())
 }
 
-/// A model from this person's connections, by its ID.
-async fn pick(person: Person, wanted: &str) -> laravel::Result<Result<Option<(u64, String)>, String>> {
-    let wanted = wanted.trim();
+/// One of someone's connections, as their nanos hear about it.
+struct Source {
+    id: u64,
+    name: String,
+    /// Each ID, with the text to search it by.
+    models: Vec<(String, String)>,
+}
 
-    if wanted == MAIN_MODEL {
+/// All of this person's connections. Their models are those it was saved with, and those they typed in themselves
+/// for all of their nanos or for one.
+async fn sources(user: &User) -> laravel::Result<Vec<Source>> {
+    let connections = models::connections(user.id).await?;
+    let names = models::names_for_models(&connections);
+    let typed = NanoChoice::query()
+        .filter(NanoChoice::user_id.eq(user.id))
+        .filter(NanoChoice::model_connection_id.is_not_null())
+        .order_by(NanoChoice::id.asc())
+        .get()
+        .await?
+        .into_iter()
+        .map(|choice| choice.model_connection_id.zip(choice.model_name));
+    let typed: Vec<_> = iter::once(user.model_connection_id.zip(user.model_name.clone()))
+        .chain(typed)
+        .flatten()
+        .collect();
+
+    Ok(connections
+        .into_iter()
+        .zip(names)
+        .map(|(connection, name)| {
+            let mut models: Vec<_> = connection
+                .models
+                .0
+                .iter()
+                .map(|model| (model.id.clone(), format!("{} {}", model.id, model.name).to_lowercase()))
+                .collect();
+
+            for (_, id) in typed.iter().filter(|(from, _)| *from == connection.id) {
+                if !models.iter().any(|(known, _)| known == id) {
+                    models.push((id.clone(), id.to_lowercase()));
+                }
+            }
+
+            Source {
+                id: connection.id,
+                name,
+                models,
+            }
+        })
+        .collect())
+}
+
+fn named(sources: &[Source], id: Option<u64>) -> Option<&str> {
+    let source = sources.iter().find(|source| Some(source.id) == id)?;
+
+    Some(&source.name)
+}
+
+/// A model from this person's connections, by its ID, and by the name `list_models` has for the connection.
+async fn pick(
+    person: Person,
+    wanted: &str,
+    provider: Option<&str>,
+) -> laravel::Result<Result<Option<(u64, String)>, String>> {
+    if wanted == MAIN {
         return Ok(Ok(None));
     }
 
-    let groups = models::groups(person.id()).await?;
-    let found = groups.iter().find_map(|group| {
-        let model = group.models.iter().find(|model| model.id == wanted)?;
+    let sources = sources(&User::find_or_fail(person.id()).await?).await?;
+    let having: Vec<_> = sources
+        .iter()
+        .filter(|source| source.models.iter().any(|(id, _)| id == wanted))
+        .filter(|source| provider.is_none_or(|provider| source.name.eq_ignore_ascii_case(provider)))
+        .collect();
 
-        Some((group.connection_id, model.id.clone()))
+    Ok(match having[..] {
+        [source] => Ok(Some((source.id, wanted.to_owned()))),
+        [] => Err(format!(
+            "Your owner doesn't have that model{}. Look with list_models, or use {MAIN} for the one all their nanos \
+             use.",
+            if provider.is_some() { " there" } else { "" }
+        )),
+        // Each may cost something else, and reads what the nano does. Others here may see this, so it names none...
+        _ => Err(
+            "Several of your owner's providers have that model. Look with list_models, and say which in provider. Ask \
+             them if you don't know."
+                .to_owned(),
+        ),
+    })
+}
+
+fn read_effort(wanted: &str) -> Result<Option<Effort>, String> {
+    match wanted {
+        MAIN => Ok(None),
+        "low" => Ok(Some(Effort::Low)),
+        "medium" => Ok(Some(Effort::Medium)),
+        "high" => Ok(Some(Effort::High)),
+        _ => Err(format!(
+            "The effort is low, medium or high, or {MAIN} for what all your owner's nanos go by."
+        )),
+    }
+}
+
+/// The models this person's nanos can use, and what those without their own go by. Only the ones with all of the
+/// words in `search`, if there are any.
+pub async fn look_at_models(maker: &Nano, person: Person, search: &str) -> laravel::Result<Value> {
+    leads(maker, person).await?;
+
+    let user = User::find_or_fail(person.id()).await?;
+    let main = models::main_model(&user).await?;
+    let search = search.to_lowercase();
+    let words: Vec<_> = search.split_whitespace().collect();
+    let sources = sources(&user).await?;
+    let connections: Vec<_> = sources
+        .iter()
+        .map(|source| {
+            let fitting: Vec<_> = source
+                .models
+                .iter()
+                // Whoever runs the provider wrote these, so nothing but IDs gets through...
+                .filter(|(id, text)| is_model_id(id) && words.iter().all(|word| text.contains(word)))
+                .map(|(id, _)| id)
+                .collect();
+
+            json!({
+                "provider": source.name,
+                "models": &fitting[..fitting.len().min(MODELS_NAMED)],
+                "not_shown": fitting.len().saturating_sub(MODELS_NAMED),
+            })
+        })
+        .collect();
+    let main = json!({
+        "model": main.name(),
+        "provider": named(&sources, user.model_connection_id),
+        "effort": user.effort,
     });
 
-    Ok(match found {
-        Some(found) => Ok(Some(found)),
-        None => {
-            let known = groups
-                .iter()
-                .flat_map(|group| &group.models)
-                .map(|model| model.id.as_str());
-            let known: Vec<_> = known.take(MODELS_NAMED).collect();
+    Ok(json!({ "main": main, "connections": connections }))
+}
 
-            Err(format!(
-                "Your owner doesn't have that model. Use {MAIN_MODEL} for the one all their nanos use{}{}.",
-                if known.is_empty() { "" } else { ", or one of these: " },
-                known.join(", ")
-            ))
-        }
-    })
+/// Whether a nano was told how much to think and its model may not take that. Not all do, and some nobody knows.
+pub async fn may_ignore_effort(nano: &Nano, person: Person) -> bool {
+    ChosenModel::of(nano, person)
+        .await
+        .is_ok_and(|model| !model.takes_effort())
 }
 
 /// What each part says now and after. Only those that change, and for a new nano all there is.
@@ -669,6 +823,7 @@ async fn parts(
     person: Person,
     wanted: &Wanted,
     model: Option<&Option<(u64, String)>>,
+    effort: Option<Option<Effort>>,
 ) -> laravel::Result<Vec<NanoPart>> {
     let now = |text: fn(&Nano) -> &str| nano.map(|nano| text(nano).to_owned());
     let mut parts = vec![
@@ -692,14 +847,39 @@ async fn parts(
         ),
     ];
 
+    let choice = match nano {
+        Some(nano) if model.is_some() || effort.is_some() => Some(nano_choices::of(nano, person).await?),
+        _ => None,
+    };
+
     if let Some(model) = model {
-        let main = || "The one all your nanos use".to_owned();
-        let before = match nano {
-            Some(nano) => Some(nano_choices::of(nano, person).await?.model_name.unwrap_or_else(main)),
-            None => None,
+        let groups = models::groups(person.id()).await?;
+        // With who gets to read it all, since two of them can have the same one...
+        let shown = |picked: Option<(u64, String)>| match picked {
+            Some((connection_id, name)) => match groups.iter().find(|group| group.connection_id == connection_id) {
+                Some(group) => format!("{name}, {}", group.label),
+                None => name,
+            },
+            None => "The one all your nanos use".to_owned(),
         };
-        let after = model.as_ref().map_or_else(main, |(_, name)| name.clone());
-        parts.push((PartName::Model, before, Some(after)));
+        let before = choice
+            .as_ref()
+            .map(|choice| shown(choice.model_connection_id.zip(choice.model_name.clone())));
+        parts.push((PartName::Model, before, Some(shown(model.clone()))));
+    }
+
+    if let Some(effort) = effort {
+        let shown = |effort: Option<Effort>| {
+            match effort {
+                Some(Effort::Low) => "Low",
+                Some(Effort::Medium) => "Medium",
+                Some(Effort::High) => "High",
+                None => "Same as all your nanos",
+            }
+            .to_owned()
+        };
+        let before = choice.as_ref().map(|choice| shown(choice.effort));
+        parts.push((PartName::Effort, before, Some(shown(effort))));
     }
 
     Ok(parts
@@ -724,7 +904,9 @@ fn picture_name(picture: &str) -> &str {
 async fn make(maker: &Nano, run: &Run, prepared: Prepared) -> laravel::Result<Nano> {
     let person = Person::from(run);
     let user = User::find_or_fail(person.id()).await?;
-    let Prepared { wanted, model, .. } = prepared;
+    let Prepared {
+        wanted, model, effort, ..
+    } = prepared;
     let count = Nano::query().filter(Nano::space_id.eq(maker.space_id)).count().await?;
     let (color, glyph) = nanos::look(usize::try_from(count)?);
     let profile = Profile {
@@ -749,6 +931,10 @@ async fn make(maker: &Nano, run: &Run, prepared: Prepared) -> laravel::Result<Na
         nano_choices::set_model(&nano, person, Some(model)).await?;
     }
 
+    if let Some(Some(effort)) = effort {
+        nano_choices::set_effort(&nano, person, Some(effort)).await?;
+    }
+
     // Or a nano that has to ask could make itself one that doesn't...
     let mode = approvals::mode(maker, person, Some(run)).await?;
 
@@ -762,7 +948,11 @@ async fn make(maker: &Nano, run: &Run, prepared: Prepared) -> laravel::Result<Na
 async fn change(maker: &Nano, run: &Run, nano: Nano, prepared: Prepared) -> laravel::Result<Nano> {
     let person = Person::from(run);
     let Prepared {
-        wanted, model, change, ..
+        wanted,
+        model,
+        effort,
+        change,
+        ..
     } = prepared;
     let edit = Edit {
         name: wanted.name,
@@ -784,6 +974,10 @@ async fn change(maker: &Nano, run: &Run, nano: Nano, prepared: Prepared) -> lara
 
     if let Some(model) = model {
         nano_choices::set_model(&nano, person, model).await?;
+    }
+
+    if let Some(effort) = effort {
+        nano_choices::set_effort(&nano, person, effort).await?;
     }
 
     Ok(nano)
@@ -811,7 +1005,9 @@ pub async fn look(maker: &Nano, person: Person, id: Option<u64>) -> laravel::Res
                 .await?
         }
     };
-    let main = models::main_model(&User::find_or_fail(person.id()).await?).await?;
+    let user = User::find_or_fail(person.id()).await?;
+    let main = models::main_model(&user).await?;
+    let sources = sources(&user).await?;
     let mut by_others = false;
     let mut described = Vec::with_capacity(found.len());
 
@@ -822,7 +1018,15 @@ pub async fn look(maker: &Nano, person: Person, id: Option<u64>) -> laravel::Res
                 .iter()
                 .any(|routine| routine.is_marked() || Person::from(routine) != person);
 
-        let mut about = card(maker, person, nano, &routines, main.name()).await?;
+        let mut about = card(maker, person, nano, &routines).await?;
+        let own = nano_choices::of(nano, person).await?;
+        let (model, from) = match own.model_connection_id.zip(own.model_name.as_deref()) {
+            Some((from, model)) => (Some(model), Some(from)),
+            None => (main.name(), user.model_connection_id),
+        };
+        about["model"] = json!(model);
+        about["provider"] = json!(named(&sources, from));
+        about["effort"] = json!(own.effort.or(user.effort));
 
         if id.is_some() {
             about["instructions"] = json!(nano.job);
@@ -859,13 +1063,7 @@ pub async fn look(maker: &Nano, person: Person, id: Option<u64>) -> laravel::Res
     Ok((found, by_others))
 }
 
-async fn card(
-    maker: &Nano,
-    person: Person,
-    nano: &Nano,
-    routines: &[Routine],
-    main_model: Option<&str>,
-) -> laravel::Result<Value> {
+async fn card(maker: &Nano, person: Person, nano: &Nano, routines: &[Routine]) -> laravel::Result<Value> {
     let unfinished = runs::unfinished(vec![nano.id]).await?;
     let questions = unfinished
         .iter()
@@ -879,7 +1077,6 @@ async fn card(
         .order_by(Run::id.desc())
         .first()
         .await?;
-    let model = nano_choices::of(nano, person).await?.model_name;
     let zone = routines::zone(person).await?;
     let when = |at: laravel::time::Timestamp| {
         at.to_zoned_datetime(zone.clone())
@@ -895,7 +1092,6 @@ async fn card(
         "introduction": nano.introduction,
         "color": nano.color,
         "picture": nano.picture.as_deref().map(picture_name),
-        "model": model.as_deref().or(main_model),
         "state": if nano.archived_at.is_some() {
             "set aside"
         } else if is_at_work {

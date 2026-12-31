@@ -102,6 +102,7 @@ const GROUPS: [Group; 8] = [
         about: "see how the other nanos here are doing, make, change and stop them, and put them in groups",
         tools: &[
             "list_nanos",
+            "list_models",
             "create_nano",
             "change_nano",
             "set_nano_aside",

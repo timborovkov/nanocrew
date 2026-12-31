@@ -3,19 +3,18 @@ use std::sync::Arc;
 use laravel::ai::{self, ToolContext};
 use serde_json::{Value, json};
 
+use crate::actions::web_files::{self, Means};
 use crate::actions::web_pages::{Part, PdfPages};
 use crate::actions::{pictures, web_pages, web_search as searches};
 use crate::ai::NanoAgent;
 use crate::ai::page_pictures::{PictureOf, Sight};
 use crate::services::pdf;
-use crate::services::sandbox::UNTRUSTED;
+use crate::services::sandbox::{Browser, UNTRUSTED};
 
 const PICTURE_FOLLOWS: &str = "The picture comes right after this. If you don't see it, read the address again, and never \
     guess what it shows.";
 const PICTURE_IS_THERE: &str = "You already have this picture, so it isn't sent again. If you don't see it, read the \
     address again, and never guess what it shows.";
-const CANNOT_SEE: &str = "That's a picture, and your model can't look at pictures. Trying again won't help. Go by what the \
-    page it's on says about it, or say that you can't see it. Never guess what it shows.";
 
 /// Search the web. Returns the title and address of each page found, with a few lines from it. To
 /// know more, read the page with fetch_page.
@@ -64,16 +63,18 @@ pub async fn fetch_page(
 ) -> laravel::Result<Value> {
     agent.check(&call, "fetch_page", json!({ "address": address })).await?;
 
+    let means = means(agent, &address);
+
     if let Some(words) = find.filter(|words| !words.trim().is_empty()) {
-        let found = web_pages::find(&agent.gate, &address, &words).await?;
+        let found = web_pages::find(&agent.gate, means, &address, &words).await?;
 
         return Ok(json!({ "warning": UNTRUSTED, "page": found }));
     }
 
-    let mut page = web_pages::read(&agent.gate, &address, from.unwrap_or(0) as usize).await?;
+    let mut page = web_pages::read(&agent.gate, means, &address, from.unwrap_or(0) as usize).await?;
 
     if let Some(file) = page.picture.take() {
-        return look_at(agent, &call, &page, file).await;
+        return look_at(agent, &call, means, &page, file).await;
     }
 
     if let Some(PdfPages { file, pages }) = page.pdf.clone()
@@ -93,9 +94,15 @@ pub async fn fetch_page(
 }
 
 /// Show the model a picture it asked for, unless it still has it in sight.
-async fn look_at(agent: &NanoAgent, call: &ToolContext, page: &Part, file: Arc<Vec<u8>>) -> laravel::Result<Value> {
+async fn look_at(
+    agent: &NanoAgent,
+    call: &ToolContext,
+    means: Means,
+    page: &Part,
+    file: Arc<Vec<u8>>,
+) -> laravel::Result<Value> {
     if !agent.pictures.can_see().await? {
-        return Err(laravel::abort_with(422, CANNOT_SEE));
+        return Err(laravel::abort_with(422, web_files::unseen(means)));
     }
 
     let redrawn = pictures::redraw(Arc::unwrap_or_clone(file)).await?;
@@ -104,4 +111,17 @@ async fn look_at(agent: &NanoAgent, call: &ToolContext, page: &Part, file: Arc<V
     let note = if is_new { PICTURE_FOLLOWS } else { PICTURE_IS_THERE };
 
     Ok(json!({ "warning": UNTRUSTED, "page": page, "picture": name, "note": note }))
+}
+
+/// What it has for a file at this address, besides fetch_page.
+fn means(agent: &NanoAgent, address: &str) -> Means {
+    let may_use = |tool: &str| agent.may_use(tool, &json!({ "address": address }));
+
+    Means {
+        is_online: agent.browser != Browser::Offline,
+        runs_commands: may_use("run_command"),
+        saves_pictures: may_use("save_picture"),
+        sees_pages: may_use("open_page") && may_use("see_page"),
+        reads_files: may_use("read_file"),
+    }
 }

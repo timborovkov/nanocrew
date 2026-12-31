@@ -230,6 +230,8 @@ pub async fn told(session: &CodingSession, message: &str) -> laravel::Result<()>
 /// How a turn ended, for its person.
 pub struct End<'a> {
     pub how: Outcome,
+    /// Whether it got to the work, so the time counts.
+    pub worked: bool,
     /// What its nano gets to read. The computer may say something else by the time it can.
     pub told: &'a str,
     /// What the agent said last, if anything.
@@ -249,7 +251,11 @@ pub async fn ended(session: &CodingSession, end: End<'_>) -> laravel::Result<()>
         let error = end.error.clone();
         update!(session {
             outcome: Some(end.told.to_owned()),
-            worked_ms: worked_ms(&session),
+            worked_ms: if end.worked {
+                worked_ms(&session)
+            } else {
+                session.worked_ms
+            },
             ended: Some(how),
             ended_at: Some(laravel::now().timestamp()),
             error: error,
@@ -290,9 +296,9 @@ async fn say(session: &CodingSession, how: Outcome, said: &str) -> laravel::Resu
     }
 }
 
-/// How long it worked in all turns, until now if it's at work.
+/// How long it worked in all turns, until now if it's at work. Waiting in line isn't work.
 pub fn worked_ms(session: &CodingSession) -> u64 {
-    if session.command.is_none() || session.ended.is_some() {
+    if session.command.is_none() || session.ended.is_some() || session.waiting.is_some() {
         return session.worked_ms;
     }
 
@@ -321,6 +327,8 @@ pub async fn forget_old() -> laravel::Result<()> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum State {
+    /// It starts by itself once there's room.
+    InLine,
     Working,
     Done,
     Unfinished,
@@ -337,6 +345,7 @@ impl State {
             Some(Outcome::Unfinished) => Self::Unfinished,
             Some(Outcome::Failed) => Self::Failed,
             Some(Outcome::Stopped) => Self::Stopped,
+            None if session.is_in_line() => Self::InLine,
             None if session.command.is_some() => Self::Working,
             None => Self::Over,
         }
@@ -516,8 +525,14 @@ pub async fn include(agent: &NanoAgent, step: PendingStep) -> laravel::Result<Pe
     let stopped: Vec<_> = stopped
         .iter()
         .map(|session| {
+            let begun = if session.waiting.is_some() {
+                " (it still waited in line and did nothing)"
+            } else {
+                ""
+            };
+
             format!(
-                "{} in session {} ({}), in {}",
+                "{} in session {} ({}), in {}{begun}",
                 session.agent.name(),
                 session.id,
                 plain(&session.what),
@@ -526,8 +541,8 @@ pub async fn include(agent: &NanoAgent, step: PendingStep) -> laravel::Result<Pe
         })
         .collect();
     let text = format!(
-        "<coding_agents>\nYour owner stopped {}. No message comes about that, and it may have done part of it. Only have \
-         it go on if they ask.\n</coding_agents>",
+        "<coding_agents>\nYour owner stopped {}. No message comes about that, and one that worked may have done part of it. \
+         Only have it go on if they ask.\n</coding_agents>",
         stopped.join(", and ")
     );
     let mut messages = step.messages().to_vec();

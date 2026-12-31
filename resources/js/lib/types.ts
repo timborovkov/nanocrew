@@ -338,7 +338,15 @@ export interface NanoChange {
     nano: number | null;
     name: string;
     parts: {
-        what: 'name' | 'role' | 'instructions' | 'introduction' | 'color' | 'picture' | 'model';
+        what:
+            | 'name'
+            | 'role'
+            | 'instructions'
+            | 'introduction'
+            | 'color'
+            | 'picture'
+            | 'model'
+            | 'effort';
         before: string | null;
         after: string;
     }[];
@@ -760,8 +768,8 @@ export interface CodingSession {
     /** The code workplace it's in, and what that's on GitHub, such as `mara/shop`. */
     workplace: string;
     repository: string;
-    /** `over` is from before anyone kept how it went. */
-    state: 'working' | 'done' | 'unfinished' | 'failed' | 'stopped' | 'over';
+    /** `in_line` starts by itself once there's room. `over` is from before anyone kept how it went. */
+    state: 'in_line' | 'working' | 'done' | 'unfinished' | 'failed' | 'stopped' | 'over';
     /** What this agent can do, so the page offers nothing else. */
     can: { steps: boolean; follow_up: boolean; stop: boolean };
     /** What it's doing right now, if it says so. */

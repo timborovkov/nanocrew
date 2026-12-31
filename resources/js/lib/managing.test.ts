@@ -41,6 +41,19 @@ test('a card says all that would change, and what it says now', () => {
     );
 });
 
+test('a card names the model and how much it thinks', () => {
+    const parts = changesTo({
+        nano: null,
+        name: 'Otto',
+        parts: [
+            { what: 'model', before: null, after: 'thrifty-1, Anthropic' },
+            { what: 'effort', before: null, after: 'Low' },
+        ],
+    });
+
+    expect(parts).toBe('Model: thrifty-1, Anthropic\nThinking effort: Low');
+});
+
 test('hidden characters and extra lines can’t pass for something else', () => {
     const parts = changesTo({
         nano: null,

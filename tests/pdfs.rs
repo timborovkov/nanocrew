@@ -709,7 +709,10 @@ async fn a_picture_that_cannot_be_shown_says_why(app: Application) -> laravel::R
         (json!({ "address": "https://grain.test/stored.png" }), "That's a file"),
         (json!({ "address": "https://grain.test/dot.png" }), "too small"),
         (json!({ "address": "https://grain.test/cut.png" }), "isn't a picture"),
-        (json!({ "address": "https://grain.test/wrong.png" }), "isn't a picture"),
+        (
+            json!({ "address": "https://grain.test/wrong.png" }),
+            "not a page with text",
+        ),
         (
             json!({ "address": "https://grain.test/chart.png", "find": "oats" }),
             "no words to look for",

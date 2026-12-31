@@ -19,6 +19,7 @@ const PARTS: Record<NanoChange['parts'][number]['what'], string> = {
     color: 'Colour',
     picture: 'Picture',
     model: 'Model',
+    effort: 'Thinking effort',
 };
 
 export interface NanoDeed {
