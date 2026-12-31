@@ -11,7 +11,7 @@ use url::form_urlencoded;
 
 use crate::actions::approvals::Gate;
 use crate::actions::web_files::{self, Means};
-use crate::actions::web_search;
+use crate::actions::{pictures, web_search};
 use crate::services::page_text::{self, PageText};
 use crate::services::public_web::{self, Download, Failure, NotUnpacked, Wanted};
 use crate::services::sandbox::BROWSER_MARK;
@@ -68,6 +68,9 @@ const PDF_PAGES: usize = 5;
 /// How much memory PDFs may take that are kept for reading on.
 const KEPT_PDF_BYTES: usize = 64 * 1024 * 1024;
 
+/// What stands for the text of a picture.
+const A_PICTURE: &str = "(This is a picture.)";
+
 const NO_WORDS: &str = "(This page has no text, only pictures.)";
 
 /// How much of a page around what was looked for a nano gets, how many times, in characters.
@@ -110,6 +113,8 @@ struct ReadPage {
     service: Option<&'static str>,
     cost: Option<String>,
     pdf: Option<Pdf>,
+    /// Its file, if it's a picture and not a page.
+    picture: Option<Arc<Vec<u8>>>,
     /// Whether there was more than is kept of one page.
     goes_on: bool,
 }
@@ -147,6 +152,9 @@ pub struct Part {
     pub note: Option<String>,
     #[serde(skip)]
     pub pdf: Option<PdfPages>,
+    /// The file as its site sent it, if this is a picture.
+    #[serde(skip)]
+    pub picture: Option<Arc<Vec<u8>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub service: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -186,6 +194,8 @@ pub struct Passage {
 /// in, the search service may read it, when it's one that does that.
 pub async fn read(gate: &Gate, means: Means, address: &str, from: usize) -> laravel::Result<Part> {
     let (page, is_new) = open(gate, means, address, from > 0).await?;
+    // A picture has no parts...
+    let from = if page.picture.is_some() { 0 } else { from };
     let mut part = part(&page, means, from).ok_or_else(|| {
         let reason = page
             .note(means)
@@ -204,6 +214,14 @@ pub async fn read(gate: &Gate, means: Means, address: &str, from: usize) -> lara
 /// Look for words on a page, instead of reading all of it.
 pub async fn find(gate: &Gate, means: Means, address: &str, words: &str) -> laravel::Result<Found> {
     let (page, is_new) = open(gate, means, address, true).await?;
+
+    if page.picture.is_some() {
+        return Err(laravel::abort_with(
+            422,
+            "That's a picture, so there are no words to look for. Read it without find.",
+        ));
+    }
+
     let mut passages = passages(&page.text, words);
 
     if passages.is_empty() {
@@ -258,7 +276,8 @@ async fn open(gate: &Gate, means: Means, address: &str, reads_on: bool) -> larav
         None => {
             let page = Arc::new(fetch(gate, means, &address).await?);
 
-            if let Some(run_id) = gate.run_id() {
+            // There's nothing to read on in a picture...
+            if let Some(run_id) = gate.run_id().filter(|_| page.picture.is_none()) {
                 keep(run_id, &address, &page);
             }
 
@@ -374,6 +393,12 @@ async fn get(gate: &Gate, address: &str, accept: &'static str, within: Duration)
             Some(kind) if kind.to_ascii_lowercase().starts_with("application/pdf") => (
                 MAX_PDF_BYTES,
                 "That PDF is over 20 MB, which is too much to read this way.",
+            ),
+            Some(kind) if kind.to_ascii_lowercase().starts_with("image/") => pictures::WEB_LIMIT,
+            // Where files are stored, that's often all it says about a picture...
+            Some(kind) if kind.to_ascii_lowercase().contains("/octet-stream") => (
+                pictures::MAX_BYTES,
+                "That file is over 10 MB, which is too much to read this way.",
             ),
             _ => (MAX_BYTES, "That page is over 5 MB, which is too much to read this way."),
         },
@@ -551,6 +576,16 @@ async fn extract(mut download: Download, means: Means) -> laravel::Result<ReadPa
         return extract_pdf(download, means).await;
     }
 
+    if is_picture(&download.bytes) {
+        return Ok(ReadPage {
+            title: file_name(&download.address),
+            address: download.address,
+            text: A_PICTURE.to_owned(),
+            picture: Some(Arc::new(download.bytes)),
+            ..ReadPage::default()
+        });
+    }
+
     let until = Instant::now() + EXTRACT_FOR;
     let turn = tokio::time::timeout_at(until.into(), AT_ONCE.acquire())
         .await
@@ -610,6 +645,19 @@ async fn extract(mut download: Download, means: Means) -> laravel::Result<ReadPa
     page.map_err(|reason: String| laravel::abort_with(422, reason))
 }
 
+/// Whether it's a picture to look at, whatever its site calls it. A text may begin like a GIF too, but has no NUL.
+fn is_picture(file: &[u8]) -> bool {
+    pictures::is_one(file) && file.contains(&0)
+}
+
+/// What a file is called, going by its address.
+fn file_name(address: &str) -> String {
+    let url = Url::parse(address).ok();
+    let name = url.as_ref().and_then(|url| url.path_segments()?.next_back());
+
+    cut(name.unwrap_or_default(), MAX_TITLE_CHARS)
+}
+
 /// What's in a file that is gzip itself, such as `results.csv.gz`.
 fn unpack(packed: &[u8], until: Instant, means: Means) -> Result<Vec<u8>, String> {
     let bytes = public_web::unpack(packed, MAX_BYTES, until).map_err(|reason| match reason {
@@ -661,11 +709,8 @@ async fn extract_pdf(download: Download, means: Means) -> laravel::Result<ReadPa
         text.push_str(&page);
     }
 
-    let name = Url::parse(&download.address).ok();
-    let name = name.as_ref().and_then(|url| url.path_segments()?.next_back());
-
     Ok(ReadPage {
-        title: cut(name.unwrap_or_default(), MAX_TITLE_CHARS),
+        title: file_name(&download.address),
         address: download.address,
         text: cut(text.trim_end(), MAX_PDF_CHARS),
         pdf: Some(Pdf {
@@ -882,6 +927,7 @@ fn part(page: &ReadPage, means: Means, from: usize) -> Option<Part> {
             file: Arc::clone(&pdf.file),
             pages,
         }),
+        picture: page.picture.clone(),
         note: page.note(means),
         service: page.service,
         cost: page.cost.clone(),

@@ -119,6 +119,11 @@ impl Tries {
         true
     }
 
+    /// Whether the last request was asked for again already, because it failed.
+    pub fn has_tried_again(&self) -> bool {
+        self.again > 0
+    }
+
     /// What to do after an explained error, whose provider may have asked for a pause.
     pub fn after(&mut self, error: &laravel::Error, asked: Option<Duration>, so_far: &SoFar) -> Next {
         self.look(so_far);

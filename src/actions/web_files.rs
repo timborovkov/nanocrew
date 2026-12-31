@@ -181,21 +181,15 @@ pub fn not_text(file: &Download, over: Option<usize>, means: Means) -> String {
         |bytes| format!("over {} MB", bytes / (1024 * 1024)),
     );
     let next = match kind {
-        FileKind::Picture {
-            can_be_saved,
-            can_be_shown,
-        } => {
-            let looks = can_be_shown && means.sees_pages;
-            // One that's too large here may be too large for that too...
-            let saves = can_be_saved && means.saves_pictures && over.is_none();
-
-            with_picture(looks, saves, means.reads_files)
+        FileKind::Picture { can_be_shown: true, .. } if means.sees_pages => {
+            Some("To look at it, open its address with open_page and then use see_page.")
         }
         _ => None,
     };
     let then = match kind {
-        FileKind::Picture { can_be_saved: true, .. } if means.reads_files => {
-            "look at it there with read_file, if you can see pictures"
+        // `fetch_page` would have shown it, and read_file takes no larger ones either...
+        FileKind::Picture { can_be_saved: true, .. } if means.reads_files && over.is_some() => {
+            "make it smaller there. If you can see pictures, read_file then shows it to you"
         }
         _ => kind.then(),
     };
@@ -205,6 +199,25 @@ pub fn not_text(file: &Download, over: Option<usize>, means: Means) -> String {
         "That's {}, {size}, and not a page with text. Trying again won't help.{} {next}",
         kind.name(),
         kind.hint()
+    )
+}
+
+/// What to do about a picture that `fetch_page` would show, if the nano's model could see.
+pub fn unseen(means: Means) -> String {
+    let save = if means.saves_pictures {
+        " To use it without seeing it, put it in your workspace with save_picture."
+    } else {
+        ""
+    };
+    let linked = if means.saves_linked_files {
+        " If one of your owner's connected apps sent you this link, save_linked_file gets it."
+    } else {
+        ""
+    };
+
+    format!(
+        "That's a picture, and your model can't look at pictures. Trying again won't help. Go by what the page it's on \
+         says about it, or say that you can't see it. Never guess what it shows.{save}{linked}"
     )
 }
 
@@ -243,22 +256,6 @@ pub fn goes_on(reason: &str, means: Means) -> String {
     };
 
     format!("{reason} {}", or_linked(next.to_owned(), means))
-}
-
-fn with_picture(looks: bool, saves: bool, reads: bool) -> Option<&'static str> {
-    match (looks, saves, reads) {
-        (true, true, _) => Some(
-            "To look at it, open its address with open_page and then use see_page. To use it, put it in your workspace \
-             with save_picture.",
-        ),
-        (true, false, _) => Some("To look at it, open its address with open_page and then use see_page."),
-        (false, true, true) => Some(
-            "To use it, put it in your workspace with save_picture. If you can see pictures, read_file then shows it \
-             to you.",
-        ),
-        (false, true, false) => Some("To use it, put it in your workspace with save_picture."),
-        (false, false, _) => None,
-    }
 }
 
 fn download(then: &str, means: Means) -> String {
@@ -360,7 +357,7 @@ mod tests {
 
     #[test]
     fn it_only_names_what_the_nano_has() {
-        let png = file("image/png", b"\x89PNG\r\n\x1a\n\0\0");
+        let avif = file("image/avif", b"\0\0\0\x14ftypavif\0\0\0\0avif");
         let tiff = file("image/tiff", b"\0\x01");
         let svg = file("image/svg+xml", b"<svg/>");
         let broken = file("image/png", b"\0\x01");
@@ -382,24 +379,14 @@ mod tests {
             sees_pages: false,
             ..ALL
         };
-        let subagent = Means {
-            saves_pictures: false,
-            ..blind
-        };
 
-        assert_eq!(says(&png, ALL), ["see_page", "save_picture"]);
-        assert_eq!(says(&png, blind), ["save_picture", "read_file"]);
-        assert_eq!(says(&png, subagent), ["read_file", "run_command"]);
-        let no_files = Means {
-            reads_files: false,
-            ..blind
-        };
-        assert_eq!(says(&png, no_files), ["save_picture"]);
+        assert_eq!(says(&avif, ALL), ["see_page"]);
+        assert_eq!(says(&avif, blind), ["run_command"]);
+        assert_eq!(says(&avif, Means::default()), ["no internet access"]);
         assert_eq!(says(&svg, ALL), ["see_page"]);
         assert_eq!(says(&svg, blind), ["run_command"]);
         assert_eq!(says(&tiff, ALL), ["run_command"]);
         assert_eq!(says(&broken, ALL), ["run_command"]);
-        assert_eq!(says(&png, Means::default()), ["no internet access"]);
         assert_eq!(
             says(
                 &tiff,
@@ -410,6 +397,23 @@ mod tests {
             ),
             ["can't run commands"]
         );
+    }
+
+    #[test]
+    fn a_picture_it_cannot_look_at_is_still_of_use() {
+        let png = file("image/png", b"\x89PNG\r\n\x1a\n\0\0");
+        let blind = Means {
+            sees_pages: false,
+            ..ALL
+        };
+        let large = |means: Means| not_text(&png, Some(10 * 1024 * 1024), means);
+
+        assert!(large(ALL).contains("over 10 MB") && large(ALL).contains("see_page"));
+        assert!(large(blind).contains("make it smaller there. If you can see pictures, read_file"));
+        assert!(!large(blind).contains("save_picture"));
+
+        assert!(unseen(ALL).contains("can't look at pictures") && unseen(ALL).contains("save_picture"));
+        assert!(!unseen(Means::default()).contains("save_picture"));
     }
 
     #[test]
@@ -452,6 +456,7 @@ mod tests {
             "{rest}"
         );
         assert!(!not_text(&archive, None, ALL).contains("save_linked_file"));
+        assert!(unseen(offline).contains("save_linked_file") && !unseen(ALL).contains("save_linked_file"));
     }
 
     #[test]

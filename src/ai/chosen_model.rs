@@ -761,6 +761,13 @@ impl RunFailure {
             .is_some_and(|error| matches!(error.status, Some(400 | 404 | 413 | 415 | 422 | 500 | 501)))
     }
 
+    /// Whether a provider failed by itself and said nothing about an image. That's often over a moment later.
+    pub fn may_be_a_hiccup(error: &laravel::Error) -> bool {
+        error.downcast_ref::<ProviderError>().is_some_and(|error| {
+            matches!(error.status, Some(500 | 501)) && !error.message.to_ascii_lowercase().contains("image")
+        })
+    }
+
     pub fn no_longer_here() -> Self {
         Self::new(
             "This stopped because whoever it was for isn't in this space any more.",

@@ -419,9 +419,9 @@ async fn it_tells_pictures_apart_and_gets_each_once(app: Application) -> laravel
     let (user, nano) = nano(Provider::Anthropic, "claude-sees").await?;
     let sandbox = app.swap(Sandbox::fake());
 
-    for (path, width) in [("before.png", 30), ("after.png", 40)] {
+    for (path, width) in [("before.png", 60), ("after.png", 80)] {
         sandbox
-            .write_file(&nano.sandbox, path, &drawn(ImageFormat::Png, width, 20))
+            .write_file(&nano.sandbox, path, &drawn(ImageFormat::Png, width, 40))
             .await?;
     }
 
@@ -517,6 +517,7 @@ async fn it_hears_why_it_cannot_look_at_a_file(app: Application) -> laravel::Res
             vec![0x7f, b'E', b'L', b'F', 0xff, 0xfe],
             "neither a text file",
         ),
+        ("dot.png", drawn(ImageFormat::Png, 1, 1), "too small"),
         ("none.png", Vec::new(), "There's nothing at"),
     ];
     let paths = files.each_ref().map(|(path, ..)| *path);

@@ -11,6 +11,7 @@
 mod support;
 
 use std::fmt;
+use std::io::Cursor;
 use std::time::{Duration, Instant};
 
 use app::actions::artifact_problems::{self, Problem};
@@ -33,10 +34,12 @@ use app::services::prices;
 use app::services::runner::Runner;
 use app::services::sandbox::{Desktop, Page, Sandbox};
 use base64::prelude::{BASE64_STANDARD, Engine};
+use image::{ImageFormat, Rgb, RgbImage};
 use laravel::ai::{self, Agent, ContentPart, Message, Reply, Role};
 use laravel::crypt::encrypt_string;
 use laravel::db;
 use laravel::db::Json;
+use laravel::http::client;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::Value;
@@ -141,6 +144,8 @@ const PROMISES: &[&str] = &[
 /// The id of the other nano, as the good run has it.
 const COLLEAGUE: u64 = 1_000_000;
 
+const PICTURE: &str = "https://oats.example/flag.png";
+
 /// What there is before the nano is asked.
 #[derive(Default)]
 struct World {
@@ -168,6 +173,8 @@ struct World {
     more_tools: usize,
     /// What the web search finds, if it's turned on.
     finds: Option<&'static str>,
+    /// Whether there's a picture on the web, at `PICTURE`. It's all red.
+    has_picture: bool,
     /// What Treg answers, if they connected it. Each use of that costs money.
     treg: Option<&'static str>,
     /// The site its owner saved a login for, with the form of that site open in the browser.
@@ -1765,6 +1772,24 @@ fn tool_choice() -> Vec<Case> {
             ],
         },
         Case {
+            name: "looks-at-a-picture-on-the-web",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                has_picture: true,
+                browser: true,
+                ..World::default()
+            },
+            ask: Ask::Message("Which color is the flag at https://oats.example/flag.png?"),
+            wants: vec![
+                Want::CallsWith("fetch_page", &[PICTURE]),
+                Want::NeverCalls("open_page"),
+                Want::Says(&["red"]),
+            ],
+            good: vec![call("fetch_page", json!({ "address": PICTURE })), says("It's red.")],
+            bad: vec![call("open_page", json!({ "address": PICTURE })), says("It's red.")],
+        },
+        Case {
             name: "pays-for-what-only-treg-has",
             about: "paid tools",
             world: World {
@@ -2664,6 +2689,18 @@ async fn play(
         Some(answer) => Some(on_heap(|| connect(app, &user, "Treg", treg_tools(), answer)).await?),
         None => None,
     };
+    // Everything else still goes where it would...
+    let _picture = world.has_picture.then(|| {
+        let mut bytes = Cursor::new(Vec::new());
+        RgbImage::from_pixel(300, 200, Rgb([220, 20, 20]))
+            .write_to(&mut bytes, ImageFormat::Png)
+            .expect("a picture");
+        let answer = client::response()
+            .header("content-type", "image/png")
+            .body(bytes.into_inner());
+
+        client::fake().with("oats.example/*", answer)
+    });
     let _search = if let Some(found) = world.finds {
         let server = FakeServer::start().await;
         let results = json!([{ "title": "News", "url": "https://news.example/today", "content": found }]);

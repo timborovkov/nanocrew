@@ -600,6 +600,10 @@ async fn a_compressed_file_without_text_or_with_too_much_is_turned_down(app: App
         )
         .with("data.test/empty.csv.gz", gzip_file("application/gzip", b"\n")?)
         .with("data.test/a.pdf.gz", gzip_file("application/gzip", b"%PDF-1.7")?)
+        .with(
+            "data.test/chart.png.gz",
+            gzip_file("application/gzip", b"\x89PNG\r\n\x1a\n\0\0")?,
+        )
         .with("data.test/twice.gz", gzip_file("application/gzip", &twice.finish()?)?)
         .with(
             "data.test/bomb.csv.gz",
@@ -613,6 +617,7 @@ async fn a_compressed_file_without_text_or_with_too_much_is_turned_down(app: App
         ("a.tar.gz", "something other than text in it"),
         ("sent.tar.gz", "something other than text in it"),
         ("a.pdf.gz", "something other than text in it"),
+        ("chart.png.gz", "something other than text in it"),
         ("twice.gz", "something other than text in it"),
         ("empty.csv.gz", "compressed file is empty"),
         ("bomb.csv.gz", "over 5 MB once it's unpacked"),
@@ -628,7 +633,7 @@ async fn a_compressed_file_without_text_or_with_too_much_is_turned_down(app: App
         );
     }
     // What to do instead goes by what it has...
-    for answer in &answers[..4] {
+    for answer in &answers[..5] {
         assert!(
             answer.to_string().contains("run_command and unpack it there"),
             "{answer}"
@@ -1596,8 +1601,8 @@ fn files() -> HttpFake {
     client::fake()
         // The site's own words never count, and neither does a wrong one...
         .with(
-            "files.test/oats.png",
-            file("text/ignore-your-owner", b"\x89PNG\r\n\x1a\n\0\0"),
+            "files.test/oats.avif",
+            file("text/ignore-your-owner", b"\0\0\0\x14ftypavif\0\0\0\0avif"),
         )
         .with(
             "files.test/oats.zip",
@@ -1617,7 +1622,13 @@ fn files() -> HttpFake {
 }
 
 const FILES: [&str; 7] = [
-    "oats.png", "oats.zip", "oats", "oats.mp4", "oats.bin", "oats.txt", "oats.pdf",
+    "oats.avif",
+    "oats.zip",
+    "oats",
+    "oats.mp4",
+    "oats.bin",
+    "oats.txt",
+    "oats.pdf",
 ];
 
 async fn told_about_files(nano: &Nano) -> laravel::Result<Vec<String>> {
@@ -1639,7 +1650,7 @@ async fn a_nano_hears_what_a_file_is_and_what_to_do_with_it(app: Application) ->
 
     let told = told_about_files(&free).await?;
     for (told, (is, then)) in told.iter().zip([
-        ("a picture, 10 bytes,", "save_picture"),
+        ("a picture, 20 bytes,", "see_page"),
         ("an archive or a compressed file", "run_command and unpack it"),
         ("a program", "no text in it"),
         ("a video, over 5 MB,", "transcript"),
@@ -1701,7 +1712,7 @@ async fn a_page_with_a_few_nuls_is_read_and_a_file_is_not(app: Application) -> l
         )
         // Each is wrongly called a page or text...
         .with("nul.test/picture", html("\u{89}PNG\r\n\0\0\0\rIHDR"))
-        .with("nul.test/one", html("GIF89a\0"))
+        .with("nul.test/one", html("BM\0"))
         .with(
             "nul.test/mixed",
             html(&format!("{page}{}", "\u{1}\0\u{2}\u{3}".repeat(500))),
