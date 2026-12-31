@@ -9,6 +9,7 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 - Nanos' computers start with no Linux capabilities, and memory, CPU and process limits. On your machine they have no network. [At a provider](places.md) they have internet access unless you turn it off, so a nano that was tricked could send out what's on its computer.
 - With [internet access](computers.md#internet-access) on your machine, a nano can also reach that machine and private network, until you [block those](server.md#nanos-with-internet-access).
 - Containers share your machine's kernel. They aren't as strong a boundary as a virtual machine, which nanos get [at a provider](places.md).
+- **Known limit:** on your machine, nothing limits how much of the disk a nano's computer takes. One that was tricked can fill it, and then Nanocrew can't save anything either. [What you can do about that](server.md#keep-nanos-from-filling-the-disk).
 
 ## When nanos ask you
 
