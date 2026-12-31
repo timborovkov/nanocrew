@@ -15,7 +15,7 @@ use crate::actions::devices::Login;
 use crate::actions::{approvals, connections, groups};
 use crate::models::{HistoryService, McpServer, Nano, Person, Run, User, WorkHistory};
 use crate::services::imports::secrets;
-use crate::services::mcp::Failure;
+use crate::services::mcp::{Failure, Outcome};
 
 /// What a nano is told when it can report.
 pub const GUIDE: &str = " Your owner keeps a work history, where they, their team and other nanos read what was done and \
@@ -230,11 +230,14 @@ pub async fn report(nano: &Nano, person: Person, mut report: Report) -> laravel:
     }
 
     let answer = session
-        .call(tool, note(history.service, nano, report))
+        .call(tool, note(history.service, nano, report), None)
         .await
         .map_err(|failure| refuse(explain(&failure, name)))?;
 
-    if answer.failed {
+    // Nobody can be asked anything here...
+    let is_taken = matches!(answer, Outcome::Returned(returned) if !returned.failed);
+
+    if !is_taken {
         return Err(refuse(format!(
             "{name} didn't take it. Try once more with a shorter text, and leave it if that doesn't work either."
         )));

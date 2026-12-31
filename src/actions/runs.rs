@@ -41,6 +41,7 @@ use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure};
 use crate::models::{ChatId, Group, Nano, Pause, Person, Purpose, Reply, Reviewed, Run, RunStatus, Trigger, User};
 use crate::services::approvals::{Declared, Versions};
 use crate::services::feed::Feed;
+use crate::services::mcp::forms::Filled;
 use crate::services::runner::{Progress, Runner};
 use crate::services::sandbox::{Halt, Sandbox};
 
@@ -522,7 +523,7 @@ pub async fn record_answer(
     calls: &[String],
     answer: Answer,
 ) -> laravel::Result<bool> {
-    record_edited(nano, person, message_id, calls, answer, &[]).await
+    record_filled(nano, person, message_id, calls, answer, &[], &[]).await
 }
 
 /// The same, for a yes to what the owner made of the calls on the card. It counts for exactly these texts.
@@ -533,6 +534,19 @@ pub async fn record_edited(
     calls: &[String],
     answer: Answer,
     edits: &[Edit],
+) -> laravel::Result<bool> {
+    record_filled(nano, person, message_id, calls, answer, edits, &[]).await
+}
+
+/// The same, with what they filled in where a server wants to know something first, by the call.
+pub async fn record_filled(
+    nano: &Nano,
+    person: Person,
+    message_id: u64,
+    calls: &[String],
+    answer: Answer,
+    edits: &[Edit],
+    filled: &[(String, Filled)],
 ) -> laravel::Result<bool> {
     db::transaction(async |_tx| {
         let waiting = Run::query()
@@ -571,6 +585,11 @@ pub async fn record_edited(
 
         if let Err(problem) = edited_calls::keep(reviewed, edits) {
             invalid!(edits => problem.why());
+        }
+
+        // Nothing but the card shows what the server asks, so a plain yes from anywhere else isn't one...
+        if answer != Answer::No {
+            answer_servers(reviewed, answer, filled)?;
         }
 
         if answer == Answer::Always {
@@ -625,6 +644,32 @@ pub async fn record_edited(
         Ok(true)
     })
     .await
+}
+
+/// Keep what the owner answered to what servers want to know. It counts for these calls, once.
+fn answer_servers(reviewed: &mut [Reviewed], answer: Answer, filled: &[(String, Filled)]) -> laravel::Result<()> {
+    let is_asked = |call: &String| reviewed.iter().any(|item| item.call == *call && item.inquiry.is_some());
+    laravel::abort_unless(filled.iter().all(|(call, _)| is_asked(call)), 422)?;
+
+    for item in reviewed.iter_mut() {
+        let Some(inquiry) = &item.inquiry else { continue };
+        let theirs: Vec<_> = filled
+            .iter()
+            .filter(|(call, _)| *call == item.call)
+            .map(|(_, one)| one.clone())
+            .collect();
+
+        if answer != Answer::Once || filled.is_empty() {
+            return Err(laravel::abort_with(422, "Answer this on its card in the app."));
+        }
+
+        match inquiry.answer(&theirs) {
+            Ok(answers) => item.answers = Some(answers),
+            Err(problem) => invalid!(filled => problem.why()),
+        }
+    }
+
+    Ok(())
 }
 
 /// A nano's runs that haven't ended yet, oldest first.
@@ -1183,8 +1228,22 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             Purpose::Work,
         );
 
-        prompt = match follow(prompt, run, &kit, &with.model, progress, &mut so_far).await {
+        let came = follow(prompt, run, &kit, &with.model, progress, &mut so_far).await;
+        // Then it's no failure...
+        let came = if kit.gate.has_paused() {
+            Ok(Outcome::NeedsApproval)
+        } else {
+            came
+        };
+
+        prompt = match came {
             Ok(Outcome::NeedsApproval) => {
+                let asked_about = kit.gate.asked_about();
+
+                if !asked_about.is_empty() {
+                    on_heap(|| waiting::reopen(&kit.nano, &asked_about)).await?;
+                }
+
                 let Some(decisions) = settle(run, &kit).await? else {
                     return Ok(Outcome::NeedsApproval);
                 };

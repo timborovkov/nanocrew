@@ -13,6 +13,7 @@ New:
 - **A terminal survives a lost connection.** Close your laptop for a moment or change networks, and what runs in a nano's terminal goes on. The page connects again by itself, within 10 minutes, and shows what you missed. The same goes for signing in to a coding agent on your phone, when you switch to another app for the code.
 - **See which chats you haven't read.** When a nano is done, or couldn't finish, its row in the list gets a dot and bolder text until you open the chat, on your phone and on a computer. Reading it on one device clears it on the others.
 - **Use the API credits of your Claude plan.** Max, Ultra and Team plans include some each month, and your nanos can use them with an ordinary API key. Settings now says so where you connect Anthropic. [How to use them](https://github.com/timborovkov/nanocrew/blob/main/docs/models.md#a-claude-plan)
+- **Nanos can send mail with Gmail.** Google asks you before a mail goes to someone else, and Nanocrew now shows you that question as a card. Before, sending failed. Other connected services that ask first work the same way. [When a service asks you](https://github.com/timborovkov/nanocrew/blob/main/docs/connections.md#when-a-service-asks-you)
 
 Changed:
 

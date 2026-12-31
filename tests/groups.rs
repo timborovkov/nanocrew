@@ -351,6 +351,8 @@ async fn wait_with(crew: &Crew, nano: &Nano, group_id: Option<u64>, tools: &[&st
         computer: None,
         edited: BTreeMap::new(),
         payment: None,
+        inquiry: None,
+        answers: None,
     });
 
     create!(Run {

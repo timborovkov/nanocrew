@@ -37,6 +37,12 @@ pub struct Behaviour {
 
 pub enum Call {
     Says(String),
+    #[allow(dead_code, reason = "not every test file needs it")]
+    /// Asks these fields in a form before it does anything, and says no to "DENY_ONCE".
+    Asks(Value),
+    #[allow(dead_code, reason = "not every test file needs it")]
+    /// Asks the same, but no longer takes an answer to it.
+    Forgets(Value),
     /// Starts a stream that never ends or says anything useful.
     Endless,
     /// Sends one event that never ends.
@@ -328,6 +334,23 @@ impl FakeServer {
             return socket.write_all(answer.as_bytes()).await;
         }
 
+        let asked = match &self.change().call {
+            Call::Asks(fields) => Some((fields.clone(), true)),
+            Call::Forgets(fields) => Some((fields.clone(), false)),
+            _ => None,
+        };
+
+        if let Some((fields, remembers)) = asked {
+            let answer = answer_to(&message["params"], &fields, remembers);
+
+            return send(
+                socket,
+                200,
+                &merged(&json!({ "jsonrpc": "2.0", "id": message["id"] }), answer),
+            )
+            .await;
+        }
+
         let text = match &self.change().call {
             Call::Says(text) => Ok(text.clone()),
             Call::Status(status) => Err(Some(*status)),
@@ -335,7 +358,7 @@ impl FakeServer {
             Call::Flood => Err(Some(1)),
             Call::Chatter => Err(Some(2)),
             Call::Pings => Err(Some(3)),
-            Call::Never | Call::Scope(_) => Err(None),
+            Call::Never | Call::Scope(_) | Call::Asks(_) | Call::Forgets(_) => Err(None),
         };
 
         match text {
@@ -460,4 +483,44 @@ async fn read(socket: &mut TcpStream) -> Option<Request> {
             Ok(length) => bytes.extend_from_slice(&buffer[..length]),
         }
     }
+}
+
+/// How a server that asks first answers a call. It only knows its question by the state that it sent with it.
+fn answer_to(params: &Value, fields: &Value, remembers: bool) -> Value {
+    if params["inputResponses"].is_null() {
+        let schema = json!({ "type": "object", "properties": fields, "required": keys(fields) });
+        let form = json!({ "mode": "form", "message": "This goes to **ada@example.com**.", "requestedSchema": schema });
+
+        return json!({ "result": {
+            "resultType": "input_required",
+            "requestState": "only-the-server-reads-this",
+            "inputRequests": { "confirm": { "method": "elicitation/create", "params": form } },
+        } });
+    }
+
+    if !remembers || params["requestState"] != "only-the-server-reads-this" {
+        return json!({ "error": { "code": -32602, "message": "The question ran out." } });
+    }
+
+    let denied = params["inputResponses"].to_string().contains("DENY_ONCE");
+    let text = if denied { "Action canceled." } else { "Sent." };
+
+    json!({ "result": { "resultType": "complete", "isError": denied, "content": [{ "type": "text", "text": text }] } })
+}
+
+fn keys(fields: &Value) -> Vec<&String> {
+    fields
+        .as_object()
+        .map(|fields| fields.keys().collect())
+        .unwrap_or_default()
+}
+
+fn merged(one: &Value, other: Value) -> Value {
+    let mut merged = one.clone();
+
+    if let (Some(merged), Value::Object(other)) = (merged.as_object_mut(), other) {
+        merged.extend(other);
+    }
+
+    merged
 }

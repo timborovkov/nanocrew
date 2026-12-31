@@ -6,6 +6,7 @@
 
 use laravel::ai::{ContentPart, Message, PendingApproval, Role, ToolCall, ToolOutput, ToolResult};
 use laravel::db::{self, values};
+use serde_json::Value;
 
 use crate::actions::approvals;
 use crate::actions::transcripts::{SET_ASIDE, Transcript, declined};
@@ -163,6 +164,48 @@ impl Step {
 
         Ok(())
     }
+}
+
+/// Open calls of the latest step again, because their servers want to know something first. They have a result
+/// that says so, and that goes. The step gets a new ID, so nothing meant for an earlier card can answer this one.
+pub async fn reopen(nano: &Nano, calls: &[String]) -> laravel::Result<()> {
+    let Some(message_id) = Transcript::load(nano).await?.latest_reply() else {
+        return Ok(());
+    };
+    let Some(mut step) = Step::load(nano, message_id).await? else {
+        return Ok(());
+    };
+    let is_open = |id: &str| calls.iter().any(|call| call == id);
+
+    for (row, message) in &mut step.results {
+        message
+            .content
+            .retain(|part| !matches!(part, ContentPart::ToolResult(result) if is_open(&result.id)));
+        row.payload = serde_json::to_string(message)?;
+    }
+
+    let (kept, empty) = step
+        .results
+        .into_iter()
+        .partition(|(_, message): &(Row, Message)| !message.content.is_empty());
+    step.results = kept;
+
+    // Those calls did begin, but nothing came of it...
+    let mut meta: Value = step.row.meta.as_deref().map_or(Ok(Value::Null), serde_json::from_str)?;
+
+    if let Some(meta) = meta.as_object_mut() {
+        meta.remove("started");
+        step.row.meta = Some(serde_json::to_string(meta)?);
+    }
+
+    db::transaction(async |_tx| {
+        for (row, _) in &empty {
+            step.delete(row).await?;
+        }
+
+        step.move_to_the_end(nano).await
+    })
+    .await
 }
 
 async fn insert(nano: &Nano, like: &Row, status: &str, content: &str, payload: &str) -> laravel::Result<()> {
