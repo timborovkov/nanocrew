@@ -13,9 +13,15 @@ use crate::models::{CodingAgent, CodingSession, CodingWorkplace};
 const ENDS_LATER: &str = "It works on it now, which can take minutes or hours. End your turn, unless you have \
     other work. You get a message once it's over, so don't wait or look for it.";
 
+/// The same while others work.
+const WAITS: &str = "As many coding agents work for your owner already as may at once, so this one waits in line and \
+    starts by itself. End your turn, unless you have other work. You get a message once it's over, so don't wait, look \
+    for it or start it again.";
+
 /// Give work on code to a code workplace's coding agent, such as Claude Code or Codex: a change, a review or a search
 /// for bugs. It's far better at that than you. It works in a copy of the workplace's repository, on a branch of its own, and remembers the session. It knows nothing of this chat, and nobody can
-/// answer it meanwhile.
+/// answer it meanwhile. Start one for each task that stands on its own. If there's no room yet, it waits in line and
+/// starts by itself.
 #[ai::tool(sequential)]
 pub(crate) async fn start_coding(
     agent: &NanoAgent,
@@ -78,7 +84,7 @@ pub(crate) async fn continue_coding(
     Ok(began(&session))
 }
 
-/// End what a coding agent does in a session. What it did so far stays, and you can still tell it more there.
+/// End what a coding agent does in a session, or take it out of the line. What it did so far stays, and you can still tell it more there, unless it never began.
 #[ai::tool(sequential)]
 pub(crate) async fn stop_coding(
     agent: &NanoAgent,
@@ -301,7 +307,7 @@ fn began(session: &CodingSession) -> Value {
         "session": session.id,
         "workplace": session.workplace,
         "agent": session.agent.name(),
-        "note": ENDS_LATER,
+        "note": if session.is_in_line() { WAITS } else { ENDS_LATER },
     })
 }
 

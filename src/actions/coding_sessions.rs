@@ -2,9 +2,11 @@
 //! repository for each session. A nano ends its turn meanwhile and hears of it like of a command of its own.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use laravel::db;
+use laravel::db::Json;
 use laravel::model::{create, update};
 use serde_json::Value;
 use uuid::Uuid;
@@ -15,8 +17,9 @@ use crate::actions::coding_steps::{self, End};
 use crate::actions::delegation::{Aftermath, plain};
 use crate::actions::{coding_agents, github_access, pull_requests, runs, spending, workplaces};
 use crate::ai::tools::coding::Coding;
+use crate::config::services::WorkConfig;
 use crate::models::{
-    AskedWorkplace, Checks, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, Nano, Outcome, Person,
+    AskedWorkplace, Checks, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, Errand, Nano, Outcome, Person,
     PullRequest, PullState, Run, RunStatus, Trigger, User,
 };
 use crate::services::feed::Feed;
@@ -25,10 +28,12 @@ use crate::services::runner::Runner;
 use crate::services::sandbox::{CommandOutput, Halt, Sandbox, With, quote};
 
 const LONGEST: Duration = Duration::from_hours(6);
-/// How many may work at once for one person.
-const AT_ONCE: u64 = 3;
-/// A nano that hears how it went can send it off again, and wouldn't stop by itself.
-const MAX_PER_MESSAGE: u32 = 5;
+/// How often an agent may be sent off for one task until its owner writes again. A nano that hears how it went can
+/// send it off again, and wouldn't stop by itself.
+const MAX_ROUNDS: u32 = 5;
+/// How many tasks a nano may have worked on until its owner writes again. Otherwise it could go on for good by
+/// starting new ones.
+const MAX_TASKS: u64 = 30;
 /// How many a nano is told about when it names one that isn't there.
 const RECENT: u64 = 5;
 /// How often in a row a nano hears that checks failed so it has them fixed. After that, its owner has to look.
@@ -289,6 +294,7 @@ impl Over {
     fn end(&self) -> End<'_> {
         End {
             how: self.how,
+            worked: self.worked,
             told: &self.told,
             said: self.said.as_deref(),
             error: self.error.clone(),
@@ -337,10 +343,18 @@ pub async fn start(
     task: &Task<'_>,
 ) -> laravel::Result<CodingSession> {
     let run = waiting_run(run_id).await?;
-    let computer = ready_computer(&run, workplace.agent).await?;
+    let computer = ready_computer(run.user_id, workplace.agent).await?;
+
+    let errand = Errand {
+        message: task.task.to_owned(),
+        branch: workplace.branch.clone(),
+        is_new: true,
+    };
 
     let session = db::transaction(async |_tx| {
-        let asked_in = may_begin(&run).await?;
+        let asked_in = asked_in(&run).await?;
+        may_take_on(&run, asked_in).await?;
+        let waits = !has_room((&run).into(), true).await?;
 
         create!(CodingSession {
             user_id: run.user_id,
@@ -359,13 +373,14 @@ pub async fn start(
             turns: 1_u32,
             mark: new_mark(),
             command: Some(String::new()),
+            waiting: waits.then(|| Json(errand.clone())),
             began_at: laravel::now().timestamp(),
         })
         .await
     })
     .await?;
 
-    begin(nano, &run, &computer, workplace, session, true, task.task).await
+    begin(nano, &computer, session, &errand).await
 }
 
 /// Tell an agent more in a session that's there.
@@ -378,8 +393,13 @@ pub async fn go_on(
     message: &str,
 ) -> laravel::Result<CodingSession> {
     let run = waiting_run(run_id).await?;
-    let computer = ready_computer(&run, workplace.agent).await?;
+    let computer = ready_computer(run.user_id, workplace.agent).await?;
     let person = Person::from(&run);
+    let errand = Errand {
+        message: message.to_owned(),
+        branch: None,
+        is_new: false,
+    };
 
     let session = db::transaction(async |_tx| {
         let Some(mut session) = of(nano, person)
@@ -391,10 +411,25 @@ pub async fn go_on(
             return Err(no_session(nano, person, workplace).await?);
         };
 
+        if session.is_in_line() {
+            return Err(laravel::abort_with(
+                409,
+                "It still waits in line for that. You get a message once it's over, and can tell it more then.",
+            ));
+        }
+
         if session.command.is_some() {
             return Err(laravel::abort_with(
                 409,
                 "It still works on that. You get a message once it's over, and can tell it more then.",
+            ));
+        }
+
+        if session.waiting.as_ref().is_some_and(|errand| errand.is_new) {
+            return Err(laravel::abort_with(
+                409,
+                "It was stopped while it waited in line, so it knows nothing of the task. Start a new one, with the \
+                 whole task.",
             ));
         }
 
@@ -431,8 +466,24 @@ pub async fn go_on(
             ));
         }
 
-        let asked_in = may_begin(&run).await?;
+        let asked_in = asked_in(&run).await?;
         let before = if session.asked_in == asked_in { session.turns } else { 0 };
+
+        if before == 0 {
+            may_take_on(&run, asked_in).await?;
+        }
+
+        if before >= MAX_ROUNDS {
+            return Err(laravel::abort_with(
+                409,
+                format!(
+                    "You sent it off {MAX_ROUNDS} times for this since your owner's last message. Don't start the same \
+                     thing anew. Tell them how far it is. They can write again to let you go on."
+                ),
+            ));
+        }
+
+        let waits = !has_room(person, true).await?;
         update!(session {
             chain: run.chain.as_str(),
             asked_in: asked_in,
@@ -441,6 +492,7 @@ pub async fn go_on(
             call_id: call_id,
             mark: new_mark(),
             command: Some(String::new()),
+            waiting: waits.then(|| Json(errand.clone())),
             run_id: None::<u64>,
             outcome: None::<String>,
             ended: None::<Outcome>,
@@ -456,7 +508,7 @@ pub async fn go_on(
     })
     .await?;
 
-    begin(nano, &run, &computer, workplace, session, false, message).await
+    begin(nano, &computer, session, &errand).await
 }
 
 /// End a session's work, and say how it is.
@@ -505,8 +557,8 @@ async fn waiting_run(run_id: Option<u64>) -> laravel::Result<Run> {
     })
 }
 
-async fn ready_computer(run: &Run, agent: CodingAgent) -> laravel::Result<CodingComputer> {
-    let user = User::find_or_fail(run.user_id).await?;
+async fn ready_computer(user_id: u64, agent: CodingAgent) -> laravel::Result<CodingComputer> {
+    let user = User::find_or_fail(user_id).await?;
     let sandbox = laravel::resolve::<Sandbox>().await?;
 
     let computer = match coding::state(&user, &sandbox).await? {
@@ -531,24 +583,30 @@ fn new_mark() -> u64 {
     u64::from(Uuid::new_v4().as_fields().0)
 }
 
-/// Whether as many agents work for this person as may at once.
-async fn has_enough_at_work(person: Person) -> laravel::Result<bool> {
-    let working = working().filter(CodingSession::user_id.eq(person.id())).count().await?;
+/// Whether one more agent may work for this person now. Someone new also lets those go first who wait already. Only
+/// a transaction that saves what it's asked for can rely on it.
+async fn has_room(person: Person, is_new: bool) -> laravel::Result<bool> {
+    let theirs = || working().filter(CodingSession::user_id.eq(person.id()));
+    // One that's over needs no more room, also while its nano hasn't heard of it...
+    let mut taken = theirs()
+        .filter(CodingSession::waiting.is_null())
+        .filter(CodingSession::ended.is_null())
+        .count()
+        .await?;
 
-    Ok(working >= AT_ONCE)
-}
-
-/// Check the limits, and return the owner's message that it counts for. Every turn of a goal is a request of its
-/// own, so only a new message lets a nano go on.
-async fn may_begin(run: &Run) -> laravel::Result<u64> {
-    if has_enough_at_work(run.into()).await? {
-        return Err(laravel::abort_with(
-            409,
-            format!("Coding agents work on {AT_ONCE} things for your owner already. Wait until one is over."),
-        ));
+    if is_new {
+        taken += theirs().filter(CodingSession::waiting.is_not_null()).count().await?;
     }
 
-    let asked_in = Run::query()
+    let at_once = laravel::config().section::<WorkConfig>().coding_agents_at_once.max(1);
+
+    Ok(taken < at_once)
+}
+
+/// The owner's message that limits count from, or 0. Every turn of a goal is a request of its own, so only a new
+/// message lets a nano go on.
+async fn asked_in(run: &Run) -> laravel::Result<u64> {
+    let asked = Run::query()
         .filter(Run::nano_id.eq(run.nano_id))
         .filter(Run::user_id.eq(run.user_id))
         .filter(Run::group_id.is_null())
@@ -556,26 +614,31 @@ async fn may_begin(run: &Run) -> laravel::Result<u64> {
         .filter(Run::trigger.is_in(Trigger::WRITTEN))
         .order_by(Run::id.desc())
         .first()
-        .await?
-        .map_or(0, |run| run.id);
-    let turns: Vec<u32> = CodingSession::query()
+        .await?;
+
+    Ok(asked.map_or(0, |run| run.id))
+}
+
+/// Check that the nano may have agents work on one more task, new or from before that message.
+async fn may_take_on(run: &Run, asked_in: u64) -> laravel::Result<()> {
+    let tasks = CodingSession::query()
         .filter(CodingSession::nano_id.eq(run.nano_id))
         .filter(CodingSession::user_id.eq(run.user_id))
         .filter(CodingSession::asked_in.eq(asked_in))
-        .pluck(CodingSession::turns)
+        .count()
         .await?;
 
-    if turns.into_iter().sum::<u32>() >= MAX_PER_MESSAGE {
+    if tasks >= MAX_TASKS {
         return Err(laravel::abort_with(
             409,
             format!(
-                "You sent coding agents off {MAX_PER_MESSAGE} times since your owner's last message. Tell them how far \
-                 it is. They can write again to let you go on."
+                "You had coding agents work on {MAX_TASKS} tasks since your owner's last message. Tell them how far it \
+                 is. They can write again to let you go on."
             ),
         ));
     }
 
-    Ok(asked_in)
+    Ok(())
 }
 
 async fn no_session(nano: &Nano, person: Person, workplace: &CodingWorkplace) -> laravel::Result<laravel::Error> {
@@ -600,24 +663,66 @@ async fn no_session(nano: &Nano, person: Person, workplace: &CodingWorkplace) ->
     ))
 }
 
-/// Send an agent off, once it's written down that it works.
+/// Send an agent off for a nano that's at work, once it's written down. If it has to wait, `start_next` does that.
 async fn begin(
     nano: &Nano,
-    run: &Run,
     computer: &CodingComputer,
-    workplace: &CodingWorkplace,
     session: CodingSession,
-    is_new: bool,
-    task: &str,
+    errand: &Errand,
 ) -> laravel::Result<CodingSession> {
-    let sandbox = laravel::resolve::<Sandbox>().await?;
-    let token = github_access::token_for(nano, run.into(), Some(run.id)).await?;
-    let command = work(workplace, &session, is_new, task);
-    // Anything that takes no time went wrong...
-    let begun = sandbox
+    if session.is_in_line() {
+        let person = Person::from(&User::find_or_fail(session.user_id).await?);
+        laravel::resolve::<Feed>().await?.changed_for(nano, person);
+
+        return Ok(session);
+    }
+
+    match send_off(nano, computer, &session, errand).await {
+        Ok(Sent::Works) => Ok(session),
+        Ok(Sent::Stopped) => Err(laravel::abort_with(409, "Your owner stopped this.")),
+        // What it said is for a run of its own, which knows that it's from outside. The nano is at work, so it gets
+        // to this by itself...
+        Ok(Sent::Over(over)) if over.said.is_some() => {
+            hand_over(nano, &session, &over).await?;
+
+            Ok(session)
+        }
+        Ok(Sent::Over(over)) => {
+            stop_waiting(std::slice::from_ref(&session), false).await?;
+
+            Err(laravel::abort_with(409, over.told))
+        }
+        // It may have begun all the same...
+        Err(error) => {
+            end(&session, false).await?;
+
+            Err(error)
+        }
+    }
+}
+
+/// What came of sending an agent off.
+enum Sent {
+    Works,
+    /// Someone said stop in the meantime.
+    Stopped,
+    /// Anything that takes no time went wrong.
+    Over(Over),
+}
+
+async fn send_off(
+    nano: &Nano,
+    computer: &CodingComputer,
+    session: &CodingSession,
+    errand: &Errand,
+) -> laravel::Result<Sent> {
+    let person = Person::from(&User::find_or_fail(session.user_id).await?);
+    let token = github_access::token_for(nano, person, session.begun_by).await?;
+    let begun = laravel::resolve::<Sandbox>()
+        .await?
         .run_with(
             &computer.sandbox,
-            &command,
+            &work(session, errand),
             Some(session.mark),
             Some(Duration::from_secs(2)),
             With {
@@ -625,38 +730,17 @@ async fn begin(
                 ..With::default()
             },
         )
-        .await;
+        .await?;
 
-    let command = match begun {
-        Ok(CommandOutput {
-            running: Some(command), ..
-        }) => command,
-        Ok(CommandOutput { output, .. }) => {
-            let ending = Ending::read(&output, &session.session);
-            note(&session, &ending).await?;
-            is_over(&session, &Over::from(&ending, session.agent)).await?;
+    let Some(command) = begun.running else {
+        let ending = Ending::read(&begun.output, &session.session);
+        note(session, &ending).await?;
+        let over = Over::from(&ending, session.agent);
+        is_over(session, &over).await?;
 
-            // What it said is for a run of its own, which knows that it's from outside...
-            if matches!(ending, Ending::Done(_) | Ending::Failed(_)) {
-                // The nano is at work, so it gets to this by itself...
-                hand_over(nano, &session, &Over::from(&ending, session.agent)).await?;
-
-                return Ok(session);
-            }
-
-            stop_waiting(std::slice::from_ref(&session), false).await?;
-
-            return Err(laravel::abort_with(409, ending.told(session.agent)));
-        }
-        // It may have begun all the same...
-        Err(error) => {
-            end(&session, false).await?;
-
-            return Err(error);
-        }
+        return Ok(Sent::Over(over));
     };
 
-    // Someone may have said stop in the meantime...
     let is_wanted = CodingSession::query()
         .filter(CodingSession::id.eq(session.id))
         .filter(CodingSession::mark.eq(session.mark))
@@ -667,23 +751,23 @@ async fn begin(
         > 0;
 
     if !is_wanted {
-        halt(&session).await;
+        halt(session).await;
 
-        return Err(laravel::abort_with(409, "Your owner stopped this."));
+        return Ok(Sent::Stopped);
     }
 
-    laravel::resolve::<Feed>().await?.changed(nano);
+    laravel::resolve::<Feed>().await?.changed_for(nano, person);
 
-    Ok(session)
+    Ok(Sent::Works)
 }
 
-fn work(workplace: &CodingWorkplace, session: &CodingSession, is_new: bool, task: &str) -> String {
+fn work(session: &CodingSession, errand: &Errand) -> String {
     let arguments = [
-        workplace.repository.as_str(),
-        workplace.branch.as_deref().unwrap_or_default(),
+        session.repository.as_str(),
+        errand.branch.as_deref().unwrap_or_default(),
         &session.session,
-        if is_new { "new" } else { "" },
-        task,
+        if errand.is_new { "new" } else { "" },
+        &errand.message,
         ABOUT,
     ];
 
@@ -692,6 +776,137 @@ fn work(workplace: &CodingWorkplace, session: &CodingSession, is_new: bool, task
         arguments.map(quote).join(" "),
         coding_agents::functions(session.agent)
     )
+}
+
+/// Everyone's that wait in line, whoever came first at the start.
+fn in_line() -> db::Builder<CodingSession> {
+    working()
+        .filter(CodingSession::waiting.is_not_null())
+        .order_by(CodingSession::began_at.asc())
+        .order_by(CodingSession::id.asc())
+}
+
+/// Send off those in line that there's room for now. Each person has a line of their own.
+async fn start_next() -> laravel::Result<()> {
+    let mut lines: BTreeMap<u64, Vec<CodingSession>> = BTreeMap::new();
+
+    for session in in_line().get().await? {
+        lines.entry(session.user_id).or_default().push(session);
+    }
+
+    let starts = lines.into_values().map(async |line| {
+        for session in line {
+            // One that fails is no reason to hold up the others...
+            if let Err(error) = start_if_room(session).await {
+                laravel::report(error);
+            }
+        }
+    });
+    futures_util::future::join_all(starts).await;
+
+    Ok(())
+}
+
+async fn start_if_room(session: CodingSession) -> laravel::Result<()> {
+    let user = User::find_or_fail(session.user_id).await?;
+    let nano = match session.nano_id {
+        Some(nano_id) => awaited_commands::whose(session.user_id, nano_id).await?,
+        None => None,
+    };
+    let Some(nano) = nano else { return Ok(()) };
+
+    // The nano couldn't hear how it went, so this one waits longer and the others go first...
+    if spending::hold_on(&nano, &user).await?.is_some() {
+        return Ok(());
+    }
+
+    let claimed = db::transaction(async |_tx| {
+        if !has_room((&user).into(), false).await? {
+            return Ok(None);
+        }
+
+        // Someone may have said stop in the meantime...
+        let Some(mut session) = in_line()
+            .filter(CodingSession::id.eq(session.id))
+            .filter(CodingSession::mark.eq(session.mark))
+            .first()
+            .await?
+        else {
+            return Ok(None);
+        };
+        let errand = session.waiting.clone();
+        // From here on it never gets in line again by itself. If this is cut off, `look_at_beginning` says so...
+        update!(session {
+            waiting: None::<Json<Errand>>,
+            began_at: laravel::now().timestamp(),
+        })
+        .await?;
+
+        Ok(errand.map(|Json(errand)| (session, errand)))
+    })
+    .await?;
+    let Some((session, errand)) = claimed else {
+        return Ok(());
+    };
+
+    let over = match still_ready(&nano, &user, &session).await? {
+        Ok(computer) => match send_off(&nano, &computer, &session, &errand).await {
+            Ok(Sent::Works | Sent::Stopped) => return Ok(()),
+            Ok(Sent::Over(over)) => over,
+            // It may have begun all the same...
+            Err(error) => {
+                laravel::report(error);
+                halt(&session).await;
+
+                Over::without_work(
+                    "It waited in line, and then its computer couldn't start it, so it didn't do the work.",
+                    "The computer couldn’t start it, so it did nothing.",
+                )
+            }
+        },
+        Err(over) => over,
+    };
+    is_over(&session, &over).await?;
+
+    // Or it hears of it once it's free...
+    if laravel::resolve::<Runner>().await?.is_active(nano.id) {
+        return Ok(());
+    }
+
+    wake(&nano, &session, &over).await
+}
+
+/// A lot can change while something waits in line, and what its owner said yes to has to be the same still.
+async fn still_ready(
+    nano: &Nano,
+    user: &User,
+    session: &CodingSession,
+) -> laravel::Result<Result<CodingComputer, Over>> {
+    let is_there = workplaces::usable(nano, user.into()).await?.iter().any(|workplace| {
+        Some(workplace.id) == session.coding_workplace_id
+            && workplace.repository == session.repository
+            && workplace.agent == session.agent
+    });
+
+    if !is_there {
+        return Ok(Err(Over::without_work(
+            "It did nothing: while it waited in line, your owner changed or deleted the code workplace, or you may not \
+             use it any more. Ask them how to go on.",
+            "The code workplace was changed or deleted while this waited, so it did nothing.",
+        )));
+    }
+
+    match ready_computer(user.id, session.agent).await {
+        Ok(computer) => Ok(Ok(computer)),
+        Err(error) if error.status() == 409 => Ok(Err(Over::without_work(
+            &error.to_string(),
+            &format!(
+                "{} couldn’t start. Check in Settings, under Coding, that you’re signed in.",
+                session.agent.name()
+            ),
+        ))),
+        Err(error) => Err(error),
+    }
 }
 
 /// This person said stop. What the agent does still has to end, once that's saved.
@@ -754,15 +969,33 @@ pub async fn stopped_all(nano: Option<&Nano>, person: Option<Person>) -> laravel
 }
 
 async fn end(session: &CodingSession, quiet: bool) -> laravel::Result<()> {
-    stop_waiting(std::slice::from_ref(session), quiet).await?;
-    halt(session).await;
+    let session = db::transaction(async |_tx| {
+        // It may have been its turn just now...
+        let latest = CodingSession::query()
+            .filter(CodingSession::id.eq(session.id))
+            .filter(CodingSession::mark.eq(session.mark))
+            .first()
+            .await?;
+        stop_waiting(latest.as_slice(), quiet).await?;
+
+        Ok(latest)
+    })
+    .await?;
+
+    if let Some(session) = session {
+        halt(&session).await;
+    }
 
     Ok(())
 }
 
 /// End what an agent does this time, also if it's only about to begin. Nobody waits for it by now, so nothing
-/// here fails whatever ended it.
+/// here fails whatever ended it. One that was in line when it was ended has nothing on the computer yet.
 pub async fn halt(session: &CodingSession) {
+    if session.is_in_line() {
+        return;
+    }
+
     let halted = async {
         let computer = CodingComputer::query()
             .filter(CodingComputer::user_id.eq(session.user_id))
@@ -836,7 +1069,8 @@ fn followed() -> db::Builder<CodingSession> {
     CodingSession::query().filter(CodingSession::pull_request_id.is_not_null())
 }
 
-/// Look at all that's under way, and wake whoever waits for one that's over or has checks to fix.
+/// Look at all that's under way, wake whoever waits for one that's over or has checks to fix, and let the next ones
+/// in line begin.
 pub async fn follow() -> laravel::Result<()> {
     for session in working().order_by(CodingSession::id.asc()).get().await? {
         // One that fails is no reason to hold up the others...
@@ -853,7 +1087,8 @@ pub async fn follow() -> laravel::Result<()> {
         }
     }
 
-    Ok(())
+    // Last, because there's room for these once others are over. Only this ever starts one that waited...
+    start_next().await
 }
 
 /// Tell a nano once for each commit that the checks of its agent's pull request failed. How they went is what
@@ -888,7 +1123,6 @@ async fn look_at_checks(mut session: CodingSession) -> laravel::Result<()> {
     // All of these may be over by the next look...
     if laravel::resolve::<Runner>().await?.is_active(nano.id)
         || is_being_heard(&session).await?
-        || has_enough_at_work((&user).into()).await?
         || spending::hold_on(&nano, &user).await?.is_some()
         || !can_be_fixed(&nano, &session).await?
     {
@@ -988,6 +1222,10 @@ async fn look(session: CodingSession) -> laravel::Result<()> {
     let Some(nano) = nano.filter(|_| !is_paused) else {
         return end(&session, true).await;
     };
+
+    if session.is_in_line() {
+        return Ok(());
+    }
 
     // Its nano was busy, and hears the same as its person saw...
     if let Some(over) = Over::saved(&session) {

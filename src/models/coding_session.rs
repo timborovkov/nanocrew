@@ -1,7 +1,19 @@
+use laravel::db::Json;
 use laravel::model::model;
 use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
 
 use super::{CodingAgent, Outcome};
+
+/// What an agent is sent off with once it's its turn, just as its owner said yes to it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Errand {
+    pub message: String,
+    /// Where new work starts from. None for the repository's default.
+    pub branch: Option<String>,
+    /// Whether the session only begins with this.
+    pub is_new: bool,
+}
 
 /// Something a nano gave a coding agent to do, on its owner's coding computer. It can be told more afterwards.
 #[model]
@@ -38,12 +50,14 @@ pub struct CodingSession {
     pub chain: String,
     /// The run of its owner's last message before the agent was sent off, or 0.
     pub asked_in: u64,
-    /// How often the agent was sent off here since that message.
+    /// How often the agent was sent off here since that message, also if it only got in line.
     pub turns: u32,
     /// Everything it does this time carries this on the computer, so all of it can be ended.
     pub mark: u64,
-    /// What the computer calls it. Only while it works, and empty until the computer has begun.
+    /// What the computer calls it. Only while it works or waits in line, and empty until the computer has begun.
     pub command: Option<String>,
+    /// What it's to do once there's room. It stays if someone ends it before that, because the agent never got it.
+    pub waiting: Option<Json<Errand>>,
     /// How it went, for the nano. It's saved with `ended`, so the nano hears the same as its person saw.
     pub outcome: Option<String>,
     /// How its latest turn ended, which its line says at once. The nano may only hear of it later, and `command` is
@@ -70,12 +84,17 @@ pub struct CodingSession {
     pub failures: u32,
     /// The commit it last heard that for, so it hears it once.
     pub failed_head: Option<String>,
+    /// When it was sent off last, or got in line.
     pub began_at: Timestamp,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
 
 impl CodingSession {
+    pub fn is_in_line(&self) -> bool {
+        self.command.is_some() && self.waiting.is_some()
+    }
+
     /// The branch it has for itself, as `WORK` in `actions::coding_sessions` makes it.
     pub fn branch(&self) -> String {
         let start = self.session.split('-').next().unwrap_or_default();
