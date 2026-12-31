@@ -1400,6 +1400,55 @@ async fn a_page_can_be_in_two_bytes_a_letter(app: Application) -> laravel::Resul
 }
 
 #[laravel::test]
+async fn a_page_with_a_few_nuls_is_read_and_a_file_is_not(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (_, nano) = nano(ApprovalMode::Never).await?;
+    let page = "<!DOCTYPE html><title>Oa\0ts</title><script>i:\"__root__\0\"</script><p>They keep\0 for years.";
+    let answer = |kind: &str, body: String| client::response().header("content-type", kind).body(body);
+    let _http = client::fake()
+        .with("nul.test/page", html(page))
+        .with(
+            "nul.test/long",
+            html(&format!(
+                "{page}<script>{}</script>",
+                format!("{}\0", "x".repeat(2_000)).repeat(20)
+            )),
+        )
+        // Each is wrongly called a page or text...
+        .with("nul.test/picture", html("\u{89}PNG\r\n\0\0\0\rIHDR"))
+        .with("nul.test/one", html("GIF89a\0"))
+        .with(
+            "nul.test/mixed",
+            html(&format!("{page}{}", "\u{1}\0\u{2}\u{3}".repeat(500))),
+        )
+        .with("nul.test/text", answer("text/plain", "Oats\0".to_owned()))
+        .with("nul.test/program", answer("application/octet-stream", page.to_owned()));
+
+    let pages = ["page", "long"];
+    let files = ["picture", "one", "mixed", "text", "program"];
+    let chat = work(
+        &nano,
+        pages
+            .iter()
+            .chain(&files)
+            .map(|path| fetch(&format!("https://nul.test/{path}")))
+            .collect(),
+    )
+    .await?;
+    let answers = answers(&chat);
+
+    for (answer, path) in answers.iter().zip(pages) {
+        assert_eq!(answer["page"]["text"], "They keep for years.", "{path}");
+        assert_eq!(answer["page"]["title"], "Oats", "{path}");
+    }
+    for (answer, path) in answers[pages.len()..].iter().zip(files) {
+        assert!(answer.to_string().contains("such as a picture"), "{path}: {answer}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn an_address_without_encryption_gets_it(app: Application) -> laravel::Result<()> {
     let _sandbox = app.swap(Sandbox::fake_with_browser());
     let (_, nano) = nano(ApprovalMode::Never).await?;
