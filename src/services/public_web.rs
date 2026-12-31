@@ -7,6 +7,8 @@ use laravel::stream::StreamExt;
 use super::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
 
 const MAX_REDIRECTS: usize = 5;
+/// How much is kept of what's too large, to tell what it is.
+const START_BYTES: usize = 64 * 1024;
 
 /// Something a nano asked for from the public internet.
 pub struct Download {
@@ -31,6 +33,12 @@ pub enum Failure {
     NotAllowed(String),
     /// The site answered with this status.
     Status(u16),
+    /// It has more than this many bytes. `start` has only the first of them.
+    TooLarge {
+        reason: &'static str,
+        over: usize,
+        start: Box<Download>,
+    },
     Other(&'static str),
 }
 
@@ -39,7 +47,7 @@ impl From<Failure> for laravel::Error {
         match failure {
             Failure::NotAllowed(reason) => laravel::abort_with(403, reason),
             Failure::Status(status) => laravel::abort_with(422, format!("That site answered with error {status}.")),
-            Failure::Other(reason) => laravel::abort_with(422, reason),
+            Failure::TooLarge { reason, .. } | Failure::Other(reason) => laravel::abort_with(422, reason),
         }
     }
 }
@@ -89,17 +97,40 @@ pub async fn download(
                 let (most, too_large) = (wanted.limit)(media_type.as_deref());
                 let mut chunks = response.chunks();
                 let mut bytes = Vec::new();
+                let too_large = |bytes, media_type, disposition| Failure::TooLarge {
+                    reason: too_large,
+                    over: most,
+                    start: Box::new(Download {
+                        address: address.url.clone(),
+                        media_type,
+                        disposition,
+                        bytes,
+                    }),
+                };
 
                 while let Some(chunk) = chunks.next().await {
                     bytes.extend_from_slice(&chunk.map_err(|error| unreachable(&error))?);
 
                     if bytes.len() > most {
-                        return Err(Failure::Other(too_large));
+                        // The rest of a packed one is missing, so only its start can be unpacked...
+                        if is_packed {
+                            bytes = unpacked_start(&bytes);
+                        }
+
+                        bytes.truncate(START_BYTES);
+
+                        return Err(too_large(bytes, media_type, disposition));
                     }
                 }
 
                 if is_packed {
-                    bytes = unpack(&bytes, most, too_large)?;
+                    bytes = unpack(&bytes, most)?;
+
+                    if bytes.len() > most {
+                        bytes.truncate(START_BYTES);
+
+                        return Err(too_large(bytes, media_type, disposition));
+                    }
                 }
 
                 return Ok(Download {
@@ -124,7 +155,8 @@ pub async fn download(
     Err(Failure::Other("That address keeps sending us on to another one."))
 }
 
-fn unpack(packed: &[u8], most: usize, too_large: &'static str) -> Result<Vec<u8>, Failure> {
+/// One byte more than the most it may have, if there's more.
+fn unpack(packed: &[u8], most: usize) -> Result<Vec<u8>, Failure> {
     let mut bytes = Vec::new();
 
     // A few bytes can stand for very many...
@@ -133,11 +165,19 @@ fn unpack(packed: &[u8], most: usize, too_large: &'static str) -> Result<Vec<u8>
         .read_to_end(&mut bytes)
         .map_err(|_| Failure::Other("That site sent something broken."))?;
 
-    if bytes.len() > most {
-        return Err(Failure::Other(too_large));
-    }
-
     Ok(bytes)
+}
+
+fn unpacked_start(packed: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+
+    // Empty blocks take time and bring nothing, so only so much of it is tried. What came before it broke off is
+    // there all the same...
+    let _ = MultiGzDecoder::new(&packed[..packed.len().min(START_BYTES)])
+        .take(START_BYTES as u64)
+        .read_to_end(&mut bytes);
+
+    bytes
 }
 
 /// Where a redirect leads, which may be written as only a path.
@@ -162,4 +202,30 @@ fn unreachable(error: &client::Error) -> Failure {
     } else {
         "Nanocrew couldn't reach that address."
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+
+    use super::*;
+
+    fn pack(bytes: &[u8]) -> Vec<u8> {
+        let mut packed = GzEncoder::new(Vec::new(), Compression::fast());
+        packed.write_all(bytes).expect("it packs into memory");
+        packed.finish().expect("it packs into memory")
+    }
+
+    #[test]
+    fn only_the_first_part_of_a_packed_file_is_unpacked() {
+        let start = unpacked_start(&pack(&vec![b'a'; 1024 * 1024]));
+        assert_eq!(start, vec![b'a'; START_BYTES]);
+
+        // What comes after a lot of nothing is never reached...
+        let nothing = pack(b"").repeat(START_BYTES / 10);
+        assert!(unpacked_start(&[nothing, pack(b"oats")].concat()).is_empty());
+    }
 }

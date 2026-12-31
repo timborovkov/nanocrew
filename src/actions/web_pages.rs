@@ -10,6 +10,7 @@ use tokio::sync::Semaphore;
 use url::form_urlencoded;
 
 use crate::actions::approvals::Gate;
+use crate::actions::web_files::{self, Means};
 use crate::actions::web_search;
 use crate::services::page_text::{self, PageText};
 use crate::services::public_web::{self, Download, Failure, Wanted};
@@ -176,8 +177,8 @@ pub struct Passage {
 
 /// Read a page of the public internet as text, from this character on. If the site only lets browsers
 /// in, the search service may read it, when it's one that does that.
-pub async fn read(gate: &Gate, address: &str, from: usize) -> laravel::Result<Part> {
-    let (page, is_new) = open(gate, address, from > 0).await?;
+pub async fn read(gate: &Gate, means: Means, address: &str, from: usize) -> laravel::Result<Part> {
+    let (page, is_new) = open(gate, means, address, from > 0).await?;
     let mut part = part(&page, from).ok_or_else(|| laravel::abort_with(422, "The page ends before that."))?;
 
     if !is_new {
@@ -188,8 +189,8 @@ pub async fn read(gate: &Gate, address: &str, from: usize) -> laravel::Result<Pa
 }
 
 /// Look for words on a page, instead of reading all of it.
-pub async fn find(gate: &Gate, address: &str, words: &str) -> laravel::Result<Found> {
-    let (page, is_new) = open(gate, address, true).await?;
+pub async fn find(gate: &Gate, means: Means, address: &str, words: &str) -> laravel::Result<Found> {
+    let (page, is_new) = open(gate, means, address, true).await?;
     let mut passages = passages(&page.text, words);
 
     if passages.is_empty() {
@@ -219,7 +220,7 @@ pub async fn find(gate: &Gate, address: &str, words: &str) -> laravel::Result<Fo
 }
 
 /// A page, and whether it was only read now. Unless it's to read on, a page is always read again.
-async fn open(gate: &Gate, address: &str, reads_on: bool) -> laravel::Result<(Arc<ReadPage>, bool)> {
+async fn open(gate: &Gate, means: Means, address: &str, reads_on: bool) -> laravel::Result<(Arc<ReadPage>, bool)> {
     // What comes after the # is for whoever has the page, and some keep a key there...
     let address = with_encryption(address.trim().split('#').next().unwrap_or_default());
     let kept = gate
@@ -236,7 +237,7 @@ async fn open(gate: &Gate, address: &str, reads_on: bool) -> laravel::Result<(Ar
             None => page,
         },
         None => {
-            let page = Arc::new(fetch(gate, &address).await?);
+            let page = Arc::new(fetch(gate, means, &address).await?);
 
             if let Some(run_id) = gate.run_id() {
                 keep(run_id, &address, &page);
@@ -249,7 +250,7 @@ async fn open(gate: &Gate, address: &str, reads_on: bool) -> laravel::Result<(Ar
     Ok((page, is_new))
 }
 
-async fn fetch(gate: &Gate, address: &str) -> laravel::Result<ReadPage> {
+async fn fetch(gate: &Gate, means: Means, address: &str) -> laravel::Result<ReadPage> {
     let url = Url::parse(address).ok();
     // The address may be what lets someone in, so nothing else is tried with it...
     let is_open = !lets_someone_in(address);
@@ -263,7 +264,7 @@ async fn fetch(gate: &Gate, address: &str) -> laravel::Result<ReadPage> {
     let mut is_busy = false;
     let (reason, page) = match get(gate, address, ACCEPT, TIMEOUT).await {
         Ok(download) => {
-            let page = extract(download).await?;
+            let page = extract(download, means).await?;
 
             if is_check(&page) {
                 (
@@ -301,6 +302,9 @@ async fn fetch(gate: &Gate, address: &str) -> laravel::Result<ReadPage> {
             };
 
             return Err(laravel::abort_with(422, with_list(reason, list.as_ref())));
+        }
+        Err(Failure::TooLarge { reason, over, start }) => {
+            return Err(laravel::abort_with(422, too_large(reason, over, &start, means)));
         }
         Err(failure) => return Err(failure.into()),
     };
@@ -418,7 +422,7 @@ async fn in_markdown(gate: &Gate, page: &ReadPage) -> Option<ReadPage> {
 /// Read a page somewhere else, if it's really there.
 async fn other(gate: &Gate, address: &str) -> Option<ReadPage> {
     let download = get(gate, address, ACCEPT, TIMEOUT_ELSEWHERE).await.ok()?;
-    let page = extract(download).await.ok()?;
+    let page = extract(download, Means::default()).await.ok()?;
 
     (!page.text.is_empty() && !is_check(&page)).then_some(page)
 }
@@ -510,9 +514,20 @@ fn of_service(
     })
 }
 
-async fn extract(download: Download) -> laravel::Result<ReadPage> {
+/// What to say about something that's too large, going by its first bytes.
+fn too_large(reason: &str, over: usize, start: &Download, means: Means) -> String {
+    let is_text = || Kind::of(start.media_type.as_deref(), &decode(start)).is_some();
+
+    if pdf::is_one(&start.bytes) || is_text() {
+        web_files::too_large(reason, means)
+    } else {
+        web_files::not_text(start, Some(over), means)
+    }
+}
+
+async fn extract(download: Download, means: Means) -> laravel::Result<ReadPage> {
     if pdf::is_one(&download.bytes) {
-        return extract_pdf(download).await;
+        return extract_pdf(download, means).await;
     }
 
     let until = Instant::now() + EXTRACT_FOR;
@@ -525,7 +540,8 @@ async fn extract(download: Download) -> laravel::Result<ReadPage> {
         // it's really over...
         let _turn = turn;
         let text = decode(&download);
-        let kind = Kind::of(download.media_type.as_deref(), &text).ok_or(NOT_TEXT)?;
+        let kind = Kind::of(download.media_type.as_deref(), &text)
+            .ok_or_else(|| web_files::not_text(&download, None, means))?;
         let is_markdown = matches!(kind, Kind::Plain);
         let page = match (kind, Url::parse(&download.address)) {
             (Kind::Html, Ok(address)) => page_text::read(&text, &address, until).ok_or(TOO_LONG)?,
@@ -549,15 +565,15 @@ async fn extract(download: Download) -> laravel::Result<ReadPage> {
     })
     .await?;
 
-    page.map_err(|reason: &str| laravel::abort_with(422, reason))
+    page.map_err(|reason: String| laravel::abort_with(422, reason))
 }
 
-async fn extract_pdf(download: Download) -> laravel::Result<ReadPage> {
+async fn extract_pdf(download: Download, means: Means) -> laravel::Result<ReadPage> {
     let file = Arc::new(download.bytes);
     let pages = pdf::text(Arc::clone(&file)).await.unwrap_or_default();
 
     if pages.is_empty() {
-        return Err(laravel::abort_with(422, BROKEN_PDF));
+        return Err(laravel::abort_with(422, web_files::broken_pdf(means)));
     }
 
     let mut text = String::new();
@@ -615,9 +631,6 @@ impl Pdf {
     }
 }
 
-const BROKEN_PDF: &str = "That PDF can't be read here. It may be broken, need a password or be too much. If your \
-    computer has internet access, download it there.";
-
 /// How many NULs a page may have, whatever its size.
 const FEW_NULS: usize = 8;
 
@@ -662,9 +675,6 @@ impl Kind {
         }
     }
 }
-
-const NOT_TEXT: &str = "That's a file, such as a picture or a program, and not a page with text. If your computer has \
-    internet access, download it there.";
 
 /// Older pages aren't always in UTF-8. The mark that some start with says more than their site does.
 fn decode(download: &Download) -> String {

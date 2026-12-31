@@ -401,6 +401,12 @@ impl Gate {
             .unwrap_or(true)
     }
 
+    /// Whether a call isn't allowed, whoever says yes. Before anything is known, it isn't.
+    pub fn refuses(&self, tool: &str, arguments: &Value) -> bool {
+        self.read(|standing| matches!(standing.decide(tool, arguments), Verdict::Refuse(_)))
+            .unwrap_or(true)
+    }
+
     pub fn refuses_page(&self, address: &str) -> Option<String> {
         if let Some(reason) = self.read(|standing| standing.refuses_page(address)).flatten() {
             return Some(reason);
