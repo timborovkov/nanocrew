@@ -401,6 +401,43 @@ const FRAME: &str = r#"<!doctype html>
                     };
                 };
 
+                // A message to its nano. The page around this one shows it, and only someone who presses Send there
+                // sends it. The limit is the server's too, in http::handlers::artifact_messages...
+                const MOST_TEXT = 4000;
+                const UNSENT = {
+                    Invalid: 'A message is text of 1 to 4,000 characters.',
+                    ReadOnly: 'No message can be sent from here.',
+                    Waiting: 'Another message still waits for them to send or dismiss it.',
+                };
+                const unsent = (name) =>
+                    Object.assign(new Error(UNSENT[name] ?? name), { name });
+                const offered = new Map();
+                let lastOffer = 0;
+                let canSend = false;
+                const offer = (text) =>
+                    new Promise((resolve, reject) => {
+                        if (typeof text !== 'string' || !text.trim() || text.length > MOST_TEXT) {
+                            throw unsent('Invalid');
+                        }
+
+                        if (!canSend) {
+                            throw unsent('ReadOnly');
+                        }
+
+                        offered.set(++lastOffer, { resolve, reject });
+                        app.postMessage({ offer: { id: lastOffer, text } }, '*');
+                    });
+                const answer = ({ offered: id, outcome }) => {
+                    const waiting = offered.get(id);
+                    offered.delete(id);
+
+                    if (outcome === 'sent' || outcome === 'dismissed') {
+                        waiting?.resolve(outcome === 'sent');
+                    } else {
+                        waiting?.reject(unsent(outcome));
+                    }
+                };
+
                 const parts = { shared: remember('shared'), mine: remember('mine') };
 
                 // The real one would throw in here, so this one takes its place. It has only what's text...
@@ -493,6 +530,10 @@ const FRAME: &str = r#"<!doctype html>
                         get canSave() {
                             return canSave;
                         },
+                        send: offer,
+                        get canSend() {
+                            return canSend;
+                        },
                     }),
                 );
 
@@ -512,7 +553,12 @@ const FRAME: &str = r#"<!doctype html>
 
                     const { data, saved, refused, version, reason } = event.data ?? {};
                     canSave = event.data?.canSave ?? canSave;
+                    canSend = event.data?.canSend ?? canSend;
                     read(data);
+
+                    if (event.data?.offered !== undefined) {
+                        answer(event.data);
+                    }
 
                     const save = sent.get(saved ?? refused);
                     sent.delete(saved ?? refused);
@@ -627,6 +673,7 @@ const FRAME: &str = r#"<!doctype html>
                     }
 
                     canSave = event.data.canSave === true;
+                    canSend = event.data.canSend === true;
                     read(event.data.data);
 
                     // This takes away every listener, so the ones that stay come after it...

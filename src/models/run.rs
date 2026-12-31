@@ -103,6 +103,8 @@ pub struct Run {
     pub among_others: bool,
     /// What someone had written there that it answers. That's a stranger's words.
     pub quoted: Option<String>,
+    /// The artifact that wrote its message, until that's deleted. See `Trigger::Artifact`.
+    pub page_id: Option<u64>,
     pub attempts: u32,
     /// How many records it changed or deleted that were there already. See `Standing::changed`.
     #[default]
@@ -265,6 +267,8 @@ pub enum Trigger {
     Inbox,
     /// Someone's linked number sent a text message, or someone who made it look like that.
     Sms,
+    /// Someone sent what an HTML artifact had put together. They saw it and pressed Send, but the artifact wrote it.
+    Artifact,
     /// Another nano asked for something.
     Request,
     /// Another nano answered.
@@ -290,8 +294,8 @@ pub enum Trigger {
 }
 
 impl Trigger {
-    /// What someone wrote in a nano's own chat, from wherever that was.
-    pub const WRITTEN: [Self; 3] = [Self::Message, Self::Mail, Self::Sms];
+    /// What someone sent to a nano's own chat, from wherever that was.
+    pub const WRITTEN: [Self; 4] = [Self::Message, Self::Mail, Self::Sms, Self::Artifact];
 
     /// What others only get to know the end of. What was said there is just for the run's person, and so is
     /// the file it's in.
@@ -322,6 +326,7 @@ impl Trigger {
             | Self::Mail
             | Self::Inbox
             | Self::Sms
+            | Self::Artifact
             | Self::Mention
             | Self::Request
             | Self::Answer
@@ -341,7 +346,7 @@ impl Trigger {
     /// depends on who sent it, say so with `marks::give` instead.
     pub fn brings_outside(self) -> bool {
         match self {
-            Self::Mail | Self::Inbox | Self::Sms | Self::Meeting | Self::Call | Self::Command => true,
+            Self::Mail | Self::Inbox | Self::Sms | Self::Artifact | Self::Meeting | Self::Call | Self::Command => true,
             Self::Message
             | Self::Recovery
             | Self::Group

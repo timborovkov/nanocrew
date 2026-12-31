@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import AppNotice from '@/components/AppNotice';
+import Toasts from '@/components/Toasts';
 import { useAppScreen } from '@/lib/app-screen';
 import { useBadge } from '@/lib/badge';
 import { useNoStrayDrops } from '@/lib/drops';
@@ -28,6 +29,9 @@ export default function PageLayout({ children }: { children: ReactNode }) {
             <main className="app-body pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) print:block print:overflow-visible">
                 {children}
             </main>
+            <div className="print:hidden">
+                <Toasts />
+            </div>
         </div>
     );
 }

@@ -178,6 +178,7 @@ const ROUTES: &[(&str, Who)] = &[
     // What went wrong for them. Nobody can name another person there either...
     ("POST /pages/{page}/problems", Members),
     ("DELETE /pages/{page}/problems", Members),
+    ("POST /pages/{page}/messages", Members),
     ("DELETE /pages/{page}/data", MakerOrOwners),
     ("GET /lists/{list}", Members),
     ("DELETE /lists/{list}", MakerOrOwners),

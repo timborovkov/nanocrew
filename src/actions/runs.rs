@@ -38,7 +38,9 @@ use crate::ai::room::TooLong;
 use crate::ai::summary::Summarizer;
 use crate::ai::thinking::Thinking;
 use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure};
-use crate::models::{ChatId, Group, Nano, Pause, Person, Purpose, Reply, Reviewed, Run, RunStatus, Trigger, User};
+use crate::models::{
+    ChatId, Group, Nano, Page, Pause, Person, Purpose, Reply, Reviewed, Run, RunStatus, Trigger, User,
+};
 use crate::services::approvals::{Declared, Versions};
 use crate::services::feed::Feed;
 use crate::services::mcp::forms::Filled;
@@ -308,6 +310,23 @@ pub async fn enqueue_talked(
     queue(nano, &work, &[]).await
 }
 
+/// `enqueue`, for what an HTML artifact wrote and someone sent. Whatever the artifact has in it can be a
+/// stranger's, so none of it counts as that person's words.
+pub async fn enqueue_from_artifact(
+    nano: &Nano,
+    person: impl Into<Person>,
+    page: &Page,
+    prompt: &str,
+) -> laravel::Result<Run> {
+    let mut work = Work {
+        page_id: Some(page.id),
+        ..Work::new(person, Trigger::Artifact, prompt)
+    };
+    work.seen.outside = true;
+
+    queue(nano, &work, &[]).await
+}
+
 /// `enqueue_with_files`, for someone's message that answers earlier ones in the chat. If one of those
 /// may hold a stranger's words, so does the quote of it. With `keeps_at` the nano goes on until
 /// it's done.
@@ -350,6 +369,8 @@ pub struct Work<'a> {
     pub among_others: bool,
     /// What someone else had written there that it answers.
     pub quoted: Option<&'a str>,
+    /// The artifact that wrote it.
+    pub page_id: Option<u64>,
     /// When they wrote it, if it waited before it was sent.
     pub written_at: Option<Timestamp>,
 }
@@ -368,6 +389,7 @@ impl<'a> Work<'a> {
             talk: None,
             among_others: false,
             quoted: None,
+            page_id: None,
             written_at: None,
         }
     }
@@ -398,6 +420,7 @@ pub async fn save(nano: &Nano, work: &Work<'_>, kept: &[uploads::Kept]) -> larav
         talk: work.talk.map(ToOwned::to_owned),
         among_others: work.among_others,
         quoted: work.quoted.map(ToOwned::to_owned),
+        page_id: work.page_id,
         replies: work.replies.to_vec(),
     })
     .await?;

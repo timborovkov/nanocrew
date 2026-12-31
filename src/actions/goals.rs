@@ -165,6 +165,7 @@ fn is_theirs(run: &Run) -> bool {
                 | Trigger::Mail
                 | Trigger::Inbox
                 | Trigger::Sms
+                | Trigger::Artifact
                 | Trigger::Meeting
                 | Trigger::Call
                 | Trigger::Command

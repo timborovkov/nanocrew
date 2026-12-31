@@ -1301,6 +1301,7 @@ async fn origin(run: &Run) -> laravel::Result<Vec<Run>> {
             Trigger::Mail,
             Trigger::Inbox,
             Trigger::Sms,
+            Trigger::Artifact,
             Trigger::Group,
             Trigger::Routine,
         ]))

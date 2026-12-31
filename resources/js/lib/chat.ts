@@ -19,6 +19,13 @@ export function isByItself(trigger: Said['trigger']): boolean {
     return BY_ITSELF.has(trigger);
 }
 
+/** What a message says about how it got here, if nobody typed it here. */
+export const SOURCES: Partial<Record<Said['trigger'], string>> = {
+    mail: 'By email',
+    sms: 'By SMS',
+    artifact: 'From an artifact',
+};
+
 /** Everything to show in a chat: what's saved, then what the nano is writing right now. */
 export function currentEntries(
     chat: Pick<Chat, 'entries' | 'draft'>,

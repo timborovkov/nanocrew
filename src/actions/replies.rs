@@ -327,6 +327,10 @@ impl Original {
         self.run.as_ref().is_some_and(|run| run.forwarded)
     }
 
+    fn is_from_artifact(&self) -> bool {
+        self.run.as_ref().is_some_and(|run| run.trigger == Trigger::Artifact)
+    }
+
     fn is_of(&self, person: Person) -> bool {
         self.writer.as_ref().is_some_and(|(writer, _)| *writer == person.id())
     }
@@ -374,6 +378,7 @@ impl Original {
             _ if self.by == Role::Assistant => "you".to_owned(),
             _ if !is_theirs => "someone else who uses you".to_owned(),
             _ if self.is_forwarded() => "someone else, and your owner forwarded it".to_owned(),
+            _ if self.is_from_artifact() => "an artifact, and your owner sent it".to_owned(),
             _ if self.is_picked => "a nano, as an option that your owner clicked".to_owned(),
             _ => "your owner".to_owned(),
         }

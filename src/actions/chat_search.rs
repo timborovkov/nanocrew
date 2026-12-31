@@ -239,6 +239,9 @@ impl Row {
                 (true, true, _) => "you".to_owned(),
                 (true, false, _) => format!("you, when you worked for {name}"),
                 (false, true, false) if self.clicked => CLICKED.to_owned(),
+                (false, true, false) if self.trigger == Some(Trigger::Artifact) => {
+                    "an artifact, and your owner sent it".to_owned()
+                }
                 (false, true, false) => "your owner".to_owned(),
                 (false, true, true) => "someone else, and your owner forwarded it".to_owned(),
                 (false, false, _) => format!("{name}, who isn't your owner"),

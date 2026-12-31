@@ -255,9 +255,9 @@ impl Saved {
         self.skill_with(&self.said)
     }
 
-    /// A mail or a text message never picks one, whatever it looks like.
+    /// A mail, a text message or an artifact never picks one, whatever it looks like.
     fn skill_with(&self, said: &str) -> Option<String> {
-        if self.trigger.is_unproven() {
+        if self.trigger.is_unproven() || self.trigger == Trigger::Artifact {
             return None;
         }
 

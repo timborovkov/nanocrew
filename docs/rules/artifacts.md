@@ -3,9 +3,9 @@ paths:
     - 'src/actions/{artifact_data,artifact_problems,html_checks,pages,page_links,pictures,drawings,libraries,sources,opened_files}.rs'
     - 'src/models/{artifact_entry,artifact_problem,page,block,artifact_setting}.rs'
     - 'src/ai/tools/{artifact_data,artifacts,pages}.rs'
-    - 'src/http/handlers/{page*,artifact_data,artifact_problems,artifact_settings}.rs'
+    - 'src/http/handlers/{page*,artifact_data,artifact_messages,artifact_problems,artifact_settings}.rs'
     - 'resources/js/components/{artifacts,pages}/**'
-    - 'resources/js/lib/{artifact-data,artifact-problems,artifacts,pages,frames}.ts'
+    - 'resources/js/lib/{artifact-data,artifact-messages,artifact-problems,artifacts,pages,frames}.ts'
 ---
 
 # Artifacts
@@ -18,6 +18,8 @@ paths:
 - A change to the shared part names the version it goes by (`Change::seen`). Never save one without it. The data outlives versions, and an old version can't change it.
 - What's in the shared part counts as outside content for a nano, whoever wrote it. A nano only changes the data of its own artifacts.
 - What goes wrong in HTML is in `artifact_problems`, and only `actions::artifact_problems` reads or writes it. It's only for the person it happened to, and for the artifact's own nano in a run for them. `transcripts::keep_private` leaves it out for everyone else in the chat. It's a stranger's text, so a nano that gets it calls `Gate::saw_outside`, and it never goes into a message, an error or a log. **Ask to fix** only writes a message, without the title or the errors.
+- HTML can only offer a message to its nano (`nanocrew.send`). `OfferBar`, outside the frame, shows it, and only someone's press on Send there posts it. What `readOffer` returns is both what shows and what goes, so change the text nowhere else. One offer shows at a time and nothing replaces it, and Send does nothing for its first moment, or an artifact could swap the words or move the button under a finger.
+- What was sent is a run with `Trigger::Artifact`, made only by `runs::enqueue_from_artifact`. It's for whoever pressed Send, but the artifact wrote it. So it's outside content, picks no skill, is never the owner's words for the checking model, and approves nothing.
 - Nothing on a public page reports anything, and `/p` has no address for it.
 - `html_checks` only uses its own words and the names of known tags, never the source's, because a nano hears of these mistakes without `saw_outside`.
 - A picture in HTML comes from the nano's computer. `pages::draw_named` redraws it, and the source keeps its key. The browser gets it as `data:` (`pages::inlined`), all of one artifact within `MAX_SOURCE_PICTURES`.

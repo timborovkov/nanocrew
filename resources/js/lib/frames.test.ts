@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { fakeBrowser } from '@/lib/browser.fake';
 import type { ArtifactData, Save } from '@/lib/artifact-data';
+import type { Offer } from '@/lib/artifact-messages';
 import type * as frames from '@/lib/frames';
 import type { Problem } from '@/lib/artifact-problems';
 import { readFrame, SANDBOX } from '@/lib/frames';
@@ -83,6 +84,15 @@ describe('what a frame says', () => {
 
         expect(readFrame({ problem: 'all' }, here)).toBeUndefined();
     });
+
+    test('can be a message for someone to send, and nothing it says can send it', () => {
+        const offer = { id: 1, text: 'Plan my week' };
+        expect(readFrame({ offer: { ...offer, isSent: true, page: 7 } }, here)).toEqual({
+            kind: 'offer',
+            offer,
+        });
+        expect(readFrame({ offer: 'Plan my week' }, here)).toBeUndefined();
+    });
 });
 
 test('HTML that may have frozen the tab waits, and any other runs', async () => {
@@ -120,7 +130,7 @@ test('HTML that may have frozen the tab waits, and any other runs', async () => 
 async function openFrame(given: object = {}) {
     const file = new URL('../../../src/http/handlers/page_frames.rs', import.meta.url);
     const [, script = ''] = /<script>([^]*?)<\/script>/.exec(await Bun.file(file).text()) ?? [];
-    const said: { save?: Save; problem?: Problem }[] = [];
+    const said: { save?: Save; problem?: Problem; offer?: Offer }[] = [];
     const app = { postMessage: (message: (typeof said)[number]) => said.push(message) };
     const heard = new Map<string, ((event: object) => void)[]>();
     const hear = (type: string, run: (event: object) => void) =>
@@ -192,6 +202,8 @@ async function openFrame(given: object = {}) {
         console: page.console,
         /** What it said went wrong since the last time. */
         problems: () => said.splice(0).flatMap(({ problem }) => problem ?? []),
+        /** What it asked to have sent since the last time. */
+        offers: () => said.splice(0).flatMap(({ offer }) => offer ?? []),
         /** What it asked to be saved since the last time. */
         asked: () => said.splice(0).flatMap(({ save }) => save ?? []),
         type: () => tell({ typing: true }),
@@ -588,5 +600,57 @@ describe('what an artifact remembers', () => {
         expect(await refusal(shared.set('a', undefined))).toBe('TypeError');
         expect(asked()).toEqual([]);
         expect(shared.all()).toEqual({});
+    });
+});
+
+describe('a message an artifact puts together', () => {
+    const openOffers = async (canSend = true) => {
+        const frame = await openFrame({ canSend });
+        const { nanocrew } = frame.window as {
+            nanocrew: { send: (text: unknown) => Promise<boolean>; canSend: boolean };
+        };
+
+        return { ...frame, nanocrew };
+    };
+
+    test('only asks the page around it, and hears whether someone sent it', async () => {
+        const { nanocrew, offers, tell } = await openOffers();
+        expect(nanocrew.canSend).toBe(true);
+
+        const sent = nanocrew.send('Plan my week');
+        const dismissed = nanocrew.send('And the next');
+        expect(offers()).toEqual([
+            { id: 1, text: 'Plan my week' },
+            { id: 2, text: 'And the next' },
+        ]);
+
+        tell({ offered: 2, outcome: 'dismissed' });
+        tell({ offered: 1, outcome: 'sent' });
+        expect(await sent).toBe(true);
+        expect(await dismissed).toBe(false);
+    });
+
+    test('is refused by name', async () => {
+        const { nanocrew, offers, tell } = await openOffers();
+
+        for (const wrong of ['', '  \n', 'a'.repeat(4001), { text: 'a' }, undefined]) {
+            expect(await refusal(nanocrew.send(wrong))).toBe('Invalid');
+        }
+
+        expect(offers()).toEqual([]);
+
+        const second = refusal(nanocrew.send('Another'));
+        tell({ offered: 1, outcome: 'Waiting' });
+        expect(await second).toBe('Waiting');
+    });
+
+    test('never leaves a frame that cannot send, such as one from a public link', async () => {
+        const { nanocrew, offers, tell } = await openOffers(false);
+        expect(nanocrew.canSend).toBe(false);
+        expect(await refusal(nanocrew.send('Plan my week'))).toBe('ReadOnly');
+        expect(offers()).toEqual([]);
+
+        tell({ canSend: true });
+        expect(nanocrew.canSend).toBe(true);
     });
 });
