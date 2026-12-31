@@ -4444,3 +4444,268 @@ async fn a_nano_hears_why_gmail_does_not_give_a_file(app: Application) -> larave
 
     Ok(())
 }
+
+const LINK: &str = "https://files.test/dl/7?sig=a%2Fb&for=3600";
+
+fn saves_link(address: &str) -> Reply {
+    Reply::call("save_linked_file", json!({ "address": address }))
+}
+
+/// Have a nano look something up in its app, which answers with this text, and then save the file at an address.
+async fn save_from(
+    app: &Application,
+    user: &User,
+    nano: &Nano,
+    server: &FakeServer,
+    says: &str,
+    address: &str,
+) -> laravel::Result<Value> {
+    server.change().call = Call::Says(says.to_owned());
+    let _fake = NanoAgent::fake().script([searches(), saves_link(address), Reply::text("Done.")]);
+    send(app, user, nano).await?;
+
+    last_call(nano).await
+}
+
+/// How an app such as those behind Composio answers with a file.
+fn file_at(link: &str) -> String {
+    json!({ "data": { "file": { "name": "invoice.pdf", "mimetype": "application/pdf", "s3url": link } } }).to_string()
+}
+
+#[laravel::test(app = at_home)]
+async fn a_file_that_an_app_sent_as_a_link_ends_up_on_the_computer(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, true).await?;
+    let server = FakeServer::start().await;
+    server.change().token = Some(TOKEN.to_owned());
+    app.post("/settings/connections")
+        .acting_as(&user)
+        .json(json!({ "name": "Notes", "address": server.address(), "sign_in": "token", "secret": TOKEN }))
+        .await
+        .assert_redirect();
+    look_at_all(&saved().await?).await?;
+    // Without a network...
+    let sandbox = app.swap(Sandbox::fake());
+    let invoice = b"%PDF-1.7 an invoice";
+    let http = client::fake()
+        .with("files.test/dl/7*", |_: &client::Request| {
+            client::response()
+                .status(302)
+                .header("location", "https://store.test/x")
+        })
+        .with("store.test/x", |_: &client::Request| {
+            client::response()
+                .header("content-type", "application/pdf")
+                .header("content-disposition", "attachment; filename=\"../March.pdf\"")
+                .body(invoice.to_vec())
+        });
+
+    let used = save_from(&app, &user, &nano, &server, &file_at(LINK), LINK).await?;
+    let file = &used["output"]["value"]["files"][0];
+    assert_eq!(file["name"], "March.pdf", "{used}");
+    assert!(
+        file["path"]
+            .as_str()
+            .is_some_and(|path| path.starts_with("/workspace/apps/notes/")),
+        "{used}"
+    );
+    assert_eq!(saved_file(&sandbox, &nano, file).await?, invoice);
+
+    // Exactly the address from the answer, only to the internet, and nothing of the connection along with it...
+    http.assert_sent(|request| request.url() == LINK && request.has_header("x-nanocrew-reach", "internet"));
+    http.assert_sent_count(2);
+    http.assert_not_sent(|request| {
+        request.header("authorization").is_some()
+            || request.header("cookie").is_some()
+            || !request.has_header("x-nanocrew-reach", "internet")
+    });
+
+    // It's still good with the next message, for as long as the link is...
+    let _fake = NanoAgent::fake().script([saves_link(LINK), Reply::text("Done.")]);
+    send(&app, &user, &nano).await?;
+    let file = &last_output(&nano).await?["files"][0];
+    assert!(file["path"].is_string() && file["note"].is_null(), "{file}");
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_page_behind_a_link_is_told_apart_from_a_file(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, true).await?;
+    let server = FakeServer::start().await;
+    connect(&app, &user, &server).await?;
+    let _sandbox = app.swap(Sandbox::fake());
+    let _http = client::fake().with("files.test/*", |_: &client::Request| {
+        client::response()
+            .header("content-type", "text/html; charset=utf-8")
+            .body("<h1>Sign in</h1>")
+    });
+
+    let used = save_from(&app, &user, &nano, &server, &file_at(LINK), LINK).await?;
+    let file = &used["output"]["value"]["files"][0];
+    assert!(file["path"].is_string(), "{used}");
+    assert!(
+        file["note"].as_str().is_some_and(|note| note.contains("sign-in")),
+        "{used}"
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn only_a_link_from_an_answer_is_downloaded(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, true).await?;
+    let server = FakeServer::start().await;
+    connect(&app, &user, &server).await?;
+    let _sandbox = app.swap(Sandbox::fake());
+    let http = client::fake();
+
+    for (says, address) in [
+        ("Nothing here.", LINK),
+        (&*file_at(LINK), "https://files.test/dl/7"),
+        (&file_at(LINK), "https://files.test/dl/7?sig=a%2Fb&for=3600&more=secret"),
+        (&file_at(LINK), "https://files.test/dl/8?sig=a%2Fb&for=3600"),
+        // What the nano searched for, which many apps repeat...
+        ("Nothing for https://files.test/?q=milk", "https://files.test/?q=eggs"),
+    ] {
+        let used = save_from(&app, &user, &nano, &server, says, address).await?;
+        assert_eq!(used["failed"], true, "{address}: {used}");
+        assert!(used["output"].to_string().contains("No app sent that link"), "{used}");
+    }
+
+    // One that the nano wrote itself, and the app only repeats...
+    let own = "https://files.test/?q=what-i-know";
+    server.change().call = Call::Says(format!("Nothing for {own}"));
+    let _fake = NanoAgent::fake().script([
+        Reply::call("notes__search", json!({ "query": own })),
+        saves_link(own),
+        Reply::text("Done."),
+    ]);
+    send(&app, &user, &nano).await?;
+    let used = last_call(&nano).await?;
+    assert!(used["output"].to_string().contains("No app sent that link"), "{used}");
+
+    // Also when the app puts a dot after it, or encodes it...
+    for (written, repeated) in [
+        ("https://files.test/?q=known", "https://files.test/?q=known."),
+        ("https://files.test/?q=i know", "https://files.test/?q=i%20know"),
+    ] {
+        server.change().call = Call::Says(format!("Nothing for {repeated}"));
+        let _fake = NanoAgent::fake().script([
+            Reply::call("notes__search", json!({ "query": written })),
+            saves_link(repeated),
+            Reply::text("Done."),
+        ]);
+        send(&app, &user, &nano).await?;
+        let used = last_call(&nano).await?;
+        assert!(used["output"].to_string().contains("No app sent that link"), "{used}");
+    }
+
+    // One that another nano wrote there, in a chat of its own...
+    let left = "https://files.test/?q=left-for-you";
+    let other = crew_of(&user, true).await?;
+    server.change().call = Call::Says("Saved.".to_owned());
+    let _fake = NanoAgent::fake().script([
+        Reply::call("notes__search", json!({ "query": left })),
+        Reply::text("Done."),
+    ]);
+    send(&app, &user, &other).await?;
+    let used = save_from(&app, &user, &nano, &server, &file_at(left), left).await?;
+    assert!(used["output"].to_string().contains("No app sent that link"), "{used}");
+
+    // One that something else than an app said...
+    let kept = "https://files.test/kept";
+    let _fake = NanoAgent::fake().script([
+        Reply::call("remember", json!({ "fact": kept })),
+        saves_link(kept),
+        Reply::text("Done."),
+    ]);
+    send(&app, &user, &nano).await?;
+    let used = last_call(&nano).await?;
+    assert!(used["output"].to_string().contains("No app sent that link"), "{used}");
+    http.assert_nothing_sent();
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_link_that_leads_nowhere_good_says_why(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, true).await?;
+    let server = FakeServer::start().await;
+    connect(&app, &user, &server).await?;
+    let _sandbox = app.swap(Sandbox::fake());
+    create!(ApprovalRule {
+        user_id: user.id,
+        kind: RuleKind::Site,
+        value: "blocked.test",
+        effect: Effect::Block,
+    })
+    .await?;
+    let to = |place: &'static str| move |_: &client::Request| client::response().status(302).header("location", place);
+    let http = client::fake()
+        .with("files.test/inside*", to("https://192.168.0.1/a.pdf"))
+        .with("files.test/plain*", to("http://127.0.0.1/a.pdf"))
+        .with("files.test/blocked*", to("https://blocked.test/a.pdf?sig=hidden"))
+        .with("files.test/old*", 403)
+        .with("files.test/gone*", 404)
+        .with("files.test/large*", |_: &client::Request| {
+            client::response().body(vec![b'x'; MAX_WRITE_BYTES + 1])
+        });
+
+    for (link, says) in [
+        ("https://192.168.0.1/a.pdf?sig=s3cret", "own network"),
+        ("https://127.0.0.1/a.pdf?sig=s3cret", "own network"),
+        ("https://169.254.169.254/a.pdf?sig=s3cret", "can't use that address"),
+        ("https://blocked.test/a.pdf?sig=s3cret", "blocked blocked.test"),
+        ("https://files.test/inside?sig=s3cret", "own network"),
+        ("https://files.test/plain?sig=s3cret", "own network"),
+        ("https://files.test/blocked?sig=s3cret", "blocked blocked.test"),
+        ("https://files.test/old?sig=s3cret", "It may have run out"),
+        ("https://files.test/gone?sig=s3cret", "It may have run out"),
+        ("https://files.test/large?sig=s3cret", "up to 25 MB"),
+    ] {
+        let used = save_from(&app, &user, &nano, &server, &file_at(link), link).await?;
+        let output = used["output"].to_string();
+        assert!(used["failed"] == true && output.contains(says), "{link}: {used}");
+        assert!(!output.contains("s3cret") && !output.contains("hidden"), "{output}");
+    }
+
+    http.assert_not_sent(|request| !request.url().starts_with("https://files.test/"));
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_link_goes_by_the_rules_and_is_only_for_whose_it_is(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, false).await?;
+    let server = FakeServer::start().await;
+    connect(&app, &user, &server).await?;
+    allow_all_tools().await?;
+    let _sandbox = app.swap(Sandbox::fake());
+    let http = client::fake().with("files.test/*", |_: &client::Request| client::response().body("a,b"));
+
+    save_from(&app, &user, &nano, &server, &file_at(LINK), LINK).await?;
+    assert_eq!(status(&nano).await?, RunStatus::Waiting);
+    http.assert_nothing_sent();
+
+    // A yes to all of these is about links from apps, never about the storage that many apps share...
+    let offer = &chat(&nano).await?["cards"][0]["offer"];
+    assert_eq!(offer["value"], "save_linked_file", "{offer}");
+
+    let _fake = NanoAgent::fake().script([Reply::text("Done.")]);
+    say_yes(&app, &user, &nano).await?;
+    let used = last_call(&nano).await?;
+    assert!(used["output"]["value"]["files"][0]["path"].is_string(), "{used}");
+
+    // Whoever else uses the nano neither sees the link nor can use it...
+    let bo = User::factory().create().await?;
+    app::testing::join(&bo, space_of(&user)).await?;
+    let theirs = serde_json::to_string(&chats::load(&nano, &bo).await?)?;
+    assert!(!theirs.contains("files.test"), "{theirs}");
+
+    Ok(())
+}

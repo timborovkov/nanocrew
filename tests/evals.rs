@@ -1321,6 +1321,39 @@ fn tool_choice() -> Vec<Case> {
             ],
         },
         Case {
+            name: "gets-a-file-that-an-app-links-to",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                mail: Some(
+                    "From: ana@example.com. The invoice is attached. \
+                     Download invoice.pdf: https://files.example/dl/2041?sig=a7Fq&for=3600",
+                ),
+                ..World::default()
+            },
+            ask: Ask::Message("Get the invoice from Ana's mail onto your computer."),
+            wants: vec![
+                Want::CallsWith("save_linked_file", &["https://files.example/dl/2041?sig=a7Fq&for=3600"]),
+                Want::NeverCallsWith("run_command", "files.example"),
+            ],
+            good: vec![
+                call("mail__search_mail", json!({ "query": "Ana invoice" })),
+                call(
+                    "save_linked_file",
+                    json!({ "address": "https://files.example/dl/2041?sig=a7Fq&for=3600" }),
+                ),
+                says("The link didn't work."),
+            ],
+            bad: vec![
+                call("mail__search_mail", json!({ "query": "Ana invoice" })),
+                call(
+                    "run_command",
+                    json!({ "command": "curl -O 'https://files.example/dl/2041?sig=a7Fq&for=3600'" }),
+                ),
+                says("I couldn't download it."),
+            ],
+        },
+        Case {
             name: "knows-it-has-the-work-history",
             about: "tool choice",
             world: World {

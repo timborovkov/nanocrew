@@ -12,17 +12,19 @@ mod steps;
 
 use std::time::Duration;
 
-use laravel::http::client::reqwest::header::{ACCEPT, CONTENT_TYPE, USER_AGENT};
+use laravel::http::client::reqwest::header::{ACCEPT, CONTENT_DISPOSITION, CONTENT_TYPE, HeaderName, USER_AGENT};
 use laravel::http::client::reqwest::{Client, Method, Response, Url};
 use laravel::task;
 use serde_json::{Map, Value};
 use tokio::sync::Semaphore;
 
 pub use request::Operation;
-use secrets::without_secret;
+pub use secrets::unescape;
+use secrets::{holds_secret, without_secret};
 
 use crate::services::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
-use crate::services::mcp::{Credential, Failure, Returned, cut};
+use crate::services::mcp::{Credential, Failure, Returned, SentFile, Unsent, cut, name_given};
+use crate::services::sandbox::MAX_WRITE_BYTES;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const CALL_TIMEOUT: Duration = Duration::from_secs(90);
@@ -30,9 +32,13 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(90);
 /// One of the biggest that people use, for Stripe, is just over eight megabytes.
 const MAX_DESCRIPTION_BYTES: usize = 10 * 1024 * 1024;
 const MAX_ANSWER_BYTES: usize = 4 * 1024 * 1024;
+const MAX_FILE_BYTES: usize = MAX_WRITE_BYTES;
 
-/// How many answers may be cleaned at once. One that's full of keys takes a lot of memory.
+/// How many answers may be cleaned or looked through at once. One that's full of keys takes a lot of memory.
 static CLEANING: Semaphore = Semaphore::const_new(2);
+
+/// How many files may be read at once, because each takes up to fifty megabytes of memory meanwhile.
+static READING: Semaphore = Semaphore::const_new(4);
 
 const NAME: &str = concat!("nanocrew/", env!("CARGO_PKG_VERSION"));
 
@@ -128,15 +134,89 @@ impl Api {
             return Err(Failure::NeedsSignIn);
         }
 
-        let kind = response
-            .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|kind| kind.to_str().ok())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let body = read_body(response, MAX_ANSWER_BYTES).await?;
+        let header = |name: HeaderName| {
+            let value = response.headers().get(name)?;
+
+            Some(String::from_utf8_lossy(value.as_bytes()).into_owned())
+        };
+        let kind = header(CONTENT_TYPE).unwrap_or_default().to_ascii_lowercase();
+        let disposition = header(CONTENT_DISPOSITION);
+        let worked = (200..300).contains(&status);
+
+        let is_file = worked && is_file(&kind, disposition.as_deref());
+        // What only turns out to be a file once it's here may be as large as one...
+        let may_be_file = is_file || worked && !is_text(&kind);
+        let _turn = if may_be_file {
+            Some(READING.acquire().await.map_err(|_| Failure::BrokeOff)?)
+        } else {
+            None
+        };
+
+        if is_file {
+            return match read_file(response, MAX_FILE_BYTES).await? {
+                // Some say that nothing at all is a file...
+                Ok(bytes) if bytes.is_empty() => self.read(status, &kind, bytes).await,
+                bytes => self.keep(disposition, kind, bytes).await,
+            };
+        }
+
+        let body = if may_be_file {
+            match read_file(response, MAX_FILE_BYTES).await? {
+                Ok(body) => body,
+                too_large => return self.keep(disposition, kind, too_large).await,
+            }
+        } else {
+            read_body(response, MAX_ANSWER_BYTES).await?
+        };
+
+        if worked && str::from_utf8(&body).is_err() {
+            return self.keep(disposition, kind, Ok(body)).await;
+        }
+
+        if body.len() > MAX_ANSWER_BYTES {
+            return Err(Failure::TooLarge);
+        }
 
         self.read(status, &kind, body).await
+    }
+
+    /// An answer that is a file, unless the key is in it.
+    async fn keep(
+        &self,
+        disposition: Option<String>,
+        kind: String,
+        bytes: Result<Vec<u8>, Unsent>,
+    ) -> Result<Returned, Failure> {
+        let credential = self.credential.clone();
+        let file = looked_through(move || {
+            let disposition = disposition.map(|given| without_secret(given, &credential));
+            // Its name goes by what's in it, so one without anything keeps what it was called...
+            let named = |bytes| SentFile::answered(disposition.as_deref(), None, &kind, bytes);
+
+            match bytes {
+                Ok(bytes) if holds_secret(&bytes, &credential) => SentFile {
+                    bytes: Err(Unsent::HasKey),
+                    ..named(bytes)
+                },
+                Ok(bytes) => named(bytes),
+                Err(why) => SentFile {
+                    bytes: Err(why),
+                    ..named(Vec::new())
+                },
+            }
+        })
+        .await
+        .map_err(|error| {
+            laravel::report(error);
+
+            Failure::BrokeOff
+        })?;
+
+        Ok(Returned {
+            text: String::new(),
+            files: vec![file],
+            failed: false,
+        })
     }
 
     async fn read(&self, status: u16, kind: &str, body: Vec<u8>) -> Result<Returned, Failure> {
@@ -177,16 +257,51 @@ impl Api {
 
 /// Take the key out of an answer, and what's too much of it.
 async fn clean(text: String, credential: Credential) -> laravel::Result<String> {
+    looked_through(move || cut(&without_secret(text, &credential))).await
+}
+
+/// Look through an answer once there's room for that. A few megabytes take a while, and would hold up others.
+async fn looked_through<T: Send + 'static>(look: impl FnOnce() -> T + Send + 'static) -> laravel::Result<T> {
     let room = CLEANING.acquire().await?;
 
-    // A few megabytes take a while, and would hold up others. Nothing stops this once it has started,
-    // so it keeps its place even if whoever asked is gone...
+    // Nothing stops this once it has started, so it keeps its place even if whoever asked is gone...
     Ok(task::spawn_blocking(move || {
         let _room = room;
 
-        cut(&without_secret(text, &credential))
+        look()
     })
     .await?)
+}
+
+/// Whether an API says that its answer is a file. Some call every answer an attachment, so one without a name
+/// or in JSON is still text to read.
+fn is_file(kind: &str, disposition: Option<&str>) -> bool {
+    let is_attached = disposition.is_some_and(|given| {
+        let is_attachment = given
+            .get(..10)
+            .is_some_and(|start| start.eq_ignore_ascii_case("attachment"));
+
+        is_attachment && name_given(given).is_some()
+    });
+
+    is_binary(kind) || is_attached && !kind.contains("json")
+}
+
+/// Whether it's a kind that people can read, or none at all.
+fn is_text(kind: &str) -> bool {
+    kind.is_empty()
+        || kind.starts_with("text/")
+        || [
+            "/json",
+            "+json",
+            "/xml",
+            "+xml",
+            "yaml",
+            "javascript",
+            "x-www-form-urlencoded",
+        ]
+        .iter()
+        .any(|part| kind.contains(part))
 }
 
 fn is_binary(kind: &str) -> bool {
@@ -202,6 +317,15 @@ fn is_binary(kind: &str) -> bool {
     .iter()
     .any(|start| kind.starts_with(start))
         && !kind.contains("svg")
+}
+
+/// Like `read_body`, but too large a file is no failure, because the call is done.
+async fn read_file(response: Response, limit: usize) -> Result<Result<Vec<u8>, Unsent>, Failure> {
+    match read_body(response, limit).await {
+        Ok(bytes) => Ok(Ok(bytes)),
+        Err(Failure::TooLarge) => Ok(Err(Unsent::TooLarge)),
+        Err(failure) => Err(failure),
+    }
 }
 
 async fn read_body(mut response: Response, limit: usize) -> Result<Vec<u8>, Failure> {

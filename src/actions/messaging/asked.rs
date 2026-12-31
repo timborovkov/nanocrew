@@ -311,6 +311,7 @@ pub fn name(question: &Question) -> String {
         "make_picture" => "Make a picture, which can cost money",
         "open_page" => "Open a web page",
         "fetch_page" => "Read a web page",
+        "save_linked_file" => "Save a file that an app sent as a link",
         "click" => "Click on a web page",
         "type_text" => "Type on a web page",
         "click_at" => "Click at a point on a web page",
