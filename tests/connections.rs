@@ -4150,6 +4150,7 @@ async fn an_answer_outlives_a_file_that_cannot_be_saved(app: Application) -> lar
     Ok(())
 }
 
+const MAIL: &str = "/gmail/v1/users/me/messages/m1";
 const ATTACHMENT: &str = "/gmail/v1/users/me/messages/m1/attachments/a_1";
 
 /// A Gmail account that someone signed in to. Its server and Google's API are the same fake one.
@@ -4162,20 +4163,32 @@ async fn gmail_of(app: &Application, user: &User, server: &FakeServer) -> larave
     signed_in(app, user, server, 3600).await
 }
 
+/// A mail with a text, a logo and an invoice, which is what's in these bytes.
 fn holds(server: &FakeServer, bytes: &[u8]) {
+    let mail = json!({ "id": "m1", "payload": { "partId": "", "filename": "", "body": { "size": 0 }, "parts": [
+        { "partId": "0", "filename": "", "body": { "size": 2, "data": BASE64_URL_SAFE.encode("Hi") } },
+        { "partId": "1", "filename": "", "body": { "size": 0 }, "parts": [
+            { "partId": "1.1", "filename": "logo.png", "body": { "size": 4, "data": BASE64_URL_SAFE.encode("logo") } },
+            { "partId": "1.2", "filename": "logo.png", "body": { "size": 5, "data": BASE64_URL_SAFE.encode("other") } },
+        ] },
+        { "partId": "2", "filename": "../../invoice.pdf", "body": { "size": bytes.len(), "attachmentId": "a_1" } },
+    ] } });
     let answer = json!({ "size": bytes.len(), "data": BASE64_URL_SAFE.encode(bytes) });
-    server.change().instead = vec![(ATTACHMENT.to_owned(), json_answer(&answer))];
+    server.change().instead = vec![
+        (MAIL.to_owned(), json_answer(&mail)),
+        (ATTACHMENT.to_owned(), json_answer(&answer)),
+    ];
 }
 
 fn turns_down(server: &FakeServer, status: u16, body: &Value) {
     let answer = json_answer(body).replace("200 OK", &format!("{status} No"));
-    server.change().instead = vec![(ATTACHMENT.to_owned(), answer)];
+    server.change().instead = vec![(MAIL.to_owned(), answer)];
 }
 
 fn saves_attachment(filename: &str) -> Reply {
     Reply::call(
         format!("notes__{}", gmail::TOOL),
-        json!({ "messageId": "m1", "attachmentId": "a_1", "filename": filename }),
+        json!({ "messageId": "m1", "filename": filename }),
     )
 }
 
@@ -4207,6 +4220,43 @@ async fn a_nano_gets_a_file_from_a_mail_in_gmail(app: Application) -> laravel::R
 }
 
 #[laravel::test(app = at_home)]
+async fn a_nano_hears_which_attachments_there_are(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, true).await?;
+    let server = FakeServer::start().await;
+    gmail_of(&app, &user, &server).await?;
+    let sandbox = app.swap(Sandbox::fake());
+    holds(&server, b"%PDF-1.7");
+
+    // Two have the same name, and none has the other...
+    for name in ["logo.png", "gone.pdf"] {
+        let fake = NanoAgent::fake().script([saves_attachment(name), Reply::text("Done.")]);
+        send(&app, &user, &nano).await?;
+        drop(fake);
+
+        let call = last_call(&nano).await?;
+        let told = call["output"]["value"].as_str().unwrap_or_default();
+        assert_eq!(call["failed"], true);
+        assert!(
+            told.contains("partId 1.2: logo.png") && told.contains("partId 2: "),
+            "{call}"
+        );
+    }
+
+    let chosen = json!({ "messageId": "m1", "filename": "logo.png", "partId": "1.2" });
+    let _fake = NanoAgent::fake().script([
+        Reply::call(format!("notes__{}", gmail::TOOL), chosen),
+        Reply::text("Done."),
+    ]);
+    send(&app, &user, &nano).await?;
+    let file = last_output(&nano).await?["files"][0].clone();
+    assert_eq!(saved_file(&sandbox, &nano, &file).await?, b"other");
+    assert!(server.requests(ATTACHMENT).is_empty());
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
 async fn an_attachment_that_is_too_large_is_not_saved(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let nano = crew_of(&user, true).await?;
@@ -4215,7 +4265,7 @@ async fn an_attachment_that_is_too_large_is_not_saved(app: Application) -> larav
     app.swap(Sandbox::fake());
     holds(&server, &vec![0; MAX_WRITE_BYTES + 1]);
 
-    let _fake = NanoAgent::fake().script([saves_attachment("scan.pdf"), Reply::text("Done.")]);
+    let _fake = NanoAgent::fake().script([saves_attachment("../../invoice.pdf"), Reply::text("Done.")]);
     send(&app, &user, &nano).await?;
 
     let file = last_output(&nano).await?["files"][0].clone();
@@ -4239,10 +4289,10 @@ async fn attachments_go_by_the_rules_of_the_connection(app: Application) -> lara
     connected.nanos().sync(&[allowed.id]).await?;
 
     // Not for a nano that may not use the connection...
-    let fake = NanoAgent::fake().script([saves_attachment("a.pdf"), Reply::text("Done.")]);
+    let fake = NanoAgent::fake().script([saves_attachment("../../invoice.pdf"), Reply::text("Done.")]);
     send(&app, &user, &other).await?;
     drop(fake);
-    assert!(server.requests(ATTACHMENT).is_empty());
+    assert!(server.requests(MAIL).is_empty());
 
     // Its owner chose to be asked, and then blocked it...
     for (rule, ended) in [
@@ -4254,11 +4304,11 @@ async fn attachments_go_by_the_rules_of_the_connection(app: Application) -> lara
             .update()
             .rule(rule)
             .await?;
-        let fake = NanoAgent::fake().script([saves_attachment("a.pdf"), Reply::text("Done.")]);
+        let fake = NanoAgent::fake().script([saves_attachment("../../invoice.pdf"), Reply::text("Done.")]);
         send(&app, &user, &allowed).await?;
         drop(fake);
         assert_eq!(status(&allowed).await?, ended);
-        assert!(server.requests(ATTACHMENT).is_empty());
+        assert!(server.requests(MAIL).is_empty());
     }
 
     Ok(())
@@ -4304,7 +4354,7 @@ async fn a_nano_hears_why_gmail_does_not_give_a_file(app: Application) -> larave
         (503, json!({}), "isn't working properly"),
     ] {
         turns_down(&server, status, &body);
-        let fake = NanoAgent::fake().script([saves_attachment("a.pdf"), Reply::text("Done.")]);
+        let fake = NanoAgent::fake().script([saves_attachment("../../invoice.pdf"), Reply::text("Done.")]);
         send(&app, &user, &nano).await?;
         drop(fake);
 
@@ -4322,10 +4372,10 @@ async fn a_nano_hears_why_gmail_does_not_give_a_file(app: Application) -> larave
     turns_down(&server, 401, &json!({}));
     server.change().token = None;
     server.change().grants.push_back(grant("second", 3600));
-    let _fake = NanoAgent::fake().script([saves_attachment("a.pdf"), Reply::text("Done.")]);
-    let before = server.requests(ATTACHMENT).len();
+    let _fake = NanoAgent::fake().script([saves_attachment("../../invoice.pdf"), Reply::text("Done.")]);
+    let before = server.requests(MAIL).len();
     send(&app, &user, &nano).await?;
-    let asked = server.requests(ATTACHMENT).split_off(before);
+    let asked = server.requests(MAIL).split_off(before);
     assert_eq!(asked.len(), 2);
     assert!(
         asked[1]
