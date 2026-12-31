@@ -30,54 +30,69 @@ interface Props {
 export default function ArchivedNanos({ open, onOpenChange }: Props) {
     const popup = useRef<HTMLDivElement>(null);
     const isTouch = useTouch();
+    const [problem, setProblem] = useState<string>();
+    const isOpen = useRef(false);
+
+    useEffect(() => {
+        isOpen.current = open;
+
+        return () => {
+            isOpen.current = false;
+        };
+    }, [open]);
+
+    function change(opens: boolean) {
+        setProblem(undefined);
+        onOpenChange(opens);
+    }
+
+    /** The dialog would cover the line at the bottom, and they may have closed it, or opened it again. */
+    function tell(reason?: string) {
+        if (reason && !isOpen.current) {
+            say({ text: reason, isProblem: true });
+        } else {
+            setProblem(reason);
+        }
+    }
 
     return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
+        <Dialog open={open} onOpenChange={change}>
             <DialogContent
                 ref={popup}
                 // In the search, a phone's keyboard would cover the list at once...
                 initialFocus={isTouch ? popup : undefined}
                 className="flex flex-col"
             >
-                <Shelf onLeave={() => onOpenChange(false)} />
+                <Shelf problem={problem} onProblem={tell} onLeave={() => change(false)} />
             </DialogContent>
         </Dialog>
     );
 }
 
 /** What's in the dialog. All it remembers is gone once that closes. */
-function Shelf({ onLeave }: { onLeave: () => void }) {
+function Shelf({
+    problem,
+    onProblem,
+    onLeave,
+}: {
+    problem?: string;
+    onProblem: (reason?: string) => void;
+    onLeave: () => void;
+}) {
     const { archived } = usePage<SharedProps>().props;
     // It stays as it opened, or the search would go away while someone restores what it found...
     const [isLong] = useState(() => hasMany({ crew: [], groups: [], archived }));
     const [query, setQuery] = useState('');
-    const [problem, setProblem] = useState<string>();
     /** The ones on their way back, before the server says so. */
     const [leaving, setLeaving] = useState<ReadonlySet<number>>(new Set());
-    const isThere = useRef(false);
     const left = archived.filter(({ id }) => !leaving.has(id));
     const found = listCrew({ crew: [], groups: [], archived: left }, query).archived;
 
-    useEffect(() => {
-        isThere.current = true;
-
-        return () => {
-            isThere.current = false;
-        };
-    }, []);
-
     function bringBack({ id }: Archived) {
-        setProblem(undefined);
+        onProblem(undefined);
         setLeaving((all) => new Set([...all, id]));
         restore({ id }, (reason) => {
-            // They may have closed it meanwhile...
-            if (!isThere.current) {
-                say({ text: reason, isProblem: true });
-
-                return;
-            }
-
-            setProblem(reason);
+            onProblem(reason);
             setLeaving((all) => new Set([...all].filter((other) => other !== id)));
         });
     }
