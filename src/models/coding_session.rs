@@ -86,8 +86,8 @@ pub struct CodingSession {
     pub failed_head: Option<String>,
     /// The same for conflicts.
     pub conflict_head: Option<String>,
-    /// The latest review on GitHub it heard of. Later ones have higher IDs.
-    pub heard_review: Option<u64>,
+    /// The reviews on GitHub it heard of. Their IDs say when someone began to write one, not when others could read it.
+    pub heard_reviews: Option<Json<Vec<u64>>>,
     /// Whether it heard that it's ready to merge, since the agent last worked on it.
     #[default]
     pub told_ready: bool,

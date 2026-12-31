@@ -35,6 +35,8 @@ const WHILE_CLOSED: SignedDuration = SignedDuration::from_mins(15);
 /// Something that names more than this only lists them.
 const MOST_AT_ONCE: usize = 2;
 const MAX_TITLE: usize = 300;
+/// GitHub only works out whether there are conflicts once someone asks, and knows it soon after.
+const WHILE_UNSURE: SignedDuration = SignedDuration::from_mins(2);
 /// How many who ask for changes are looked up at GitHub. With more than that, nobody says that one is ready.
 const MAX_ASKING: usize = 10;
 /// GitHub Actions takes a moment to begin. After this long without any, there are none for this commit.
@@ -472,6 +474,8 @@ async fn look_with(pull: &mut PullRequest, spent: &mut Spent) -> laravel::Result
         && asking.is_empty()
         && nobody_else_asks;
     let next = next_look(seen.state, checks, now.duration_since(changed_at), token.is_some());
+    let is_unsure = is_followed && !seen.state.is_over() && seen.conflicts.is_none() && token.is_some();
+    let next = next.map(|wait| if is_unsure { wait.min(WHILE_UNSURE) } else { wait });
 
     update!(pull {
         title: seen.title,
@@ -517,32 +521,31 @@ struct More {
 async fn more(token: Option<&str>, pull: &PullRequest, seen: &Seen, is_followed: bool) -> More {
     // Those of an older commit say nothing about this one...
     let known = pull.checks.filter(|_| pull.head.as_ref() == Some(&seen.head));
+    // Whoever counted does until GitHub says otherwise, or it would seem that nobody asks for anything any more...
+    let before = match &pull.asking_reviews {
+        Some(ids) if is_followed && !seen.state.is_over() => ids.0.clone(),
+        _ => Vec::new(),
+    };
 
     if token.is_none() || seen.state.is_over() {
         return More {
             review: pull.review,
             checks: known.filter(|_| !seen.state.is_over()),
             checks_are_known: false,
-            asking: Vec::new(),
+            asking: before,
             nobody_else_asks: false,
         };
     }
 
-    let before = || {
-        pull.asking_reviews
-            .as_ref()
-            .map(|ids| ids.0.clone())
-            .unwrap_or_default()
-    };
     let (review, asking, nobody_else_asks) = match pull_requests::reviews(token, &pull.repository, pull.number).await {
         Ok(Reviewed { review, asking }) if is_followed => {
-            let (asking, are_all) = who_count(token, pull, &asking).await;
+            let (asking, are_all) = who_count(token, pull, &asking, &before).await;
 
             (review, asking, are_all)
         }
         Ok(Reviewed { review, .. }) => (review, Vec::new(), false),
-        Err(Trouble::NotAllowed | Trouble::NotFound) => (None, Vec::new(), false),
-        Err(_) => (pull.review, before(), false),
+        Err(Trouble::NotAllowed | Trouble::NotFound) => (None, before, false),
+        Err(_) => (pull.review, before, false),
     };
     let checked = pull_requests::checks(token, &pull.repository, &seen.head).await;
     let checks_are_known = checked.is_ok();
@@ -562,19 +565,24 @@ async fn more(token: Option<&str>, pull: &PullRequest, seen: &Seen, is_followed:
 }
 
 /// The reviews by people who may write to the repository, and whether GitHub said that about everyone. Anyone can ask
-/// for changes in public, so whoever it says nothing about doesn't count.
-async fn who_count(token: Option<&str>, pull: &PullRequest, asking: &[Asking]) -> (Vec<u64>, bool) {
+/// for changes in public, so whoever it says nothing about only counts if they did `before`.
+async fn who_count(token: Option<&str>, pull: &PullRequest, asking: &[Asking], before: &[u64]) -> (Vec<u64>, bool) {
     let mut count = Vec::new();
-    let mut are_all = asking.len() <= MAX_ASKING;
+    let mut are_all = true;
 
     // The latest matter most...
-    for Asking { id, login } in asking.iter().rev().take(MAX_ASKING) {
+    for (place, Asking { id, login }) in asking.iter().rev().enumerate() {
         let Some(login) = login else { continue };
+        let may_write = if place < MAX_ASKING {
+            pull_requests::can_write(token, &pull.repository, login).await.ok()
+        } else {
+            None
+        };
 
-        match pull_requests::can_write(token, &pull.repository, login).await {
-            Ok(true) => count.push(*id),
-            Ok(false) => {}
-            Err(_) => are_all = false,
+        are_all &= may_write.is_some();
+
+        if may_write.unwrap_or_else(|| before.contains(id)) {
+            count.push(*id);
         }
     }
 

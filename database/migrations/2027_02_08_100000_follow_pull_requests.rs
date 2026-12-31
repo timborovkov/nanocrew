@@ -23,7 +23,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         .alter("coding_sessions", |table| {
             // What its nano heard of last...
             table.string("conflict_head").nullable();
-            table.big_integer("heard_review").nullable();
+            table.json("heard_reviews").nullable();
             table.boolean("told_ready").default(false);
         })
         .await
