@@ -263,15 +263,20 @@ fn linked(line: &str) -> String {
 }
 
 /// Pictures as links. Whoever has a picture learns that it was looked at, and what else its address says, so nothing
-/// may load before someone opens it.
+/// may load before someone opens it. Teams may take something for a picture that we don't, so any other `![` outside
+/// code gets a backslash. It reads the same, and can't start one.
 fn without_pictures(markdown: &str) -> String {
     let mut pictures = BTreeSet::new();
     let mut tags = BTreeSet::new();
+    let mut code = Vec::new();
 
     // A table cuts code in two at a `|`, and what was code can be a picture then. So neither way of reading is enough...
     for options in [Options::empty(), Options::ENABLE_TABLES] {
+        let mut its_code = Vec::new();
+
         for (event, range) in Parser::new_ext(markdown, options).into_offset_iter() {
             match event {
+                Event::Code(_) | Event::Start(Tag::CodeBlock(_)) => its_code.push(range),
                 Event::Start(Tag::Image { .. }) => {
                     pictures.insert(range.start);
                 }
@@ -283,8 +288,11 @@ fn without_pictures(markdown: &str) -> String {
                 _ => {}
             }
         }
+
+        code.push(its_code);
     }
 
+    let is_code = |at: usize| code.iter().all(|ranges| ranges.iter().any(|range| range.contains(&at)));
     let mut done = String::with_capacity(markdown.len());
 
     for (at, char) in markdown.char_indices() {
@@ -293,6 +301,9 @@ fn without_pictures(markdown: &str) -> String {
         } else if pictures.contains(&at) {
             // Another one right before it would make it a picture again...
             done.truncate(done.trim_end_matches('!').len());
+        } else if markdown[at..].starts_with("![") && !is_code(at) {
+            let is_escaped = (done.len() - done.trim_end_matches('\\').len()) % 2 == 1;
+            done.push_str(if is_escaped { "!" } else { "\\!" });
         } else {
             done.push(char);
         }
@@ -338,6 +349,11 @@ mod tests {
                 "|a|b|\n|-|-|\n|`x|[a](https://a.test/c)` |",
             ),
             ("é <IMG src='https://a.test/c'>", "é &lt;IMG src='https://a.test/c'>"),
+            // Not pictures to us, but maybe to Teams...
+            ("![a](https://a.test/c =10x10)", "\\![a](https://a.test/c =10x10)"),
+            ("!![a](https://a.test/c d)", "!\\![a](https://a.test/c d)"),
+            ("\\\\![a][b]", "\\\\\\![a][b]"),
+            ("An array![1]", "An array\\![1]"),
         ] {
             assert_eq!(written(picture), link, "{picture}");
         }
@@ -346,7 +362,8 @@ mod tests {
             "`![a](https://a.test/c)`",
             "```md\n![a](https://a.test/c)\n```",
             "```rust\n#![allow(dead_code)]\nlet a = vec![1];\n```",
-            "Wow! [a](https://a.test), a <b>word</b> and an array![1]",
+            "Wow! [a](https://a.test) and a <b>word</b>",
+            "\\![a][b]",
         ] {
             assert_eq!(written(same), same);
         }
