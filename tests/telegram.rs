@@ -8,9 +8,9 @@ use app::actions::telegram::{accounts, bots, inbox};
 use app::actions::{chats, goals, groups, members, nano_choices, page_links, routine_runs, routines, runs, skills};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, Exchange, ExchangeStatus, FieldKind, McpServer, McpTool, MessageRequest, ModelConnection, Nano, Page,
-    Provider, Question, QuestionStatus, Record, Run, RunStatus, ServerKind, Skill, SpaceMember, TelegramAccount,
-    TelegramBot, TelegramOutgoing, Trigger, User,
+    ApprovalMode, Exchange, ExchangeStatus, FieldKind, Goal, GoalStatus, McpServer, McpTool, MessageRequest,
+    ModelConnection, Nano, Page, Provider, Question, QuestionStatus, Record, Run, RunStatus, ServerKind, Skill,
+    SpaceMember, TelegramAccount, TelegramBot, TelegramOutgoing, Trigger, User,
 };
 use app::services::api::Operation;
 use app::services::runner::Runner;
@@ -2014,6 +2014,109 @@ async fn news_about_a_question_has_buttons_unless_it_is_private(app: Application
     let run = runs_of(&scout).await?.pop().expect("a run");
     assert_eq!((run.trigger, run.group_id), (Trigger::Group, Some(group.id)));
     assert_eq!(runs_of(&ada).await?.len(), 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_routines_question_has_buttons(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let _model = NanoAgent::fake()
+        .script([ask_for_a_colour(), Reply::text("Tell me.")])
+        .script([Reply::text("Red it is.")])
+        .script([ask_for_a_colour(), Reply::text("Tell me again.")])
+        .prevent_stray_prompts();
+    let (mut user, nano) = install(false).await?;
+    update!(user {
+        private_notifications: false
+    })
+    .await?;
+    let account = link(&nano, ADA).await?;
+    let start = async |to_telegram: bool| -> laravel::Result<()> {
+        app.post(format!("/nanos/{}/routines", nano.id))
+            .acting_as(&user)
+            .json(json!({
+                "name": "Paint", "instruction": "Paint the door.", "when": { "kind": "manual" },
+                "to_telegram": to_telegram,
+            }))
+            .await
+            .assert_redirect();
+        routine_runs::start(&routines::of(nano.id).await?.pop().expect("a routine")).await?;
+        settle(&nano).await?;
+
+        send_all(&app).await
+    };
+
+    // As a notification...
+    start(false).await?;
+    let news = telegram.last_text();
+    assert!(
+        news.starts_with(
+            "Ada: has a question\nWhich colour?\n1. Red\n2. Blue\n\nPress an option, or answer in your own words.\nhttp"
+        ),
+        "{news}"
+    );
+    hear(&app, &nano, telegram.press(ADA, &telegram.button("1. Red"))).await?;
+    assert_eq!(telegram.last_text(), "Red it is.");
+    assert_eq!(asked().await?.status, QuestionStatus::Answered);
+
+    // And with its report, for one that sends those here...
+    start(true).await?;
+    assert_eq!(
+        telegram.last_text(),
+        "Which colour?\n1. Red\n2. Blue\n\nPress an option, or answer in your own words."
+    );
+    let red = telegram.button("1. Red");
+
+    // Buttons from before they linked their account anew say so, and the question stays open...
+    accounts::unlink(account).await?;
+    link(&nano, ADA).await?;
+    hear(&app, &nano, telegram.press(ADA, &red)).await?;
+    assert_eq!(telegram.told(), "This button doesn’t work any more. Answer in the app.");
+    let question = Question::query().order_by(Question::id.desc()).first_or_fail().await?;
+    assert_eq!(question.status, QuestionStatus::Open);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_that_keeps_at_something_goes_on_after_a_press(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let plans = json!({ "question": "Which plan?", "options": [{ "label": "Small" }, { "label": "Large" }] });
+    let _model = NanoAgent::fake()
+        .script([
+            Reply::call("ask_owner", plans),
+            Reply::text("The small one is cheaper."),
+        ])
+        .script([
+            Reply::call("wait_for", json!({ "minutes": 60, "reason": "It moves" })),
+            Reply::text("The small one, then."),
+        ])
+        .prevent_stray_prompts();
+    let (mut user, nano) = install(true).await?;
+    update!(user {
+        private_notifications: false
+    })
+    .await?;
+    link(&nano, ADA).await?;
+
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .json(json!({ "message": "Move the shop", "keep_at_it": true }))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+    send_all(&app).await?;
+    let news = telegram.last_text();
+    assert!(
+        news.starts_with("Ada: needs you\nWhich plan?\n1. Small\n2. Large\n\nPress an option"),
+        "{news}"
+    );
+
+    hear(&app, &nano, telegram.press(ADA, &telegram.button("1. Small"))).await?;
+    assert_eq!(telegram.told(), "Sent");
+    assert_eq!(telegram.last_text(), "The small one, then.");
+    assert_eq!(Goal::query().first_or_fail().await?.status, GoalStatus::Active);
 
     Ok(())
 }

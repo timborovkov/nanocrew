@@ -15,6 +15,8 @@ use crate::services::telegram::format::Rich;
 pub const PICK: &str = "q";
 
 const CLOSED: &str = "This question is closed.";
+/// Such as one from before they linked their account anew. The question itself may still be open.
+const OUTDATED: &str = "This button doesn’t work any more. Answer in the app.";
 const NOT_THEIRS: &str = "This question is for someone else.";
 const GONE: &str = "This nano is archived, deleted or not in the group any more.";
 
@@ -104,7 +106,7 @@ pub async fn press(account: &TelegramAccount, data: &str) -> laravel::Result<Pre
         .first()
         .await?;
     let (Some(shown), Ok(option)) = (shown, option.parse()) else {
-        return Ok(Pressed::Refused(CLOSED));
+        return Ok(Pressed::Refused(OUTDATED));
     };
     let question = Question::find_or_fail(shown.question_id).await?;
 
