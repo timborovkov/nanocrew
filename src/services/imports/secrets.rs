@@ -296,8 +296,9 @@ static BEARER: LazyLock<Regex> = LazyLock::new(|| {
 /// Many letters and numbers in a row that spell nothing.
 static LONG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z0-9_+=-]{32,}").expect("the pattern is valid"));
 
-const KEY: &str = "a key";
-const PASSWORD: &str = "a password";
+pub const KEY: &str = "a key";
+pub const PASSWORD: &str = "a password";
+pub const CARD_NUMBER: &str = "a card number";
 
 type Found = (Range<usize>, &'static str);
 
@@ -397,7 +398,7 @@ pub fn leave_out(text: &mut String, until: Instant) -> Option<Vec<&'static str>>
         CARD.find_iter(text)
             .take_while(|_| in_time())
             .filter(|card| is_card(card.as_str()))
-            .map(|card| (card.range(), "a card number")),
+            .map(|card| (card.range(), CARD_NUMBER)),
     );
     found.extend(
         CLOUD

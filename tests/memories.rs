@@ -281,13 +281,18 @@ async fn a_nano_cannot_save_keys_or_passwords(_app: Application) -> laravel::Res
     let key = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
     let password = "tin-kettle-58";
 
-    for (secret, fact) in [
-        (key.as_str(), format!("The token for the shop is {key}.")),
-        (password, format!("The password at the print shop is {password}.")),
+    for (secret, fact, place) in [
+        (key.as_str(), format!("The token for the shop is {key}."), "under Apps"),
+        (
+            password,
+            format!("The password at the print shop is {password}."),
+            "under Keychain",
+        ),
         // Someone could hide it from us this way...
         (
             password,
             format!("The pass\u{200b}word at the print shop is {password}."),
+            "under Keychain",
         ),
     ] {
         for (tool, arguments) in [
@@ -304,6 +309,7 @@ async fn a_nano_cannot_save_keys_or_passwords(_app: Application) -> laravel::Res
                 "{output}"
             );
             assert!(!output.contains(secret), "{output}");
+            assert!(output.contains(place), "{output}");
         }
     }
 

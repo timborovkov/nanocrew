@@ -36,7 +36,7 @@ Fixed:
 
 Security:
 
-- **Nanos can't save keys and passwords to their memory.** When one tries, what looks like a key or a password is refused, and the chat says why without showing it again. Nanocrew can't recognise every one. What you type into a memory yourself is saved as it is. [Memory](https://github.com/timborovkov/nanocrew/blob/main/docs/using.md#memory-and-skills)
+- **Nanos can't save keys and passwords to their memory.** When one tries, what looks like a key or a password is refused, and the chat says why without showing it again, with a link to where it goes: your keychain for logins, Apps for keys. Nanocrew can't recognise every one. What you type into a memory yourself is saved as it is. [Memory](https://github.com/timborovkov/nanocrew/blob/main/docs/using.md#memory-and-skills)
 
 ## 0.3.3
 

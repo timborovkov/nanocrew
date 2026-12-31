@@ -13,7 +13,7 @@ paths:
 
 ## Saving memories
 
-- `memories::save` and `memories::correct` refuse what a nano writes (`Author::nano_id`) if it seems to have a key or a password in it, with the filter that imports use. What a person types is saved as it is. The error only says what kind of thing it was, never what. The chat goes by how it starts (`secretIn` in `lib/tools.ts`) to say why nothing was saved, and leaves out the text.
+- `memories::save` and `memories::correct` refuse what a nano writes (`Author::nano_id`) if it seems to have a key or a password in it, with the filter that imports use. What a person types is saved as it is. The error only says what kind of thing it was, never what. The chat goes by how it starts (`secretIn` in `lib/tools.ts`) to say why nothing was saved, and leaves out the text. The nano and the chat both say where such a thing goes (`where_it_goes`, `placeForSecret`). The keychain only has logins for websites and payment cards, so never send any other secret there.
 
 ## Tidying memories
 

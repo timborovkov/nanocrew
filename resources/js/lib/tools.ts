@@ -1122,6 +1122,19 @@ export function memoryNote(use: ToolUse): string | undefined {
     }
 }
 
+/** Where its owner can keep what was kept out of memory, if there's a place for it. */
+export function placeForSecret(use: ToolUse): { href: string; label: string } | undefined {
+    switch (secretIn(use)) {
+        case 'a password':
+        case 'a card number':
+            return { href: '/settings/keychain', label: 'Open Keychain' };
+        case 'a key':
+            return { href: '/settings/connections', label: 'Open Apps' };
+        default:
+            return undefined;
+    }
+}
+
 /** What kind of secret kept something out of memory. Goes by how the server starts its answer to the nano. */
 function secretIn(use: ToolUse): string | undefined {
     return use.failed

@@ -5,6 +5,7 @@ import {
     givenFiles,
     lineCount,
     memoryNote,
+    placeForSecret,
     serviceCall,
     signInsNeeded,
     toolLabel,
@@ -805,6 +806,14 @@ test('memoryNote says what happened to its memory', () => {
     expect(memoryNote({ ...use('correct_memory', secret, refusal), failed: true })).toBe(
         'Didn’t correct its memory: that may hold a password.',
     );
+    expect(placeForSecret({ ...use('remember', secret, refusal), failed: true })?.href).toBe(
+        '/settings/keychain',
+    );
+    const key = refusal.replace('a password', 'a key');
+    expect(placeForSecret({ ...use('remember', secret, key), failed: true })?.href).toBe(
+        '/settings/connections',
+    );
+    expect(placeForSecret(use('remember', secret, 'Remembered.'))).toBeUndefined();
     expect(memoryNote(use('forget_memory', { id: 1 }, 'Forgot: Likes tea'))).toBe(
         'Forgot: Likes tea',
     );

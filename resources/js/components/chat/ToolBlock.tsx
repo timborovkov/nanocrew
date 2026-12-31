@@ -1,3 +1,4 @@
+import { Link } from '@inertiajs/react';
 import {
     AppWindowIcon,
     BookmarkIcon,
@@ -55,6 +56,7 @@ import {
     describeTool,
     givenFiles,
     lineCount,
+    placeForSecret,
     shortNote,
     wasStopped,
     whileRunning,
@@ -227,7 +229,22 @@ function Call({ nanoId, use, services, asked, held, working, startingComputer, o
     const note = isWaiting ? undefined : shortNote(use);
 
     if (note) {
-        return <ToolLine icon={icon} title={note} onOpen={onOpen} />;
+        const place = placeForSecret(use);
+
+        return (
+            <ToolLine
+                icon={icon}
+                title={note}
+                onOpen={onOpen}
+                status={
+                    place && (
+                        <Link href={place.href} className="text-link hover:underline">
+                            {place.label}
+                        </Link>
+                    )
+                }
+            />
+        );
     }
 
     const { command, input, email, output, screenshot, picture, made, video, sources } = view;

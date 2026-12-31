@@ -267,10 +267,24 @@ fn refuse_secrets(author: &Author, text: &str) -> laravel::Result<()> {
         Some(kind) => Err(laravel::abort_with(
             422,
             format!(
-                "Nothing was saved, because this seems to have {kind} in it, and those never go in your memory. Save \
-                 the fact without it, if it's still worth keeping."
+                "Nothing was saved, because this seems to have {kind} in it, and those never go in your memory.{} \
+                 Save the fact without it, if it's still worth keeping.",
+                where_it_goes(kind)
             ),
         )),
+    }
+}
+
+/// Where its owner can keep that instead. Not every secret has such a place.
+fn where_it_goes(kind: &str) -> &'static str {
+    match kind {
+        secrets::PASSWORD => {
+            " If it's for a website, your owner can save the login in Settings, under Keychain. Then you can sign in \
+             with it, and never see it."
+        }
+        secrets::KEY => " If it's for an app or a service, your owner can connect that in Settings, under Apps.",
+        secrets::CARD_NUMBER => " Your owner can save a payment card in Settings, under Keychain.",
+        _ => "",
     }
 }
 
