@@ -14,6 +14,7 @@ New:
 - **See which chats you haven't read.** When a nano is done, or couldn't finish, its row in the list gets a dot and bolder text until you open the chat, on your phone and on a computer. Reading it on one device clears it on the others.
 - **HTML artifacts remember things.** Ask a nano for a poll, a shared checklist or a small app that keeps your settings, and it's all still there when you open it again, also in a new version. Some of it can be for everyone in the space, who see each change at once, and some only for you. Nanos can read and change the shared part. Artifacts you already have need a change by their nano first, unless they use the browser's own storage. [What it keeps, and who sees it](https://github.com/timborovkov/nanocrew/blob/main/docs/using.md#what-an-artifact-remembers)
 - **Use the API credits of your Claude plan.** Max, Ultra and Team plans include some each month, and your nanos can use them with an ordinary API key. Settings now says so where you connect Anthropic. [How to use them](https://github.com/timborovkov/nanocrew/blob/main/docs/models.md#a-claude-plan)
+- **Connect Google Maps or Mapbox.** Your nanos can then look up places, opening hours and routes. Both are in Settings, under Apps. You need an account of your own there, and pay above a free monthly limit, so nanos ask before each use until you always allow it. [What each can do](https://github.com/timborovkov/nanocrew/blob/main/docs/connections.md#google-maps)
 
 Changed:
 

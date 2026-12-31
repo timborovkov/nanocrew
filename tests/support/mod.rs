@@ -49,6 +49,8 @@ pub enum Call {
     Scope(String),
     Never,
     Status(u16),
+    /// Turns the call down in words, with a status that says so too.
+    Refuses(u16, String),
 }
 
 #[derive(Clone, Debug)]
@@ -328,6 +330,18 @@ impl FakeServer {
             return socket.write_all(answer.as_bytes()).await;
         }
 
+        let refusal = match &self.change().call {
+            Call::Refuses(status, text) => Some((*status, text.clone())),
+            _ => None,
+        };
+
+        if let Some((status, text)) = refusal {
+            let result = json!({ "isError": true, "content": [{ "type": "text", "text": text }] });
+            let body = json!({ "jsonrpc": "2.0", "id": message["id"], "result": result });
+
+            return send(socket, status, &body).await;
+        }
+
         let text = match &self.change().call {
             Call::Says(text) => Ok(text.clone()),
             Call::Status(status) => Err(Some(*status)),
@@ -335,7 +349,7 @@ impl FakeServer {
             Call::Flood => Err(Some(1)),
             Call::Chatter => Err(Some(2)),
             Call::Pings => Err(Some(3)),
-            Call::Never | Call::Scope(_) => Err(None),
+            Call::Never | Call::Scope(_) | Call::Refuses(..) => Err(None),
         };
 
         match text {
