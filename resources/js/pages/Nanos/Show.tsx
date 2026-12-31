@@ -6,6 +6,7 @@ import BesideChat from '@/components/chat/BesideChat';
 import type { Beside } from '@/components/chat/BesideChat';
 import Chat from '@/components/chat/Chat';
 import SidePanel from '@/components/SidePanel';
+import type { ArtifactData } from '@/lib/artifact-data';
 import type { Opened } from '@/lib/artifacts';
 import { useBeside } from '@/lib/use-beside';
 import { useListProps } from '@/lib/feed';
@@ -27,10 +28,12 @@ interface Props extends Beside {
     artifact: Opened | null;
     /** What's in the lists on it, by block. */
     views: ListView[];
+    /** What it remembers, if it's HTML. */
+    artifactData: ArtifactData | null;
 }
 
 export default function Show(props: Props) {
-    const { nano, chat, services, pages, artifact, views } = props;
+    const { nano, chat, services, pages, artifact, views, artifactData } = props;
     const { subagent, openedCoding, openedFile, pull } = props;
     const [openPanel, setOpenPanel] = useState<string | null>(null);
     const [openedFirst] = useState(() =>
@@ -52,7 +55,11 @@ export default function Show(props: Props) {
         router.get(
             `/nanos/${nano.id}`,
             {},
-            { only: ['artifact', 'views'], preserveState: true, preserveScroll: true },
+            {
+                only: ['artifact', 'views', 'artifactData'],
+                preserveState: true,
+                preserveScroll: true,
+            },
         );
     }
 
@@ -83,6 +90,7 @@ export default function Show(props: Props) {
                     nano={nano}
                     artifact={opened}
                     views={views}
+                    artifactData={artifactData}
                     wasOpen={String(opened.page.id) === openedFirst}
                     onClose={closeArtifact}
                 />

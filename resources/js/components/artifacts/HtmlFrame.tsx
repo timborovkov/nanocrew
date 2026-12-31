@@ -1,8 +1,11 @@
 import { ExternalLinkIcon, XIcon } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 
+import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
+import { createSaves } from '@/lib/artifact-data';
+import type { Memory } from '@/lib/artifact-data';
 import { FRAME, mayHaveFrozen, readFrame, SANDBOX, whileRunning } from '@/lib/frames';
 import { reveal } from '@/lib/reveal';
 
@@ -11,11 +14,12 @@ interface Props {
     id: string;
     source: string;
     title: string;
+    memory?: Memory;
 }
 
 /** HTML that a nano made, running where it can't get to anything of ours. */
-export default function HtmlFrame({ id, source, title }: Props) {
-    const [isHeld, setIsHeld] = useState(() => mayHaveFrozen(id));
+export default function HtmlFrame(props: Props) {
+    const [isHeld, setIsHeld] = useState(() => mayHaveFrozen(props.id));
 
     if (isHeld) {
         return (
@@ -31,12 +35,37 @@ export default function HtmlFrame({ id, source, title }: Props) {
         );
     }
 
-    return <Running id={id} source={source} title={title} />;
+    return <Running {...props} />;
 }
 
-function Running({ id, source, title }: Props) {
+function Running({ id, source, title, memory }: Props) {
     const frame = useRef<HTMLIFrameElement>(null);
     const [link, setLink] = useState<string>();
+    const [problem, setProblem] = useState<string>();
+    const saves = useRef<ReturnType<typeof createSaves>>(null);
+    const isWaiting = useRef(false);
+    const { page = 0, data, canSave = false } = memory ?? {};
+
+    const start = useEffectEvent(() => {
+        const inside = frame.current?.contentWindow;
+        // It would take it that nothing was saved yet, and write over what was...
+        isWaiting.current = memory !== undefined && !data;
+
+        if (!inside || isWaiting.current) {
+            return;
+        }
+
+        // What it asked for before it started again still gets saved, but it's told no more of that...
+        saves.current?.leave();
+        const started = createSaves(
+            page,
+            (answer) => saves.current === started && inside.postMessage(answer, '*'),
+            setProblem,
+        );
+        saves.current = started;
+        // Its origin is nobody's, so there's none to name...
+        inside.postMessage({ source, data, canSave }, '*');
+    });
 
     useLayoutEffect(() => whileRunning(id), [id]);
 
@@ -52,8 +81,11 @@ function Running({ id, source, title }: Props) {
             const said = readFrame(event.data, window.location.origin);
 
             if (said?.kind === 'ready') {
-                // Its origin is nobody's, so there's none to name...
-                inside.postMessage({ source }, '*');
+                start();
+            } else if (said?.kind === 'save' && canSave) {
+                saves.current?.add(said.save);
+            } else if (said?.kind === 'save') {
+                inside.postMessage({ refused: said.save.id, reason: 'ReadOnly' }, '*');
             } else if (said) {
                 // Another one mustn't take its place just as someone presses the button...
                 setLink((shown) => shown ?? said.address);
@@ -72,7 +104,18 @@ function Running({ id, source, title }: Props) {
             document.removeEventListener('keydown', typing, true);
             document.removeEventListener('input', typing, true);
         };
-    }, [source]);
+    }, [canSave]);
+
+    // Someone else changed something, or this is an older version by now...
+    useEffect(() => {
+        if (isWaiting.current) {
+            start();
+        } else {
+            frame.current?.contentWindow?.postMessage({ data, canSave }, '*');
+        }
+    }, [data, canSave]);
+
+    useEffect(() => () => saves.current?.leave(), []);
 
     return (
         <div className="flex h-full min-h-0 flex-1 flex-col">
@@ -85,6 +128,7 @@ function Running({ id, source, title }: Props) {
                 title={reveal(title)}
                 className="min-h-0 w-full flex-1 bg-background"
             />
+            <Problem text={problem} className="shrink-0 border-t px-5 py-2 print:hidden" />
             {link && (
                 <div
                     role="status"

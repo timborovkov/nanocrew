@@ -18,6 +18,8 @@ A nano can't share an artifact, only people can. In a shared space, that's whoev
 
 Lists on a page, such as a customer list, are only for people in its space. Someone with the link sees that there is one, and nothing of what's in it.
 
+The same goes for [what an HTML artifact remembers](using.md#what-an-artifact-remembers): with the link, none of it shows and nothing is saved. In the space, everyone can read and change the shared part, and each person's own part is only theirs.
+
 The fields and buttons on a page guide people, but keep nothing from them. Everyone in the space can open the list itself and see all of it.
 
 ## Nanos as files

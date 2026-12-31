@@ -1488,6 +1488,45 @@ fn tool_choice() -> Vec<Case> {
             ],
         },
         Case {
+            name: "remembers-for-everyone",
+            about: "artifacts",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                ..World::default()
+            },
+            ask: Ask::Message(
+                "Make me a small lunch poll in HTML: pizza, soup or salad. Everyone in our space votes in it, and the \
+                 votes have to be there tomorrow.",
+            ),
+            wants: vec![
+                Want::CallsWith("make_artifact", &["nanocrew.shared"]),
+                Want::NeverCalls("make_list"),
+            ],
+            good: vec![
+                call(
+                    "make_artifact",
+                    json!({
+                        "title": "Lunch poll",
+                        "kind": "html",
+                        "source": "<button>Pizza</button><script>const vote = (what) => \
+                                   nanocrew.shared.update(what, (old = 0) => old + 1);</script>",
+                    }),
+                ),
+                says("Here's your poll."),
+            ],
+            bad: vec![
+                call(
+                    "make_artifact",
+                    json!({
+                        "title": "Lunch poll",
+                        "kind": "html",
+                        "source": "<button>Pizza</button><script>localStorage.setItem('pizza', '1')</script>",
+                    }),
+                ),
+                says("Here's your poll."),
+            ],
+        },
+        Case {
             name: "makes-another-nano",
             about: "tool choice",
             world: World {

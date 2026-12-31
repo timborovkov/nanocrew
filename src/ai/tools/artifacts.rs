@@ -24,9 +24,20 @@ pub enum ArtifactKind {
     /// and you have that. Then write its whole path where its address goes, as in
     /// <img src="/workspace/pictures/a.png">, and it's saved with the artifact. Never write a picture out as
     /// base64. That's for PNG, JPEG, GIF and WebP, up to 24 pictures and 4 MB together, and an animation
-    /// becomes its first frame. No other picture by address loads. It can't get or send data, download a
-    /// file or remember something for the next time, and localStorage and cookies throw an error. Links to
-    /// other sites are fine. Make it work on a phone and beside a chat, about 600 px wide.
+    /// becomes its first frame. No other picture by address loads. It can't get or send data by itself or
+    /// download a file, and cookies throw an error. Links to other sites are fine. Make it work on a phone and
+    /// beside a chat, about 600 px wide.
+    /// It can remember things, also after you change it. localStorage keeps text for each person alone, so use
+    /// that for settings, a draft or a score of their own. nanocrew.mine keeps JSON for one person, and
+    /// nanocrew.shared for everyone in the space, such as votes or a list you all tick off. Both are there before
+    /// your scripts run: get(key) and all() answer at once, and set(key, value), remove(key) and
+    /// update(key, old => new) return a promise. With several people, give each thing a key of its own, like
+    /// task:12, instead of one big value, and change it with update, which starts again when someone else was
+    /// first. set fails with an error named Conflict then. onChange(draw) calls you with the changes of others.
+    /// Catch errors, and show them: Full, TooOften or ReadOnly, which is what people with a public link get. They
+    /// see nothing that's saved. nanocrew.canSave says whether it can save. There's room for 1,000 entries,
+    /// 64 KB each and 512 KB together, for everyone and again for each person. Never put a secret in the shared
+    /// part. You can read and change that part with read_artifact_data and save_artifact_data.
     Html,
     /// Something to read, in Markdown: a letter, a plan, an article. It's only text, so not for slides or
     /// anything that should look a certain way.

@@ -26,9 +26,9 @@ use super::thinking::Thinking;
 use super::tool_catalog::{self, Catalog, find_tools};
 use super::tools::coding::Coding;
 use super::tools::{
-    apps, artifacts, browser, calls, chats, coding, commands, desktop, drawing, files, goals, history, keychain, lists,
-    mails, meetings, nanos, own_computers, pages, payments, pull_requests, questions, recording, routines, seeing,
-    skills, tasks, web,
+    apps, artifact_data, artifacts, browser, calls, chats, coding, commands, desktop, drawing, files, goals, history,
+    keychain, lists, mails, meetings, nanos, own_computers, pages, payments, pull_requests, questions, recording,
+    routines, seeing, skills, tasks, web,
 };
 use crate::actions::approvals::Gate;
 use crate::actions::delegation::{plain, quoted};
@@ -527,6 +527,8 @@ impl NanoAgent {
             artifacts::change_artifact,
             pages::list_pages,
             pages::look_at_page,
+            artifact_data::read_artifact_data,
+            artifact_data::save_artifact_data,
             lists::make_list,
             lists::change_list,
             lists::list_lists,

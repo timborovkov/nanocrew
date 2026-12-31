@@ -1,7 +1,8 @@
-import { CodeXmlIcon, DownloadIcon, PinIcon, Share2Icon } from 'lucide-react';
+import { CodeXmlIcon, DatabaseIcon, DownloadIcon, PinIcon, Share2Icon } from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
+import SavedDataDialog from '@/components/artifacts/SavedDataDialog';
 import VersionsMenu from '@/components/artifacts/VersionsMenu';
 import CopyButton from '@/components/chat/CopyButton';
 import CopyItem from '@/components/chat/CopyItem';
@@ -9,7 +10,8 @@ import PageMenu from '@/components/pages/PageMenu';
 import { ShareButton, ShareDialog } from '@/components/pages/ShareButton';
 import { Button } from '@/components/ui/button';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
-import { download, fileName, hasPreview, KINDS, withPictures } from '@/lib/artifacts';
+import type { ArtifactData } from '@/lib/artifact-data';
+import { alone, download, fileName, hasPreview, KINDS, withPictures } from '@/lib/artifacts';
 import type { Opened } from '@/lib/artifacts';
 import { reveal } from '@/lib/reveal';
 
@@ -21,6 +23,8 @@ interface Props {
     artifact: Opened;
     nanoName: string;
     hasLists: boolean;
+    /** What it remembers, if it's HTML. */
+    data?: ArtifactData;
     /** Which heading the title is on this screen. */
     heading: 'h1' | 'h2' | 'p';
     asCode: boolean;
@@ -36,9 +40,10 @@ interface Props {
 
 /** What an artifact is called, and all that can be done with it. */
 export default function ArtifactBar(props: Props) {
-    const { artifact, nanoName, hasLists, heading: Heading, address, onError } = props;
+    const { artifact, nanoName, hasLists, data, heading: Heading, address, onError } = props;
     const { page, shown, versions, mayManage } = artifact;
     const [sharing, setSharing] = useState(false);
+    const [showsData, setShowsData] = useState(false);
     const { source } = shown;
     const whole = () => withPictures(source ?? '', shown.inlined);
 
@@ -79,7 +84,10 @@ export default function ArtifactBar(props: Props) {
                         <CopyItem read={whole} className={WITHOUT_ROOM} />
                         <DropdownMenuItem
                             onClick={() =>
-                                download(fileName(page.title, page.kind, page.language), whole())
+                                download(
+                                    fileName(page.title, page.kind, page.language),
+                                    page.kind === 'html' ? alone(whole()) : whole(),
+                                )
                             }
                         >
                             <DownloadIcon /> Download
@@ -97,8 +105,21 @@ export default function ArtifactBar(props: Props) {
                         {page.kind === 'document' ? 'Show the text' : 'Show the code'}
                     </DropdownMenuItem>
                 )}
+                {data && (
+                    <DropdownMenuItem onClick={() => setShowsData(true)}>
+                        <DatabaseIcon /> Saved data
+                    </DropdownMenuItem>
+                )}
                 {props.more}
             </PageMenu>
+            {data && (
+                <SavedDataDialog
+                    data={data}
+                    mayManage={mayManage}
+                    open={showsData}
+                    onOpenChange={setShowsData}
+                />
+            )}
             {mayManage && (
                 <>
                     <ShareButton
@@ -106,6 +127,7 @@ export default function ArtifactBar(props: Props) {
                         shown={shown.number}
                         nanoName={nanoName}
                         hasLists={hasLists}
+                        remembers={data !== undefined}
                         className={WITH_ROOM}
                     />
                     <ShareDialog
@@ -113,6 +135,7 @@ export default function ArtifactBar(props: Props) {
                         shown={shown.number}
                         nanoName={nanoName}
                         hasLists={hasLists}
+                        remembers={data !== undefined}
                         open={sharing}
                         onOpenChange={setSharing}
                     />

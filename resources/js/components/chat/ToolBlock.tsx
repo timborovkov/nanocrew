@@ -130,6 +130,8 @@ const ICONS: Record<string, LucideIcon> = {
     list_routines: ClockIcon,
     make_artifact: ShapesIcon,
     change_artifact: ShapesIcon,
+    read_artifact_data: ShapesIcon,
+    save_artifact_data: ShapesIcon,
     make_page: FileChartColumnIcon,
     change_page: FileChartColumnIcon,
     make_list: ListIcon,

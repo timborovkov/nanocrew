@@ -69,6 +69,8 @@ const GROUPS: [Group; 8] = [
             "change_artifact",
             "list_pages",
             "look_at_page",
+            "read_artifact_data",
+            "save_artifact_data",
             "save_picture",
         ],
     },

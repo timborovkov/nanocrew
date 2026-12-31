@@ -244,7 +244,7 @@ impl BlockEdit {
 }
 
 /// A page in the same space. Any other looks like it isn't there.
-async fn find(agent: &NanoAgent, id: u64) -> laravel::Result<Option<Page>> {
+pub async fn find(agent: &NanoAgent, id: u64) -> laravel::Result<Option<Page>> {
     let Some(page) = Page::query().filter(Page::id.eq(id)).with(Page::nano).first().await? else {
         return Ok(None);
     };

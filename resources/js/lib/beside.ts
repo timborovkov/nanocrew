@@ -16,7 +16,7 @@ export function besideAddress(url: string, beside?: Beside): string {
 
 /** Only the panel's part of the page loads, and the chat stays where it is. There's one panel at a time. */
 export const BESIDE = {
-    only: ['subagent', 'openedCoding', 'openedFile', 'pull', 'artifact', 'views'],
+    only: ['subagent', 'openedCoding', 'openedFile', 'pull', 'artifact', 'views', 'artifactData'],
     async: true,
     preserveScroll: true,
     preserveState: true,

@@ -12,9 +12,9 @@ use app::actions::tasks::{self, Change, Doer};
 use app::actions::{group_chats, groups, invites, page_links, pages};
 use app::ai::NanoAgent;
 use app::models::{
-    Block, Byline, Exchange, ExchangeStatus, FieldKind, Group, IncomingMail, MailAccount, Mailbox, Nano, OutgoingMail,
-    Page, PagePicture, PageRevision, Payment, PaymentCard, PaymentStatus, Recording, Routine, Run, RunStatus,
-    SharedFile, Space, Task, TaskChange, TaskComment, TaskStatus, Trigger, Upload, User,
+    ArtifactEntry, Block, Byline, Exchange, ExchangeStatus, FieldKind, Group, IncomingMail, MailAccount, Mailbox, Nano,
+    OutgoingMail, Page, PagePicture, PageRevision, Payment, PaymentCard, PaymentStatus, Recording, Routine, Run,
+    RunStatus, SharedFile, Space, Task, TaskChange, TaskComment, TaskStatus, Trigger, Upload, User,
 };
 use app::services::archive::{self, About, Writer};
 use app::services::runner::Runner;
@@ -461,6 +461,18 @@ async fn pages_come_back_with_their_versions_and_pictures() -> laravel::Result<(
                 .await?;
             }
 
+            // What it remembers, for everyone and for one person alone...
+            for (user_id, value) in [(None, "{\"votes\":3}"), (Some(nano.creator_id), "\"dark\"")] {
+                create!(ArtifactEntry {
+                    page_id: page.id,
+                    user_id: user_id,
+                    key: "a",
+                    value: value,
+                    version: 7_u64,
+                })
+                .await?;
+            }
+
             create!(PagePicture {
                 page_id: page.id,
                 key: "a-key",
@@ -495,6 +507,14 @@ async fn pages_come_back_with_their_versions_and_pictures() -> laravel::Result<(
                 let found = pages::revision(&page, number).await?.expect("the version");
                 assert_eq!(&found.blocks.0, blocks);
             }
+
+            let entries = ArtifactEntry::query().order_by(ArtifactEntry::id.asc()).get().await?;
+            let [shared, own] = &entries[..] else {
+                panic!("both entries come back")
+            };
+            assert_eq!((shared.user_id, own.user_id), (None, Some(nano.creator_id)));
+            assert_eq!((shared.value.as_str(), shared.version), ("{\"votes\":3}", 7));
+            assert_eq!(own.value, "\"dark\"");
 
             let found = PagePicture::query().first().await?.expect("the picture");
             assert_eq!((found.page_id, found.key.as_str()), (page.id, "a-key"));

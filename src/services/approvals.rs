@@ -78,7 +78,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 108] = [
+const TOOLS: [&str; 110] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -147,6 +147,8 @@ const TOOLS: [&str; 108] = [
     "change_artifact",
     "list_pages",
     "look_at_page",
+    "read_artifact_data",
+    "save_artifact_data",
     "save_picture",
     "make_picture",
     "make_list",
@@ -201,14 +203,20 @@ pub struct ListedTool {
 const CHANGED_FREELY: u64 = 50;
 
 /// How many records that are there already a call would change or delete. A task counts if its description is
-/// replaced, because the old one is gone then too.
+/// replaced, because the old one is gone then too. So does an entry that an artifact remembers, unless it's new.
 pub fn records_changed(tool: &str, arguments: &Value) -> u64 {
-    let records = arguments["records"].as_array().map_or(&[][..], Vec::as_slice);
+    let sent = |name: &str| arguments[name].as_array().map_or(&[][..], Vec::as_slice);
+    let records = sent("records");
 
     match tool {
         "delete_records" => records.len() as u64,
         "save_records" => records.iter().filter(|record| !record["id"].is_null()).count() as u64,
         "change_task" => u64::from(!arguments["description"].is_null()),
+        "save_artifact_data" => {
+            let changes = sent("changes").iter();
+
+            changes.filter(|change| change["version"].as_u64() > Some(0)).count() as u64
+        }
         _ => 0,
     }
 }
@@ -260,6 +268,9 @@ impl Declared {
             "make_page" | "change_page" | "make_artifact" | "change_artifact" | "list_pages" | "look_at_page" => {
                 Self::LOOKS
             }
+            // Anyone in the space may have typed it there, and the artifact's own scripts write what they like...
+            "read_artifact_data" => Self::READS,
+            "save_artifact_data" => Self::new(Reach::Keeps, false),
             // The ones that show records tell the gate too, for each record...
             "list_lists" | "read_records" => Self::LOOKS,
             "make_list" | "change_list" | "save_records" | "delete_records" => Self::new(Reach::Keeps, false),

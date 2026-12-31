@@ -7,6 +7,7 @@ import PageHeading from '@/components/pages/PageHeading';
 import PageText from '@/components/pages/PageText';
 import { withPictures } from '@/lib/artifacts';
 import type { Kind, Shown } from '@/lib/artifacts';
+import type { Memory } from '@/lib/artifact-data';
 import type { PageLists } from '@/lib/records';
 
 interface Props {
@@ -18,6 +19,8 @@ interface Props {
     /** Where a page's pictures are, with a slash at the end. */
     pictures: string;
     lists?: PageLists;
+    /** What HTML remembers. Without it, nothing is saved, as for someone with the link. */
+    memory?: Memory;
     /** Whether to show what a document, a drawing or HTML is made of. */
     asCode?: boolean;
     /** Whether the title isn't anywhere else on the screen. */
@@ -33,7 +36,8 @@ const MADE_OF = { document: 'markdown', drawing: 'svg', html: 'html' };
  * only in a frame that keeps it apart.
  */
 export default function ArtifactView(props: Props) {
-    const { kind, title, language, shown, pictures, lists, asCode = false, alone = false } = props;
+    const { kind, title, language, shown, pictures, lists, memory } = props;
+    const { asCode = false, alone = false } = props;
     const { source, blocks, saved_at: savedAt } = shown;
 
     if (kind === 'page') {
@@ -74,6 +78,7 @@ export default function ArtifactView(props: Props) {
                     id={pictures}
                     source={withPictures(text, shown.inlined)}
                     title={title}
+                    memory={memory}
                 />
             </div>
         );
