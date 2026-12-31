@@ -208,18 +208,16 @@ pub fn group(connections: &[ModelConnection]) -> Vec<ModelGroup> {
 }
 
 /// What a model may read about each connection. Its label can have an email or the end of a key in it, so two with
-/// one provider are numbered instead.
+/// one provider get a number instead. That's their ID, so a name from an old chat never means another one later.
 pub fn names_for_models(connections: &[ModelConnection]) -> Vec<String> {
     let labels: Vec<String> = connections.iter().map(label).collect();
 
-    labels
+    connections
         .iter()
-        .enumerate()
-        .map(|(at, label)| {
+        .zip(&labels)
+        .map(|(connection, label)| {
             if labels.iter().filter(|other| *other == label).count() > 1 {
-                let number = labels[..=at].iter().filter(|other| *other == label).count();
-
-                format!("{label} {number}")
+                format!("{label} {}", connection.id)
             } else {
                 label.clone()
             }

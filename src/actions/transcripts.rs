@@ -481,6 +481,25 @@ pub fn keep_costs_private(tool: &str, failed: bool, output: &mut ToolOutput) {
     }
 }
 
+/// The same for whose model a nano was given. Which providers someone has is only for them.
+pub fn keep_providers_private(tool: &str, arguments: &mut Value, output: Option<&mut ToolOutput>) {
+    if matches!(tool, "create_nano" | "change_nano")
+        && let Some(arguments) = arguments.as_object_mut()
+    {
+        arguments.remove("provider");
+    }
+
+    if tool == "list_nanos"
+        && let Some(ToolOutput::Json(told)) = output
+    {
+        let nanos = told.get_mut("nanos").and_then(Value::as_array_mut);
+
+        for nano in nanos.into_iter().flatten().filter_map(Value::as_object_mut) {
+            nano.remove("provider");
+        }
+    }
+}
+
 /// What others see a tool called. Which connection it's from is only for whoever has that.
 pub fn name_for_others(tool: &str) -> &str {
     tool.split_once(SEPARATOR).map_or(tool, |(_, name)| name)
@@ -525,6 +544,8 @@ impl ToolUse {
             if let Some(output) = &mut self.output {
                 keep_costs_private(&self.tool, self.failed, output);
             }
+
+            keep_providers_private(&self.tool, &mut self.arguments, self.output.as_mut());
 
             return self;
         }

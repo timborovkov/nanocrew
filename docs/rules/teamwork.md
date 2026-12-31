@@ -32,6 +32,7 @@ paths:
 - `actions::managing` is the only way a nano touches another one. It looks at everything twice: when it's asked about, and in the transaction that saves it. A new kind of change goes through `prepare`, so both see it.
 - Never let a nano change these: when nanos ask, rules, connections and keys, who may use a nano, `manages`, or itself. Deleting for good is only for people too.
 - Such a call (`Reach::Manages`) goes by the mode, and to the owner in every mode once outside content is in sight. No "Always allow" covers it. A model or an effort that isn't what all of someone's nanos go by is the owner's to answer on Auto too (`NanoChange::for_owner`), because they pay for it and its provider reads what the nano does. A yes is for the exact `NanoChange` on the card.
+- Others in the space see such calls, but never which providers someone has (`transcripts::keep_providers_private`).
 - A new nano gets its maker's mode if the account's is looser. New words for a nano that asks less often than its writer go to the owner on Auto too.
 - What a nano wrote about another is never a person's words. `written_by_nano` keeps that, for the prompt and the checking model, until someone presses "Looks right" for the text they saw (`nanos::vouch`).
 

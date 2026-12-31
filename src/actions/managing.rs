@@ -4,6 +4,8 @@
 //! It may touch those that whoever it works for may, and only what's in `Wanted`. When they're asked, who
 //! may use a nano, its connections and its keys are never a nano's to change.
 
+use std::iter;
+
 use laravel::db;
 use laravel::model::update;
 use serde::{Deserialize, Serialize};
@@ -14,9 +16,10 @@ use crate::actions::nanos::{self, Edit, Profile};
 use crate::actions::{
     approvals, delegation, groups, models, nano_choices, routines, runs, shared_files, spaces, subagents,
 };
+use crate::ai::ChosenModel;
 use crate::models::{
-    ApprovalMode, COLOR, Effort, Group, Nano, NanoChange, NanoPart, PICTURES, PartName, Person, Routine, Run,
-    RunStatus, User,
+    ApprovalMode, COLOR, Effort, Group, Nano, NanoChange, NanoChoice, NanoPart, PICTURES, PartName, Person, Routine,
+    Run, RunStatus, User,
 };
 use crate::services::feed::Feed;
 use crate::services::hidden::has_hidden;
@@ -319,8 +322,10 @@ async fn prepare(
         _ => None,
     };
     let changes = |what| parts.iter().any(|part| part.what == what);
-    let is_special = matches!(model, Some(Some(_))) && changes(PartName::Model)
-        || matches!(effort, Some(Some(_))) && changes(PartName::Effort);
+    let user = User::find_or_fail(person.id()).await?;
+    let usual = user.model_connection_id.zip(user.model_name.clone());
+    let is_special = matches!(&model, Some(Some(_)) if model != Some(usual)) && changes(PartName::Model)
+        || matches!(effort, Some(Some(_)) if effort != Some(user.effort)) && changes(PartName::Effort);
     // They pay for it, and its provider reads all that the nano does...
     let for_owner = for_owner.or_else(|| {
         (is_special && mode != ApprovalMode::Never).then(|| {
@@ -537,6 +542,13 @@ fn read(wanted: Wanted) -> Result<Wanted, String> {
         instructions: wanted.instructions.map(|text| text.trim().to_owned()),
         introduction: wanted.introduction.map(line),
         color: wanted.color.map(|color| color.to_ascii_lowercase()),
+        // Models often send an empty one instead of none...
+        model: wanted.model.map(line).filter(|model| !model.is_empty()),
+        provider: wanted.provider.map(line).filter(|provider| !provider.is_empty()),
+        effort: wanted
+            .effort
+            .map(|effort| line(effort).to_ascii_lowercase())
+            .filter(|effort| !effort.is_empty()),
         ..wanted
     };
     let texts = [
@@ -573,6 +585,10 @@ fn read(wanted: Wanted) -> Result<Wanted, String> {
         && !PICTURES.contains(&picture.as_str())
     {
         return Err(format!("The pictures are {}.", PICTURES.join(", ")));
+    }
+
+    if wanted.provider.is_some() && wanted.model.is_none() {
+        return Err("Say which of that provider's models it should use too.".to_owned());
     }
 
     Ok(wanted)
@@ -654,50 +670,99 @@ async fn note_limit(run: &Run, deed: Deed) -> laravel::Result<()> {
     Ok(())
 }
 
+/// One of someone's connections, as their nanos hear about it.
+struct Source {
+    id: u64,
+    name: String,
+    /// Each ID, with the text to search it by.
+    models: Vec<(String, String)>,
+}
+
+/// All of this person's connections. Their models are those it was saved with, and those they typed in themselves
+/// for all of their nanos or for one.
+async fn sources(user: &User) -> laravel::Result<Vec<Source>> {
+    let connections = models::connections(user.id).await?;
+    let names = models::names_for_models(&connections);
+    let typed = NanoChoice::query()
+        .filter(NanoChoice::user_id.eq(user.id))
+        .filter(NanoChoice::model_connection_id.is_not_null())
+        .order_by(NanoChoice::id.asc())
+        .get()
+        .await?
+        .into_iter()
+        .map(|choice| choice.model_connection_id.zip(choice.model_name));
+    let typed: Vec<_> = iter::once(user.model_connection_id.zip(user.model_name.clone()))
+        .chain(typed)
+        .flatten()
+        .collect();
+
+    Ok(connections
+        .into_iter()
+        .zip(names)
+        .map(|(connection, name)| {
+            let mut models: Vec<_> = connection
+                .models
+                .0
+                .iter()
+                .map(|model| (model.id.clone(), format!("{} {}", model.id, model.name).to_lowercase()))
+                .collect();
+
+            for (_, id) in typed.iter().filter(|(from, _)| *from == connection.id) {
+                if !models.iter().any(|(known, _)| known == id) {
+                    models.push((id.clone(), id.to_lowercase()));
+                }
+            }
+
+            Source {
+                id: connection.id,
+                name,
+                models,
+            }
+        })
+        .collect())
+}
+
+fn named(sources: &[Source], id: Option<u64>) -> Option<&str> {
+    let source = sources.iter().find(|source| Some(source.id) == id)?;
+
+    Some(&source.name)
+}
+
 /// A model from this person's connections, by its ID, and by the name `list_models` has for the connection.
 async fn pick(
     person: Person,
     wanted: &str,
     provider: Option<&str>,
 ) -> laravel::Result<Result<Option<(u64, String)>, String>> {
-    let wanted = wanted.trim();
-    let provider = provider.map(str::trim).filter(|provider| !provider.is_empty());
-
     if wanted == MAIN {
         return Ok(Ok(None));
     }
 
-    let connections = models::connections(person.id()).await?;
-    let names = models::names_for_models(&connections);
-    let having: Vec<_> = connections
+    let sources = sources(&User::find_or_fail(person.id()).await?).await?;
+    let having: Vec<_> = sources
         .iter()
-        .zip(&names)
-        .filter(|(connection, _)| connection.models.0.iter().any(|model| model.id == wanted))
-        .filter(|(_, name)| provider.is_none_or(|provider| name.eq_ignore_ascii_case(provider)))
+        .filter(|source| source.models.iter().any(|(id, _)| id == wanted))
+        .filter(|source| provider.is_none_or(|provider| source.name.eq_ignore_ascii_case(provider)))
         .collect();
 
     Ok(match having[..] {
-        [(connection, _)] => Ok(Some((connection.id, wanted.to_owned()))),
+        [source] => Ok(Some((source.id, wanted.to_owned()))),
         [] => Err(format!(
             "Your owner doesn't have that model{}. Look with list_models, or use {MAIN} for the one all their nanos \
              use.",
             if provider.is_some() { " there" } else { "" }
         )),
-        // Each may cost something else, and reads what the nano does...
-        _ => {
-            let names: Vec<_> = having.iter().map(|(_, name)| name.as_str()).collect();
-
-            Err(format!(
-                "Several of your owner's providers have that model: {}. Say which in provider, and ask them if you \
-                 don't know.",
-                names.join(", ")
-            ))
-        }
+        // Each may cost something else, and reads what the nano does. Others here may see this, so it names none...
+        _ => Err(
+            "Several of your owner's providers have that model. Look with list_models, and say which in provider. Ask \
+             them if you don't know."
+                .to_owned(),
+        ),
     })
 }
 
 fn read_effort(wanted: &str) -> Result<Option<Effort>, String> {
-    match wanted.trim() {
+    match wanted {
         MAIN => Ok(None),
         "low" => Ok(Some(Effort::Low)),
         "medium" => Ok(Some(Effort::Medium)),
@@ -717,34 +782,39 @@ pub async fn look_at_models(maker: &Nano, person: Person, search: &str) -> larav
     let main = models::main_model(&user).await?;
     let search = search.to_lowercase();
     let words: Vec<_> = search.split_whitespace().collect();
-    let connections = models::connections(person.id()).await?;
-    let names = models::names_for_models(&connections);
-    let connections: Vec<_> = connections
+    let sources = sources(&user).await?;
+    let connections: Vec<_> = sources
         .iter()
-        .zip(names)
-        .map(|(connection, name)| {
-            let fitting: Vec<_> = connection
+        .map(|source| {
+            let fitting: Vec<_> = source
                 .models
-                .0
                 .iter()
-                .filter(|model| {
-                    let text = format!("{} {}", model.id, model.name).to_lowercase();
-
-                    // Whoever runs the provider wrote these, so nothing but IDs gets through...
-                    is_model_id(&model.id) && words.iter().all(|word| text.contains(word))
-                })
-                .map(|model| model.id.as_str())
+                // Whoever runs the provider wrote these, so nothing but IDs gets through...
+                .filter(|(id, text)| is_model_id(id) && words.iter().all(|word| text.contains(word)))
+                .map(|(id, _)| id)
                 .collect();
 
             json!({
-                "provider": name,
+                "provider": source.name,
                 "models": &fitting[..fitting.len().min(MODELS_NAMED)],
                 "not_shown": fitting.len().saturating_sub(MODELS_NAMED),
             })
         })
         .collect();
+    let main = json!({
+        "model": main.name(),
+        "provider": named(&sources, user.model_connection_id),
+        "effort": user.effort,
+    });
 
-    Ok(json!({ "main": { "model": main.name(), "effort": user.effort }, "connections": connections }))
+    Ok(json!({ "main": main, "connections": connections }))
+}
+
+/// Whether a nano was told how much to think and its model may not take that. Not all do, and some nobody knows.
+pub async fn may_ignore_effort(nano: &Nano, person: Person) -> bool {
+    ChosenModel::of(nano, person)
+        .await
+        .is_ok_and(|model| !model.takes_effort())
 }
 
 /// What each part says now and after. Only those that change, and for a new nano all there is.
@@ -935,7 +1005,9 @@ pub async fn look(maker: &Nano, person: Person, id: Option<u64>) -> laravel::Res
                 .await?
         }
     };
-    let main = models::main_model(&User::find_or_fail(person.id()).await?).await?;
+    let user = User::find_or_fail(person.id()).await?;
+    let main = models::main_model(&user).await?;
+    let sources = sources(&user).await?;
     let mut by_others = false;
     let mut described = Vec::with_capacity(found.len());
 
@@ -946,7 +1018,15 @@ pub async fn look(maker: &Nano, person: Person, id: Option<u64>) -> laravel::Res
                 .iter()
                 .any(|routine| routine.is_marked() || Person::from(routine) != person);
 
-        let mut about = card(maker, person, nano, &routines, main.name()).await?;
+        let mut about = card(maker, person, nano, &routines).await?;
+        let own = nano_choices::of(nano, person).await?;
+        let (model, from) = match own.model_connection_id.zip(own.model_name.as_deref()) {
+            Some((from, model)) => (Some(model), Some(from)),
+            None => (main.name(), user.model_connection_id),
+        };
+        about["model"] = json!(model);
+        about["provider"] = json!(named(&sources, from));
+        about["effort"] = json!(own.effort.or(user.effort));
 
         if id.is_some() {
             about["instructions"] = json!(nano.job);
@@ -983,13 +1063,7 @@ pub async fn look(maker: &Nano, person: Person, id: Option<u64>) -> laravel::Res
     Ok((found, by_others))
 }
 
-async fn card(
-    maker: &Nano,
-    person: Person,
-    nano: &Nano,
-    routines: &[Routine],
-    main_model: Option<&str>,
-) -> laravel::Result<Value> {
+async fn card(maker: &Nano, person: Person, nano: &Nano, routines: &[Routine]) -> laravel::Result<Value> {
     let unfinished = runs::unfinished(vec![nano.id]).await?;
     let questions = unfinished
         .iter()
@@ -1003,7 +1077,6 @@ async fn card(
         .order_by(Run::id.desc())
         .first()
         .await?;
-    let model = nano_choices::of(nano, person).await?.model_name;
     let zone = routines::zone(person).await?;
     let when = |at: laravel::time::Timestamp| {
         at.to_zoned_datetime(zone.clone())
@@ -1019,7 +1092,6 @@ async fn card(
         "introduction": nano.introduction,
         "color": nano.color,
         "picture": nano.picture.as_deref().map(picture_name),
-        "model": model.as_deref().or(main_model),
         "state": if nano.archived_at.is_some() {
             "set aside"
         } else if is_at_work {

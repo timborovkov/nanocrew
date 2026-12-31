@@ -14,7 +14,7 @@ pub const GUIDE: &str = "You can also manage the other nanos. Make or change one
     have to talk about, make_group puts you and them in one chat, and post_to_group writes there: name those who \
     should answer with an @.";
 
-/// See the nanos here, also those set aside: what each does, its model, whether it's at work, when it last did
+/// See the nanos here, also those set aside: what each does, its model and how much it thinks, whether it's at work, when it last did
 /// something, its routines, and whether it waits for your owner, and which groups you're in. With an id, you also get that nano's full
 /// instructions and the version you need to change them.
 #[ai::tool(sequential)]
@@ -91,12 +91,11 @@ pub async fn create_nano(
         effort,
         ..Wanted::default()
     };
+    let has_effort = wanted.effort.is_some();
     let nano = carry_out(agent, &call, "create_nano", Deed::Create, wanted).await?;
+    let note = "It's there now, and does nothing until someone writes to it.";
 
-    Ok(outcome(
-        &nano,
-        "It's there now, and does nothing until someone writes to it.",
-    ))
+    Ok(outcome(&nano, &with_effort(agent, &nano, has_effort, note).await))
 }
 
 /// Change another nano. Leave out what stays the same. Its instructions are replaced as a whole, so read them first
@@ -142,9 +141,11 @@ pub async fn change_nano(
         effort,
         version,
     };
+    let has_effort = wanted.effort.is_some();
     let nano = carry_out(agent, &call, "change_nano", Deed::Change, wanted).await?;
+    let note = "Changed. It goes by this from its next message on.";
 
-    Ok(outcome(&nano, "Changed. It goes by this from its next message on."))
+    Ok(outcome(&nano, &with_effort(agent, &nano, has_effort, note).await))
 }
 
 /// Set a nano aside when it isn't needed any more. It stops working, also its routines, and keeps everything it has.
@@ -287,6 +288,15 @@ async fn carry_out(
     };
 
     managing::carry_out(&call, deed, wanted).await
+}
+
+/// Nobody should hear that a nano thinks harder now if its model takes no such thing.
+async fn with_effort(agent: &NanoAgent, nano: &Nano, has_effort: bool, note: &str) -> String {
+    if has_effort && managing::may_ignore_effort(nano, agent.gate.person()).await {
+        format!("{note} Its model isn't known to take that effort though, so it may think as much as before.")
+    } else {
+        note.to_owned()
+    }
 }
 
 fn run_id(agent: &NanoAgent) -> laravel::Result<u64> {

@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use app::actions::delegation::{MAX_ASKS, MAX_DEPTH};
-use app::actions::managing::{MAX_GROUPS, MAX_MADE};
+use app::actions::managing::{self, MAX_GROUPS, MAX_MADE};
 use app::actions::nanos::{self, open_conversation};
 use app::actions::{approvals, chats, groups, nano_choices, runs};
 use app::ai::{NanoAgent, Reviewer};
@@ -363,6 +363,9 @@ async fn never_ask_also_goes_for_a_model_of_its_own(_app: Application) -> larave
         (Some("thrifty-1"), Some(Effort::High))
     );
 
+    // The test has no list of what models take, and nobody should hear that this did something for sure.
+    assert!(result(&mira).await?.contains("isn't known to take that effort"));
+
     say(&mira, "Undo that").await?;
     let choice = nano_choices::of(&otto, &user).await?;
     assert_eq!((choice.model_name, choice.effort), (None, None));
@@ -426,12 +429,14 @@ async fn it_finds_only_the_models_of_whoever_it_works_for(_app: Application) -> 
 #[laravel::test]
 async fn two_accounts_with_one_provider_are_told_apart(app: Application) -> laravel::Result<()> {
     let (user, mira, otto) = team(ApprovalMode::Auto).await?;
+    let mut names = Vec::new();
     for hint in ["work@example.com", "home@example.com"] {
         let mut connection = connect(&user, &["thrifty-1"]).await?;
         update!(connection {
             key_hint: Some(hint.to_owned())
         })
         .await?;
+        names.push(format!("Anthropic {}", connection.id));
     }
     let to = |provider: Option<&str>| {
         Reply::call(
@@ -442,7 +447,7 @@ async fn two_accounts_with_one_provider_are_told_apart(app: Application) -> lara
     let fake = ai::fake()
         .script::<NanoAgent>([Reply::call("list_models", json!({})), Reply::text("Two.")])
         .script::<NanoAgent>([to(None)])
-        .script::<NanoAgent>([to(Some("Anthropic 2"))])
+        .script::<NanoAgent>([to(Some(&names[1]))])
         .script::<NanoAgent>([Reply::text("Done.")])
         .script::<NanoAgent>([
             Reply::call("change_nano", json!({ "id": otto.id, "model": "main" })),
@@ -453,7 +458,7 @@ async fn two_accounts_with_one_provider_are_told_apart(app: Application) -> lara
     // The model never gets to know whose accounts they are...
     say(&mira, "Which models are there?").await?;
     let found = result(&mira).await?;
-    assert!(found.contains("Anthropic 1") && found.contains("Anthropic 2") && !found.contains("example.com"));
+    assert!(names.iter().all(|name| found.contains(name)) && !found.contains("example.com"));
 
     // ...so it's told that there are two, and says which. Their owner sees whose that is.
     say(&mira, "Give Otto the one at home").await?;
@@ -469,11 +474,93 @@ async fn two_accounts_with_one_provider_are_told_apart(app: Application) -> lara
         Some("thrifty-1")
     );
 
+    // Nor does anyone else here...
+    let jonas = person(ApprovalMode::Ask).await?;
+    join(&jonas, space_of(&user)).await?;
+    let seen = serde_json::to_string(&chats::load(&mira, &jonas).await?)?;
+    assert!(
+        seen.contains("change_nano") && !names.iter().any(|name| seen.contains(name)),
+        "{seen}"
+    );
+
     say(&mira, "Back to the usual one").await?;
     assert_eq!(nano_choices::of(&otto, &user).await?.model_name, None);
     fake.assert_prompted::<Reviewer>(|prompt| {
         prompt.text.contains("thrifty-1") && !prompt.text.contains("example.com")
     });
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_model_someone_typed_in_counts_too(_app: Application) -> laravel::Result<()> {
+    let (mut user, mira, otto) = team(ApprovalMode::Auto).await?;
+    let connection = connect(&user, &["thrifty-1"]).await?;
+    nano_choices::set_model(&otto, &user, Some((connection.id, "my-finetune".to_owned()))).await?;
+    let _fake = NanoAgent::fake().script([makes_with("Cal", "my-finetune", "")]);
+
+    say(&mira, "Get one like Otto").await?;
+    let run = latest(&mira).await?;
+    assert_eq!(run.status, RunStatus::Waiting);
+
+    nano_choices::set_effort(&otto, &user, Some(Effort::High)).await?;
+    update!(user {
+        model_connection_id: Some(connection.id),
+        model_name: Some("typed-main".to_owned()),
+        effort: Some(Effort::Medium),
+    })
+    .await?;
+
+    let (seen, _) = managing::look(&mira, (&user).into(), None).await?;
+    let used = |at: usize| {
+        let nano = &seen["nanos"][at];
+
+        json!([nano["model"], nano["provider"], nano["effort"]])
+    };
+    assert_eq!(used(0), json!(["typed-main", "Anthropic", "medium"]));
+    assert_eq!(used(1), json!(["my-finetune", "Anthropic", "high"]));
+    let found = managing::look_at_models(&mira, (&user).into(), "typed").await?;
+    assert_eq!(
+        found,
+        json!({
+            "main": { "model": "typed-main", "provider": "Anthropic", "effort": "medium" },
+            "connections": [{ "provider": "Anthropic", "models": ["typed-main"], "not_shown": 0 }],
+        })
+    );
+
+    // What all of them use is nothing to ask about...
+    for (model, effort, is_asked) in [
+        ("typed-main", "Medium", false),
+        ("thrifty-1", "medium", true),
+        ("typed-main", "low", true),
+    ] {
+        let wanted = json!({ "name": "Bea", "role": "", "instructions": "Sort.", "model": model, "effort": effort });
+        let change = managing::of(&mira, &run, ApprovalMode::Auto, "create_nano", &wanted).await?;
+        let change = change.expect("it works").expect("a change");
+        assert_eq!(change.for_owner.is_some(), is_asked, "{model} {effort}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn empty_inputs_are_left_out_and_a_provider_needs_a_model(_app: Application) -> laravel::Result<()> {
+    let (user, mira, otto) = team(ApprovalMode::Never).await?;
+    connect(&user, &["thrifty-1"]).await?;
+    let _fake = NanoAgent::fake()
+        .script([makes_with("Ada", "", ""), Reply::text("Done.")])
+        .script([
+            Reply::call("change_nano", json!({ "id": otto.id, "provider": "Anthropic" })),
+            Reply::text("Which model?"),
+        ]);
+
+    say(&mira, "Get Ada").await?;
+    let ada = called("Ada").await?.expect("Ada");
+    let choice = nano_choices::of(&ada, &user).await?;
+    assert_eq!((choice.model_name, choice.effort), (None, None));
+
+    say(&mira, "Put Otto there").await?;
+    assert!(result(&mira).await?.contains("which of that provider's models"));
 
     Ok(())
 }

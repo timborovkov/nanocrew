@@ -315,6 +315,11 @@ impl ChosenModel {
         }
     }
 
+    /// Whether it's told to think as much as its person chose, if they did.
+    pub fn takes_effort(&self) -> bool {
+        self.effort.is_none_or(|effort| self.efforts.contains(&effort))
+    }
+
     /// How much it's told to think. Checking a call, summing up and tidying are small tasks, whatever the person chose.
     fn effort_for(&self, purpose: Purpose) -> Option<Effort> {
         let effort = match purpose {
