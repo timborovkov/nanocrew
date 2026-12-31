@@ -5,12 +5,12 @@ use laravel::session::StartSession;
 
 use crate::actions::{managed_apps as managed, sign_ins, sso};
 use crate::http::handlers::{
-    answers, apis, approval_queue, approval_rules, approval_settings, approvals, archives, artifact_settings,
-    backup_downloads, backups, call_settings, chat_accounts, chat_apps, chat_reads, chatgpt_sign_ins, coding_computers,
-    coding_terminals, coding_workplaces, computer_places, computers, confirmations, connection_checks,
-    connection_sign_ins, connection_tests, connection_tools, connections, devices, dictations, feed, files,
-    given_files, given_logins, goals, group_files, group_messages, group_stops, groups, history_tools, images, imports,
-    incoming_calls, invited_accounts, invites, joins, learning, list_exports, list_imports, lists, live_voice,
+    answers, apis, approval_queue, approval_rules, approval_settings, approvals, archives, artifact_data,
+    artifact_settings, backup_downloads, backups, call_settings, chat_accounts, chat_apps, chat_reads,
+    chatgpt_sign_ins, coding_computers, coding_terminals, coding_workplaces, computer_places, computers, confirmations,
+    connection_checks, connection_sign_ins, connection_tests, connection_tools, connections, devices, dictations, feed,
+    files, given_files, given_logins, goals, group_files, group_messages, group_stops, groups, history_tools, images,
+    imports, incoming_calls, invited_accounts, invites, joins, learning, list_exports, list_imports, lists, live_voice,
     mail_accounts, mail_codes, mailboxes, managed_apps, meeting_settings, meetings, memories, messages, model_choices,
     model_connections, model_tests, nano_files, nano_pictures, nanos, notifications, old_files, open_spaces,
     own_computer_codes, own_computers, page_frames, page_links, page_records, page_versions, pages, passkey_logins,
@@ -243,6 +243,15 @@ pub fn routes(route: &mut Router) {
                     restored_records::store_all,
                 );
                 route.delete("/lists/{list}/imports/{import}", list_imports::destroy);
+            });
+
+        // An artifact saves by itself, and has a bug now and then...
+        route
+            .middleware(Throttle::per_minute(120).bucket("artifact-data"))
+            .group(|route| {
+                route.put("/pages/{page}/data", artifact_data::update);
+                route.delete("/pages/{page}/data", artifact_data::destroy);
+                route.delete("/pages/{page}/data/mine", artifact_data::destroy_own);
             });
 
         route.get("/spaces/{space}/tasks", tasks::index);

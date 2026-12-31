@@ -43,6 +43,8 @@ pub enum FeedEvent {
     ListChanged { list_id: u64 },
     /// A page has another version, so what it shows of lists may be others.
     PageChanged { page_id: u64 },
+    /// An HTML artifact saved something. For what's only one person's, just they hear it.
+    ArtifactDataChanged { page_id: u64 },
     /// Something on a space's board changed.
     TasksChanged { space_id: u64 },
     /// The spaces this person is in are others now.

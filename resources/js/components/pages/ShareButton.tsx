@@ -33,6 +33,8 @@ interface Props {
     shown: number;
     nanoName: string;
     hasLists: boolean;
+    /** Whether it can save something. */
+    remembers: boolean;
 }
 
 /** Who can see it. Only people in its space get here, and nanos have no way to do any of this. */
@@ -90,7 +92,7 @@ function WhoSees({ page }: { page: OwnPage }) {
         : `Only ${isShared ? 'people in this space' : 'you'} can see it now.`;
 }
 
-function ShareSettings({ page, shown, nanoName, hasLists }: Props) {
+function ShareSettings({ page, shown, nanoName, hasLists, remembers }: Props) {
     const id = useId();
     const [error, setError] = useState<string>();
     const [saving, setSaving] = useState(false);
@@ -134,6 +136,12 @@ function ShareSettings({ page, shown, nanoName, hasLists }: Props) {
                 <p className="text-body-sm text-muted-foreground">
                     The lists on it, and everything counted from them, never show up for someone
                     with the link.
+                </p>
+            )}
+            {remembers && (
+                <p className="text-body-sm text-muted-foreground">
+                    What it saves in here never shows up for someone with the link, and they can’t
+                    save anything.
                 </p>
             )}
             <Problem text={error} />

@@ -1,6 +1,8 @@
 import type { ReloadOptions } from '@inertiajs/core';
 import { useEffect, useSyncExternalStore } from 'react';
 
+import { DATA_PROPS } from '@/lib/artifact-data';
+import type { ArtifactData } from '@/lib/artifact-data';
 import { listen } from '@/lib/feed-line';
 import { checkConnection } from '@/lib/online';
 import { oncePerFrame } from '@/lib/once-per-frame';
@@ -43,6 +45,8 @@ interface Watch {
     page?: number;
     /** The space whose tasks they read. */
     tasks?: number;
+    /** The artifact whose saved data they are. */
+    remembered?: number;
 }
 
 const watches = new Set<Watch>();
@@ -78,6 +82,14 @@ function openFeed(): () => void {
         if (event.type === 'page_changed') {
             [...watches]
                 .filter(({ page }) => page === event.page_id)
+                .forEach(({ props }) => live.request(props));
+
+            return;
+        }
+
+        if (event.type === 'artifact_data_changed') {
+            [...watches]
+                .filter(({ remembered }) => remembered === event.page_id)
                 .forEach(({ props }) => live.request(props));
 
             return;
@@ -278,6 +290,31 @@ export function useTaskProps(props: readonly string[], space: number): void {
     }, [props, space]);
 }
 
+/**
+ * What an artifact remembers, loaded again once any of it changes. An answer about the one that was open before
+ * it may still come, and then this asks for its own.
+ */
+export function useArtifactData(page: number, data: ArtifactData | null): ArtifactData | undefined {
+    const isOther = data !== null && data.page !== page;
+
+    useEffect(() => {
+        // No lists, or it would also load again for each of those...
+        const watch = { props: DATA_PROPS, lists: [], remembered: page };
+        watches.add(watch);
+
+        return () => {
+            watches.delete(watch);
+        };
+    }, [page]);
+    useEffect(() => {
+        if (isOther) {
+            live.request(DATA_PROPS);
+        }
+    }, [isOther]);
+
+    return data === null || isOther ? undefined : data;
+}
+
 /** Load a prop that only comes when it's asked for, and again once one of these lists changes. */
 export function useOptionalListProp(props: readonly string[], lists: readonly number[]): void {
     const isNeeded = lists.length > 0;
@@ -312,7 +349,7 @@ function notify(): void {
     listeners.forEach((listener) => listener());
 }
 
-const BESIDE_CHAT = ['artifact', 'views', 'openedFile'];
+const BESIDE_CHAT = ['artifact', 'views', 'openedFile', ...DATA_PROPS];
 
 const LIVE_PROPS = [
     'space',

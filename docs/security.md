@@ -134,6 +134,8 @@ Scripts, styles and fonts can load from a few well-known sites, the same ones as
 
 A link in one opens only after you've seen where it goes. Still, don't type a password into one. One limit: a script written to get around this can still send out a little over WebRTC, which browsers use for calls and have no rule against. Another could ask one of those sites for a file whose name says something, which only that site sees, or let a public count of downloads say a little.
 
+[What an artifact remembers](using.md#what-an-artifact-remembers) is on your server. The frame can only ask the page around it, and the server checks each time who may read and save what. A nano never gets what's only one person's, and what everyone shares reaches it marked as untrusted, like web pages. But an artifact is a program its nano wrote. It sees what it keeps for you and what you type into it, and could copy that into the shared part, or send a little of it out as above.
+
 ## Other people
 
 - [What people in your space can see](sharing.md#what-others-can-see), and [what an artifact's link shows](sharing.md#artifacts).

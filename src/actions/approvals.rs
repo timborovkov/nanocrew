@@ -1686,7 +1686,10 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
     let workplaces = workplaces_of(nano, run.into(), &pending).await?;
     let computers = computers_of(nano, run.into(), &pending).await?;
     let changed = |call: &PendingApproval| {
-        let changes = matches!(call.tool.as_str(), "change_page" | "change_artifact");
+        let changes = matches!(
+            call.tool.as_str(),
+            "change_page" | "change_artifact" | "save_artifact_data"
+        );
 
         call.arguments["id"].as_u64().filter(|_| changes)
     };

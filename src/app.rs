@@ -277,7 +277,14 @@ pub fn configure() -> ApplicationBuilder {
 
             // "report " and "report" are two files, and deleting one mustn't delete the other...
             // And what someone made of a mail goes out just as they left it...
-            middleware.replace(TrimStrings::except(["path", "folder", "file", "edits.*.text"]));
+            // So is a key under which an artifact saved something...
+            middleware.replace(TrimStrings::except([
+                "path",
+                "folder",
+                "file",
+                "edits.*.text",
+                "changes.*.key",
+            ]));
 
             // Signing in with ChatGPT comes back to this one, whatever people opened...
             if host_of(&config.app.url) == "localhost" {

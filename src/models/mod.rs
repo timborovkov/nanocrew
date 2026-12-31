@@ -1,4 +1,5 @@
 pub mod approval_rule;
+pub mod artifact_entry;
 pub mod artifact_setting;
 pub mod awaited_command;
 mod backup;
@@ -65,6 +66,7 @@ pub mod voice_choice;
 pub mod words;
 
 pub use approval_rule::{ApprovalMode, ApprovalRule, ApprovalRulePolicy, Effect, RuleKind};
+pub use artifact_entry::ArtifactEntry;
 pub use artifact_setting::ArtifactSetting;
 pub use awaited_command::AwaitedCommand;
 pub use backup::{BackupRun, BackupSchedule, BackupStatus, NanoFiles};

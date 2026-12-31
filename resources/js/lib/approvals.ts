@@ -118,6 +118,8 @@ const TOOLS: Record<string, string> = {
     change_page: 'Change its pages',
     list_pages: 'List artifacts',
     look_at_page: 'Read artifacts',
+    read_artifact_data: 'Read what artifacts remember',
+    save_artifact_data: 'Change what its artifacts remember',
     save_picture: 'Save pictures from the web',
     make_picture: 'Make and change pictures',
     make_list: 'Make lists',
@@ -232,6 +234,8 @@ export function ruleScope({ kind, value, effect }: RuleTarget & Pick<Rule, 'effe
         case 'save_records':
         case 'delete_records':
             return 'Every nano can do this in any list of its space without asking, however many records it changes and even after reading something from outside.';
+        case 'save_artifact_data':
+            return 'Every nano can change what its own artifacts remember without asking, however much it is and even after reading something from outside.';
         case 'add_task':
         case 'change_task':
         case 'comment_on_task':
@@ -347,6 +351,7 @@ const QUESTIONS: Record<string, string> = {
     change_artifact: 'Change this artifact?',
     make_page: 'Make this page?',
     change_page: 'Change this page?',
+    save_artifact_data: 'Change what this artifact remembers?',
     save_picture: 'Save this picture?',
     make_picture: 'Make this picture? It can cost money.',
     make_list: 'Make this list?',
@@ -372,7 +377,13 @@ const QUESTIONS: Record<string, string> = {
 const MEMORY = new Set(['remember', 'correct_memory', 'forget_memory']);
 const ROUTINES = new Set(['create_routine', 'change_routine', 'delete_routine']);
 const SKILLS = new Set(['save_skill', 'change_skill']);
-const LISTS = new Set(['make_list', 'change_list', 'save_records', 'delete_records']);
+const RECORDS = new Set([
+    'make_list',
+    'change_list',
+    'save_records',
+    'delete_records',
+    'save_artifact_data',
+]);
 
 /**
  * The card a call waits for. Nothing in a step runs until its owner answers, so that may be a card about
@@ -416,7 +427,7 @@ export function reasons(asked: Question[]): string[] {
 function outside(tool: string): string | undefined {
     const wanted = MEMORY.has(tool)
         ? 'remembered'
-        : ROUTINES.has(tool) || SKILLS.has(tool) || LISTS.has(tool)
+        : ROUTINES.has(tool) || SKILLS.has(tool) || RECORDS.has(tool)
           ? 'done'
           : undefined;
 

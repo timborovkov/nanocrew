@@ -11,7 +11,8 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { besideChat, fullScreen, listsOf } from '@/lib/artifacts';
 import type { Opened } from '@/lib/artifacts';
-import { useListProps } from '@/lib/feed';
+import type { ArtifactData } from '@/lib/artifact-data';
+import { useArtifactData, useListProps } from '@/lib/feed';
 import { RECORD_PROPS } from '@/lib/records';
 import type { ListView } from '@/lib/records';
 import { reveal } from '@/lib/reveal';
@@ -25,19 +26,23 @@ interface Props {
     artifact: Opened;
     /** What's in the lists on it, if it's a page. */
     views: ListView[];
+    /** What it remembers, if it's HTML. */
+    artifactData: ArtifactData | null;
     /** Whether it was open when the page loaded. */
     wasOpen: boolean;
     onClose: () => void;
 }
 
 /** What a nano made, beside the chat about it. */
-export default function ArtifactPanel({ nano, artifact, views, wasOpen, onClose }: Props) {
+export default function ArtifactPanel(props: Props) {
+    const { nano, artifact, views, artifactData, wasOpen, onClose } = props;
     const { page, shown } = artifact;
     const [asCode, setAsCode] = useState(false);
     const [error, setError] = useState<string>();
     const chosen = new URLSearchParams(usePage().url.split('?')[1]).get('revision');
     const address = (revision?: number) => besideChat(nano.id, page.id, revision);
 
+    const data = useArtifactData(page.id, artifactData);
     useListProps(OPENED, NO_LISTS, page.id);
     useListProps(RECORD_PROPS, listsOf(views), page.id);
 
@@ -53,6 +58,7 @@ export default function ArtifactPanel({ nano, artifact, views, wasOpen, onClose 
                         artifact={artifact}
                         nanoName={nano.name}
                         hasLists={views.length > 0}
+                        data={data}
                         heading="h2"
                         asCode={asCode}
                         onAsCode={setAsCode}
@@ -99,6 +105,7 @@ export default function ArtifactPanel({ nano, artifact, views, wasOpen, onClose 
                         asCode={asCode}
                         pictures={`/pages/${page.id}/pictures/`}
                         lists={{ page: page.id, revision: shown.number, views }}
+                        memory={{ page: page.id, data, canSave: shown.number === page.revision }}
                     />
                 </div>
             </div>

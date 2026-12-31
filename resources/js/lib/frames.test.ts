@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { fakeBrowser } from '@/lib/browser.fake';
+import type { ArtifactData, Save } from '@/lib/artifact-data';
 import type * as frames from '@/lib/frames';
 import { readFrame, SANDBOX } from '@/lib/frames';
 
@@ -38,6 +39,29 @@ describe('what a frame says', () => {
             expect(readFrame(said, here)).toBeUndefined();
         }
     });
+
+    test('can be something to save, if it has the right shape', () => {
+        const save: Save = { id: 1, scope: 'shared', key: 'votes', value: '1', version: 0 };
+        expect(readFrame({ save: { ...save, page: 7 } }, here)).toEqual({ kind: 'save', save });
+        expect(
+            readFrame({ save: { ...save, scope: 'mine', value: null, version: undefined } }, here),
+        ).toMatchObject({ save: { scope: 'mine', value: null } });
+
+        for (const wrong of [
+            { id: '1' },
+            { scope: 'ben' },
+            { key: 1 },
+            { key: 'a'.repeat(201) },
+            { value: { a: 1 } },
+            { value: 'a'.repeat(64 * 1024 + 1) },
+            { version: -1 },
+            { version: '1' },
+        ]) {
+            expect(readFrame({ save: { ...save, ...wrong } }, here)).toBeUndefined();
+        }
+
+        expect(readFrame({ save: 'all' }, here)).toBeUndefined();
+    });
 });
 
 test('HTML that may have frozen the tab waits, and any other runs', async () => {
@@ -72,10 +96,11 @@ test('HTML that may have frozen the tab waits, and any other runs', async () => 
 });
 
 /** The script of the real frame, in a page where time only passes when a test says so. */
-async function openFrame() {
+async function openFrame(given: object = {}) {
     const file = new URL('../../../src/http/handlers/page_frames.rs', import.meta.url);
     const [, script = ''] = /<script>([^]*?)<\/script>/.exec(await Bun.file(file).text()) ?? [];
-    const app = { postMessage: () => undefined };
+    const said: { save?: Save }[] = [];
+    const app = { postMessage: (message: { save?: Save }) => said.push(message) };
     const heard: ((event: object) => void)[] = [];
     const later: { at: number; run: (time: number) => void }[] = [];
     let now = 0;
@@ -125,9 +150,13 @@ async function openFrame() {
     // eslint-disable-next-line no-implied-eval
     const start = new Function(...Object.keys(page), script) as (...parts: unknown[]) => void;
     start(...Object.values(page));
-    tell({ source: '<p>Costs</p>' });
+    tell({ source: '<p>Costs</p>', ...given });
 
     return {
+        window,
+        tell,
+        /** What it asked to be saved since the last time. */
+        asked: () => said.splice(0).flatMap(({ save }) => save ?? []),
         type: () => tell({ typing: true }),
         press: () => {
             isInside = true;
@@ -197,5 +226,211 @@ describe('an animation in a frame', () => {
         heavy.type();
         expect(heavy.moves(80, 300)).toBe(false);
         expect(heavy.moves(80, 1000)).toBe(true);
+    });
+});
+
+interface Part {
+    get: (key: string) => unknown;
+    all: () => Record<string, unknown>;
+    set: (key: string, value: unknown) => Promise<void>;
+    remove: (key: string) => Promise<void>;
+    update: (key: string, change: (old: unknown) => unknown) => Promise<void>;
+    onChange: (listener: (keys: string[]) => void) => () => void;
+}
+
+type Entries = Record<string, [value: unknown, version: number]>;
+
+function dataOf(asOf: number, shared: Entries, mine: Entries = {}): ArtifactData {
+    const saved = (entries: Entries) =>
+        Object.fromEntries(
+            Object.entries(entries).map(([key, [value, version]]) => [
+                key,
+                { value: JSON.stringify(value), version },
+            ]),
+        );
+
+    return { page: 1, shared: saved(shared), mine: saved(mine), as_of: asOf };
+}
+
+/** A frame whose artifact remembers this. */
+async function openMemory(data?: ArtifactData, canSave = data !== undefined) {
+    const frame = await openFrame({ data, canSave });
+    const { nanocrew, localStorage } = frame.window as {
+        nanocrew: { shared: Part; mine: Part; canSave: boolean };
+        localStorage: Storage;
+    };
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    return {
+        ...frame,
+        nanocrew,
+        ...nanocrew,
+        localStorage,
+        settle,
+        answer: async (answer: object) => {
+            frame.tell(answer);
+            await settle();
+        },
+    };
+}
+
+/** What a promise was refused with, by name. */
+const refusal = (promise: Promise<unknown>) =>
+    promise.then(
+        () => 'saved',
+        (error: Error) => error.name,
+    );
+
+describe('what an artifact remembers', () => {
+    test('is there at once, and shows before it is saved', async () => {
+        const { shared, asked, answer, nanocrew } = await openMemory(
+            dataOf(1, { votes: [{ tea: 1 }, 5] }),
+        );
+        expect(nanocrew.canSave).toBe(true);
+        expect(shared.all()).toEqual({ votes: { tea: 1 } });
+        // What it does with a value changes nothing by itself...
+        (shared.get('votes') as { tea: number }).tea = 9;
+
+        const saving = shared.set('votes', { tea: 2 });
+        expect(shared.get('votes')).toEqual({ tea: 2 });
+        const [save] = asked();
+        expect(save).toEqual({
+            id: 1,
+            scope: 'shared',
+            key: 'votes',
+            value: '{"tea":2}',
+            version: 5,
+        });
+
+        await answer({ saved: 1, version: 6, data: dataOf(2, { votes: [{ tea: 2 }, 6] }) });
+        expect(await refusal(saving)).toBe('saved');
+        expect(shared.get('votes')).toEqual({ tea: 2 });
+    });
+
+    test('goes on from its own last change, and only saves the newest', async () => {
+        const { shared, asked, answer } = await openMemory(dataOf(1, {}));
+        const all = ['a', 'b', 'c'].map((text) => shared.set('note', text));
+        expect(asked()).toMatchObject([{ value: '"a"', version: 0 }]);
+
+        await answer({ saved: 1, version: 7, data: dataOf(2, { note: ['a', 7] }) });
+        expect(shared.get('note')).toBe('c');
+        expect(asked()).toMatchObject([{ value: '"c"', version: 7 }]);
+
+        await answer({ saved: 2, version: 8, data: dataOf(3, { note: ['c', 8] }) });
+        expect(await Promise.all(all.map(refusal))).toEqual(['saved', 'saved', 'saved']);
+    });
+
+    test('goes back to what someone else saved first, and says so', async () => {
+        const { shared, asked, answer } = await openMemory(dataOf(1, { note: ['old', 1] }));
+        const heard: string[][] = [];
+        shared.onChange((keys) => heard.push(keys));
+        const refused = [shared.set('note', 'mine'), shared.set('note', 'later')].map(refusal);
+
+        await answer({ refused: 1, reason: 'Conflict', data: dataOf(2, { note: ['theirs', 2] }) });
+        expect(await Promise.all(refused)).toEqual(['Conflict', 'Conflict']);
+        expect(shared.get('note')).toBe('theirs');
+        expect(heard).toEqual([['note']]);
+        expect(asked()).toHaveLength(1);
+    });
+
+    test('starts an update again when someone else was first', async () => {
+        const { shared, asked, answer, settle } = await openMemory(dataOf(1, { votes: [1, 1] }));
+        const adding = shared.update('votes', (old) => Number(old) + 1);
+        await settle();
+        expect(asked()).toMatchObject([{ value: '2', version: 1 }]);
+
+        await answer({ refused: 1, reason: 'Conflict', data: dataOf(2, { votes: [5, 2] }) });
+        expect(asked()).toMatchObject([{ value: '6', version: 2 }]);
+        await answer({ saved: 2, version: 3, data: dataOf(3, { votes: [6, 3] }) });
+        expect(await refusal(adding)).toBe('saved');
+
+        // Those that wait go together, each after the one before...
+        const more = [1, 2, 3].map((n) => shared.update('votes', (old) => Number(old) + n));
+        const wrong = refusal(
+            shared.update('votes', () => {
+                throw new RangeError();
+            }),
+        );
+        await settle();
+        expect(asked()).toMatchObject([{ value: '7', version: 3 }]);
+        await answer({ saved: 3, version: 4, data: dataOf(4, { votes: [7, 4] }) });
+        expect(asked()).toMatchObject([{ value: '12', version: 4 }]);
+        await answer({ saved: 4, version: 5, data: dataOf(5, { votes: [12, 5] }) });
+        expect(await Promise.all(more.map(refusal))).toEqual(['saved', 'saved', 'saved']);
+        expect(await wrong).toBe('RangeError');
+
+        // One that gives nothing back is a mistake, and deletes nothing...
+        expect(await refusal(shared.update('votes', () => undefined))).toBe('TypeError');
+        expect(shared.get('votes')).toBe(12);
+    });
+
+    test('changes when someone else saves, and never back to an older answer', async () => {
+        const { shared, answer } = await openMemory(dataOf(5, { a: [1, 1], b: [1, 1] }));
+        const heard: string[][] = [];
+        const stop = shared.onChange((keys) => heard.push(keys));
+
+        await answer({ data: dataOf(7, { a: [2, 2], c: [1, 1] }) });
+        await answer({ data: dataOf(6, { a: [1, 1] }) });
+        expect(shared.all()).toEqual({ a: 2, c: 1 });
+        expect(heard).toEqual([['a', 'b', 'c']]);
+
+        stop();
+        await answer({ data: dataOf(8, {}) });
+        expect(heard).toHaveLength(1);
+    });
+
+    test('has a localStorage of their own', async () => {
+        const { localStorage, mine, asked, answer } = await openMemory(
+            dataOf(1, {}, { theme: ['dark', 1], sizes: [[1], 1] }),
+        );
+        expect(localStorage.getItem('theme')).toBe('dark');
+        expect(localStorage.theme).toBe('dark');
+        // It only has text, and leaves everything else alone...
+        expect([localStorage.length, localStorage.key(0)]).toEqual([1, 'theme']);
+        expect(localStorage.getItem('sizes')).toBeNull();
+        expect(Object.keys(localStorage)).toEqual(['theme']);
+
+        localStorage.setItem('count', 1 as unknown as string);
+        localStorage.other = 'x';
+        expect(localStorage.getItem('count')).toBe('1');
+        expect(asked()).toMatchObject([
+            { scope: 'mine', key: 'count', value: '"1"', version: undefined },
+            { scope: 'mine', key: 'other', value: '"x"', version: undefined },
+        ]);
+
+        // It stays for as long as the tab does, also if it couldn't be saved...
+        await answer({ refused: 1, reason: 'NotSaved' });
+        expect(localStorage.getItem('count')).toBe('1');
+
+        localStorage.clear();
+        expect(localStorage).toHaveLength(0);
+        expect(mine.all()).toEqual({ sizes: [1] });
+        expect(() => localStorage.setItem('large', 'a'.repeat(70_000))).toThrow(DOMException);
+    });
+
+    test('is only for this tab where nothing can be saved', async () => {
+        const { localStorage, nanocrew, asked } = await openMemory();
+        localStorage.setItem('theme', 'dark');
+        expect(localStorage.getItem('theme')).toBe('dark');
+        expect(nanocrew.canSave).toBe(false);
+        expect(await refusal(nanocrew.shared.set('votes', 1))).toBe('ReadOnly');
+        expect(nanocrew.shared.all()).toEqual({});
+        expect(asked()).toEqual([]);
+    });
+
+    test('takes nothing that is too large or no JSON', async () => {
+        const { shared, asked } = await openMemory(dataOf(1, {}));
+
+        for (const [key, value] of [
+            ['', 1],
+            ['k'.repeat(201), 1],
+            ['a', 'a'.repeat(64 * 1024)],
+        ] as const) {
+            expect(await refusal(shared.set(key, value))).toBe('Invalid');
+        }
+
+        expect(await refusal(shared.set('a', undefined))).toBe('TypeError');
+        expect(asked()).toEqual([]);
+        expect(shared.all()).toEqual({});
     });
 });

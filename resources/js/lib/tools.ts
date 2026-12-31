@@ -715,6 +715,21 @@ export function describeTool(
                 title: result.title ? `Read “${reveal(asText(result.title))}”` : 'Read an artifact',
                 output: result.source === undefined ? plain : undefined,
             };
+        case 'read_artifact_data': {
+            const { id: _, ...rest } = use.arguments;
+
+            return {
+                title: 'Read what an artifact remembers',
+                input: readable(rest),
+                output: plain,
+            };
+        }
+        case 'save_artifact_data':
+            return {
+                title: `Change what ${artifact ? `“${reveal(artifact)}”` : 'an artifact'} remembers`,
+                input: entries(use.arguments.changes),
+                output: plain,
+            };
         case 'make_list': {
             const { name: _, ...rest } = use.arguments;
 
@@ -979,6 +994,17 @@ function ownNames(listed: unknown): string {
 }
 
 /** Inputs as lines of `name: value`, with everything in them on screen. */
+/** Each entry that an artifact would remember or forget, on a line of its own. */
+function entries(changes: unknown): string {
+    return asList(changes)
+        .map(({ key, value }) =>
+            typeof value === 'string'
+                ? `${reveal(asText(key))}: ${reveal(value)}`
+                : `Delete ${reveal(asText(key))}`,
+        )
+        .join('\n');
+}
+
 function readable(input: Record<string, unknown>): string {
     return Object.entries(input)
         .map(([name, value]) => {
