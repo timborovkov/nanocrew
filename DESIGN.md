@@ -215,6 +215,8 @@ A chat with something new since someone last looked has a dot at the end of its 
 
 What someone pinned is on top, in the order they put it, with a little space below it instead of a title. Below that, the nano or group used last comes first. The pin is under the time of its row. With several, dragging a row moves it, with a finger after a long press, and so does the menu that its pin opens. On a touch screen only what's pinned has one. Pulling a row to the left shows Pin and Archive (`SwipeRow`), and resting a finger on it opens a menu with both, which has a button for screen readers. From six chats on there's a search, because a field above three rows would only be in the way.
 
+The list only has nanos someone works with. What's archived is in the menu of the space (`SpaceMenu`), which opens `ArchivedNanos`, with a search of its own from six on, and a search finds it too, below the others.
+
 The sidebar is for chats, so they begin right under the search. All other places are in one row at its bottom, the `Dock`: an icon over a word for each, and last whoever is logged in, with a menu for their apps, their settings and the way out. It's for places people come back to all the time, and has room for four. What they set up once, like apps, goes in that menu or in the settings, and any other new place in a page that's there. What's left to set up is a card above it.
 
 On a phone that row is the `TabBar`, with Chats, Tasks, Approvals and You, which is the settings with the way out below them. It stays where it is on all of these pages, so they have no way back in their bar. Only what's opened from a chat or the list covers it. `lib/screens.ts` says which page is which.
