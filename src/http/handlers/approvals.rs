@@ -5,6 +5,7 @@ use crate::actions::devices::Login;
 use crate::actions::edited_calls::Edit;
 use crate::actions::runs;
 use crate::models::{Nano, NanoPolicy, Person, User};
+use crate::services::mcp::forms::Filled;
 
 #[laravel::input]
 #[validate(authorize(NanoPolicy::manage, route))]
@@ -22,6 +23,16 @@ pub struct Answer {
     /// What they changed in the calls, if anything.
     #[serde(default)]
     pub edits: Vec<Change>,
+    /// What they filled in where a server wants to know something. Empty if it only wants a yes.
+    pub filled: Option<Vec<Entry>>,
+}
+
+#[laravel::input]
+pub struct Entry {
+    pub call: String,
+    pub form: String,
+    pub field: String,
+    pub value: Option<String>,
 }
 
 #[laravel::input]
@@ -52,10 +63,27 @@ pub async fn store(
             text: change.text.unwrap_or_default(),
         })
         .collect();
+    let filled: Option<Vec<_>> = answer.filled.map(|entries| {
+        let filled = entries.into_iter().map(|entry| {
+            let filled = Filled {
+                form: entry.form,
+                field: entry.field,
+                value: entry.value.unwrap_or_default(),
+            };
+
+            (entry.call, filled)
+        });
+
+        filled.collect()
+    });
     let person = Person::from(&user);
     // A yes lets a nano go ahead, and may do so from now on...
     let answered = Login::of(&session)
-        .transaction(async || runs::record_edited(&nano, person, answer.message_id, &answer.calls, reply, &edits).await)
+        .transaction(async || {
+            let (message_id, calls) = (answer.message_id, &answer.calls);
+
+            runs::record_filled(&nano, person, message_id, calls, reply, &edits, filled.as_deref()).await
+        })
         .await?;
 
     if !answered {

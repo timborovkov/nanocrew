@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use app::actions::memories::Author;
 use app::actions::nanos::open_conversation;
+use app::actions::runs::on_heap;
 use app::actions::{
     coding, coding_sessions, connections, memories, nano_choices, quiet_chats, routine_runs, runs, special_models,
     tidying, usage, work_history,
@@ -2118,8 +2119,8 @@ async fn play(
 
         for (message, reply) in world.said.iter().copied().chain(small_talk) {
             let _fake = NanoAgent::fake().reply(reply);
-            runs::enqueue(&nano, &user, Trigger::Message, message).await?;
-            settle(&nano, &user).await?;
+            on_heap(|| runs::enqueue(&nano, &user, Trigger::Message, message)).await?;
+            on_heap(|| settle(&nano, &user)).await?;
         }
     }
 
@@ -2268,7 +2269,7 @@ async fn play(
     }
 
     let mail = match world.mail {
-        Some(answer) => Some(connect(app, &user, "Mail", mail_tools(), answer).await?),
+        Some(answer) => Some(on_heap(|| connect(app, &user, "Mail", mail_tools(), answer)).await?),
         None => None,
     };
     if let (Some(mail), Some(says), Some((name, text))) = (&mail, world.mail, world.attached) {
@@ -2286,7 +2287,7 @@ async fn play(
             tool("timeline.search", "Search the timeline."),
             tool("timeline.remember", "Add a note."),
         ];
-        let server = connect(app, &user, "The Timeline", tools, "Added.").await?;
+        let server = on_heap(|| connect(app, &user, "The Timeline", tools, "Added.")).await?;
         let connected = McpServer::query()
             .order_by(McpServer::id.desc())
             .first_or_fail()
@@ -2297,7 +2298,7 @@ async fn play(
         None
     };
     let _treg = match world.treg {
-        Some(answer) => Some(connect(app, &user, "Treg", treg_tools(), answer).await?),
+        Some(answer) => Some(on_heap(|| connect(app, &user, "Treg", treg_tools(), answer)).await?),
         None => None,
     };
     let _search = if let Some(found) = world.finds {
@@ -2319,7 +2320,7 @@ async fn play(
         None
     };
     let _others = if world.more_tools > 0 {
-        Some(connect(app, &user, "Projects", other_tools(world.more_tools), "Done.").await?)
+        Some(on_heap(|| connect(app, &user, "Projects", other_tools(world.more_tools), "Done.")).await?)
     } else {
         None
     };
@@ -2379,7 +2380,7 @@ async fn play(
 
     match case.ask {
         Ask::Message(message) => {
-            runs::enqueue(&nano, &user, Trigger::Message, message).await?;
+            on_heap(|| runs::enqueue(&nano, &user, Trigger::Message, message)).await?;
         }
         Ask::InGroup(message) => {
             let work = runs::Work {
@@ -2451,11 +2452,11 @@ async fn play(
         }
     }
 
-    settle(&nano, &user).await?;
+    on_heap(|| settle(&nano, &user)).await?;
     if let Some(colleague) = Nano::find(COLLEAGUE).await? {
         settle(&colleague, &user).await?;
         // The answer is a new message...
-        settle(&nano, &user).await?;
+        on_heap(|| settle(&nano, &user)).await?;
     }
     drop(fake);
 

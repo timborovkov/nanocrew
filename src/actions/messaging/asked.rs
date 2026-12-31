@@ -62,6 +62,11 @@ pub fn wants_to_pay(question: &Question) -> bool {
     Declared::pays(&question.tool)
 }
 
+/// Whether a server wants to know something first. Only the app's own card has what they can answer.
+pub fn wants_answers(question: &Question) -> bool {
+    question.inquiry.is_some()
+}
+
 /// Who a run works for and in which group, when that isn't plainly its owner in the nano's own chat.
 /// The card in the app says the same.
 async fn reason(run: &Run) -> laravel::Result<Option<String>> {
@@ -188,6 +193,15 @@ pub async fn describe(run: &Run, nano: &Nano, asked: &[Question]) -> laravel::Re
         if let Some(email) = email.filter(|email| !email.text.is_empty()) {
             parts.push(words("\n"));
             parts.push(Part::Block(reveal(&email.text)));
+        }
+
+        for form in question.inquiry.iter().flatten() {
+            let server = question
+                .connected
+                .as_ref()
+                .map_or("The server", |tool| tool.server.as_str());
+            parts.push(words(format!("\n{} asks first:\n", reveal(server))));
+            parts.push(Part::Block(reveal(&form.message)));
         }
 
         if let Some(more) = more {

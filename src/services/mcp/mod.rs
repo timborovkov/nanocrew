@@ -1,6 +1,7 @@
 //! Talks to MCP servers over Streamable HTTP. Everything a server says is untrusted: it's limited
 //! in size and time, and never logged.
 
+pub mod forms;
 pub mod gmail;
 pub mod json_schema;
 mod meter;
@@ -16,9 +17,13 @@ use std::time::Duration;
 use laravel::http::client::reqwest;
 use laravel::http::client::reqwest::header::{AUTHORIZATION, HeaderName, HeaderValue};
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ClientConfig, Implementation, JsonObject, ProtocolVersion,
+    CallToolRequest, CallToolRequestParams, CallToolResponse, CallToolResult, ClientConfig, ClientRequest,
+    ElicitationCapability, FormElicitationCapability, Implementation, JsonObject, ProtocolVersion, RequestMetaObject,
+    ServerResult,
 };
-use rmcp::service::{ClientInitializeError, ClientLifecycleMode, ClientServiceExt, RunningService, ServiceError};
+use rmcp::service::{
+    ClientInitializeError, ClientLifecycleMode, ClientServiceExt, PeerRequestOptions, RunningService, ServiceError,
+};
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::streamable_http_client::{
     AuthRequiredError, HttpStatusError, InsufficientScopeError, StreamableHttpClientTransportConfig,
@@ -29,6 +34,7 @@ use rmcp::{RoleClient, model::ClientCapabilities};
 use crate::services::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
 use crate::services::api::Api;
 use crate::services::apps::{self, KeyCheck};
+use forms::{Inquiry, Reply, Unasked};
 use gmail::Attachments;
 use meter::{Meter, MeteredClient};
 use results::Results;
@@ -40,6 +46,9 @@ pub use sent_files::SentFile;
 /// first question it's asked.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
 const CALL_TIMEOUT: Duration = Duration::from_secs(180);
+/// How often a server may want a call again without asking anything.
+const MAX_ROUNDS: usize = 4;
+const BETWEEN_ROUNDS: Duration = Duration::from_secs(1);
 /// Files come inside the answer, a third larger than they are, and some servers send all of it twice.
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 /// Google Drive's tool that returns a file.
@@ -119,6 +128,16 @@ pub struct Returned {
     pub text: String,
     pub files: Vec<SentFile>,
     pub failed: bool,
+}
+
+/// What came of a call.
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    Returned(Returned),
+    /// The server did nothing yet, and first wants to know this.
+    Asks(Inquiry),
+    /// The same, but nobody can be asked that.
+    Unasked(Unasked),
 }
 
 impl Session {
@@ -216,17 +235,18 @@ impl Session {
     pub async fn with_key_checked(mut self, check: KeyCheck) -> Result<Self, Failure> {
         self.key_check = Some(check);
 
-        match tokio::time::timeout(CONNECT_TIMEOUT, self.call(check.tool, JsonObject::new())).await {
+        match tokio::time::timeout(CONNECT_TIMEOUT, self.call(check.tool, JsonObject::new(), None)).await {
             Ok(Err(Failure::NeedsSignIn)) => Err(Failure::NeedsSignIn),
             Ok(Err(failure @ Failure::NeedsMore(_))) if check.speaks_for_all => Err(failure),
-            Ok(Ok(returned)) if turns_key_down(&returned.text) => Err(Failure::NeedsSignIn),
+            Ok(Ok(Outcome::Returned(returned))) if turns_key_down(&returned.text) => Err(Failure::NeedsSignIn),
             _ => Ok(self),
         }
     }
 
-    pub async fn call(&self, tool: &str, arguments: JsonObject) -> Result<Returned, Failure> {
+    /// Use a tool. The `reply` is what someone answered to what the server asked about exactly this call.
+    pub async fn call(&self, tool: &str, arguments: JsonObject, reply: Option<&Reply>) -> Result<Outcome, Failure> {
         if let Some(attachments) = self.attachments.as_ref().filter(|_| tool == gmail::TOOL) {
-            return attachments.get(&arguments).await;
+            return attachments.get(&arguments).await.map(Outcome::Returned);
         }
 
         let (running, meter) = match &self.way {
@@ -234,36 +254,64 @@ impl Session {
             Way::Api(api) => {
                 let offered = self.tools.iter().find(|offered| offered.name == tool);
                 let operation = offered.and_then(|offered| offered.operation.as_ref());
+                let returned = api.call(operation.ok_or(Failure::NotMcp)?, &arguments).await?;
 
-                return api.call(operation.ok_or(Failure::NotMcp)?, &arguments).await;
+                return Ok(Outcome::Returned(returned));
             }
         };
-        let request = CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments);
-        meter.reset();
+        let mut request = CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments);
 
-        let answer = tokio::select! {
-            biased;
-            () = meter.overflowed() => return Err(Failure::TooLarge),
-            answer = running.call_tool_once(request) => answer.map_err(|error| self.read_refusal(read_error(&error)))?,
-            () = tokio::time::sleep(CALL_TIMEOUT) => return Err(Failure::TimedOut),
-        };
+        if let Some(reply) = reply {
+            request.request_state.clone_from(&reply.state);
+            request.input_responses = Some(reply.answers.clone());
+        }
 
-        Ok(match answer {
-            CallToolResponse::Complete(result) => Results::read(result, self.is_drive && tool == DOWNLOAD),
-            CallToolResponse::InputRequired(_) => Returned {
-                text: "The server wants to ask your owner something first, and Nanocrew can't pass that on yet."
-                    .to_owned(),
-                files: Vec::new(),
-                failed: true,
-            },
-            _ => Returned {
-                text:
-                    "The server wants to finish this later, and Nanocrew can't wait for that yet. It may still do it."
-                        .to_owned(),
-                files: Vec::new(),
-                failed: true,
-            },
-        })
+        // A server may only want the call again, to go on with it...
+        for _ in 0..MAX_ROUNDS {
+            meter.reset();
+
+            let answer = tokio::select! {
+                biased;
+                () = meter.overflowed() => return Err(Failure::TooLarge),
+                answer = ask(running, request.clone()) => {
+                    answer.map_err(|error| self.read_refusal(read_error(&error)))?
+                }
+                () = tokio::time::sleep(CALL_TIMEOUT) => return Err(Failure::TimedOut),
+            };
+
+            let asked = match answer {
+                CallToolResponse::Complete(result) => {
+                    return Ok(Outcome::Returned(Results::read(
+                        result,
+                        self.is_drive && tool == DOWNLOAD,
+                    )));
+                }
+                CallToolResponse::InputRequired(asked) => asked,
+                _ => {
+                    return Ok(Outcome::Returned(Returned {
+                        text: "The server wants to finish this later, and Nanocrew can't wait for that yet. It may \
+                               still do it."
+                            .to_owned(),
+                        files: Vec::new(),
+                        failed: true,
+                    }));
+                }
+            };
+
+            if asked
+                .input_requests
+                .as_ref()
+                .is_some_and(|requests| !requests.is_empty())
+            {
+                return Ok(Inquiry::read(asked).map_or_else(Outcome::Unasked, Outcome::Asks));
+            }
+
+            request.request_state = asked.request_state;
+            request.input_responses = None;
+            tokio::time::sleep(BETWEEN_ROUNDS).await;
+        }
+
+        Ok(Outcome::Unasked(Unasked::Unknown))
     }
 
     /// Some turn a key down like any input that doesn't fit, so only their words tell.
@@ -274,6 +322,45 @@ impl Session {
             Failure::Refused(text) if refusals.iter().any(|start| text.starts_with(start)) => Failure::NeedsSignIn,
             failure => failure,
         }
+    }
+}
+
+/// Make one call, and say that a server may ask something first. Only a server that keeps nothing open while
+/// someone thinks about it hears that. An older one would ask in the middle of the call, and its question
+/// couldn't outlast a restart.
+async fn ask(
+    running: &RunningService<RoleClient, ClientConfig>,
+    request: CallToolRequestParams,
+) -> Result<CallToolResponse, ServiceError> {
+    let keeps_open = running
+        .peer_info()
+        .is_none_or(|server| server.protocol_version.has_initialize());
+
+    if keeps_open {
+        return running.call_tool_once(request).await;
+    }
+
+    let mut can = ClientCapabilities::default();
+    can.elicitation = Some(ElicitationCapability::new().with_form(FormElicitationCapability::new()));
+    let mut meta = RequestMetaObject::new();
+    meta.set_client_capabilities(can);
+
+    let sent = running
+        .send_cancellable_request(
+            ClientRequest::CallToolRequest(CallToolRequest::new(request)),
+            PeerRequestOptions::no_options().with_meta(meta),
+        )
+        .await?;
+
+    match sent.await_response().await? {
+        ServerResult::CallToolResult(result) => Ok(CallToolResponse::Complete(result)),
+        ServerResult::InputRequiredResult(asked) => Ok(CallToolResponse::InputRequired(asked)),
+        ServerResult::CreateTaskResult(task) => Ok(CallToolResponse::Task(task)),
+        // One without any content is read as one of these...
+        ServerResult::EmptyResult(_) | ServerResult::TaskAckResult(_) => {
+            Ok(CallToolResponse::Complete(CallToolResult::default()))
+        }
+        _ => Err(ServiceError::UnexpectedResponse),
     }
 }
 

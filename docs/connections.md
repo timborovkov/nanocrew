@@ -2,6 +2,8 @@
 
 In Settings, under Apps, pick an app and sign in. Your nanos can then use it. Choose which nanos may, and when they ask you first.
 
+Some services ask you something themselves before they do what a nano wants. Google does that before Gmail sends a mail to someone else. You get [that question as a card](#when-a-service-asks-you).
+
 Your sign-in is yours. Nobody else can use it or see it, also not in a shared space. But everyone in the space reads what a nano writes there from what it found.
 
 The Timeline isn't among them, because your nanos also report there. It has a page of its own, [Work history](work-history.md).
@@ -144,6 +146,19 @@ Under “Can’t find your app?”, below the list, are the other ways:
 - **Add an API** that has an OpenAPI description.
 
 If a server only lets in registered apps, choose “Use my own app”.
+
+## When a service asks you
+
+Some services want to hear from you before they go on, not only from your nano. Their question is a card in the chat and on the Approvals page. It names the service and shows its own words, with the choices as it wrote them. Pick one, and the nano goes on.
+
+- **It comes on top of your own rules.** If your nano asks you before it uses the tool, you first get Nanocrew's card and then the service's. Allow the tool always, and only the service's is left.
+- **"Always allow" on that card is the service's.** Google, for example, remembers it for 90 days. Nanocrew can't take it back for you, but you can, at Google: [how to remove it](https://developers.google.com/workspace/guides/mcp-elicitation). It changes nothing about your rules here.
+- **Don't answer** ends it. The service hears nothing, and nothing is done.
+- **Only you can answer,** and only in the app. No model answers for you, also not on Auto or Never ask. In a chat app you get the question with a link.
+- **Never enter a password or a key.** Nanocrew refuses questions that ask for one, and your nano tells you about it.
+- **A question can run out,** at Google after 7 days. Then nothing was done, and your nano can ask anew.
+
+This works with services that speak the newest version of MCP, and with questions that are a form. Nanocrew can't show it yet when one wants you to open a web page instead.
 
 ## Many tools at once
 

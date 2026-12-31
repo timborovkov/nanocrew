@@ -13,6 +13,7 @@ use super::{CodingAgent, GithubEvent, Nano, OnBehalf, Reply, User};
 
 /// One piece of work for a nano, from the message that asked for it to the final reply.
 use crate::services::approvals::Declared;
+use crate::services::mcp::forms::{Answers, Inquiry};
 use crate::services::sandbox::PageMark;
 
 #[model]
@@ -393,6 +394,12 @@ pub struct Reviewed {
     /// What it would pay, and on which page.
     #[serde(default)]
     pub payment: Option<AskedPayment>,
+    /// What its server wants to know before it goes on with it.
+    #[serde(default)]
+    pub inquiry: Option<Inquiry>,
+    /// What its owner answered to that, until the call uses it.
+    #[serde(default)]
+    pub answers: Option<Answers>,
 }
 
 /// A payment, as its owner saw it.

@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-use laravel::ai::{Decision, Decisions, PendingApproval, ToolContext};
+use laravel::ai::{Decision, Decisions, Message, PendingApproval, Role, ToolContext};
 use laravel::db;
 use laravel::model::create;
 use laravel::time::Timestamp;
@@ -33,6 +34,7 @@ use crate::services::approvals::{
     Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, UsableLogin, Verdict, Versions, is_connected,
     records_changed,
 };
+use crate::services::mcp::forms::{Form, Inquiry, Reply};
 use crate::services::own_sites;
 use crate::services::sandbox::{OpenPage, PageMark, Sandbox, UNTRUSTED};
 
@@ -60,6 +62,12 @@ pub struct Gate {
     computers: Arc<Mutex<HashMap<String, AskedComputer>>>,
     /// The payment its owner said yes to.
     agreed: Arc<Mutex<HashMap<String, Agreed>>>,
+    /// What servers want to know before they go on with a call, by its ID, until its owner is asked.
+    inquiries: Arc<Mutex<HashMap<String, Inquiry>>>,
+    /// What its owner answered to that, until the call uses it.
+    replies: Arc<Mutex<HashMap<String, Reply>>>,
+    /// Whether the run stopped between two steps to ask that.
+    pauses: Arc<AtomicBool>,
     /// The connected tools the model was told about when the run started.
     told: Arc<OnceLock<Versions>>,
     /// Where its owner said yes to going. What a rule or the checking model let through doesn't count,
@@ -104,6 +112,9 @@ impl Gate {
             edited: Arc::default(),
             computers: Arc::default(),
             agreed: Arc::default(),
+            inquiries: Arc::default(),
+            replies: Arc::default(),
+            pauses: Arc::default(),
             visited: Arc::default(),
             told: Arc::default(),
             run_id: None,
@@ -149,6 +160,7 @@ impl Gate {
         self.edited.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.computers.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.agreed.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        self.replies.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.refresh(nano).await?;
 
         Ok(())
@@ -256,6 +268,54 @@ impl Gate {
         let mut agreed = self.agreed.lock().unwrap_or_else(PoisonError::into_inner);
 
         agreed.remove(call)
+    }
+
+    /// Keep what a server wants to know before it goes on with a call. Returns whether anyone can be asked.
+    pub fn asks_owner(&self, call: &str, inquiry: Inquiry) -> bool {
+        if self.apart || self.run_id.is_none() {
+            return false;
+        }
+
+        let mut inquiries = self.inquiries.lock().unwrap_or_else(PoisonError::into_inner);
+        inquiries.insert(call.to_owned(), inquiry);
+
+        true
+    }
+
+    /// Whether the run has to stop before its next step, because a server asked something in the last one. An
+    /// answer about a call that shares its ID could count for another, so nobody is asked about those.
+    pub fn has_to_pause(&self, messages: &[Message]) -> bool {
+        let last = messages.iter().rfind(|message| message.role == Role::Assistant);
+        let is_alone = |id: &str| {
+            let calls = last.into_iter().flat_map(Message::tool_calls);
+
+            calls.filter(|call| call.id == id).count() == 1
+        };
+        let mut inquiries = self.inquiries.lock().unwrap_or_else(PoisonError::into_inner);
+        inquiries.retain(|id, _| is_alone(id));
+        let has_to = !inquiries.is_empty();
+        self.pauses.store(has_to, Ordering::Relaxed);
+
+        has_to
+    }
+
+    /// Whether that's why it stopped. True once.
+    pub fn has_paused(&self) -> bool {
+        self.pauses.swap(false, Ordering::Relaxed)
+    }
+
+    /// The calls whose servers asked something in the last step.
+    pub fn asked_about(&self) -> Vec<String> {
+        let inquiries = self.inquiries.lock().unwrap_or_else(PoisonError::into_inner);
+
+        inquiries.keys().cloned().collect()
+    }
+
+    /// What its owner answered to what a server asked about a call. It can be had once.
+    pub fn reply_to(&self, call: &str) -> Option<Reply> {
+        let mut replies = self.replies.lock().unwrap_or_else(PoisonError::into_inner);
+
+        replies.remove(call)
     }
 
     /// The fields of a list as they were on the card that a call is from. Nothing if nobody had to say yes.
@@ -787,6 +847,7 @@ pub enum Settled {
 /// Go through the calls a nano is waiting on. Blocked ones are refused, the checking model answers
 /// those it may, and the rest go to the owner.
 pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> laravel::Result<Settled> {
+    let mut inquiries = std::mem::take(&mut *gate.inquiries.lock().unwrap_or_else(PoisonError::into_inner));
     let mut transcript = Transcript::load(nano).await?;
 
     if transcript.repair_call_ids().await? {
@@ -860,13 +921,16 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
             why_not => why_not,
         };
         let for_owner = other.as_ref().and_then(|change| change.for_owner.clone());
+        let inquiry = inquiries.remove(&call.id);
+        let was_refused = || transcript.was_refused(&call.tool, &call.arguments, TURNED_DOWN, run.into(), &writers);
         let finding = match verdict {
-            Verdict::Allow => Finding::Allowed,
+            Verdict::Allow if inquiry.is_none() => Finding::Allowed,
             Verdict::Refuse(reason) => Finding::Refused(reason),
             _ if let Some(reason) = why_not => Finding::Refused(reason),
-            _ if transcript.was_refused(&call.tool, &call.arguments, TURNED_DOWN, run.into(), &writers) => {
-                Finding::Refused(TURNED_DOWN_BEFORE.into())
-            }
+            _ if was_refused() => Finding::Refused(TURNED_DOWN_BEFORE.into()),
+            // The call was let through already, and no model answers what the server wants to know...
+            _ if inquiry.is_some() => Finding::Asked(None),
+            Verdict::Allow => Finding::Allowed,
             _ if same.iter().any(|other| other.is_owners) => Finding::Refused(ALREADY_ASKED.into()),
             // A stranger may have got the nano to ask first. That can't keep the owner from being asked
             // for their own request, and it's no reason to let a message count as their yes either...
@@ -908,6 +972,8 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
             computer,
             edited: BTreeMap::new(),
             payment,
+            inquiry,
+            answers: None,
         });
     }
 
@@ -1349,6 +1415,7 @@ pub async fn resolve(
             Decision::Approve if Declared::pays(&call.tool) && payment.is_err() => {
                 Decision::reject(payment.as_ref().err().copied().unwrap_or(payments::CHANGED))
             }
+            Decision::Approve if asks_unanswered(reviewed, call) => Decision::reject(ASK_AGAIN),
             Decision::Approve => {
                 if let Ok(Some(agreed)) = &payment {
                     let mut waiting = gate.agreed.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1356,6 +1423,17 @@ pub async fn resolve(
                 }
 
                 let item = reviewed.and_then(|reviewed| reviewed.iter().find(|item| item.call == call.id));
+
+                if let Some((inquiry, answers)) = item.and_then(|item| item.inquiry.as_ref().zip(item.answers.as_ref()))
+                {
+                    let mut replies = gate.replies.lock().unwrap_or_else(PoisonError::into_inner);
+                    let reply = Reply {
+                        state: inquiry.state.clone(),
+                        answers: answers.clone(),
+                    };
+                    replies.insert(call.id.clone(), reply);
+                }
+
                 let finding = found(reviewed, call).unwrap_or(Finding::Allowed);
                 gate.said_yes(
                     &call.id,
@@ -1507,6 +1585,13 @@ fn mark(page: Option<&OpenPage>, arguments: &Value) -> Option<PageMark> {
     page?.mark(arguments["target"].as_str())
 }
 
+/// Whether a server wanted to know something about a call, and has no answer to it.
+fn asks_unanswered(reviewed: Option<&[Reviewed]>, call: &PendingApproval) -> bool {
+    let item = reviewed.and_then(|reviewed| reviewed.iter().find(|item| item.call == call.id));
+
+    item.is_some_and(|item| item.inquiry.is_some() && item.answers.is_none())
+}
+
 /// What was found about a waiting call. Nothing if this isn't the call that was looked at.
 fn found(reviewed: Option<&[Reviewed]>, call: &PendingApproval) -> Option<Finding> {
     // Runs that already waited before calls were checked have nothing here...
@@ -1584,6 +1669,8 @@ pub struct Question {
     pub computer: Option<AskedComputer>,
     /// What it would pay.
     pub payment: Option<payments::Asked>,
+    /// What its server wants to know before it goes on. The words are the server's.
+    pub inquiry: Option<Vec<Form>>,
     /// Whether nothing lets this go without asking, for a reason that isn't about the tool.
     #[serde(skip)]
     pub always_asks: bool,
@@ -1762,6 +1849,9 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
                 workplace,
                 computer: item.and_then(|item| item.computer.clone()),
                 payment,
+                inquiry: item
+                    .and_then(|item| item.inquiry.as_ref())
+                    .map(|inquiry| inquiry.forms.clone()),
                 always_asks,
                 lent: lent.is_some(),
                 request: now.as_ref().and_then(|tool| tool.request(&call.arguments)),
@@ -1844,7 +1934,8 @@ pub fn offer(questions: &[Question]) -> Option<Offer> {
 }
 
 fn lasting_yes(question: &Question) -> Option<Offer> {
-    if question.always_asks {
+    // An answer to a server is for that one question...
+    if question.always_asks || question.inquiry.is_some() {
         return None;
     }
 
@@ -2022,6 +2113,8 @@ mod tests {
             computer: None,
             edited: BTreeMap::new(),
             payment: None,
+            inquiry: None,
+            answers: None,
         }];
 
         for (mode, approves) in [
