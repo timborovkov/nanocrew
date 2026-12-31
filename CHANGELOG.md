@@ -41,6 +41,7 @@ Security:
 - A rule that blocks the desktop, or always asks about it, also counts for the commands of subagents that open windows there.
 - A stranger who opens many connections can no longer keep [your own computers](https://github.com/timborovkov/nanocrew/blob/main/docs/computers.md#your-own-computer) from staying connected. Behind your own proxy, set [`TRUSTED_PROXIES`](https://github.com/timborovkov/nanocrew/blob/main/docs/server.md#your-own-proxy), so that each address only gets its share.
 - There’s a limit to how many connections for phone calls strangers can open.
+- With 46elks, once a connection has named its call, someone who shows a caller’s number as theirs can’t take over that caller’s connection.
 
 ## 0.3.3
 
