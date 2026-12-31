@@ -6,6 +6,7 @@ Each release has a heading with its version, and what's below it goes into the r
 
 New:
 
+- **See what each coding agent does, and stop one by itself.** The ones your nanos send off are on a card in the chat, which says the code workplace, which agent it is and what it does right now. Click one for the task and every step. It stays once the work is over, and links to the pull request. The square stops that agent, while your nano and the others go on. Only you see all this. [How it works](https://github.com/timborovkov/nanocrew/blob/main/docs/coding.md#see-what-an-agent-does)
 - **Pictures on your ChatGPT plan.** Codex makes them on your coding computer, and they count towards your plan. Sign in to Codex once in Settings, under Models. Computers need internet access for it. OpenAI doesn't let other apps use a plan for sound, so dictation and reading aloud stay with your browser and device, or another provider. [What a plan covers](https://github.com/timborovkov/nanocrew/blob/main/docs/models.md#a-chatgpt-plan)
 - **See what each of your models does.** After you connect a provider, Nanocrew shows what does the thinking, pictures, dictation, reading aloud and voice chats, already filled in. Change what you like, while you set up or in Settings, under Models.
 - **Coding agents can fix their own failed checks.** Turn on **Fix failed checks** for a code workplace, and when GitHub Actions fails on a pull request from there, your nano sends the agent back to fix it. After three tries it tells you instead. It's off until you turn it on. [How that goes](https://github.com/timborovkov/nanocrew/blob/main/docs/coding.md#when-checks-fail)
@@ -39,6 +40,11 @@ Fixed:
 Security:
 
 - **Nanos can't save keys and passwords to their memory.** When one tries, what looks like a key or a password is refused, and the chat says why without showing it again, with a link to where it goes: your keychain for logins, Apps for keys. Nanocrew can't recognise every one. What you type into a memory yourself is saved as it is. [Memory](https://github.com/timborovkov/nanocrew/blob/main/docs/using.md#memory-and-skills)
+- **Pictures in Teams come as links.** Teams could load a picture in an answer by itself, and its address can hold words from the chat. So a nano that a page or a file had tricked could have sent some out. Now nothing loads until you open the link.
+- A rule that blocks the desktop, or always asks about it, also counts for the commands of subagents that open windows there.
+- A stranger who opens many connections can no longer keep [your own computers](https://github.com/timborovkov/nanocrew/blob/main/docs/computers.md#your-own-computer) from staying connected. Behind your own proxy, set [`TRUSTED_PROXIES`](https://github.com/timborovkov/nanocrew/blob/main/docs/server.md#your-own-proxy), so that each address only gets its share.
+- There’s a limit to how many connections for phone calls strangers can open.
+- With 46elks, once a connection has named its call, someone who shows a caller’s number as theirs can’t take over that caller’s connection.
 
 ## 0.3.3
 

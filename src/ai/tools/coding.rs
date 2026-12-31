@@ -41,7 +41,8 @@ pub(crate) async fn start_coding(
         what: &name,
         task: &task,
     };
-    let session = coding_sessions::start(&agent.nano, agent.gate.run_id(), &workplace, &task).await?;
+    let session =
+        coding_sessions::start(&agent.nano, agent.gate.run_id(), &call.tool_call_id, &workplace, &task).await?;
 
     Ok(began(&session))
 }
@@ -64,7 +65,15 @@ pub(crate) async fn continue_coding(
         .await?;
 
     let workplace = find(agent, &workplace).await?;
-    let session = coding_sessions::go_on(&agent.nano, agent.gate.run_id(), &workplace, session, &message).await?;
+    let session = coding_sessions::go_on(
+        &agent.nano,
+        agent.gate.run_id(),
+        &call.tool_call_id,
+        &workplace,
+        session,
+        &message,
+    )
+    .await?;
 
     Ok(began(&session))
 }

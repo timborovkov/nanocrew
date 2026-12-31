@@ -1,15 +1,16 @@
 use app::actions::approvals::Gate;
 use app::actions::github_access::{self, Repositories};
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, coding, coding_sessions, groups, history, runs, spending};
+use app::actions::{chats, coding, coding_sessions, coding_steps, groups, history, runs, spending};
 use app::ai::{Abilities, NanoAgent};
 use app::models::{
-    ApprovalMode, ChatId, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, McpServer, Nano, Run, RunStatus,
-    SignIn, Trigger, User,
+    ApprovalMode, ChatId, CodingAgent, CodingComputer, CodingSession, CodingStep, CodingWorkplace, McpServer, Nano,
+    Outcome, Run, RunStatus, SignIn, Trigger, User,
 };
+use app::services::runner::Runner;
 use app::services::sandbox::{Browser, Halt, Sandbox};
 use app::testing::{join, settle};
-use laravel::ai::{Agent, Reply};
+use laravel::ai::{Agent, AgentFake, Reply};
 use laravel::db::Json;
 use laravel::http::client::{self, Request};
 use laravel::model::{create, update};
@@ -37,6 +38,26 @@ async fn set_up(sandbox: &Sandbox, asks: bool) -> laravel::Result<(User, Nano)> 
     workplace(&user, "Shop", asks).await?;
 
     Ok((user, nano))
+}
+
+fn with_a_server_key() -> Application {
+    app::testing::configure()
+        .with_env("ANTHROPIC_API_KEY", "sk-ant-from-the-server")
+        .create()
+}
+
+fn anthropic_says(text: &str) -> String {
+    [
+        json!({ "type": "message_start", "message": { "id": "m", "type": "message", "role": "assistant", "content": [], "model": "x", "usage": { "input_tokens": 1, "output_tokens": 0 } } }),
+        json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } }),
+        json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": text } }),
+        json!({ "type": "content_block_stop", "index": 0 }),
+        json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 1 } }),
+        json!({ "type": "message_stop" }),
+    ]
+    .iter()
+    .map(|event| format!("event: {}\ndata: {event}\n\n", event["type"].as_str().unwrap_or_default()))
+    .collect()
 }
 
 async fn workplace(user: &User, name: &str, asks: bool) -> laravel::Result<CodingWorkplace> {
@@ -106,10 +127,10 @@ async fn a_nano_has_claude_code_work_and_tells_it_more(app: Application) -> lara
         .prevent_stray_prompts();
 
     let asked = say(&nano, &user, "Fix the cart").await?;
-    let shown = &chat(&nano, &user).await?["commands"][0];
+    let shown = &chat(&nano, &user).await?["coding"][0];
     assert_eq!(
-        (&shown["what"], &shown["workplace"]),
-        (&json!("the cart"), &json!("Shop"))
+        (&shown["name"], &shown["workplace"], &shown["state"]),
+        (&json!("the cart"), &json!("Shop"), &json!("working"))
     );
     let started = session().await?;
     let command = sandbox.commands().pop().expect("a command");
@@ -167,7 +188,11 @@ async fn a_nano_has_claude_code_work_and_tells_it_more(app: Application) -> lara
     );
     over(&sandbox, &nano, "done\nhttps://github.com/mara/shop/pull/1").await?;
     fake.assert_prompted(|prompt| prompt.text().contains("shop/pull/1"));
-    assert_eq!(self::chat(&nano, &user).await?["commands"], json!([]));
+    let shown = &self::chat(&nano, &user).await?["coding"];
+    assert_eq!(
+        (shown.as_array().map(Vec::len), &shown[0]["state"]),
+        (Some(1), &json!("done"))
+    );
 
     Ok(())
 }
@@ -210,7 +235,7 @@ async fn its_owner_says_yes_first_and_can_stop_it(app: Application) -> laravel::
     assert_eq!(sandbox.interrupted_runs(), [(session().await?.mark, Halt::ForGood)]);
     coding_sessions::follow().await?;
     settle(&nano).await?;
-    assert_eq!(chat(&nano, &user).await?["commands"], json!([]));
+    assert_eq!(chat(&nano, &user).await?["coding"][0]["state"], "stopped");
 
     Ok(())
 }
@@ -274,22 +299,22 @@ async fn a_nano_does_not_send_claude_code_off_without_end(app: Application) -> l
     sandbox.go_on(true);
 
     for _ in 0..3 {
-        coding_sessions::start(&nano, Some(run.id), &place, &task).await?;
+        coding_sessions::start(&nano, Some(run.id), "call-1", &place, &task).await?;
     }
 
-    let refused = coding_sessions::start(&nano, Some(run.id), &place, &task).await;
+    let refused = coding_sessions::start(&nano, Some(run.id), "call-1", &place, &task).await;
     assert!(refused.is_err_and(|error| error.to_string().contains("3 things")));
     CodingSession::query().update().command(None::<String>).await?;
 
     for _ in 0..2 {
-        coding_sessions::go_on(&nano, Some(run.id), &place, 1, "More").await?;
+        coding_sessions::go_on(&nano, Some(run.id), "call-2", &place, 1, "More").await?;
         CodingSession::query().update().command(None::<String>).await?;
     }
 
-    let refused = coding_sessions::go_on(&nano, Some(run.id), &place, 1, "More").await;
+    let refused = coding_sessions::go_on(&nano, Some(run.id), "call-2", &place, 1, "More").await;
     assert!(refused.is_err_and(|error| error.to_string().contains("5 times")));
 
-    let unknown = coding_sessions::go_on(&nano, Some(run.id), &place, 99, "More").await;
+    let unknown = coding_sessions::go_on(&nano, Some(run.id), "call-2", &place, 99, "More").await;
     assert!(unknown.is_err_and(|error| error.to_string().contains("3 (the cart)")));
 
     Ok(())
@@ -457,7 +482,7 @@ async fn each_workplace_has_its_own_agent(app: Application) -> laravel::Result<(
         .prevent_stray_prompts();
 
     say(&nano, &user, "Fix the cart").await?;
-    assert_eq!(chat(&nano, &user).await?["commands"][0]["agent"], "codex");
+    assert_eq!(chat(&nano, &user).await?["coding"][0]["agent"], "codex");
     let command = sandbox.commands().pop().expect("a command");
     assert!(
         command.contains("codex exec") && !command.contains("claude -p"),
@@ -609,6 +634,347 @@ async fn someone_sets_up_a_workplace(app: Application) -> laravel::Result<()> {
         .assert_redirect_to("/settings/coding");
     let workplace = CodingWorkplace::find_or_fail(1).await?;
     assert_eq!(workplace.branch.as_deref(), Some("next"));
+
+    Ok(())
+}
+
+/// What the next look at a session's steps finds.
+fn does(sandbox: &Sandbox, session: &CodingSession, line: u32, steps: &Value) {
+    sandbox.answer_once(
+        &format!("set -- '{}' '", session.session),
+        &format!("not ours\n{}\n", json!({ "line": line, "steps": steps })),
+    );
+}
+
+async fn opened(app: &Application, user: &User, nano: &Nano, id: u64) -> laravel::Result<Value> {
+    let page = app
+        .get(format!("/nanos/{}?coding={id}", nano.id))
+        .acting_as(user)
+        .await
+        .assert_inertia()
+        .reload_only(&["openedCoding"])
+        .await;
+
+    Ok(serde_json::to_value(page.page())?["props"]["openedCoding"].clone())
+}
+
+/// All that a nano's model was sent, one for each time it was asked.
+fn asked(fake: &AgentFake<NanoAgent>) -> Vec<String> {
+    fake.recorded()
+        .iter()
+        .map(|prompt| format!("{} {:?}", prompt.text, prompt.messages))
+        .collect()
+}
+
+#[laravel::test]
+async fn one_agent_stops_and_the_rest_goes_on(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = set_up(&sandbox, false).await?;
+    sandbox.go_on(true);
+    let _fake = NanoAgent::fake()
+        .script([starts("Shop"), starts("Shop"), Reply::text("Both are on it.")])
+        .reply("One is fixed.")
+        .reply("Hi.")
+        .prevent_stray_prompts();
+    say(&nano, &user, "Fix both").await?;
+    let sessions = CodingSession::query().order_by(CodingSession::id.asc()).get().await?;
+    let [first, second] = sessions.as_slice() else {
+        panic!("two sessions")
+    };
+    let stop = async |user: &User, id| app.post(format!("/coding-sessions/{id}/stop")).acting_as(user).await;
+
+    // The nano is at something of its own meanwhile...
+    let own = runs::enqueue(&nano, &user, Trigger::Message, "And the news?").await?;
+    Run::query()
+        .filter(Run::id.eq(own.id))
+        .update()
+        .status(RunStatus::Running)
+        .await?;
+    stop(&user, first.id).await.assert_redirect();
+
+    assert_eq!(sandbox.interrupted_runs(), [(first.mark, Halt::ForGood)]);
+    assert_eq!(Run::find_or_fail(own.id).await?.status, RunStatus::Running);
+    assert!(CodingSession::find_or_fail(second.id).await?.command.is_some());
+    let lines = chat(&nano, &user).await?["coding"].clone();
+    assert_eq!(
+        (&lines[0]["state"], &lines[1]["state"]),
+        (&json!("stopped"), &json!("working"))
+    );
+
+    // A second click changes nothing, and nobody is woken for the one that was stopped.
+    stop(&user, first.id).await.assert_redirect();
+    assert_eq!(sandbox.interrupted_runs().len(), 1);
+    Run::query()
+        .filter(Run::id.eq(own.id))
+        .update()
+        .status(RunStatus::Completed)
+        .await?;
+    let before = Run::query().count().await?;
+    over(&sandbox, &nano, "done\nIt’s in.").await?;
+    assert_eq!(Run::query().count().await?, before + 1);
+
+    say(&nano, &user, "Hi").await?;
+    let lines = chat(&nano, &user).await?["coding"].clone();
+    assert_eq!(
+        (&lines[0]["state"], &lines[1]["state"]),
+        (&json!("stopped"), &json!("done"))
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = with_a_server_key)]
+async fn a_nano_reads_once_that_one_was_stopped(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let http = client::fake().with("api.anthropic.com/*", anthropic_says("Hello."));
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
+    open_conversation(&nano).await?;
+    let session = create!(CodingSession {
+        user_id: user.id,
+        nano_id: Some(nano.id),
+        workplace: "Shop",
+        repository: "mara/shop",
+        what: "the cart",
+        session: "0b6f1c1e-1",
+        chain: "chain",
+        asked_in: 0_u64,
+        turns: 1_u32,
+        mark: 1_u64,
+        command: Some("7".to_owned()),
+        began_at: laravel::now().timestamp(),
+    })
+    .await?;
+    app.post(format!("/coding-sessions/{}/stop", session.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+
+    // All that a model read, as it was really sent...
+    let mut told = Vec::new();
+
+    for message in ["Hi", "And now?"] {
+        say(&nano, &user, message).await?;
+        let sent = http.sent().last().expect("a request").data()["messages"].to_string();
+        told.push(
+            sent.matches("Your owner stopped Claude Code in session 1 (the cart), in Shop.")
+                .count(),
+        );
+    }
+
+    assert_eq!(told, [1, 0]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn its_person_sees_what_an_agent_does(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = set_up(&sandbox, false).await?;
+    sandbox.go_on(true);
+    let _fake = NanoAgent::fake()
+        .script([starts("Shop"), Reply::text("It’s on it.")])
+        .reply("It’s fixed.")
+        .prevent_stray_prompts();
+    say(&nano, &user, "Fix the cart").await?;
+    let session = session().await?;
+
+    does(
+        &sandbox,
+        &session,
+        4,
+        &json!([{ "kind": "said", "text": "Let me look." }, { "kind": "ran", "text": "cargo test" }]),
+    );
+    coding_steps::follow().await?;
+    let line = chat(&nano, &user).await?["coding"][0].clone();
+    assert_eq!(line["now"], json!({ "kind": "ran", "text": "cargo test" }));
+    assert_eq!(line["can"], json!({ "steps": true, "follow_up": true, "stop": true }));
+
+    // The next look goes on from there, also after a restart, and nothing comes twice...
+    coding_steps::follow().await?;
+    assert!(
+        sandbox
+            .commands()
+            .last()
+            .is_some_and(|command| { command.starts_with(&format!("set -- '{}' '4' ", session.session)) })
+    );
+    does(&sandbox, &session, 4, &json!([{ "kind": "ran", "text": "again" }]));
+    coding_steps::follow().await?;
+
+    // What came right before the end is still there after it, and so is the line.
+    does(
+        &sandbox,
+        &session,
+        9,
+        &json!([{ "kind": "changed", "text": "cart.rs" }]),
+    );
+    over(&sandbox, &nano, "done\nFixed it.").await?;
+    let opened = opened(&app, &user, &nano, session.id).await?;
+    let steps: Vec<_> = opened["steps"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|step| step["text"].clone())
+        .collect();
+    assert_eq!(steps, ["Let me look.", "cargo test", "cart.rs", "Fixed it."]);
+    assert_eq!(
+        (&opened["state"], &opened["task"]),
+        (&json!("done"), &json!("Don't lose the cart"))
+    );
+    assert_eq!(chat(&nano, &user).await?["coding"][0]["state"], "done");
+
+    // They go after a while, and the line stays.
+    app.travel(laravel::time::SignedDuration::from_hours(31 * 24));
+    coding_steps::forget_old().await?;
+    let opened = self::opened(&app, &user, &nano, session.id).await?;
+    assert_eq!((&opened["steps"], &opened["is_forgotten"]), (&json!([]), &json!(true)));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn two_looks_at_once_lose_no_step(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = set_up(&sandbox, false).await?;
+    sandbox.go_on(true);
+    let _fake = NanoAgent::fake()
+        .script([starts("Shop"), Reply::text("It’s on it.")])
+        .prevent_stray_prompts();
+    say(&nano, &user, "Fix the cart").await?;
+    let before = session().await?;
+    let first = json!([{ "kind": "ran", "text": "cargo test" }]);
+    let last = json!([{ "kind": "changed", "text": "cart.rs" }]);
+    does(&sandbox, &before, 4, &first);
+    coding_steps::catch_up(&before).await?;
+
+    // This one still thinks that nothing was read, so it finds the first step again...
+    does(&sandbox, &before, 9, &json!([first[0], last[0]]));
+    does(&sandbox, &before, 9, &last);
+    coding_steps::catch_up(&before).await?;
+    let steps = async || {
+        CodingStep::query()
+            .order_by(CodingStep::id.asc())
+            .pluck(CodingStep::text)
+            .await
+    };
+    assert_eq!(steps().await?, ["cargo test", "cart.rs"]);
+
+    // Nothing comes after the end.
+    CodingSession::query().update().ended(Some(Outcome::Done)).await?;
+    does(&sandbox, &before, 12, &first);
+    coding_steps::catch_up(&before).await?;
+    assert_eq!(steps().await?.len(), 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_busy_nano_hears_later_what_its_person_saw(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = set_up(&sandbox, false).await?;
+    sandbox.go_on(true);
+    let fake = NanoAgent::fake()
+        .script([starts("Shop"), Reply::text("It’s on it.")])
+        .reply("It’s fixed.")
+        .prevent_stray_prompts();
+    say(&nano, &user, "Fix the cart").await?;
+    let session = session().await?;
+
+    let busy = laravel::resolve::<Runner>()
+        .await?
+        .reserve(nano.id)
+        .expect("a free nano");
+    sandbox.answer_commands(&format!("{} done\nFixed it.", session.session));
+    sandbox.go_on(false);
+    coding_sessions::follow().await?;
+    assert_eq!(chat(&nano, &user).await?["coding"][0]["state"], "done");
+
+    // Its computer has forgotten about it by the time the nano is free...
+    sandbox.answer_commands("");
+    drop(busy);
+    coding_sessions::follow().await?;
+    settle(&nano).await?;
+    fake.assert_prompted(|prompt| {
+        prompt.text().contains("Claude Code is done.") && prompt.text().contains("Fixed it.")
+    });
+    assert_eq!(chat(&nano, &user).await?["coding"][0]["state"], "done");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nobody_else_gets_the_steps(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = set_up(&sandbox, false).await?;
+    let other = User::factory().create().await?;
+    join(&other, nano.space_id).await?;
+    sandbox.go_on(true);
+    let fake = NanoAgent::fake()
+        .script([starts("Shop"), Reply::text("It’s on it.")])
+        .reply("Hi.")
+        .prevent_stray_prompts();
+    say(&nano, &user, "Fix the cart").await?;
+    let session = session().await?;
+    does(
+        &sandbox,
+        &session,
+        1,
+        &json!([{ "kind": "said", "text": "The secret plan" }]),
+    );
+    coding_steps::follow().await?;
+
+    let theirs = chat(&nano, &other).await?;
+    assert_eq!(theirs["coding"], json!([]));
+    assert!(!theirs.to_string().contains("secret plan"));
+    app.get(format!("/nanos/{}?coding={}", nano.id, session.id))
+        .acting_as(&other)
+        .await
+        .assert_not_found();
+    app.post(format!("/coding-sessions/{}/stop", session.id))
+        .acting_as(&other)
+        .await
+        .assert_forbidden();
+    assert!(self::session().await?.command.is_some());
+
+    // Nor does a model that works for them...
+    let run = say(&nano, &other, "What does it do?").await?;
+    let nano = groups::present(&nano, ChatId::Nano(nano.id)).await?.expect("a nano");
+    let earlier = history::before(&nano, &run).await?.expect("what came before");
+    assert!(!serde_json::to_string(&earlier.before(&[]))?.contains("secret plan"));
+    assert!(asked(&fake).iter().all(|sent| !sent.contains("secret plan")));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_agent_without_live_steps_has_a_line_too(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = set_up(&sandbox, false).await?;
+    CodingWorkplace::query().update().agent(CodingAgent::Vibe).await?;
+    CodingComputer::query()
+        .update()
+        .agents(Json(vec![CodingAgent::Vibe]))
+        .await?;
+    sandbox.go_on(true);
+    let _fake = NanoAgent::fake()
+        .script([starts("Shop"), Reply::text("It’s on it.")])
+        .reply("It’s fixed.")
+        .prevent_stray_prompts();
+    say(&nano, &user, "Fix the cart").await?;
+    let before = sandbox.commands().len();
+    coding_steps::follow().await?;
+
+    assert_eq!(sandbox.commands().len(), before);
+    let line = chat(&nano, &user).await?["coding"][0].clone();
+    assert_eq!(
+        (&line["state"], &line["now"], &line["can"]["steps"]),
+        (&json!("working"), &Value::Null, &json!(false))
+    );
+    over(&sandbox, &nano, "done\nFixed it.").await?;
+    assert_eq!(
+        opened(&app, &user, &nano, session().await?.id).await?["steps"][0]["text"],
+        "Fixed it."
+    );
 
     Ok(())
 }

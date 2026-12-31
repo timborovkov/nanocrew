@@ -7,13 +7,13 @@ use app::actions::tasks::Change;
 use app::actions::{groups, invites, lists, members, readings, spaces, tasks, voice};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
-    ApprovalRule, Block, CallStatus, Can, ChatAccount, ChatApp, ChatKind, Choice, CodingWorkplace, Effect, FieldKind,
-    Goal, GroupMessage, IncomingMail, MailAccount, McpServer, Meeting, MeetingService, MeetingStatus, Memory,
-    ModelConnection, Nano, NanoPicture, OwnComputer, Page, PagePicture, PageRevision, Passkey, Pause, PaymentCard,
-    PhoneCall, Platform, Provider, PushSubscription, Question, QueuedMessage, Recording, RecordsPart, RecordsView,
-    RegisteredApp, Routine, RuleKind, Run, SavedLogin, Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember,
-    SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus, TelegramAccount, Tidying, Trigger, Upload,
-    User, WaitingMail,
+    ApprovalRule, Block, CallStatus, Can, ChatAccount, ChatApp, ChatKind, Choice, CodingSession, CodingWorkplace,
+    Effect, FieldKind, Goal, GroupMessage, IncomingMail, MailAccount, McpServer, Meeting, MeetingService,
+    MeetingStatus, Memory, ModelConnection, Nano, NanoPicture, OwnComputer, Page, PagePicture, PageRevision, Passkey,
+    Pause, PaymentCard, PhoneCall, Platform, Provider, PushSubscription, Question, QueuedMessage, Recording,
+    RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, SavedLogin, Screenshot, SharedFile, Skill,
+    SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus, TelegramAccount,
+    Tidying, Trigger, Upload, User, WaitingMail,
 };
 use app::services::calls::talk::Line;
 use app::services::sandbox::{Sandbox, ScreenOf};
@@ -94,6 +94,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /nanos/{nano}/payments", Members),
     ("POST /nanos/{nano}/stop", Members),
     ("POST /subagents/{subagent}/stop", TheirsInSight),
+    ("POST /coding-sessions/{coding_session}/stop", TheirsInSight),
     ("POST /goals/{goal}/pause", Theirs),
     ("POST /goals/{goal}/resume", Theirs),
     ("DELETE /goals/{goal}", Theirs),
@@ -488,6 +489,20 @@ impl World {
             conversation_id: laravel::str::uuid7().to_string(),
             name: "Research",
             task: "Compare the prices",
+        })
+        .await?;
+        let coding = create!(CodingSession {
+            user_id: holder.id,
+            nano_id: Some(nano.id),
+            what: "the cart",
+            session: laravel::str::uuid7().to_string(),
+            repository: "mara/shop",
+            workplace: "Shop",
+            mark: 1_u64,
+            chain: "chain",
+            asked_in: run.id,
+            turns: 1_u32,
+            began_at: laravel::now().timestamp(),
         })
         .await?;
         let upload = create!(Upload {
@@ -890,6 +905,7 @@ impl World {
                 ("{queued_message}", queued.id),
                 ("{shared_file}", shared_file.id),
                 ("{subagent}", subagent.id),
+                ("{coding_session}", coding.id),
                 ("{upload}", upload.id),
                 ("{screenshot}", screenshot.id),
                 ("{recording}", recording.id),

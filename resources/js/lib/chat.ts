@@ -1,5 +1,6 @@
 import { needsHands } from '@/lib/screen';
 import type { Line } from '@/lib/activity';
+import { codingStatus } from '@/lib/coding-sessions';
 import { subagentStatus } from '@/lib/subagents';
 import type { Card, Chat, Draft, Entry, Said, ToolUse } from '@/lib/types';
 
@@ -184,7 +185,7 @@ export function shownEntries(chat: Chat, streamed: Draft | undefined): Entry[] {
 }
 
 /** How a chat stands, in a word or two. */
-export function chatStatus({ cards, working, teamwork, subagents }: Chat): string {
+export function chatStatus({ cards, working, teamwork, subagents, coding }: Chat): string {
     const own = ownCards(cards);
 
     if (own.length > 0) {
@@ -195,7 +196,11 @@ export function chatStatus({ cards, working, teamwork, subagents }: Chat): strin
         return 'Working';
     }
 
-    return subagentStatus(subagents) ?? (teamwork.waiting_for.length > 0 ? 'Waiting' : 'Ready');
+    return (
+        subagentStatus(subagents) ??
+        codingStatus(coding) ??
+        (teamwork.waiting_for.length > 0 ? 'Waiting' : 'Ready')
+    );
 }
 
 /**

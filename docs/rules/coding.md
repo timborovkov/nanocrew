@@ -1,13 +1,14 @@
 ---
 paths:
-    - 'src/actions/{plan_pictures,coding,coding_agents,coding_sessions,workplaces,own_computers,own_commands,pull_requests,github_access}.rs'
+    - 'src/actions/{plan_pictures,coding,coding_agents,coding_sessions,coding_steps,workplaces,own_computers,own_commands,pull_requests,github_access}.rs'
     - 'src/services/{own_computers,pull_requests,github}.rs'
     - 'src/ai/tools/{coding,own_computers,pull_requests}.rs'
     - 'src/models/{coding_*,own_*,pull_request}.rs'
     - 'src/http/handlers/{coding_*,own_computer*}.rs'
     - 'link/**'
     - 'resources/js/components/{coding,own-computers}/**'
-    - 'resources/js/lib/{coding,pulls,own-computers}.ts'
+    - 'resources/js/components/chat/Coding*.tsx'
+    - 'resources/js/lib/{coding,coding-sessions,pulls,own-computers}.ts'
 ---
 
 # Coding, people's own computers and pull requests
@@ -32,6 +33,10 @@ paths:
 - A nano only hears of failed checks where the workplace says so (`fixes_checks`, off by default), for a pull request its agent opened (`CodingSession::pull_request_id`). It hears once for each commit, `MAX_FIXES` times in a row, and then its owner has to look. Whatever ends its sessions also empties `pull_request_id`.
 - What a card shows of a workplace is what a yes is for (`Reviewed::workplace`), and a session keeps the agent and the repository it began with.
 - Everything one turn does there carries the session's `mark`, and `halt` ends all of that, also what was only about to begin. So use that, never only the command.
+- What an agent does is only for its person: its line, its panel and its steps (`coding_steps::shown` and `open`). No model gets a step, not even its nano's. A page hears of one through `Feed::changed_for`, never `changed`.
+- Steps are outside content. The page reveals them, and `STEPS` hides the token for GitHub before they leave the computer. Reading them never turns that computer on.
+- Stopping one agent goes through `coding_sessions::stop_one`, and only ever by its own `mark`. Whatever else ends one without a word to its nano makes it `quiet`, so `coding_steps::include` says it later.
+- An agent that can't show steps, go on or be stopped says so in `coding_agents::can`, and the page goes by that and never by the agent's name.
 - `MAX_PER_MESSAGE` counts since the owner's last message, not for a chain, because each turn of a goal has a chain of its own. Otherwise a nano and an agent could keep each other going for good.
 - How a session went is only for its person. `coding_sessions::without` keeps it from others' models, and finds it by its first words (`opening`), so those of an agent never change.
 

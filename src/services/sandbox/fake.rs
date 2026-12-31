@@ -37,6 +37,8 @@ pub struct Fake {
     was_stopped: AtomicBool,
     /// What every command prints.
     printed: Mutex<Option<String>>,
+    /// What the next commands with this in them print, whatever the others do.
+    printed_for: Mutex<Vec<(String, String)>>,
     /// What Codex makes when it's asked for a picture.
     painted: Mutex<Option<Vec<u8>>>,
     pub browser: bool,
@@ -108,6 +110,15 @@ impl Fake {
         lock(&self.commands).push(command.to_owned());
         lock(&self.github_tokens).push(github.map(str::to_owned));
 
+        if let Some(output) = self.take_answer(command) {
+            return Ok(CommandOutput {
+                exit_code: Some(0),
+                output,
+                truncated: false,
+                running: None,
+            });
+        }
+
         if self.goes_on.load(Ordering::Relaxed) {
             return Ok(going_on());
         }
@@ -142,6 +153,17 @@ impl Fake {
             truncated: false,
             running: None,
         })
+    }
+
+    fn take_answer(&self, command: &str) -> Option<String> {
+        let mut answers = lock(&self.printed_for);
+        let index = answers.iter().position(|(part, _)| command.contains(part.as_str()))?;
+
+        Some(answers.remove(index).1)
+    }
+
+    pub fn answer_once(&self, part: &str, printed: &str) {
+        lock(&self.printed_for).push((part.to_owned(), printed.to_owned()));
     }
 
     /// Have commands go on in the background from now on, or be over.

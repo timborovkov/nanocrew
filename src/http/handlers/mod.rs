@@ -19,6 +19,7 @@ pub mod chat_apps;
 pub mod chat_reads;
 pub mod chatgpt_sign_ins;
 pub mod coding_computers;
+pub mod coding_stops;
 pub mod coding_terminals;
 pub mod coding_workplaces;
 pub mod computer_places;
