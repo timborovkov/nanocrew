@@ -1,6 +1,7 @@
-import { Link, usePage } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
 import { SearchIcon } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 
 import Face from '@/components/Face';
 import Problem from '@/components/Problem';
@@ -15,8 +16,9 @@ import {
 import { Input } from '@/components/ui/input';
 import { restore } from '@/lib/archive';
 import { hasMany, listCrew } from '@/lib/crew';
+import { say } from '@/lib/toasts';
 import { useTouch } from '@/lib/touch';
-import type { SharedProps } from '@/lib/types';
+import type { Archived, SharedProps } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 interface Props {
@@ -26,10 +28,8 @@ interface Props {
 
 /** The nanos of a space that were set aside, to read their chats or bring them back. */
 export default function ArchivedNanos({ open, onOpenChange }: Props) {
-    const { archived } = usePage<SharedProps>().props;
     const popup = useRef<HTMLDivElement>(null);
     const isTouch = useTouch();
-    const isLong = hasMany({ crew: [], groups: [], archived });
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -37,38 +37,72 @@ export default function ArchivedNanos({ open, onOpenChange }: Props) {
                 ref={popup}
                 // In the search, a phone's keyboard would cover the list at once...
                 initialFocus={isTouch ? popup : undefined}
-                className={cn(
-                    'flex flex-col overflow-hidden',
-                    // As high with every search, so nothing jumps while someone types...
-                    isLong && 'h-144',
-                )}
+                className="flex flex-col"
             >
-                <DialogHeader>
-                    <DialogTitle>Archived nanos</DialogTitle>
-                    <DialogDescription>
-                        {archived.length > 0
-                            ? 'They keep everything they had, and do nothing until you restore them.'
-                            : 'Nothing is archived any more.'}
-                    </DialogDescription>
-                </DialogHeader>
-                {archived.length > 0 && (
-                    <Rows isLong={isLong} onLeave={() => onOpenChange(false)} />
-                )}
+                <Shelf onLeave={() => onOpenChange(false)} />
             </DialogContent>
         </Dialog>
     );
 }
 
-/** Only this part scrolls. What's searched for is gone once it closes. */
-function Rows({ isLong, onLeave }: { isLong: boolean; onLeave: () => void }) {
+/** What's in the dialog. All it remembers is gone once that closes. */
+function Shelf({ onLeave }: { onLeave: () => void }) {
     const { archived } = usePage<SharedProps>().props;
+    // It stays as it opened, or the search would go away while someone restores what it found...
+    const [isLong] = useState(() => hasMany({ crew: [], groups: [], archived }));
     const [query, setQuery] = useState('');
     const [problem, setProblem] = useState<string>();
-    const found = listCrew({ crew: [], groups: [], archived }, isLong ? query : '').archived;
+    /** The ones on their way back, before the server says so. */
+    const [leaving, setLeaving] = useState<ReadonlySet<number>>(new Set());
+    const isThere = useRef(false);
+    const left = archived.filter(({ id }) => !leaving.has(id));
+    const found = listCrew({ crew: [], groups: [], archived: left }, query).archived;
+
+    useEffect(() => {
+        isThere.current = true;
+
+        return () => {
+            isThere.current = false;
+        };
+    }, []);
+
+    function bringBack({ id }: Archived) {
+        setProblem(undefined);
+        setLeaving((all) => new Set([...all, id]));
+        restore({ id }, (reason) => {
+            // They may have closed it meanwhile...
+            if (!isThere.current) {
+                say({ text: reason, isProblem: true });
+
+                return;
+            }
+
+            setProblem(reason);
+            setLeaving((all) => new Set([...all].filter((other) => other !== id)));
+        });
+    }
+
+    function press(event: KeyboardEvent) {
+        const [first] = found;
+
+        // Enter also ends a word in Japanese or Chinese...
+        if (event.key === 'Enter' && !event.nativeEvent.isComposing && query.trim() && first) {
+            router.visit(`/nanos/${first.id}`, { onStart: onLeave });
+        }
+    }
 
     return (
-        <>
-            {isLong && (
+        // As high with every search, so nothing jumps while someone types...
+        <div className={cn('flex min-h-0 flex-col gap-4', isLong && 'h-136')}>
+            <DialogHeader>
+                <DialogTitle>Archived nanos</DialogTitle>
+                <DialogDescription>
+                    {left.length > 0
+                        ? 'They keep everything they had, and do nothing until you restore them.'
+                        : 'Nothing is archived any more.'}
+                </DialogDescription>
+            </DialogHeader>
+            {isLong && left.length > 0 && (
                 <div className="relative shrink-0">
                     <SearchIcon
                         aria-hidden="true"
@@ -82,39 +116,45 @@ function Rows({ isLong, onLeave }: { isLong: boolean; onLeave: () => void }) {
                         className="pl-9"
                         value={query}
                         onChange={(event) => setQuery(event.target.value)}
+                        onKeyDown={press}
                     />
                 </div>
             )}
             {problem && <Problem text={problem} />}
-            {found.length === 0 && (
+            {left.length > 0 && found.length === 0 && (
                 <p role="status" className="text-muted-foreground">
                     Nothing matches.
                 </p>
             )}
-            <ul className="-mx-2 -mb-4 min-h-0 overflow-y-auto overscroll-contain pb-4">
-                {found.map((nano) => (
-                    <li key={nano.id} className="flex items-center gap-2 pr-2">
-                        <Link
-                            href={`/nanos/${nano.id}`}
-                            onStart={onLeave}
-                            className="flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-lg px-2 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                        >
-                            <Face nano={nano} className="size-10" />
-                            <span className="truncate font-medium">{nano.name}</span>
-                        </Link>
-                        <Button
-                            variant="secondary"
-                            aria-label={`Restore ${nano.name}`}
-                            onClick={() => {
-                                setProblem(undefined);
-                                restore(nano, setProblem);
-                            }}
-                        >
-                            Restore
-                        </Button>
-                    </li>
-                ))}
-            </ul>
-        </>
+            {found.length > 0 && (
+                <ul
+                    className={cn(
+                        '-mx-2 -mb-4 min-h-0 overflow-y-auto overscroll-contain pb-4',
+                        // On a very low screen the whole dialog scrolls instead...
+                        isLong && 'min-h-36',
+                    )}
+                >
+                    {found.map((nano) => (
+                        <li key={nano.id} className="flex items-center gap-2 pr-2">
+                            <Link
+                                href={`/nanos/${nano.id}`}
+                                onStart={onLeave}
+                                className="flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-lg px-2 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                            >
+                                <Face nano={nano} className="size-10" />
+                                <span className="truncate font-medium">{nano.name}</span>
+                            </Link>
+                            <Button
+                                variant="secondary"
+                                aria-label={`Restore ${nano.name}`}
+                                onClick={() => bringBack(nano)}
+                            >
+                                Restore
+                            </Button>
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </div>
     );
 }

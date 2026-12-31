@@ -243,7 +243,11 @@ function Chats({ path }: { path: string }) {
                         </li>
                     ))}
                 {crew.length === 0 && !isSearching && (
-                    <li className="px-3 py-2 text-body text-muted-foreground">No nanos yet.</li>
+                    <li className="px-3 py-2 text-body text-muted-foreground">
+                        {archived.length > 0
+                            ? 'All nanos here are archived. Press the name of the space to see them.'
+                            : 'No nanos yet.'}
+                    </li>
                 )}
                 {isSearching && found.chats.length + found.archived.length === 0 && (
                     <li className="px-3 py-2 text-body text-muted-foreground">
