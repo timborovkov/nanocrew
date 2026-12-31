@@ -115,6 +115,8 @@ impl Attachments {
                 failed: true,
             });
         };
+        // Waiting for others doesn't count, because nothing was asked yet...
+        let _turn = READING.acquire().await.map_err(|_| Failure::Unreachable)?;
         let bytes = tokio::time::timeout(TIMEOUT, self.fetch(address))
             .await
             .unwrap_or(Err(Failure::TimedOut))?;
@@ -156,7 +158,6 @@ impl Attachments {
 
     /// What's in it, or nothing if that's too much.
     async fn fetch(&self, address: Url) -> Result<Option<Vec<u8>>, Failure> {
-        let _turn = READING.acquire().await.map_err(|_| Failure::Unreachable)?;
         let mut request = self.client.get(address);
 
         if let Some((name, value)) = self.credential.header()? {

@@ -4134,6 +4134,7 @@ async fn an_answer_outlives_a_file_that_cannot_be_saved(app: Application) -> lar
     server.change().call = Call::Sends(json!([
         { "type": "text", "text": "It's done." },
         { "type": "image", "data": BASE64_STANDARD.encode("?"), "mimeType": "image/png" },
+        { "type": "image", "data": BASE64_STANDARD.encode("!"), "mimeType": "image/png" },
     ]));
 
     let _fake = NanoAgent::fake().script([searches(), Reply::text("Done.")]);
@@ -4142,7 +4143,9 @@ async fn an_answer_outlives_a_file_that_cannot_be_saved(app: Application) -> lar
     let call = last_call(&nano).await?;
     assert_eq!(call["failed"], false);
     assert_eq!(call["output"]["value"]["result"], "It's done.");
-    assert!(call["output"]["value"]["files"][0]["problem"].is_string(), "{call}");
+    let files = &call["output"]["value"]["files"];
+    assert!(files[0]["problem"].is_string(), "{call}");
+    assert_eq!(files[1]["problem"], files[0]["problem"]);
 
     Ok(())
 }

@@ -21,7 +21,9 @@ enum Part {
 
 impl Results {
     /// Turn a tool's answer into text and files, and cut the text off where it gets too long.
-    pub fn read(result: CallToolResult) -> Returned {
+    ///
+    /// `is_download` says that it's Google Drive's, which sends a whole file as text.
+    pub fn read(result: CallToolResult, is_download: bool) -> Returned {
         let failed = result.is_error.unwrap_or_default();
         let mut parts: Vec<String> = Vec::new();
         let mut files = Vec::new();
@@ -45,14 +47,17 @@ impl Results {
             }
         }
 
-        // The text is meant to say the same thing, so this is only for servers without any...
-        if parts.iter().all(|part| part.trim().is_empty())
+        // The text is meant to say the same thing, so this is only for servers without any. Next to a file, it may be
+        // the same file again...
+        if files.is_empty()
+            && parts.iter().all(|part| part.trim().is_empty())
             && let Some(structured) = &result.structured_content
         {
             parts = vec![serde_json::to_string_pretty(structured).unwrap_or_default()];
         }
 
-        if let ([answer], [], false) = (&parts[..], &files[..], failed)
+        if is_download
+            && let ([answer], [], false) = (&parts[..], &files[..], failed)
             && let Some(file) = SentFile::downloaded(answer)
         {
             parts.clear();
@@ -103,7 +108,7 @@ mod tests {
     use super::*;
 
     fn read(result: serde_json::Value) -> Returned {
-        Results::read(serde_json::from_value(result).expect("a result"))
+        Results::read(serde_json::from_value(result).expect("a result"), false)
     }
 
     #[test]
@@ -140,6 +145,16 @@ mod tests {
     }
 
     #[test]
+    fn a_file_is_not_repeated_in_the_text() {
+        let returned = read(json!({
+            "content": [{ "type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png" }],
+            "structuredContent": { "data": "iVBORw0KGgo=" },
+        }));
+
+        assert_eq!((returned.text.as_str(), returned.files.len()), ("", 1));
+    }
+
+    #[test]
     fn only_so_many_files_are_taken() {
         let picture = json!({ "type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png" });
         let returned = read(json!({ "content": vec![picture; MAX_FILES + 3] }));
@@ -154,14 +169,14 @@ mod tests {
         let text = json!({ "content": [{ "type": "text", "text": file.to_string() }], "structuredContent": file });
 
         for answer in [text, json!({ "content": [], "structuredContent": file })] {
-            let returned = read(answer);
+            let returned = Results::read(serde_json::from_value(answer).expect("a result"), true);
 
             assert_eq!(returned.text, "");
             assert_eq!(returned.files[0].name, "Invoice.pdf");
         }
 
-        // Anything else with a text in it stays as it is...
-        let note = json!({ "id": "1", "title": "Milk", "content": "milk" }).to_string();
+        // Another server's text stays as it is, also when it looks the same...
+        let note = json!({ "id": "1", "title": "List", "mimeType": "text/plain", "content": "milk" }).to_string();
         let returned = read(json!({ "content": [{ "type": "text", "text": note }] }));
         assert_eq!((returned.text, returned.files.len()), (note, 0));
     }

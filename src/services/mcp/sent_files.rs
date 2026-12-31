@@ -25,10 +25,8 @@ pub struct SentFile {
 
 /// What Google Drive answers with when it's asked for a file, all of it as text.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 struct Download {
-    #[serde(rename = "id")]
-    _id: String,
     title: String,
     mime_type: String,
     content: String,
