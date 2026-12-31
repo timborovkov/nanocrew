@@ -4,6 +4,19 @@ A nano can sign in with its browser by itself, with a login you save for it. It 
 
 Its computer needs [a web browser](computers.md#a-web-browser).
 
+## What goes where
+
+Never put a password or a key in a nano's memory: everything in there goes to your model's provider, and everyone in the space can read it. Don't send one in a chat either.
+
+| What you have                  | Where it goes                                                                 |
+| ------------------------------ | ----------------------------------------------------------------------------- |
+| A login for a website          | Settings, under Keychain, or the card a nano shows when it needs one          |
+| A payment card                 | Settings, under Keychain                                                      |
+| An API key or token for an app | Settings, under Apps. [How that works](connections.md#with-an-api-key)        |
+| A way in to a server over SSH  | The nano makes [a key of its own](computers.md#your-own-machines-and-servers) |
+
+There's no place for other secrets, such as the code of a door.
+
 ## Just ask it
 
 Tell a nano to do something on a site. When it needs a login it doesn't have, a card with a form shows in the chat. Enter your username and password there, and the nano signs in and goes on.

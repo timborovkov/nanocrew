@@ -275,6 +275,96 @@ async fn a_nano_does_not_undo_what_its_owner_just_changed(_app: Application) -> 
 }
 
 #[laravel::test]
+async fn a_nano_cannot_save_keys_or_passwords(_app: Application) -> laravel::Result<()> {
+    let nano = nano_of(&User::factory().create().await?).await?;
+    let memory = save(&nano, "Prints flyers at the shop on the corner.").await?;
+    let key = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
+    let password = "tin-kettle-58";
+
+    for (secret, fact, place) in [
+        (key.as_str(), format!("The token for the shop is {key}."), "under Apps"),
+        (
+            password,
+            format!("The password at the print shop is {password}."),
+            "under Keychain",
+        ),
+        (
+            password,
+            format!("The owner's password for printshop.example is {password}."),
+            "under Keychain",
+        ),
+        // Someone could hide it from us this way...
+        (
+            password,
+            format!("The pass\u{200b}word at the print shop is {password}."),
+            "under Keychain",
+        ),
+    ] {
+        for (tool, arguments) in [
+            ("remember", json!({ "fact": fact })),
+            ("remember", json!({ "fact": fact, "shared": true })),
+            ("correct_memory", json!({ "id": memory.id, "fact": fact })),
+        ] {
+            let refused = call(&nano, tool, arguments).await?;
+            let output = refused["output"].to_string();
+
+            assert_eq!(refused["failed"], true, "{output}");
+            assert!(
+                output.contains("Nothing was saved, because this seems to have a"),
+                "{output}"
+            );
+            assert!(!output.contains(secret), "{output}");
+            assert!(output.contains(place), "{output}");
+        }
+    }
+
+    assert_eq!(Memory::query().pluck(Memory::text).await?, [memory.text]);
+
+    call(
+        &nano,
+        "remember",
+        json!({ "fact": "Their password for the print shop is in 1Password." }),
+    )
+    .await?;
+    assert_eq!(Memory::query().count().await?, 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn what_a_person_types_is_saved_as_it_is(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = nano_of(&user).await?;
+    let text = "The password at the print shop is tin-kettle-58.";
+
+    for url in [
+        format!("/nanos/{}/memories", nano.id),
+        format!("/spaces/{}/memories", nano.space_id),
+    ] {
+        app.post(url)
+            .acting_as(&user)
+            .json(json!({ "text": text }))
+            .await
+            .assert_redirect();
+    }
+
+    let memory = Memory::query().first_or_fail().await?;
+    let changed = "The password at the print shop is tin-kettle-59.";
+    app.patch(format!("/memories/{}", memory.id))
+        .acting_as(&user)
+        .json(json!({ "text": changed, "seen": text }))
+        .await
+        .assert_redirect();
+
+    assert_eq!(
+        Memory::query().order_by(Memory::id.asc()).pluck(Memory::text).await?,
+        [changed, text]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_nano_cannot_touch_memory_that_is_not_its_own(_app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let nano = nano_of(&user).await?;

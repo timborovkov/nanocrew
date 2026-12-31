@@ -29,6 +29,8 @@ Changed:
 - **Your first provider also brings a model for pictures**, if it has one, so nanos can make them without more setup. Each costs a few cents, and your nano asks first on Ask. Pick None in Settings, under Models, if you don't want that. If you connected a provider before this update, nothing changes for you.
 - **Nanos work faster on your servers.** Within one task, commands over SSH to the same machine share a connection, so only the first has to sign in. It needs the newest computer image.
 - Nanos can read parts of text files over 1 MB, such as logs and data, and pick how many lines.
+- **Nanos only promise what they can keep.** One says that it'll come back to you later only if something will wake it for that, such as a routine, a long command, a subagent or a coding agent.
+- **Subagents and coding agents get clearer tasks.** Nanos tell them the goal, the limits, what they may change and what proves that it's done.
 - **Nanos ask the nano that would know.** Before one says that it doesn't know something, it asks a nano that's more likely to, such as the one that looks after your analytics.
 
 Fixed:
@@ -40,6 +42,7 @@ Fixed:
 
 Security:
 
+- **Nanos can't save keys and passwords to their memory.** When one tries, what looks like a key or a password is refused, and the chat says why without showing it again, with a link to where it goes: your keychain for logins, Apps for keys. Nanocrew can't recognise every one. What you type into a memory yourself is saved as it is. [Memory](https://github.com/timborovkov/nanocrew/blob/main/docs/using.md#memory-and-skills)
 - **Pictures in Teams come as links.** Teams could load a picture in an answer by itself, and its address can hold words from the chat. So a nano that a page or a file had tricked could have sent some out. Now nothing loads until you open the link.
 - A rule that blocks the desktop, or always asks about it, also counts for the commands of subagents that open windows there.
 - A stranger who opens many connections can no longer keep [your own computers](https://github.com/timborovkov/nanocrew/blob/main/docs/computers.md#your-own-computer) from staying connected. Behind your own proxy, set [`TRUSTED_PROXIES`](https://github.com/timborovkov/nanocrew/blob/main/docs/server.md#your-own-proxy), so that each address only gets its share.

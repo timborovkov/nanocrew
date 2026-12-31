@@ -5,6 +5,7 @@ import {
     givenFiles,
     lineCount,
     memoryNote,
+    placeForSecret,
     serviceCall,
     signInsNeeded,
     toolLabel,
@@ -826,6 +827,24 @@ test('memoryNote says what happened to its memory', () => {
     expect(memoryNote({ ...use('remember', { fact: 'x' }), failed: true, denied: true })).toBe(
         'Not saved to memory: x',
     );
+
+    const refusal =
+        "Nothing was saved, because this seems to have a password in it, and those never go in your memory. Save the fact without it, if it's still worth keeping.";
+    const secret = { fact: 'The password is tin-kettle-58.' };
+    expect(memoryNote({ ...use('remember', secret, refusal), failed: true })).toBe(
+        'Not saved to memory: that may hold a password.',
+    );
+    expect(memoryNote({ ...use('correct_memory', secret, refusal), failed: true })).toBe(
+        'Didn’t correct its memory: that may hold a password.',
+    );
+    expect(placeForSecret({ ...use('remember', secret, refusal), failed: true })?.href).toBe(
+        '/settings/keychain',
+    );
+    const key = refusal.replace('a password', 'a key');
+    expect(placeForSecret({ ...use('remember', secret, key), failed: true })?.href).toBe(
+        '/settings/connections',
+    );
+    expect(placeForSecret(use('remember', secret, 'Remembered.'))).toBeUndefined();
     expect(memoryNote(use('forget_memory', { id: 1 }, 'Forgot: Likes tea'))).toBe(
         'Forgot: Likes tea',
     );
