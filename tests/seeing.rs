@@ -3,10 +3,11 @@
 use std::sync::{Arc, Mutex};
 
 use app::actions::nanos::open_conversation;
-use app::actions::{nano_choices, runs};
+use app::actions::{approvals, nano_choices, runs};
 use app::ai::RunFailure;
 use app::models::{
-    ApprovalMode, ModelConnection, Nano, Provider, Recording, Run, RunStatus, Screenshot, Subagent, Trigger, User,
+    ApprovalMode, Effect, ModelConnection, Nano, Provider, Recording, RuleKind, Run, RunStatus, Screenshot, Subagent,
+    Trigger, User,
 };
 use app::services::sandbox::{Action, Button, DESKTOP, Desk, Desktop, Sandbox, ScreenOf};
 use app::testing::settle;
@@ -416,6 +417,29 @@ async fn a_subagent_gets_no_desktop_that_would_have_to_ask(app: Application) -> 
     let asked = asked.lock().expect("lock");
     assert!(!tools(&asked[0]).iter().any(|tool| tool.ends_with("_desktop")));
     assert!(!asked[0]["system"].to_string().contains("a desktop of your own"));
+
+    Ok(())
+}
+
+#[laravel::test(app = with_list)]
+async fn a_rule_against_the_desktop_counts_for_a_subagents_commands(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(Provider::Anthropic, "claude-sees").await?;
+    approvals::set_rule(&user, RuleKind::Tool, "use_desktop", Effect::Block).await?;
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    sandbox.add_desktop(Desktop::Ready);
+    let (_http, _asked) = model(|number, _| match number {
+        1 => calls(1, "run_command", &json!({ "command": "xterm", "on_desktop": true })),
+        2 => calls(2, "run_command", &json!({ "command": "ls" })),
+        _ => says("Done."),
+    });
+    task_for_subagent(&nano, &user).await?;
+
+    runs::start(&nano).await?;
+    settle(&nano).await?;
+
+    // Without the desktop, it goes on as before...
+    let commands = format!("{:?}", sandbox.commands());
+    assert!(commands.contains("ls") && !commands.contains("xterm"), "{commands}");
 
     Ok(())
 }
