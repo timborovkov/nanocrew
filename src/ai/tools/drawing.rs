@@ -76,7 +76,7 @@ pub async fn make_picture(
         "path": path,
         "width": picture.width,
         "height": picture.height,
-        "note": "Your owner sees it in the chat. You can't, so don't say how it turned out.",
+        "note": "Your owner sees it in the chat. You haven't, so look at it with read_file before you say how it turned out.",
     });
 
     if let Some(cost) = made.cost {

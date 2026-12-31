@@ -282,10 +282,13 @@ impl Sandbox {
         let docker = match &*mode {
             Mode::Docker(docker) => docker.for_looking(),
             Mode::Fake(fake) => {
-                return fake
-                    .read(&path.full())
-                    .filter(|bytes| bytes.len() <= limit)
-                    .ok_or_else(|| path.explain(Some(40)));
+                let bytes = fake.read(&path.full()).ok_or_else(|| path.explain(Some(40)))?;
+
+                return if bytes.len() <= limit {
+                    Ok(bytes)
+                } else {
+                    Err(path.explain(Some(43)))
+                };
             }
         };
 

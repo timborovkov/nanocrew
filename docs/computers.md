@@ -60,6 +60,12 @@ If a nano's model can look at pictures, it sees pages as you do. Then it can als
 
 Commands can't get to this browser. A script that needs one, with Playwright or `agent-browser` for example, has to start its own, which isn't signed in to anything.
 
+## Pictures among its files
+
+If its model can look at pictures, a nano sees the PNG, JPEG, GIF and WebP files in `/workspace`: a chart it just drew, something it downloaded or a picture it made. So ask it to check how a chart turned out. Files can have up to 10 MB, and it sees the first frame of an animation.
+
+The model's provider gets a smaller copy, without what a photo says about where it was taken. Only what shows in the picture goes along. That's sent with each step while the nano works on that message, and costs about as much as a page of text or two, depending on the model. A model that can't see says so. That includes models on your own server.
+
 ## Videos
 
 Ask a nano to show you on video that something works, such as a website it built, or to record a demo or short clips for a guide. It records its browser, or its [desktop](#a-desktop) for native apps, while it goes through it. The video is then in the chat, to play or download as an MP4. It's 1280 by 800 pixels and has no sound, and pauses in which the nano thinks are cut out.
