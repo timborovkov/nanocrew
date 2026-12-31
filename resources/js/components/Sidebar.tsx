@@ -1,11 +1,9 @@
 import { Link, router, usePage } from '@inertiajs/react';
 import {
     ArchiveIcon,
-    ArchiveRestoreIcon,
     ArrowDownIcon,
     ArrowUpIcon,
     BotIcon,
-    ChevronRightIcon,
     ImportIcon,
     PinIcon,
     PinOffIcon,
@@ -24,7 +22,6 @@ import Problem from '@/components/Problem';
 import { HideSidebar } from '@/components/SidebarButton';
 import SwipeRow from '@/components/SwipeRow';
 import SpaceMenu from '@/components/spaces/SpaceMenu';
-import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
 import {
     DropdownMenu,
@@ -38,12 +35,12 @@ import { hasMany, listCrew, nameOf, pinnedOf, placeBehind, withPin, withPlace } 
 import type { Crew, Listed } from '@/lib/crew';
 import { useSidebarFolded } from '@/lib/folding';
 import { neighbour } from '@/lib/order';
-import { archive, restore } from '@/lib/archive';
+import { archive } from '@/lib/archive';
 import { followPointer } from '@/lib/drag';
 import { inBackground, inTurn, orSay } from '@/lib/saves';
 import { shortTime } from '@/lib/time';
 import { useTouch } from '@/lib/touch';
-import type { Archived, Member, SharedProps, Status } from '@/lib/types';
+import type { Member, SharedProps, Status } from '@/lib/types';
 import { useListDrag } from '@/lib/use-list-drag';
 import { cn } from '@/lib/utils';
 
@@ -227,6 +224,24 @@ function Chats({ path }: { path: string }) {
                         </SwipeRow>
                     </li>
                 ))}
+                {/* Only a search finds what's set aside. All of it is in the menu of the space... */}
+                {isSearching &&
+                    found.archived.map((nano) => (
+                        <li key={nano.id}>
+                            <RowLink
+                                href={`/nanos/${nano.id}`}
+                                selected={path === `/nanos/${nano.id}`}
+                                pinned={false}
+                                unread={false}
+                                onOpen={clear}
+                                face={<Face nano={nano} className="size-10 max-md:size-13" />}
+                                name={nano.name}
+                                at={null}
+                                status="ready"
+                                preview="Archived"
+                            />
+                        </li>
+                    ))}
                 {crew.length === 0 && !isSearching && (
                     <li className="px-3 py-2 text-body text-muted-foreground">No nanos yet.</li>
                 )}
@@ -236,16 +251,6 @@ function Chats({ path }: { path: string }) {
                     </li>
                 )}
             </ul>
-            {found.archived.length > 0 && (
-                <Shelf
-                    // Open while it has something they search for...
-                    key={isSearching ? 'found' : 'all'}
-                    open={isSearching}
-                    nanos={found.archived}
-                    path={path}
-                    onOpen={clear}
-                />
-            )}
         </>
     );
 }
@@ -513,54 +518,6 @@ function useGlider(list: RefObject<HTMLUListElement | null>): RefObject<HTMLLIEl
     return ground;
 }
 
-/** The nanos set aside, folded away until someone looks for one. */
-function Shelf({
-    nanos,
-    path,
-    open,
-    onOpen,
-}: {
-    nanos: Archived[];
-    path: string;
-    open: boolean;
-    onOpen: () => void;
-}) {
-    return (
-        <details open={open} className="group/shelf shrink-0 px-2">
-            <summary className="flex cursor-pointer list-none items-center gap-1 rounded-lg px-3 py-2 text-body-sm text-muted-foreground outline-none max-md:py-3 max-md:text-body hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-                <ChevronRightIcon className="size-3.5 group-open/shelf:rotate-90" />
-                Archived
-            </summary>
-            <ul className="max-h-56 overflow-y-auto pb-1">
-                {nanos.map((nano) => (
-                    <li key={nano.id} className="flex items-center gap-1">
-                        <Link
-                            href={`/nanos/${nano.id}`}
-                            onStart={onOpen}
-                            aria-current={path === `/nanos/${nano.id}` ? 'page' : undefined}
-                            className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-3 py-1.5 outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-sidebar-accent"
-                        >
-                            <Face nano={nano} className="size-6" />
-                            <span className="truncate text-body text-muted-foreground">
-                                {nano.name}
-                            </span>
-                        </Link>
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            aria-label={`Restore ${nano.name}`}
-                            className="text-muted-foreground"
-                            onClick={() => restore(nano)}
-                        >
-                            <ArchiveRestoreIcon />
-                        </Button>
-                    </li>
-                ))}
-            </ul>
-        </details>
-    );
-}
-
 const activity = {
     ready: '',
     working: 'Working',
@@ -634,7 +591,7 @@ interface RowLinkProps {
     pinned: boolean;
     unread: boolean;
     onOpen: () => void;
-    onGrab: (event: PointerEvent) => void;
+    onGrab?: (event: PointerEvent) => void;
     face: ReactNode;
     name: string;
     at: string | null;

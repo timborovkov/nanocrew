@@ -1,7 +1,8 @@
 import { Link, router, usePage } from '@inertiajs/react';
-import { CheckIcon, ChevronsUpDownIcon, PlusIcon, UsersIcon } from 'lucide-react';
+import { ArchiveIcon, CheckIcon, ChevronsUpDownIcon, PlusIcon, UsersIcon } from 'lucide-react';
 import { useState } from 'react';
 
+import ArchivedNanos from '@/components/spaces/ArchivedNanos';
 import NewSpace from '@/components/spaces/NewSpace';
 import {
     DropdownMenu,
@@ -12,10 +13,11 @@ import {
 } from '@/components/ui/dropdown-menu';
 import type { SharedProps } from '@/lib/types';
 
-/** Which space the sidebar shows, and the way to another one. */
+/** Which space the sidebar shows, what's set aside in it, and the way to another one. */
 export default function SpaceMenu() {
-    const { space, spaces } = usePage<SharedProps>().props;
+    const { space, spaces, archived } = usePage<SharedProps>().props;
     const [creating, setCreating] = useState(false);
+    const [showsArchived, setShowsArchived] = useState(false);
 
     return (
         <>
@@ -43,12 +45,22 @@ export default function SpaceMenu() {
                         <UsersIcon />
                         People and invites
                     </DropdownMenuItem>
+                    {archived.length > 0 && (
+                        <DropdownMenuItem onClick={() => setShowsArchived(true)}>
+                            <ArchiveIcon />
+                            <span className="flex-1">Archived nanos</span>
+                            <span className="text-muted-foreground tabular-nums">
+                                {archived.length}
+                            </span>
+                        </DropdownMenuItem>
+                    )}
                     <DropdownMenuItem onClick={() => setCreating(true)}>
                         <PlusIcon />
                         New space
                     </DropdownMenuItem>
                 </DropdownMenuContent>
             </DropdownMenu>
+            <ArchivedNanos open={showsArchived} onOpenChange={setShowsArchived} />
             <NewSpace open={creating} onOpenChange={setCreating} />
         </>
     );
