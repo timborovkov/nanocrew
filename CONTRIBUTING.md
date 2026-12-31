@@ -10,6 +10,10 @@ In the app, Settings, under General, has the version and a link to the same form
 
 If it's a hole that could hurt someone, don't open an issue. [SECURITY.md](SECURITY.md) says how to tell us.
 
+## Suggest an idea
+
+[Open an issue](https://github.com/timborovkov/nanocrew/issues/new/choose) and pick "An idea". Say what you want to do and what's in the way today. How it could work can wait.
+
 ## Change something
 
 1. Fork the repository, and [set it up](docs/development.md).
