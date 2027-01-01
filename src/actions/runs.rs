@@ -557,20 +557,9 @@ pub async fn record_answer(
     record_filled(nano, person, message_id, calls, answer, &[], None).await
 }
 
-/// The same, for a yes to what the owner made of the calls on the card. It counts for exactly these texts.
-pub async fn record_edited(
-    nano: &Nano,
-    person: Person,
-    message_id: u64,
-    calls: &[String],
-    answer: Answer,
-    edits: &[Edit],
-) -> laravel::Result<bool> {
-    record_filled(nano, person, message_id, calls, answer, edits, None).await
-}
-
-/// The same, with what they filled in where a server wants to know something first, by the call. None if they
-/// didn't see that, which isn't the same as leaving it all empty.
+/// The same, with what the owner made of the calls on the card, and a yes counts for exactly these texts. Also with
+/// what they filled in where a server wants to know something first, by the call. None if they didn't see that, which
+/// isn't the same as leaving it all empty.
 pub async fn record_filled(
     nano: &Nano,
     person: Person,
@@ -720,12 +709,13 @@ pub async fn unfinished(nano_ids: Vec<u64>) -> laravel::Result<Vec<Run>> {
 }
 
 /// The nano's latest run in one conversation, leaving out messages that joined an earlier one, and when it only
-/// looked back.
+/// looked back. The conditions in SQL are those of the index `latest_runs`, word for word, or it isn't used.
 pub async fn latest(nano: &Nano, chat: ChatId) -> laravel::Result<Option<Run>> {
     let runs = Run::query()
         .filter(Run::nano_id.eq(nano.id))
-        .filter(Run::status.ne(RunStatus::Steered))
-        .filter(Run::trigger.is_not_in(Trigger::LOOKS_BACK))
+        .filter(db::raw!(
+            "status <> 'steered' AND trigger NOT IN ('learning', 'work_report')"
+        ))
         // One that waited for an answer may have ended after newer ones...
         .order_by(Run::updated_at.desc())
         .order_by(Run::id.desc());
@@ -865,15 +855,18 @@ pub fn asks_for_owner(run: &Run) -> bool {
 /// Messages whose run ended before the nano read them, oldest first. Without a model, for example,
 /// a run fails before it gets that far.
 pub async fn held(nano: &Nano) -> laravel::Result<Vec<Run>> {
-    Run::query()
+    let mut held = Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::status.is_in([RunStatus::Stopped, RunStatus::Failed]))
         .filter(Run::trigger.is_in(Trigger::WRITTEN))
         .filter(Run::subagent_id.is_null())
         .filter(Run::prompt_saved.eq(false))
-        .order_by(Run::id.asc())
         .get()
-        .await
+        .await?;
+    // Not in SQL, for the same reason as in `unfinished`...
+    held.sort_unstable_by_key(|run| run.id);
+
+    Ok(held)
 }
 
 /// The ones this person wrote. Only their own work may take them in.
@@ -1171,6 +1164,7 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
 
             // Stopped a moment ago, so there's nothing left to ask...
             if waiting == 0 {
+                progress.end_commands().await;
                 on_heap(|| finish(&run, &nano, RunStatus::Stopped, Ending::default())).await?;
             }
         }

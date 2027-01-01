@@ -16,7 +16,13 @@ Then everyone on the install links their own Slack account on the same page, wit
 - `unlink` unlinks your account.
 - To use a skill, type a space before the `/`. Slack keeps messages that start with a slash to itself.
 
-When a nano needs a yes or no, you get a link to the app. You can't answer that in Slack.
+## When a nano asks you something
+
+A [question with options](using.md) has a button for each option. Press one, or answer in your own words, which goes to the nano you write to. Once it's answered, here or in the app, the buttons are gone and the message says what you picked.
+
+Did you set up Slack before there were buttons? [Turn them on](updates.md#from-033-to-the-next-version) first. Until then the options come as a numbered list, and you answer with a number.
+
+When a nano needs a yes or no to something it wants to do, you get a link to the app. You can't answer that in Slack, and no button there does.
 
 ## In a channel
 
@@ -24,7 +30,7 @@ Invite the app to a channel, and mention it in a message there. Your nano answer
 
 It answers whoever linked their account, each with their own nano, and tells anyone else once how to do that. `help` and `stop` work there. The rest only does in your own chat with the app.
 
-**Everyone in the channel reads the answer.** Your nano still knows your own chat with it and its memory. It's told to keep private things out of a channel, but a model can get that wrong. What it asks you and why something failed only goes to your own chat with the app.
+**Everyone in the channel reads the answer.** Your nano still knows your own chat with it and its memory. It's told to keep private things out of a channel, but a model can get that wrong. When it needs your OK, or something failed, the details only go to your own chat with the app. A question with options is asked in the channel, without buttons, because anyone there could press them: answer it by mentioning the app.
 
 Did you set up Slack before channels worked? [Update the app](updates.md#from-031-to-032) first.
 
@@ -35,4 +41,5 @@ Did you set up Slack before channels worked? [Update the app](updates.md#from-03
 - What you forward counts as a stranger's words, so your nanos are more careful with it. Files you send yourself count as yours.
 - Files a nano gives you arrive right there, in a channel in the same thread. Did you set up Slack before that worked? [Update the app](updates.md#from-031-to-032) first. Until then you get a link.
 - People from other workspaces can't use it, also not in a shared channel.
-- What you write to the app alone while the server is down arrives once it's back, up to a day later. A mention in a channel doesn't, so send it again.
+- What you write to the app alone while the server is down arrives once it's back, up to a day later. A mention in a channel and a press on a button don't, so do that again.
+- When a nano has a question for you from a routine or the app, the message has the buttons too. If **Show names and messages** is off in Settings, under General, it only says that there's a question, with a link.

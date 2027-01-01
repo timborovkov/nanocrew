@@ -428,6 +428,9 @@ async fn a_nano_works_on_the_plan(app: Application) -> laravel::Result<()> {
     let first = sent[0].data();
     assert!(sent[0].has_header("authorization", "Bearer access-1"));
     assert_eq!((&first["store"], &first["stream"]), (&json!(false), &json!(true)));
+    // Newer models never cache what's in `instructions`...
+    assert!(first.get("instructions").is_none());
+    assert_eq!(first["input"][0]["role"], "developer");
     // OpenAI doesn't say whether a plan takes one...
     assert!(first.get("prompt_cache_key").is_none());
     assert_eq!(first["model"], "gpt-new");
@@ -612,6 +615,16 @@ async fn the_plans_own_errors_say_what_to_do(app: Application) -> laravel::Resul
         assert!(error.contains(expected), "{status}: {error}");
         assert!(!error.contains("leaky"), "{error}");
     }
+
+    let declined = [
+        json!({ "type": "response.refusal.delta", "item_id": "m", "delta": "I can't help with that." }),
+        json!({ "type": "response.completed", "response": { "id": "r", "status": "completed" } }),
+    ];
+    let declined: String = declined.iter().map(|event| format!("data: {event}\n\n")).collect();
+    let _http = client::fake().with("api.openai.com/v1/responses", declined);
+    assert_eq!(send(&app, &user, &nano).await?, None);
+    let chat = chats::load(&nano, app::testing::owner(&nano).await?).await?;
+    assert!(serde_json::to_string(&chat)?.contains("I can't help with that."));
 
     let cut_off = format!(
         "data: {}\n\n",

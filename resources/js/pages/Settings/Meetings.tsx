@@ -115,7 +115,7 @@ function MeetingForm({ service, address, shared }: Omit<Props, 'manages'>) {
                     />
                 )}
             </Field>
-            <About service={data.service} />
+            <p className="text-body text-muted-foreground">{aboutOf(data.service).about}</p>
             {data.service !== 'off' && (
                 <ServiceFields
                     service={data.service}
@@ -142,9 +142,9 @@ function MeetingForm({ service, address, shared }: Omit<Props, 'manages'>) {
     );
 }
 
-/** What it means to join with a service, before anyone does. */
+/** For whoever can’t change it. */
 function About({ service }: { service: MeetingService | 'off' }) {
-    const { label, about } = SERVICES.find(({ id }) => id === service) ?? SERVICES[0];
+    const { label, about } = aboutOf(service);
 
     return (
         <div className="rounded-xl border px-4 py-3 text-body">
@@ -152,6 +152,10 @@ function About({ service }: { service: MeetingService | 'off' }) {
             <p className="mt-1 text-muted-foreground">{about}</p>
         </div>
     );
+}
+
+function aboutOf(service: MeetingService | 'off') {
+    return SERVICES.find(({ id }) => id === service) ?? SERVICES[0];
 }
 
 interface Values {

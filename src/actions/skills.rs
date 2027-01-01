@@ -3,12 +3,11 @@ use std::collections::HashSet;
 use laravel::db;
 use laravel::model::{create, update};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
+use crate::actions::invites::hash;
+use crate::actions::keychain::{own_nanos, tell};
 use crate::actions::runs::on_heap;
-use crate::actions::spaces;
 use crate::models::{Nano, Person, Skill, SkillBefore, SkillFile, User};
-use crate::services::feed::Feed;
 use crate::services::hidden::has_hidden;
 use crate::services::sandbox::Sandbox;
 
@@ -106,10 +105,7 @@ impl Contents {
     pub fn fingerprint(&self) -> String {
         let text = serde_json::json!(self).to_string();
 
-        Sha256::digest(text.as_bytes())
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        hash(&text)
     }
 
     fn has_hidden(&self) -> bool {
@@ -479,28 +475,6 @@ async fn keep_files(skill: &Skill, files: &[File]) -> laravel::Result<()> {
     }
 
     Ok(())
-}
-
-/// Leave out the nanos they can't use, or that are gone.
-async fn own_nanos(user_id: u64, nano_ids: &[u64]) -> laravel::Result<Vec<u64>> {
-    let user = User::find_or_fail(user_id).await?;
-    let nanos = spaces::nanos_of(&user).await?;
-
-    Ok(nanos
-        .into_iter()
-        .map(|nano| nano.id)
-        .filter(|id| nano_ids.contains(id))
-        .collect())
-}
-
-async fn tell(user_id: u64) -> laravel::Result<()> {
-    db::after_commit(async move || {
-        let user = User::find_or_fail(user_id).await?;
-        laravel::resolve::<Feed>().await?.person_changed(&user);
-
-        Ok(())
-    })
-    .await
 }
 
 /// A skill with its files where a nano can run them.

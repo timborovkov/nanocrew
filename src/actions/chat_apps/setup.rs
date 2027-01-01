@@ -7,7 +7,7 @@ use laravel::time::{SignedDuration, Timestamp};
 
 use super::texts;
 use crate::actions::devices::Login;
-use crate::models::{Carrier, ChatAccount, ChatApp, ChatCode, ChatKind, ChatOutgoing, User};
+use crate::models::{Carrier, ChatAccount, ChatApp, ChatCode, ChatKind, ChatOutgoing, QuestionMessage, User};
 use crate::services::chat_apps::{Api, Keys, Refusal};
 use crate::services::feed::Feed;
 use crate::services::telnyx;
@@ -102,7 +102,15 @@ pub async fn save(login: &Login, new: Keys) -> laravel::Result<Result<(), Cow<'s
                     .heard_at
                     .filter(|_| app.bot == me.bot && keys(&app).is_some_and(|old| old.calls_like(&new)));
 
+                // One that was made anew comes from our current manifest...
+                let buttons = if app.app == me.app {
+                    app.buttons
+                } else {
+                    kind == ChatKind::Slack
+                };
+
                 update!(app {
+                    buttons: buttons,
                     workspace: me.workspace,
                     workspace_name: me.workspace_name,
                     app: me.app,
@@ -123,6 +131,7 @@ pub async fn save(login: &Login, new: Keys) -> laravel::Result<Result<(), Cow<'s
                     app: me.app,
                     bot: me.bot,
                     encrypted_tokens: encrypted_tokens,
+                    buttons: kind == ChatKind::Slack,
                 })
                 .await?;
 
@@ -179,7 +188,23 @@ async fn forget_messages(kind: ChatKind) -> laravel::Result<()> {
         .delete()
         .await?;
 
+    let accounts = ChatAccount::query()
+        .filter(ChatAccount::kind.eq(kind))
+        .pluck(ChatAccount::id)
+        .await?;
+    QuestionMessage::query()
+        .filter(QuestionMessage::chat_account_id.is_in(accounts.into_iter().map(Some)))
+        .delete()
+        .await?;
+
     Ok(())
+}
+
+/// Turn the buttons of questions on or off.
+pub async fn use_buttons(mut app: ChatApp, buttons: bool) -> laravel::Result<()> {
+    update!(app { buttons: buttons }).await?;
+
+    tell_everyone().await
 }
 
 /// Write down why it doesn't work, or that it works again.
@@ -226,6 +251,7 @@ pub async fn note_refusal(kind: ChatKind, refusal: &Refusal) -> laravel::Result<
         }
         .into(),
         Refusal::NotAllowed => not_allowed(kind, carrier),
+        Refusal::Stuck(problem) => (*problem).into(),
         _ => return Ok(false),
     };
 
@@ -285,6 +311,7 @@ fn explain(keys: &Keys, refusal: &Refusal) -> Cow<'static, str> {
 
     match (keys.kind(), refusal) {
         (kind, Refusal::NotAllowed) => return not_allowed(kind, carrier),
+        (_, Refusal::Stuck(problem)) => return (*problem).into(),
         (ChatKind::Slack, Refusal::BadToken | Refusal::Rejected(_)) => {
             "Slack doesn’t know one of these tokens. Copy both again."
         }
@@ -292,31 +319,31 @@ fn explain(keys: &Keys, refusal: &Refusal) -> Cow<'static, str> {
             "Meta doesn’t take these. Copy the access token and the app secret again, both from the same app."
         }
         (ChatKind::Whatsapp, Refusal::Rejected(_)) => {
-            "Meta doesn’t find that WhatsApp Business account. Copy its id again."
+            "Meta doesn’t find that messaging account. Copy its ID again."
         }
         (ChatKind::Teams, Refusal::BadToken | Refusal::Rejected(_)) => {
             "Microsoft doesn’t know this app, tenant and secret together. Copy all three again."
         }
-        (ChatKind::Teams, Refusal::TooFast { .. }) => "Microsoft wants a short break. Try again in a minute.",
+        (ChatKind::Teams, Refusal::TooFast { .. } | Refusal::ChatTooFast { .. }) => "Microsoft wants a short break. Try again in a minute.",
         (ChatKind::Teams, Refusal::Down) => "Microsoft can’t be reached right now. Try again in a minute.",
         (ChatKind::Lark, Refusal::BadToken | Refusal::Rejected(_)) => {
             "Lark doesn’t know this app ID and secret together. Copy both again, and see whether you picked the right one of Lark and Feishu."
         }
-        (ChatKind::Lark, Refusal::TooFast { .. }) => "Lark wants a short break. Try again in a minute.",
+        (ChatKind::Lark, Refusal::TooFast { .. } | Refusal::ChatTooFast { .. }) => "Lark wants a short break. Try again in a minute.",
         (ChatKind::Lark, Refusal::Down) => "Lark can’t be reached right now. Try again in a minute.",
         (ChatKind::Sms, Refusal::BadToken | Refusal::Rejected(_)) => match carrier {
             Carrier::Twilio => "Twilio doesn’t know this account and token. Copy both again.",
             Carrier::Telnyx => "Telnyx doesn’t take this API key. Copy it again.",
             Carrier::Elks => "46elks doesn’t know this username and password. Copy both again.",
         },
-        (ChatKind::Sms, Refusal::TooFast { .. }) => {
+        (ChatKind::Sms, Refusal::TooFast { .. } | Refusal::ChatTooFast { .. }) => {
             return format!("{name} wants a short break. Try again in a minute.").into();
         }
         (ChatKind::Sms, Refusal::Down) => {
             return format!("{name} can’t be reached right now. Try again in a minute.").into();
         }
-        (ChatKind::Slack, Refusal::TooFast { .. }) => "Slack wants a short break. Try again in a minute.",
-        (ChatKind::Whatsapp, Refusal::TooFast { .. }) => "Meta wants a short break. Try again in a minute.",
+        (ChatKind::Slack, Refusal::TooFast { .. } | Refusal::ChatTooFast { .. }) => "Slack wants a short break. Try again in a minute.",
+        (ChatKind::Whatsapp, Refusal::TooFast { .. } | Refusal::ChatTooFast { .. }) => "Meta wants a short break. Try again in a minute.",
         (ChatKind::Slack, Refusal::Down) => "Slack can’t be reached right now. Try again in a minute.",
         (ChatKind::Whatsapp, Refusal::Down) => "Meta can’t be reached right now. Try again in a minute.",
     }

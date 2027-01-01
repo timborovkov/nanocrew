@@ -36,7 +36,7 @@ export default function Loading({ path, nano, group }: Props) {
             <LateSpinner className="min-h-0 flex-1" />
             {isChat && (
                 <div className="chat-column pb-3 md:pb-4">
-                    <div className="chat-box h-24 max-md:h-15" />
+                    <div className="chat-box h-26 max-md:h-13.5 pointer-coarse:h-27 pointer-coarse:max-md:h-14.5" />
                 </div>
             )}
         </div>

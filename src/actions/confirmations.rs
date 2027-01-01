@@ -60,7 +60,7 @@ pub async fn give(user: &User, session: &Session, purpose: Purpose<'_>) -> larav
     Login::of(session).ensure().await?;
 
     let secret = laravel::str::random(SECRET_CHARS);
-    cache::put(&purpose.key(user, &secret), hash(&session.id()), purpose.lasts()).await?;
+    cache::put(&purpose.key(user, &secret), hash(session.id()), purpose.lasts()).await?;
 
     Ok(Cookie::new(purpose.cookie(), secret).max_age(purpose.lasts()))
 }
@@ -81,7 +81,7 @@ impl Confirmation {
             key: request
                 .cookie(purpose.cookie())
                 .map(|secret| purpose.key(user, &secret)),
-            session: hash(&session.id()),
+            session: hash(session.id()),
         }
     }
 

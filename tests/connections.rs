@@ -2229,6 +2229,43 @@ async fn a_client_that_stopped_working_is_replaced(app: Application) -> laravel:
     Ok(())
 }
 
+/// Slack answers like this.
+#[laravel::test(app = at_home)]
+async fn a_service_that_says_no_with_a_200_is_understood(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = FakeServer::start().await;
+    let connected = signed_in(&app, &user, &server, 3600).await?;
+    let says = |error: &str| {
+        server
+            .change()
+            .grants
+            .push_back((200, json!({ "ok": false, "error": error })))
+    };
+    app.travel(2.hours());
+
+    for (error, expected) in [
+        ("ratelimited", Failure::NotMcp),
+        ("invalid_refresh_token", Failure::NeedsSignIn),
+    ] {
+        says(error);
+        assert_eq!(connections::check(&connected).await?.err(), Some(expected), "{error}");
+    }
+
+    // It doesn't know this app any more, so the next sign-in registers a new one...
+    assert_eq!(server.requests("/register").len(), 1);
+    says("invalid_client_id");
+    assert_eq!(connections::check(&connected).await?.err(), Some(Failure::NeedsSignIn));
+    let (away, query) = sign_in_again(&app, &user, &connected, Value::Null).await;
+    assert_eq!(server.requests("/register").len(), 2);
+
+    says("invalid_code");
+    let back = come_back(&app, &user, pending(&away), &way_back(&server, &query)).await;
+    back.assert_redirect_to("/settings/connections");
+    assert!(connections::check(&connected).await?.is_err());
+
+    Ok(())
+}
+
 #[laravel::test(app = at_home)]
 async fn a_client_is_registered_again_after_our_address_changes(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;

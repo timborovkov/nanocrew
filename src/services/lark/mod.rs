@@ -30,6 +30,9 @@ const MOST_BYTES: usize = 28_000;
 /// How long a line that begins code may be to begin it again in the next message, with its language.
 const LONGEST_FENCE: usize = 40;
 
+/// How many pages of 50 messages to look back at after the line was down.
+const MOST_PAGES: usize = 4;
+
 /// How often to say that we're still there, if Lark doesn't say.
 const USUAL_PING: u64 = 120;
 
@@ -254,7 +257,7 @@ impl Api {
     fn kept_at(&self) -> String {
         let Keys { place, app, secret } = &self.keys;
 
-        format!("lark-token:{}", hash(&format!("{}:{app}:{secret}", place.domain())))
+        format!("lark-token:{}", hash(format!("{}:{app}:{secret}", place.domain())))
     }
 
     /// Where the line can be opened, once, and how often it wants to hear from us.
@@ -312,20 +315,42 @@ impl Caller for Api {
             return Ok(Vec::new());
         }
 
-        let answer = self
-            .get(&format!(
-                "im/v1/messages?container_id_type=chat&container_id={chat}&start_time={moment}\
-                &sort_type=ByCreateTimeAsc&page_size=50"
-            ))
-            .await?;
+        let first = format!(
+            "im/v1/messages?container_id_type=chat&container_id={chat}&start_time={moment}\
+            &sort_type=ByCreateTimeAsc&page_size=50"
+        );
+        let mut address = first.clone();
+        let mut messages = Vec::new();
 
-        Ok(answer["data"]["items"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(incoming::from_chat)
-            .collect())
+        // The bot's own are among them too, so there can be more than one page...
+        for _ in 0..MOST_PAGES {
+            let answer = self.get(&address).await?;
+            let data = &answer["data"];
+            messages.extend(
+                data["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(incoming::from_chat),
+            );
+
+            let next = data["page_token"].as_str().filter(|_| data["has_more"] == true);
+            let Some(next) = next.filter(|next| is_page(next)) else {
+                break;
+            };
+            address = format!("{first}&page_token={next}");
+        }
+
+        Ok(messages)
     }
+}
+
+/// Whether this names a page. It becomes part of an address.
+fn is_page(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'='))
 }
 
 fn read(response: Result<Response, client::Error>) -> Result<Value, Refusal> {

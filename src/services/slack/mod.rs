@@ -27,6 +27,15 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(120);
 /// How many characters one message holds.
 pub const MOST_CHARS: usize = 12_000;
 
+/// How much fits on a button.
+const MOST_ON_A_BUTTON: usize = 75;
+
+/// How much fits beside blocks, which is all that notifications and screen readers get of a message.
+const MOST_BESIDE_BLOCKS: usize = 4_000;
+
+/// How the name of an option's button starts.
+pub const PICK: &str = "pick";
+
 /// How many messages to look back at after the line was down.
 const MOST_MISSED: u32 = 100;
 
@@ -112,6 +121,56 @@ impl Api {
         }
 
         self.post("chat.postMessage", &body).await.map(drop)
+    }
+
+    /// Ask something in a private chat, with a button for each of these: what it says, and what it sends. `plain` is all
+    /// of it in plain words. Returns what the message is called there.
+    pub async fn offer(
+        &self,
+        chat: &str,
+        markdown: &str,
+        plain: &str,
+        buttons: &[(String, String)],
+    ) -> Result<Option<String>, Refusal> {
+        let elements: Vec<_> = buttons
+            .iter()
+            .enumerate()
+            .map(|(index, (label, value))| {
+                json!({
+                    "type": "button",
+                    "action_id": format!("{PICK}-{index}"),
+                    "text": { "type": "plain_text", "text": cut(label, MOST_ON_A_BUTTON), "emoji": false },
+                    "value": value,
+                })
+            })
+            .collect();
+        let mut body = with_blocks(
+            chat,
+            markdown,
+            plain,
+            &json!({ "type": "actions", "elements": elements }),
+        );
+        body["unfurl_links"] = false.into();
+        body["unfurl_media"] = false.into();
+        let answer = self.post("chat.postMessage", &body).await?;
+
+        Ok(answer["ts"].as_str().map(ToOwned::to_owned))
+    }
+
+    /// Take the buttons off what `offer` sent, and say this in their place.
+    pub async fn close(
+        &self,
+        chat: &str,
+        message: &str,
+        markdown: &str,
+        plain: &str,
+        note: &str,
+    ) -> Result<(), Refusal> {
+        let below = json!({ "type": "section", "text": { "type": "plain_text", "text": note, "emoji": false } });
+        let mut body = with_blocks(chat, markdown, &format!("{plain}\n\n{note}"), &below);
+        body["ts"] = message.into();
+
+        self.post("chat.update", &body).await.map(drop)
     }
 
     /// Send a file. Slack says where it goes, and shows it once it's told that it's there.
@@ -263,6 +322,50 @@ impl Caller for Api {
     }
 }
 
+/// A message with this below its text. Slack doesn't take blocks beside `markdown_text`. Notifications and screen
+/// readers only get `text`, so all of it has to be in there.
+fn with_blocks(chat: &str, markdown: &str, plain: &str, below: &Value) -> Value {
+    json!({
+        "channel": chat,
+        "text": spelled_out(plain),
+        "blocks": [{ "type": "markdown", "text": markdown }, below],
+    })
+}
+
+/// Plain words for `text`, where a name between those signs would call people.
+fn spelled_out(plain: &str) -> String {
+    let mut text = String::new();
+    let mut left = MOST_BESIDE_BLOCKS - 1;
+
+    for char in plain.chars() {
+        let mut buffer = [0; 4];
+        let sign = match char {
+            '&' => "&amp;",
+            '<' => "&lt;",
+            '>' => "&gt;",
+            _ => char.encode_utf8(&mut buffer),
+        };
+
+        let Some(rest) = left.checked_sub(sign.chars().count()) else {
+            text.push('…');
+            break;
+        };
+
+        left = rest;
+        text.push_str(sign);
+    }
+
+    text
+}
+
+fn cut(text: &str, most: usize) -> String {
+    if text.chars().count() <= most {
+        return text.to_owned();
+    }
+
+    text.chars().take(most - 1).chain(['…']).collect()
+}
+
 fn read(response: Result<Response, client::Error>) -> Result<Value, Refusal> {
     let response = response.map_err(|_| Refusal::Down)?;
 
@@ -289,7 +392,9 @@ fn read(response: Result<Response, client::Error>) -> Result<Value, Refusal> {
         | "not_allowed_token_type" => Refusal::BadToken,
         "missing_scope" | "no_permission" | "messages_tab_disabled" => Refusal::NotAllowed,
         "ratelimited" | "rate_limited" => Refusal::TooFast { seconds: 5 },
-        "" | "internal_error" | "fatal_error" | "service_unavailable" | "request_timeout" | "accesslimited" => {
+        "" | "internal_error" | "fatal_error" | "service_unavailable" | "request_timeout" | "accesslimited"
+        // For a while, when a workspace joins an organization...
+        | "org_login_required" | "team_added_to_org" => {
             Refusal::Down
         }
         other => Refusal::Rejected(other.chars().take(80).collect()),
@@ -299,6 +404,20 @@ fn read(response: Result<Response, client::Error>) -> Result<Value, Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_beside_blocks_call_nobody_and_fit() {
+        assert_eq!(spelled_out("<!channel> & co"), "&lt;!channel&gt; &amp; co");
+
+        let cyrillic = "ж".repeat(3_000);
+        assert_eq!(spelled_out(&cyrillic), cyrillic);
+
+        let long = spelled_out(&"<".repeat(3_000));
+        assert!(
+            long.chars().count() <= MOST_BESIDE_BLOCKS && long.ends_with("&lt;…"),
+            "{long}"
+        );
+    }
 
     #[test]
     fn only_tokens_pass_for_some() {

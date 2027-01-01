@@ -17,7 +17,13 @@ pub enum Refusal {
     BadToken,
     /// We may not do this.
     NotAllowed,
+    /// Nothing gets out until a person puts this right there.
+    Stuck(&'static str),
     TooFast {
+        seconds: u64,
+    },
+    /// Too much for this one chat. Others can still be written to.
+    ChatTooFast {
         seconds: u64,
     },
     /// They won't take this, however often it's tried.
@@ -56,6 +62,9 @@ pub struct Incoming {
     /// bot, and then `chat` is where to answer.
     #[serde(default)]
     pub among_others: bool,
+    /// What a button sent, if they pressed one instead of writing. There are no words then.
+    #[serde(default)]
+    pub pressed: Option<String>,
 }
 
 /// A file someone sent, which still has to be fetched.

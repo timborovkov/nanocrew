@@ -18,7 +18,9 @@ export default function SharedMemory({ memories, nanosTidy }: Props) {
         <>
             <Head title="Shared memory" />
             <Intro>All nanos in {space.name} read this and can add to it.</Intro>
-            <MemoryList memories={memories} action={`/spaces/${space.id}/memories`} />
+            <div className="mb-8">
+                <MemoryList memories={memories} action={`/spaces/${space.id}/memories`} />
+            </div>
             <Setting
                 id="tidying"
                 title="Tidying at night"

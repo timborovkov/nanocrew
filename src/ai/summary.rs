@@ -45,8 +45,9 @@ const MAX_SUMMARY: usize = 20_000;
 /// The least room to work with. If it's really less, the provider says so.
 const LEAST: usize = 2_000;
 
-/// How many steps to wait at most until the next try, if summing up keeps failing while there's still room.
-const MOST_WAITS: u32 = 5;
+/// After how many failures in a row the wait until the next try stops growing, while there's still room. It's 30
+/// steps by then.
+const LONGEST_AFTER: u32 = 5;
 
 const NO_SUMMARY: &str = "(It couldn't be summed up this time, so this is the part itself, with much of it left out. \
     Look again at whatever you need to know for sure.)";
@@ -132,7 +133,7 @@ impl Now {
 
     /// Leave it for a while. Every try costs something, and a model that fails twice may go on like that.
     fn put_off(&mut self) {
-        self.failed = (self.failed + 1).min(MOST_WAITS);
+        self.failed = (self.failed + 1).min(LONGEST_AFTER);
         self.waits = (1 << self.failed) - 2;
     }
 

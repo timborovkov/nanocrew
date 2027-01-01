@@ -51,7 +51,25 @@ To go back, run `git checkout` with that commit and `docker compose build` in pl
 
 To move from your own build to releases, take `COMPOSE_FILE` and `COMPOSE_PATH_SEPARATOR` out of `.env`, and update as above. Only do that when the latest release is newer than the last time you ran `git pull`. An older one doesn't know what your database already has.
 
-## From 0.3.3 to the next one
+## From 0.3.3 to the next version
+
+### Sort mail in Gmail
+
+Nanos can now [sort mail in Gmail](connections.md#files-from-your-apps), which needs a permission that earlier sign-ins don't have. It lets the connection change mail and move it to the trash. Until you do this, the rest of Gmail works as before:
+
+1. If several people sign in with your Google app, whoever registered it adds the scope `https://www.googleapis.com/auth/gmail.modify` at Google, under [Data Access](https://console.cloud.google.com/auth/scopes). A _personal_ app doesn't need that.
+2. Everyone who connected Gmail signs in to it again in Settings, under Apps.
+
+### Buttons for questions in Slack
+
+[Questions with options](slack.md#when-a-nano-asks-you-something) can have buttons in Slack. If you set up Slack before, do this once. Until then they stay text, and you answer with a number.
+
+1. In the [app's settings](https://api.slack.com/apps), turn on **Interactivity** under Interactivity & Shortcuts, and save. It asks for no address, because the app uses Socket Mode. You don't have to install it again.
+2. In Nanocrew, open Settings, then Messaging, then the Slack app, and turn on **Buttons for questions**.
+
+If nothing comes of pressing a button, or Slack shows a warning beside it, check the first step. Your number or your own words still work.
+
+### More events from GitHub
 
 Routines can also start [when a workflow is finished, and for reviews and comments](routines.md#github) on GitHub. If you added a webhook on GitHub before, it doesn't send those yet. Open it in the repository's settings there, under Webhooks. Choose "Let me select individual events" and tick the ones you want: **Workflow runs**, **Pull request reviews**, **Pull request review comments** and **Issue comments**. Then tick the same in the routine, under GitHub. Until you do both, everything works as before.
 

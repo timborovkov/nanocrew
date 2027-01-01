@@ -130,6 +130,20 @@ export function endingOf({ code, reason }: Pick<CloseEvent, 'code' | 'reason'>):
     }
 }
 
+/** Hear why a connection ends, if that's too long for what it's closed with. It comes as text, which noVNC never gets. */
+export function hearWhy(socket: WebSocket): () => string | undefined {
+    let why: string | undefined;
+
+    socket.addEventListener('message', (event: MessageEvent<unknown>) => {
+        if (typeof event.data === 'string') {
+            why = event.data;
+            event.stopImmediatePropagation();
+        }
+    });
+
+    return () => why;
+}
+
 const LONGEST_PAUSE = 60_000;
 
 /** How long to wait before a page connects again, after it lost this many connections in a row. */
@@ -236,6 +250,7 @@ export function openScreen(target: HTMLElement, options: ScreenOptions): () => v
 
         const address = screenAddress(options, window.location.href);
         const socket = new WebSocket(address);
+        const why = hearWhy(socket);
 
         // Someone who uses the screen types there, and has to see what they do at once...
         if (!options.control) {
@@ -279,7 +294,7 @@ export function openScreen(target: HTMLElement, options: ScreenOptions): () => v
             closed = true;
 
             if (!left) {
-                options.onEnd(endingOf(event));
+                options.onEnd(endingOf({ code: event.code, reason: why() ?? event.reason }));
             }
         });
 

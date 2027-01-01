@@ -169,6 +169,66 @@ async fn an_answer_is_filed_under_its_connection(_app: Application) -> laravel::
     Ok(())
 }
 
+/// They know better than a list, which has the price of a model but not who ran it.
+#[laravel::test(app = with_list)]
+async fn a_cost_that_came_with_the_answer_counts(_app: Application) -> laravel::Result<()> {
+    for (provider, model, usage, cost) in [
+        (Provider::OpenRouter, "maker/model", json!({ "cost": 0.25 }), Some(0.25)),
+        // With someone's own key at the company behind it...
+        (
+            Provider::OpenRouter,
+            "maker/model",
+            json!({ "cost": 0.25, "is_byok": true, "cost_details": { "upstream_inference_cost": 0.5 } }),
+            Some(0.75),
+        ),
+        (Provider::OpenRouter, "maker/model", json!({ "cost": null }), None),
+        (
+            Provider::Xai,
+            "grok-a",
+            json!({ "cost_in_usd_ticks": 2_500_000_000_u64 }),
+            Some(0.25),
+        ),
+    ] {
+        let (user, nano) = nano().await?;
+        let connection = connect(&user, provider).await?;
+        nano_choices::set_model(&nano, &user, Some((connection.id, model.to_owned()))).await?;
+        let mut counted = json!({
+            "prompt_tokens": 12, "completion_tokens": 3, "input_tokens": 12, "output_tokens": 3,
+        });
+        for (name, value) in usage.as_object().expect("an object") {
+            counted[name] = value.clone();
+        }
+        let says = if provider == Provider::Xai {
+            let text = json!({ "type": "response.output_text.delta", "item_id": "m", "delta": "Hello." });
+            let end = json!({ "type": "response.completed", "response": {
+                "id": "r", "status": "completed", "model": model, "usage": counted,
+            } });
+            format!("data: {text}\n\ndata: {end}\n\n")
+        } else {
+            let text = json!({ "id": "c", "model": model, "choices": [
+                { "index": 0, "delta": { "content": "Hello." }, "finish_reason": "stop" },
+            ] });
+            let end = json!({ "id": "c", "model": model, "choices": [], "usage": counted });
+            format!("data: {text}\n\ndata: {end}\n\ndata: [DONE]\n\n")
+        };
+        let http = client::fake().with("*", says);
+
+        send(&nano).await?;
+        usage::settle().await;
+        drop(http);
+
+        let record = UsageRecord::query()
+            .filter(UsageRecord::nano_id.eq(nano.id))
+            .first_or_fail()
+            .await?;
+        assert_eq!(record.cost, cost, "{usage}");
+        // Only then does the list have to say...
+        assert_eq!(record.price_after.is_some(), cost.is_none(), "{usage}");
+    }
+
+    Ok(())
+}
+
 #[laravel::test(app = with_list)]
 async fn checking_a_call_counts_too(app: Application) -> laravel::Result<()> {
     let _sandbox = app.swap(Sandbox::fake());

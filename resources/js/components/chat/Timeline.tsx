@@ -1,5 +1,5 @@
 import { ArrowDownIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -48,7 +48,8 @@ export default function Timeline({
         return () => cancelAnimationFrame(frame);
     }, []);
 
-    useEffect(() => {
+    // Before the page is painted, or a chat that opens could show its top for a moment...
+    useLayoutEffect(() => {
         const box = scroller.current;
 
         if (!box || !content.current) {

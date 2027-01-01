@@ -222,9 +222,7 @@ pub async fn join(token_hash: &str, user: &User) -> laravel::Result<Option<u64>>
     Ok(joined)
 }
 
-pub fn hash(token: &str) -> String {
-    Sha256::digest(token.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+/// The SHA-256 of a token or anything else, in hex.
+pub fn hash(of: impl AsRef<[u8]>) -> String {
+    Sha256::digest(of).iter().map(|byte| format!("{byte:02x}")).collect()
 }

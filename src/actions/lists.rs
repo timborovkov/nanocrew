@@ -203,6 +203,14 @@ pub async fn counts(space_id: u64) -> laravel::Result<HashMap<u64, u64>> {
     Ok(counts.into_iter().map(|count| (count.list_id, count.records)).collect())
 }
 
+pub async fn count(list: &List) -> laravel::Result<u64> {
+    Record::query()
+        .filter(Record::list_id.eq(list.id))
+        .filter(Record::deleted_at.is_null())
+        .count()
+        .await
+}
+
 /// What's in a list, the newest first.
 pub async fn records(list: &List) -> laravel::Result<Vec<Record>> {
     Record::query()
@@ -250,10 +258,27 @@ pub async fn linked_titles<'a>(space_id: u64, fields: impl Iterator<Item = &'a F
             continue;
         };
 
-        titles.insert(id, self::titles(&list, &records(&list).await?));
+        titles.insert(id, titles_in(&list).await?);
     }
 
     Ok(titles)
+}
+
+/// What everything in a list is called. It reads nothing else of it, because a list can hold megabytes.
+pub async fn titles_in(list: &List) -> laravel::Result<HashMap<u64, String>> {
+    let Some(field) = list.title() else {
+        return Ok(HashMap::new());
+    };
+    let (list_id, path) = (list.id, format!("$.{}", field.id));
+    let titles: Vec<(u64, Option<Json<Value>>)> =
+        db::query!("SELECT id, \"values\" -> {path} FROM records WHERE list_id = {list_id} AND deleted_at IS NULL")
+            .select_as()
+            .await?;
+
+    Ok(titles
+        .into_iter()
+        .map(|(id, title)| (id, title.map_or_else(String::new, |Json(title)| field.write(&title))))
+        .collect())
 }
 
 pub fn titles(list: &List, records: &[Record]) -> HashMap<u64, String> {

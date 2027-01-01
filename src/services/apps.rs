@@ -303,13 +303,14 @@ pub static APPS: &[App] = &[
         "gmail",
         "Gmail",
         Category::Calendar,
-        "Search, read and send mail. Google may ask you before it sends one.",
+        "Search, read, sort and send mail. Google may ask you before it sends one.",
         "https://gmailmcp.googleapis.com/mcp/v1",
     )
     .registered_with("google")
     .asks_for(
         "https://www.googleapis.com/auth/gmail.readonly \
-         https://www.googleapis.com/auth/gmail.compose",
+         https://www.googleapis.com/auth/gmail.compose \
+         https://www.googleapis.com/auth/gmail.modify",
     )
     .also(&["mail", "email", "google mail", "google"]),
     App::new(

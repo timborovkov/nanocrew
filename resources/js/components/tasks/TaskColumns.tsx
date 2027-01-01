@@ -1,7 +1,7 @@
 import { PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 import type { PointerEvent, ReactNode, RefObject } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 
 import BoardCard, { CardFace, SURFACE } from '@/components/tasks/BoardCard';
 import NewCard from '@/components/tasks/NewCard';
@@ -15,6 +15,9 @@ import type { TaskCard, TaskColumn, TaskStatus } from '@/lib/tasks';
 import { useCardDrag } from '@/lib/use-card-drag';
 import type { Held } from '@/lib/use-card-drag';
 import { cn } from '@/lib/utils';
+
+const FOLD = 'fold-column';
+const UNFOLD = 'unfold-column';
 
 interface Props {
     columns: TaskColumn[];
@@ -42,6 +45,12 @@ export default function TaskColumns({ columns, chosen, adding, onChoose, ...rest
     // Someone else can move it while it's in the hand...
     const from = held && statusIn(columns, held.task);
     const over = held?.over === from ? undefined : held?.over;
+
+    /** The button for that is somewhere else then, and takes the focus. */
+    function fold(folds: boolean) {
+        flushSync(() => setUnfolded(!folds));
+        document.getElementById(folds ? UNFOLD : FOLD)?.focus();
+    }
 
     return (
         <div
@@ -84,9 +93,7 @@ export default function TaskColumns({ columns, chosen, adding, onChoose, ...rest
                         held={held}
                         isOver={column.status === over}
                         onGrab={grab}
-                        onUnfold={
-                            column.status === 'wont_do' ? () => setUnfolded(!isUnfolded) : undefined
-                        }
+                        onUnfold={column.status === 'wont_do' ? () => fold(isUnfolded) : undefined}
                         isFolded={column.status === 'wont_do' && !isUnfolded}
                     />
                 ))}
@@ -145,6 +152,7 @@ function Column({ column, isChosen, isFolded, onUnfold, ...rest }: ColumnProps) 
         <>
             {isFolded && (
                 <button
+                    id={UNFOLD}
                     type="button"
                     data-column={status}
                     aria-expanded="false"
@@ -177,7 +185,13 @@ function Column({ column, isChosen, isFolded, onUnfold, ...rest }: ColumnProps) 
                     </h2>
                     <span className="text-body text-muted-foreground tabular-nums">{count}</span>
                     {onUnfold ? (
-                        <Button variant="ghost" size="xs" className="ml-auto" onClick={onUnfold}>
+                        <Button
+                            id={FOLD}
+                            variant="ghost"
+                            size="xs"
+                            className="ml-auto"
+                            onClick={onUnfold}
+                        >
                             Fold
                         </Button>
                     ) : (

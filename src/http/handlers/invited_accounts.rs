@@ -18,7 +18,7 @@ pub struct InvitedSignUp {
     #[transform(lowercase)]
     #[validate(required, email, max_length(255))]
     pub email: String,
-    #[validate(required, password, confirmed)]
+    #[validate(required, password)]
     pub password: Password,
 }
 

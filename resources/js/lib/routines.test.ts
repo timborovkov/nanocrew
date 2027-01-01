@@ -3,7 +3,6 @@ import { expect, test } from 'bun:test';
 import {
     askedFor,
     asksMore,
-    changes,
     currentRun,
     howItWent,
     isUnchecked,
@@ -141,34 +140,6 @@ test('a webhook says when calls are refused', () => {
     expect(whyRefused({ ...routine, active: false }, false)).toContain('paused');
     expect(whyRefused({ ...routine, gave_up: true }, false)).toContain('failed');
     expect(whyRefused(routine, true)).toContain('archived');
-});
-
-test('only what changed is saved', () => {
-    const before = {
-        name: 'News',
-        instruction: 'Go.',
-        when: [NEW_WHEN],
-        only_when: [],
-        check: '',
-        wait_until: '',
-        to_telegram: false,
-    };
-
-    expect(changes(before, { ...before, when: [{ ...NEW_WHEN }] })).toEqual({});
-    expect(changes(before, { ...before, name: 'Weather' })).toEqual({ name: 'Weather' });
-    expect(changes(before, { ...before, only_when: ['', ' '] })).toEqual({});
-    expect(changes(before, { ...before, only_when: ['urgent', ''] })).toEqual({
-        only_when: ['urgent'],
-    });
-    expect(changes(before, { ...before, check: '  ' })).toEqual({});
-    expect(changes(before, { ...before, check: 'ls' })).toEqual({ check: 'ls' });
-    expect(changes({ ...before, wait_until: '2030-01-31T09:00' }, before)).toEqual({
-        wait_until: '',
-    });
-    expect(changes(before, { ...before, to_telegram: true })).toEqual({ to_telegram: true });
-    expect(changes(before, { ...before, when: [{ ...NEW_WHEN, time: '10:00' }] })).toEqual({
-        when: [{ ...NEW_WHEN, time: '10:00' }],
-    });
 });
 
 test('an unchecked routine explains the questions nobody answered', () => {

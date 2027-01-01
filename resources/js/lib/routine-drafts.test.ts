@@ -1,7 +1,12 @@
 import { expect, test } from 'bun:test';
 
 import { forgetDrafts } from '@/lib/drafts';
-import { dropRoutineDraft, keepRoutineDraft, readRoutineDraft } from '@/lib/routine-drafts';
+import {
+    changes,
+    dropRoutineDraft,
+    keepRoutineDraft,
+    readRoutineDraft,
+} from '@/lib/routine-drafts';
 import { NEW_WHEN } from '@/lib/schedules';
 
 const before = {
@@ -37,4 +42,22 @@ test('nothing is left for the next person after logging out', () => {
     forgetDrafts();
 
     expect(readRoutineDraft(4)).toBeUndefined();
+});
+
+test('only what changed is saved', () => {
+    expect(changes(before, { ...before, when: [{ ...NEW_WHEN }] })).toEqual({});
+    expect(changes(before, { ...before, name: 'Weather' })).toEqual({ name: 'Weather' });
+    expect(changes(before, { ...before, only_when: ['', ' '] })).toEqual({});
+    expect(changes(before, { ...before, only_when: ['urgent', ''] })).toEqual({
+        only_when: ['urgent'],
+    });
+    expect(changes(before, { ...before, check: '  ' })).toEqual({});
+    expect(changes(before, { ...before, check: 'ls' })).toEqual({ check: 'ls' });
+    expect(changes({ ...before, wait_until: '2030-01-31T09:00' }, before)).toEqual({
+        wait_until: '',
+    });
+    expect(changes(before, { ...before, to_telegram: true })).toEqual({ to_telegram: true });
+    expect(changes(before, { ...before, when: [{ ...NEW_WHEN, time: '10:00' }] })).toEqual({
+        when: [{ ...NEW_WHEN, time: '10:00' }],
+    });
 });

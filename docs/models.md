@@ -26,6 +26,8 @@ Checking actions for you and summing up long conversations always take low effor
 
 Nanocrew only tells a model what the [public list](configure.md) says it takes. For any other model, one on your own server, or with `MODEL_LIST_URL=off`, your choice changes nothing.
 
+If you connect DeepSeek's own API as a server, its models answer without thinking first, because it refuses work with tools otherwise. Through OpenRouter they think.
+
 ## When a model doesn't answer
 
 If a provider is busy or can't be reached, or a model breaks off or says nothing, a nano tries again up to three times. Each time it waits a bit longer, and nothing it did before is lost or done twice.
@@ -84,7 +86,7 @@ A model on your own server is often loaded with less room than it was made for. 
 
 When a chat gets long, a nano first shortens what its tools returned a while ago. If that isn't enough, it sums up the older part and goes on from there. If the model gives no summary, it goes on with an excerpt. What people wrote stays word for word. Nothing is deleted from the chat.
 
-You choose when that happens in Settings, under Models, with "Summarize long chats at". It's for all work nanos do for you, whichever model does it:
+You choose when that happens in Settings, under Models, with "Summarise long chats at". It's for all work nanos do for you, whichever model does it:
 
 - **Automatic** is at 40% of what the model can read, but at least 150,000 tokens and at most 300,000. With a model that reads 200,000 or less, it's at 60 to 70%, because that leaves room for an answer.
 - **20% to 80%** is of what the model can read, without those limits, but at least 40,000 tokens. A small model does it earlier than what you picked if it needs the room for an answer.

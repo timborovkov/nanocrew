@@ -1,4 +1,4 @@
-import { router } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
@@ -25,6 +25,7 @@ interface Props {
 /** What a routine does and when, as its owner types it. */
 export default function RoutineFields({ nano, routine, draft, canSave, onSaved }: Props) {
     const { form, changed, update } = draft;
+    const { hasTelegram } = usePage<{ hasTelegram: boolean }>().props;
     const [errors, setErrors] = useState<Record<string, string | undefined>>({});
     const [isSaving, setIsSaving] = useState(false);
 
@@ -50,20 +51,24 @@ export default function RoutineFields({ nano, routine, draft, canSave, onSaved }
         }
     }
 
+    const name = (
+        <Field label={routine ? 'Name' : 'Name (optional)'} error={errors.name}>
+            {(control) => (
+                <Input
+                    {...control}
+                    required={routine !== undefined}
+                    maxLength={80}
+                    placeholder="Morning summary"
+                    value={form.name}
+                    onChange={({ target }) => update({ name: target.value })}
+                />
+            )}
+        </Field>
+    );
+
     return (
         <form autoComplete="off" onSubmit={save} className="space-y-4">
-            <Field label="Name" error={errors.name}>
-                {(control) => (
-                    <Input
-                        {...control}
-                        required
-                        maxLength={80}
-                        placeholder="Morning summary"
-                        value={form.name}
-                        onChange={({ target }) => update({ name: target.value })}
-                    />
-                )}
-            </Field>
+            {routine && name}
             <Field label="Instruction" error={errors.instruction}>
                 {(control) => (
                     <Textarea
@@ -78,6 +83,7 @@ export default function RoutineFields({ nano, routine, draft, canSave, onSaved }
                 )}
             </Field>
             <Schedules when={form.when} errors={errors} onChange={(when) => update({ when })} />
+            {!routine && name}
             {(takesEvents(routine) || form.only_when.length > 0) && (
                 <Field
                     label="Only when an event contains"
@@ -133,12 +139,14 @@ export default function RoutineFields({ nano, routine, draft, canSave, onSaved }
                     />
                 )}
             </Field>
-            <SwitchField
-                label="Send what it says to Telegram"
-                hint="All of it, to the account you linked in Settings, under Messaging."
-                checked={form.to_telegram}
-                onChange={(to_telegram) => update({ to_telegram })}
-            />
+            {(hasTelegram || form.to_telegram) && (
+                <SwitchField
+                    label="Send what it says to Telegram"
+                    hint="All of it, to the account you linked in Settings, under Messaging."
+                    checked={form.to_telegram}
+                    onChange={(to_telegram) => update({ to_telegram })}
+                />
+            )}
             <Problem text={errors.form} />
             <Button type="submit" disabled={isSaving || !canSave}>
                 {routine ? 'Save' : 'Create routine'}

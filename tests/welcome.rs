@@ -78,7 +78,7 @@ async fn hire(app: &Application, user: &User) -> TestResponse {
 async fn a_new_account_starts_with_the_welcome(app: Application) -> laravel::Result<()> {
     let form = |email: &str| {
         json!({
-            "name": "Ann", "email": email, "password": PASSWORD, "password_confirmation": PASSWORD
+            "name": "Ann", "email": email, "password": PASSWORD
         })
     };
     app.post("/register")

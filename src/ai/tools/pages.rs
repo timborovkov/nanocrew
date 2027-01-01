@@ -13,6 +13,9 @@ use crate::ai::tools::lists::saw_named;
 use crate::models::{Nano, NewBlock, Page, PageKind};
 use crate::services::sandbox::Sandbox;
 
+/// How many pages a nano hears of at once.
+const LISTED: u64 = 200;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum, ai::Schema)]
 #[serde(rename_all = "snake_case")]
 pub enum EditKind {
@@ -133,7 +136,7 @@ pub async fn list_pages(agent: &NanoAgent, call: ToolContext) -> laravel::Result
         .filter(Page::nano_id.is_in(nanos))
         .with(Page::nano)
         .order_by(Page::saved_at.desc())
-        .limit(200)
+        .limit(LISTED)
         .get()
         .await?;
 
@@ -156,7 +159,14 @@ pub async fn list_pages(agent: &NanoAgent, call: ToolContext) -> laravel::Result
         })
         .collect();
 
-    Ok(json!({ "pages": listed }))
+    let mut told = json!({ "pages": listed });
+
+    if listed.len() == LISTED as usize {
+        told["note"] =
+            json!("These are the ones that changed last. There may be older ones, which your owner finds in the app.");
+    }
+
+    Ok(told)
 }
 
 /// Read an artifact. A page comes with a number for each block, and anything else with its source. Do this

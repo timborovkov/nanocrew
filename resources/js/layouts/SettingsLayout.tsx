@@ -56,9 +56,11 @@ function Bar({ page, isStart }: { page: ReturnType<typeof pageAt>; isStart: bool
     if (isStart) {
         return (
             <PageHeader>
-                <h1 className="text-heading3 font-medium max-md:text-heading1 max-md:font-bold">
+                {/* Beside the list, the open page has the title of its own... */}
+                <h1 className="text-heading3 font-medium max-md:text-heading1 max-md:font-bold lg:hidden">
                     Settings
                 </h1>
+                <p className="text-heading3 font-medium max-lg:hidden">Settings</p>
             </PageHeader>
         );
     }

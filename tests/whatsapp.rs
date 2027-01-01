@@ -481,7 +481,7 @@ async fn nothing_is_sent_after_a_day_of_silence(app: Application) -> laravel::Re
     let (user, nano) = install().await?;
     let mut account = link(&nano).await?;
     let notify = async || {
-        app::actions::chat_apps::replies::notify((&user).into(), Some(&nano), "Done", "All of it", "/", &[]).await
+        app::actions::chat_apps::replies::notify((&user).into(), Some(&nano), "Done", "All of it", "/", &[], None).await
     };
 
     notify().await?;
@@ -536,6 +536,65 @@ async fn a_dead_token_is_said_and_goes_away(app: Application) -> laravel::Result
     let failed = change(&json!({ "statuses": [{ "id": "wamid.9", "status": "failed",
         "errors": [{ "code": 131_047, "title": "Re-engagement message" }] }] }));
     post(&app, &failed, SECRET).await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn one_busy_chat_holds_up_no_other(app: Application) -> laravel::Result<()> {
+    let meta = Meta::start();
+    install().await?;
+
+    for (chat, text) in [(ADA, "To Ada"), ("16505550000", "To Bob")] {
+        create!(ChatOutgoing {
+            kind: ChatKind::Whatsapp,
+            chat: chat,
+            text: text,
+        })
+        .await?;
+    }
+
+    meta.refuse_once(400, 131_056);
+    app.tick("send-chat-apps").await?;
+    assert_eq!(meta.texts(), ["To Ada", "To Bob"]);
+
+    app.tick("send-chat-apps").await?;
+    assert_eq!(meta.texts().len(), 2);
+    app.travel(7.seconds());
+    app.tick("send-chat-apps").await?;
+    assert_eq!(meta.last_text(), "To Ada");
+    assert_eq!(ChatOutgoing::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nothing_is_lost_while_meta_cannot_charge(app: Application) -> laravel::Result<()> {
+    let meta = Meta::start();
+    install().await?;
+    create!(ChatOutgoing {
+        kind: ChatKind::Whatsapp,
+        chat: ADA,
+        text: "Hello",
+    })
+    .await?;
+
+    meta.refuse_once(400, 131_042);
+    app.tick("send-chat-apps").await?;
+    let problem = app_here().await?.problem.expect("a problem");
+    assert!(problem.contains("payment method"), "{problem}");
+    assert_eq!(ChatOutgoing::query().count().await?, 1);
+
+    app.travel(2.minutes());
+    app.tick("send-chat-apps").await?;
+    assert_eq!(app_here().await?.problem, None);
+    assert_eq!(ChatOutgoing::query().count().await?, 0);
+
+    // Meta can also take a message first, and only say then that it can't charge for it...
+    let failed = change(&json!({ "statuses": [{ "id": "wamid.9", "status": "failed",
+        "errors": [{ "code": 131_042, "title": "Business eligibility payment issue" }] }] }));
+    post(&app, &failed, SECRET).await.assert_ok();
+    assert!(app_here().await?.problem.is_some());
 
     Ok(())
 }

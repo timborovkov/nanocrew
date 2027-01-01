@@ -3,7 +3,7 @@ import type { RefObject } from 'react';
 import { flushSync } from 'react-dom';
 
 import { GROWS_ABOVE } from '@/lib/jump';
-import { whenQuiet } from '@/lib/typing';
+import { whenIdle, whenQuiet } from '@/lib/typing';
 
 /** About two screens of them. */
 const FIRST = 30;
@@ -13,9 +13,6 @@ const STEP = 10;
 
 /** How long someone has to stop typing before more is drawn. */
 const PAUSE = 500;
-
-/** A page that's always at something, such as a reply, still gets on with it after this long. */
-const LONGEST_WAIT = 200;
 
 interface Gradual<Line> {
     shown: Line[];
@@ -76,19 +73,6 @@ export function keepPlace(box: HTMLElement | null, draw: () => void): void {
     box.scrollTop = box.scrollHeight - below;
     box.style.overflowAnchor = '';
     box.dispatchEvent(new Event(GROWS_ABOVE));
-}
-
-/** Not every browser says when it has nothing to do. */
-function whenIdle(run: () => void): () => void {
-    if (typeof requestIdleCallback === 'undefined') {
-        const timer = setTimeout(run);
-
-        return () => clearTimeout(timer);
-    }
-
-    const request = requestIdleCallback(run, { timeout: LONGEST_WAIT });
-
-    return () => cancelIdleCallback(request);
 }
 
 /** How many of the oldest lines still have to wait. The latest never do, also once there are fewer lines. */

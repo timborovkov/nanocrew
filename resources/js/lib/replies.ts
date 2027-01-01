@@ -1,6 +1,5 @@
 import { keepMentions } from '@/lib/mentions';
 import type { Mention } from '@/lib/mentions';
-import { shownText } from '@/lib/shown';
 import type { Quote, Said, SentFile } from '@/lib/types';
 
 const EXCERPT_LENGTH = 160;
@@ -65,25 +64,6 @@ export function answered(
         text: [...line].slice(0, EXCERPT_LENGTH).join(''),
         ...(part !== undefined && { part }),
     };
-}
-
-/**
- * Whether these words are in a message as one piece. What's selected on the page has none of the marks or
- * addresses between them. The server asks the same in `replies.rs`, and refuses what it can't find.
- */
-export function holds(text: string, part: string, isMarkdown: boolean): boolean {
-    const words = onlyWords(part).trim();
-
-    return (
-        words !== '' &&
-        (onlyWords(text).includes(words) ||
-            (isMarkdown && onlyWords(shownText(text) ?? '').includes(words)))
-    );
-}
-
-/** Letters and digits, with one space for whatever is between them. */
-function onlyWords(text: string): string {
-    return text.replace(/[^\p{Alphabetic}\p{N}]+/gu, ' ');
 }
 
 /** The common Markdown marks say nothing in a single line. */

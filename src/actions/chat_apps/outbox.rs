@@ -3,7 +3,7 @@ use laravel::db;
 use laravel::model::{create, update};
 use laravel::time::{Timestamp, ToSpan};
 
-use super::setup;
+use super::{questions, setup};
 use crate::actions::messaging::{outgoing, written};
 use crate::actions::shared_files;
 use crate::models::{ChatAccount, ChatApp, ChatKind, ChatOutgoing, Nano, SharedFile};
@@ -72,6 +72,10 @@ pub async fn send_files() -> laravel::Result<()> {
 }
 
 async fn send_next(files: bool) -> laravel::Result<()> {
+    if !files {
+        questions::close_settled().await?;
+    }
+
     let now = laravel::now().timestamp();
 
     for kind in ChatKind::ALL {
@@ -124,7 +128,7 @@ async fn deliver(app: &ChatApp, api: &Api, mut message: ChatOutgoing, now: Times
 
         // It may take words but no files, or not this kind. They get the link then, as the next message...
         let is_refused = match &sent {
-            Err(Refusal::Rejected(_) | Refusal::NotAllowed) => true,
+            Err(Refusal::Rejected(_) | Refusal::NotAllowed | Refusal::Stuck(_)) => true,
             Err(Refusal::Down) => outgoing::gives_up_on_file(message.attempts),
             _ => false,
         };
@@ -140,14 +144,38 @@ async fn deliver(app: &ChatApp, api: &Api, mut message: ChatOutgoing, now: Times
             let _ = cache::put(&refusable(app.kind, id), &(&message.chat, &message.text), 1.day()).await;
         }
 
-        sent.map(drop)
+        sent.map(|_| None)
+    } else if let Some(shown_id) = message.question_message_id {
+        let sent = questions::send(api, &message.chat, shown_id).await?;
+
+        // The words do without buttons, as the next message. Taking buttons off has no words...
+        if matches!(sent, Err(Refusal::Rejected(_))) && !message.text.is_empty() {
+            update!(message {
+                question_message_id: None
+            })
+            .await?;
+
+            return Ok(true);
+        }
+
+        sent
     } else {
-        api.say(&message.chat, &message.text).await
+        api.say(&message.chat, &message.text).await.map(|()| None)
     };
 
     match sent {
-        Ok(()) => {
-            message.delete().await?;
+        Ok(sent_as) => {
+            let shown_id = message.question_message_id;
+
+            db::transaction(async |_tx| {
+                message.delete().await?;
+
+                match (shown_id, sent_as) {
+                    (Some(shown_id), Some(sent_as)) => questions::arrived(shown_id, sent_as).await,
+                    _ => Ok(()),
+                }
+            })
+            .await?;
 
             // Socket apps and SMS polling clear their own problem; webhook apps only learn here...
             if matches!(api, Api::WhatsApp(_) | Api::Teams(_) | Api::Telnyx(_)) && app.problem.is_some() {
@@ -159,6 +187,12 @@ async fn deliver(app: &ChatApp, api: &Api, mut message: ChatOutgoing, now: Times
 
             return Ok(false);
         }
+        Err(Refusal::ChatTooFast { seconds }) => {
+            update!(message {
+                not_before: Some(outgoing::paused_until(seconds)),
+            })
+            .await?;
+        }
         // It can be about that one number or group, so everyone else's still go out...
         Err(refusal @ Refusal::NotAllowed)
             if app.kind == ChatKind::Sms || !is_own_chat(app.kind, &message.chat).await? =>
@@ -166,7 +200,7 @@ async fn deliver(app: &ChatApp, api: &Api, mut message: ChatOutgoing, now: Times
             setup::note_refusal(app.kind, &refusal).await?;
             put_off(message, now).await?;
         }
-        Err(refusal @ (Refusal::BadToken | Refusal::NotAllowed)) => {
+        Err(refusal @ (Refusal::BadToken | Refusal::NotAllowed | Refusal::Stuck(_))) => {
             setup::note_refusal(app.kind, &refusal).await?;
             pause(app, 60).await?;
 

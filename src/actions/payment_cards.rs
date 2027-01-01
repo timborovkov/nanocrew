@@ -4,15 +4,13 @@
 use std::sync::LazyLock;
 
 use laravel::crypt::{decrypt_string, encrypt_string};
-use laravel::db;
 use laravel::model::create;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::actions::devices::Login;
-use crate::actions::keychain::own_nanos;
-use crate::models::{Nano, PaymentCard, Person, User};
-use crate::services::feed::Feed;
+use crate::actions::keychain::{own_nanos, tell};
+use crate::models::{Nano, PaymentCard, Person};
 use crate::services::sandbox::CardDetails;
 
 const MAX_CARDS: u64 = 50;
@@ -353,16 +351,6 @@ fn brand(number: &str) -> &'static str {
         (_, 50 | 56..=59 | 61 | 63 | 64 | 66..=69, ..) => "Maestro",
         _ => "Card",
     }
-}
-
-async fn tell(user_id: u64) -> laravel::Result<()> {
-    db::after_commit(async move || {
-        let user = User::find_or_fail(user_id).await?;
-        laravel::resolve::<Feed>().await?.person_changed(&user);
-
-        Ok(())
-    })
-    .await
 }
 
 #[cfg(test)]

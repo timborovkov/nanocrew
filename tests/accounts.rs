@@ -12,7 +12,6 @@ fn sign_up(email: &str) -> serde_json::Value {
         "name": "Ferris",
         "email": email,
         "password": "correct-horse-battery",
-        "password_confirmation": "correct-horse-battery",
     })
 }
 

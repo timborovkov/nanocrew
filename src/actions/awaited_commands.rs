@@ -8,7 +8,7 @@ use laravel::model::{create, update};
 use serde::Serialize;
 
 use crate::actions::delegation::{Aftermath, plain};
-use crate::actions::{coding_sessions, pull_requests, runs, spaces};
+use crate::actions::{coding_sessions, pull_requests, runs, shared_files, spaces};
 use crate::models::{AwaitedCommand, Nano, Person, Run, Trigger, User};
 use crate::services::runner::Runner;
 use crate::services::sandbox::{CommandOutput, Sandbox};
@@ -20,26 +20,26 @@ const MOST_CHARS: usize = 4_000;
 
 /// Wake the nano once this command is over. Its run can end its turn then.
 pub async fn wait(nano: &Nano, run_id: Option<u64>, command: &str, what: &str) -> laravel::Result<()> {
-    let run = match run_id {
-        Some(id) => Run::find(id).await?,
-        None => None,
+    let elsewhere = || {
+        laravel::abort_with(
+            422,
+            "You can't be woken for it here, only in your own chat with your owner. Wait for it with `wait`.",
+        )
     };
-    // Elsewhere someone expects its answer from this very turn...
-    let run = run
-        .filter(|run| {
-            run.group_id.is_none()
-                && run.subagent_id.is_none()
-                && run.exchange_id.is_none()
-                && run.trigger != Trigger::Routine
-        })
-        .ok_or_else(|| {
-            laravel::abort_with(
-                422,
-                "You can't be woken for it here, only in your own chat with your owner. Wait for it with `wait`.",
-            )
-        })?;
 
     db::transaction(async |_tx| {
+        // Whoever said stop a moment ago didn't see this one, so it would wake the nano after all...
+        let run = shared_files::still_running(run_id.ok_or_else(elsewhere)?).await?;
+
+        // Elsewhere someone expects its answer from this very turn...
+        if run.group_id.is_some()
+            || run.subagent_id.is_some()
+            || run.exchange_id.is_some()
+            || run.trigger == Trigger::Routine
+        {
+            return Err(elsewhere());
+        }
+
         heard(nano, command).await?;
 
         if waiting().filter(AwaitedCommand::nano_id.eq(nano.id)).count().await? >= MOST_PER_NANO {
@@ -78,15 +78,58 @@ pub async fn heard(nano: &Nano, command: &str) -> laravel::Result<()> {
 pub async fn stopped(nano: &Nano, person: Person, spared: Option<&str>) -> laravel::Result<Aftermath> {
     let mut awaited = theirs(nano, person).get().await?;
     awaited.retain(|awaited| spared != Some(awaited.chain.as_str()));
+
+    ending(awaited).await
+}
+
+/// Everything in these chains was stopped.
+pub async fn stopped_in(chains: &[String]) -> laravel::Result<Aftermath> {
+    ending(
+        waiting()
+            .filter(AwaitedCommand::chain.is_in(chains.to_vec()))
+            .get()
+            .await?,
+    )
+    .await
+}
+
+/// All that this nano waits for, or that any waits for on behalf of this person, or both.
+pub async fn stopped_all(nano: Option<&Nano>, person: Option<Person>) -> laravel::Result<Aftermath> {
+    let mut awaited = waiting();
+
+    if let Some(nano) = nano {
+        awaited = awaited.filter(AwaitedCommand::nano_id.eq(nano.id));
+    }
+
+    if let Some(person) = person {
+        awaited = awaited.filter(AwaitedCommand::user_id.eq(person.id()));
+    }
+
+    ending(awaited.get().await?).await
+}
+
+async fn ending(awaited: Vec<AwaitedCommand>) -> laravel::Result<Aftermath> {
+    let mut nano_ids = Vec::new();
+
+    for one in &awaited {
+        if !nano_ids.contains(&one.nano_id) {
+            nano_ids.push(one.nano_id);
+        }
+    }
+
     waiting()
-        .filter(AwaitedCommand::id.is_in(awaited.iter().map(|awaited| awaited.id).collect::<Vec<_>>()))
+        .filter(AwaitedCommand::id.is_in(awaited.iter().map(|one| one.id).collect::<Vec<_>>()))
         .delete()
         .await?;
 
-    Ok(Aftermath::ending(
-        nano,
-        awaited.into_iter().map(|awaited| awaited.command),
-    ))
+    let mut aftermath = Aftermath::default();
+
+    for nano in Nano::query().filter(Nano::id.is_in(nano_ids)).get().await? {
+        let commands = awaited.iter().filter(|one| one.nano_id == nano.id);
+        aftermath.add(Aftermath::ending(&nano, commands.map(|one| one.command.clone())));
+    }
+
+    Ok(aftermath)
 }
 
 /// End a command its owner stopped, if it still runs. The stop itself is done by now, so nothing here fails it.

@@ -6,6 +6,7 @@ import {
     goesTo,
     groupStatus,
     isBusy,
+    namedIn,
     nanosOf,
     reseat,
     seatedAfter,
@@ -265,4 +266,14 @@ test('each line has the nano it came from', () => {
         ['used', 2],
         ['said', 2],
     ]);
+});
+
+test('a message that names a nano says whom, also an archived one', () => {
+    const members = [member(1, 'Pip'), member(2, 'Scout'), member(3, 'Rex', { archived: true })];
+    const named = (text: string) => namedIn(text, [], members);
+
+    expect(named('Lunch, @Ben?')).toBeUndefined();
+    expect(named('Ask ben@pip.example')).toBeUndefined();
+    expect(named('@Scout and @rex, hello')).toBe('Scout and Rex');
+    expect(named('@everyone lunch?')).toBe('every nano');
 });

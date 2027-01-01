@@ -120,7 +120,7 @@ function SearchForm({
                     />
                 )}
             </Field>
-            <About service={data.service} />
+            <p className="text-body text-muted-foreground">{aboutOf(data.service).about}</p>
             {chosen?.wants === 'address' && (
                 <Field
                     label="Address"
@@ -273,9 +273,9 @@ function paidNote(count: number | null): string {
         : 'None were paid for in the last 30 days.';
 }
 
-/** What it means to search with a service, before anyone does. */
+/** For whoever can’t change it. */
 function About({ service }: { service: SearchService }) {
-    const { label, about } = SERVICES.find(({ id }) => id === service) ?? SERVICES[0];
+    const { label, about } = aboutOf(service);
 
     return (
         <div className="rounded-xl border px-4 py-3 text-body">
@@ -283,4 +283,8 @@ function About({ service }: { service: SearchService }) {
             <p className="mt-1 text-muted-foreground">{about}</p>
         </div>
     );
+}
+
+function aboutOf(service: SearchService) {
+    return SERVICES.find(({ id }) => id === service) ?? SERVICES[0];
 }

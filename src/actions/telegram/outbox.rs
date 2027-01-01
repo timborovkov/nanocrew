@@ -97,6 +97,15 @@ async fn deliver(api: &Api, mut message: TelegramOutgoing, now: Timestamp) -> la
 
             Ok(true)
         }
+        // Groups have a limit of their own, so everyone else's still go out...
+        Err(Refusal::TooFast { seconds }) if message.chat_id < 0 => {
+            update!(message {
+                not_before: Some(outgoing::paused_until(seconds)),
+            })
+            .await?;
+
+            Ok(true)
+        }
         Err(Refusal::TooFast { seconds }) => {
             bots::pause(seconds).await?;
 
@@ -107,6 +116,11 @@ async fn deliver(api: &Api, mut message: TelegramOutgoing, now: Timestamp) -> la
             bots::pause(60).await?;
 
             Ok(false)
+        }
+        Err(Refusal::Moved { to }) => {
+            follow(message.chat_id, to).await?;
+
+            Ok(true)
         }
         Err(Refusal::Blocked) => {
             block(message.chat_id).await?;
@@ -173,6 +187,34 @@ async fn arrived(message: &TelegramOutgoing, message_id: Option<i64>) -> laravel
         // It was answered in the app while this was on its way...
         if card.settled {
             cards::clear_buttons(message.chat_id, message_id, "No longer waiting").await?;
+        }
+
+        Ok(())
+    })
+    .await
+}
+
+/// Send what waits for a group to where it is now. Its messages have other ids there.
+async fn follow(from: i64, to: i64) -> laravel::Result<()> {
+    db::transaction(async |_tx| {
+        let waiting = TelegramOutgoing::query()
+            .filter(TelegramOutgoing::chat_id.eq(from))
+            .get()
+            .await?;
+
+        for mut message in waiting {
+            let mut body: Value = serde_json::from_str(&message.body)?;
+            body["chat_id"] = to.into();
+
+            if let Some(body) = body.as_object_mut() {
+                body.remove("reply_parameters");
+            }
+
+            update!(message {
+                chat_id: to,
+                body: body.to_string(),
+            })
+            .await?;
         }
 
         Ok(())

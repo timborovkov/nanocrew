@@ -36,7 +36,7 @@ export default function PageChart({ chart }: { chart: Chart }) {
                     )}
                     <Plot chart={chart} />
                     <details className="text-body-sm text-muted-foreground print:hidden">
-                        <summary className="w-fit cursor-pointer rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+                        <summary className="w-fit cursor-pointer rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:py-2.5">
                             Show the numbers
                         </summary>
                         <div className="mt-2 text-foreground">

@@ -41,6 +41,8 @@ const ANSWERS_WITHIN = 10_000;
 const GIVE_UP_AFTER = 10 * 60_000;
 /** So small that one gets through within `ANSWERS_WITHIN` on a slow connection too. */
 const PIECE_BYTES = 16 * 1024;
+/** What the server answers to `asks`. */
+const HERE = 'here';
 const PAUSES = [500, 1000, 2000, 4000, 8000];
 
 /** What someone typed or pasted, in pieces. */
@@ -63,6 +65,8 @@ export function connectLine(options: LineOptions): Line {
     let reported = 0;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let answer: ReturnType<typeof setTimeout> | undefined;
+    /** Why it's about to end, if that's too long for what a connection is closed with. */
+    let why: string | undefined;
 
     const send = (what: Uint8Array<ArrayBuffer> | string) => {
         if (socket?.readyState === WebSocket.OPEN) {
@@ -134,6 +138,8 @@ export function connectLine(options: LineOptions): Line {
 
             if (typeof data !== 'string') {
                 show(new Uint8Array(data));
+            } else if (data !== HERE) {
+                why = data;
             }
         });
         made.addEventListener('close', ({ code, reason }) => {
@@ -147,7 +153,7 @@ export function connectLine(options: LineOptions): Line {
             if (wasOpen && code !== 1000 && code < 4000) {
                 lose();
             } else {
-                end({ code, reason });
+                end({ code, reason: why ?? reason });
             }
         });
     }

@@ -480,6 +480,7 @@ pub fn routes(route: &mut Router) {
         route.put("/settings/messaging/bot", telegram_bots::update);
         route.delete("/settings/messaging/bot", telegram_bots::destroy);
         route.put("/settings/messaging/apps/slack", chat_apps::slack);
+        route.patch("/settings/messaging/apps/slack", chat_apps::update_slack);
         route.put("/settings/messaging/apps/whatsapp", chat_apps::whatsapp);
         route.put("/settings/messaging/apps/teams", chat_apps::teams);
         route.get("/settings/messaging/apps/teams/package", chat_apps::teams_package);

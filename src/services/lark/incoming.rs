@@ -94,6 +94,7 @@ fn read(message: &Value, sender: &str, kind: &str, content: &str) -> Option<Inco
         moment: (sent / 1_000).to_string(),
         name: None,
         among_others: false,
+        pressed: None,
     })
 }
 

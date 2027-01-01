@@ -52,7 +52,7 @@ Use them by role, with Tailwind's names, like `bg-card` or `text-muted-foregroun
 
 Someone can pick any colour for a nano. `tint` in `lib/colors.ts` takes only its hue and how strong it is, and makes two shades that are equally light for every colour, `--lite` and `--deep`. So text stays readable whichever they picked. `--deep` never fills anything but a face: a yellow that dark is mud. Your words are on a soft mix of a shade and the page.
 
-- The class `tinted` gives `chat-user` and `ring` that colour, and leaves all other roles alone. `AppLayout` puts it round everything on a nano's page, and the page for a new nano has it round its form. Components keep using the same names and need to know nothing about it.
+- The class `tinted` gives `chat-user` and `ring` that colour, and leaves all other roles alone. `AppLayout` puts it round a nano's page, without the sidebar beside it, and the page for a new nano has it round its form. Components keep using the same names and need to know nothing about it.
 - A group, the settings, lists and everything else that isn't one nano's stay grey. In a group only the faces have a colour.
 - Menus and dialogs stay grey too.
 - When you change a mix, check it with at least a dozen hues, and with a grey, in both themes.
@@ -162,7 +162,7 @@ Look here before you make one. Controls are in `components/ui/`, the others besi
 | `MessageQueue` | What waits for its turn, right above the message box, about four rows high at most |
 | `Timeline`     | The part that scrolls                                                              |
 
-The message box has a line for the text and, below it, one for the buttons, so the text has all the room there is. One round button sends, black like every main button. While a nano works there's Stop, and once there's something to send, Queue and Send now in words, because an arrow can't say which. On a phone, Stop is there again once the box is empty. The button with the slash opens the same list as typing `/`, and makes room once there's text. On a phone the box is one line until there's something in it, and the buttons that are only for a message come with its first letter. A command in that list goes in `commands` of `Composer`.
+The message box has a line for the text and, below it, one for the buttons, so the text has all the room there is. One round button sends, black like every main button. While a nano works there's Stop, and once there's something to send, Queue and Send now in words, because an arrow can't say which. On a phone, Stop is there again once the box is empty. The button with the slash opens the same list as typing `/`, and makes room once there's text. On a phone the box is one line until there's something in it, and the buttons that are only for a message come with its first letter. A command in that list goes in `commands` of `Composer`. What changes where a message goes or what becomes of it, such as Keep at it and Only for people, is a button that stays pressed, with a line above the words that says what it means.
 
 The card of an artifact shows how it starts, except HTML, which only runs once someone opens it. While that artifact is open beside the chat, it's only its title and a line, so nothing is there twice.
 
@@ -254,7 +254,7 @@ Like a helpful colleague who doesn't waste your time. Most people who read them 
 
 - Text has a contrast of at least 4.5:1 on every surface in the table above. Check a new colour on all of them, in both themes.
 - Everything works with a keyboard, in the order it's on the screen. What has the focus shows a ring, but only to whoever moves with the keyboard: after a click there is none (`focus-visible`, never `focus:ring`). A field someone writes in only gets a stronger border. Never remove the ring itself.
-- What opens takes the focus, Escape closes it, and the focus goes back to where it was. The parts in `components/ui/` and `SidePanel` do that.
+- What opens takes the focus, Escape closes it, and the focus goes back to where it was. The parts in `components/ui/` and `SidePanel` do that. For a form that takes the place of what opened it, use `takeFocus` and `replace` from `lib/focus.ts`.
 - Each field has a label that stays, also once something is in it. A placeholder isn't one.
 - What changes by itself is announced (`role="status"`), and what went wrong at once (`role="alert"`).
 - A screen has one `h1`, and lists are lists.

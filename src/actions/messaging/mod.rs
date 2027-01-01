@@ -10,6 +10,7 @@ pub const USAGE: &str = "/settings/usage";
 
 pub mod answers;
 pub mod asked;
+pub mod buttons;
 pub mod codes;
 
 mod emails;

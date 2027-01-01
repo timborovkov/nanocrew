@@ -19,7 +19,7 @@ use url::{Url, form_urlencoded};
 
 use crate::config::services::Traces;
 use crate::models::Purpose;
-use crate::services::imports::secrets;
+use crate::services::{hidden, imports::secrets};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Traces that wait to be sent. Any more are dropped, or a service that's down would fill the memory.
@@ -359,6 +359,9 @@ fn cut(text: &str) -> String {
 fn clean(value: &mut Value, until: Instant) {
     match value {
         Value::String(text) => {
+            // First, because a character nobody can see could keep a key from being found...
+            *text = hidden::strip(text);
+
             if secrets::leave_out(text, until).is_none() {
                 NOT_CLEANED.clone_into(text);
             }
@@ -382,5 +385,15 @@ mod tests {
                 ("x-version".to_owned(), "4".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn a_key_with_something_hidden_in_it_is_left_out_too() {
+        let key = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
+        let mut value = Value::String(format!("It is {}\u{200b}{} now.", &key[..10], &key[10..]));
+        clean(&mut value, Instant::now() + std::time::Duration::from_secs(5));
+        let text = value.as_str().unwrap_or_default();
+
+        assert!(text.starts_with("It is") && !text.contains(&key[10..]), "{text}");
     }
 }

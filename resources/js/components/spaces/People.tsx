@@ -28,14 +28,14 @@ export default function People({ space, members }: Props) {
             <ul className="divide-y rounded-xl border bg-card">
                 {members.map((member) => (
                     <li key={member.id} className="flex flex-wrap items-center gap-2 px-3 py-2.5">
-                        <div className="min-w-0 flex-1">
+                        <div className="min-w-48 flex-1">
                             <p className="flex items-center gap-2 text-body">
                                 <span className="truncate">{member.name}</span>
                                 {member.is_you && <Badge variant="secondary">You</Badge>}
                                 {member.role === 'owner' && <Badge variant="outline">Owner</Badge>}
                             </p>
                             {member.email && (
-                                <p className="truncate text-body-sm text-muted-foreground">
+                                <p className="text-body-sm wrap-anywhere text-muted-foreground">
                                     {member.email}
                                 </p>
                             )}
