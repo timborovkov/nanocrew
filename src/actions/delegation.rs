@@ -898,8 +898,13 @@ pub async fn beginning(run: &Run) -> laravel::Result<Run> {
 
 /// What a nano asked from one chat and still waits for.
 pub async fn open_from(nano: &Nano, group_id: Option<u64>) -> laravel::Result<Vec<Exchange>> {
+    open_among(vec![nano.id], group_id).await
+}
+
+/// The same for several nanos at once, in the order they asked.
+pub async fn open_among(nano_ids: Vec<u64>, group_id: Option<u64>) -> laravel::Result<Vec<Exchange>> {
     let open = Exchange::query()
-        .filter(Exchange::asker_id.eq(nano.id))
+        .filter(Exchange::asker_id.is_in(nano_ids))
         .filter(Exchange::status.eq(ExchangeStatus::Open))
         .filter(Exchange::awaits_answer.eq(true))
         .order_by(Exchange::id.asc())
@@ -1038,26 +1043,21 @@ struct Stuck {
 }
 
 impl Teamwork {
-    /// `mentioned` are the exchanges in the conversation. `nanos` are the ones who chat here. Only the
+    /// `mentioned` are the exchanges in the conversation. `nano_ids` are the ones who chat here. Only the
     /// person a nano needs an answer from is told that it does.
     pub async fn load(
-        nanos: &[&Nano],
+        nano_ids: &[u64],
         group_id: Option<u64>,
         mentioned: Vec<u64>,
         viewer: Person,
     ) -> laravel::Result<Self> {
-        let mut waiting = Vec::new();
-
-        for nano in nanos {
-            waiting.extend(open_from(nano, group_id).await?);
-        }
-
+        let waiting = open_among(nano_ids.to_vec(), group_id).await?;
         let chains: Vec<String> = waiting.iter().map(|exchange| exchange.chain.clone()).collect();
         let stuck = stuck_on(chains)
             .await?
             .into_iter()
             .filter(|run| Person::from(run) == viewer)
-            .find(|run| run.group_id != group_id || !nanos.iter().any(|nano| nano.id == run.nano_id));
+            .find(|run| run.group_id != group_id || !nano_ids.contains(&run.nano_id));
 
         let stuck = match stuck {
             Some(run) => Nano::find(run.nano_id).await?.map(|nano| Stuck {
@@ -1076,10 +1076,8 @@ impl Teamwork {
             }
         }
 
-        let ids: Vec<u64> = nanos.iter().map(|nano| nano.id).collect();
-
         let exchanges = Exchange::query()
-            .filter(Exchange::asker_id.is_in(ids.clone()) | Exchange::asked_id.is_in(ids))
+            .filter(Exchange::asker_id.is_in(nano_ids.to_vec()) | Exchange::asked_id.is_in(nano_ids.to_vec()))
             .filter(Exchange::id.is_in(mentioned))
             .order_by(Exchange::id.asc())
             .get()

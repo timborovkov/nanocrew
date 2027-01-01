@@ -570,26 +570,26 @@ enum Hold {
 /// anyone, and what waits for this person or for another nano's answer to them. That includes what a
 /// routine asks them here. What waits for someone else may take days, and subagents work beside the chat.
 async fn hold(chat: ChatId, person: Person) -> laravel::Result<Hold> {
-    let (unfinished, nanos, group_id) = match chat {
+    let (unfinished, nano_ids, group_id) = match chat {
         ChatId::Nano(id) => {
             let mut unfinished = runs::unfinished(vec![id]).await?;
             // It stops looking back once there's something to do...
             unfinished.retain(|run| run.conversation() == chat && !run.trigger.looks_back());
 
-            (unfinished, vec![Nano::find_or_fail(id).await?], None)
+            (unfinished, vec![id], None)
         }
         ChatId::Group(id) => {
             let group = Group::find_or_fail(id).await?;
-            let nanos = groups::members(&group)
+            let nano_ids = groups::members(&group)
                 .await?
                 .into_iter()
-                .map(|(_, nano)| nano)
+                .map(|(_, nano)| nano.id)
                 .collect();
 
             let mut unfinished = groups::unfinished(&group).await?;
             unfinished.retain(|run| run.conversation() == chat);
 
-            (unfinished, nanos, Some(id))
+            (unfinished, nano_ids, Some(id))
         }
         ChatId::Subagent(_) => return Ok(Hold::Nothing),
     };
@@ -602,13 +602,10 @@ async fn hold(chat: ChatId, person: Person) -> laravel::Result<Hold> {
         return Ok(Hold::Answer(run.nano_id));
     }
 
-    for nano in nanos {
-        if !delegation::open_for(&nano, group_id, person).await?.is_empty() {
-            return Ok(Hold::Work);
-        }
-    }
+    let asked = delegation::open_among(nano_ids, group_id).await?;
+    let waits = asked.iter().any(|exchange| Person::from(exchange) == person);
 
-    Ok(Hold::Nothing)
+    Ok(if waits { Hold::Work } else { Hold::Nothing })
 }
 
 /// Whether this person has anything queued in a chat.
