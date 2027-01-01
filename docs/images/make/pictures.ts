@@ -238,7 +238,6 @@ async function signUp(): Promise<Person> {
         name: 'Mara Lindqvist',
         email: 'mara@example.com',
         password,
-        password_confirmation: password,
     });
     await mara.post('/settings/timezone', { timezone: ZONE }, 'PUT');
     // The pictures show cards, and a new account is on Auto...
@@ -436,7 +435,6 @@ async function invite(mara: Person): Promise<Person> {
         name: 'Jonas Weber',
         email: 'jonas@example.com',
         password,
-        password_confirmation: password,
     });
     await finishSetup(jonas);
 

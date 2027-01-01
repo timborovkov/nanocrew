@@ -56,7 +56,7 @@ async fn sign_up(app: &Application, browser: &TestResponse, email: &str) -> Test
     app.post("/invite/account")
         .with_cookies_from(browser)
         .json(json!({
-            "name": "Ben", "email": email, "password": PASSWORD, "password_confirmation": PASSWORD
+            "name": "Ben", "email": email, "password": PASSWORD
         }))
         .await
 }
@@ -84,7 +84,7 @@ async fn a_link_lets_one_person_without_an_account_in(app: Application) -> larav
     // Nor does a mistake...
     app.post("/invite/account")
         .with_cookies_from(&bens)
-        .json(json!({ "name": "Ben", "email": "ben@home.test", "password": PASSWORD, "password_confirmation": "no" }))
+        .json(json!({ "name": "Ben", "email": "ben@home.test", "password": "short" }))
         .await
         .assert_invalid(&["password"]);
     sign_up(&app, &bens, &ann.email).await.assert_invalid(&["email"]);
