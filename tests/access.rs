@@ -53,6 +53,8 @@ enum Who {
     Participants,
     /// Those of them who may also change what it is.
     Editors,
+    /// Those of them who decide about the others too.
+    Admins,
 }
 use Who::*;
 
@@ -213,6 +215,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /pages/{page}/guest-links", MakerOrOwners),
     ("DELETE /guest-links/{guest_link}", MakerOrOwners),
     ("PUT /pages/{page}/guest-limit", MakerOrOwners),
+    ("PUT /pages/{page}/nanos/{other}", MakerOrOwners),
     ("PATCH /guests/{page_guest}", MakerOrOwners),
     ("DELETE /guests/{page_guest}", MakerOrOwners),
     ("GET /guests/{page_guest}/chat", Theirs),
@@ -230,6 +233,15 @@ const ROUTES: &[(&str, Who)] = &[
     ("DELETE /guest/{page}/messages", Participants),
     ("POST /guest/{page}/versions", Editors),
     ("PUT /guest/{page}/sheet", Editors),
+    ("POST /guest/{page}/comments", Participants),
+    ("PATCH /guest/{page}/comments/{comment}", Participants),
+    ("DELETE /guest/{page}/comments/{comment}", Participants),
+    ("POST /guest/{page}/comment-requests", Editors),
+    ("POST /guest/{page}/links", Admins),
+    ("DELETE /guest/{page}/links/{link}", Admins),
+    ("PATCH /guest/{page}/guests/{guest}", Admins),
+    ("DELETE /guest/{page}/guests/{guest}", Admins),
+    ("DELETE /guest/{page}/artifact", Admins),
     ("GET /p/frame", Anyone),
     ("GET /p/{key}", Anyone),
     ("GET /p/{key}/pictures/{picture}", Anyone),
@@ -449,6 +461,8 @@ enum Visitor {
     Participant,
     /// The same, and may also have it changed.
     Editor,
+    /// The same, and may also decide about the other guests.
+    Admin,
     Outsider,
     /// Was in the space, and was removed.
     Former,
@@ -459,16 +473,28 @@ enum Visitor {
 }
 
 impl Visitor {
+    /// What they may do as a guest, if they are one.
+    fn role(self) -> Option<GuestRole> {
+        match self {
+            Self::Viewer => Some(GuestRole::Viewer),
+            Self::Participant => Some(GuestRole::Participant),
+            Self::Editor => Some(GuestRole::Editor),
+            Self::Admin => Some(GuestRole::Admin),
+            _ => None,
+        }
+    }
+
     fn has_account(self) -> bool {
-        !matches!(self, Self::Stranger | Self::Viewer | Self::Participant | Self::Editor)
+        self != Self::Stranger && self.role().is_none()
     }
 }
 
-const VISITORS: [Visitor; 9] = [
+const VISITORS: [Visitor; 10] = [
     Visitor::Stranger,
     Visitor::Viewer,
     Visitor::Participant,
     Visitor::Editor,
+    Visitor::Admin,
     Visitor::Outsider,
     Visitor::Former,
     Visitor::Member,
@@ -498,6 +524,8 @@ struct World {
     reading: String,
     /// A file that the nano gave in its own chat.
     given: u64,
+    /// What each guest said about the artifact, if they could.
+    remarks: Vec<(GuestRole, u64)>,
     ids: Vec<(&'static str, u64)>,
 }
 
@@ -693,7 +721,7 @@ impl World {
             values: [("f1".to_owned(), "Private tea".to_owned())].into(),
         };
         let records = lists::save(&list, &holder, vec![entry]).await?.expect("a record");
-        let page = create!(Page {
+        let mut page = create!(Page {
             nano: &nano,
             title: "Sales",
             revision: 1,
@@ -741,8 +769,28 @@ impl World {
             invited_by: Some(holder.id)
         })
         .await?;
-        guest(&page, GuestRole::Participant).await?;
-        guest(&page, GuestRole::Editor).await?;
+        // They only ever see what's said from then on...
+        update!(page {
+            comments_since: Some(0)
+        })
+        .await?;
+        let mut remarks = Vec::new();
+
+        for role in [GuestRole::Participant, GuestRole::Editor, GuestRole::Admin] {
+            let mut writer = guest(&page, role).await?;
+            // Or an admin could let nobody write...
+            update!(writer {
+                invited_by: Some(holder.id)
+            })
+            .await?;
+            let said = Said {
+                text: "A remark for guests",
+                revision: 1,
+                ..Said::default()
+            };
+            let remark = artifact_comments::add(&page, &writer, said).await?.expect("a comment");
+            remarks.push((role, remark.id));
+        }
         let task = tasks::add(space.id, &holder, "Private task", TaskStatus::Todo, None, None)
             .await?
             .expect("a task");
@@ -977,6 +1025,7 @@ impl World {
             picture: format!("{PICTURE}{}", page.id),
             reading,
             given: given_file.id,
+            remarks,
             ids: vec![
                 ("{nano}", nano.id),
                 ("{group}", group.id),
@@ -994,6 +1043,9 @@ impl World {
                 ("{page}", page.id),
                 ("{guest_link}", guest_link.id),
                 ("{page_guest}", viewer.id),
+                ("{link}", guest_link.id),
+                ("{guest}", viewer.id),
+                ("{other}", other.id),
                 ("{list}", list.id),
                 ("{record}", records[0].id),
                 ("{task}", task.id),
@@ -1025,7 +1077,7 @@ impl World {
 
     async fn visit(&self, app: &Application, route: &str, visitor: Visitor) -> TestResponse {
         let person = match visitor {
-            Visitor::Stranger | Visitor::Viewer | Visitor::Participant | Visitor::Editor => None,
+            Visitor::Stranger | Visitor::Viewer | Visitor::Participant | Visitor::Editor | Visitor::Admin => None,
             Visitor::Outsider => Some(&self.outsider),
             Visitor::Former => Some(&self.former),
             Visitor::Member => Some(&self.member),
@@ -1033,14 +1085,7 @@ impl World {
             Visitor::Owner => Some(&self.owner),
         };
 
-        let role = match visitor {
-            Visitor::Viewer => Some(GuestRole::Viewer),
-            Visitor::Participant => Some(GuestRole::Participant),
-            Visitor::Editor => Some(GuestRole::Editor),
-            _ => None,
-        };
-
-        self.ask(app, route, person, role).await
+        self.ask(app, route, person, visitor.role()).await
     }
 
     async fn ask(
@@ -1052,6 +1097,9 @@ impl World {
     ) -> TestResponse {
         let (method, path) = route.split_once(' ').expect("a method and a path");
         let path = path.replace("given/{shared_file}", &format!("given/{}", self.given));
+        // Each of them only takes away their own...
+        let own = self.remarks.iter().find(|(role, _)| Some(*role) == guest);
+        let path = path.replace("{comment}", &own.unwrap_or(&self.remarks[0]).1.to_string());
         let path = self
             .ids
             .iter()
@@ -1105,6 +1153,11 @@ impl World {
 
                 request.json(json!({ "scope": "mine", "changes": [change] })).await
             }
+            "PUT /pages/{page}/nanos/{other}" | "POST /guest/{page}/links" | "PATCH /guest/{page}/guests/{guest}" => {
+                request.json(json!({ "role": "participant" })).await
+            }
+            "POST /guest/{page}/comments" => request.json(json!({ "text": "Hi" })).await,
+            "PATCH /guest/{page}/comments/{comment}" => request.json(json!({ "done": true })).await,
             "PUT /pages/{page}/guest-limit" => request.json(json!({ "messages_a_day": 5 })).await,
             "POST /guest/{page}/messages" => request.json(json!({ "text": "Hi" })).await,
             "POST /guest/{page}/versions" => request.json(json!({ "revision": 1 })).await,
@@ -1146,9 +1199,10 @@ async fn guest(page: &Page, role: GuestRole) -> laravel::Result<PageGuest> {
 fn may(who: Who, visitor: Visitor) -> bool {
     match (who, visitor) {
         (Anyone, _) => true,
-        (Guests, visitor) => matches!(visitor, Visitor::Viewer | Visitor::Participant | Visitor::Editor),
-        (Participants, visitor) => matches!(visitor, Visitor::Participant | Visitor::Editor),
-        (Editors, visitor) => visitor == Visitor::Editor,
+        (Guests, visitor) => visitor.role().is_some(),
+        (Participants, visitor) => visitor.role() >= Some(GuestRole::Participant),
+        (Editors, visitor) => visitor.role() >= Some(GuestRole::Editor),
+        (Admins, visitor) => visitor.role() == Some(GuestRole::Admin),
         (_, visitor) if !visitor.has_account() => false,
         (SignedIn, _) => true,
         (_, Visitor::Outsider | Visitor::Former) => false,
@@ -1234,9 +1288,9 @@ async fn try_routes(app: &Application, part: usize) -> laravel::Result<()> {
                 // Closed, or without what it takes. That's for everyone alike...
                 _ if *who == Anyone => status != 500,
                 _ if inside => !matches!(status, 401 | 403 | 404 | 500),
-                Visitor::Viewer if matches!(who, Participants | Editors) => status == 403,
-                Visitor::Participant if *who == Editors => status == 403,
-                _ if matches!(who, Guests | Participants | Editors) => status == 404,
+                visitor if matches!(who, Guests | Participants | Editors | Admins) => {
+                    status == if visitor.role().is_some() { 403 } else { 404 }
+                }
                 visitor if !visitor.has_account() => {
                     status == 401 || answer.header("location").is_some_and(|to| to.ends_with("/login"))
                 }

@@ -1,6 +1,6 @@
 ---
 paths:
-    - 'src/actions/{artifact_comments,artifact_data,artifact_problems,guests,html_checks,pages,page_links,pictures,drawings,libraries,sheets,sources,opened_files}.rs'
+    - 'src/actions/{artifact_comments,artifact_data,artifact_problems,guests,html_checks,pages,page_links,page_nanos,pictures,drawings,libraries,sheets,sources,opened_files}.rs'
     - 'src/models/{artifact_comment,artifact_entry,artifact_problem,page,page_guest,block,artifact_setting}.rs'
     - 'src/ai/tools/{artifact_comments,artifact_data,artifacts,pages}.rs'
     - 'src/http/handlers/{page*,guest*,artifact_comments,comment_requests,artifact_data,artifact_messages,artifact_problems,artifact_settings}.rs'
@@ -29,8 +29,8 @@ paths:
 - A chat doesn't get the sources, only how long they are (`ToolUse::new`). The artifact has them.
 - A spreadsheet is data too: JSON that `actions::sheets` checks and our own components draw. Only the browser works out its formulas (`lib/formulas.ts`), with limits on all that could freeze it. A function goes in both `sheets::FUNCTIONS` and `FUNCTIONS` there, and none may ever load or send something. A formula that `parse` can't read goes into an Excel file as text (`lib/xlsx.ts`), and nothing we copy may run where it's pasted.
 - A person changes cells with `pages::change_cells`, which names the version they saw and saves all changes as one new version. It takes `PagePolicy::manage`, because the public may be reading it, and keeps the mark for outside content.
-- Comments are in `artifact_comments`, and only `actions::artifact_comments` reads or writes them. Everyone in the space may read and write them (`PagePolicy::view`), and nothing under `/p` or `/guest` shows them or that there are any.
-- A comment by anyone but the person the run is for counts as outside content, and so do the words it's about if the version or the HTML does. The message that **Send to** writes has nothing of them, only the artifact's number.
+- Comments are in `artifact_comments`, and only `actions::artifact_comments` reads or writes them. Everyone in the space may read and write them (`PagePolicy::view`), and nothing under `/p` shows them or that there are any. What a guest gets of them, on their page or from a nano, only ever comes from `for_guests`, and a guest's own go through `Visit::comment`. Never give a guest one by its number without that.
+- A comment by anyone but the person the run is for counts as outside content, always if a guest wrote it (`Author::is_from_others`), and so do the words it's about if the version or the HTML does. The message that **Send to** writes has nothing of them, only the artifact's number.
 - What a frame says is selected is a stranger's word (`readPicked`). It only fills in what someone's own comment is about, where they see it before they send it.
 - What's on a page is data that our components draw (`models::Block`), never HTML. No part of one may hold markup, a style or an address that loads something. A new kind of block needs its limits in `NewBlock::check`.
 - A page belongs to its nano's space, and everyone there may read and pin it (`PagePolicy::view`). Only whoever hired the nano and the space's owners may share, rename, restore or delete it (`PagePolicy::manage`), because the public may be reading it.
@@ -40,9 +40,11 @@ paths:
 - What the public gets is what `page_links::show` puts in its props, so add nothing there that isn't on the page, and never what an artifact remembers or what went wrong in it. `guard_shared_pages` covers everything under `/p`, and a visit there has no session.
 - Guests are in `page_guests`, and only `actions::guests` reads or writes them and their links. Only a person's own request invites one, never a tool, and a nano never learns a link, a guest's name or that there are any.
 - A guest is never a `Person`, so never make one for them. Everything a guest may open is under `/guest/{page}`, behind `know_guest`, and works with its `Visit` alone.
-- Add nothing to the props of `guest_pages::show` that isn't on the artifact: not its space, other guests or comments. Only whoever may write to the nano gets its name and the payer's (`guestChat`), and only an editor gets versions. Lists go through `page_links::hide_lists`. `tests/guests.rs` names every prop.
-- A guest's role is checked where something is saved, in that transaction (`Visit::save`). What the page or the artifact hides is only for looks.
+- Add nothing to the props of `guest_pages::show` that isn't on the artifact: not its space, nor other guests. Only whoever may write to the nano gets its name and the payer's (`guestChat`), only an editor gets versions, and only an admin gets the other guests and links (`managed`). Lists go through `page_links::hide_lists`. `tests/guests.rs` names every prop.
+- A guest's role is checked where something is saved, in that transaction (`Visit::save`, `Visit::while_may`). What the page or the artifact hides is only for looks.
 - What a nano does for a guest goes only through `guest_chats::send`, as a run with `guest_id`. It gets `ai::tools::guest` and nothing else. A new tool there takes no ID, reads only that artifact, and looks the guest up again before it changes something. Never put anything of the nano, its people or its work into what such a run is told.
 - A guest's editor rights only go through `Visit::edit`, and older versions through `Visit::may_open`.
+- Only people in the space make a guest an admin, and never with a link. An admin never decides about another, pays for nobody, and gets to no public link and no limit. What they start is paid by whoever pays for them (`Decider`), and without one they can't.
+- A nano changes what another one made only with a `NanoRole` in `page_nanos`, which a person gave it. A tool that changes an artifact, its data or its comments finds it with `find_for` and the role it takes. No tool gives a role.
 - A guest's open page only hears what `Following::next` names. Whatever ends access calls `Feed::guests_changed` after it's saved.
 - A picture on a page always goes through `pictures::redraw`.

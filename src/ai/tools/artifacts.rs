@@ -4,11 +4,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::files::read_text;
-use super::pages::{find_own, saved};
+use super::pages::{find_for, saved};
 use crate::actions::sources::{self, Replacement, Rewrite, Source};
 use crate::actions::{artifact_problems, libraries, pages};
 use crate::ai::NanoAgent;
-use crate::models::{Page, PageKind};
+use crate::models::{NanoRole, Page, PageKind};
 use crate::services::sandbox::Sandbox;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum, ai::Schema)]
@@ -39,7 +39,7 @@ pub enum ArtifactKind {
     /// 64 KB each and 512 KB together, for everyone and again for each person. Never put a secret in the shared
     /// part. You can read and change that part with read_artifact_data and save_artifact_data.
     /// Your owner may let guests from outside the space use it too. nanocrew.me says who looks at it, as
-    /// {name, role}, so you can show each their own view: role is member, editor, participant, or viewer, who sees
+    /// {name, role}, so you can show each their own view: role is member, admin, editor, participant, or viewer, who sees
     /// what's shared and can't save. It's null for people with a public link. Guests choose their own names, so two may
     /// have the same. All of them can read everything shared, whatever you show, and all but a viewer can change it.
     /// So hiding something there keeps nothing secret. What's in the shared part and in nanocrew.me.name can be
@@ -140,7 +140,7 @@ pub async fn make_artifact(
     with_problems(&page, with_note(saved(&page), note)).await
 }
 
-/// Change HTML, a document, a spreadsheet, code or a drawing of yours. Look at it first with look_at_page, unless you give a whole new one. The last
+/// Change HTML, a document, a spreadsheet, code or a drawing of yours, or one you may change. Look at it first with look_at_page, unless you give a whole new one. The last
 /// versions are kept, up to 50 of them or 5 MB, so your owner can go back. A picture that's saved with HTML
 /// is picture: and a key in its source. Leave that as it is to keep the picture, or write the path of another.
 #[ai::tool(sequential)]
@@ -166,7 +166,7 @@ pub async fn change_artifact(
 ) -> laravel::Result<Value> {
     agent.check(&call, "change_artifact", json!({ "file": file })).await?;
 
-    let page = find_own(agent, id).await?;
+    let page = find_for(agent, id, NanoRole::Editor).await?;
 
     if page.kind == PageKind::Page {
         return Err(laravel::abort_with(422, "That's a page. Change it with change_page."));

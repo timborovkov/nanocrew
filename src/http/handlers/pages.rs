@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use super::images::inline;
 use crate::actions::drawings;
 use crate::actions::{
-    self, artifact_comments, artifact_data, artifact_problems, guests, libraries, page_links, page_lists, pages, spaces,
+    self, artifact_comments, artifact_data, artifact_problems, guests, libraries, page_links, page_lists, page_nanos,
+    pages, spaces,
 };
 use crate::models::{Nano, Page, PageKind, PagePicture, PagePolicy, PageRevision, User};
 
@@ -57,6 +58,11 @@ pub async fn open(user: &User, page: &Page, shown: &PageRevision) -> laravel::Re
         false => None,
     };
 
+    let nanos = match may_manage {
+        true => Some(page_nanos::cards(page).await?),
+        false => None,
+    };
+
     Ok(Opened {
         page: json!({
             "id": page.id,
@@ -68,6 +74,9 @@ pub async fn open(user: &User, page: &Page, shown: &PageRevision) -> laravel::Re
             "link": link,
             "has_guests": guests::has_any(page.id).await?,
             "from_outside": from_outside,
+            // Whether what someone says about it now is for people outside too...
+            "guests_read": guests::is_open(page.id).await?,
+            "nanos": nanos,
         }),
         shown: content(page, shown).await?,
         versions: pages::versions(page).await?,
@@ -154,7 +163,7 @@ pub async fn show(
             mayManage => may_manage,
             isShared => spaces::is_shared(nano.space_id).await?,
             skills => actions::skills::choices(std::slice::from_ref(&nano), &user).await?,
-            pages => pages::list(nano.id, &carded).await?,
+            pages => pages::list(&nano, &carded).await?,
         },
     ))
 }

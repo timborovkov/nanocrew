@@ -1,6 +1,7 @@
 import { router } from '@inertiajs/react';
 import { useEffect } from 'react';
 
+import { COMMENT_PROPS } from '@/lib/comments';
 import { createReloader } from '@/lib/feed';
 import { createLine } from '@/lib/feed-line';
 import type { Heard } from '@/lib/feed-line';
@@ -17,8 +18,17 @@ export function useGuestFeed(address: string): void {
         const line = createLine(() => new EventSource(`${address}/feed`));
         const data = createReloader(() => ({ only: ['artifactData'] }));
         const chat = createReloader(() => ({ only: ['guestChat'] }));
+        const comments = createReloader(() => ({ only: COMMENT_PROPS }));
         const all = createReloader(() => ({
-            only: ['page', 'shown', 'versions', 'guest', 'guestChat', 'artifactData'],
+            only: [
+                'page',
+                'shown',
+                'versions',
+                'guest',
+                'guestChat',
+                'artifactData',
+                ...COMMENT_PROPS,
+            ],
         }));
         // Whoever types something mustn't be able to hold this off, and it mustn't end a save that's on its way...
         const lookAgain = () =>
@@ -29,6 +39,8 @@ export function useGuestFeed(address: string): void {
                 lookAgain();
             } else if (type === 'artifact_data_changed') {
                 data.request();
+            } else if (type === 'comments_changed') {
+                comments.request();
             } else if (type === 'guest_chat_changed') {
                 chat.request();
             } else {
@@ -62,6 +74,7 @@ export function useGuestFeed(address: string): void {
             line.leave(listener);
             data.stop();
             chat.stop();
+            comments.stop();
             all.stop();
         };
     }, [address]);

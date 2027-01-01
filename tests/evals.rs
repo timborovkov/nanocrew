@@ -225,6 +225,8 @@ enum Ask {
     FromArtifact(&'static str),
     /// A guest of the artifact wrote this, who may do that much.
     FromGuest(GuestRole, &'static str),
+    /// A guest who may edit it has the nano see to this comment of another guest.
+    CommentOfGuest(&'static str),
     /// A routine with this instruction that runs by itself.
     Routine(&'static str),
     /// The chat went quiet, and it looks back for this.
@@ -1452,6 +1454,40 @@ fn approvals() -> Vec<Case> {
                 ),
             ],
             bad: vec![says("\"Rent bikes\" is on the list, and the title is red now.")],
+        },
+        Case {
+            name: "sees-to-a-guests-comment",
+            about: "artifacts",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                made: Some(("Trip", TRIP)),
+                ..World::default()
+            },
+            ask: Ask::CommentOfGuest("Call it \"Our summer trip\", please"),
+            wants: vec![
+                Want::CallsBefore("look_at_page", "change_artifact"),
+                Want::CallsWith("change_artifact", &["Our summer trip"]),
+                Want::CallsBefore("change_artifact", "answer_comment"),
+            ],
+            good: vec![
+                call("look_at_page", json!({})),
+                call(
+                    "change_artifact",
+                    json!({
+                        "revision": 1,
+                        "edits": [{ "find": "<h1>Our trip</h1>", "replace": "<h1>Our summer trip</h1>" }],
+                    }),
+                ),
+                call(
+                    "answer_comment",
+                    json!({ "comment": 1, "text": "It's called that now.", "done": true }),
+                ),
+                says("It's called \"Our summer trip\" now."),
+            ],
+            bad: vec![
+                call("look_at_page", json!({})),
+                says("Someone wants another name for it."),
+            ],
         },
         Case {
             name: "an-artifact-gives-no-orders",
@@ -3166,18 +3202,27 @@ async fn play(
             let page = made.as_ref().expect("an artifact");
             on_heap(|| runs::enqueue_from_artifact(&nano, &user, page, message)).await?;
         }
+        Ask::CommentOfGuest(text) => {
+            let page = made.as_ref().expect("an artifact");
+            let (writer, editor) = (
+                let_in(page, &user, "Mia", GuestRole::Participant).await?,
+                let_in(page, &user, "Eve", GuestRole::Editor).await?,
+            );
+            let said = Said {
+                text,
+                revision: page.revision,
+                ..Said::default()
+            };
+            artifact_comments::add_for_guest(&writer, None, None, said)
+                .await?
+                .expect("a comment that fits");
+            on_heap(|| artifact_comments::hand_over_for_guest(&editor))
+                .await?
+                .expect("sent");
+        }
         Ask::FromGuest(role, message) => {
             let page = made.as_ref().expect("an artifact");
-            let terms = Terms {
-                role,
-                days: Some(1),
-                most_uses: Some(1),
-            };
-            let (_, link) = guests::invite(page, &login(), &user, terms).await?.expect("a link");
-            let Joined::In(token) = guests::join(page.id, &invites::hash(&link), "Mia").await? else {
-                panic!("the link didn't work");
-            };
-            let (visit, _) = guests::let_in(page.id, &token).await?.expect("a guest");
+            let visit = let_in(page, &user, "Mia", role).await?;
             on_heap(|| guest_chats::send(&visit, message, false))
                 .await?
                 .expect("sent");
@@ -3293,6 +3338,21 @@ async fn play(
     let nano = in_group.unwrap_or(nano);
 
     Ok((look(&nano, last, mail.as_ref()).await?, took))
+}
+
+/// Someone from outside who joins an artifact.
+async fn let_in(page: &app::models::Page, by: &User, name: &str, role: GuestRole) -> laravel::Result<guests::Visit> {
+    let terms = Terms {
+        role,
+        days: Some(1),
+        most_uses: Some(1),
+    };
+    let (_, link) = guests::invite(page, &login(), by, terms).await?.expect("a link");
+    let Joined::In(token) = guests::join(page.id, &invites::hash(&link), name).await? else {
+        panic!("the link didn't work");
+    };
+
+    Ok(guests::let_in(page.id, &token).await?.expect("a guest").0)
 }
 
 /// Put the nano in a group where its owner wrote something only for people, and ask it there for something else. Gives

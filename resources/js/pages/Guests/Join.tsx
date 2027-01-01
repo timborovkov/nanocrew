@@ -14,6 +14,8 @@ import { useTheme } from '@/lib/theme';
 interface Offer {
     title: string;
     inviter: string;
+    /** The guest who sent the link, if one did. */
+    guest: string | null;
     role: GuestRole;
 }
 
@@ -94,11 +96,16 @@ export default function Join({ pageId, offer }: { pageId: number; offer: Offer |
 }
 
 function Offered({ pageId, offer }: { pageId: number; offer: Offer }) {
+    const sender = offer.guest === null ? offer.inviter : reveal(offer.guest);
+
     return (
         <AuthPage title={reveal(offer.title)}>
             <p className="text-body break-words text-muted-foreground">
-                {offer.inviter} shared this with you. You don’t need an account. This browser stays
-                signed in to it, and {offer.inviter} sees the name you choose.
+                {sender} shared this with you
+                {offer.guest !== null && `, as a guest of ${offer.inviter}`}. You don’t need an
+                account. This browser stays signed in to it. {offer.inviter}
+                {offer.guest !== null && ` and ${sender}`} {offer.guest === null ? 'sees' : 'see'}{' '}
+                the name you choose, and it’s beside anything you say about this.
             </p>
             <Form action={`/guest/${pageId}`} method="post" className="space-y-5">
                 {({ errors, processing }) => (

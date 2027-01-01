@@ -22,6 +22,7 @@ const comment = (id: number, more: Partial<Comment> = {}): Comment => ({
     text: 'Hm',
     person: 'Ann',
     nano: null,
+    guest: null,
     at: '2027-01-01T00:00:00Z',
     is_new: false,
     is_done: false,

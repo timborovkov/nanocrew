@@ -70,7 +70,7 @@ pub mod voice_choice;
 pub mod words;
 
 pub use approval_rule::{ApprovalMode, ApprovalRule, ApprovalRulePolicy, Effect, RuleKind};
-pub use artifact_comment::{ArtifactComment, ArtifactCommentPolicy, Spot};
+pub use artifact_comment::{ArtifactComment, ArtifactCommentPolicy, Author, Spot};
 pub use artifact_entry::ArtifactEntry;
 pub use artifact_problem::{ArtifactProblem, ProblemKind};
 pub use artifact_setting::ArtifactSetting;
@@ -110,7 +110,7 @@ pub use nano::{COLOR, Nano, NanoPicture, NanoPolicy, Notify, PICTURES};
 pub use nano_choice::{Effort, NanoChoice};
 pub use own_command::{OwnCommand, OwnCommandState};
 pub use own_computer::{OwnComputer, OwnComputerCode, OwnComputerKey, OwnComputerPolicy};
-pub use page::{Page, PageKind, PagePicture, PagePolicy, PageRevision};
+pub use page::{NanoRole, Page, PageKind, PageNano, PagePicture, PagePolicy, PageRevision};
 pub use page_guest::{GuestLink, GuestLinkPolicy, GuestMessage, GuestRole, PageGuest, PageGuestPolicy};
 pub use passkey::{Passkey, PasskeyPolicy};
 pub use payment::{Payment, PaymentStatus};

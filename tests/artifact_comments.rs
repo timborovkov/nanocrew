@@ -301,7 +301,7 @@ async fn words_that_others_may_have_written_count_as_outside(app: Application) -
     .await
     .assert_redirect();
     let comment = ArtifactComment::query().first_or_fail().await?;
-    assert!(comment.by.0.outside);
+    assert!(comment.by.0.inside().expect("someone inside").outside);
     assert_eq!(
         comment.spot.expect("words").0,
         Spot::Words {

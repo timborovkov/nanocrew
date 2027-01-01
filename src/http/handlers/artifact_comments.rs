@@ -86,7 +86,7 @@ pub async fn destroy(
     Ok(Redirect::back())
 }
 
-fn read_spot(spot: NewSpot) -> laravel::Result<Spot> {
+pub fn read_spot(spot: NewSpot) -> laravel::Result<Spot> {
     let NewSpot {
         quote,
         before,

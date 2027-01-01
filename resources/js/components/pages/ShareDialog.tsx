@@ -4,6 +4,7 @@ import { useId, useState } from 'react';
 
 import CopyButton from '@/components/chat/CopyButton';
 import Guests from '@/components/pages/Guests';
+import OtherNanos from '@/components/pages/OtherNanos';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import {
@@ -75,6 +76,9 @@ export function ShareDialog({ open, onOpenChange, ...props }: DialogProps) {
                 <section className="space-y-4 border-t pt-4">
                     <ShareSettings {...props} />
                 </section>
+                {page.nanos && page.nanos.length > 0 && (
+                    <OtherNanos page={page.id} nanoName={nanoName} nanos={page.nanos} />
+                )}
                 {hasLists && (
                     <p className="text-body-sm text-muted-foreground">
                         The lists on it, and everything counted from them, only ever show up for

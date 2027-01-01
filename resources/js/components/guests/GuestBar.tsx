@@ -1,16 +1,19 @@
 import { router } from '@inertiajs/react';
 import { MessageCircleIcon, PrinterIcon } from 'lucide-react';
 
+import CommentsButton from '@/components/artifacts/CommentsButton';
 import VersionsMenu from '@/components/artifacts/VersionsMenu';
 import ConfirmButton from '@/components/ConfirmButton';
+import ManageGuests from '@/components/guests/ManageGuests';
 import { Button } from '@/components/ui/button';
 import type { Kind } from '@/lib/artifacts';
 import type { GuestChat } from '@/lib/guest-chat';
-import type { GuestRole } from '@/lib/guests';
+import type { GuestRole, Managed } from '@/lib/guests';
 import type { Version } from '@/lib/pages';
 import { printArtifact } from '@/lib/frames';
 import { reveal } from '@/lib/reveal';
 import { orSay } from '@/lib/saves';
+import type { CommentsState } from '@/lib/use-comments';
 import { cn } from '@/lib/utils';
 
 interface Props {
@@ -22,6 +25,9 @@ interface Props {
     shown?: number;
     /** Nothing where they can't write to anyone. */
     chat?: GuestChat;
+    comments: CommentsState;
+    /** Only for someone who decides about the other guests. */
+    managed: Managed | null;
     isChatting: boolean;
     onChat: () => void;
     onError: (problem: string) => void;
@@ -30,6 +36,7 @@ interface Props {
 /** Under an artifact: who a guest is here, and what else they can do. */
 export default function GuestBar(props: Props) {
     const { page, name, role, versions, shown, chat, isChatting, onChat, onError } = props;
+    const { comments, managed } = props;
     const address = `/guest/${page.id}`;
     const isApp = page.kind === 'html';
     const fills = isApp || page.kind === 'sheet';
@@ -51,6 +58,15 @@ export default function GuestBar(props: Props) {
                     shown={shown}
                     newest={versions[0]?.number ?? shown}
                     address={(revision) => (revision ? `${address}?revision=${revision}` : address)}
+                />
+            )}
+            <CommentsButton state={comments} />
+            {managed && (
+                <ManageGuests
+                    page={page.id}
+                    isApp={isApp}
+                    nanoName={chat ? reveal(chat.nano) : 'the nano'}
+                    managed={managed}
                 />
             )}
             {chat && (

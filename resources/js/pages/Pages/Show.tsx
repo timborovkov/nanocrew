@@ -17,9 +17,10 @@ import { fullScreen, listsOf } from '@/lib/artifacts';
 import type { Opened } from '@/lib/artifacts';
 import type { ArtifactData } from '@/lib/artifact-data';
 import { askToFix, dismiss, problemsOf } from '@/lib/artifact-problems';
+import { inSpace } from '@/lib/comments';
 import type { ArtifactComments } from '@/lib/comments';
 import type { ArtifactProblems } from '@/lib/artifact-problems';
-import { useArtifactData, useListProps } from '@/lib/feed';
+import { useArtifactComments, useArtifactData, useListProps } from '@/lib/feed';
 import { printArtifact } from '@/lib/frames';
 import { suggest } from '@/lib/message';
 import { RECORD_PROPS } from '@/lib/records';
@@ -47,7 +48,10 @@ export default function Show(props: Props) {
     const { page, shown, versions, mayManage, views, artifactData, artifactProblems } = props;
     const { nano, chat, services, artifactComments } = props;
     const { userName } = usePage<SharedProps>().props;
-    const commenting = useComments(page.id, artifactComments);
+    const commenting = useComments(
+        inSpace(page.id),
+        useArtifactComments(page.id, artifactComments),
+    );
     const [chatOpen, setChatOpen] = useState(false);
     const [asCode, setAsCode] = useState(false);
     const [error, setError] = useState<string>();
@@ -148,9 +152,10 @@ export default function Show(props: Props) {
                 />
                 <CommentsPane
                     state={commenting}
-                    page={page.id}
                     revision={shown.number}
-                    nano={nano}
+                    nanoName={nano.name}
+                    handsOver={!nano.archived_at}
+                    guestsRead={page.guests_read}
                 />
             </div>
             <aside

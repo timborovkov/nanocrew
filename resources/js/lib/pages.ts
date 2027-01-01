@@ -60,6 +60,8 @@ export interface ListedPage {
     pinned: boolean;
     shared: boolean;
     saved_at: string;
+    /** Whether another nano made it, so it's only here for its card in the chat. */
+    is_others: boolean;
     /**
      * The start of it, if its card is in the chat that's loaded. If it isn't a page, that's a single
      * text: how its source starts, or all of a small drawing.
@@ -93,6 +95,18 @@ export interface OwnPage {
     has_guests: boolean;
     /** Who can, and the links that let more people in. Only for whoever decides about that. */
     from_outside: FromOutside | null;
+    /** Whether guests read what people say about it from now on. */
+    guests_read: boolean;
+    /** The other nanos in the space, for whoever decides what they may do with it. */
+    nanos: OtherNano[] | null;
+}
+
+export type NanoRole = 'viewer' | 'participant' | 'editor';
+
+export interface OtherNano {
+    id: number;
+    name: string;
+    role: NanoRole;
 }
 
 export interface Version {

@@ -254,6 +254,7 @@ async fn the_nano_has_nothing_there_but_the_artifact(app: Application) -> larave
         (
             GuestRole::Participant,
             vec![
+                "answer_comment",
                 "look_at_page",
                 "read_artifact_data",
                 "read_result",
@@ -263,6 +264,7 @@ async fn the_nano_has_nothing_there_but_the_artifact(app: Application) -> larave
         (
             GuestRole::Editor,
             vec![
+                "answer_comment",
                 "change_artifact",
                 "look_at_page",
                 "read_artifact_data",

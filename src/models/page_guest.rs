@@ -17,11 +17,13 @@ pub enum GuestRole {
     Participant,
     /// Also has the nano change it, and goes back to older versions.
     Editor,
+    /// Also invites others, decides what they may do, and deletes it. Only someone in the space makes one.
+    Admin,
 }
 
 impl GuestRole {
     pub const fn may_change_data(self) -> bool {
-        matches!(self, Self::Participant | Self::Editor)
+        !matches!(self, Self::Viewer)
     }
 
     /// Whether they may write to the nano that made it, which whoever invited them pays for.
@@ -29,9 +31,19 @@ impl GuestRole {
         self.may_change_data()
     }
 
+    /// Whether they may say something about it. Everyone reads what's said.
+    pub const fn may_comment(self) -> bool {
+        self.may_change_data()
+    }
+
     /// Whether they may change the artifact itself, by themselves or with its nano.
     pub const fn may_edit(self) -> bool {
-        matches!(self, Self::Editor)
+        matches!(self, Self::Editor | Self::Admin)
+    }
+
+    /// Whether they may decide about the other guests, and delete the artifact.
+    pub const fn may_manage(self) -> bool {
+        matches!(self, Self::Admin)
     }
 }
 
@@ -40,7 +52,10 @@ impl GuestRole {
 pub struct GuestLink {
     pub id: u64,
     pub page_id: u64,
+    /// Who pays for those it lets in, if they write to the nano.
     pub invited_by: u64,
+    /// The guest who made it, for the one above.
+    pub guest_id: Option<u64>,
     pub role: GuestRole,
     /// The link holds the only copy of the token.
     pub token_hash: String,
@@ -62,6 +77,8 @@ pub struct PageGuest {
     pub page_id: u64,
     /// The link they came by, while that's there.
     pub link_id: Option<u64>,
+    /// The guest who made that link, while they're there, if one did.
+    pub let_in_by: Option<u64>,
     /// Who pays for what they ask of the nano, and reads it. Nobody once that person left the space.
     pub invited_by: Option<u64>,
     /// What they and the nano say to each other. Empty until they write.

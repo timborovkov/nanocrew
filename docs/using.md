@@ -119,7 +119,7 @@ Say what should change right where it is, instead of describing the place in the
 
 Write as many as you like, then press **Send to** with your nano's name below them. The nano reads the ones it hasn't seen, makes the changes, and answers each. You can answer back, or mark one as done to put it away. Saying something more opens it again.
 
-Everyone in the space sees the comments and can add their own. Guests and people with a public link don't. Only whoever wrote a comment, whoever hired the nano and the space's owners can delete it. A comment stays when there's a new version, and says which one it was about. If its words are gone by then, it's still in the list. An artifact has room for 500 comments and answers.
+Everyone in the space sees the comments and can add their own. [Guests](sharing.md#what-guests-and-you-say-about-it) see those from after you invited them, and people with a public link see none. Only whoever wrote a comment, whoever hired the nano and the space's owners can delete it. A comment stays when there's a new version, and says which one it was about. If its words are gone by then, it's still in the list. An artifact has room for 500 comments and answers.
 
 ### What an artifact remembers
 

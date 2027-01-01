@@ -134,7 +134,7 @@ function Marked({ commenting, children }: Required<Props>) {
         const spot = picked.current ?? (home.current ? selectedIn(home.current) : undefined);
         picked.current = undefined;
 
-        if (spot) {
+        if (spot && onPick) {
             getSelection()?.removeAllRanges();
             onPick(spot);
         }
@@ -159,7 +159,7 @@ function Marked({ commenting, children }: Required<Props>) {
             <div ref={home} data-selectable={NAME}>
                 {children}
             </div>
-            {selected && (
+            {selected && onPick && (
                 <>
                     <div
                         className="absolute z-20 py-1 duration-75 animate-in fade-in-0 data-above:-translate-y-full pointer-coarse:hidden print:hidden"

@@ -6,13 +6,15 @@ import type { Nano } from '@/lib/types';
 
 interface Props extends Omit<ComponentProps<typeof Link>, 'href' | 'id'> {
     id: number;
+    /** Whether it's another nano's, which never opens beside this one's chat. */
+    isOthers?: boolean;
 }
 
 /** Opens an artifact beside its nano's chat if that's on the screen, and otherwise on its own. */
-export default function ArtifactLink({ id, ...rest }: Props) {
+export default function ArtifactLink({ id, isOthers = false, ...rest }: Props) {
     const { component, props } = usePage<{ nano?: Nano }>();
 
-    return component === 'Nanos/Show' && props.nano ? (
+    return component === 'Nanos/Show' && props.nano && !isOthers ? (
         <Link
             {...rest}
             href={besideChat(props.nano.id, id)}

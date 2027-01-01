@@ -177,7 +177,7 @@ async fn someone_joins_with_a_link_and_only_a_name(app: Application) -> laravel:
     );
     assert_eq!(
         offer["offer"],
-        json!({ "title": "Trip", "inviter": home.ann.name, "role": "participant" })
+        json!({ "title": "Trip", "inviter": home.ann.name, "guest": null, "role": "participant" })
     );
 
     let joined = home
@@ -225,6 +225,15 @@ async fn someone_joins_with_a_link_and_only_a_name(app: Application) -> laravel:
 #[laravel::test]
 async fn a_guest_gets_nothing_but_the_artifact(app: Application) -> laravel::Result<()> {
     let home = Home::new(app).await?;
+    // Said before anyone was invited...
+    home.app
+        .post(format!("/pages/{}/comments", home.page.id))
+        .acting_as(&home.ben)
+        .json(json!({ "text": "Too dear, ask Ben", "revision": 1 }))
+        .await
+        .assert_redirect();
+    assert_eq!(app::models::ArtifactComment::query().count().await?, 1);
+
     let mia = home.joiner("Mia", GuestRole::Participant).await?;
     let vera = home.joiner("Vera", GuestRole::Viewer).await?;
     home.joiner("Otto", GuestRole::Viewer).await?;
@@ -239,14 +248,6 @@ async fn a_guest_gets_nothing_but_the_artifact(app: Application) -> laravel::Res
         .await?
         .expect("saved");
 
-    home.app
-        .post(format!("/pages/{}/comments", home.page.id))
-        .acting_as(&home.ben)
-        .json(json!({ "text": "Too dear, ask Ben", "revision": 1 }))
-        .await
-        .assert_redirect();
-    assert_eq!(app::models::ArtifactComment::query().count().await?, 1);
-
     let response = home.open(&mia).await;
     response.assert_ok();
     let (text, props) = (response.text(), props(&response.text()));
@@ -257,11 +258,14 @@ async fn a_guest_gets_nothing_but_the_artifact(app: Application) -> laravel::Res
         assert!(
             [
                 "appName",
+                "artifactComments",
                 "artifactData",
                 "errors",
                 "guest",
                 "guestChat",
                 "head",
+                // Only for a guest who decides about the others...
+                "managed",
                 "page",
                 "shown",
                 "versions"
@@ -272,6 +276,7 @@ async fn a_guest_gets_nothing_but_the_artifact(app: Application) -> laravel::Res
     }
 
     assert_eq!(props["versions"], Value::Null);
+    assert_eq!(props["managed"], Value::Null);
 
     // Whoever may write to the nano hears who answers and who pays. Nobody else does...
     let looked = home.open(&vera).await.text();

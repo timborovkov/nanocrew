@@ -6,6 +6,7 @@ import type { GuestLink } from '@/lib/guests';
 const LINK: GuestLink = {
     id: 1,
     inviter: 'Ann',
+    by_guest: false,
     role: 'viewer',
     created_at: '2027-02-01T10:00:00Z',
     expires_at: null,

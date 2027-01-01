@@ -58,7 +58,7 @@ function Points({ commenting: { marks, active, onPick, onOpen } }: { commenting:
         const { left, top, width, height } = currentTarget.getBoundingClientRect();
 
         // With the keyboard there's no point, so it's about all of it...
-        onPick(
+        onPick?.(
             detail === 0
                 ? undefined
                 : {
@@ -71,13 +71,15 @@ function Points({ commenting: { marks, active, onPick, onOpen } }: { commenting:
 
     return (
         <div className="absolute inset-0 print:hidden">
-            <button
-                type="button"
-                aria-label="Comment on this drawing"
-                title="Comment here"
-                className="absolute inset-0 cursor-crosshair rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-                onClick={pick}
-            />
+            {onPick && (
+                <button
+                    type="button"
+                    aria-label="Comment on this drawing"
+                    title="Comment here"
+                    className="absolute inset-0 cursor-crosshair rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                    onClick={pick}
+                />
+            )}
             {marks.map(
                 ({ id, spot }, index) =>
                     spot.kind === 'point' && (

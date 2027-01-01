@@ -10,15 +10,19 @@ import { Spinner } from '@/components/ui/spinner';
 import { handOver, nameOf, newIn } from '@/lib/comments';
 import { coversChat } from '@/lib/media';
 import { say } from '@/lib/toasts';
-import type { Nano } from '@/lib/types';
 import type { CommentsState } from '@/lib/use-comments';
+import { cn } from '@/lib/utils';
 
 interface Props {
     state: CommentsState;
-    page: number;
-    /** The version on screen. */
-    revision: number;
-    nano: Nano;
+    /** The version on screen, for whoever may know. */
+    revision?: number;
+    nanoName: string;
+    /** Whether they may have the nano see to what's new. */
+    handsOver: boolean;
+    /** Whether people from outside read these too, which those in the space have to know. */
+    guestsRead?: boolean;
+    className?: string;
 }
 
 /** What people say about an artifact, below it, so both are in sight. */
@@ -26,8 +30,9 @@ export default function CommentsPane(props: Props) {
     return props.state.isOpen && <Pane {...props} />;
 }
 
-function Pane({ state, page, revision, nano }: Props) {
-    const { threads, chosen, spot, started, onOpen, onChoose, onSpot } = state;
+function Pane(props: Props) {
+    const { state, revision, nanoName, handsOver, guestsRead = false, className } = props;
+    const { place, isReader, threads, chosen, spot, started, onOpen, onChoose, onSpot } = state;
     const [showsDone, setShowsDone] = useState(false);
     const [problem, setProblem] = useState<string>();
     const [isSending, setSending] = useState(false);
@@ -52,12 +57,12 @@ function Pane({ state, page, revision, nano }: Props) {
 
     function send() {
         setSending(true);
-        handOver(page, {
+        handOver(place, {
             onProblem: setProblem,
             onSaved: () => {
                 // Beside it, the chat shows it already...
                 if (coversChat()) {
-                    say({ text: `Sent to ${nano.name}` });
+                    say({ text: `Sent to ${nanoName}` });
                 }
             },
             onFinish: () => setSending(false),
@@ -76,7 +81,10 @@ function Pane({ state, page, revision, nano }: Props) {
         <section
             aria-label="Comments"
             onKeyDown={closeOnEscape}
-            className="flex max-h-[50%] shrink-0 flex-col border-t bg-card print:hidden"
+            className={cn(
+                'flex max-h-[50%] shrink-0 flex-col border-t bg-card print:hidden',
+                className,
+            )}
         >
             <header className="flex shrink-0 items-center gap-1 py-1.5 pr-3 pl-5">
                 <h3 className="min-w-0 flex-1 text-body font-medium">Comments</h3>
@@ -106,7 +114,8 @@ function Pane({ state, page, revision, nano }: Props) {
                             <li key={thread.comment.id} data-thread={thread.comment.id}>
                                 <CommentThread
                                     thread={thread}
-                                    page={page}
+                                    place={place}
+                                    isReader={isReader}
                                     revision={revision}
                                     isChosen={thread.comment.id === chosen}
                                     onChoose={() => onChoose(thread.comment.id)}
@@ -131,27 +140,39 @@ function Pane({ state, page, revision, nano }: Props) {
                         </Button>
                     </div>
                 )}
-                <CommentForm
-                    page={page}
-                    revision={revision}
-                    spot={spot}
-                    label={spot ? 'Comment on this' : 'Comment on all of it'}
-                    action="Comment"
-                    started={started}
-                    onSaved={() => onSpot(undefined)}
-                />
+                {isReader ? (
+                    <p className="text-body-sm text-muted-foreground">
+                        {count === 0 ? 'No comments yet. ' : ''}You can read what others say here,
+                        but not add to it.
+                    </p>
+                ) : (
+                    <CommentForm
+                        place={place}
+                        revision={revision}
+                        spot={spot}
+                        label={spot ? 'Comment on this' : 'Comment on all of it'}
+                        action="Comment"
+                        started={started}
+                        onSaved={() => onSpot(undefined)}
+                    />
+                )}
+                {guestsRead && (
+                    <p className="text-body-sm text-muted-foreground">
+                        Your guests read what’s said here from the day you first invited someone.
+                    </p>
+                )}
                 <Problem text={problem} />
-                {isNew > 0 && !nano.archived_at && (
+                {isNew > 0 && handsOver && (
                     <div className="flex items-center gap-2">
                         <p
                             role="status"
                             className="min-w-0 flex-1 text-body-sm text-muted-foreground"
                         >
-                            {nano.name} hasn’t seen{' '}
+                            {nanoName} hasn’t seen{' '}
                             {isNew === 1 ? 'one of these' : `${isNew} of these`}
                         </p>
                         <Button variant="secondary" size="sm" disabled={isSending} onClick={send}>
-                            {isSending ? <Spinner /> : <SendIcon />} Send to {nano.name}
+                            {isSending ? <Spinner /> : <SendIcon />} Send to {nanoName}
                         </Button>
                     </div>
                 )}
