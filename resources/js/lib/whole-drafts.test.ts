@@ -14,9 +14,9 @@ const read = (drafts: ReturnType<typeof createDrafts>, data: string) =>
 test('what’s added to a draft comes out as the whole one', () => {
     const drafts = createDrafts();
 
-    expect(drafts.read(whole(3, 'Hel'))).toBe(whole(3, 'Hel'));
-    expect(read(drafts, added(3, 5, 'lo', [[0, call('a')]]))).toEqual(
-        JSON.parse(whole(5, 'Hello', [call('a')])),
+    expect(drafts.read(whole(3, 'One and '))).toBe(whole(3, 'One and '));
+    expect(read(drafts, added(3, 5, 'two', [[0, call('a')]]))).toEqual(
+        JSON.parse(whole(5, 'One and two', [call('a')])),
     );
     expect(
         read(
@@ -26,7 +26,7 @@ test('what’s added to a draft comes out as the whole one', () => {
                 [1, call('b')],
             ]),
         ),
-    ).toEqual(JSON.parse(whole(6, 'Hello', [call('a', 'done'), call('b')])));
+    ).toEqual(JSON.parse(whole(6, 'One and two', [call('a', 'done'), call('b')])));
 
     // A new step starts over...
     expect(read(drafts, whole(7, 'Next'))).toEqual(JSON.parse(whole(7, 'Next')));
@@ -38,12 +38,12 @@ test('what adds to a draft that never came is left out, and all else goes on as 
     const connected = '{"type":"connected"}';
 
     expect(drafts.read(changed)).toBe(changed);
-    expect(drafts.read(added(1, 2, 'lo'))).toBeUndefined();
+    expect(drafts.read(added(1, 2, 'two'))).toBeUndefined();
 
-    drafts.read(whole(1, 'Hel'));
-    expect(drafts.read(added(2, 3, 'lo'))).toBeUndefined();
+    drafts.read(whole(1, 'One and '));
+    expect(drafts.read(added(2, 3, 'two'))).toBeUndefined();
 
     // The server starts over with each connection...
     expect(drafts.read(connected)).toBe(connected);
-    expect(drafts.read(added(1, 2, 'lo'))).toBeUndefined();
+    expect(drafts.read(added(1, 2, 'two'))).toBeUndefined();
 });
