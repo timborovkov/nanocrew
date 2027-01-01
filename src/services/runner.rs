@@ -335,7 +335,7 @@ impl Runner {
 
         for run in cut_off {
             let retry = run.attempts < MAX_ATTEMPTS;
-            runs::recover(run, retry).await?;
+            runs::on_heap(|| runs::recover(run, retry)).await?;
         }
 
         Ok(())
