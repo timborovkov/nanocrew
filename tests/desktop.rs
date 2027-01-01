@@ -545,7 +545,9 @@ async fn each_subagent_has_a_desktop_of_its_own() -> laravel::Result<()> {
         for (desk, file) in desks.into_iter().zip(["one.txt", "twelve.txt", "own.txt"]) {
             run(desk, &format!("touch {file}; exec mousepad {file}")).await?;
         }
-        let wide = sandbox.run(&name, "pgrep -x xfwm4 && pgrep -x xfce4-panel").await?;
+        // The panel starts last, and nobody waits for it...
+        let wide = "for _ in $(seq 100); do pgrep -x xfwm4 && pgrep -x xfce4-panel && exit; sleep 0.1; done; exit 1";
+        let wide = sandbox.run(&name, wide).await?;
         assert_eq!(wide.exit_code, Some(0));
 
         // The text editor and LibreOffice would both rather use the copy that runs already...
