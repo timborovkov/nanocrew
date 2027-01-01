@@ -96,6 +96,7 @@ pub mod recordings;
 pub mod registered_apps;
 pub mod replies;
 pub mod routine_cards;
+pub mod routine_checks;
 pub mod routine_runs;
 pub mod routines;
 pub mod runs;

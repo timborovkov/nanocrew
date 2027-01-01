@@ -1,5 +1,6 @@
 import { usePage } from '@inertiajs/react';
 
+import { reveal } from '@/lib/reveal';
 import { asksMore, howItWent, onGithub } from '@/lib/routines';
 import { dateAndTime } from '@/lib/time';
 import type { ApprovalMode, Routine, RoutineRun, SharedProps } from '@/lib/types';
@@ -53,7 +54,7 @@ function startedBy({ webhook, github_event: event }: RoutineRun): string | undef
 }
 
 function Run({ run, owner, timezone }: RunProps) {
-    const { started_at: start, status, expired, result } = run;
+    const { started_at: start, status, expired, result, check_said: said } = run;
 
     return (
         <li className="space-y-0.5 py-2">
@@ -74,6 +75,11 @@ function Run({ run, owner, timezone }: RunProps) {
                 </p>
             )}
             {result && <p className="line-clamp-4 wrap-anywhere text-muted-foreground">{result}</p>}
+            {said && (
+                <p className="line-clamp-4 font-mono text-label wrap-anywhere whitespace-pre-wrap text-muted-foreground">
+                    {reveal(said)}
+                </p>
+            )}
         </li>
     );
 }

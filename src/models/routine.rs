@@ -46,6 +46,16 @@ pub struct Routine {
     /// Whether the nano wrote those, or took them away, after it had read words from outside.
     #[default]
     pub words_after_outside: bool,
+    /// A command for its nano's computer that says whether there's anything to do. See `routine_checks`.
+    pub check_command: Option<String>,
+    /// Whether someone other than its owner wrote that, or the nano did after it had read words from outside.
+    #[default]
+    pub check_after_outside: bool,
+    /// Until when it waits for something that happens once. Without one, it goes on for good.
+    pub wait_until: Option<Timestamp>,
+    /// Whether that has happened, or that time has passed.
+    #[default]
+    pub wait_over: bool,
     #[default]
     pub timers: Timers,
     pub active: bool,
@@ -93,7 +103,11 @@ impl Routine {
     /// Whether a stranger may have shaped its words, or what may start it. The nano reads the words, and
     /// what starts it brings more from outside.
     pub fn is_marked(&self) -> bool {
-        self.written_after_outside || self.named_after_outside || self.words_after_outside || self.events_after_outside
+        self.written_after_outside
+            || self.named_after_outside
+            || self.words_after_outside
+            || self.events_after_outside
+            || self.check_after_outside
     }
 
     /// Whether something outside Nanocrew can start it.
@@ -101,9 +115,19 @@ impl Routine {
         self.webhook_id.is_some() || self.github_id.is_some()
     }
 
+    /// Whether it still waits for something that happens once.
+    pub fn waits(&self) -> bool {
+        self.wait_until.is_some() && !self.wait_over
+    }
+
+    /// Whether it has something to do after its last time has passed.
+    pub fn stays_on(&self) -> bool {
+        self.takes_events() || self.waits()
+    }
+
     /// Whether all its times have passed, and nothing else starts it either.
     pub fn is_over(&self, now: Timestamp) -> bool {
-        !self.active && !self.takes_events() && self.timers.are_over(now)
+        !self.active && (self.wait_over || !self.stays_on() && self.timers.are_over(now))
     }
 }
 

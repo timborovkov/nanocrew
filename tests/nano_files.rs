@@ -466,6 +466,37 @@ async fn what_others_wrote_and_what_nobody_checked_stays_here(app: Application) 
 }
 
 #[laravel::test]
+async fn a_command_that_checks_first_stays_here(app: Application) -> laravel::Result<()> {
+    let ann = User::factory().create().await?;
+    let nano = nano_of(&ann).await?;
+    let hourly = || serde_json::from_value(json!([{ "kind": "hourly", "minute": 0 }])).expect("a schedule");
+
+    for (name, check, wait_until) in [
+        ("Checks", Some("cat /workspace/private-notes"), None),
+        ("Waits", None, Some("2035-01-31T09:00")),
+    ] {
+        let starts = routines::Starts {
+            when: hourly(),
+            check: check.map(str::to_owned),
+            wait_until: wait_until.map(str::to_owned),
+            ..routines::Starts::default()
+        };
+        routine_of(&nano, &ann, name, starts).await?;
+    }
+
+    let draft = draft(&app, &ann, &nano).await;
+    assert_eq!(parts(&draft), ["r0"]);
+    assert!(!draft.to_string().contains("private-notes"));
+    let stays = draft["left_out"].to_string();
+    assert!(
+        stays.contains("1 command that checked first") && stays.contains("1 routine that had something to wait for"),
+        "{stays}"
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn only_its_maker_and_the_owners_may_give_it_away(app: Application) -> laravel::Result<()> {
     let (ann, ben, eve) = (
         User::factory().create().await?,
@@ -595,7 +626,7 @@ async fn a_changed_file_gets_nothing_more_than_any_other(app: Application) -> la
                 { "name": "Until", "instruction": "Go.", "schedules": [{ "kind": "daily", "time": "08:00", "until": "2031-05-06" }] },
                 { "name": "Odd", "instruction": "Go.", "schedules": [{ "kind": "daily", "time": "08:00", "weekday": 5 }] },
                 { "name": "Events", "instruction": "Go.", "github": ["push", "discussion"] },
-                { "name": "New events", "instruction": "Go.", "github": ["issue_comment", "discussion"] },
+                { "name": "New events", "instruction": "Go.", "github": ["release", "discussion"] },
             ],
             "skills": [
                 { "name": "drawing", "description": "Draw.", "steps": "Run it.", "files_left_out": ["draw.py"] },
@@ -614,7 +645,7 @@ async fn a_changed_file_gets_nothing_more_than_any_other(app: Application) -> la
         "until: 2031-05-06",
         "weekday: 5",
         "discussion",
-        "issue_comment",
+        "release",
     ]
     .iter()
     .enumerate()

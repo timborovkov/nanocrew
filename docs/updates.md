@@ -69,6 +69,10 @@ Nanos can now [sort mail in Gmail](connections.md#files-from-your-apps), which n
 
 If nothing comes of pressing a button, or Slack shows a warning beside it, check the first step. Your number or your own words still work.
 
+### More events from GitHub
+
+Routines can also start [when a workflow is finished, and for reviews and comments](routines.md#github) on GitHub. If you added a webhook on GitHub before, it doesn't send those yet. Open it in the repository's settings there, under Webhooks. Choose "Let me select individual events" and tick the ones you want: **Workflow runs**, **Pull request reviews**, **Pull request review comments** and **Issue comments**. Then tick the same in the routine, under GitHub. Until you do both, everything works as before.
+
 ## From 0.3.1 to 0.3.2
 
 Your nanos can now answer in [Telegram groups](telegram.md#in-a-group), [Slack channels](slack.md#in-a-channel), [Teams channels and group chats](teams.md#in-a-channel-or-group-chat) and [Lark groups](lark.md#in-a-group). Files they give you arrive in Telegram, Slack, WhatsApp and Lark too. Telegram and WhatsApp need nothing for that. If you set up one of the others before, do this once. Until then it works as before, in your own chat only and with links to files:

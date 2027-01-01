@@ -14,6 +14,8 @@ const before = {
     instruction: 'Read it.',
     when: [NEW_WHEN],
     only_when: [],
+    check: '',
+    wait_until: '',
     to_telegram: false,
 };
 const draft = { open: 7, before, form: { ...before, name: 'Morning news' } };
@@ -48,6 +50,11 @@ test('only what changed is saved', () => {
     expect(changes(before, { ...before, only_when: ['', ' '] })).toEqual({});
     expect(changes(before, { ...before, only_when: ['urgent', ''] })).toEqual({
         only_when: ['urgent'],
+    });
+    expect(changes(before, { ...before, check: '  ' })).toEqual({});
+    expect(changes(before, { ...before, check: 'ls' })).toEqual({ check: 'ls' });
+    expect(changes({ ...before, wait_until: '2030-01-31T09:00' }, before)).toEqual({
+        wait_until: '',
     });
     expect(changes(before, { ...before, to_telegram: true })).toEqual({ to_telegram: true });
     expect(changes(before, { ...before, when: [{ ...NEW_WHEN, time: '10:00' }] })).toEqual({

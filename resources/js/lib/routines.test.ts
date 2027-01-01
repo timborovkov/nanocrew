@@ -24,6 +24,8 @@ const run = (status: RoutineRun['status']): RoutineRun => ({
     expired: false,
     reached_limit: false,
     quiet: false,
+    skipped: false,
+    check_said: null,
     started_at: '2027-01-08T08:00:00Z',
     webhook: false,
     github_event: null,
@@ -39,6 +41,8 @@ const routine: Routine = {
     on_behalf: null,
     when: [],
     only_when: [],
+    check: null,
+    wait_until: null,
     active: true,
     to_telegram: false,
     next_run_at: null,
@@ -84,7 +88,18 @@ test('the summary says what starts it', () => {
             when: [switchTo('hourly', NEW_WHEN), switchTo('interval', NEW_WHEN)],
         }),
     ).toBe('Every hour; Every hour');
-    expect(summarise({ ...routine, gave_up: true })).toStartWith('Paused');
+    expect(summarise({ ...routine, gave_up: true, active: false })).toStartWith('Paused');
+});
+
+test('the summary of one that waits says until when', () => {
+    const waits = { ...routine, wait_until: '2030-01-31T09:00' };
+
+    expect(summarise({ ...waits, has_github: true })).toMatch(
+        /^Waits until .*2030.*\. Started by GitHub$/,
+    );
+    expect(summarise({ ...waits, over: true })).toBe('Only when you start it');
+    // Its time still comes, so it isn't paused.
+    expect(summarise({ ...waits, gave_up: true })).toStartWith('Stopped looking');
 });
 
 test('what comes next is the run it is on, before anything else', () => {
@@ -115,12 +130,15 @@ test('what happened on GitHub is said in words', () => {
     expect(onGithub('pull_request')).toBe('GitHub pull request');
     expect(onGithub('issues')).toBe('GitHub issue');
     expect(onGithub('push')).toBe('GitHub push');
+    expect(onGithub('workflow_run')).toBe('GitHub workflow run');
     expect(listEvents(['pull_request', 'push'])).toBe('pushes, pull requests');
+    expect(listEvents(['workflow_run', 'pull_request_review'])).toBe('reviews, finished workflows');
 });
 
 test('a webhook says when calls are refused', () => {
     expect(whyRefused(routine, false)).toBeUndefined();
     expect(whyRefused({ ...routine, active: false }, false)).toContain('paused');
+    expect(whyRefused({ ...routine, gave_up: true }, false)).toContain('failed');
     expect(whyRefused(routine, true)).toContain('archived');
 });
 
@@ -156,6 +174,9 @@ test('a routine says whose request it goes by', () => {
 test('a run says how it went', () => {
     expect(howItWent(run('completed'))).toBe('Done');
     expect(howItWent({ ...run('completed'), quiet: true })).toBe('Nothing to report');
+    expect(howItWent({ ...run('completed'), quiet: true, skipped: true })).toBe(
+        'Skipped, nothing new',
+    );
     expect(howItWent({ ...run('completed'), reached_limit: true })).toBe('Got stuck');
     expect(howItWent({ ...run('failed'), reached_limit: true })).toBe('Failed');
 });

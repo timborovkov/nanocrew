@@ -85,7 +85,7 @@ Your nanos can also [report what they worked on](work-history.md) to a history y
 
 ## Routines
 
-Give a nano work to do by itself, on up to five schedules each, or [when another app calls](routines.md). Set it up yourself, or ask in the chat.
+Give a nano work to do by itself, on up to five schedules each, or [when another app calls](routines.md). Set it up yourself, or ask in the chat. A command can [check first](routines.md#check-first) whether there's anything to do, so a routine that looks often costs nothing while nothing happens. You can also ask a nano to [tell you once something has happened](routines.md#wait-for-something-once), with a deadline.
 
 ## Meetings
 

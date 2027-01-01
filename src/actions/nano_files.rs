@@ -143,7 +143,7 @@ async fn offer(nano: &Nano, user: &User) -> laravel::Result<Result<Offer, &'stat
     left_out.add(unchecked, "skill", "skills", UNCHECKED);
 
     let zone = user.zone();
-    let (mut unchecked, mut others, mut over) = (0, 0, 0);
+    let (mut unchecked, mut others, mut over, mut waiting, mut checks) = (0, 0, 0, 0, 0);
 
     for routine in routines::of(nano.id).await? {
         if Person::from(&routine) != person {
@@ -152,7 +152,11 @@ async fn offer(nano: &Nano, user: &User) -> laravel::Result<Result<Offer, &'stat
             unchecked += 1;
         } else if routine.is_over(now) {
             over += 1;
+        } else if routine.wait_until.is_some() {
+            waiting += 1;
         } else {
+            // A command is about this computer, and someone else would run it unread...
+            checks += usize::from(routine.check_command.is_some());
             let has_clock = routine
                 .timers
                 .iter()
@@ -180,6 +184,18 @@ async fn offer(nano: &Nano, user: &User) -> laravel::Result<Result<Offer, &'stat
     left_out.add(unchecked, "routine", "routines", UNCHECKED);
     left_out.add(others, "routine", "routines", "someone else in the space set up");
     left_out.add(over, "reminder", "reminders", "had only one time, which has passed");
+    left_out.add(
+        waiting,
+        "routine",
+        "routines",
+        "had something to wait for until a deadline",
+    );
+    left_out.add(
+        checks,
+        "command",
+        "commands",
+        "checked first whether a routine had anything to do",
+    );
 
     let (mut unchecked, mut others) = (0, 0);
 
