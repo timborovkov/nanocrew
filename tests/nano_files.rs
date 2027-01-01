@@ -626,7 +626,7 @@ async fn a_changed_file_gets_nothing_more_than_any_other(app: Application) -> la
                 { "name": "Until", "instruction": "Go.", "schedules": [{ "kind": "daily", "time": "08:00", "until": "2031-05-06" }] },
                 { "name": "Odd", "instruction": "Go.", "schedules": [{ "kind": "daily", "time": "08:00", "weekday": 5 }] },
                 { "name": "Events", "instruction": "Go.", "github": ["push", "discussion"] },
-                { "name": "New events", "instruction": "Go.", "github": ["issue_comment", "discussion"] },
+                { "name": "New events", "instruction": "Go.", "github": ["release", "discussion"] },
             ],
             "skills": [
                 { "name": "drawing", "description": "Draw.", "steps": "Run it.", "files_left_out": ["draw.py"] },
@@ -645,7 +645,7 @@ async fn a_changed_file_gets_nothing_more_than_any_other(app: Application) -> la
         "until: 2031-05-06",
         "weekday: 5",
         "discussion",
-        "issue_comment",
+        "release",
     ]
     .iter()
     .enumerate()

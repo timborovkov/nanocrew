@@ -33,16 +33,13 @@ pub async fn create_routine(
     webhook: Option<bool>,
     /// What has to happen on GitHub to start it, if anything.
     github: Option<Vec<GithubEvent>>,
-    /// A command that runs on your computer before each run, to see whether there's anything to do. Use one
-    /// whenever a command can tell, because a run that finds nothing then costs nothing. Let it print what's new,
-    /// and print nothing and end with exit code 0 or 1 if there is nothing. Any other exit code counts as broken, and
-    /// so does taking longer than a minute. It has to remember by itself what it has seen, such as in a file. Try it
-    /// with run_command first.
+    /// A command on your computer that looks first, so a run with nothing to do costs nothing. Use one whenever it can
+    /// tell. It prints what's new, and remembers in a file what it has seen. If nothing is new, it prints nothing and
+    /// ends with 0 or 1. Anything else, or over a minute, counts as broken. Try it with run_command first.
     #[validate(max_length = 10_000)]
     check: Option<String>,
-    /// Only for something that happens once: the date and time in your owner's timezone, like 2030-01-31T09:00,
-    /// until when to wait for it. It needs a schedule or an event to look with. It ends by itself once it has
-    /// happened, and after this time you tell your owner that it hasn't.
+    /// Only to wait for something that happens once: until when, like 2030-01-31T09:00. It also needs `when` or
+    /// `github`. It ends once it has happened, or you say then that it hasn't.
     wait_until: Option<String>,
     /// The other nano that does it, if it isn't you. Only for nanos that manage others.
     for_nano: Option<Other>,
@@ -128,12 +125,10 @@ pub async fn change_routine(
     /// Everything on GitHub that starts it from now on. An empty list turns that off, and its address
     /// and secret stop working for good.
     github: Option<Vec<GithubEvent>>,
-    /// Another command that looks first whether there's anything to do, as in create_routine. An empty text takes
-    /// it away.
+    /// As in create_routine. An empty text takes it away.
     #[validate(max_length = 10_000)]
     check: Option<String>,
-    /// Another date and time until when to wait for something that happens once. An empty text makes it a routine
-    /// that goes on for good.
+    /// As in create_routine. With an empty text it goes on for good.
     wait_until: Option<String>,
     /// The other nano that has it, if it isn't yours.
     for_nano: Option<Other>,

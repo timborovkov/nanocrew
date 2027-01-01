@@ -439,7 +439,7 @@ pub async fn save(nano: &Nano, work: &Work<'_>, kept: &[uploads::Kept]) -> larav
 
 async fn queue(nano: &Nano, work: &Work<'_>, files: &[UploadedFile]) -> laravel::Result<Run> {
     let kept = uploads::keep(nano.id, files).await?;
-    let queued = db::transaction(async |_tx| save(nano, work, &kept).await).await;
+    let queued = db::transaction(async |_tx| on_heap(|| save(nano, work, &kept)).await).await;
 
     if queued.is_err() {
         uploads::discard(&kept).await;

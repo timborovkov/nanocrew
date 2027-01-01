@@ -579,14 +579,14 @@ async fn finished_workflows_reviews_and_comments_start_it(app: Application) -> l
     let comment = |action| happened(action, "comment", json!({ "body": "Does this work?" }));
 
     // One that only begins, and what someone changes later, aren't worth a line either...
-    for (event, body) in [
-        ("workflow_run", run("requested")),
-        ("workflow_run", run("in_progress")),
-        ("pull_request_review", review("dismissed")),
-        ("pull_request_review_comment", comment("edited")),
-        ("issue_comment", comment("deleted")),
+    for (id, event, body) in [
+        ("1", "workflow_run", run("requested")),
+        ("2", "workflow_run", run("in_progress")),
+        ("3", "pull_request_review", review("dismissed")),
+        ("4", "pull_request_review_comment", comment("edited")),
+        ("5", "issue_comment", comment("deleted")),
     ] {
-        github.send(&app, event, &body, &body).await.assert_ok();
+        github.send(&app, event, id, &body).await.assert_ok();
     }
     assert!(all_runs(&nano).await?.is_empty());
     assert_eq!(card(&nano).await?["skipped"], json!([]));
