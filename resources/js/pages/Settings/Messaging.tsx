@@ -8,7 +8,6 @@ import LinkChat from '@/components/messaging/LinkChat';
 import LinkedAccount from '@/components/messaging/LinkedAccount';
 import LinkedEmail from '@/components/messaging/LinkedEmail';
 import LinkEmail from '@/components/messaging/LinkEmail';
-import LinkTelegram from '@/components/messaging/LinkTelegram';
 import Setup from '@/components/messaging/Setup';
 import SlackSetup from '@/components/messaging/SlackSetup';
 import SmsSetup from '@/components/messaging/SmsSetup';
@@ -87,7 +86,14 @@ function Telegram({ telegramBot: bot, telegramAccount, managesBot, webhookPossib
                     account={telegramAccount}
                 />
             )}
-            {bot && !telegramAccount && <LinkTelegram bot={bot} />}
+            {bot && !telegramAccount && (
+                <LinkChat
+                    url="/settings/messaging/code"
+                    command="/start"
+                    label="Open Telegram"
+                    then={`and press Start. Or send this to @${bot.username}:`}
+                />
+            )}
             {managesBot && (
                 <Setup
                     title={bot ? 'Telegram bot' : 'Set up Telegram'}
@@ -129,7 +135,7 @@ function Slack({ slackApp: app, slackAccount, managesBot }: Props) {
                     url="/settings/messaging/apps/slack/code"
                     open={() => app.address}
                     label="Open the app in Slack"
-                    owner={app.workspace}
+                    then={`(${app.workspace}) and send it this message:`}
                 />
             )}
             {managesBot && (
@@ -169,7 +175,7 @@ function Whatsapp({ whatsappApp: app, whatsappAccount, managesBot }: Props) {
                     url="/settings/messaging/apps/whatsapp/code"
                     open={(message) => `${app.address}?text=${encodeURIComponent(message)}`}
                     label="Open the chat in WhatsApp"
-                    owner={app.number ?? app.workspace}
+                    then={`(${app.number ?? app.workspace}) and send it this message:`}
                 />
             )}
             {managesBot && (
@@ -209,7 +215,7 @@ function Teams({ teamsApp: app, teamsAccount, managesBot }: Props) {
                     url="/settings/messaging/apps/teams/code"
                     open={(message) => `${app.address}&message=${encodeURIComponent(message)}`}
                     label="Open the chat in Teams"
-                    owner="Nanocrew"
+                    then="(Nanocrew) and send it this message:"
                 />
             )}
             {managesBot && (
@@ -249,7 +255,7 @@ function Lark({ larkApp: app, larkAccount, managesBot }: Props) {
                     url="/settings/messaging/apps/lark/code"
                     open={() => app.address}
                     label="Open the chat in Lark"
-                    owner={app.workspace}
+                    then={`(${app.workspace}) and send it this message:`}
                 />
             )}
             {managesBot && (
@@ -289,7 +295,7 @@ function Sms({ smsApp: app, smsAccount, managesBot }: Props) {
                     url="/settings/messaging/apps/sms/code"
                     open={(message) => `${app.address}?&body=${encodeURIComponent(message)}`}
                     label="Write a text message"
-                    owner={app.number ?? app.workspace}
+                    then={`(${app.number ?? app.workspace}) and send it this message:`}
                 />
             )}
             {managesBot && (

@@ -16,6 +16,7 @@ interface Props {
 export default function AppButton({ app, connected, setUp, onPick }: Props) {
     return (
         <button
+            id={`app-${app.id}`}
             type="button"
             onClick={onPick}
             className="flex h-full min-h-22 w-full items-center gap-3 rounded-xl bg-card p-3 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50"

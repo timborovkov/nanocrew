@@ -11,6 +11,7 @@ import { isReturnAddress } from '@/lib/chatgpt';
 import { CHATGPT_USAGE } from '@/lib/providers';
 import type { Connection } from '@/lib/types';
 import { cn } from '@/lib/utils';
+import { takeFocus } from '@/lib/focus';
 
 interface Props {
     /** The one to sign in to again, or nothing to add one. */
@@ -31,8 +32,13 @@ export default function ChatGptSignIn({ connection, onClose }: Props) {
     const url = `/settings/chatgpt/sign-in?${query}`;
 
     return (
-        <div className="space-y-4 rounded-xl border p-4">
-            <h3 className="text-body font-medium">
+        <section
+            ref={takeFocus}
+            tabIndex={-1}
+            aria-labelledby="chatgpt"
+            className="space-y-4 rounded-xl border p-4 outline-none"
+        >
+            <h3 id="chatgpt" className="text-body font-medium">
                 {connection ? 'Sign in to ChatGPT again' : 'Use your ChatGPT plan'}
             </h3>
             <p className="text-body-sm text-muted-foreground">
@@ -63,7 +69,7 @@ export default function ChatGptSignIn({ connection, onClose }: Props) {
                     </Button>
                 </div>
             )}
-        </div>
+        </section>
     );
 }
 

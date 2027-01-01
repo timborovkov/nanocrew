@@ -71,7 +71,8 @@ function page() {
             draws.push(drew);
         },
         onAway: (isAway) => heard.push(isAway ? 'away' : 'back'),
-        onEnd: ({ code }, wasOpen) => heard.push(`end ${code} ${wasOpen}`),
+        onEnd: ({ code, reason }, wasOpen) =>
+            heard.push(`end ${code} ${wasOpen}${reason && ` ${reason}`}`),
         hints: (hinted) => {
             look = hinted;
 
@@ -183,6 +184,13 @@ test('what the server ends is over, and so is what never opened', () => {
     const { heard } = page();
     made[0]?.drops(1006);
     expect(heard).toEqual(['end 1006 false']);
+});
+
+test('why it ended is heard in full before the connection closes', () => {
+    const { heard } = page();
+    made[0]?.dispatchEvent(new MessageEvent('message', { data: 'To get it, run: docker' }));
+    made[0]?.drops(4000);
+    expect(heard).toEqual(['end 4000 false To get it, run: docker']);
 });
 
 test('closing it ends the terminal, and nothing connects again', () => {

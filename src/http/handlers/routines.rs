@@ -9,11 +9,15 @@ use crate::actions::routine_runs;
 use crate::actions::routines::{self, Author, Change, MAX_ROUTINES, Saved};
 use crate::models::{GithubEvent, Nano, NanoPolicy, Routine, RoutinePolicy, User, Whens};
 
+/// How many letters of an instruction name a routine, at most.
+const LONGEST_BEGINNING: usize = 50;
+
 #[laravel::input]
 #[validate(authorize(NanoPolicy::manage, route))]
 pub struct NewRoutine {
-    #[validate(required, max_length(80))]
-    pub name: String,
+    /// How its instruction begins, if they left it empty.
+    #[validate(max_length(80))]
+    pub name: Option<String>,
     #[validate(required, max_length(10000))]
     pub instruction: String,
     /// `Whens`, which a form's field can't be.
@@ -46,9 +50,11 @@ pub async fn store(
     Valid(input): Valid<NewRoutine>,
 ) -> laravel::Result<Redirect> {
     let when = schedules(&input.when)?;
+    let name = input.name.as_deref().map(str::trim).filter(|name| !name.is_empty());
+    let name = name.map_or_else(|| beginning(&input.instruction), str::to_owned);
     let saved = Login::of(&session)
         .transaction(async || {
-            let saved = routines::add(&nano, &user, &input.name, &input.instruction, when, Author::Owner).await?;
+            let saved = routines::add(&nano, &user, &name, &input.instruction, when, Author::Owner).await?;
 
             // A nano can't choose this, so it isn't part of adding one...
             if let (Saved::Done(routine), Some(true)) = (&saved, input.to_telegram) {
@@ -103,6 +109,21 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, routine: Routine)
     routines::remove(routine).await?;
 
     Ok(Redirect::back())
+}
+
+/// The first words of an instruction, as a name for it.
+fn beginning(instruction: &str) -> String {
+    let line = instruction.trim().lines().next().unwrap_or_default().trim();
+
+    if line.chars().count() <= LONGEST_BEGINNING {
+        return line.trim_end_matches('.').to_owned();
+    }
+
+    let start: String = line.chars().take(LONGEST_BEGINNING).collect();
+    // Only whole words, unless there's just one...
+    let words = start.rsplit_once(' ').map_or(start.as_str(), |(words, _)| words);
+
+    format!("{}\u{2026}", words.trim_end_matches([',', '.', ' ']))
 }
 
 fn schedules(when: &Value) -> laravel::Result<Whens> {

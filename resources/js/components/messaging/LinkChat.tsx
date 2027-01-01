@@ -3,25 +3,34 @@ import { useState } from 'react';
 
 import CodeToSend from '@/components/messaging/CodeToSend';
 import NanoSelect from '@/components/messaging/NanoSelect';
+import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import type { SharedProps } from '@/lib/types';
 
 interface Props {
     /** Where to get a code. */
     url: string;
-    /** Opens the chat to send it in, and what that's called. */
-    open: (message: string) => string;
+    /** What to send the code with. */
+    command?: string;
+    /** Opens the chat to send it in, unless the address comes with the code. */
+    open?: (message: string) => string;
+    /** What that's called. */
     label: string;
-    /** Whose chat it is. */
-    owner: string;
+    /** What to do there, until the message that follows. */
+    then: string;
 }
 
-/** Get a code that links an account in a chat app. As with Telegram's, it's never a prop. */
-export default function LinkChat({ url, open, label, owner }: Props) {
+/**
+ * Get a code that links an account in a chat app.
+ *
+ * It only ever comes back from the request that makes it. It's never a prop, because those stay in
+ * the browser's history.
+ */
+export default function LinkChat({ url, command = 'link', open, label, then }: Props) {
     const { crew } = usePage<SharedProps>().props;
     const { data, setData, post, processing, response } = useHttp<
         { nano_id: number | null },
-        { code: string }
+        { code: string; link?: string }
     >({ nano_id: crew[0]?.id ?? null });
     const [error, setError] = useState<string>();
 
@@ -34,7 +43,8 @@ export default function LinkChat({ url, open, label, owner }: Props) {
         post(url).catch(() => setError('That didn’t work. Check your connection and try again.'));
     }
 
-    const address = response ? open(`link ${response.code}`) : '';
+    const message = response ? `${command} ${response.code}` : '';
+    const address = response ? (response.link ?? open?.(message) ?? '') : '';
 
     return (
         <div className="space-y-4">
@@ -47,7 +57,7 @@ export default function LinkChat({ url, open, label, owner }: Props) {
                 {response ? 'Get a new code' : 'Get a code'}
             </Button>
             {response && (
-                <CodeToSend text={`link ${response.code}`}>
+                <CodeToSend text={message}>
                     <a
                         href={address}
                         target={address.startsWith('https:') ? '_blank' : undefined}
@@ -56,14 +66,10 @@ export default function LinkChat({ url, open, label, owner }: Props) {
                     >
                         {label}
                     </a>{' '}
-                    ({owner}) and send it this message:
+                    {then}
                 </CodeToSend>
             )}
-            {error && (
-                <p role="alert" className="text-body-sm text-destructive">
-                    {error}
-                </p>
-            )}
+            <Problem text={error} />
         </div>
     );
 }

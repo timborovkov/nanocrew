@@ -44,7 +44,7 @@ Changed:
 - **Nanos ask the nano that would know.** Before one says that it doesn't know something, it asks a nano that's more likely to, such as the one that looks after your analytics.
 - **The built-in search stops when nobody needs it.** After 15 minutes without a search, it gives back the 100 MB or so of memory it takes. The next search starts it again, which takes about a second. [How it works](https://github.com/timborovkov/nanocrew/blob/main/docs/web-search.md#the-built-in-search)
 - **Chats open and switch faster.** A page starts with far fewer files, long chats and groups load and update sooner, most of all with nanos that have done a lot, and going back to your list on a phone is smoother. Lists that link to other lists open faster too.
-- **Less to read before you start.** Making an account asks for your password once. Approval modes say in a line what they do, and the rest when you open it. A new group no longer needs a name, and error pages say what happened in plain words.
+- **Less to read before you start.** Making an account asks for your password once. Approval modes say in a line what they do, and the rest when you open it. A new group or routine no longer needs a name, and error pages say what happened in plain words.
 - **Long chats with OpenAI's newest models cost less.** From GPT-6.2 on, a nano's instructions were charged in full at each step. Now they're cached, also on a ChatGPT plan.
 - **Costs from OpenRouter and xAI are what they charged**, no longer an estimate.
 
@@ -69,6 +69,8 @@ Fixed:
 - On a ChatGPT plan, you see what the model says when it declines something.
 - DeepSeek's own API works with tools. Its models answer there without thinking first.
 - A chat no longer shows its beginning for a moment before it jumps to the end.
+- When a terminal or a screen can't open, you see the whole reason, such as the command to run.
+- With a keyboard, you can skip the sidebar, and forms in Settings keep your place.
 - Prices in Teams look like prices and not like a formula.
 - The text on a connecting terminal can be read in the light theme.
 

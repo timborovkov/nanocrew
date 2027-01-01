@@ -340,6 +340,9 @@ pub async fn show(
                 actions::spending::spent(&shown.user, Some(shown.nano.id)).await
             }),
             accountApprovalMode => approval_mode,
+            hasTelegram => lazy(shown, async move |shown| {
+                Ok(actions::telegram::accounts::of(shown.user.id).await?.is_some())
+            }),
             voices => lazy(shown, async move |shown| actions::voice::voices(&shown.user).await).optional(),
             modelGroups => lazy(shown, async move |shown| actions::models::groups(shown.user.id).await).optional(),
         },
