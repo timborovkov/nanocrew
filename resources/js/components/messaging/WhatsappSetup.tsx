@@ -55,7 +55,7 @@ export default function WhatsappSetup({ app }: { app: ChatApp | null }) {
                     onChange={(id) => setData('phone_id', id)}
                 />
                 <TextField
-                    label="WhatsApp Business Account ID"
+                    label="Messaging account ID"
                     inputMode="numeric"
                     value={data.account_id}
                     error={errors.account_id}
@@ -107,12 +107,12 @@ function Steps() {
                     <OutLink to="https://developers.facebook.com/apps/creation/">
                         Create an app at Meta
                     </OutLink>{' '}
-                    and add WhatsApp to it. It shows you both ids and gives you a number to try it
-                    with.
+                    with the use case “Connect with customers through WhatsApp”. Under API Setup, it
+                    shows you both IDs and gives you a number to try it with.
                 </li>
                 <li>
-                    In the business settings, add a system user who may use the app and the WhatsApp
-                    account. Generate a token with{' '}
+                    In the business settings, add a system user with full control of the app and the
+                    WhatsApp account. Generate a token that never expires, with{' '}
                     <code className="font-mono text-body-sm wrap-anywhere">
                         whatsapp_business_messaging
                     </code>{' '}
@@ -135,7 +135,7 @@ function CallHere({ callback, heard }: { callback: Callback; heard: boolean }) {
             <p role="status" className="text-body">
                 {heard
                     ? 'Messages arrive. These are the values Meta has:'
-                    : 'Nothing has come from Meta yet. In the app there, under WhatsApp, Configuration, paste these two and subscribe to “messages”. Then publish the app, and send the number a message.'}
+                    : 'Nothing has come from Meta yet. In the app there, customize the use case, and under Configuration, paste these two and subscribe to “messages”. Then publish the app, and send the number a message.'}
             </p>
             <CopyLine label="Callback URL" text={callback.address} />
             {callback.token && <CopyLine label="Verify token" text={callback.token} />}

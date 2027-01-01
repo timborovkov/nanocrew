@@ -63,8 +63,18 @@ fn message(message: &Value, people: &[Value]) -> Option<Incoming> {
     let text = |value: &Value| value.as_str().filter(|text| !text.is_empty()).map(ToOwned::to_owned);
     let kind = message["type"].as_str()?;
 
-    // Nothing anyone wrote, or nothing for us alone...
-    if matches!(kind, "reaction" | "system") || message["group_id"].is_string() {
+    // Nothing anyone wrote, or nothing for us alone. What Meta has no words for, it only names...
+    let is_silent = |kind| {
+        matches!(
+            kind,
+            "reaction" | "system" | "revoke" | "pin" | "keep_in_chat" | "poll_update"
+        )
+    };
+
+    if is_silent(kind)
+        || message["unsupported"]["type"].as_str().is_some_and(is_silent)
+        || message["group_id"].is_string()
+    {
         return None;
     }
 
@@ -197,6 +207,10 @@ mod tests {
     fn a_reaction_is_no_message() {
         assert!(
             one(&json!({ "from": "1", "id": "wamid.1", "type": "reaction", "reaction": { "emoji": "👍" } })).is_none()
+        );
+        assert!(
+            one(&json!({ "from": "1", "id": "wamid.1", "type": "unsupported", "unsupported": { "type": "pin" } }))
+                .is_none()
         );
         // This one gets an answer that it can't be read...
         assert_eq!(
