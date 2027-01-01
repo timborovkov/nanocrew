@@ -828,6 +828,9 @@ async fn providers_that_would_keep_an_answer_are_told_not_to(app: Application) -
 async fn thinking_a_provider_kept_for_a_while_is_left_out(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano(&app, Provider::OpenAi, "gpt-a").await?;
     let (_provider, requests, _) = like_openai();
+    runs::enqueue(&nano, &user, Trigger::Message, "Hello").await?;
+    settle(&nano).await?;
+
     let mut answer = laravel::ai::Message::assistant("Noted.");
     answer.replay_blocks = [
         json!({ "type": "reasoning", "id": "rs_kept", "summary": [] }),
@@ -835,27 +838,15 @@ async fn thinking_a_provider_kept_for_a_while_is_left_out(app: Application) -> l
     ]
     .map(laravel::ai::ReplayBlock::new)
     .into();
-
-    for (role, message) in [
-        ("user", laravel::ai::Message::user("Remember this")),
-        ("assistant", answer),
-    ] {
-        db::table("agent_conversation_messages")
-            .insert(db::values! {
-                conversation_id: nano.conversation_id.as_str(),
-                agent: "NanoAgent",
-                role: role,
-                status: "completed",
-                content: "Hi",
-                payload: serde_json::to_string(&message)?,
-                created_at: laravel::now(),
-            })
-            .await?;
-    }
+    let changed = db::table("agent_conversation_messages")
+        .filter(db::col("role").eq("assistant"))
+        .update(db::values! { payload: serde_json::to_string(&answer)? })
+        .await?;
+    assert_eq!(changed, 1);
     runs::enqueue(&nano, &user, Trigger::Message, "Go on").await?;
     settle(&nano).await?;
 
-    let sent = requests.lock().expect("lock")[0]["input"].to_string();
+    let sent = requests.lock().expect("lock")[1]["input"].to_string();
     assert!(sent.contains("rs_whole") && sent.contains("Noted."), "{sent}");
     assert!(!sent.contains("rs_kept"), "{sent}");
 
