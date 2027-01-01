@@ -48,6 +48,8 @@ struct Line {
     author: Option<String>,
     /// Who a person's message went to, or who a nano gave a turn by naming it.
     recipients: Vec<u64>,
+    /// Whether a person's message was only for the other people.
+    for_people: bool,
     #[serde(flatten)]
     entry: Entry,
 }
@@ -146,6 +148,7 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
                         nano_id: Some(nano.id),
                         author: Some(nano.name.clone()),
                         recipients: Vec::new(),
+                        for_people: false,
                         entry,
                     };
 
@@ -223,6 +226,7 @@ fn said(
         nano_id: message.nano_id,
         author: message.author,
         recipients: message.recipients.0,
+        for_people: message.for_people,
         entry: Entry::Said {
             key: replies::key_of_group_message(message.id),
             by: if by_nano { Role::Assistant } else { Role::User },

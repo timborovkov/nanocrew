@@ -15,6 +15,7 @@ import type { Actions } from '@/components/chat/Bubble';
 import Timeline from '@/components/chat/Timeline';
 import SubagentLine from '@/components/chat/SubagentLine';
 import WaitingNote from '@/components/chat/WaitingNote';
+import { ForPeopleNote } from '@/components/groups/ForPeople';
 import GroupFace from '@/components/groups/GroupFace';
 import SentTo from '@/components/groups/SentTo';
 import { passedCard } from '@/lib/activity';
@@ -125,6 +126,7 @@ export default function GroupConversation(props: Props) {
                     onOpen={keep}
                     onToggle={toggle}
                 />
+                {entry?.for_people && <ForPeopleNote />}
                 {!name && entry && (
                     <SentTo faces={sentTo(entry, members)} className="max-w-full self-end" />
                 )}
@@ -145,6 +147,7 @@ export default function GroupConversation(props: Props) {
                     <Fragment key={line.key}>{show(line, shown[index - 1])}</Fragment>
                 ))}
                 {outgoing && <JustSent outgoing={outgoing} day={headings.get(outgoing.key)} />}
+                {outgoing?.forPeople && <ForPeopleNote />}
                 {thinking(members, entries).map((member) => (
                     <p key={member.id} data-from="speaker" data-enter className={SPEAKER}>
                         <Speaker beside face={member} name={`${member.name} is working`} busy />

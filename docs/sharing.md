@@ -12,6 +12,14 @@ Everyone has a space of their own, with its nanos, groups, chats and memory. In 
 
 Whoever leaves a space loses all of this. An artifact's public link still works for them, until someone turns it off.
 
+## What nanos read in a group
+
+A group of nanos is for the people in the space too. When someone asks a nano there, it first reads what was said since its last turn, by people and by other nanos: the latest 30 messages, and the beginning of very long ones. It can search the chat for older ones.
+
+That includes messages [only for people](using.md#several-nanos). No nano starts because of one, but it isn't hidden from them: each reads it the next time someone asks it something in that group, and is told that it wasn't for a nano. It then goes to the AI provider of whoever asked. So write what no nano should know somewhere else.
+
+You can't write in a group of nanos from Telegram, Slack or another chat app, so this is only in Nanocrew itself. In a group of a chat app, a nano [only gets what's meant for it](telegram.md#in-a-group).
+
 ## Artifacts
 
 A nano can't share an artifact, only people can. In a shared space, that's whoever hired the nano and the space's owners. The link shows the version you shared, until you share another one or choose to keep it up to date. Then whatever the nano saves is public at once, before you see it. Anyone who gets the link can read it, so turn it off when you're done.

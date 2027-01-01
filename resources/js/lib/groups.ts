@@ -125,6 +125,19 @@ export function goesTo(
     );
 }
 
+/** Who a message names that can't be only for people, in words. */
+export function namedIn(text: string, picked: number[], members: Seated[]): string | undefined {
+    const named = new Set(addressed(text, picked, members));
+
+    if (named.size === 0) {
+        return undefined;
+    }
+
+    return members.every(({ id }) => named.has(id))
+        ? 'every nano'
+        : listNames(members.filter(({ id }) => named.has(id)).map(({ name }) => name));
+}
+
 /** Who a message went to, unless that was everyone. */
 export function sentTo(line: Line, members: Seated[]): Seated[] {
     return some(line.recipients, members);

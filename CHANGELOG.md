@@ -27,6 +27,7 @@ New:
 - **Nanos read compressed data from the web.** When a site offers its data as a file such as `results.csv.gz` or `data.json.gz`, a nano can read it and look for words in it, also when its computer has no internet access. That works up to 5 MB unpacked, and for the first 400,000 characters. When a file or a page goes on after that, the nano now knows.
 - **Nanos can pick a model for the nanos they make.** Ask for one with a cheaper or stronger model, or that thinks more or less, and your nano looks up what your providers have. On Ask and Auto you say yes first, on a card with the model and its provider. [Leading a team](https://github.com/timborovkov/nanocrew/blob/main/docs/using.md#several-nanos)
 - **Nanos look at pictures on their computer.** A nano can check how a chart it drew turned out, and see pictures it downloaded or made. That needs a model that can look at pictures. [How it works](https://github.com/timborovkov/nanocrew/blob/main/docs/computers.md#pictures-among-its-files)
+- **Write in a group without waking the nanos.** In a shared space, press the button with two people in the message box, and your messages are only for the other people: no nano answers, so they cost nothing by themselves. It stays on until you press it again. Nanos still read those messages the next time someone asks them something there. [What nanos read in a group](https://github.com/timborovkov/nanocrew/blob/main/docs/sharing.md#what-nanos-read-in-a-group)
 
 Changed:
 

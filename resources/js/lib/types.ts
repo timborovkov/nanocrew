@@ -1016,6 +1016,8 @@ export type Line = Entry & {
     author: string | null;
     /** Who a person's message went to, or who a nano gave a turn by naming it. */
     recipients: number[];
+    /** Whether a person's message was only for the other people. */
+    for_people?: boolean;
 };
 
 /** One nano in a group, and what it's doing there. */

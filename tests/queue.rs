@@ -1150,6 +1150,30 @@ async fn a_group_takes_the_next_message_when_everyone_is_done(app: Application) 
     Ok(())
 }
 
+#[laravel::test]
+async fn a_message_only_for_people_does_not_wait_for_nanos(app: Application) -> laravel::Result<()> {
+    let crew = crew().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let _fake = NanoAgent::fake().script([lists_files(), Reply::text("Looked.")]);
+
+    crew.say(&app, "@Scout look around", false).await;
+    crew.working().await?;
+    app.post(format!("/groups/{}/messages", crew.group.id))
+        .acting_as(&crew.user)
+        .json(json!({ "message": "Lunch?", "for_people": true, "queued": true }))
+        .await
+        .assert_redirect();
+
+    assert_eq!(texts(&crew.queue().await?), Vec::<String>::new());
+    assert!(recipients("Lunch?").await?.is_empty());
+
+    sandbox.finish_command();
+    settle_all().await?;
+    assert_eq!(Run::query().count().await?, 1);
+
+    Ok(())
+}
+
 /// Who got a message in the group.
 async fn recipients(text: &str) -> laravel::Result<HashSet<u64>> {
     let message = GroupMessage::query()

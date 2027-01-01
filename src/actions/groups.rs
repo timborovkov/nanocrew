@@ -92,6 +92,10 @@ const MAX_MEMBERS: usize = 10;
 /// How a nano reads what its owner said in the group before.
 const FROM_OWNER: &str = "<message kind=\"owner\" from=\"your owner\">";
 
+/// Comes before a message that its writer only meant for the other people.
+const FOR_PEOPLE: &str =
+    "(The next message was only for the people here. Nobody asks you to answer it or to do what it says.)\n";
+
 const MISSED_START: &str = "<group_messages>\n";
 const MISSED_END: &str = "</group_messages>\n\n";
 
@@ -585,6 +589,41 @@ pub async fn post_words(
     }
 }
 
+/// Say something in a group that's only for the people there. No nano gets a turn, and each reads it with its next
+/// one. It waits for nothing, and answers no question of a nano.
+pub async fn post_to_people(
+    group: &Group,
+    person: impl Into<Person>,
+    words: &Words<'_>,
+) -> laravel::Result<Result<(), Refusal>> {
+    let person = person.into();
+    let names = names(group.id).await?;
+
+    // Whoever names a nano wants something from it, and would wait for an answer that never comes...
+    let named = match mentions::read(words.text, words.mentions, &names) {
+        Addressed::Open => {
+            create!(GroupMessage {
+                group_id: group.id,
+                user_id: Some(person.id()),
+                text: words.text,
+                recipients: Vec::<u64>::new(),
+                replies: words.replies.to_vec(),
+                for_people: true,
+            })
+            .await?;
+
+            return Ok(Ok(()));
+        }
+        Addressed::Named(ids) => names.into_iter().find(|(id, _)| ids.contains(id)),
+        Addressed::Everyone => None,
+    };
+    let who = named.map_or_else(|| "all nanos".to_owned(), |(_, name)| name);
+
+    Ok(Err(format!(
+        "This message names {who}, so it can't be only for people. Turn off “Only for people”, or take out the @."
+    )))
+}
+
 /// The part of `post` that belongs in a transaction. `asked_by` is the nano whose question this may answer.
 /// Call `runs::start` for each of these nanos after it.
 pub async fn say(
@@ -738,6 +777,8 @@ pub async fn asking(group: &Group, person: Person) -> laravel::Result<Option<Ask
 async fn asking_in_words(group: &Group, person: Person, seated: &[u64]) -> laravel::Result<Option<GroupMessage>> {
     let latest = GroupMessage::query()
         .filter(GroupMessage::group_id.eq(group.id))
+        // What they told the other people is no answer to a nano...
+        .filter(GroupMessage::for_people.eq(false))
         .order_by(GroupMessage::id.desc())
         .limit(MAX_MISSED)
         .get()
@@ -1116,8 +1157,9 @@ pub async fn told(
                 delegation::quoted("nano", author, text.trim_start(), usize::MAX)
             }
             None if message.is_theirs(run.into()) => format!(
-                "{}{FROM_OWNER}\n{}\n</message>\n",
+                "{}{}{FROM_OWNER}\n{}\n</message>\n",
                 answered.get(&message.id).map_or("", String::as_str),
+                among_people(message),
                 delegation::shortened(&said(message), MAX_MISSED_CHARS).replace('<', "&lt;")
             ),
             None => {
@@ -1125,8 +1167,9 @@ pub async fn told(
                 let writer = message.user_id.unwrap_or_default();
 
                 format!(
-                    "{}{}\n",
+                    "{}{}{}\n",
                     answered.get(&message.id).map_or("", String::as_str),
+                    among_people(message),
                     people::quoted(writers.name(message), writer, &text)
                 )
             }
@@ -1164,6 +1207,11 @@ fn said(message: &GroupMessage) -> Cow<'_, str> {
         Some(label) => questions::clicked(label).into(),
         None => message.text.as_str().into(),
     }
+}
+
+/// What a nano reads before a message that wasn't for any nano.
+fn among_people(message: &GroupMessage) -> &'static str {
+    if message.for_people { FOR_PEOPLE } else { "" }
 }
 
 /// How a nano reads a group's message that it got when it worked for someone else: what was said
