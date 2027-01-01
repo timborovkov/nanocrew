@@ -616,6 +616,16 @@ async fn the_plans_own_errors_say_what_to_do(app: Application) -> laravel::Resul
         assert!(!error.contains("leaky"), "{error}");
     }
 
+    let declined = [
+        json!({ "type": "response.refusal.delta", "item_id": "m", "delta": "I can't help with that." }),
+        json!({ "type": "response.completed", "response": { "id": "r", "status": "completed" } }),
+    ];
+    let declined: String = declined.iter().map(|event| format!("data: {event}\n\n")).collect();
+    let _http = client::fake().with("api.openai.com/v1/responses", declined);
+    assert_eq!(send(&app, &user, &nano).await?, None);
+    let chat = chats::load(&nano, app::testing::owner(&nano).await?).await?;
+    assert!(serde_json::to_string(&chat)?.contains("I can't help with that."));
+
     let cut_off = format!(
         "data: {}\n\n",
         json!({ "type": "response.output_text.delta", "item_id": "m", "delta": "Hello" })
