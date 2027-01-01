@@ -551,20 +551,9 @@ pub async fn record_answer(
     record_filled(nano, person, message_id, calls, answer, &[], None).await
 }
 
-/// The same, for a yes to what the owner made of the calls on the card. It counts for exactly these texts.
-pub async fn record_edited(
-    nano: &Nano,
-    person: Person,
-    message_id: u64,
-    calls: &[String],
-    answer: Answer,
-    edits: &[Edit],
-) -> laravel::Result<bool> {
-    record_filled(nano, person, message_id, calls, answer, edits, None).await
-}
-
-/// The same, with what they filled in where a server wants to know something first, by the call. None if they
-/// didn't see that, which isn't the same as leaving it all empty.
+/// The same, with what the owner made of the calls on the card, and a yes counts for exactly these texts. Also with
+/// what they filled in where a server wants to know something first, by the call. None if they didn't see that, which
+/// isn't the same as leaving it all empty.
 pub async fn record_filled(
     nano: &Nano,
     person: Person,
@@ -1165,6 +1154,7 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
 
             // Stopped a moment ago, so there's nothing left to ask...
             if waiting == 0 {
+                progress.end_commands().await;
                 on_heap(|| finish(&run, &nano, RunStatus::Stopped, Ending::default())).await?;
             }
         }

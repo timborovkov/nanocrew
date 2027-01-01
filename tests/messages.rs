@@ -246,6 +246,54 @@ async fn stop_ends_the_wait_for_a_command(app: Application) -> laravel::Result<(
 }
 
 #[laravel::test]
+async fn a_stopped_run_waits_for_no_command(_app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    let _fake = NanoAgent::fake().reply("Hi.");
+    let mut run = runs::enqueue(&nano, &user, Trigger::Message, "Build it").await?;
+    settle(&nano).await?;
+    update!(run {
+        status: RunStatus::Running,
+        stopping: true,
+    })
+    .await?;
+
+    let refused = awaited_commands::wait(&nano, Some(run.id), "abcdefgh1234", "the build").await;
+
+    assert_eq!(refused.expect_err("it waits").status(), 409);
+    assert_eq!(AwaitedCommand::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_that_cannot_be_recovered_holds_up_no_other(app: Application) -> laravel::Result<()> {
+    let _fake = NanoAgent::fake().script([Reply::text("One."), Reply::text("Two."), Reply::text("Again.")]);
+    let (_, broken) = nano().await?;
+    let (_, fine) = nano().await?;
+
+    for nano in [&broken, &fine] {
+        runs::enqueue(nano, owner(nano).await?, Trigger::Message, "Hi").await?;
+        crash(nano, 0).await?;
+    }
+
+    // The first one is the broken one...
+    db::query!(
+        "CREATE TRIGGER refuses BEFORE UPDATE ON runs WHEN OLD.nano_id = (SELECT MIN(id) FROM nanos) \
+         BEGIN SELECT RAISE(ABORT, 'no'); END"
+    )
+    .statement()
+    .await?;
+
+    app.tick("recover-runs").await?;
+    settle(&fine).await?;
+
+    assert_eq!(statuses(&broken).await?, [RunStatus::Running]);
+    assert_eq!(statuses(&fine).await?, [RunStatus::Completed]);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_nano_hears_that_its_computer_was_turned_off(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano().await?;
     let sandbox = app.swap(Sandbox::fake());
@@ -1153,6 +1201,8 @@ async fn a_stopped_run_does_not_ask_for_approval(app: Application) -> laravel::R
     assert_eq!(chat(&nano).await?["cards"], json!([]));
     assert!(Transcript::load(&nano).await?.pending_approvals().is_empty());
     assert!(sandbox.commands().is_empty());
+    // What it left going in the background has to end too...
+    assert!(sandbox.was_interrupted());
 
     Ok(())
 }
