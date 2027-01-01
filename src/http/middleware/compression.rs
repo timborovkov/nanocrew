@@ -1,7 +1,13 @@
-use laravel::http::header::CONTENT_TYPE;
+use std::convert::Infallible;
+use std::future::ready;
+
+use axum::body::Body;
+use laravel::http::header::{ACCEPT_ENCODING, CONTENT_TYPE};
+use laravel::http::{Next, Request, Response, middleware};
+use tower::{Layer, ServiceExt, service_fn};
 use tower_http::CompressionLevel;
 use tower_http::compression::CompressionLayer;
-use tower_http::compression::predicate::{And, Predicate, SizeAbove};
+use tower_http::compression::predicate::{Predicate, SizeAbove};
 
 /// Anything smaller fits in a packet or two either way.
 const MIN_BYTES: u64 = 1024;
@@ -36,8 +42,29 @@ impl Predicate for IsText {
 }
 
 /// Compress pages and their files for browsers that take it, because no proxy in front has to.
-pub fn text_compression() -> CompressionLayer<And<SizeAbove, IsText>> {
-    CompressionLayer::new()
+///
+/// That's done once the page is there. As a layer round the page, it would keep the state of Brotli on the stack
+/// for all that makes the page, which has only 2 MB.
+#[middleware]
+pub async fn compress_text(request: Request, next: Next) -> Response {
+    let mut asked = axum::http::Request::new(());
+
+    for accepted in request.headers().get_all(ACCEPT_ENCODING) {
+        asked.headers_mut().append(ACCEPT_ENCODING, accepted.clone());
+    }
+
+    let response = next.run(request).await;
+
+    Box::pin(compress(asked, response)).await
+}
+
+async fn compress(asked: axum::http::Request<()>, response: Response) -> Response {
+    let mut made = Some(response.into_http());
+    let page = service_fn(move |_| ready(Ok::<_, Infallible>(made.take().unwrap_or_default())));
+    let layer = CompressionLayer::new()
         .quality(LEVEL)
-        .compress_when(SizeAbove::new(MIN_BYTES).and(IsText))
+        .compress_when(SizeAbove::new(MIN_BYTES).and(IsText));
+    let Ok(response) = layer.layer(page).oneshot(asked).await;
+
+    Response::from_http(response.map(Body::new))
 }

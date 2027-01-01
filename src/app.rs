@@ -1,7 +1,6 @@
 use laravel::config::Section;
 use laravel::cookie::EncryptCookies;
 use laravel::foundation::ApplicationBuilder;
-use laravel::http::layer;
 use laravel::http::middleware::TrimStrings;
 use laravel::prelude::*;
 use laravel::validation::InvalidInput;
@@ -19,8 +18,8 @@ use crate::actions::{
 };
 use crate::config::services::{Proxies, RailwayConfig, Sentry, TrustedProxies};
 use crate::http::middleware::{
-    HandleInertiaRequests, encrypt_history, guard_shared_pages, keep_built_files, keep_new_cookies, know_device,
-    limit_permissions, refuse_nanos_browser, text_compression,
+    HandleInertiaRequests, compress_text, encrypt_history, guard_shared_pages, keep_built_files, keep_new_cookies,
+    know_device, limit_permissions, refuse_nanos_browser,
 };
 use crate::models::User;
 use crate::routes;
@@ -306,7 +305,7 @@ pub fn configure() -> ApplicationBuilder {
             }
 
             middleware.replace(EncryptCookies::except([devices::COOKIE]));
-            middleware.append(layer(text_compression()));
+            middleware.append(compress_text);
             middleware.append(keep_built_files);
             middleware.web(|web| {
                 web.prepend(keep_new_cookies);
