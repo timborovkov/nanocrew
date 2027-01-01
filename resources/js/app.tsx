@@ -10,6 +10,7 @@ import { guardGoingBack } from '@/lib/goingBack';
 import { watchPointing } from '@/lib/focus-ring';
 import { watchInstall } from '@/lib/install';
 import { watchConnection } from '@/lib/online';
+import { isForGuests, isForOutsiders } from '@/lib/outsiders';
 import { readRefusals } from '@/lib/refusals';
 import { keepSameProps } from '@/lib/same';
 import { resumeSharing } from '@/lib/share';
@@ -19,18 +20,25 @@ import { watchLeaving } from '@/lib/unsaved';
 import { watchVersion } from '@/lib/updates';
 import { guardTyping } from '@/lib/use-stay';
 import { visitOptions } from '@/lib/visiting';
-import { isForMembers, startWorker } from '@/lib/worker';
+import { startWorker } from '@/lib/worker';
 
 readRefusals();
 watchPointing();
 watchTyping();
 
-if (isForMembers(window.location.pathname)) {
+const { pathname } = window.location;
+
+// What only follows a link never changes...
+if (!isForOutsiders(pathname) || isForGuests(pathname)) {
     watchWork();
+    watchVersion();
+}
+
+// Whoever has no account isn't offered the app, and gets no worker...
+if (!isForOutsiders(pathname)) {
     watchConnection();
     startWorker();
     watchInstall();
-    watchVersion();
 }
 
 if (guardGoingBack()) {
@@ -45,7 +53,7 @@ if (guardGoingBack()) {
         progress: { color: 'var(--foreground)' },
         defaults: { visitOptions },
         layout: (name) => {
-            const alone = ['Error', 'Invite', 'Pages/Shared'];
+            const alone = ['Error', 'Invite', 'Pages/Shared', 'Guests/Join', 'Guests/Show'];
 
             if (alone.includes(name) || name.startsWith('Auth/')) {
                 return undefined;

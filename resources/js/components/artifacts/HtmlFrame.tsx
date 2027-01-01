@@ -5,7 +5,7 @@ import OfferBar from '@/components/artifacts/OfferBar';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
-import { createSaves } from '@/lib/artifact-data';
+import { createSaves, putAsGuest } from '@/lib/artifact-data';
 import type { Memory } from '@/lib/artifact-data';
 import { sendOffer } from '@/lib/artifact-messages';
 import type { Offer } from '@/lib/artifact-messages';
@@ -55,7 +55,9 @@ function Running({ id, source, title, memory }: Props) {
     const [offer, setOffer] = useState<Offer & { nanoName: string; count: number }>();
     const isAsking = useRef(false);
     const offers = useRef(0);
-    const { page = 0, revision = 0, data, canSave = false, writesTo } = memory ?? {};
+    const { page = 0, revision = 0, data, canSave = false, writesTo, me } = memory ?? {};
+    const { name, role } = me ?? {};
+    const isGuest = role !== undefined && role !== 'member';
     // An older version may ask for what its nano has long changed...
     const canSend = canSave && writesTo !== undefined;
 
@@ -74,11 +76,12 @@ function Running({ id, source, title, memory }: Props) {
             page,
             (answer) => saves.current === started && inside.postMessage(answer, '*'),
             setProblem,
+            isGuest ? { send: putAsGuest } : {},
         );
         saves.current = started;
         found.current = createFound();
         // Its origin is nobody's, so there's none to name...
-        inside.postMessage({ source, data, canSave, canSend }, '*');
+        inside.postMessage({ source, data, canSave, canSend, me }, '*');
     });
 
     useLayoutEffect(() => whileRunning(id), [id]);
@@ -142,16 +145,17 @@ function Running({ id, source, title, memory }: Props) {
         if (isWaiting.current) {
             start();
         } else {
-            frame.current?.contentWindow?.postMessage({ data, canSave, canSend }, '*');
+            const now = { data, canSave, canSend, me: name && role && { name, role } };
+            frame.current?.contentWindow?.postMessage(now, '*');
         }
-    }, [data, canSave, canSend]);
+    }, [data, canSave, canSend, name, role]);
 
     useEffect(() => () => saves.current?.leave(), []);
 
-    // Only of the newest version, which is the one its nano can fix. Someone with only a link has none, so nothing
-    // is ever reported for them. One that was brought back goes on running, so what went wrong before counts too...
+    // Only of the newest version, which is the one its nano can fix. Nothing is ever
+    // reported for someone from outside. One that was brought back goes on running, so what went wrong before counts too...
     useEffect(() => {
-        if (!canSave) {
+        if (!canSave || isGuest) {
             return undefined;
         }
 
@@ -163,7 +167,7 @@ function Running({ id, source, title, memory }: Props) {
             reports.current = null;
             started.leave();
         };
-    }, [page, revision, canSave]);
+    }, [page, revision, canSave, isGuest]);
 
     /** The artifact hears only whether it went. */
     function settle({ id }: Offer, outcome: 'sent' | 'dismissed') {

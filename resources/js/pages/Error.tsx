@@ -2,11 +2,14 @@ import { Head, Link, usePage } from '@inertiajs/react';
 
 import { Mark } from '@/components/Logo';
 import { buttonVariants } from '@/components/ui/button-variants';
+import { isForGuests, isForOutsiders } from '@/lib/outsiders';
 
 export default function ErrorPage({ error }: { error: { status: number; message: string } }) {
+    const { url } = usePage();
+
     // Someone with a link to a page has no crew to go back to...
-    if (usePage().url.startsWith('/p/')) {
-        return <SharedPageError status={error.status} />;
+    if (isForOutsiders(url)) {
+        return <SharedPageError status={error.status} isGuest={isForGuests(url)} />;
     }
 
     return (
@@ -22,8 +25,11 @@ export default function ErrorPage({ error }: { error: { status: number; message:
     );
 }
 
-function SharedPageError({ status }: { status: number }) {
-    const [title, advice] = whatHappened(status);
+function SharedPageError({ status, isGuest }: { status: number; isGuest: boolean }) {
+    const [title, advice] =
+        isGuest && status === 404
+            ? ['You can’t open this', 'Ask whoever shared it with you for a new link.']
+            : whatHappened(status);
 
     return (
         <main className="flex min-h-dvh flex-col items-center justify-center gap-2 px-6 text-center">

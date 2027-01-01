@@ -21,7 +21,7 @@ import { suggest } from '@/lib/message';
 import { RECORD_PROPS } from '@/lib/records';
 import type { ListView } from '@/lib/records';
 import { reveal } from '@/lib/reveal';
-import type { Nano } from '@/lib/types';
+import type { Nano, SharedProps } from '@/lib/types';
 
 const OPENED = ['artifact'];
 const NO_LISTS: number[] = [];
@@ -46,7 +46,8 @@ export default function ArtifactPanel(props: Props) {
     const { page, shown } = artifact;
     const [asCode, setAsCode] = useState(false);
     const [error, setError] = useState<string>();
-    const chosen = new URLSearchParams(usePage().url.split('?')[1]).get('revision');
+    const { url, props: around } = usePage<SharedProps>();
+    const chosen = new URLSearchParams(url.split('?')[1]).get('revision');
     const address = (revision?: number) => besideChat(nano.id, page.id, revision);
 
     const data = useArtifactData(page, artifactData);
@@ -126,6 +127,7 @@ export default function ArtifactPanel(props: Props) {
                             revision: shown.number,
                             data,
                             canSave: shown.number === page.revision,
+                            me: { name: around.userName ?? '', role: 'member' },
                             writesTo: nano.archived_at ? undefined : nano.name,
                         }}
                     />

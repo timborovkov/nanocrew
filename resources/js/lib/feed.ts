@@ -48,6 +48,8 @@ interface Watch {
     tasks?: number;
     /** The artifact whose saved data they are. */
     remembered?: number;
+    /** The artifact whose guests they say. */
+    shared?: number;
 }
 
 const watches = new Set<Watch>();
@@ -91,6 +93,14 @@ function openFeed(): () => void {
         if (event.type === 'artifact_data_changed') {
             [...watches]
                 .filter(({ remembered }) => remembered === event.page_id)
+                .forEach(({ props }) => live.request(props));
+
+            return;
+        }
+
+        if (event.type === 'guests_changed') {
+            [...watches]
+                .filter(({ shared }) => shared === event.page_id)
                 .forEach(({ props }) => live.request(props));
 
             return;
@@ -291,6 +301,19 @@ export function useTaskProps(props: readonly string[], space: number): void {
     }, [props, space]);
 }
 
+/** Load an artifact again once its guests are others, or may do something else. */
+export function useGuestProps(page: number): void {
+    useEffect(() => {
+        // No lists, or it would also load again for each of those...
+        const watch = { props: GUEST_PROPS, lists: [], shared: page };
+        watches.add(watch);
+
+        return () => {
+            watches.delete(watch);
+        };
+    }, [page]);
+}
+
 /**
  * What an artifact remembers, loaded again once any of it changes. An answer about the one that was open before
  * it may still come, or one from when none was open, and then this asks for its own.
@@ -354,6 +377,9 @@ export function useLiveProp(prop: string, query: Record<string, string>): void {
 function notify(): void {
     listeners.forEach((listener) => listener());
 }
+
+/** An artifact that's open, on its own or beside the chat. */
+const GUEST_PROPS = ['page', 'artifact'];
 
 const BESIDE_CHAT = ['artifact', 'views', 'openedFile', ...DATA_PROPS];
 

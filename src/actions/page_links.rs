@@ -86,18 +86,7 @@ pub async fn open(key: &str) -> laravel::Result<Shared> {
     let number = page.shared_revision.unwrap_or(page.revision);
     let mut revision = pages::revision(&page, number).await?.ok_or_else(missing)?;
 
-    // Records are only for the space, whatever the page around them says...
-    for block in &mut revision.blocks.0 {
-        if block.list().is_some() {
-            *block = Block::Private;
-        }
-    }
-
-    // One note is enough for several in a row...
-    revision
-        .blocks
-        .0
-        .dedup_by(|one, other| *one == Block::Private && *other == Block::Private);
+    hide_lists(&mut revision);
 
     Ok(Shared {
         kind: page.kind,
@@ -114,7 +103,22 @@ pub async fn picture(key: &str, picture: &str) -> laravel::Result<PagePicture> {
     find_picture(&revision, picture).await
 }
 
-async fn find_picture(revision: &PageRevision, key: &str) -> laravel::Result<PagePicture> {
+/// Records are only for the space, whatever the page around them says. So nobody from outside gets any.
+pub(super) fn hide_lists(revision: &mut PageRevision) {
+    for block in &mut revision.blocks.0 {
+        if block.list().is_some() {
+            *block = Block::Private;
+        }
+    }
+
+    // One note is enough for several in a row...
+    revision
+        .blocks
+        .0
+        .dedup_by(|one, other| *one == Block::Private && *other == Block::Private);
+}
+
+pub(super) async fn find_picture(revision: &PageRevision, key: &str) -> laravel::Result<PagePicture> {
     let missing = || laravel::abort(404);
 
     if !revision.pictures.0.iter().any(|used| used == key) {

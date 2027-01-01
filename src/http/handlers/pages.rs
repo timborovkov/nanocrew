@@ -6,7 +6,9 @@ use serde_json::{Value, json};
 
 use super::images::inline;
 use crate::actions::drawings;
-use crate::actions::{self, artifact_data, artifact_problems, libraries, page_links, page_lists, pages, spaces};
+use crate::actions::{
+    self, artifact_data, artifact_problems, guests, libraries, page_links, page_lists, pages, spaces,
+};
 use crate::models::{Nano, Page, PageKind, PagePicture, PagePolicy, PageRevision, User};
 
 #[laravel::input]
@@ -50,6 +52,10 @@ pub async fn open(user: &User, page: &Page, shown: &PageRevision) -> laravel::Re
             "revision": page.shared_revision,
         })
     });
+    let from_outside = match may_manage {
+        true => Some(guests::shared(page.id).await?),
+        false => None,
+    };
 
     Ok(Opened {
         page: json!({
@@ -60,19 +66,26 @@ pub async fn open(user: &User, page: &Page, shown: &PageRevision) -> laravel::Re
             "pinned": page.pinned,
             "revision": page.revision,
             "link": link,
+            "has_guests": guests::has_any(page.id).await?,
+            "from_outside": from_outside,
         }),
-        shown: json!({
-            "number": shown.number,
-            "saved_at": shown.created_at,
-            "blocks": shown.blocks.0,
-            "source": shown.source,
-            "inlined": pages::inlined(shown).await?,
-            "misses_libraries": libraries::are_missing(page.kind, shown).await?,
-            "can_show": can_show(page.kind, shown),
-        }),
+        shown: content(page, shown).await?,
         versions: pages::versions(page).await?,
         may_manage,
     })
+}
+
+/// What there is to see of one version.
+pub async fn content(page: &Page, shown: &PageRevision) -> laravel::Result<Value> {
+    Ok(json!({
+        "number": shown.number,
+        "saved_at": shown.created_at,
+        "blocks": shown.blocks.0,
+        "source": shown.source,
+        "inlined": pages::inlined(shown).await?,
+        "misses_libraries": libraries::are_missing(page.kind, shown).await?,
+        "can_show": can_show(page.kind, shown),
+    }))
 }
 
 /// Whether a browser can show it. Some drawings would freeze it.

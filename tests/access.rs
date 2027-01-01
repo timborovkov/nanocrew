@@ -8,12 +8,12 @@ use app::actions::{groups, invites, lists, members, readings, spaces, tasks, voi
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
     ApprovalRule, Block, CallStatus, Can, ChatAccount, ChatApp, ChatKind, Choice, CodingSession, CodingWorkplace,
-    Effect, FieldKind, Goal, GroupMessage, IncomingMail, MailAccount, McpServer, Meeting, MeetingService,
-    MeetingStatus, Memory, ModelConnection, Nano, NanoPicture, OwnComputer, Page, PagePicture, PageRevision, Passkey,
-    Pause, PaymentCard, PhoneCall, Platform, Provider, PushSubscription, Question, QueuedMessage, Recording,
-    RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, SavedLogin, Screenshot, SharedFile, Skill,
-    SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus, TelegramAccount,
-    Tidying, Trigger, Upload, User, WaitingMail,
+    Effect, FieldKind, Goal, GroupMessage, GuestLink, GuestRole, IncomingMail, MailAccount, McpServer, Meeting,
+    MeetingService, MeetingStatus, Memory, ModelConnection, Nano, NanoPicture, OwnComputer, Page, PageGuest,
+    PagePicture, PageRevision, Passkey, Pause, PaymentCard, PhoneCall, Platform, Provider, PushSubscription, Question,
+    QueuedMessage, Recording, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, SavedLogin, Screenshot,
+    SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus,
+    TelegramAccount, Tidying, Trigger, Upload, User, WaitingMail,
 };
 use app::services::calls::talk::Line;
 use app::services::sandbox::{Sandbox, ScreenOf};
@@ -28,7 +28,7 @@ use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Who {
-    /// Not about anyone's things: a guest may come too.
+    /// Not about anyone's things: whoever isn't signed in may come too.
     Anyone,
     /// Someone's own page or their own new thing, so it names nobody else's.
     SignedIn,
@@ -46,6 +46,10 @@ enum Who {
     TheirsInSight,
     /// The one it's about and the owners.
     TheirsOrOwners,
+    /// People without an account who joined this artifact. Nobody else, not even its space's owners.
+    Guests,
+    /// Those of them who may use it, and not only look.
+    Participants,
 }
 use Who::*;
 
@@ -198,6 +202,18 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /pages/{page}/versions", MakerOrOwners),
     ("PUT /pages/{page}/link", MakerOrOwners),
     ("DELETE /pages/{page}/link", MakerOrOwners),
+    ("POST /pages/{page}/guest-links", MakerOrOwners),
+    ("DELETE /guest-links/{guest_link}", MakerOrOwners),
+    ("PATCH /guests/{page_guest}", MakerOrOwners),
+    ("DELETE /guests/{page_guest}", MakerOrOwners),
+    ("GET /guest/{page}/join", Anyone),
+    ("POST /guest/{page}/join", Anyone),
+    ("POST /guest/{page}", Anyone),
+    ("GET /guest/{page}", Guests),
+    ("DELETE /guest/{page}", Guests),
+    ("GET /guest/{page}/pictures/{picture}", Guests),
+    ("GET /guest/{page}/feed", Guests),
+    ("PUT /guest/{page}/data", Participants),
     ("GET /p/frame", Anyone),
     ("GET /p/{key}", Anyone),
     ("GET /p/{key}/pictures/{picture}", Anyone),
@@ -408,7 +424,12 @@ const ROUTES: &[(&str, Who)] = &[
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Visitor {
-    Guest,
+    /// Isn't signed in.
+    Stranger,
+    /// Isn't signed in either, and joined the artifact as a guest who can only look.
+    Viewer,
+    /// The same, and may use it.
+    Participant,
     Outsider,
     /// Was in the space, and was removed.
     Former,
@@ -418,8 +439,16 @@ enum Visitor {
     Owner,
 }
 
-const VISITORS: [Visitor; 6] = [
-    Visitor::Guest,
+impl Visitor {
+    fn has_account(self) -> bool {
+        !matches!(self, Self::Stranger | Self::Viewer | Self::Participant)
+    }
+}
+
+const VISITORS: [Visitor; 8] = [
+    Visitor::Stranger,
+    Visitor::Viewer,
+    Visitor::Participant,
     Visitor::Outsider,
     Visitor::Former,
     Visitor::Member,
@@ -680,6 +709,15 @@ impl World {
             image: vec![1_u8],
         })
         .await?;
+        let guest_link = create!(GuestLink {
+            page_id: page.id,
+            invited_by: holder.id,
+            role: GuestRole::Viewer,
+            token_hash: invites::hash(&format!("link {}", page.id)),
+        })
+        .await?;
+        let viewer = guest(&page, GuestRole::Viewer).await?;
+        guest(&page, GuestRole::Participant).await?;
         let task = tasks::add(space.id, &holder, "Private task", TaskStatus::Todo, None, None)
             .await?
             .expect("a task");
@@ -918,6 +956,8 @@ impl World {
                 ("{screenshot}", screenshot.id),
                 ("{recording}", recording.id),
                 ("{page}", page.id),
+                ("{guest_link}", guest_link.id),
+                ("{page_guest}", viewer.id),
                 ("{list}", list.id),
                 ("{record}", records[0].id),
                 ("{task}", task.id),
@@ -948,7 +988,7 @@ impl World {
 
     async fn visit(&self, app: &Application, route: &str, visitor: Visitor) -> TestResponse {
         let person = match visitor {
-            Visitor::Guest => None,
+            Visitor::Stranger | Visitor::Viewer | Visitor::Participant => None,
             Visitor::Outsider => Some(&self.outsider),
             Visitor::Former => Some(&self.former),
             Visitor::Member => Some(&self.member),
@@ -956,10 +996,22 @@ impl World {
             Visitor::Owner => Some(&self.owner),
         };
 
-        self.ask(app, route, person).await
+        let role = match visitor {
+            Visitor::Viewer => Some(GuestRole::Viewer),
+            Visitor::Participant => Some(GuestRole::Participant),
+            _ => None,
+        };
+
+        self.ask(app, route, person, role).await
     }
 
-    async fn ask(&self, app: &Application, route: &str, person: Option<&User>) -> TestResponse {
+    async fn ask(
+        &self,
+        app: &Application,
+        route: &str,
+        person: Option<&User>,
+        guest: Option<GuestRole>,
+    ) -> TestResponse {
         let (method, path) = route.split_once(' ').expect("a method and a path");
         let path = path.replace("given/{shared_file}", &format!("given/{}", self.given));
         let path = self
@@ -991,6 +1043,11 @@ impl World {
             Some(person) => request.acting_as(person),
             None => request,
         };
+        let page = self.ids.iter().find(|(name, _)| *name == "{page}").expect("a page").1;
+        let request = match guest {
+            Some(role) => request.cookie("guest", token(page, role)),
+            None => request,
+        };
 
         match route {
             // Only our own pages may open one. This still isn't a WebSocket, so it ends there...
@@ -1004,6 +1061,12 @@ impl World {
 
                 request.json(record).await
             }
+            "PATCH /guests/{page_guest}" => request.json(json!({ "role": "viewer" })).await,
+            "PUT /guest/{page}/data" => {
+                let change = json!({ "key": "votes", "value": "1" });
+
+                request.json(json!({ "scope": "mine", "changes": [change] })).await
+            }
             _ if path.starts_with("/tasks/") => request.json(json!({ "version": 1 })).await,
             _ if method == "GET" => request.await,
             _ => request.json(json!({})).await,
@@ -1011,11 +1074,29 @@ impl World {
     }
 }
 
+/// What the browser of a guest holds.
+fn token(page_id: u64, role: GuestRole) -> String {
+    format!("{role:?} of {page_id}")
+}
+
+async fn guest(page: &Page, role: GuestRole) -> laravel::Result<PageGuest> {
+    create!(PageGuest {
+        page_id: page.id,
+        name: "Mia",
+        role: role,
+        token_hash: invites::hash(&token(page.id, role)),
+        last_seen_at: laravel::now(),
+    })
+    .await
+}
+
 /// Whether a route lets a visitor in, and if not, whether it may say what's there.
 fn may(who: Who, visitor: Visitor) -> bool {
     match (who, visitor) {
         (Anyone, _) => true,
-        (_, Visitor::Guest) => false,
+        (Guests, visitor) => matches!(visitor, Visitor::Viewer | Visitor::Participant),
+        (Participants, visitor) => visitor == Visitor::Participant,
+        (_, visitor) if !visitor.has_account() => false,
         (SignedIn, _) => true,
         (_, Visitor::Outsider | Visitor::Former) => false,
         (Members, _) => true,
@@ -1061,9 +1142,11 @@ async fn nobody_gets_in_where_they_should_not(app: Application) -> laravel::Resu
         for visitor in VISITORS {
             let inside = may(*who, visitor);
 
-            // These don't end for someone who gets in. What they do is tested in `spaces.rs` and
-            // `notifications.rs`...
-            if *route == "GET /feed" && visitor != Visitor::Guest || route.ends_with("/watch") && inside {
+            // These don't end for someone who gets in. What they do is tested in `spaces.rs`,
+            // `notifications.rs` and `guests.rs`...
+            if *route == "GET /feed" && visitor.has_account()
+                || (route.ends_with("/watch") || *route == "GET /guest/{page}/feed") && inside
+            {
                 continue;
             }
 
@@ -1076,7 +1159,11 @@ async fn nobody_gets_in_where_they_should_not(app: Application) -> laravel::Resu
                 // Closed, or without what it takes. That's for everyone alike...
                 _ if *who == Anyone => status != 500,
                 _ if inside => !matches!(status, 401 | 403 | 404 | 500),
-                Visitor::Guest => status == 401 || answer.header("location").is_some_and(|to| to.ends_with("/login")),
+                Visitor::Viewer if *who == Participants => status == 403,
+                _ if matches!(who, Guests | Participants) => status == 404,
+                visitor if !visitor.has_account() => {
+                    status == 401 || answer.header("location").is_some_and(|to| to.ends_with("/login"))
+                }
                 Visitor::Member | Visitor::Owner if matches!(who, TheirsInSight | MakerOrOwners) => status == 403,
                 _ => status == 404,
             };
@@ -1112,7 +1199,7 @@ async fn whoever_runs_the_install_gets_in(app: Application) -> laravel::Result<(
     let mut wrong = Vec::new();
 
     for (route, _) in ROUTES.iter().filter(|(_, who)| *who == Installer) {
-        let status = world.ask(&app, route, Some(&first)).await.status().as_u16();
+        let status = world.ask(&app, route, Some(&first), None).await.status().as_u16();
 
         // Some lack what it takes, such as a key, but nobody was turned away...
         if !matches!(status, 200 | 302 | 303 | 422) {

@@ -1,12 +1,12 @@
 use laravel::http::{Next, Request, Response, middleware};
 
-use super::is_shared_page;
+use super::is_for_outsiders;
 
 /// Say what pages may ask a browser for. Dictating needs the microphone, on our own pages only: not in
 /// anything they embed, and not on a page that anyone with a link can open.
 #[middleware]
 pub async fn limit_permissions(request: Request, next: Next) -> Response {
-    let allowed = if is_shared_page(request.path()) {
+    let allowed = if is_for_outsiders(request.path()) {
         "microphone=(), camera=()"
     } else {
         "microphone=(self), camera=()"

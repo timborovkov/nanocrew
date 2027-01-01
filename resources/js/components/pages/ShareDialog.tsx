@@ -1,8 +1,9 @@
 import { router, usePage } from '@inertiajs/react';
-import { GlobeIcon, LockIcon } from 'lucide-react';
+import { GlobeIcon, LockIcon, UsersIcon } from 'lucide-react';
 import { useId, useState } from 'react';
 
 import CopyButton from '@/components/chat/CopyButton';
+import Guests from '@/components/pages/Guests';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import {
@@ -14,14 +15,6 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-    Popover,
-    PopoverContent,
-    PopoverDescription,
-    PopoverHeader,
-    PopoverTitle,
-    PopoverTrigger,
-} from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
 import { KINDS } from '@/lib/artifacts';
 import type { OwnPage, PageLink } from '@/lib/pages';
@@ -37,24 +30,19 @@ interface Props {
     remembers: boolean;
 }
 
-/** Who can see it. Only people in its space get here, and nanos have no way to do any of this. */
-export function ShareButton({ className, ...props }: Props & { className?: string }) {
+interface ButtonProps {
+    page: OwnPage;
+    className?: string;
+    onClick: () => void;
+}
+
+/** Opens the window below. Its icon says whether only the space can see it. */
+export function ShareButton({ page, className, onClick }: ButtonProps) {
     return (
-        <Popover>
-            <PopoverTrigger render={<Button variant="secondary" className={className} />}>
-                {props.page.link ? <GlobeIcon /> : <LockIcon />}
-                Share
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-80 max-w-[calc(100vw-1.5rem)] gap-4 p-4">
-                <PopoverHeader>
-                    <PopoverTitle>{titleOf(props.page)}</PopoverTitle>
-                    <PopoverDescription>
-                        <WhoSees page={props.page} />
-                    </PopoverDescription>
-                </PopoverHeader>
-                <ShareSettings {...props} />
-            </PopoverContent>
-        </Popover>
+        <Button variant="secondary" className={className} onClick={onClick}>
+            {page.link ? <GlobeIcon /> : page.has_guests ? <UsersIcon /> : <LockIcon />}
+            Share
+        </Button>
     );
 }
 
@@ -63,18 +51,42 @@ interface DialogProps extends Props {
     onOpenChange: (open: boolean) => void;
 }
 
-/** The same, for where the button is in a menu. */
+/** Who can see it, and all that changes that. Only people in its space get here, and nanos have no way to do any of it. */
 export function ShareDialog({ open, onOpenChange, ...props }: DialogProps) {
+    const { page, nanoName, hasLists, remembers } = props;
+
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent>
                 <DialogHeader>
-                    <DialogTitle>{titleOf(props.page)}</DialogTitle>
+                    <DialogTitle>{titleOf(page)}</DialogTitle>
                     <DialogDescription>
-                        <WhoSees page={props.page} />
+                        <WhoSees page={page} />
                     </DialogDescription>
                 </DialogHeader>
-                <ShareSettings {...props} />
+                {page.from_outside && (
+                    <Guests
+                        page={page.id}
+                        nanoName={nanoName}
+                        isApp={page.kind === 'html'}
+                        shared={page.from_outside}
+                    />
+                )}
+                <section className="space-y-4 border-t pt-4">
+                    <ShareSettings {...props} />
+                </section>
+                {hasLists && (
+                    <p className="text-body-sm text-muted-foreground">
+                        The lists on it, and everything counted from them, only ever show up for
+                        people in this space.
+                    </p>
+                )}
+                {remembers && page.link && (
+                    <p className="text-body-sm text-muted-foreground">
+                        What it saves in here never shows up with the public link, and nobody can
+                        save anything there.
+                    </p>
+                )}
             </DialogContent>
         </Dialog>
     );
@@ -87,12 +99,18 @@ function titleOf({ kind }: OwnPage): string {
 function WhoSees({ page }: { page: OwnPage }) {
     const { isShared } = usePage<{ isShared: boolean }>().props;
 
-    return page.link
-        ? 'Anyone with the link can read it, without signing in.'
-        : `Only ${isShared ? 'people in this space' : 'you'} can see it now.`;
+    if (page.link) {
+        return 'Anyone with the public link can read it, without signing in.';
+    }
+
+    if (page.has_guests) {
+        return `${isShared ? 'People in this space' : 'You'} and your guests can see it.`;
+    }
+
+    return `Only ${isShared ? 'people in this space' : 'you'} can see it now.`;
 }
 
-function ShareSettings({ page, shown, nanoName, hasLists, remembers }: Props) {
+function ShareSettings({ page, shown, nanoName }: Props) {
     const id = useId();
     const [error, setError] = useState<string>();
     const [saving, setSaving] = useState(false);
@@ -112,7 +130,7 @@ function ShareSettings({ page, shown, nanoName, hasLists, remembers }: Props) {
     return (
         <>
             <div className="flex items-center justify-between gap-4">
-                <Label htmlFor={id}>Anyone with the link</Label>
+                <Label htmlFor={id}>Public link</Label>
                 <Switch
                     id={id}
                     checked={page.link !== null}
@@ -131,18 +149,6 @@ function ShareSettings({ page, shown, nanoName, hasLists, remembers }: Props) {
                     saving={saving}
                     onShare={share}
                 />
-            )}
-            {hasLists && (
-                <p className="text-body-sm text-muted-foreground">
-                    The lists on it, and everything counted from them, never show up for someone
-                    with the link.
-                </p>
-            )}
-            {remembers && (
-                <p className="text-body-sm text-muted-foreground">
-                    What it saves in here never shows up for someone with the link, and they can’t
-                    save anything.
-                </p>
             )}
             <Problem text={error} />
         </>

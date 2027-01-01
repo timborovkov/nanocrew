@@ -18,11 +18,6 @@ function hold(next: string | undefined): void {
     listeners.forEach((listener) => listener());
 }
 
-/** Whoever only has a link to a page isn't offered the app, and gets no worker. */
-export function isForMembers(path: string): boolean {
-    return !path.startsWith('/p/');
-}
-
 /**
  * Let `public/sw.js` stand by, for a page to show without a connection and for what a phone shares.
  * Browsers only have one over HTTPS or on localhost.

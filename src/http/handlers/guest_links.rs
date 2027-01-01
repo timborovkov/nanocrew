@@ -1,0 +1,53 @@
+use laravel::prelude::*;
+use laravel::session::Session;
+use laravel::validation::invalid;
+use serde_json::{Value, json};
+
+use super::guest_pages::address;
+use crate::actions::devices::Login;
+use crate::actions::guests::{self, Terms};
+use crate::models::{GuestLink, GuestLinkPolicy, GuestRole, Page, PagePolicy, User};
+
+#[laravel::input]
+#[validate(authorize(PagePolicy::manage, route))]
+pub struct NewGuestLink {
+    pub role: GuestRole,
+    /// How long it works. Without this, until someone ends it.
+    #[validate(between(1, 365))]
+    pub days: Option<u32>,
+    /// How many people can join with it. Without this, as many as fit.
+    #[validate(between(1, 100))]
+    pub most_uses: Option<u32>,
+}
+
+/// Make a link that lets people open one artifact without an account.
+///
+/// It's in this answer and nowhere else. A redirect would have to leave it in the session.
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    session: Session,
+    Valid(input): Valid<NewGuestLink>,
+) -> laravel::Result<Json<Value>> {
+    let terms = Terms {
+        role: input.role,
+        days: input.days,
+        most_uses: input.most_uses,
+    };
+    let Some((id, token)) = guests::invite(&page, &Login::of(&session), &user, terms).await? else {
+        invalid!("role" => "There are 20 links already. End one first.");
+    };
+
+    // After the #, so it never reaches a server's log, or another site as the page people came from...
+    let address = format!("{}{}/join#{token}", laravel::config().app.url, address(page.id));
+
+    Ok(Json(json!({ "id": id, "link": address })))
+}
+
+pub async fn destroy(Authenticated(user): Authenticated<User>, link: GuestLink) -> laravel::Result<Redirect> {
+    user.authorize(GuestLinkPolicy::manage, &link).await?;
+
+    guests::end_link(link).await?;
+
+    Ok(Redirect::back())
+}

@@ -181,6 +181,10 @@ const FRAME: &str = r#"<!doctype html>
                 const sent = new Map();
                 let lastSave = 0;
                 let canSave = false;
+                // Who looks at it, as the page around this one knows them, or null if nobody does...
+                let me = null;
+                const named = (person) =>
+                    person ? Object.freeze({ name: person.name, role: person.role }) : null;
                 let readAt = 0;
 
                 const remember = (scope) => {
@@ -530,6 +534,9 @@ const FRAME: &str = r#"<!doctype html>
                         get canSave() {
                             return canSave;
                         },
+                        get me() {
+                            return me;
+                        },
                         send: offer,
                         get canSend() {
                             return canSend;
@@ -554,6 +561,7 @@ const FRAME: &str = r#"<!doctype html>
                     const { data, saved, refused, version, reason } = event.data ?? {};
                     canSave = event.data?.canSave ?? canSave;
                     canSend = event.data?.canSend ?? canSend;
+                    me = event.data?.me ? named(event.data.me) : me;
                     read(data);
 
                     if (event.data?.offered !== undefined) {
@@ -674,6 +682,7 @@ const FRAME: &str = r#"<!doctype html>
 
                     canSave = event.data.canSave === true;
                     canSend = event.data.canSend === true;
+                    me = named(event.data.me);
                     read(event.data.data);
 
                     // This takes away every listener, so the ones that stay come after it...
