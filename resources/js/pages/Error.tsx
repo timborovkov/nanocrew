@@ -3,18 +3,30 @@ import { Head, Link, usePage } from '@inertiajs/react';
 import { Mark } from '@/components/Logo';
 import { buttonVariants } from '@/components/ui/button-variants';
 
+/** In place of what servers say when a handler had nothing of its own to say. */
+const PLAIN: Partial<Record<string, [title: string, advice: string]>> = {
+    'Not Found': ['There’s nothing here', 'It may be deleted, or in a space you aren’t in.'],
+    Forbidden: ['You can’t open this', 'Ask an owner of the space, or whoever runs this Nanocrew.'],
+    'Too Many Requests': ['That was a lot at once', 'Try again in a minute.'],
+    'Server Error': ['Something went wrong', 'Try again in a moment.'],
+};
+
 export default function ErrorPage({ error }: { error: { status: number; message: string } }) {
     // Someone with a link to a page has no crew to go back to...
     if (usePage().url.startsWith('/p/')) {
         return <SharedPageError status={error.status} />;
     }
 
+    const [title, advice] = PLAIN[error.message] ?? [error.message];
+
     return (
         <main className="flex min-h-dvh flex-col items-center justify-center gap-5 px-6 text-center">
-            <Head title={error.message} />
+            <Head title={title} />
             <Mark label="Nanocrew" className="mb-1 size-12" />
-            <h1 className="text-heading2 font-semibold">{error.message}</h1>
-            <p className="text-body text-muted-foreground">Error {error.status}</p>
+            <div className="space-y-2">
+                <h1 className="text-heading2 font-semibold">{title}</h1>
+                {advice && <p className="text-body text-muted-foreground">{advice}</p>}
+            </div>
             <Link href="/" className={buttonVariants({ variant: 'secondary' })}>
                 Back to your crew
             </Link>

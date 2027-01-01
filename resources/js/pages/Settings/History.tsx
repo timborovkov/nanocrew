@@ -161,7 +161,7 @@ function Connect() {
                         />
                     </>
                 )}
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2 max-sm:flex-col max-sm:items-stretch">
                     <Button type="submit" disabled={processing}>
                         Connect The Timeline
                     </Button>

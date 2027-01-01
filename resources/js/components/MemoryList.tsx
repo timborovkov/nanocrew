@@ -26,6 +26,8 @@ import { orToast } from '@/lib/toasts';
 import type { Memory, SharedProps } from '@/lib/types';
 
 const MAX_CHARS = 1000;
+/** With fewer, they're all in sight anyway. */
+const SEARCH_FROM = 6;
 
 interface Props {
     memories: Memory[];
@@ -42,7 +44,7 @@ export default function MemoryList({ memories, action }: Props) {
     return (
         <div className="space-y-4">
             <AddMemory action={action} />
-            {memories.length > 0 && (
+            {(memories.length >= SEARCH_FROM || query !== '') && (
                 <Input
                     type="search"
                     aria-label="Search memory"

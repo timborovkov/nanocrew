@@ -34,18 +34,6 @@ export default function AccountFields({ errors }: { errors: Record<string, strin
                     />
                 )}
             </Field>
-            <Field label="Password again">
-                {(control) => (
-                    <Input
-                        {...control}
-                        name="password_confirmation"
-                        type="password"
-                        size="lg"
-                        autoComplete="new-password"
-                        required
-                    />
-                )}
-            </Field>
         </>
     );
 }

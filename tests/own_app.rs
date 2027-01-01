@@ -51,7 +51,6 @@ async fn nobody_signs_in_from_a_nanos_browser(app: Application) -> laravel::Resu
                 "name": "Pip",
                 "email": "pip@example.com",
                 "password": "correct-horse-battery",
-                "password_confirmation": "correct-horse-battery",
             }))
             .await,
     );
