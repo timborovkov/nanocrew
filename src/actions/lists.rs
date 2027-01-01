@@ -250,10 +250,27 @@ pub async fn linked_titles<'a>(space_id: u64, fields: impl Iterator<Item = &'a F
             continue;
         };
 
-        titles.insert(id, self::titles(&list, &records(&list).await?));
+        titles.insert(id, titles_in(&list).await?);
     }
 
     Ok(titles)
+}
+
+/// What everything in a list is called. It reads nothing else of it, because a list can hold megabytes.
+pub async fn titles_in(list: &List) -> laravel::Result<HashMap<u64, String>> {
+    let Some(field) = list.title() else {
+        return Ok(HashMap::new());
+    };
+    let (list_id, path) = (list.id, format!("$.{}", field.id));
+    let titles: Vec<(u64, Option<Json<Value>>)> =
+        db::query!("SELECT id, \"values\" -> {path} FROM records WHERE list_id = {list_id} AND deleted_at IS NULL")
+            .select_as()
+            .await?;
+
+    Ok(titles
+        .into_iter()
+        .map(|(id, title)| (id, title.map_or_else(String::new, |Json(title)| field.write(&title))))
+        .collect())
 }
 
 pub fn titles(list: &List, records: &[Record]) -> HashMap<u64, String> {
