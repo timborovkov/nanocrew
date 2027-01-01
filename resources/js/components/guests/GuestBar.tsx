@@ -41,7 +41,7 @@ export default function GuestBar(props: Props) {
                 fills && 'w-full max-w-none border-t py-1 md:px-5',
             )}
         >
-            <p className="min-w-0 flex-1 break-words">
+            <p className="min-w-0 grow basis-full break-words sm:basis-0">
                 You’re here as {reveal(name)}
                 {isApp && role === 'viewer' && ', and can only look'}
             </p>
