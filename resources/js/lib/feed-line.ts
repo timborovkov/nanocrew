@@ -1,3 +1,5 @@
+import { createDrafts } from '@/lib/whole-drafts';
+
 /** How long to wait after the server refused, before asking again. */
 const RETRY_DELAY = 3000;
 
@@ -38,6 +40,8 @@ export function createLine(open: () => Source, delay = RETRY_DELAY): Line {
     let source: Source | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
 
+    const drafts = createDrafts();
+
     const tell = (heard: Heard) => listeners.forEach((listener) => listener.postMessage(heard));
 
     const connect = () => {
@@ -46,7 +50,13 @@ export function createLine(open: () => Source, delay = RETRY_DELAY): Line {
         const current = open();
 
         source = current;
-        current.addEventListener('feed', ({ data }) => tell({ kind: 'event', data }));
+        current.addEventListener('feed', ({ data }) => {
+            const whole = drafts.read(data);
+
+            if (whole !== undefined) {
+                tell({ kind: 'event', data: whole });
+            }
+        });
         current.addEventListener('error', () => {
             // Browsers connect again after a drop, but give up after an error response...
             const refused = current.readyState === CLOSED;
@@ -82,7 +92,7 @@ export function createLine(open: () => Source, delay = RETRY_DELAY): Line {
     };
 }
 
-const openSource = () => new EventSource('/feed');
+export const openSource = () => new EventSource('/feed?additions=true');
 
 /** Where this page makes its own connection, if tabs can't share one. */
 const own = createLine(openSource);

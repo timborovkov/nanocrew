@@ -154,6 +154,17 @@
         @apply bg-primary/25;
     }
 
+    /* Words in an artifact that have a comment, and the one someone looks at. */
+    ::highlight(commented) {
+        text-decoration: underline 2px;
+        text-decoration-color: color-mix(in oklab, currentColor 35%, transparent);
+        background-color: color-mix(in oklab, var(--primary) 8%, transparent);
+    }
+
+    ::highlight(commented-active) {
+        background-color: color-mix(in oklab, var(--primary) 22%, transparent);
+    }
+
     @media (prefers-reduced-motion: reduce) {
         *,
         ::before,

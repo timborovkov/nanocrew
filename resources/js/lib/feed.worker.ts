@@ -1,8 +1,8 @@
-import { createLine, LEAVE } from '@/lib/feed-line';
+import { createLine, LEAVE, openSource } from '@/lib/feed-line';
 import type { Heard } from '@/lib/feed-line';
 
 /** Holds the one connection to the feed for all tabs. `lib/feed-line.ts` starts it. */
-const line = createLine(() => new EventSource('/feed'));
+const line = createLine(openSource);
 
 self.addEventListener('connect', (event) => {
     const [port] = (event as MessageEvent).ports;

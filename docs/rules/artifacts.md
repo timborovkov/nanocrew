@@ -1,11 +1,11 @@
 ---
 paths:
-    - 'src/actions/{artifact_data,artifact_problems,html_checks,pages,page_links,pictures,drawings,libraries,sources,opened_files}.rs'
-    - 'src/models/{artifact_entry,artifact_problem,page,block,artifact_setting}.rs'
-    - 'src/ai/tools/{artifact_data,artifacts,pages}.rs'
-    - 'src/http/handlers/{page*,artifact_data,artifact_messages,artifact_problems,artifact_settings}.rs'
+    - 'src/actions/{artifact_comments,artifact_data,artifact_problems,html_checks,pages,page_links,pictures,drawings,libraries,sheets,sources,opened_files}.rs'
+    - 'src/models/{artifact_comment,artifact_entry,artifact_problem,page,block,artifact_setting}.rs'
+    - 'src/ai/tools/{artifact_comments,artifact_data,artifacts,pages}.rs'
+    - 'src/http/handlers/{page*,artifact_comments,comment_requests,artifact_data,artifact_messages,artifact_problems,artifact_settings}.rs'
     - 'resources/js/components/{artifacts,pages}/**'
-    - 'resources/js/lib/{artifact-data,artifact-messages,artifact-problems,artifacts,pages,frames}.ts'
+    - 'resources/js/lib/{artifact-data,artifact-messages,artifact-problems,artifacts,comments,formulas,frames,marked-text,pages,sheets,use-comments,use-sheet-draft,use-sheet-place,xlsx}.ts'
 ---
 
 # Artifacts
@@ -26,6 +26,11 @@ paths:
 - A nano can make an artifact of a file on its computer (`Source::is_file`). Nothing says who wrote that, so the version is always marked `outside`, and a rule against `read_file` holds there too. The nano is told nothing of what's in it, except when it's refused, so only that calls `Gate::saw_outside`.
 - A file from a chat opens beside it (`actions::opened_files`, `FilePanel`), for whoever may download it, and is a stranger's too. So it's drawn by the same parts as an artifact, and its own address still only serves plain images and downloads. A page of a PDF is such an image (`?page=`), drawn by `services::pdf`. Never serve the PDF itself to be shown.
 - A chat doesn't get the sources, only how long they are (`ToolUse::new`). The artifact has them.
+- A spreadsheet is data too: JSON that `actions::sheets` checks and our own components draw. Only the browser works out its formulas (`lib/formulas.ts`), with limits on all that could freeze it. A function goes in both `sheets::FUNCTIONS` and `FUNCTIONS` there, and none may ever load or send something. A formula that `parse` can't read goes into an Excel file as text (`lib/xlsx.ts`), and nothing we copy may run where it's pasted.
+- A person changes cells with `pages::change_cells`, which names the version they saw and saves all changes as one new version. It takes `PagePolicy::manage`, because the public may be reading it, and keeps the mark for outside content.
+- Comments are in `artifact_comments`, and only `actions::artifact_comments` reads or writes them. Everyone in the space may read and write them (`PagePolicy::view`), and nothing under `/p` shows them or that there are any.
+- A comment by anyone but the person the run is for counts as outside content, and so do the words it's about if the version or the HTML does. The message that **Send to** writes has nothing of them, only the artifact's number.
+- What a frame says is selected is a stranger's word (`readPicked`). It only fills in what someone's own comment is about, where they see it before they send it.
 - What's on a page is data that our components draw (`models::Block`), never HTML. No part of one may hold markup, a style or an address that loads something. A new kind of block needs its limits in `NewBlock::check`.
 - A page belongs to its nano's space, and everyone there may read and pin it (`PagePolicy::view`). Only whoever hired the nano and the space's owners may share, rename, restore or delete it (`PagePolicy::manage`), because the public may be reading it.
 - A page doesn't say who asked for what's on it. So once a space has had a second person, every page a nano looks at counts as outside content.
