@@ -253,6 +253,7 @@ fn incoming(message: &Value, number: &str) -> Option<Incoming> {
         words: words.to_owned(),
         forwarded: false,
         among_others: false,
+        pressed: None,
         // They aren't read, so whoever sent one hears that...
         files: (0..pictures.min(1))
             .map(|_| Attached {

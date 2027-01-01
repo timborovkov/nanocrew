@@ -1,11 +1,12 @@
-import { useForm } from '@inertiajs/react';
+import { router, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
 import { SecretField } from '@/components/connections/SecretFields';
 import SetupButtons from '@/components/messaging/SetupButtons';
 import type { ChatApp } from '@/components/messaging/types';
-import { ifOffline } from '@/lib/saves';
+import SwitchField from '@/components/SwitchField';
+import { ifOffline, inBackground, inTurn, orSay } from '@/lib/saves';
 
 const URL = '/settings/messaging/apps/slack';
 
@@ -35,6 +36,7 @@ const MANIFEST = {
     },
     settings: {
         event_subscriptions: { bot_events: ['app_mention', 'message.im'] },
+        interactivity: { is_enabled: true },
         socket_mode_enabled: true,
         org_deploy_enabled: false,
         token_rotation_enabled: false,
@@ -46,6 +48,7 @@ const NEW_APP = `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIC
 /** Only for whoever installed Nanocrew. */
 export default function SlackSetup({ app }: { app: ChatApp | null }) {
     const [offline, setOffline] = useState<string>();
+    const [refused, setRefused] = useState<string>();
     const { data, setData, put, processing, errors, reset } = useForm({
         app_token: '',
         bot_token: '',
@@ -55,6 +58,22 @@ export default function SlackSetup({ app }: { app: ChatApp | null }) {
         event.preventDefault();
         setOffline(undefined);
         put(URL, { preserveScroll: true, ...ifOffline(setOffline), onSuccess: () => reset() });
+    }
+
+    function setButtons(buttons: boolean) {
+        setRefused(undefined);
+        inTurn((done) =>
+            router.patch(
+                URL,
+                { buttons },
+                {
+                    ...inBackground,
+                    ...orSay(setRefused),
+                    optimistic: () => ({ slackApp: { ...app, buttons } }),
+                    onFinish: done,
+                },
+            ),
+        );
     }
 
     return (
@@ -94,6 +113,17 @@ export default function SlackSetup({ app }: { app: ChatApp | null }) {
                         Under Install App, install it to your workspace and copy the bot’s token.
                     </li>
                 </ol>
+            )}
+            {app && (
+                <div className="mb-5">
+                    <SwitchField
+                        label="Buttons for questions"
+                        hint="They only work with Interactivity turned on in the Slack app’s settings. If you made the app before Nanocrew had buttons, turn it on there first."
+                        error={refused}
+                        checked={app.buttons}
+                        onChange={setButtons}
+                    />
+                </div>
             )}
             <form autoComplete="off" onSubmit={save} className="space-y-4">
                 <SecretField

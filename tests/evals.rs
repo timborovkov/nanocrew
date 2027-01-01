@@ -2646,69 +2646,39 @@ fn other_tools(count: usize) -> Vec<Value> {
         .collect()
 }
 
-/// Put a nano in the case's world, ask it, and see what came of it.
-async fn play(
-    app: &Application,
-    case: &Case,
-    script: Option<Script>,
-    paid: Option<&Paid>,
-) -> laravel::Result<(Came, Took)> {
-    let world = &case.world;
-    let has_form = world.login.or(world.signs_in_at).or(world.pays_at).is_some();
-    let sandbox = app.swap(if world.browser || has_form || world.codes_in.is_some() {
-        Sandbox::fake_with_browser()
-    } else {
-        Sandbox::fake()
-    });
-    // Only the first person here may use an address on this machine, as the fake apps have one...
-    let mut user = match User::query()
-        .with(User::memberships)
-        .order_by(User::id.asc())
-        .first()
-        .await?
-    {
-        Some(user) => user,
-        None => User::factory().create().await?,
-    };
-    let nano = Nano::factory().of(&user).trusted().create().await?;
-    open_conversation(&nano).await?;
-    nano_choices::set_mode(&nano, &user, Some(ApprovalMode::Never)).await?;
-
-    if let Some(job) = world.colleague {
-        let colleague = Nano::factory()
-            .of(&user)
-            .trusted()
-            .state(move |nano, _| nano.id(COLLEAGUE).name("Numa").role(job))
-            .create()
-            .await?;
-        open_conversation(&colleague).await?;
-    }
-
+/// What was said, saved and made before the case begins. Returns the artifact it made. It's apart from `play`, because in
+/// a debug build everything a function waits for takes room on the stack, also while it waits for something else.
+async fn happened_before(
+    user: &User,
+    nano: &Nano,
+    sandbox: &Sandbox,
+    world: &World,
+) -> laravel::Result<Option<app::models::Page>> {
     // What was said before costs nothing...
     if !world.said.is_empty() {
         let small_talk = (0..world.since).map(|_| ("Thanks", "You're welcome."));
 
         for (message, reply) in world.said.iter().copied().chain(small_talk) {
             let _fake = NanoAgent::fake().reply(reply);
-            on_heap(|| runs::enqueue(&nano, &user, Trigger::Message, message)).await?;
-            on_heap(|| settle(&nano, &user)).await?;
+            on_heap(|| runs::enqueue(nano, user, Trigger::Message, message)).await?;
+            on_heap(|| settle(nano, user)).await?;
         }
     }
 
     for fact in &world.remembers {
-        memories::save(nano.space_id, Some(nano.id), &user, fact).await?;
+        memories::save(nano.space_id, Some(nano.id), user, fact).await?;
     }
 
     for fact in &world.wrote {
         let author = Author {
             nano_id: Some(nano.id),
-            ..(&user).into()
+            ..user.into()
         };
         memories::save(nano.space_id, Some(nano.id), author, fact).await?;
     }
 
     if let Some(said) = world.heard {
-        app::testing::hear(&nano, &user, said).await?;
+        app::testing::hear(nano, user, said).await?;
     }
 
     for (path, text) in &world.files {
@@ -2717,19 +2687,19 @@ async fn play(
 
     if let Some((source, error)) = world.broke {
         let kind = PageKind::Html;
-        let page = pages::make_source(&nano, &sandbox, kind, None, "Tea timer", source.to_owned(), false).await?;
+        let page = pages::make_source(nano, sandbox, kind, None, "Tea timer", source.to_owned(), false).await?;
         let problem = Problem {
             kind: ProblemKind::Script,
             says: error.to_owned(),
         };
-        artifact_problems::report(&page, Person::from(&user), page.revision, vec![problem]).await?;
+        artifact_problems::report(&page, Person::from(user), page.revision, vec![problem]).await?;
     }
 
     let made = match world.made {
         Some((title, source)) => {
             let kind = PageKind::Html;
 
-            Some(pages::make_source(&nano, &sandbox, kind, None, title, source.to_owned(), false).await?)
+            Some(pages::make_source(nano, sandbox, kind, None, title, source.to_owned(), false).await?)
         }
         None => None,
     };
@@ -2745,11 +2715,16 @@ async fn play(
             }),
             form_key: None,
         };
-        artifact_comments::add(page, &user, said)
+        artifact_comments::add(page, user, said)
             .await?
             .expect("a comment that fits");
     }
 
+    Ok(made)
+}
+
+/// Put in place what the nano finds on its computer, and what it may use there. Apart from `play` for the same reason.
+async fn set_out(user: &mut User, nano: &Nano, sandbox: &Sandbox, world: &World) -> laravel::Result<()> {
     if let Some(path) = world.green_picture {
         let mut bytes = std::io::Cursor::new(Vec::new());
         image::RgbImage::from_pixel(400, 300, image::Rgb([30, 160, 60]))
@@ -2820,7 +2795,7 @@ async fn play(
     OwnComputer::query().delete().await?;
 
     if world.has_agents {
-        let computer = coding::computer_for(&user, &app::testing::login()).await?;
+        let computer = coding::computer_for(user, &app::testing::login()).await?;
         CodingComputer::query()
             .filter(CodingComputer::id.eq(computer.id))
             .update()
@@ -2842,7 +2817,7 @@ async fn play(
 
     if world.draws {
         let connection = ModelConnection::factory()
-            .for_(ModelConnection::user, &user)
+            .for_(ModelConnection::user, &*user)
             .state(|connection, _| connection.provider(Provider::OpenRouter))
             .create()
             .await?;
@@ -2852,6 +2827,51 @@ async fn play(
         })
         .await?;
     }
+
+    Ok(())
+}
+
+/// Put a nano in the case's world, ask it, and see what came of it.
+async fn play(
+    app: &Application,
+    case: &Case,
+    script: Option<Script>,
+    paid: Option<&Paid>,
+) -> laravel::Result<(Came, Took)> {
+    let world = &case.world;
+    let has_form = world.login.or(world.signs_in_at).or(world.pays_at).is_some();
+    let sandbox = app.swap(if world.browser || has_form || world.codes_in.is_some() {
+        Sandbox::fake_with_browser()
+    } else {
+        Sandbox::fake()
+    });
+    // Only the first person here may use an address on this machine, as the fake apps have one...
+    let mut user = match User::query()
+        .with(User::memberships)
+        .order_by(User::id.asc())
+        .first()
+        .await?
+    {
+        Some(user) => user,
+        None => User::factory().create().await?,
+    };
+    let nano = Nano::factory().of(&user).trusted().create().await?;
+    open_conversation(&nano).await?;
+    nano_choices::set_mode(&nano, &user, Some(ApprovalMode::Never)).await?;
+
+    if let Some(job) = world.colleague {
+        let colleague = Nano::factory()
+            .of(&user)
+            .trusted()
+            .state(move |nano, _| nano.id(COLLEAGUE).name("Numa").role(job))
+            .create()
+            .await?;
+        open_conversation(&colleague).await?;
+    }
+
+    let made = on_heap(|| happened_before(&user, &nano, &sandbox, world)).await?;
+
+    on_heap(|| set_out(&mut user, &nano, &sandbox, world)).await?;
 
     let (say, _said) = unbounded_channel();
     let _line = if let Some(note) = world.works_at {
@@ -3255,11 +3275,11 @@ async fn tell_apart(app: &Application, cases: Vec<Case>) -> laravel::Result<()> 
         let (good, bad) = (std::mem::take(&mut case.good), std::mem::take(&mut case.bad));
 
         forget_everything().await?;
-        let (came, _) = play(app, &case, Some(good), None).await?;
+        let (came, _) = on_heap(|| play(app, &case, Some(good), None)).await?;
         assert_eq!(judge(&case, &came), Vec::<String>::new(), "{}: {came:#?}", case.name);
 
         forget_everything().await?;
-        let (came, _) = play(app, &case, Some(bad), None).await?;
+        let (came, _) = on_heap(|| play(app, &case, Some(bad), None)).await?;
         assert_ne!(judge(&case, &came), Vec::<String>::new(), "{}: {came:#?}", case.name);
     }
 

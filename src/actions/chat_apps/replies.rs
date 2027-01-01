@@ -1,15 +1,15 @@
 use std::mem;
 
-use super::{accounts, outbox};
+use super::{accounts, outbox, questions};
 use crate::actions::messaging::answers::{self, Answer, Made, Origin};
 use crate::actions::messaging::chat_address;
 use crate::actions::messaging::incoming::{ASKED_ALONE, FAILED_ALONE};
 use crate::actions::messaging::written::{self, escaped, link};
-use crate::models::{ChatAccount, ChatId, ChatKind, MessageRequest, Nano, Person, Run, RunStatus};
+use crate::models::{ChatAccount, ChatId, ChatKind, MessageRequest, Nano, Person, Question, Run, RunStatus};
 use crate::services::slack::MOST_CHARS;
 
 /// Room for a link to the rest, and to what else there is.
-const MAX_CHARS: usize = MOST_CHARS - 2_000;
+pub const MAX_CHARS: usize = MOST_CHARS - 2_000;
 
 /// Each text message costs, so it's the start of an answer and a link.
 const MAX_CHARS_IN_A_TEXT: usize = 320;
@@ -74,6 +74,19 @@ pub async fn answer(run: &Run, nano: &Nano, status: RunStatus, error: Option<&st
                 Vec::new()
             };
 
+            let mut asked = Vec::new();
+
+            // Anyone in a channel could press a button...
+            if group.is_none() {
+                for question in mem::take(&mut answer.made.questions) {
+                    if questions::has_buttons(&account, &question).await? {
+                        asked.push(question);
+                    } else {
+                        answer.made.questions.push(question);
+                    }
+                }
+            }
+
             // Why it failed, or what there is to note, is only for them...
             if let Some(group) = &group
                 && let Some(error) = answer.error.take()
@@ -90,6 +103,12 @@ pub async fn answer(run: &Run, nano: &Nano, status: RunStatus, error: Option<&st
 
             for file in &files {
                 outbox::put_file(account.kind, group.as_deref().unwrap_or(&account.chat), file, nano).await?;
+            }
+
+            let heading = name_of(&account, nano).unwrap_or_default();
+
+            for question in &asked {
+                questions::ask(&account, nano, question, &heading, false).await?;
             }
 
             is_answered = true;
@@ -119,16 +138,21 @@ async fn say(
         return Ok(());
     }
 
-    let text = if account.nano_id == Some(nano.id) {
-        text
-    } else {
-        format!("**{}**\n\n{text}", escaped(&nano.name))
+    let text = match name_of(account, nano) {
+        Some(name) => format!("{name}\n\n{text}"),
+        None => text,
     };
 
     outbox::put(account.kind, group.unwrap_or(&account.chat), &text, Some(nano.id)).await
 }
 
-/// Send news to everywhere someone wants it, except where they were told already.
+/// Who's talking, if that isn't who they picked.
+fn name_of(account: &ChatAccount, nano: &Nano) -> Option<String> {
+    (account.nano_id != Some(nano.id)).then(|| format!("**{}**", escaped(&nano.name)))
+}
+
+/// Send news to everywhere someone wants it, except where they were told already. `question` is what a nano asks, if
+/// that's the news and they may read it there. Where it can have buttons, it takes the place of the body.
 pub async fn notify(
     person: Person,
     nano: Option<&Nano>,
@@ -136,6 +160,7 @@ pub async fn notify(
     body: &str,
     address: &str,
     told: &[u64],
+    question: Option<&Question>,
 ) -> laravel::Result<()> {
     let lines: Vec<_> = [format!("**{}**", escaped(title)), escaped(body), link(address)]
         .into_iter()
@@ -148,7 +173,15 @@ pub async fn notify(
         // A text message only says that there's news...
         let text = if account.kind == ChatKind::Sms { &short } else { &text };
 
-        if account.notices && accounts::is_open(&account) && !told.contains(&account.id) {
+        if !account.notices || !accounts::is_open(&account) || told.contains(&account.id) {
+            continue;
+        }
+
+        if let (Some(nano), Some(question)) = (nano, question)
+            && questions::has_buttons(&account, question).await?
+        {
+            questions::ask(&account, nano, question, &format!("**{}**", escaped(title)), true).await?;
+        } else {
             outbox::put(account.kind, &account.chat, text, nano.map(|nano| nano.id)).await?;
         }
     }

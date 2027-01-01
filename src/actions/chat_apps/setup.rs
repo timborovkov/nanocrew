@@ -7,7 +7,7 @@ use laravel::time::{SignedDuration, Timestamp};
 
 use super::texts;
 use crate::actions::devices::Login;
-use crate::models::{Carrier, ChatAccount, ChatApp, ChatCode, ChatKind, ChatOutgoing, User};
+use crate::models::{Carrier, ChatAccount, ChatApp, ChatCode, ChatKind, ChatOutgoing, QuestionMessage, User};
 use crate::services::chat_apps::{Api, Keys, Refusal};
 use crate::services::feed::Feed;
 use crate::services::telnyx;
@@ -102,7 +102,15 @@ pub async fn save(login: &Login, new: Keys) -> laravel::Result<Result<(), Cow<'s
                     .heard_at
                     .filter(|_| app.bot == me.bot && keys(&app).is_some_and(|old| old.calls_like(&new)));
 
+                // One that was made anew comes from our current manifest...
+                let buttons = if app.app == me.app {
+                    app.buttons
+                } else {
+                    kind == ChatKind::Slack
+                };
+
                 update!(app {
+                    buttons: buttons,
                     workspace: me.workspace,
                     workspace_name: me.workspace_name,
                     app: me.app,
@@ -123,6 +131,7 @@ pub async fn save(login: &Login, new: Keys) -> laravel::Result<Result<(), Cow<'s
                     app: me.app,
                     bot: me.bot,
                     encrypted_tokens: encrypted_tokens,
+                    buttons: kind == ChatKind::Slack,
                 })
                 .await?;
 
@@ -179,7 +188,23 @@ async fn forget_messages(kind: ChatKind) -> laravel::Result<()> {
         .delete()
         .await?;
 
+    let accounts = ChatAccount::query()
+        .filter(ChatAccount::kind.eq(kind))
+        .pluck(ChatAccount::id)
+        .await?;
+    QuestionMessage::query()
+        .filter(QuestionMessage::chat_account_id.is_in(accounts.into_iter().map(Some)))
+        .delete()
+        .await?;
+
     Ok(())
+}
+
+/// Turn the buttons of questions on or off.
+pub async fn use_buttons(mut app: ChatApp, buttons: bool) -> laravel::Result<()> {
+    update!(app { buttons: buttons }).await?;
+
+    tell_everyone().await
 }
 
 /// Write down why it doesn't work, or that it works again.

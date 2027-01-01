@@ -10,12 +10,13 @@ use super::accounts;
 use super::cards::{self, Pressed};
 use super::commands::{self, Command, HELP, HELP_IN_GROUP};
 use super::{bots, questions, replies};
+use crate::actions::messaging::answers::Origin;
 use crate::actions::messaging::codes::Linked;
 use crate::actions::messaging::incoming::{
     self, BAD_CODE, BATCH, FAILED, MAX_FILE_BYTES, MAX_ROUNDS, NO_ROOM, NOT_LINKED, ONLY_ALONE, TOO_LARGE, UNLINKED,
     WROTE_ALONE, is_early,
 };
-use crate::actions::messaging::{self, pick, stops};
+use crate::actions::messaging::{self, buttons, pick, stops};
 use crate::actions::questions::go_on;
 use crate::actions::runs::on_heap;
 use crate::actions::voice::{self, Unheard, VoiceModel};
@@ -922,13 +923,15 @@ async fn pressed(api: &Api, rows: &[&Row], press: &Press) -> laravel::Result<()>
                     Pressed::Over => "This isn’t waiting any more.",
                 }
             }
-            questions::PICK => match on_heap(|| questions::press(&account, value)).await? {
-                questions::Pressed::Answered(nano) => {
-                    picked_for = Some(nano);
-                    "Sent"
+            questions::PICK => {
+                match on_heap(|| buttons::press(Origin::Telegram(account.id), (&account).into(), value)).await? {
+                    buttons::Pressed::Answered(nano) => {
+                        picked_for = Some(nano);
+                        "Sent"
+                    }
+                    buttons::Pressed::Refused(why) => why,
                 }
-                questions::Pressed::Refused(why) => why,
-            },
+            }
             "n" => match value.parse() {
                 Ok(id) => match pick::usable(&account, id).await? {
                     Some(nano) => {
