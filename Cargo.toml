@@ -92,7 +92,7 @@ tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws
 # Speaks WebSockets for Slack, Lark and realtime voice. Keep it at the version axum uses.
 tokio-tungstenite = { version = "=0.29.0", default-features = false, features = ["handshake"] }
 # Compresses what browsers load. Keep it at the version the framework uses.
-tower-http = { version = "0.7", default-features = false, features = ["compression-gzip"] }
+tower-http = { version = "0.7", default-features = false, features = ["compression-br", "compression-gzip"] }
 tracing = "0.1"
 url = "=2.5.9"
 # Names a coding session the way Claude Code wants it.
