@@ -60,11 +60,11 @@ export default function WelcomeStep({ step, steps, title, about, done, children 
                                 className: '-ml-3',
                             })}
                         >
-                            Skip for now
+                            Skip this step
                         </Link>
                     ) : (
                         <Button size="lg" variant="ghost" className="-ml-3" onClick={leave}>
-                            Skip for now
+                            Skip this step
                         </Button>
                     ))}
                 {before && (
